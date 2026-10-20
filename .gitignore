@@ -1,0 +1,45 @@
+# local-only notes and agent files
+AGENTS.md
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+progress.md
+PROGRESS.md
+NOTES.md
+.notes/
+
+# secrets
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+token*.json
+credentials*.json
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# node
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# generated artifacts
+var/
+*.pdf
+!**/fixtures/**/*.pdf
+
+.DS_Store
+.idea/
+.vscode/
