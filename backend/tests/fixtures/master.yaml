@@ -1,0 +1,188 @@
+# A frozen copy of resume/example.yaml for the tests, so editing the example can't break them.
+
+contact:
+  name: Jordan Rivera
+  email: jordan.rivera@example.com
+  phone: (555) 014-2290
+  location: Columbus, OH
+  links:
+    - label: github.com/jrivera-dev
+      url: https://github.com/jrivera-dev
+    - label: linkedin.com/in/jordan-rivera-example
+      url: https://www.linkedin.com/in/jordan-rivera-example
+
+education:
+  - school: Northfield State University
+    degree: B.S. in Computer Science, Minor in Mathematics
+    location: Columbus, OH
+    start: Aug 2022
+    end: May 2026
+    gpa: 3.78/4.00
+    coursework:
+      - id: edu.nsu.algorithms
+        text: Algorithms
+      - id: edu.nsu.os
+        text: Operating Systems
+      - id: edu.nsu.distributed
+        text: Distributed Systems
+      - id: edu.nsu.databases
+        text: Database Systems
+      - id: edu.nsu.ml
+        text: Machine Learning
+      - id: edu.nsu.compilers
+        text: Compilers
+
+experience:
+  - id: cobalt
+    org: Cobalt Labs
+    role: Software Engineering Intern, Platform
+    location: Chicago, IL
+    start: May 2025
+    end: Aug 2025
+    bullets:
+      - id: exp.cobalt.1
+        text: >-
+          Built a rate-limiting service in Go backed by Redis that enforces per-tenant quotas
+          across 40+ internal APIs, cutting noisy-neighbor incidents by 70%
+        tags: [go, redis, backend, distributed-systems]
+      - id: exp.cobalt.2
+        text: >-
+          Replaced a nightly cron reconciliation with an event-driven Kafka consumer, reducing
+          billing data staleness from 24 hours to under 2 minutes
+        tags: [kafka, backend, data]
+      - id: exp.cobalt.3
+        text: >-
+          Added OpenTelemetry tracing to the request path of the gateway and built Grafana
+          dashboards that the on-call rotation now uses for triage
+        tags: [observability, grafana]
+      - id: exp.cobalt.4
+        text: >-
+          Wrote a load-testing harness with k6 that reproduced a connection-pool exhaustion bug
+          and validated the fix before the Black Friday traffic peak
+        tags: [testing, performance]
+      - id: exp.cobalt.5
+        text: >-
+          Migrated 12 services from hand-written Kubernetes manifests to a shared Helm chart,
+          removing 3,000 lines of duplicated YAML
+        tags: [kubernetes, devops]
+
+  - id: meridian
+    org: Meridian Health Systems
+    role: Backend Developer Intern
+    location: Cleveland, OH
+    start: May 2024
+    end: Aug 2024
+    bullets:
+      - id: exp.meridian.1
+        text: >-
+          Designed REST endpoints in Python and FastAPI for appointment scheduling used by 18
+          clinics, with p95 latency under 120 ms
+        tags: [python, fastapi, backend]
+      - id: exp.meridian.2
+        text: >-
+          Optimized slow PostgreSQL queries with composite indexes and query rewrites, cutting
+          the patient search page load time from 4.1 s to 0.6 s
+        tags: [postgres, sql, performance]
+      - id: exp.meridian.3
+        text: >-
+          Raised test coverage of the scheduling module from 41% to 88% with pytest and
+          property-based tests that caught two time-zone bugs
+        tags: [python, testing]
+      - id: exp.meridian.4
+        text: >-
+          Containerized the legacy Flask admin tool with Docker and set up GitHub Actions CI,
+          shortening release prep from a day to 20 minutes
+        tags: [docker, ci, devops]
+
+  - id: nsu-lab
+    org: Northfield State University, Systems Lab
+    role: Undergraduate Research Assistant
+    location: Columbus, OH
+    start: Jan 2024
+    end: May 2026
+    bullets:
+      - id: exp.nsulab.1
+        text: >-
+          Benchmarked consensus protocols (Raft, EPaxos) on a 32-node cluster and co-authored a
+          workshop paper on tail latency under partial network partitions
+        tags: [distributed-systems, research]
+      - id: exp.nsulab.2
+        text: >-
+          Built a fault-injection tool in Rust that drops, delays and reorders packets with
+          eBPF, now used by three graduate students in the lab
+        tags: [rust, systems, linux]
+      - id: exp.nsulab.3
+        text: >-
+          Automated experiment runs with Python and Ansible, turning a two-day manual setup
+          into a single reproducible command
+        tags: [python, automation]
+
+projects:
+  - id: ledgerlite
+    name: LedgerLite
+    tech: [TypeScript, React, Node.js, PostgreSQL]
+    link:
+      label: github.com/jrivera-dev/ledgerlite
+      url: https://github.com/jrivera-dev/ledgerlite
+    bullets:
+      - id: proj.ledgerlite.1
+        text: >-
+          Built a full-stack budgeting app with double-entry bookkeeping, used by 300+ students
+          after launching on the campus subreddit
+        tags: [typescript, react, fullstack]
+      - id: proj.ledgerlite.2
+        text: >-
+          Implemented bank CSV import with fuzzy merchant matching that categorizes 92% of
+          transactions without user input
+        tags: [typescript, data]
+
+  - id: tinykv
+    name: TinyKV
+    tech: [Rust, gRPC]
+    link:
+      label: github.com/jrivera-dev/tinykv
+      url: https://github.com/jrivera-dev/tinykv
+    bullets:
+      - id: proj.tinykv.1
+        text: >-
+          Wrote a log-structured key-value store in Rust with a write-ahead log, compaction and
+          crash recovery verified by randomized fault tests
+        tags: [rust, systems, storage]
+      - id: proj.tinykv.2
+        text: >-
+          Replicated writes across three nodes with Raft over gRPC, sustaining 45k writes per
+          second on a laptop
+        tags: [rust, distributed-systems]
+      - id: proj.tinykv.3
+        text: >-
+          Profiled with flamegraphs and removed lock contention in the memtable, improving read
+          throughput by 2.3x
+        tags: [rust, performance]
+
+  - id: courseq
+    name: CourseQ
+    tech: [Python, Django, Redis, Docker]
+    bullets:
+      - id: proj.courseq.1
+        text: >-
+          Built a waitlist notifier that polls the registrar and texts students when a seat
+          opens, serving 1,200 sign-ups in its first semester
+        tags: [python, django, backend]
+      - id: proj.courseq.2
+        text: >-
+          Moved polling into Celery workers with Redis and per-course backoff to stay within the
+          registrar's rate limits
+        tags: [python, redis, backend]
+
+skills:
+  Languages: [Python, Go, Rust, TypeScript, Java, SQL, C]
+  Frameworks: [FastAPI, Django, React, Node.js, gRPC]
+  Infrastructure: [PostgreSQL, Redis, Kafka, Docker, Kubernetes, Helm, GitHub Actions]
+  Tools: [Git, Linux, OpenTelemetry, Grafana, k6, Ansible]
+
+extras:
+  Leadership:
+    - id: extra.acm.1
+      text: >-
+        Vice President, NSU ACM chapter: organized a 150-person hackathon and weekly
+        interview-prep sessions

@@ -1,0 +1,139 @@
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from teky.resume.models import (
+    Entry,
+    Fact,
+    MasterResume,
+    TailoredBullet,
+    TailoredEntry,
+    TailoredResume,
+)
+
+
+class ViolationKind(StrEnum):
+    UNKNOWN_ENTRY = "unknown_entry"
+    DUPLICATE_ENTRY = "duplicate_entry"
+    UNKNOWN_FACT = "unknown_fact"
+    FOREIGN_FACT = "foreign_fact"
+    DUPLICATE_FACT = "duplicate_fact"
+    UNKNOWN_SKILL = "unknown_skill"
+    DUPLICATE_SKILL = "duplicate_skill"
+    NEW_NUMBER = "new_number"
+    NEW_TERM = "new_term"
+    SCOPE = "scope"
+    NEGATION = "negation"
+    FOREIGN_CONTENT = "foreign_content"
+    LENGTH = "length"
+    UNSUPPORTED = "unsupported"
+
+
+# Bullets with these are dropped rather than reverted; they don't belong where they were put.
+PLACEMENT = frozenset(
+    {
+        ViolationKind.UNKNOWN_ENTRY,
+        ViolationKind.DUPLICATE_ENTRY,
+        ViolationKind.UNKNOWN_FACT,
+        ViolationKind.FOREIGN_FACT,
+        ViolationKind.DUPLICATE_FACT,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Violation:
+    fact_id: str | None
+    kind: ViolationKind
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class Placed:
+    entry: Entry
+    fact: Fact
+    bullet: TailoredBullet
+
+
+@dataclass(slots=True)
+class Layout:
+    # A fact counts where it first appears under its own entry; any later copy is a violation.
+
+    entries: list[list[Placed]] = field(default_factory=list)
+    skills: dict[str, list[str]] = field(default_factory=dict)
+    violations: list[Violation] = field(default_factory=list)
+
+    @property
+    def placed(self) -> list[Placed]:
+        return [placed for entry in self.entries for placed in entry]
+
+    def resume(self, tailored: TailoredResume) -> TailoredResume:
+        entries = [
+            TailoredEntry(entry_id=bullets[0].entry.id, bullets=[p.bullet for p in bullets])
+            for bullets in self.entries
+        ]
+        return tailored.model_copy(update={"entries": entries, "skills": self.skills})
+
+
+def lay_out(master: MasterResume, tailored: TailoredResume) -> Layout:
+    layout = Layout()
+    seen_entries: set[str] = set()
+    used: set[str] = set()
+    for tailored_entry in tailored.entries:
+        entry_id = tailored_entry.entry_id
+        entry = master.entries_by_id.get(entry_id)
+        if entry is None:
+            layout.violations.append(
+                Violation(None, ViolationKind.UNKNOWN_ENTRY, f"unknown entry {entry_id!r}")
+            )
+            continue
+        if entry_id in seen_entries:
+            detail = f"entry {entry_id!r} appears twice"
+            layout.violations.append(Violation(None, ViolationKind.DUPLICATE_ENTRY, detail))
+            continue
+        seen_entries.add(entry_id)
+        own = {fact.id: fact for fact in entry.bullets}
+        placed: list[Placed] = []
+        for bullet in tailored_entry.bullets:
+            fact = own.get(bullet.fact_id)
+            if fact is None:
+                kind = (
+                    ViolationKind.FOREIGN_FACT
+                    if bullet.fact_id in master.facts
+                    else ViolationKind.UNKNOWN_FACT
+                )
+                detail = f"fact {bullet.fact_id!r} is not a bullet of {entry_id!r}"
+                layout.violations.append(Violation(bullet.fact_id, kind, detail))
+            elif fact.id in used:
+                detail = f"fact {fact.id!r} is used twice"
+                layout.violations.append(Violation(fact.id, ViolationKind.DUPLICATE_FACT, detail))
+            else:
+                used.add(fact.id)
+                placed.append(Placed(entry, fact, bullet))
+        if placed:
+            layout.entries.append(placed)
+
+    for category, items in tailored.skills.items():
+        known = master.skills.get(category)
+        if known is None:
+            detail = f"unknown skill category {category!r}"
+            layout.violations.append(Violation(None, ViolationKind.UNKNOWN_SKILL, detail))
+            continue
+        if extra := [item for item in items if item not in known]:
+            detail = f"skills not in {category!r}: {', '.join(extra)}"
+            layout.violations.append(Violation(None, ViolationKind.UNKNOWN_SKILL, detail))
+        if len(set(items)) != len(items):
+            detail = f"duplicate skills in {category!r}"
+            layout.violations.append(Violation(None, ViolationKind.DUPLICATE_SKILL, detail))
+        layout.skills[category] = list(dict.fromkeys(item for item in items if item in known))
+    return layout
+
+
+class TailoringError(ValueError):
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
+
+def check_tailored(master: MasterResume, tailored: TailoredResume) -> None:
+    if violations := lay_out(master, tailored).violations:
+        raise TailoringError([violation.detail for violation in violations])

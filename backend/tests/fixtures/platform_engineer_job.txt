@@ -1,0 +1,27 @@
+Backend Engineer, Platform (New Grad)
+Lumen Freight - Chicago, IL (Hybrid)
+
+Lumen Freight moves 2 million shipments a year for mid-size shippers. The Platform team owns the
+services every product team builds on: our API gateway, event bus and the internal tooling that
+keeps 60+ Go and Python services healthy.
+
+What you'll do
+- Build and operate backend services in Go that handle shipment events in real time
+- Extend our Kafka-based event pipeline and the consumers that keep billing and tracking in sync
+- Improve reliability and observability across the platform with tracing, metrics and dashboards
+- Tune PostgreSQL schemas and queries behind our customer-facing APIs
+- Ship changes safely through Kubernetes, Helm and our CI pipeline
+
+What we're looking for
+- A degree in Computer Science or a related field, graduating by summer 2026
+- Experience building backend services in Go, Python or another typed language
+- Familiarity with distributed systems concepts: queues, replication, rate limiting
+- Comfort with SQL and relational databases, PostgreSQL preferred
+- Experience with Docker and Kubernetes
+
+Nice to have
+- OpenTelemetry, Grafana or Prometheus
+- Redis
+- Load testing with k6 or similar tools
+
+We offer a hybrid schedule, a learning budget and mentorship from senior engineers.
