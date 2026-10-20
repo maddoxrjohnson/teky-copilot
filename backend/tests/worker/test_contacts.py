@@ -1,0 +1,52 @@
+import uuid
+from typing import Any
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.config import Settings
+from teky.resume.models import Education
+from teky.services import contacts
+from teky.worker import main
+from tests.resume.samples import small_master
+
+pytestmark = pytest.mark.db
+
+
+async def test_discovery_gets_the_sessionmaker_and_the_users_school(
+    monkeypatch: pytest.MonkeyPatch,
+    committed: async_sessionmaker[AsyncSession],
+    settings: Settings,
+) -> None:
+    school = Education(school="Northfield State", degree="B.S. Computer Science", end="2027")
+    master = small_master().model_copy(update={"education": [school]})
+    calls: list[dict[str, Any]] = []
+
+    async def fake_discover(
+        sessions: async_sessionmaker[AsyncSession],
+        company_id: uuid.UUID,
+        application_id: uuid.UUID | None,
+        **kw: Any,
+    ) -> list[object]:
+        # Discovery opens its own short transactions; none is held open around it.
+        assert sessions is committed
+        calls.append({"company_id": company_id, "application_id": application_id, **kw})
+        return [object(), object()]
+
+    monkeypatch.setattr(contacts, "discover_contacts", fake_discover)
+    ctx = {
+        "sessionmaker": committed,
+        # No profile.yaml, so the school comes from the resume.
+        "settings": settings.model_copy(update={"profile_path": settings.profile_path / "nope"}),
+        "master": master,
+        "http": "h",
+        "llm": "l",
+    }
+    company_id = uuid.uuid4()
+
+    assert await main.discover_contacts(ctx, str(company_id)) == 2
+    [call] = calls
+    assert call["company_id"] == company_id
+    assert call["application_id"] is None
+    assert call["school"] == "Northfield State"
+    assert (call["http"], call["llm"]) == ("h", "l")
