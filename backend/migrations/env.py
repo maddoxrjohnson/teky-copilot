@@ -5,6 +5,7 @@ from alembic import context
 from sqlalchemy.engine import Connection
 
 from teky.config import get_settings
+from teky.db import models  # noqa: F401  registers tables on Base.metadata
 from teky.db.base import Base
 from teky.db.session import create_engine
 
