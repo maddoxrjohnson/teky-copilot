@@ -1,0 +1,164 @@
+"use client";
+
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+
+import { ErrorState } from "@/components/error-state";
+import { Pagination } from "@/components/pagination";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import type { Application, ApplicationStatus } from "@/lib/api/types";
+import { humanize, timeAgo } from "@/lib/format";
+import { usePageParam } from "@/lib/hooks/use-page-param";
+import { useSetSearchParams } from "@/lib/hooks/use-set-search-params";
+import { useApplications } from "@/lib/queries/applications";
+import { useJob } from "@/lib/queries/jobs";
+
+import { ApplicationStatusBadge } from "./application-status-badge";
+
+const PAGE_SIZE = 25;
+
+const STATUSES: ApplicationStatus[] = [
+  "pending_review",
+  "needs_human",
+  "approved",
+  "submitting",
+  "submitted",
+  "failed",
+  "matched",
+  "tailored",
+  "discovered",
+  "rejected",
+  "withdrawn",
+];
+
+export function ApplicationsBrowser() {
+  const searchParams = useSearchParams();
+  const setParams = useSetSearchParams();
+  const status = STATUSES.find((s) => s === searchParams.get("status"));
+  const { offset, setOffset } = usePageParam(PAGE_SIZE);
+  const applications = useApplications({
+    limit: PAGE_SIZE,
+    offset,
+    ...(status && { status }),
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2">
+        <Label htmlFor="application-status">Status</Label>
+        <Select
+          value={status ?? "all"}
+          onValueChange={(value) =>
+            setParams({ status: value === "all" ? null : value, page: null })
+          }
+        >
+          <SelectTrigger id="application-status" className="w-44">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All</SelectItem>
+            {STATUSES.map((s) => (
+              <SelectItem key={s} value={s} className="capitalize">
+                {humanize(s)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {applications.isError ? (
+        <ErrorState
+          title="Couldn’t load applications."
+          error={applications.error}
+          onRetry={applications.refetch}
+        />
+      ) : (
+        <>
+          <div className="rounded-lg border" aria-busy={applications.isFetching}>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Job</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="hidden sm:table-cell">Channel</TableHead>
+                  <TableHead className="hidden md:table-cell">Updated</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {applications.isPending ? (
+                  [0, 1, 2].map((i) => (
+                    <TableRow key={i}>
+                      <TableCell colSpan={4}>
+                        <Skeleton className="h-5 w-full" />
+                      </TableCell>
+                    </TableRow>
+                  ))
+                ) : applications.data.items.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={4} className="text-muted-foreground py-10 text-center">
+                      {status ? `No ${humanize(status)} applications.` : "No applications yet."}
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  applications.data.items.map((application) => (
+                    <ApplicationRow key={application.id} application={application} />
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
+          {applications.data && (
+            <Pagination
+              total={applications.data.total}
+              limit={PAGE_SIZE}
+              offset={offset}
+              label="Applications pages"
+              onOffsetChange={setOffset}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ApplicationRow({ application }: { application: Application }) {
+  const { data: job, isError } = useJob(application.job_id);
+
+  return (
+    <TableRow>
+      <TableCell className="max-w-0 min-w-48">
+        <Link
+          href={`/applications/${application.id}`}
+          className="focus-visible:ring-ring/50 block truncate rounded-sm font-medium hover:underline focus-visible:ring-3 focus-visible:outline-none"
+        >
+          {job?.title ?? (isError ? "Job unavailable" : "Loading…")}
+        </Link>
+        <span className="text-muted-foreground block truncate text-xs">{job?.company.name}</span>
+      </TableCell>
+      <TableCell>
+        <ApplicationStatusBadge status={application.status} />
+      </TableCell>
+      <TableCell className="hidden uppercase sm:table-cell">{application.channel}</TableCell>
+      <TableCell className="text-muted-foreground hidden md:table-cell">
+        <time dateTime={application.updated_at}>{timeAgo(application.updated_at)}</time>
+      </TableCell>
+    </TableRow>
+  );
+}

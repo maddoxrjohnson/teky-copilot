@@ -1,0 +1,99 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { makeApplication, makeJobDetail, page } from "@/test/fixtures";
+import { apiError, mockApi } from "@/test/msw";
+import { memoryRouter } from "@/test/navigation";
+import { renderWithProviders } from "@/test/render";
+import { server } from "@/test/server";
+
+import { ApplicationsBrowser } from "./applications-browser";
+
+vi.mock("next/navigation", () => import("@/test/navigation").then((m) => m.nextNavigationMock));
+
+/** Answers /api/applications with `total` rows whose jobs are titled by position. */
+function serveApplications(total: number) {
+  const requests: URLSearchParams[] = [];
+  server.use(
+    mockApi.get("/api/applications", ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      requests.push(query);
+      const offset = Number(query.get("offset"));
+      const limit = Number(query.get("limit"));
+      const count = Math.max(0, Math.min(limit, total - offset));
+      const items = Array.from({ length: count }, (_, i) =>
+        makeApplication({ job_id: `job-${offset + i + 1}` }),
+      );
+      return page(items, { total, limit, offset });
+    }),
+    mockApi.get("/api/jobs/{job_id}", ({ params }) =>
+      makeJobDetail({ id: String(params.job_id), title: `Role ${params.job_id}` }),
+    ),
+  );
+  return { last: () => requests.at(-1)! };
+}
+
+describe("ApplicationsBrowser", () => {
+  beforeEach(() => memoryRouter.reset("/applications"));
+
+  it("filters by status through the URL and goes back to page 1", async () => {
+    memoryRouter.reset("/applications?page=2");
+    const applications = serveApplications(30);
+    const { user } = renderWithProviders(<ApplicationsBrowser />);
+
+    expect(await screen.findByRole("link", { name: "Role job-26" })).toBeInTheDocument();
+    expect(applications.last().get("offset")).toBe("25");
+
+    await user.click(screen.getByRole("combobox", { name: "Status" }));
+    await user.click(screen.getByRole("option", { name: "pending review" }));
+
+    expect(memoryRouter.searchParams.get("status")).toBe("pending_review");
+    expect(memoryRouter.searchParams.get("page")).toBeNull();
+    await waitFor(() =>
+      expect(Object.fromEntries(applications.last())).toEqual({
+        status: "pending_review",
+        limit: "25",
+        offset: "0",
+      }),
+    );
+  });
+
+  it("pages with Next and Previous", async () => {
+    serveApplications(30);
+    const { user } = renderWithProviders(<ApplicationsBrowser />);
+    const pages = await screen.findByRole("navigation", { name: "Applications pages" });
+
+    expect(within(pages).getByText("1–25 of 30")).toBeInTheDocument();
+    await user.click(within(pages).getByRole("button", { name: "Next" }));
+    expect(memoryRouter.searchParams.get("page")).toBe("2");
+    expect(await screen.findByText("26–30 of 30")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Previous" }));
+    expect(memoryRouter.searchParams.get("page")).toBeNull();
+  });
+
+  it("moves an out-of-range page back to the last real one", async () => {
+    memoryRouter.reset("/applications?page=99");
+    serveApplications(30);
+    renderWithProviders(<ApplicationsBrowser />);
+
+    expect(await screen.findByText("26–30 of 30")).toBeInTheDocument();
+    expect(memoryRouter.searchParams.get("page")).toBe("2");
+  });
+
+  it("names the status when there's nothing to show", async () => {
+    memoryRouter.reset("/applications?status=needs_human");
+    serveApplications(0);
+    renderWithProviders(<ApplicationsBrowser />);
+
+    expect(await screen.findByText("No needs human applications.")).toBeInTheDocument();
+  });
+
+  it("says so when a row's job can't be loaded", async () => {
+    serveApplications(1);
+    server.use(mockApi.get("/api/jobs/{job_id}", () => apiError(500, "boom", "Server error")));
+    renderWithProviders(<ApplicationsBrowser />);
+
+    expect(await screen.findByRole("link", { name: "Job unavailable" })).toBeInTheDocument();
+  });
+});

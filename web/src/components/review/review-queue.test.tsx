@@ -1,0 +1,317 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { delay } from "msw";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  makeApplication,
+  makeJobDetail,
+  makeOutreachDraft,
+  makeReviewItem,
+  page,
+} from "@/test/fixtures";
+import { apiError, mockApi } from "@/test/msw";
+import { renderWithProviders } from "@/test/render";
+import { server } from "@/test/server";
+
+import { GoShortcuts } from "../shell/go-shortcuts";
+import { ReviewQueue } from "./review-queue";
+
+const navigation = vi.hoisted(() => ({ push: vi.fn() }));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/review",
+  useRouter: () => ({ push: navigation.push }),
+}));
+
+const jobTitles = new Map<string, string>();
+/** Ids the fake server has resolved, so refetches after a decision leave them out. */
+const decided = new Set<string>();
+/** Applications served without a tailored resume. */
+const untailored = new Set<string>();
+
+/** Two applications, one outreach draft and one needs_human item, each fully resolvable. */
+function seed() {
+  jobTitles.clear();
+  decided.clear();
+  untailored.clear();
+  const titleFor = (applicationId: string, title: string) =>
+    jobTitles.set(`job-${applicationId}`, title);
+
+  const older = makeReviewItem({ kind: "application", created_at: "2026-10-18T09:00:00Z" });
+  const newer = makeReviewItem({ kind: "application", created_at: "2026-10-19T09:00:00Z" });
+  const stuck = makeReviewItem({
+    kind: "needs_human",
+    reason: "Captcha on the application form",
+    created_at: "2026-10-17T09:00:00Z",
+  });
+  const draft = makeOutreachDraft({ status: "pending_review", subject: "Coffee chat?" });
+  const outreach = makeReviewItem({
+    kind: "outreach",
+    subject_id: draft.id,
+    created_at: "2026-10-16T09:00:00Z",
+  });
+  titleFor(older.subject_id, "Backend Engineer");
+  titleFor(newer.subject_id, "Platform Engineer");
+  titleFor(stuck.subject_id, "Data Engineer");
+
+  // Out of order on purpose: the queue sorts by age itself.
+  const items = [newer, outreach, stuck, older];
+  server.use(
+    mockApi.get("/api/review-items", () => page(items.filter((i) => !decided.has(i.id)))),
+    mockApi.get("/api/applications/{application_id}", ({ params }) => {
+      const id = String(params.application_id);
+      return makeApplication({
+        id,
+        job_id: `job-${id}`,
+        resume_version_id: untailored.has(id) ? null : `resume-${id}`,
+      });
+    }),
+    mockApi.get("/api/jobs/{job_id}", ({ params }) =>
+      makeJobDetail({
+        id: String(params.job_id),
+        title: jobTitles.get(String(params.job_id)) ?? "Unknown",
+      }),
+    ),
+    mockApi.get("/api/outreach-drafts", () => page([draft])),
+  );
+  return { older, newer, stuck, outreach, items };
+}
+
+function rows() {
+  return screen.getAllByRole("article");
+}
+
+async function renderQueue() {
+  const result = renderWithProviders(<ReviewQueue />);
+  await screen.findByText("Backend Engineer");
+  await screen.findByText("Platform Engineer");
+  return result;
+}
+
+describe("ReviewQueue", () => {
+  beforeEach(() => navigation.push.mockReset());
+
+  it("groups pending items by kind, oldest first within each group", async () => {
+    seed();
+    await renderQueue();
+
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(headings).toEqual(["Applications", "Needs a human", "Outreach"]);
+
+    const applications = screen.getByRole("region", { name: "Applications" });
+    const titles = within(applications)
+      .getAllByRole("article")
+      .map((row) => within(row).getByText(/Engineer$/).textContent);
+    expect(titles).toEqual(["Backend Engineer", "Platform Engineer"]);
+
+    expect(await screen.findByText("Coffee chat?")).toBeInTheDocument();
+    expect(screen.getByText("Captcha on the application form")).toBeInTheDocument();
+  });
+
+  it("moves with j/k and approves the selected item before the server answers", async () => {
+    const { newer } = seed();
+    let approved: string | undefined;
+    server.use(
+      mockApi.post("/api/review-items/{item_id}/approve", async ({ params }) => {
+        approved = String(params.item_id);
+        await delay(100);
+        decided.add(approved);
+        return makeReviewItem({ ...newer, status: "approved" });
+      }),
+    );
+    const { user } = await renderQueue();
+
+    await user.keyboard("j");
+    expect(rows()[0]).toHaveFocus();
+    await user.keyboard("jjk");
+    expect(rows()[1]).toHaveFocus();
+
+    await user.keyboard("a");
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(screen.queryByText("Platform Engineer")).not.toBeInTheDocument();
+    expect(approved).toBe(newer.id);
+    // The row that slid into place takes focus so the next keystroke acts on it.
+    expect(rows()[1]).toHaveFocus();
+    expect(await screen.findByText("Approved")).toBeInTheDocument();
+  });
+
+  it("puts the item back and explains when the server refuses", async () => {
+    const { items } = seed();
+    let loads = 0;
+    server.use(
+      mockApi.post("/api/review-items/{item_id}/approve", async () => {
+        await delay(50);
+        return apiError(409, "already_resolved", "Review item is already resolved");
+      }),
+      // Hold the post-error refetch back so only the rollback can restore the row.
+      mockApi.get("/api/review-items", async () => {
+        loads += 1;
+        if (loads > 1) await delay(5_000);
+        return page(items);
+      }),
+    );
+    const { user } = await renderQueue();
+
+    await user.click(within(rows()[0]).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(rows()).toHaveLength(3));
+
+    expect(await screen.findByText("Could not approve item")).toBeInTheDocument();
+    expect(screen.getByText("Review item is already resolved")).toBeInTheDocument();
+    expect(rows()).toHaveLength(4);
+    expect(screen.getByText("Backend Engineer")).toBeInTheDocument();
+  });
+
+  it("asks for a note before rejecting with r", async () => {
+    const { older } = seed();
+    let body: unknown;
+    server.use(
+      mockApi.post("/api/review-items/{item_id}/reject", async ({ request, params }) => {
+        body = await request.json();
+        decided.add(String(params.item_id));
+        return makeReviewItem({ ...older, status: "rejected" });
+      }),
+    );
+    const { user } = await renderQueue();
+
+    await user.keyboard("jr");
+    const dialog = await screen.findByRole("dialog", { name: "Reject this application?" });
+    const submit = within(dialog).getByRole("button", { name: "Reject" });
+    expect(submit).toBeDisabled();
+
+    await user.type(within(dialog).getByLabelText("Why are you rejecting it?"), "   ");
+    expect(submit).toBeDisabled();
+    await user.type(
+      within(dialog).getByLabelText("Why are you rejecting it?"),
+      "Needs a clearance",
+    );
+    await user.click(submit);
+
+    await waitFor(() => expect(body).toEqual({ notes: "Needs a clearance" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Backend Engineer")).not.toBeInTheDocument());
+    // Focus lands on the row that took its place, not on <body>.
+    await waitFor(() => expect(rows()[0]).toHaveFocus());
+    expect(rows()[0]).toHaveTextContent("Platform Engineer");
+  });
+
+  it("starts each rejection with an empty note", async () => {
+    seed();
+    const { user } = await renderQueue();
+
+    await user.keyboard("jr");
+    let dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Why are you rejecting it?"), "Not a fit");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(rows()[0]).toHaveFocus();
+
+    await user.keyboard("jr");
+    dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Why are you rejecting it?")).toHaveValue("");
+  });
+
+  it("only decides on the row that holds focus", async () => {
+    seed();
+    let approvals = 0;
+    server.use(
+      mockApi.post("/api/review-items/{item_id}/approve", ({ params }) => {
+        approvals += 1;
+        decided.add(String(params.item_id));
+        return makeReviewItem({ id: String(params.item_id), status: "approved" });
+      }),
+    );
+    const { user } = renderWithProviders(
+      <>
+        <button type="button">Elsewhere</button>
+        <ReviewQueue />
+      </>,
+    );
+    await screen.findByText("Backend Engineer");
+
+    await user.click(screen.getByRole("button", { name: "Elsewhere" }));
+    await user.keyboard("ar");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(approvals).toBe(0);
+
+    // Holding the key down approves one item, not each one that slides into place.
+    await user.keyboard("j{a>3/}");
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(approvals).toBe(1);
+  });
+
+  it("won't one-key approve a stuck item or one without a tailored resume", async () => {
+    const { older, stuck } = seed();
+    untailored.add(older.subject_id);
+    let approvals = 0;
+    server.use(
+      mockApi.post("/api/review-items/{item_id}/approve", () => {
+        approvals += 1;
+        return makeReviewItem({ status: "approved" });
+      }),
+    );
+    const { user } = await renderQueue();
+
+    const first = rows()[0];
+    expect(
+      await within(first).findByText("Needs a tailored resume before approval."),
+    ).toBeVisible();
+    expect(within(first).getByRole("button", { name: "Approve" })).toBeDisabled();
+    await user.keyboard("ja");
+    // The row's note plus a toast explaining why nothing happened.
+    await waitFor(() =>
+      expect(screen.getAllByText("Needs a tailored resume before approval.")).toHaveLength(2),
+    );
+
+    const stuckRow = screen.getByRole("region", { name: "Needs a human" });
+    expect(within(stuckRow).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    await user.keyboard("jja");
+    expect(rows()[2]).toHaveFocus();
+    expect(rows()[2]).toHaveTextContent("Captcha on the application form");
+    expect(approvals).toBe(0);
+
+    await user.keyboard("o");
+    expect(navigation.push).toHaveBeenCalledWith(`/applications/${stuck.subject_id}`);
+  });
+
+  it("leaves g-chords to the shell and opens the selected item with o", async () => {
+    const { older, outreach } = seed();
+    const { user } = renderWithProviders(
+      <>
+        <GoShortcuts />
+        <ReviewQueue />
+      </>,
+    );
+    await screen.findByText("Backend Engineer");
+
+    await user.keyboard("j");
+    await user.keyboard("gr");
+    expect(navigation.push).toHaveBeenCalledWith("/review");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await user.keyboard("o");
+    expect(navigation.push).toHaveBeenLastCalledWith(`/applications/${older.subject_id}`);
+
+    await user.keyboard("jjjo");
+    expect(navigation.push).toHaveBeenLastCalledWith(`/outreach?draft=${outreach.subject_id}`);
+  });
+
+  it("ignores shortcuts while typing", async () => {
+    seed();
+    const { user } = renderWithProviders(
+      <>
+        <input aria-label="Search" />
+        <ReviewQueue />
+      </>,
+    );
+    await screen.findByText("Backend Engineer");
+
+    await user.click(screen.getByLabelText("Search"));
+    await user.keyboard("r");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("shows an empty state when nothing is pending", async () => {
+    renderWithProviders(<ReviewQueue />);
+    expect(await screen.findByText("You’re all caught up")).toBeInTheDocument();
+  });
+});

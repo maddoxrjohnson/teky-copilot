@@ -1,0 +1,193 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import type { Application } from "@/lib/api/types";
+import {
+  makeApplication,
+  makeEvent,
+  makeJobDetail,
+  makeMasterResume,
+  makeResumeVersion,
+  makeReviewItem,
+  page,
+} from "@/test/fixtures";
+import { apiError, mockApi } from "@/test/msw";
+import { renderWithProviders } from "@/test/render";
+import { server } from "@/test/server";
+
+import { ApplicationWorkspace } from "./application-workspace";
+
+function seed(overrides: Partial<Application> = {}) {
+  const job = makeJobDetail({ title: "Backend Engineer", apply_url: "https://acme.com/jobs/42" });
+  const version = makeResumeVersion({ job_id: job.id, source_fact_ids: ["acme-latency"] });
+  const application = makeApplication({
+    job_id: job.id,
+    resume_version_id: version.id,
+    answers: {
+      sponsorship: { question: "Will you need visa sponsorship?", value: false, confidence: 0.95 },
+      salary: { question: "Expected salary", value: "$120k", confidence: 0.4 },
+      linkedin: "https://linkedin.com/in/example-candidate",
+    },
+    ...overrides,
+  });
+  const item = makeReviewItem({ subject_id: application.id });
+  // Another application's pending item, listed first so a sloppy lookup picks it.
+  const decoy = makeReviewItem();
+  const events = [
+    makeEvent({ entity_id: application.id, kind: "created", created_at: "2026-10-18T09:00:00Z" }),
+    makeEvent({
+      entity_id: application.id,
+      kind: "resume_tailored",
+      payload: { resume_version_id: version.id, verified: true, rewritten: ["acme-latency"] },
+    }),
+    makeEvent({
+      entity_id: application.id,
+      kind: "status_changed",
+      payload: { from: "tailored", to: "pending_review", reason: null, actor: "system" },
+    }),
+  ];
+
+  server.use(
+    mockApi.get("/api/applications/{application_id}", () => application),
+    mockApi.get("/api/jobs/{job_id}", () => job),
+    mockApi.get("/api/events", ({ request }) =>
+      new URL(request.url).searchParams.get("entity_id") === application.id
+        ? page(events)
+        : page([]),
+    ),
+    mockApi.get("/api/resume-versions/{version_id}", () => version),
+    mockApi.get("/api/resume/master", () => makeMasterResume()),
+    mockApi.get("/api/review-items", ({ request }) =>
+      new URL(request.url).searchParams.get("status") === "pending"
+        ? page([decoy, item])
+        : page([]),
+    ),
+  );
+  return { application, item, job };
+}
+
+describe("ApplicationWorkspace", () => {
+  it("lays out the job, resume changes, answers and timeline", async () => {
+    const { application } = seed();
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Backend Engineer" }),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: /View posting/ })).toHaveAttribute(
+      "href",
+      "https://acme.com/jobs/42",
+    );
+
+    const latency = (await screen.findByText("Cut p99 latency by 40%")).closest("li")!;
+    expect(within(latency).getByText("Reworded")).toBeInTheDocument();
+
+    const salary = screen.getByText("Expected salary").closest("tr")!;
+    expect(salary).toHaveAttribute("data-low-confidence");
+    expect(within(salary).getByText(/low confidence/)).toBeInTheDocument();
+    expect(screen.getByText("Will you need visa sponsorship?").closest("tr")).not.toHaveAttribute(
+      "data-low-confidence",
+    );
+    expect(screen.getByText("No")).toBeInTheDocument();
+
+    expect(screen.getByText("Application created")).toBeInTheDocument();
+    expect(screen.getByText("tailored → pending review")).toBeInTheDocument();
+  });
+
+  it("approves only after confirming", async () => {
+    const { application, item } = seed();
+    let approvedId: string | undefined;
+    server.use(
+      mockApi.post("/api/review-items/{item_id}/approve", ({ params }) => {
+        approvedId = String(params.item_id);
+        return makeReviewItem({ ...item, status: "approved" });
+      }),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    const dialog = await screen.findByRole("dialog", { name: "Approve this application?" });
+    expect(approvedId).toBeUndefined();
+
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(approvedId).toBe(item.id));
+    expect(await screen.findByText("Application approved")).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing waiting on you/)).not.toBeInTheDocument();
+    // The Approve button is gone from the tab order now; focus stays in the actions group.
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("rejects with a note", async () => {
+    const { application, item } = seed();
+    let rejected: { id: string; body: unknown } | undefined;
+    server.use(
+      mockApi.post("/api/review-items/{item_id}/reject", async ({ params, request }) => {
+        rejected = { id: String(params.item_id), body: await request.json() };
+        return makeReviewItem({ ...item, status: "rejected" });
+      }),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Reject" }));
+    const dialog = await screen.findByRole("dialog", { name: "Reject this application?" });
+    await user.type(within(dialog).getByLabelText("Why are you rejecting it?"), "Onsite only");
+    await user.click(within(dialog).getByRole("button", { name: "Reject" }));
+
+    await waitFor(() => expect(rejected).toEqual({ id: item.id, body: { notes: "Onsite only" } }));
+    expect(await screen.findByText("Application rejected")).toBeInTheDocument();
+  });
+
+  it("holds approval until there is a tailored resume", async () => {
+    const { application } = seed({ resume_version_id: null });
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(await screen.findByText("Needs a tailored resume before approval.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
+  });
+
+  it("re-tailors and reports a conflict", async () => {
+    const { application } = seed();
+    let calls = 0;
+    server.use(
+      mockApi.post("/api/applications/{application_id}/tailor", () => {
+        calls += 1;
+        return calls === 1
+          ? { application_id: application.id, queued: true }
+          : apiError(409, "conflict", "application is approved, which can't be tailored");
+      }),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+    const retailor = await screen.findByRole("button", { name: "Re-tailor" });
+
+    await user.click(retailor);
+    expect(await screen.findByText("Re-tailoring queued")).toBeInTheDocument();
+
+    await waitFor(() => expect(retailor).toBeEnabled());
+    await user.click(retailor);
+    expect(await screen.findByText("Could not re-tailor")).toBeInTheDocument();
+  });
+
+  it("disables decisions when nothing is waiting for review", async () => {
+    const { application } = seed({ status: "submitted" });
+    server.use(mockApi.get("/api/review-items", () => page([])));
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(
+      await screen.findByText("Nothing waiting on you: this application is submitted."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Re-tailor" })).toBeDisabled();
+  });
+
+  it("says so when the application doesn't exist", async () => {
+    server.use(
+      mockApi.get("/api/applications/{application_id}", () =>
+        apiError(404, "not_found", "Application 123 not found"),
+      ),
+    );
+    renderWithProviders(<ApplicationWorkspace id="123" />);
+    expect(await screen.findByText("This application doesn’t exist.")).toBeInTheDocument();
+  });
+});
