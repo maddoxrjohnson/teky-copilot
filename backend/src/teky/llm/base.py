@@ -13,6 +13,12 @@ class LLMError(Exception):
     pass
 
 
+# The request never got an answer, so the same request may well work later. Any other LLMError
+# is about the answer itself and will most likely come back the same.
+class LLMUnavailable(LLMError):
+    pass
+
+
 class LLM(Protocol):
     async def structured[T: BaseModel](
         self,

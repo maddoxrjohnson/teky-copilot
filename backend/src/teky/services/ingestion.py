@@ -1,0 +1,442 @@
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime, time
+from enum import StrEnum
+from typing import Any
+
+import httpx
+import structlog
+from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
+
+from teky.ats import AtsJob, discover_company_ats, fetch_jobs, resolve, with_description
+from teky.config import Settings
+from teky.db.models import Application, Job, JobSourceRecord
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType, JobSource
+from teky.domain.jobs import JobPosting
+from teky.http import BlockedHostError
+from teky.ingest.gmail import Mailbox
+from teky.ingest.service import ingest_alerts
+from teky.llm.base import LLM
+from teky.preferences import Preferences
+from teky.resume.models import MasterResume
+from teky.services.events import record_event
+from teky.services.scoring import describe_candidate, excluded_title, prefilter, score_fit
+from teky.services.workflow import create_application, transition_application
+from teky.worker.queue import JobQueue, enqueue_tailor
+
+log = structlog.get_logger()
+
+# Any constant works, as long as nothing else in the database takes the same advisory lock.
+RUN_LOCK = 0x7E4B_0001
+MAX_ERRORS = 50
+
+
+class Linked(StrEnum):
+    UNMATCHED = "unmatched"
+    LINKED = "linked"
+    MERGED = "merged"
+    # Its listing belongs to another job that already has an application, so neither changes.
+    KEPT_APART = "kept_apart"
+
+
+class RunStatus(StrEnum):
+    FINISHED = "finished"
+    # Another run held the lock, e.g. a manual run while the scheduled one was going.
+    SKIPPED = "skipped"
+    FAILED = "failed"
+
+
+@dataclass(slots=True)
+class IngestionCounts:
+    emails_listed: int = 0
+    emails_already_seen: int = 0
+    emails_unrecognized: int = 0
+    emails_failed: int = 0
+    postings: int = 0
+    jobs_considered: int = 0
+    ats_matched: int = 0
+    duplicates_merged: int = 0
+    platform_only: int = 0
+    prefiltered: int = 0
+    scored: int = 0
+    below_min: int = 0
+    jobs_failed: int = 0
+    applied: int = 0
+    over_cap: int = 0
+    tailor_enqueued: int = 0
+
+
+@dataclass(slots=True)
+class IngestionReport:
+    run_id: uuid.UUID = field(default_factory=uuid.uuid4)
+    status: RunStatus = RunStatus.FINISHED
+    started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    finished_at: datetime | None = None
+    counts: IngestionCounts = field(default_factory=IngestionCounts)
+    errors: list[str] = field(default_factory=list)
+
+    def add_error(self, where: str, exc: BaseException) -> None:
+        if len(self.errors) < MAX_ERRORS:
+            self.errors.append(f"{where}: {type(exc).__name__}: {exc}")
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "started_at": self.started_at.isoformat(),
+            "finished_at": self.finished_at.isoformat() if self.finished_at else None,
+            "counts": asdict(self.counts),
+            "errors": self.errors,
+        }
+
+
+async def record_run(
+    sessionmaker: async_sessionmaker[AsyncSession], report: IngestionReport
+) -> None:
+    report.finished_at = report.finished_at or datetime.now(UTC)
+    async with sessionmaker() as session, session.begin():
+        record_event(session, EntityType.INGEST_RUN, report.run_id, "run", report.payload())
+    log.info("ingest.run", run_id=str(report.run_id), status=report.status, **asdict(report.counts))
+
+
+async def run_ingestion(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    gmail: Mailbox,
+    http: httpx.AsyncClient,
+    *,
+    llm: LLM,
+    queue: JobQueue,
+    settings: Settings,
+    prefs: Preferences,
+    master: MasterResume,
+) -> IngestionReport:
+    report = IngestionReport()
+    async with _exclusive(sessionmaker) as acquired:
+        if acquired:
+            run = _Run(
+                sessionmaker,
+                http=http,
+                llm=llm,
+                queue=queue,
+                settings=settings,
+                prefs=prefs,
+                master=master,
+                report=report,
+            )
+            await run.emails(gmail)
+            await run.jobs()
+            await run.apply()
+        else:
+            report.status = RunStatus.SKIPPED
+    await record_run(sessionmaker, report)
+    return report
+
+
+@asynccontextmanager
+async def _exclusive(sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIterator[bool]:
+    # A session-level lock lives on its connection, so it gets a connection of its own, held for
+    # the whole run, in autocommit so that it never sits idle inside a transaction.
+    engine: AsyncEngine = sessionmaker.kw["bind"]
+    async with engine.connect() as conn:
+        await conn.execution_options(isolation_level="AUTOCOMMIT")
+        acquired = bool(await conn.scalar(select(func.pg_try_advisory_lock(RUN_LOCK))))
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                await conn.scalar(select(func.pg_advisory_unlock(RUN_LOCK)))
+
+
+type BoardKey = tuple[AtsProvider, str, str | None]
+
+
+class _Run:
+    def __init__(
+        self,
+        sessionmaker: async_sessionmaker[AsyncSession],
+        *,
+        http: httpx.AsyncClient,
+        llm: LLM,
+        queue: JobQueue,
+        settings: Settings,
+        prefs: Preferences,
+        master: MasterResume,
+        report: IngestionReport,
+    ) -> None:
+        self.sessionmaker = sessionmaker
+        self.http = http
+        self.llm = llm
+        self.queue = queue
+        self.settings = settings
+        self.prefs = prefs
+        self.candidate = describe_candidate(master)
+        self.report = report
+        self.counts = report.counts
+        self.boards: dict[BoardKey, list[AtsJob]] = {}
+
+    async def emails(self, gmail: Mailbox) -> None:
+        try:
+            summary = await ingest_alerts(
+                self.sessionmaker, gmail, llm=self.llm, settings=self.settings
+            )
+        except Exception as exc:
+            # Jobs left over from earlier runs still get processed below.
+            log.exception("ingest.emails_failed")
+            self.report.add_error("emails", exc)
+            return
+        self.counts.emails_listed = summary.listed
+        self.counts.emails_already_seen = summary.already_seen
+        self.counts.emails_unrecognized = summary.unrecognized
+        self.counts.emails_failed = summary.failed
+        self.counts.postings = summary.jobs
+
+    async def jobs(self) -> None:
+        # An unscored job is one this pipeline hasn't finished with, whichever run brought it in.
+        async with self.sessionmaker() as session:
+            pending = list(
+                await session.scalars(
+                    select(Job.id)
+                    .where(Job.fit_score.is_(None), Job.closed_at.is_(None))
+                    .order_by(Job.created_at, Job.id)
+                )
+            )
+        for job_id in pending:
+            self.counts.jobs_considered += 1
+            try:
+                await self._process(job_id)
+            except Exception as exc:
+                log.exception("ingest.job_failed", job_id=str(job_id))
+                self.counts.jobs_failed += 1
+                self.report.add_error(f"job {job_id}", exc)
+                async with self.sessionmaker() as session, session.begin():
+                    record_event(
+                        session,
+                        EntityType.JOB,
+                        job_id,
+                        "ingest_failed",
+                        {"error": f"{type(exc).__name__}: {exc}"},
+                    )
+
+    async def _process(self, job_id: uuid.UUID) -> None:
+        async with self.sessionmaker() as session, session.begin():
+            job = await session.get_one(
+                Job, job_id, options=[selectinload(Job.company), selectinload(Job.sources)]
+            )
+            # Checked before the ATS lookup as well, so a role ruled out by its title costs no
+            # requests; the description the ATS adds can still rule it out afterwards.
+            rejection = prefilter(self.prefs, job)
+            if rejection is None and job.ats_job_id is None:
+                outcome, match = await self._resolve(session, job)
+                if outcome is Linked.MERGED:
+                    self.counts.duplicates_merged += 1
+                    return
+                rejection = prefilter(self.prefs, job)
+                # The alert's title can leave out what the ATS spells out, like "Senior".
+                if rejection is None and match and (ats := excluded_title(self.prefs, match.title)):
+                    rejection = f"ATS {ats}"
+            if rejection is not None:
+                job.fit_score = 0.0
+                record_event(
+                    session,
+                    EntityType.JOB,
+                    job.id,
+                    "fit_scored",
+                    {"score": 0.0, "rejected": rejection},
+                )
+                self.counts.prefiltered += 1
+                return
+            if job.ats_job_id is None:
+                self.counts.platform_only += 1
+            else:
+                self.counts.ats_matched += 1
+
+        # The LLM call runs with no transaction open; a failure leaves the job unscored for the
+        # next run, while the ATS match above is already kept.
+        fit = await score_fit(
+            self.llm,
+            self.settings.llm_model_fast,
+            prefs=self.prefs,
+            candidate=self.candidate,
+            job=job,
+            company=job.company.name,
+        )
+        async with self.sessionmaker() as session, session.begin():
+            await session.execute(update(Job).where(Job.id == job.id).values(fit_score=fit.score))
+            record_event(session, EntityType.JOB, job.id, "fit_scored", fit.model_dump())
+        self.counts.scored += 1
+        if fit.score < self.prefs.min_fit_score:
+            self.counts.below_min += 1
+
+    async def _resolve(self, session: AsyncSession, job: Job) -> tuple[Linked, AtsJob | None]:
+        found = await discover_company_ats(session, self.http, job.company, settings=self.settings)
+        if found is None or found[0] is AtsProvider.OTHER:
+            return Linked.UNMATCHED, None
+        provider, slug = found
+        candidates = await self._board(provider, slug, job.title)
+        if not candidates:
+            return Linked.UNMATCHED, None
+
+        # A company or title the LLM read out of an alert may be made up, so only an exact
+        # id or URL may tie it to a listing.
+        guessed = bool(job.sources) and all(s.raw.get("confidence") == "low" for s in job.sources)
+        threshold = 1.0 if guessed else self.settings.ats_match_threshold
+        resolution = resolve(_as_posting(job), candidates, threshold=threshold)
+        payload: dict[str, Any] = {
+            "provider": provider,
+            "slug": slug,
+            "ats_job_id": resolution.job.job_id if resolution.job else None,
+            "confidence": resolution.confidence,
+            "reasons": list(resolution.reasons),
+        }
+        if resolution.job is None:
+            record_event(
+                session, EntityType.JOB, job.id, "ats_resolved", payload | {"outcome": "unmatched"}
+            )
+            return Linked.UNMATCHED, None
+        match = await self._described(resolution.job)
+
+        twin = await session.scalar(
+            select(Job).where(
+                Job.ats_provider == match.provider, Job.ats_job_id == match.job_id, Job.id != job.id
+            )
+        )
+        if twin is None:
+            outcome, owner = Linked.LINKED, job.id
+            job.ats_provider = match.provider
+            job.ats_job_id = match.job_id
+            job.apply_url = match.apply_url
+            job.description = match.description_text or job.description
+            job.posted_at = job.posted_at or match.posted_at
+            await session.flush()
+        elif await _merge(session, job, twin):
+            outcome, owner = Linked.MERGED, twin.id
+        else:
+            outcome, owner = Linked.KEPT_APART, job.id
+            payload["duplicate_of"] = str(twin.id)
+        record_event(session, EntityType.JOB, owner, "ats_resolved", payload | {"outcome": outcome})
+        return outcome, match
+
+    async def _board(self, provider: AtsProvider, slug: str, title: str) -> list[AtsJob]:
+        # Workday boards are searched per title instead of being listed in full.
+        search = title if provider is AtsProvider.WORKDAY else None
+        key = (provider, slug, search)
+        if key not in self.boards:
+            try:
+                self.boards[key] = await fetch_jobs(self.http, provider, slug, search=search)
+            except Exception as exc:
+                # Treated as no match: the job still goes through the platform, it just isn't
+                # linked to the ATS. Cached so a broken board costs one request per run.
+                log.warning("ingest.board_failed", provider=provider, slug=slug, error=str(exc))
+                self.boards[key] = []
+        return self.boards[key]
+
+    async def _described(self, match: AtsJob) -> AtsJob:
+        try:
+            return await with_description(self.http, match)
+        except (httpx.HTTPError, BlockedHostError) as exc:
+            log.warning("ingest.description_failed", ats_job_id=match.job_id, error=str(exc))
+            return match
+
+    async def apply(self) -> None:
+        try:
+            await self._create_applications()
+            await self._enqueue_tailoring()
+        except Exception as exc:
+            log.exception("ingest.apply_failed")
+            self.report.add_error("apply", exc)
+
+    async def _create_applications(self) -> None:
+        start_of_day = datetime.combine(
+            datetime.now(self.prefs.zone).date(), time.min, tzinfo=self.prefs.zone
+        )
+        unapplied = ~exists().where(Application.job_id == Job.id)
+        async with self.sessionmaker() as session:
+            used = await session.scalar(
+                select(func.count())
+                .select_from(Application)
+                .where(Application.created_at >= start_of_day)
+            )
+            eligible = list(
+                await session.scalars(
+                    select(Job.id)
+                    .where(
+                        Job.fit_score >= self.prefs.min_fit_score,
+                        Job.closed_at.is_(None),
+                        unapplied,
+                    )
+                    .order_by(Job.fit_score.desc(), Job.created_at, Job.id)
+                )
+            )
+        room = max(self.prefs.daily_caps.applications_per_day - (used or 0), 0)
+        self.counts.over_cap = max(len(eligible) - room, 0)
+
+        for job_id in eligible[:room]:
+            try:
+                async with self.sessionmaker() as session, session.begin():
+                    await self._apply_to(session, job_id)
+            except Exception as exc:
+                log.exception("ingest.application_failed", job_id=str(job_id))
+                self.report.add_error(f"applying to job {job_id}", exc)
+
+    async def _apply_to(self, session: AsyncSession, job_id: uuid.UUID) -> None:
+        job = await session.get_one(Job, job_id)
+        # Only a confident ATS match sets ats_job_id; everything else is applied to on the
+        # platform it was found on, with the user driving.
+        channel = ApplicationChannel.ATS if job.ats_job_id else ApplicationChannel.COPILOT
+        app = await create_application(session, job, channel)
+        if app is None:
+            return
+        reason = f"fit score {job.fit_score:.2f}"
+        await transition_application(
+            session, app, ApplicationStatus.MATCHED, reason=reason, actor="ingest"
+        )
+        self.counts.applied += 1
+
+    async def _enqueue_tailoring(self) -> None:
+        # Every matched application, not just today's, so one whose enqueue was lost (Redis down
+        # right after the commit) is picked up again. The queue dedupes ones already waiting.
+        async with self.sessionmaker() as session:
+            matched = list(
+                await session.scalars(
+                    select(Application.id)
+                    .where(Application.status == ApplicationStatus.MATCHED)
+                    .order_by(Application.created_at)
+                )
+            )
+        for app_id in matched:
+            if await enqueue_tailor(self.queue, app_id):
+                self.counts.tailor_enqueued += 1
+
+
+def _as_posting(job: Job) -> JobPosting:
+    seen = job.sources[0] if job.sources else None
+    return JobPosting(
+        company_name=job.company.name,
+        title=job.title,
+        apply_url=job.apply_url,
+        source=seen.source if seen else JobSource.MANUAL,
+        external_id=seen.external_id if seen else str(job.id),
+        url=seen.url if seen else job.apply_url,
+        location=job.location,
+        workplace=job.workplace,
+        posted_at=job.posted_at,
+    )
+
+
+async def _merge(session: AsyncSession, duplicate: Job, keeper: Job) -> bool:
+    # The ATS says both rows are one listing, e.g. alerts that spelled the title differently.
+    if await session.scalar(select(exists().where(Application.job_id == duplicate.id))):
+        return False
+    await session.execute(
+        update(JobSourceRecord)
+        .where(JobSourceRecord.job_id == duplicate.id)
+        .values(job_id=keeper.id)
+    )
+    record_event(session, EntityType.JOB, keeper.id, "merged", {"duplicate_id": str(duplicate.id)})
+    # A bulk delete: deleting through the ORM would null out the sources it still has loaded.
+    await session.execute(delete(Job).where(Job.id == duplicate.id))
+    return True

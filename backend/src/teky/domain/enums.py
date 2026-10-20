@@ -59,3 +59,4 @@ class EntityType(StrEnum):
     APPLICATION = "application"
     OUTREACH = "outreach"
     REVIEW_ITEM = "review_item"
+    INGEST_RUN = "ingest_run"

@@ -13,3 +13,9 @@ async def enqueue_tailor(queue: JobQueue, application_id: uuid.UUID) -> bool:
     # The job id dedupes double clicks; the task keeps no result, so the id frees up once it ends.
     job = await queue.enqueue_job("tailor", str(application_id), _job_id=f"tailor:{application_id}")
     return job is not None
+
+
+async def enqueue_ingest_now(queue: JobQueue) -> bool:
+    """Return False when a manual run is already queued or running."""
+    job = await queue.enqueue_job("ingest_now", _job_id="ingest_now")
+    return job is not None

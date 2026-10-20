@@ -7,7 +7,7 @@ from anthropic.types.beta import BetaMessage, BetaTextBlockParam
 from pydantic import BaseModel, ValidationError
 
 from teky.config import Settings
-from teky.llm.base import LLMError, Message
+from teky.llm.base import LLMError, LLMUnavailable, Message
 
 log = structlog.get_logger()
 
@@ -77,7 +77,7 @@ class AnthropicLLM:
                 fallbacks="default",
             )
         except anthropic.APIError as exc:
-            raise LLMError(f"{model} request failed: {exc}") from exc
+            raise LLMUnavailable(f"{model} request failed: {exc}") from exc
 
         usage = response.usage
         log.info(

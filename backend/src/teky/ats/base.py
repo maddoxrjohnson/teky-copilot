@@ -1,0 +1,101 @@
+import re
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from html import unescape
+from html.parser import HTMLParser
+from typing import Any
+
+from teky.domain.enums import AtsProvider, Workplace
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AtsJob:
+    provider: AtsProvider
+    slug: str
+    job_id: str
+    title: str
+    location: str | None
+    workplace: Workplace
+    description_text: str | None
+    apply_url: str
+    posted_at: datetime | None
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class Board:
+    provider: AtsProvider
+    slug: str
+    # Only some providers say whose board it is; discovery leans on it when they do.
+    company_name: str | None = None
+
+
+_BLOCK_TAGS = frozenset(
+    {"p", "div", "br", "ul", "ol", "tr", "section", "h1", "h2", "h3", "h4", "h5", "h6"}
+)
+_SKIP_TAGS = frozenset({"script", "style"})
+_BLANK_RUNS = re.compile(r"\n{3,}")
+
+
+class _TextExtractor(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self._skipping = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _SKIP_TAGS:
+            self._skipping += 1
+        elif tag == "li":
+            self.parts.append("\n- ")
+        elif tag in _BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _SKIP_TAGS:
+            self._skipping = max(self._skipping - 1, 0)
+        elif tag in _BLOCK_TAGS or tag == "li":
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if not self._skipping:
+            self.parts.append(data)
+
+
+def html_to_text(markup: str | None) -> str | None:
+    if not markup:
+        return None
+    # Greenhouse double-encodes: the JSON holds "&lt;p&gt;", so the tags only appear once
+    # unescaped. Unescaping plain HTML first is harmless apart from literal "&lt;" in prose.
+    if "<" not in markup and "&lt;" in markup:
+        markup = unescape(markup)
+    parser = _TextExtractor()
+    parser.feed(markup)
+    parser.close()
+    lines = (" ".join(line.split()) for line in "".join(parser.parts).splitlines())
+    text = _BLANK_RUNS.sub("\n\n", "\n".join(lines)).strip()
+    return text or None
+
+
+def workplace_from_text(*values: str | None) -> Workplace:
+    text = " ".join(v for v in values if v).casefold()
+    if "hybrid" in text:
+        return Workplace.HYBRID
+    if "remote" in text:
+        return Workplace.REMOTE
+    if "on-site" in text or "onsite" in text or "on site" in text or "in office" in text:
+        return Workplace.ONSITE
+    return Workplace.UNKNOWN
+
+
+def parse_timestamp(value: str | float | None) -> datetime | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, int | float):
+        # Lever sends epoch milliseconds.
+        return datetime.fromtimestamp(value / 1000, UTC)
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)

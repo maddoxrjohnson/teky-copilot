@@ -1,0 +1,63 @@
+{
+  "id": "744000000002",
+  "name": "Software Engineer I",
+  "uuid": "0b8c0e1e-0000-4000-8000-000000000002",
+  "refNumber": "REF2",
+  "company": {
+    "identifier": "Globex",
+    "name": "Globex Corporation"
+  },
+  "releasedDate": "2026-10-03T14:02:11.000Z",
+  "location": {
+    "city": "Dallas",
+    "region": "TX",
+    "country": "us",
+    "remote": false,
+    "fullLocation": "Dallas, TX, United States"
+  },
+  "industry": {
+    "id": "computer_software",
+    "label": "Computer Software"
+  },
+  "department": {},
+  "function": {
+    "id": "engineering",
+    "label": "Engineering"
+  },
+  "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+  },
+  "experienceLevel": {
+    "id": "entry_level",
+    "label": "Entry Level"
+  },
+  "customField": [],
+  "ref": "https://api.smartrecruiters.com/v1/companies/Globex/postings/744000000002",
+  "language": {
+    "code": "en",
+    "label": "English"
+  },
+  "applyUrl": "https://jobs.smartrecruiters.com/Globex/744000000002-software-engineer-i?oga=true",
+  "postingUrl": "https://jobs.smartrecruiters.com/Globex/744000000002-software-engineer-i",
+  "jobAd": {
+    "sections": {
+      "companyDescription": {
+        "title": "Company Description",
+        "text": "<p>Globex makes everything.</p>"
+      },
+      "jobDescription": {
+        "title": "Job Description",
+        "text": "<p>Write <b>Java</b> services.</p>"
+      },
+      "qualifications": {
+        "title": "Qualifications",
+        "text": "<ul><li>BS in CS</li></ul>"
+      },
+      "additionalInformation": {
+        "title": "Additional Information",
+        "text": ""
+      }
+    }
+  }
+}

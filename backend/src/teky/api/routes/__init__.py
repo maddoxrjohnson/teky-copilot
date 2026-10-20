@@ -1,10 +1,19 @@
 from fastapi import APIRouter
 
-from teky.api.routes import applications, companies, events, jobs, outreach, resume, reviews
+from teky.api.routes import (
+    applications,
+    companies,
+    events,
+    ingest,
+    jobs,
+    outreach,
+    resume,
+    reviews,
+)
 from teky.api.schemas.common import ErrorBody
 
 _ERRORS = {code: {"model": ErrorBody} for code in (404, 409, 422)}
 
 api_router = APIRouter(prefix="/api", responses=_ERRORS)  # type: ignore[arg-type]
-for module in (companies, jobs, applications, reviews, outreach, resume, events):
+for module in (companies, jobs, applications, reviews, outreach, resume, events, ingest):
     api_router.include_router(module.router)

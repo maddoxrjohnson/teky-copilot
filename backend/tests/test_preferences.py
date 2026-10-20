@@ -1,0 +1,35 @@
+from pathlib import Path
+
+import pytest
+
+from teky.config import REPO_ROOT
+from teky.preferences import PreferencesError, load_preferences
+
+
+def test_the_example_file_loads() -> None:
+    prefs = load_preferences(REPO_ROOT / "preferences.example.yaml")
+    assert "senior" in prefs.excluded_keywords.title
+    assert prefs.daily_caps.applications_per_day == 10
+    assert prefs.zone.key == "America/New_York"
+
+
+def test_a_missing_file_says_where_to_start(tmp_path: Path) -> None:
+    with pytest.raises(PreferencesError, match=r"copy preferences\.example\.yaml"):
+        load_preferences(tmp_path / "preferences.yaml")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "titles: []\n",
+        "titles: [Engineer]\nmin_fit_score: 1.5\n",
+        "titles: [Engineer]\ntimezone: Mars/Olympus\n",
+        "titles: [Engineer]\nexclude: [senior]\n",
+        "titles: [Engineer\n",
+    ],
+)
+def test_invalid_files_are_rejected(tmp_path: Path, body: str) -> None:
+    path = tmp_path / "preferences.yaml"
+    path.write_text(body)
+    with pytest.raises(PreferencesError, match="is invalid"):
+        load_preferences(path)

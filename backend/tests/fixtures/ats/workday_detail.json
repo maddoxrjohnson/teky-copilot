@@ -1,0 +1,29 @@
+{
+  "jobPostingInfo": {
+    "id": "c0ffee00c0ffee00c0ffee00c0ffee00",
+    "title": "Software Engineer - New Grad",
+    "jobDescription": "<p>Join <b>Initech</b>.</p><ul><li>C++</li></ul>",
+    "location": "Seattle, WA",
+    "postedOn": "Posted 3 Days Ago",
+    "startDate": "2026-10-17",
+    "timeType": "Full time",
+    "jobReqId": "R0145521",
+    "jobPostingId": "Software-Engineer---New-Grad_R0145521",
+    "jobPostingSiteId": "External",
+    "country": {
+      "descriptor": "United States of America",
+      "id": "bc33aa3152ec42d4995f4791a106ed09"
+    },
+    "canApply": true,
+    "posted": true,
+    "includeResumeParsing": true,
+    "externalUrl": "https://initech.wd5.myworkdayjobs.com/External/job/Seattle-WA/Software-Engineer---New-Grad_R0145521",
+    "remoteType": "Hybrid"
+  },
+  "hiringOrganization": {
+    "name": "Initech",
+    "url": ""
+  },
+  "similarJobs": [],
+  "userAuthenticated": false
+}

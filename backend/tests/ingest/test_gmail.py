@@ -1,0 +1,186 @@
+import base64
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import InstalledAppFlow
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.config import Settings
+from teky.ingest.gmail import (
+    PROVIDER,
+    SCOPES,
+    GmailAuthError,
+    GmailClient,
+    alert_query,
+    load_credentials,
+    run_consent_flow,
+    save_credentials,
+)
+from teky.ingest.message import parse_rfc822
+from teky.ingest.service import open_gmail
+from teky.ingest.tokens import TokenCipher, save_token
+from tests.ingest.samples import EMAILS
+
+
+class FakeRequest:
+    def __init__(self, response: dict[str, Any]) -> None:
+        self.response = response
+
+    def execute(self) -> dict[str, Any]:
+        return self.response
+
+
+class FakeMessages:
+    def __init__(self, pages: list[dict[str, Any]], raw: dict[str, dict[str, Any]]) -> None:
+        self.pages = pages
+        self.raw = raw
+        self.list_calls: list[dict[str, Any]] = []
+
+    def list(self, **kwargs: Any) -> FakeRequest:
+        self.list_calls.append(kwargs)
+        return FakeRequest(self.pages[len(self.list_calls) - 1])
+
+    def get(self, *, userId: str, id: str, format: str) -> FakeRequest:
+        assert (userId, format) == ("me", "raw")
+        return FakeRequest(self.raw[id])
+
+
+class FakeService:
+    def __init__(self, messages: FakeMessages) -> None:
+        self._messages = messages
+
+    def users(self) -> "FakeService":
+        return self
+
+    def messages(self) -> FakeMessages:
+        return self._messages
+
+
+def credentials(token: str = "access") -> Credentials:
+    return Credentials(  # type: ignore[no-untyped-call]
+        token=token,
+        refresh_token="refresh",
+        client_id="client",
+        client_secret="secret",
+        token_uri="https://oauth2.googleapis.com/token",
+        scopes=list(SCOPES),
+    )
+
+
+def test_alert_query_uses_label_and_lookback(settings: Settings) -> None:
+    assert alert_query(settings) == "label:teky-alerts newer_than:14d"
+    spaced = settings.model_copy(update={"gmail_alert_label": "job alerts"})
+    assert alert_query(spaced) == 'label:"job alerts" newer_than:14d'
+
+
+async def test_lists_every_page_of_message_ids() -> None:
+    messages = FakeMessages(
+        [
+            {"messages": [{"id": "a"}, {"id": "b"}], "nextPageToken": "p2"},
+            {"messages": [{"id": "c"}]},
+        ],
+        {},
+    )
+    client = GmailClient(credentials(), service=FakeService(messages))
+    assert await client.list_message_ids("label:x") == ["a", "b", "c"]
+    assert [call["pageToken"] for call in messages.list_calls] == [None, "p2"]
+    assert messages.list_calls[0]["q"] == "label:x"
+
+
+async def test_get_message_decodes_raw_rfc822() -> None:
+    raw = (EMAILS / "linkedin.synthetic.eml").read_bytes()
+    encoded = base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    messages = FakeMessages([], {"m1": {"raw": encoded, "internalDate": "1792418531000"}})
+    client = GmailClient(credentials(), service=FakeService(messages))
+
+    message = await client.get_message("m1")
+
+    assert message.gmail_id == "m1"
+    assert message.sender == "jobalerts-noreply@linkedin.com"
+    assert message.sender_name == "LinkedIn Job Alerts"
+    assert message.subject.startswith('"software engineer": Northwind Robotics')
+    assert message.date == datetime(2026, 10, 19, 14, 2, 11, tzinfo=UTC)
+    assert message.html is not None
+    assert "Senior Backend Engineer" in message.html
+    assert message.text is not None
+    assert message.text.startswith("Your job alert")
+
+
+def test_refreshed_notices_a_new_access_token() -> None:
+    creds = credentials()
+    client = GmailClient(creds, service=FakeService(FakeMessages([], {})))
+    assert not client.refreshed
+    creds.token = "rotated"
+    assert client.refreshed
+
+
+def test_message_date_falls_back_to_gmail_receipt_time() -> None:
+    received = datetime(2026, 10, 20, 7, tzinfo=UTC)
+    raw = b"From: alerts@hiring.cafe\r\nSubject: Jobs\r\n\r\nhello\r\n"
+    message = parse_rfc822(raw, gmail_id="x", received_at=received)
+    assert (message.date, message.text, message.html) == (received, "hello\r\n", None)
+
+
+class FakeFlow:
+    def __init__(self, granted: Credentials) -> None:
+        self.granted = granted
+        self.kwargs: dict[str, Any] = {}
+
+    def run_local_server(self, **kwargs: Any) -> Credentials:
+        self.kwargs = kwargs
+        return self.granted
+
+
+def test_consent_is_forced_so_google_sends_a_refresh_token(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, tmp_path: Path
+) -> None:
+    secrets = tmp_path / "client.json"
+    secrets.write_text("{}")
+    flow = FakeFlow(credentials())
+    monkeypatch.setattr(InstalledAppFlow, "from_client_secrets_file", lambda *a, **k: flow)
+
+    run_consent_flow(settings.model_copy(update={"google_client_secrets": secrets}))
+    assert flow.kwargs["prompt"] == "consent"
+
+    flow.granted = Credentials(token="access")  # type: ignore[no-untyped-call]
+    with pytest.raises(GmailAuthError, match="no refresh token"):
+        run_consent_flow(settings.model_copy(update={"google_client_secrets": secrets}))
+
+
+@pytest.mark.db
+async def test_a_stored_token_without_a_refresh_token_asks_for_consent(
+    db: AsyncSession, settings: Settings
+) -> None:
+    cipher = TokenCipher(settings.model_copy(update={"secret_key": SecretStr("k")}))
+    await save_token(db, cipher, PROVIDER, '{"token": "access"}', SCOPES)
+
+    with pytest.raises(GmailAuthError, match="run `teky auth gmail`"):
+        await load_credentials(db, cipher)
+
+
+@pytest.mark.db
+async def test_a_refreshed_token_is_saved_for_the_next_run(
+    committed: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keyed = settings.model_copy(update={"secret_key": SecretStr("k")})
+    cipher = TokenCipher(keyed)
+    async with committed() as session, session.begin():
+        await save_credentials(session, cipher, credentials("stale"))
+    service = FakeService(FakeMessages([], {}))
+    monkeypatch.setattr(
+        "teky.ingest.service.GmailClient", lambda creds: GmailClient(creds, service=service)
+    )
+
+    async with open_gmail(committed, keyed) as gmail:
+        # What google-auth does in place when it refreshes an expired token.
+        gmail.credentials.token = "fresh"
+
+    async with committed() as session:
+        loaded = await load_credentials(session, cipher)
+    assert (loaded.token, loaded.refresh_token) == ("fresh", "refresh")

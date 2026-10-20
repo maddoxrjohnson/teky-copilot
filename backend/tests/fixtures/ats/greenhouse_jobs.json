@@ -1,0 +1,36 @@
+{
+  "jobs": [
+    {
+      "absolute_url": "https://boards.greenhouse.io/acmerobotics/jobs/4012345007",
+      "data_compliance": [{"type": "gdpr", "requires_consent": false, "retention_period": null}],
+      "internal_job_id": 2034567007,
+      "location": {"name": "San Francisco, CA"},
+      "metadata": [{"id": 7811, "name": "Employment Type", "value": "Full-time", "value_type": "single_select"}],
+      "id": 4012345007,
+      "updated_at": "2026-10-14T12:31:09-04:00",
+      "requisition_id": "ENG-112",
+      "title": "Software Engineer, New Grad ",
+      "first_published": "2026-10-10T09:00:00-04:00",
+      "company_name": "Acme Robotics",
+      "content": "&lt;div class=&quot;content-intro&quot;&gt;&lt;p&gt;Acme builds &lt;strong&gt;warehouse robots&lt;/strong&gt; &amp;amp; the software that runs them.&lt;/p&gt;&lt;/div&gt;&lt;h3&gt;What you&amp;#39;ll do&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Ship Python services&lt;/li&gt;&lt;li&gt;Own fleet telemetry&lt;/li&gt;&lt;/ul&gt;&lt;script&gt;track()&lt;/script&gt;",
+      "departments": [{"id": 401, "name": "Engineering", "child_ids": [], "parent_id": null}],
+      "offices": [{"id": 77, "name": "San Francisco", "location": "San Francisco, CA", "child_ids": [], "parent_id": null}]
+    },
+    {
+      "absolute_url": "https://boards.greenhouse.io/acmerobotics/jobs/4012399007",
+      "internal_job_id": 2034599007,
+      "location": {"name": "Remote - US"},
+      "metadata": null,
+      "id": 4012399007,
+      "updated_at": "2026-09-02T08:00:00-04:00",
+      "requisition_id": "ENG-090",
+      "title": "Senior Software Engineer, Platform",
+      "first_published": null,
+      "company_name": "Acme Robotics",
+      "content": "&lt;p&gt;Lead our platform team.&lt;/p&gt;",
+      "departments": [],
+      "offices": []
+    }
+  ],
+  "meta": {"total": 2}
+}

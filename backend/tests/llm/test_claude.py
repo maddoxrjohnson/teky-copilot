@@ -9,7 +9,7 @@ import structlog.testing
 from pydantic import BaseModel, ConfigDict
 
 from teky.config import Settings
-from teky.llm.base import LLMError
+from teky.llm.base import LLMError, LLMUnavailable
 from teky.llm.claude import AnthropicLLM
 
 
@@ -118,15 +118,16 @@ async def test_uncached_system_prompts_have_no_cache_marker() -> None:
 async def test_unusable_replies_raise(reply: dict[str, Any], error: str) -> None:
     llm = make_llm(lambda _: httpx2.Response(200, json=reply))
 
-    with pytest.raises(LLMError, match=error):
+    with pytest.raises(LLMError, match=error) as raised:
         await ask(llm)
+    assert not isinstance(raised.value, LLMUnavailable)
 
 
 async def test_api_errors_raise_after_the_sdk_gives_up() -> None:
     error = {"type": "error", "error": {"type": "invalid_request_error", "message": "bad model"}}
     llm = make_llm(lambda _: httpx2.Response(400, json=error))
 
-    with pytest.raises(LLMError, match="bad model"):
+    with pytest.raises(LLMUnavailable, match="bad model"):
         await ask(llm)
 
 

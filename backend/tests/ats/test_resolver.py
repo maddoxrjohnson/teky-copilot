@@ -1,0 +1,197 @@
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from teky.ats import AtsJob, resolve
+from teky.ats.resolver import location_agreement, title_similarity
+from teky.domain.enums import AtsProvider, JobSource, Workplace
+from tests.factories import posting
+
+THRESHOLD = 0.82
+SEEN = datetime(2026, 10, 18, tzinfo=UTC)
+
+
+def ats_job(title: str, location: str | None = "San Francisco, CA", **overrides: Any) -> AtsJob:
+    fields: dict[str, Any] = {
+        "provider": AtsProvider.GREENHOUSE,
+        "slug": "acme",
+        "job_id": title + str(location),
+        "title": title,
+        "location": location,
+        "workplace": Workplace.UNKNOWN,
+        "description_text": None,
+        "apply_url": f"https://boards.greenhouse.io/acme/jobs/{abs(hash(title + str(location)))}",
+        "posted_at": None,
+    }
+    return AtsJob(**(fields | overrides))
+
+
+def alert(title: str, location: str | None = "San Francisco, CA", **overrides: Any) -> Any:
+    return posting(
+        title=title,
+        location=location,
+        source=JobSource.LINKEDIN,
+        apply_url="https://www.linkedin.com/jobs/view/1",
+        url="https://www.linkedin.com/jobs/view/1",
+        **overrides,
+    )
+
+
+@dataclass(frozen=True)
+class Case:
+    title: str
+    location: str | None
+    candidate_title: str
+    candidate_location: str | None
+    matches: bool
+
+
+CASES = [
+    Case("Software Engineer", "San Francisco, CA", "Software Engineer", "San Francisco, CA", True),
+    Case("Software Engineer I", "San Francisco, CA", "Software Engineer, New Grad", None, True),
+    Case("Software Engineer - New Grad", "Seattle, WA", "Software Engineer I", "Seattle, WA", True),
+    Case("Sr. Backend Engineer", "Remote", "Senior Backend Engineer", "Remote - US", True),
+    Case("SWE Intern (Summer 2027)", "NYC", "Software Engineer Intern, Summer 2027",
+         "New York, NY", True),
+    Case("ML Engineer", "Remote", "Machine Learning Engineer", "Remote (United States)", True),
+    Case("Platform Software Engineer", "Austin, TX", "Software Engineer, Platform", "Austin, Texas",
+         True),
+    Case("Software Engineer", "San Francisco, CA", "Software Engineer",
+         "US-CA-San Francisco", True),
+    Case("Software Engineer, Backend", None, "Software Engineer - Backend", "New York, NY", True),
+    # Level clashes: the same words at another level are another job.
+    Case("Senior Software Engineer", "San Francisco, CA", "Software Engineer, New Grad",
+         "San Francisco, CA", False),
+    Case("Software Engineer II", "San Francisco, CA", "Software Engineer III",
+         "San Francisco, CA", False),
+    Case("Software Engineer Intern", "San Francisco, CA", "Software Engineer",
+         "San Francisco, CA", False),
+    Case("Staff Software Engineer", "San Francisco, CA", "Senior Software Engineer",
+         "San Francisco, CA", False),
+    Case("Software Engineer", "San Francisco, CA", "Senior Software Engineer",
+         "San Francisco, CA", False),
+    # Same level, different job.
+    Case("Software Engineer, Backend", "San Francisco, CA", "Software Engineer, Frontend",
+         "San Francisco, CA", False),
+    Case("Software Engineer", "San Francisco, CA", "Software Engineer, Machine Learning",
+         "San Francisco, CA", False),
+    Case("Data Engineer", "Austin, TX", "Data Scientist", "Austin, TX", False),
+    Case("Software Engineer", "San Francisco, CA", "Engineering Manager", "San Francisco, CA",
+         False),
+    # A longer title is another role, even with nothing else to choose from.
+    Case("Security Engineer", "Austin, TX", "Security Engineer Manager", "Austin, TX", False),
+    Case("Machine Learning Engineer", "Austin, TX", "Machine Learning Engineer Manager",
+         "Austin, TX", False),
+    Case("Software Engineer", "Austin, TX", "Software Engineer, Android", "Austin, TX", False),
+    Case("Software Engineer", "Austin, TX", "Software Engineer, Tools", "Austin, TX", False),
+    Case("Software Engineer, ML", "Austin, TX", "Software Engineer, ML Infrastructure",
+         "Austin, TX", False),
+    Case("Software Engineer, iOS", "Austin, TX", "Software Engineer, Android", "Austin, TX",
+         False),
+    # Same title somewhere else.
+    Case("Software Engineer", "Austin, TX", "Software Engineer", "London, United Kingdom", False),
+    Case("Software Engineer", "San Diego, CA", "Software Engineer", "San Francisco, CA", False),
+    Case("Software Engineer", "Portland, OR", "Software Engineer", "Portland, ME", False),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "case", CASES, ids=[f"{c.title} @ {c.location} ~ {c.candidate_title}" for c in CASES]
+)
+def test_resolve(case: Case) -> None:
+    # Posted the same day, the most a date can add, so the title has to hold up on its own.
+    candidate = ats_job(case.candidate_title, case.candidate_location, posted_at=SEEN)
+    result = resolve(
+        alert(case.title, case.location, posted_at=SEEN), [candidate], threshold=THRESHOLD
+    )
+    assert (result.job is not None) == case.matches, result.reasons
+    assert 0.0 <= result.confidence <= 1.0
+
+
+def test_picks_the_right_level_among_siblings() -> None:
+    board = [
+        ats_job("Senior Software Engineer"),
+        ats_job("Software Engineer, New Grad"),
+        ats_job("Staff Software Engineer"),
+        ats_job("Software Engineer Intern"),
+    ]
+    result = resolve(alert("Software Engineer I"), board, threshold=THRESHOLD)
+    assert result.job is not None
+    assert result.job.title == "Software Engineer, New Grad"
+
+
+def test_picks_the_right_city_among_siblings() -> None:
+    board = [ats_job("Software Engineer", city) for city in ("Austin, TX", "Seattle, WA")]
+    result = resolve(alert("Software Engineer", "Seattle, WA"), board, threshold=THRESHOLD)
+    assert result.job is not None
+    assert result.job.location == "Seattle, WA"
+
+
+def test_same_title_in_two_cities_without_a_location_is_ambiguous() -> None:
+    board = [ats_job("Software Engineer", city) for city in ("Austin, TX", "Seattle, WA")]
+    result = resolve(alert("Software Engineer", None), board, threshold=THRESHOLD)
+    assert result.job is None
+    assert any("ambiguous" in reason for reason in result.reasons)
+
+
+def test_ats_id_is_decisive() -> None:
+    job = ats_job("Totally Different Title", "Mars", job_id="4012345007")
+    result = resolve(
+        alert("Software Engineer", ats_provider=AtsProvider.GREENHOUSE, ats_job_id="4012345007"),
+        [ats_job("Software Engineer"), job],
+        threshold=THRESHOLD,
+    )
+    assert (result.job, result.confidence) == (job, 1.0)
+
+
+def test_recency_breaks_a_tie_toward_the_fresh_posting() -> None:
+    stale = ats_job("Software Engineer", job_id="old", posted_at=SEEN - timedelta(days=200))
+    fresh = ats_job("Software Engineer", job_id="new", posted_at=SEEN - timedelta(days=1))
+    result = resolve(alert("Software Engineer", posted_at=SEEN), [stale, fresh], threshold=0.5)
+    assert result.job is fresh
+
+
+def test_threshold_defaults_to_settings() -> None:
+    result = resolve(alert("Software Engineer"), [ats_job("Software Engineer, Backend")])
+    assert result.job is None
+    assert any("below 0.82" in reason for reason in result.reasons)
+
+
+def test_nothing_to_compare() -> None:
+    assert resolve(alert("Software Engineer"), []).job is None
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "low", "high"),
+    [
+        ("Software Engineer", "software engineer", 1.0, 1.0),
+        ("Full-Stack Engineer", "Fullstack Engineer", 1.0, 1.0),
+        ("Software Engineer (Remote, US)", "Software Engineer", 1.0, 1.0),
+        ("Senior Software Engineer", "Software Engineer, New Grad", 0.0, 0.6),
+        ("Software Engineer I", "Software Engineer", 0.9, 0.99),
+    ],
+)
+def test_title_similarity(a: str, b: str, low: float, high: float) -> None:
+    score, _ = title_similarity(a, b)
+    assert low <= score <= high
+
+
+@pytest.mark.parametrize(
+    ("a", "wa", "b", "wb", "expected"),
+    [
+        ("San Francisco, CA", Workplace.UNKNOWN, "San Francisco, California, USA",
+         Workplace.UNKNOWN, 1.0),
+        ("Remote", Workplace.REMOTE, None, Workplace.REMOTE, 1.0),
+        (None, Workplace.UNKNOWN, "Boston, MA", Workplace.UNKNOWN, 0.7),
+        ("New York, NY or Remote", Workplace.UNKNOWN, "Remote - US", Workplace.UNKNOWN, 1.0),
+        ("Boston, MA", Workplace.UNKNOWN, "Austin, TX", Workplace.UNKNOWN, 0.0),
+        ("California", Workplace.UNKNOWN, "San Jose, CA", Workplace.UNKNOWN, 0.85),
+        ("Remote", Workplace.REMOTE, "Chicago, IL", Workplace.ONSITE, 0.4),
+    ],
+)  # fmt: skip
+def test_location_agreement(
+    a: str | None, wa: Workplace, b: str | None, wb: Workplace, expected: float
+) -> None:
+    assert location_agreement(a, wa, b, wb)[0] == expected

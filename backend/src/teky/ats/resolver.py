@@ -1,0 +1,330 @@
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
+from enum import IntEnum
+from urllib.parse import urlsplit
+
+from rapidfuzz import fuzz
+
+from teky.ats.base import AtsJob
+from teky.config import get_settings
+from teky.domain.enums import Workplace
+from teky.domain.jobs import JobPosting, normalize_text
+
+TITLE_WEIGHT = 0.65
+LOCATION_WEIGHT = 0.25
+RECENCY_WEIGHT = 0.10
+# Two near-equal candidates mean the posting can't tell them apart, e.g. one title in two cities.
+AMBIGUITY_MARGIN = 0.03
+AMBIGUITY_PENALTY = 0.10
+# Location and recency can't rescue a title below this; on their own they are worth 0.35.
+MIN_TITLE = 0.92
+
+
+class Level(IntEnum):
+    INTERN = 0
+    ENTRY = 1
+    MID = 2
+    SENIOR = 3
+    STAFF = 4
+    PRINCIPAL = 5
+    LEAD = 6
+
+
+# Longest phrases first so "new grad" is consumed before "grad" could be.
+_LEVEL_PHRASES: tuple[tuple[str, Level], ...] = (
+    ("university graduate", Level.ENTRY),
+    ("new graduate", Level.ENTRY),
+    ("early career", Level.ENTRY),
+    ("entry level", Level.ENTRY),
+    ("new grad", Level.ENTRY),
+    ("mid level", Level.MID),
+    ("internship", Level.INTERN),
+    ("intern", Level.INTERN),
+    ("co op", Level.INTERN),
+    ("coop", Level.INTERN),
+    ("graduate", Level.ENTRY),
+    ("junior", Level.ENTRY),
+    ("jr", Level.ENTRY),
+    ("i", Level.ENTRY),
+    ("1", Level.ENTRY),
+    ("ii", Level.MID),
+    ("2", Level.MID),
+    ("intermediate", Level.MID),
+    ("senior", Level.SENIOR),
+    ("sr", Level.SENIOR),
+    ("iii", Level.SENIOR),
+    ("3", Level.SENIOR),
+    ("staff", Level.STAFF),
+    ("principal", Level.PRINCIPAL),
+    ("distinguished", Level.PRINCIPAL),
+    ("lead", Level.LEAD),
+)
+_LEVEL_PATTERNS = tuple(
+    (re.compile(rf"\b{re.escape(phrase)}\b"), level) for phrase, level in _LEVEL_PHRASES
+)
+
+# Missing on one side is weaker evidence than a clash, and alerts drop "I" far more often than
+# they drop "Intern".
+_ONE_SIDED_LEVEL_PENALTY = {
+    Level.INTERN: 0.30,
+    Level.ENTRY: 0.04,
+    Level.MID: 0.04,
+    Level.SENIOR: 0.15,
+    Level.STAFF: 0.18,
+    Level.PRINCIPAL: 0.18,
+    Level.LEAD: 0.15,
+}
+_LEVEL_CLASH_FACTOR = 0.55
+
+# Words that make another role out of the same title, like levels do: "Security Engineer" and
+# "Security Engineer Manager" are different jobs.
+_ROLE_WORDS = frozenset(
+    {
+        "manager", "management", "director", "head", "vp", "president", "chief", "contract",
+        "contractor", "freelance", "temporary", "android", "ios", "mobile",
+    }
+)  # fmt: skip
+
+_ABBREVIATIONS = {
+    "swe": "software engineer",
+    "sde": "software development engineer",
+    "eng": "engineer",
+    "engr": "engineer",
+    "ml": "machine learning",
+    "ai": "artificial intelligence",
+    "mgr": "manager",
+    "dev": "developer",
+    "fullstack": "full stack",
+}
+_TITLE_NOISE = frozenset(
+    {"remote", "hybrid", "onsite", "us", "usa", "full", "time", "fulltime", "m", "f", "d", "w"}
+)
+
+# fmt: off
+_US_STATES = {
+    "al": "alabama", "ak": "alaska", "az": "arizona", "ar": "arkansas", "ca": "california",
+    "co": "colorado", "ct": "connecticut", "de": "delaware", "fl": "florida", "ga": "georgia",
+    "hi": "hawaii", "id": "idaho", "il": "illinois", "in": "indiana", "ia": "iowa",
+    "ks": "kansas", "ky": "kentucky", "la": "louisiana", "me": "maine", "md": "maryland",
+    "ma": "massachusetts", "mi": "michigan", "mn": "minnesota", "ms": "mississippi",
+    "mo": "missouri", "mt": "montana", "ne": "nebraska", "nv": "nevada", "nh": "new hampshire",
+    "nj": "new jersey", "nm": "new mexico", "ny": "new york", "nc": "north carolina",
+    "nd": "north dakota", "oh": "ohio", "ok": "oklahoma", "or": "oregon", "pa": "pennsylvania",
+    "ri": "rhode island", "sc": "south carolina", "sd": "south dakota", "tn": "tennessee",
+    "tx": "texas", "ut": "utah", "vt": "vermont", "va": "virginia", "wa": "washington",
+    "wv": "west virginia", "wi": "wisconsin", "wy": "wyoming", "dc": "district of columbia",
+}
+# fmt: on
+_STATE_NAMES = frozenset(_US_STATES.values())
+_CITY_ALIASES = {
+    "nyc": "new york",
+    "new york city": "new york",
+    "sf": "san francisco",
+    "washington d c": "washington",
+    "washington dc": "washington",
+}
+_COUNTRIES = frozenset({"us", "usa", "united states", "united states of america", "america"})
+_ALTERNATIVES = re.compile(r";|\||\s/\s|\bor\b|\n")
+_WORKDAY_LOCATION = re.compile(r"^([A-Z]{2})-([A-Z]{2})-(.+)$")
+
+
+@dataclass(frozen=True, slots=True)
+class Resolution:
+    job: AtsJob | None
+    confidence: float
+    reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Place:
+    remote: bool = False
+    city: str | None = None
+    region: str | None = None
+
+
+def resolve(
+    posting: JobPosting, ats_jobs: Iterable[AtsJob], *, threshold: float | None = None
+) -> Resolution:
+    threshold = get_settings().ats_match_threshold if threshold is None else threshold
+    scored = sorted(
+        (_score(posting, job) for job in ats_jobs), key=lambda r: r.confidence, reverse=True
+    )
+    if not scored:
+        return Resolution(None, 0.0, ("no ATS jobs to compare",))
+
+    best = scored[0]
+    assert best.job is not None
+    confidence, reasons = best.confidence, list(best.reasons)
+    runner_up = next((r for r in scored[1:] if r.job and r.job.job_id != best.job.job_id), None)
+    if (
+        confidence < 1.0
+        and runner_up is not None
+        and runner_up.job is not None
+        and confidence - runner_up.confidence < AMBIGUITY_MARGIN
+    ):
+        confidence -= AMBIGUITY_PENALTY
+        reasons.append(f"ambiguous with {runner_up.job.title!r} ({runner_up.job.location})")
+
+    if confidence < threshold:
+        reasons.append(f"best candidate {best.job.title!r} is below {threshold:.2f}")
+        return Resolution(None, round(confidence, 3), tuple(reasons))
+    return Resolution(best.job, round(confidence, 3), tuple(reasons))
+
+
+def _score(posting: JobPosting, job: AtsJob) -> Resolution:
+    if posting.ats_provider is job.provider and posting.ats_job_id == job.job_id:
+        return Resolution(job, 1.0, ("same ATS job id",))
+    if _same_url(posting.apply_url, job.apply_url) or _same_url(posting.url, job.apply_url):
+        return Resolution(job, 1.0, ("same apply URL",))
+
+    title, title_reasons = title_similarity(posting.title, job.title)
+    place, place_reason = location_agreement(
+        posting.location, posting.workplace, job.location, job.workplace
+    )
+    recent, recent_reason = recency_agreement(posting.posted_at, job.posted_at)
+    if title < MIN_TITLE:
+        title_reasons.append(f"title below {MIN_TITLE:.2f}")
+        title = 0.0
+    # Squaring the title score keeps a strong location from carrying a merely similar title.
+    confidence = TITLE_WEIGHT * title**2 + LOCATION_WEIGHT * place + RECENCY_WEIGHT * recent
+    reasons = (*title_reasons, place_reason, recent_reason)
+    return Resolution(job, max(0.0, min(confidence, 1.0)), reasons)
+
+
+def title_similarity(a: str, b: str) -> tuple[float, list[str]]:
+    core_a, levels_a = _split_title(a)
+    core_b, levels_b = _split_title(b)
+    # Not token_set_ratio: it scores a title contained in a longer one as identical, and the
+    # extra words ("Android", "Infrastructure") are usually what make it a different job.
+    score = fuzz.token_sort_ratio(core_a, core_b) / 100
+    reasons = [f"title words {score:.2f}: {a!r} vs {b!r}"]
+
+    roles_a, roles_b = (
+        _ROLE_WORDS.intersection(core_a.split()),
+        _ROLE_WORDS.intersection(core_b.split()),
+    )
+    if roles_a != roles_b:
+        score *= _LEVEL_CLASH_FACTOR
+        reasons.append(f"role clash: {sorted(roles_a)} vs {sorted(roles_b)}")
+
+    if levels_a and levels_b:
+        if levels_a.isdisjoint(levels_b):
+            score *= _LEVEL_CLASH_FACTOR
+            reasons.append(f"level clash: {_names(levels_a)} vs {_names(levels_b)}")
+    elif levels_a or levels_b:
+        one_sided = levels_a or levels_b
+        score -= max(_ONE_SIDED_LEVEL_PENALTY[level] for level in one_sided)
+        reasons.append(f"level only on one side: {_names(one_sided)}")
+    return max(score, 0.0), reasons
+
+
+def _split_title(title: str) -> tuple[str, set[Level]]:
+    words = []
+    for word in normalize_text(title).split():
+        words.extend(_ABBREVIATIONS.get(word, word).split())
+    text = " ".join(w for w in words if w not in _TITLE_NOISE)
+    levels: set[Level] = set()
+    for pattern, level in _LEVEL_PATTERNS:
+        text, found = pattern.subn(" ", text)
+        if found:
+            levels.add(level)
+    return " ".join(text.split()), levels
+
+
+def _names(levels: set[Level]) -> str:
+    return "/".join(sorted(level.name.lower() for level in levels))
+
+
+def location_agreement(
+    a: str | None, workplace_a: Workplace, b: str | None, workplace_b: Workplace
+) -> tuple[float, str]:
+    places_a = _places(a, workplace_a)
+    places_b = _places(b, workplace_b)
+    if not places_a or not places_b:
+        return 0.7, "location unknown on one side"
+
+    best, reason = 0.0, f"location clash: {a!r} vs {b!r}"
+    for pa in places_a:
+        for pb in places_b:
+            score, why = _place_agreement(pa, pb)
+            if score > best:
+                best, reason = score, why
+    return best, reason
+
+
+def _place_agreement(a: _Place, b: _Place) -> tuple[float, str]:
+    if a.city and b.city:
+        return _city_agreement(a, b)
+    if a.remote and b.remote:
+        return 1.0, "both remote"
+    if a.region and b.region:
+        if a.region == b.region:
+            return 0.85, f"same state ({a.region})"
+        return 0.0, f"different states ({a.region} vs {b.region})"
+    # A remote role often lists the office it reports to, so this is weak, not a clash.
+    if a.remote or b.remote:
+        return 0.4, "remote on one side only"
+    return 0.7, "location too coarse to compare"
+
+
+def _city_agreement(a: _Place, b: _Place) -> tuple[float, str]:
+    if a.city == b.city and (not a.region or not b.region or a.region == b.region):
+        return 1.0, f"same city ({a.city})"
+    if a.region and a.region == b.region:
+        return 0.2, f"same state ({a.region}), different city"
+    return 0.0, f"different cities ({a.city} vs {b.city})"
+
+
+def _places(location: str | None, workplace: Workplace) -> list[_Place]:
+    places = [p for part in _ALTERNATIVES.split(location or "") if (p := _place(part))]
+    if workplace is Workplace.REMOTE and not any(p.remote for p in places):
+        places.append(_Place(remote=True))
+    return places
+
+
+def _place(text: str) -> _Place | None:
+    text = text.strip()
+    if workday := _WORKDAY_LOCATION.match(text):
+        country, state, town = workday.groups()
+        text = f"{town}, {state}, {country}"
+    remote = bool(re.search(r"\b(remote|anywhere|work from home)\b", text, re.IGNORECASE))
+    parts = [normalize_text(p) for p in re.split(r"[,()\-\u2013]", text)]
+    parts = [
+        p
+        for p in parts
+        if p and p not in _COUNTRIES and not re.fullmatch(r"remote|anywhere|work from home", p)
+    ]
+
+    city: str | None = None
+    region: str | None = None
+    for part in parts:
+        state = _US_STATES.get(part) or (part if part in _STATE_NAMES else None)
+        if state and (region is None) and (city is not None or len(parts) == 1):
+            region = state
+        elif city is None:
+            city = _CITY_ALIASES.get(part, part)
+    if city is None and region is None and not remote:
+        return None
+    return _Place(remote=remote, city=city, region=region)
+
+
+def recency_agreement(a: datetime | None, b: datetime | None) -> tuple[float, str]:
+    if a is None or b is None:
+        return 0.8, "posting date unknown on one side"
+    days = abs((a - b).total_seconds()) / 86400
+    if days <= 3:
+        return 1.0, "posted within 3 days of each other"
+    if days <= 14:
+        return 0.9, f"posted {days:.0f} days apart"
+    if days <= 45:
+        return 0.7, f"posted {days:.0f} days apart"
+    return 0.4, f"posted {days:.0f} days apart"
+
+
+def _same_url(a: str | None, b: str | None) -> bool:
+    if not a or not b:
+        return False
+    sa, sb = urlsplit(a), urlsplit(b)
+    return (sa.netloc.lower(), sa.path.rstrip("/")) == (sb.netloc.lower(), sb.path.rstrip("/"))

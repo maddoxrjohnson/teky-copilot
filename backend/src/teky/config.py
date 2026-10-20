@@ -46,7 +46,42 @@ class Settings(BaseSettings):
     llm_model_fast: str = "claude-haiku-5-5"
     llm_max_retries: int = 3
 
-    @field_validator("resume_path", "resume_template", "artifacts_dir")
+    # Encrypts stored OAuth tokens. Changing it orphans them, so `teky auth gmail` must be rerun.
+    secret_key: SecretStr | None = None
+    google_client_secrets: Path = REPO_ROOT / "secrets/google_client.json"
+    gmail_alert_label: str = "teky-alerts"
+    gmail_lookback_days: int = 14
+
+    http_timeout: float = 20.0
+    http_max_retries: int = 3
+    # Per host, so one slow-to-anger ATS doesn't throttle the others.
+    http_requests_per_second: float = 1.0
+    http_burst: int = 2
+    http_user_agent: str = "Teky/0.1 (personal job search assistant; low volume, rate limited)"
+
+    ats_match_threshold: float = 0.82
+    ats_recheck_after_days: int = 7
+
+    preferences_path: Path = REPO_ROOT / "preferences.yaml"
+    # Must divide 60: the schedule is a set of minutes past each hour.
+    ingest_interval_minutes: int = Field(30, ge=1, le=60)
+    # Each scheduled run starts up to this late, so Gmail and the ATS APIs don't see a fixed beat.
+    ingest_jitter_seconds: float = 120.0
+
+    @field_validator("ingest_interval_minutes")
+    @classmethod
+    def _divides_the_hour(cls, minutes: int) -> int:
+        if 60 % minutes:
+            raise ValueError("ingest_interval_minutes must divide 60")
+        return minutes
+
+    @field_validator(
+        "resume_path",
+        "resume_template",
+        "artifacts_dir",
+        "google_client_secrets",
+        "preferences_path",
+    )
     @classmethod
     def _from_repo_root(cls, path: Path) -> Path:
         return path if path.is_absolute() else REPO_ROOT / path

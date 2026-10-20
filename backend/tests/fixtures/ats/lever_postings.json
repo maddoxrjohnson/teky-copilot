@@ -1,0 +1,29 @@
+[
+  {
+    "additional": "<div>We sponsor visas.</div>",
+    "additionalPlain": "We sponsor visas.",
+    "categories": {
+      "commitment": "Full-time",
+      "department": "Engineering",
+      "location": "New York, NY",
+      "team": "Infrastructure",
+      "allLocations": ["New York, NY"]
+    },
+    "createdAt": 1760000000000,
+    "descriptionPlain": "Widget Co is hiring an infrastructure engineer.",
+    "description": "<div>Widget Co is hiring an infrastructure engineer.</div>",
+    "id": "5ac21346-8e0c-4494-8e7a-3eb92ff77902",
+    "lists": [
+      {"text": "Requirements", "content": "<li>Kubernetes</li><li>Go or Rust</li>"}
+    ],
+    "text": "Infrastructure Engineer II",
+    "country": "US",
+    "workplaceType": "hybrid",
+    "opening": "",
+    "openingPlain": "",
+    "descriptionBody": "",
+    "descriptionBodyPlain": "",
+    "hostedUrl": "https://jobs.lever.co/widgetco/5ac21346-8e0c-4494-8e7a-3eb92ff77902",
+    "applyUrl": "https://jobs.lever.co/widgetco/5ac21346-8e0c-4494-8e7a-3eb92ff77902/apply"
+  }
+]

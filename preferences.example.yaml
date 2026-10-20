@@ -1,0 +1,49 @@
+# Copy to preferences.yaml (gitignored) and edit. Teky rereads it on every ingest run.
+
+# Roles you want. The fit scorer reads these; they don't filter anything on their own.
+titles:
+  - Software Engineer
+  - Backend Engineer
+  - Platform Engineer
+  - Data Engineer
+
+# Skills or domains that make a role more interesting.
+keywords:
+  - Python
+  - distributed systems
+  - developer tooling
+
+# A match here rejects the job before any LLM call. Whole words, case-insensitive.
+excluded_keywords:
+  # Checked against the title only.
+  title:
+    - senior
+    - sr
+    - staff
+    - principal
+    - lead
+    - manager
+    - director
+  # Checked against the title and the description.
+  anywhere:
+    - security clearance
+    - TS/SCI
+    - 5+ years
+    - 7+ years
+
+# Where you'd work in person. Leave empty to accept any location.
+locations:
+  - New York, NY
+  - Austin, TX
+  - Virginia
+remote_ok: true
+
+# 0 to 1. Jobs scoring below this are kept but never applied to automatically.
+min_fit_score: 0.6
+
+daily_caps:
+  applications_per_day: 10
+  outreach_per_day: 5
+
+# The daily caps reset at midnight here.
+timezone: America/New_York

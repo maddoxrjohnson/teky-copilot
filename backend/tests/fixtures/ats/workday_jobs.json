@@ -1,0 +1,25 @@
+{
+  "total": 2,
+  "jobPostings": [
+    {
+      "title": "Software Engineer - New Grad",
+      "externalPath": "/job/Seattle-WA/Software-Engineer---New-Grad_R0145521",
+      "locationsText": "Seattle, WA",
+      "postedOn": "Posted 3 Days Ago",
+      "bulletFields": [
+        "R0145521"
+      ]
+    },
+    {
+      "title": "Software Engineer III",
+      "externalPath": "/job/Seattle-WA/Software-Engineer-III_R0145530",
+      "locationsText": "2 Locations",
+      "postedOn": "Posted 30+ Days Ago",
+      "bulletFields": [
+        "R0145530"
+      ]
+    }
+  ],
+  "facets": [],
+  "userAuthenticated": false
+}
