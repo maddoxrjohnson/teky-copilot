@@ -1,0 +1,64 @@
+# Teky
+
+Teky runs the tedious half of a job search: it finds postings, tailors a resume to each one,
+fills out applications, and drafts networking outreach — then waits for a human to approve
+anything that leaves the machine.
+
+> Work in progress. The pieces below land in phases; unchecked items aren't built yet.
+
+## How it works
+
+- [ ] **Discovery** — reads job-alert emails (LinkedIn, Handshake, Indeed, Hiring Cafe) from a
+      Gmail label and resolves each listing to the company's own posting through public ATS
+      APIs (Greenhouse, Lever, Ashby, Workday). Teky never logs into or scrapes job platforms.
+- [ ] **Resume tailoring** — the master resume is LaTeX, broken into individual facts. An LLM
+      selects and rephrases facts for each posting; a verifier rejects anything that isn't
+      traceable back to the source. Compiled with Tectonic.
+- [ ] **Applying** — Playwright fills ATS forms, captures a pre-submit snapshot, and stops for
+      review. Anything uncertain (unknown questions, CAPTCHAs, login walls) is escalated.
+- [ ] **Copilot extension** — for platform-only listings, a browser extension autofills the
+      form you have open; you press submit.
+- [ ] **Networking** — finds recruiters and engineers at target companies and drafts emails and
+      connection notes for approval.
+- [ ] **Review dashboard** — one queue for everything waiting on a decision, plus an email
+      digest.
+
+## Stack
+
+| | |
+|-|-|
+| API | FastAPI, SQLAlchemy 2 (async), Alembic, Pydantic |
+| Workers | arq on Redis |
+| Data | Postgres 17 + pgvector |
+| Web | Next.js, React, TypeScript, Tailwind |
+| LLM | Anthropic Claude |
+| Infra | Docker Compose, GitHub Actions |
+
+## Running locally
+
+```sh
+cp .env.example .env
+docker compose up --build
+```
+
+API on `localhost:8000` (docs at `/docs`), dashboard on `localhost:3000`.
+
+### Development
+
+```sh
+docker compose up -d postgres redis
+
+cd backend
+uv sync
+uv run alembic upgrade head
+uv run teky serve --reload
+TEKY_TEST_DB=1 uv run pytest
+
+cd ../web
+pnpm install
+pnpm dev
+```
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE)
