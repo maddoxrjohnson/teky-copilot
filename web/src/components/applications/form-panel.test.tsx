@@ -1,0 +1,253 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import type { AnswerEdit, Application, PreparedForm } from "@/lib/api/types";
+import {
+  makeAppSettings,
+  makeApplication,
+  makeFormAnswer,
+  makePreparedForm,
+} from "@/test/fixtures";
+import { apiError, mockApi } from "@/test/msw";
+import { renderWithProviders } from "@/test/render";
+import { server } from "@/test/server";
+
+import { FormPanel } from "./form-panel";
+
+function seed({
+  application = {},
+  form = {},
+  dryRun = true,
+}: {
+  application?: Partial<Application>;
+  form?: Partial<PreparedForm> | null;
+  dryRun?: boolean;
+} = {}) {
+  const app = makeApplication({ status: "needs_human", ...application });
+  const prepared = form === null ? null : makePreparedForm({ application_id: app.id, ...form });
+  const patches: AnswerEdit[][] = [];
+  server.use(
+    mockApi.get("/api/settings", () => makeAppSettings({ apply_dry_run: dryRun })),
+    mockApi.get("/api/applications/{application_id}/prepared", () =>
+      prepared ? prepared : apiError(404, "not_found", "PreparedForm not found"),
+    ),
+  );
+  return { app, prepared: prepared!, patches };
+}
+
+function row(label: string) {
+  return screen.getByText(label, { selector: "span" }).closest("tr")!;
+}
+
+describe("FormPanel", () => {
+  it("shows the answers with their source, confidence and why", async () => {
+    const { app } = seed();
+    renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    const name = row("First Name");
+    expect(name).not.toHaveAttribute("data-flagged");
+    expect(within(name).getByText("Jordan")).toBeInTheDocument();
+    expect(within(name).getByText("Profile")).toBeInTheDocument();
+    expect(within(name).getByRole("meter", { name: "Confidence" })).toHaveAttribute(
+      "aria-valuenow",
+      "98",
+    );
+
+    const why = row("Why Acme?");
+    expect(why).toHaveAttribute("data-flagged");
+    expect(within(why).getByText("Low confidence")).toBeInTheDocument();
+    expect(within(why).getByText("AI draft")).toBeInTheDocument();
+    expect(within(why).getByTitle("Drafted from the job description")).toBeInTheDocument();
+    expect(within(why).getByRole("meter")).toHaveAttribute("aria-valuetext", "60%, low");
+    // Flagged answers open for editing straight away.
+    expect(within(why).getByRole("textbox", { name: "Why Acme?" })).toHaveValue("I like rockets.");
+
+    const resume = row("Resume/CV");
+    expect(resume).toHaveTextContent("Resume: resume.pdf");
+    expect(within(resume).queryByRole("button", { name: /Edit/ })).not.toBeInTheDocument();
+
+    expect(screen.getByRole("img", { name: /before submitting/ })).toHaveAttribute(
+      "src",
+      expect.stringContaining(`/api/applications/${app.id}/screenshots/prepared`),
+    );
+  });
+
+  it("shows the dry run and blockers banners", async () => {
+    const { app } = seed();
+    renderWithProviders(<FormPanel application={app} />);
+
+    expect(await screen.findByRole("note")).toHaveTextContent(
+      "Dry run is on. Approving fills in and checks the form, then stops before the submit button. Nothing is sent to Acme.",
+    );
+    const blockers = await screen.findByRole("region", { name: "Blockers" });
+    expect(blockers).toHaveTextContent("Teky stopped before submitting: 1 blocker");
+    expect(blockers).toHaveTextContent(
+      "Will you require visa sponsorship?: profile.yaml doesn't say",
+    );
+    expect(blockers).toHaveTextContent("Still unanswered: Will you require visa sponsorship?");
+  });
+
+  it("leaves the dry run banner out when submits are real", async () => {
+    const { app } = seed({ dryRun: false, form: { blockers: [], missing_required: [] } });
+    renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Blockers" })).not.toBeInTheDocument();
+  });
+
+  it("edits an unanswered choice with the field's own options", async () => {
+    const { app, prepared, patches } = seed();
+    server.use(
+      mockApi.patch("/api/applications/{application_id}/answers", async ({ request }) => {
+        const body = (await request.json()) as { answers: AnswerEdit[] };
+        patches.push(body.answers);
+        return {
+          ...prepared,
+          edited_at: "2026-10-20T12:05:00Z",
+          answers: [
+            ...prepared.answers,
+            makeFormAnswer({
+              field_key: "#sponsorship",
+              value: "No",
+              source: "human",
+              confidence: 1,
+              rationale: "set by a person in review",
+            }),
+          ],
+          unanswered: [],
+          missing_required: [],
+        };
+      }),
+    );
+    const { user } = renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    const sponsorship = row("Will you require visa sponsorship?");
+    expect(sponsorship).toHaveAttribute("data-flagged");
+    expect(sponsorship).toHaveTextContent("Required: profile.yaml doesn't say");
+    const select = within(sponsorship).getByRole("combobox", {
+      name: "Will you require visa sponsorship?",
+    });
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Choose…", "Yes", "No"]);
+
+    await user.selectOptions(select, "No");
+    await user.click(within(sponsorship).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(patches).toEqual([[{ field_key: "#sponsorship", value: "No" }]]));
+    expect(await screen.findByText("Answer saved")).toBeInTheDocument();
+    const saved = row("Will you require visa sponsorship?");
+    await waitFor(() => expect(saved).not.toHaveAttribute("data-flagged"));
+    expect(within(saved).getByText("You")).toBeInTheDocument();
+    expect(within(saved).queryByRole("combobox")).not.toBeInTheDocument();
+    const blockers = screen.getByRole("region", { name: "Blockers" });
+    expect(blockers).toHaveTextContent("Every blocker has been answered");
+    expect(within(blockers).getByText("(answered)", { exact: false })).toBeInTheDocument();
+  });
+
+  it("checks an answer before sending it and shows what the server refused", async () => {
+    const { app, patches } = seed();
+    server.use(
+      mockApi.patch("/api/applications/{application_id}/answers", async ({ request }) => {
+        patches.push(((await request.json()) as { answers: AnswerEdit[] }).answers);
+        return apiError(422, "invalid_answer", "Why Acme?: too long for the form");
+      }),
+    );
+    const { user } = renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    const sponsorship = row("Will you require visa sponsorship?");
+    await user.click(within(sponsorship).getByRole("button", { name: "Save" }));
+    expect(within(sponsorship).getByRole("alert")).toHaveTextContent(
+      "This question needs an answer.",
+    );
+    expect(within(sponsorship).getByRole("combobox")).toHaveAttribute("aria-invalid", "true");
+    expect(patches).toEqual([]);
+
+    const why = row("Why Acme?");
+    const essay = within(why).getByRole("textbox", { name: "Why Acme?" });
+    await user.clear(essay);
+    await user.type(essay, "Because rockets.");
+    await user.click(within(why).getByRole("button", { name: "Save" }));
+
+    expect(await within(why).findByRole("alert")).toHaveTextContent(
+      "Why Acme?: too long for the form",
+    );
+    expect(patches).toEqual([[{ field_key: "#why", value: "Because rockets." }]]);
+  });
+
+  it("opens a sure answer for editing on request", async () => {
+    const { app, patches } = seed();
+    server.use(
+      mockApi.patch("/api/applications/{application_id}/answers", async ({ request }) => {
+        patches.push(((await request.json()) as { answers: AnswerEdit[] }).answers);
+        return makePreparedForm({ application_id: app.id });
+      }),
+    );
+    const { user } = renderWithProviders(<FormPanel application={app} />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Edit the answer to “First Name”" }),
+    );
+    const name = within(row("First Name")).getByRole("textbox", { name: "First Name" });
+    await user.clear(name);
+    await user.type(name, "Jo");
+    await user.click(within(row("First Name")).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(patches).toEqual([[{ field_key: "#first_name", value: "Jo" }]]));
+  });
+
+  it("closes a flagged answer's editor without changing it", async () => {
+    const { app, patches } = seed();
+    const { user } = renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    const why = row("Why Acme?");
+    await user.click(within(why).getByRole("button", { name: "Cancel" }));
+
+    expect(within(why).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(why).toHaveTextContent("I like rockets.");
+    expect(why).toHaveAttribute("data-flagged");
+    expect(patches).toEqual([]);
+    await user.click(within(why).getByRole("button", { name: "Edit the answer to “Why Acme?”" }));
+    expect(within(why).getByRole("textbox", { name: "Why Acme?" })).toHaveValue("I like rockets.");
+  });
+
+  it("locks answers once the application is approved", async () => {
+    const { app } = seed({ application: { status: "approved" } });
+    renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    expect(screen.queryByRole("button", { name: /Edit the answer/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(row("Why Acme?")).toHaveTextContent("I like rockets.");
+  });
+
+  it("offers to fill in a form that hasn't been prepared", async () => {
+    const { app } = seed({ application: { status: "tailored" }, form: null });
+    let prepared: string | undefined;
+    server.use(
+      mockApi.post(
+        "/api/applications/{application_id}/prepare",
+        ({ params }) => {
+          prepared = String(params.application_id);
+          return { application_id: prepared, queued: true };
+        },
+        202,
+      ),
+    );
+    const { user } = renderWithProviders(<FormPanel application={app} />);
+
+    expect(
+      await screen.findByText("Teky hasn’t filled in the application form yet."),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Fill in the form" }));
+    await waitFor(() => expect(prepared).toBe(app.id));
+    expect(await screen.findByText("Filling in the form")).toBeInTheDocument();
+  });
+});

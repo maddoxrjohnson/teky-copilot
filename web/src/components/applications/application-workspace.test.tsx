@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 
 import type { Application } from "@/lib/api/types";
 import {
+  makeAppSettings,
   makeApplication,
   makeEvent,
   makeJobDetail,
   makeMasterResume,
+  makePreparedForm,
   makeResumeVersion,
   makeReviewItem,
   makeTailoredSnapshot,
@@ -210,6 +212,27 @@ describe("ApplicationWorkspace", () => {
     expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Reject" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Re-tailor" })).toBeDisabled();
+  });
+
+  it("opens a stuck application on its form", async () => {
+    const { application } = seed({ status: "needs_human" });
+    server.use(
+      mockApi.get("/api/settings", () => makeAppSettings()),
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        makePreparedForm({ application_id: application.id }),
+      ),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(await screen.findByRole("tab", { name: "Form" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(await screen.findByRole("region", { name: "Blockers" })).toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent("Dry run is on.");
+
+    await user.click(screen.getByRole("tab", { name: "Resume" }));
+    expect(await screen.findByText("Cut p99 latency by 40%")).toBeInTheDocument();
   });
 
   it("says so when the application doesn't exist", async () => {

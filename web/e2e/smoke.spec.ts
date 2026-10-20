@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 // What `teky seed-demo` puts in the database; see backend/src/teky/services/demo.py.
 const IN_REVIEW = "Backend Engineer, New Grad";
 const IN_REVIEW_COMPANY = "Halcyon Robotics";
+const STUCK = "Software Engineer I, Data Platform";
 
 function queueGroup(page: Page, name: string) {
   return page.getByRole("region", { name });
@@ -22,8 +23,11 @@ test("the review queue shows the seeded items", async ({ page }) => {
   await expect(applications.getByRole("article")).toHaveCount(1);
   await expect(applications).toContainText(IN_REVIEW);
   await expect(applications).toContainText(IN_REVIEW_COMPANY);
+  await expect(applications).toContainText("form ready");
 
-  await expect(queueGroup(page, "Needs a human")).toContainText("visa sponsorship");
+  const stuck = queueGroup(page, "Needs a human");
+  await expect(stuck).toContainText("visa sponsorship");
+  await expect(stuck).toContainText("form: 2 blockers, 1 unanswered");
 
   const outreach = queueGroup(page, "Outreach");
   await expect(outreach.getByRole("article")).toHaveCount(2);
@@ -63,6 +67,36 @@ test("the application workspace shows the resume diff and PDF", async ({ page, r
   expect(response.headers()["content-type"]).toContain("application/pdf");
 });
 
+test("a stuck application's form can be answered from its workspace", async ({ page }) => {
+  await page.goto("/review");
+  await queueGroup(page, "Needs a human").getByRole("link", { name: "Open" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: STUCK })).toBeVisible();
+
+  await expect(page.getByRole("tab", { name: "Form" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("note")).toContainText("Dry run is on.");
+  const blockers = page.getByRole("region", { name: "Blockers" });
+  await expect(blockers).toContainText("Teky stopped before submitting: 2 blockers");
+
+  const screenshot = page.getByRole("img", { name: /before submitting/ });
+  await expect(screenshot).toBeVisible();
+  await expect
+    .poll(() => screenshot.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+
+  const sponsorship = page.getByRole("row").filter({ hasText: "visa sponsorship" });
+  await sponsorship.getByRole("combobox").selectOption("No");
+  await sponsorship.getByRole("button", { name: "Save" }).click();
+
+  await expect(page.getByText("Answer saved")).toBeVisible();
+  await expect(sponsorship.getByText("You", { exact: true })).toBeVisible();
+  await expect(blockers).toContainText("Teky stopped before submitting: 1 blocker");
+
+  await page.reload();
+  await expect(
+    page.getByRole("row").filter({ hasText: "visa sponsorship" }).getByText("No", { exact: true }),
+  ).toBeVisible();
+});
+
 test("approving an application takes it out of the queue", async ({ page }) => {
   await page.goto("/review");
   await queueGroup(page, "Applications").getByRole("link", { name: "Open" }).click();
@@ -90,6 +124,10 @@ test("the jobs list filters through the URL", async ({ page }) => {
 
   // Six open jobs; the closed one only shows when asked for.
   await expect(rows).toHaveCount(6);
+  const halcyon = rows.filter({ hasText: IN_REVIEW });
+  await expect(halcyon).toContainText("LinkedIn");
+  await expect(halcyon).toContainText("Greenhouse");
+  await expect(rows.filter({ hasText: "Junior Python Developer" })).toContainText("Handshake");
   await expect(
     page.getByRole("link", { name: "Senior Staff Engineer, Infrastructure" }),
   ).toHaveCount(0);

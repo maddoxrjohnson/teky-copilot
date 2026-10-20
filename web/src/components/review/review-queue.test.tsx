@@ -35,12 +35,18 @@ function seed({ untailored = false } = {}) {
   const older = applicationItem("Backend Engineer", "2026-10-18T09:00:00Z", {
     ...(untailored && { resume_version_id: null }),
   });
-  const newer = applicationItem("Platform Engineer", "2026-10-19T09:00:00Z");
+  const newer = applicationItem("Platform Engineer", "2026-10-19T09:00:00Z", {
+    form: { prepared_at: "2026-10-19T09:05:00Z", blockers: 0, missing_required: 0 },
+  });
   const stuck = makeReviewItem({
     kind: "needs_human",
     reason: "Captcha on the application form",
     created_at: "2026-10-17T09:00:00Z",
-    subject: makeApplicationSubject({ job_title: "Data Engineer", status: "needs_human" }),
+    subject: makeApplicationSubject({
+      job_title: "Data Engineer",
+      status: "needs_human",
+      form: { prepared_at: "2026-10-17T09:05:00Z", blockers: 2, missing_required: 1 },
+    }),
   });
   const outreach = makeReviewItem({
     kind: "outreach",
@@ -84,6 +90,19 @@ describe("ReviewQueue", () => {
     expect(screen.getByText("Coffee chat?")).toBeInTheDocument();
     expect(screen.getByText("To Priya Natarajan at Acme")).toBeInTheDocument();
     expect(screen.getByText("Captcha on the application form")).toBeInTheDocument();
+  });
+
+  it("shows whether each application's form is ready", async () => {
+    seed();
+    await renderQueue();
+
+    const row = (title: string) => screen.getByText(title).closest("article")!;
+    expect(within(row("Platform Engineer")).getByText("form ready")).toBeInTheDocument();
+    expect(
+      within(row("Data Engineer")).getByText("form: 2 blockers, 1 unanswered"),
+    ).toBeInTheDocument();
+    // Not prepared yet, so nothing to say about the form.
+    expect(row("Backend Engineer")).not.toHaveTextContent(/form/);
   });
 
   it("moves with j/k and approves the selected item before the server answers", async () => {

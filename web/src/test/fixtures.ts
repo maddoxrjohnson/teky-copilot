@@ -4,6 +4,8 @@ import type {
   ApplicationSubject,
   Company,
   Event,
+  FormAnswer,
+  FormField,
   Health,
   Job,
   JobDetail,
@@ -12,6 +14,7 @@ import type {
   OutreachSubject,
   Page,
   Preferences,
+  PreparedForm,
   ResumeVersion,
   ReviewItem,
   TailoredSnapshot,
@@ -67,6 +70,7 @@ export function makeApplicationSubject(
     fit_score: 0.8,
     status: "pending_review",
     resume_version_id: uuid(),
+    form: null,
     ...overrides,
   };
 }
@@ -99,6 +103,7 @@ export function makeJob(overrides: Partial<Job> = {}): Job {
     closed_at: null,
     fit_score: 0.8,
     created_at: NOW,
+    platforms: [],
     ...overrides,
   };
 }
@@ -121,6 +126,7 @@ export function makeApplication(overrides: Partial<Application> = {}): Applicati
     answers: {},
     failure_reason: null,
     submitted_at: null,
+    applied_at: null,
     created_at: NOW,
     updated_at: NOW,
     ...overrides,
@@ -301,6 +307,9 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
     review_mode_apply: "all",
     review_mode_email: "all",
     review_mode_linkedin: "low_confidence",
+    apply_dry_run: true,
+    apply_min_confidence: 0.75,
+    digest_hour: 8,
     daily_caps: { applications_per_day: 10, outreach_per_day: 5 },
     gmail_alert_label: "teky-alerts",
     gmail_lookback_days: 14,
@@ -308,6 +317,91 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
     llm_model_smart: "claude-sonnet-5-5",
     llm_model_fast: "claude-haiku-5-5",
     llm_configured: true,
+    ...overrides,
+  };
+}
+
+export function makeFormField(overrides: Partial<FormField> = {}): FormField {
+  return {
+    key: "#first_name",
+    label: "First Name",
+    kind: "text",
+    required: true,
+    options: [],
+    current_value: null,
+    section: null,
+    help_text: null,
+    ...overrides,
+  };
+}
+
+export function makeFormAnswer(overrides: Partial<FormAnswer> = {}): FormAnswer {
+  return {
+    field_key: "#first_name",
+    value: "Jordan",
+    source: "profile",
+    confidence: 0.98,
+    rationale: "",
+    ...overrides,
+  };
+}
+
+/**
+ * A Greenhouse form with a sure answer, a low-confidence essay, an unanswered required select and
+ * the resume upload.
+ */
+export function makePreparedForm(overrides: Partial<PreparedForm> = {}): PreparedForm {
+  return {
+    application_id: uuid(),
+    adapter: "greenhouse",
+    form_url: "https://boards.greenhouse.io/acme/jobs/42",
+    prepared_at: NOW,
+    edited_at: null,
+    fields: [
+      makeFormField(),
+      makeFormField({ key: "#resume", label: "Resume/CV", kind: "file" }),
+      makeFormField({
+        key: "#sponsorship",
+        label: "Will you require visa sponsorship?",
+        kind: "select",
+        options: ["Yes", "No"],
+      }),
+      makeFormField({
+        key: "#why",
+        label: "Why Acme?",
+        kind: "textarea",
+        required: false,
+      }),
+    ],
+    answers: [
+      makeFormAnswer(),
+      makeFormAnswer({
+        field_key: "#resume",
+        value: { kind: "resume", path: "/var/teky/resume.pdf" },
+        source: "resume",
+        confidence: 1,
+      }),
+      makeFormAnswer({
+        field_key: "#why",
+        value: "I like rockets.",
+        source: "llm",
+        confidence: 0.6,
+        rationale: "Drafted from the job description",
+      }),
+    ],
+    unanswered: [{ field_key: "#sponsorship", reason: "profile.yaml doesn't say" }],
+    blockers: [
+      {
+        reason: "required_unanswered",
+        detail: "Will you require visa sponsorship?: profile.yaml doesn't say",
+        field_key: "#sponsorship",
+      },
+    ],
+    fill_report: [],
+    missing_required: ["#sponsorship"],
+    has_screenshot: true,
+    has_final_screenshot: false,
+    confirmation_text: null,
     ...overrides,
   };
 }

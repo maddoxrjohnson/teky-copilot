@@ -580,6 +580,268 @@
         }
       }
     },
+    "/api/applications/{application_id}/prepare": {
+      "post": {
+        "tags": ["applications"],
+        "summary": "Post Prepare",
+        "description": "Fill the form again, e.g. after editing profile.yaml; it isn't submitted.",
+        "operationId": "post_prepare_api_applications__application_id__prepare_post",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepareQueued"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/applications/{application_id}/prepared": {
+      "get": {
+        "tags": ["applications"],
+        "summary": "Get Prepared Form",
+        "operationId": "get_prepared_form_api_applications__application_id__prepared_get",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedFormOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/applications/{application_id}/answers": {
+      "patch": {
+        "tags": ["applications"],
+        "summary": "Patch Answers",
+        "description": "Change answers before approval. A choice must be one of the field's options exactly, and\na null value clears the answer.",
+        "operationId": "patch_answers_api_applications__application_id__answers_patch",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswersPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedFormOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/applications/{application_id}/screenshots/{which}": {
+      "get": {
+        "tags": ["applications"],
+        "summary": "Get Screenshot",
+        "operationId": "get_screenshot_api_applications__application_id__screenshots__which__get",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Application Id"
+            }
+          },
+          {
+            "name": "which",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": ["prepared", "final"],
+              "type": "string",
+              "title": "Which"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/png": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
     "/api/review-items": {
       "get": {
         "tags": ["review-items"],
@@ -761,6 +1023,7 @@
       "post": {
         "tags": ["review-items"],
         "summary": "Approve",
+        "description": "Approving an ATS application also queues its submit.",
         "operationId": "approve_api_review_items__item_id__approve_post",
         "parameters": [
           {
@@ -1680,6 +1943,95 @@
   },
   "components": {
     "schemas": {
+      "Answer": {
+        "properties": {
+          "field_key": {
+            "type": "string",
+            "title": "Field Key"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "$ref": "#/components/schemas/FileRef"
+              }
+            ],
+            "title": "Value"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["profile", "resume", "answer_bank", "llm", "default", "human"],
+            "title": "Source"
+          },
+          "confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence"
+          },
+          "rationale": {
+            "type": "string",
+            "title": "Rationale",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["field_key", "value", "source", "confidence", "rationale"],
+        "title": "Answer"
+      },
+      "AnswerEdit": {
+        "properties": {
+          "field_key": {
+            "type": "string",
+            "title": "Field Key"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["field_key", "value"],
+        "title": "AnswerEdit"
+      },
+      "AnswersPatch": {
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerEdit"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Answers"
+          }
+        },
+        "type": "object",
+        "required": ["answers"],
+        "title": "AnswersPatch"
+      },
       "ApplicationChannel": {
         "type": "string",
         "enum": ["ats", "copilot"],
@@ -1786,6 +2138,18 @@
             ],
             "title": "Submitted At"
           },
+          "applied_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied At"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -1810,6 +2174,7 @@
           "answers",
           "failure_reason",
           "submitted_at",
+          "applied_at",
           "created_at",
           "updated_at",
           "job"
@@ -1886,6 +2251,16 @@
               }
             ],
             "title": "Resume Version Id"
+          },
+          "form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -1898,7 +2273,8 @@
           "channel",
           "fit_score",
           "status",
-          "resume_version_id"
+          "resume_version_id",
+          "form"
         ],
         "title": "ApplicationSubject"
       },
@@ -1906,6 +2282,33 @@
         "type": "string",
         "enum": ["greenhouse", "lever", "ashby", "workday", "smartrecruiters", "other"],
         "title": "AtsProvider"
+      },
+      "Blocker": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "field_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["reason", "detail", "field_key"],
+        "title": "Blocker"
       },
       "BulletOutcome": {
         "properties": {
@@ -2294,6 +2697,224 @@
         "required": ["id", "text"],
         "title": "Fact"
       },
+      "FieldFill": {
+        "properties": {
+          "field_key": {
+            "type": "string",
+            "title": "Field Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "textarea",
+                  "email",
+                  "tel",
+                  "url",
+                  "select",
+                  "radio",
+                  "checkbox",
+                  "file",
+                  "date",
+                  "combobox"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Expected"
+          },
+          "actual": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": false
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["field_key", "label", "kind", "expected", "actual", "ok", "error"],
+        "title": "FieldFill"
+      },
+      "FileRef": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["resume", "cover_letter"],
+            "title": "Kind"
+          },
+          "path": {
+            "type": "string",
+            "format": "path",
+            "title": "Path"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["kind", "path"],
+        "title": "FileRef"
+      },
+      "FormField": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "textarea",
+              "email",
+              "tel",
+              "url",
+              "select",
+              "radio",
+              "checkbox",
+              "file",
+              "date",
+              "combobox"
+            ],
+            "title": "Kind"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": false
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "current_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Value"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "help_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Help Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "kind",
+          "required",
+          "options",
+          "current_value",
+          "section",
+          "help_text"
+        ],
+        "title": "FormField"
+      },
+      "FormSummary": {
+        "properties": {
+          "prepared_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Prepared At"
+          },
+          "blockers": {
+            "type": "integer",
+            "title": "Blockers"
+          },
+          "missing_required": {
+            "type": "integer",
+            "title": "Missing Required"
+          }
+        },
+        "type": "object",
+        "required": ["prepared_at", "blockers", "missing_required"],
+        "title": "FormSummary"
+      },
       "Health": {
         "properties": {
           "status": {
@@ -2548,6 +3169,13 @@
             "format": "date-time",
             "title": "Created At"
           },
+          "platforms": {
+            "items": {
+              "$ref": "#/components/schemas/JobSource"
+            },
+            "type": "array",
+            "title": "Platforms"
+          },
           "description": {
             "anyOf": [
               {
@@ -2584,6 +3212,7 @@
           "closed_at",
           "fit_score",
           "created_at",
+          "platforms",
           "description",
           "company",
           "sources"
@@ -2684,6 +3313,13 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "platforms": {
+            "items": {
+              "$ref": "#/components/schemas/JobSource"
+            },
+            "type": "array",
+            "title": "Platforms"
           }
         },
         "type": "object",
@@ -2699,7 +3335,8 @@
           "posted_at",
           "closed_at",
           "fit_score",
-          "created_at"
+          "created_at",
+          "platforms"
         ],
         "title": "JobOut"
       },
@@ -3292,6 +3929,135 @@
         "required": ["titles"],
         "title": "Preferences"
       },
+      "PrepareQueued": {
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Application Id"
+          },
+          "queued": {
+            "type": "boolean",
+            "title": "Queued"
+          }
+        },
+        "type": "object",
+        "required": ["application_id", "queued"],
+        "title": "PrepareQueued"
+      },
+      "PreparedFormOut": {
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Application Id"
+          },
+          "adapter": {
+            "type": "string",
+            "title": "Adapter"
+          },
+          "form_url": {
+            "type": "string",
+            "title": "Form Url"
+          },
+          "prepared_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Prepared At"
+          },
+          "edited_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited At"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FormField"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/Answer"
+            },
+            "type": "array",
+            "title": "Answers"
+          },
+          "unanswered": {
+            "items": {
+              "$ref": "#/components/schemas/Unanswered"
+            },
+            "type": "array",
+            "title": "Unanswered"
+          },
+          "blockers": {
+            "items": {
+              "$ref": "#/components/schemas/Blocker"
+            },
+            "type": "array",
+            "title": "Blockers"
+          },
+          "fill_report": {
+            "items": {
+              "$ref": "#/components/schemas/FieldFill"
+            },
+            "type": "array",
+            "title": "Fill Report"
+          },
+          "missing_required": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Required"
+          },
+          "has_screenshot": {
+            "type": "boolean",
+            "title": "Has Screenshot"
+          },
+          "has_final_screenshot": {
+            "type": "boolean",
+            "title": "Has Final Screenshot"
+          },
+          "confirmation_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "application_id",
+          "adapter",
+          "form_url",
+          "prepared_at",
+          "edited_at",
+          "fields",
+          "answers",
+          "unanswered",
+          "blockers",
+          "fill_report",
+          "missing_required",
+          "has_screenshot",
+          "has_final_screenshot",
+          "confirmation_text"
+        ],
+        "title": "PreparedFormOut"
+      },
       "Project": {
         "properties": {
           "id": {
@@ -3602,6 +4368,18 @@
             "enum": ["all", "low_confidence", "none"],
             "title": "Review Mode Linkedin"
           },
+          "apply_dry_run": {
+            "type": "boolean",
+            "title": "Apply Dry Run"
+          },
+          "apply_min_confidence": {
+            "type": "number",
+            "title": "Apply Min Confidence"
+          },
+          "digest_hour": {
+            "type": "integer",
+            "title": "Digest Hour"
+          },
           "daily_caps": {
             "anyOf": [
               {
@@ -3643,6 +4421,9 @@
           "review_mode_apply",
           "review_mode_email",
           "review_mode_linkedin",
+          "apply_dry_run",
+          "apply_min_confidence",
+          "digest_hour",
           "daily_caps",
           "gmail_alert_label",
           "gmail_lookback_days",
@@ -3777,6 +4558,22 @@
         "required": ["resume", "bullets", "dropped_fact_ids", "dropped_entry_ids"],
         "title": "TailoredSnapshot",
         "description": "What tailoring put on the page, bullet by bullet, and what the one-page fit cut."
+      },
+      "Unanswered": {
+        "properties": {
+          "field_key": {
+            "type": "string",
+            "title": "Field Key"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["field_key", "reason"],
+        "title": "Unanswered"
       },
       "Workplace": {
         "type": "string",

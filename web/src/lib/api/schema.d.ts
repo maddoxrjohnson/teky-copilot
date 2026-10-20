@@ -124,6 +124,81 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/applications/{application_id}/prepare": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Post Prepare
+     * @description Fill the form again, e.g. after editing profile.yaml; it isn't submitted.
+     */
+    post: operations["post_prepare_api_applications__application_id__prepare_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/applications/{application_id}/prepared": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Prepared Form */
+    get: operations["get_prepared_form_api_applications__application_id__prepared_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/applications/{application_id}/answers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Patch Answers
+     * @description Change answers before approval. A choice must be one of the field's options exactly, and
+     *     a null value clears the answer.
+     */
+    patch: operations["patch_answers_api_applications__application_id__answers_patch"];
+    trace?: never;
+  };
+  "/api/applications/{application_id}/screenshots/{which}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Screenshot */
+    get: operations["get_screenshot_api_applications__application_id__screenshots__which__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/review-items": {
     parameters: {
       query?: never;
@@ -167,7 +242,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Approve */
+    /**
+     * Approve
+     * @description Approving an ATS application also queues its submit.
+     */
     post: operations["approve_api_review_items__item_id__approve_post"];
     delete?: never;
     options?: never;
@@ -383,6 +461,37 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** Answer */
+    Answer: {
+      /** Field Key */
+      field_key: string;
+      /** Value */
+      value: string | string[] | components["schemas"]["FileRef"];
+      /**
+       * Source
+       * @enum {string}
+       */
+      source: "profile" | "resume" | "answer_bank" | "llm" | "default" | "human";
+      /** Confidence */
+      confidence: number;
+      /**
+       * Rationale
+       * @default
+       */
+      rationale: string;
+    };
+    /** AnswerEdit */
+    AnswerEdit: {
+      /** Field Key */
+      field_key: string;
+      /** Value */
+      value: string | string[] | null;
+    };
+    /** AnswersPatch */
+    AnswersPatch: {
+      /** Answers */
+      answers: components["schemas"]["AnswerEdit"][];
+    };
     /**
      * ApplicationChannel
      * @enum {string}
@@ -431,6 +540,8 @@ export interface components {
       failure_reason: string | null;
       /** Submitted At */
       submitted_at: string | null;
+      /** Applied At */
+      applied_at: string | null;
       /**
        * Created At
        * Format: date-time
@@ -486,12 +597,22 @@ export interface components {
       status: components["schemas"]["ApplicationStatus"];
       /** Resume Version Id */
       resume_version_id: string | null;
+      form: components["schemas"]["FormSummary"] | null;
     };
     /**
      * AtsProvider
      * @enum {string}
      */
     AtsProvider: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "other";
+    /** Blocker */
+    Blocker: {
+      /** Reason */
+      reason: string;
+      /** Detail */
+      detail: string;
+      /** Field Key */
+      field_key: string | null;
+    };
     /** BulletOutcome */
     BulletOutcome: {
       /** Entry Id */
@@ -657,6 +778,101 @@ export interface components {
        */
       tags: string[];
     };
+    /** FieldFill */
+    FieldFill: {
+      /** Field Key */
+      field_key: string;
+      /** Label */
+      label: string;
+      /** Kind */
+      kind:
+        | (
+            | "text"
+            | "textarea"
+            | "email"
+            | "tel"
+            | "url"
+            | "select"
+            | "radio"
+            | "checkbox"
+            | "file"
+            | "date"
+            | "combobox"
+          )
+        | null;
+      /** Expected */
+      expected: string | string[];
+      /** Actual */
+      actual: string | string[] | null;
+      /**
+       * Ok
+       * @default false
+       */
+      ok: boolean;
+      /** Error */
+      error: string | null;
+    };
+    /** FileRef */
+    FileRef: {
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "resume" | "cover_letter";
+      /**
+       * Path
+       * Format: path
+       */
+      path: string;
+    };
+    /** FormField */
+    FormField: {
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind:
+        | "text"
+        | "textarea"
+        | "email"
+        | "tel"
+        | "url"
+        | "select"
+        | "radio"
+        | "checkbox"
+        | "file"
+        | "date"
+        | "combobox";
+      /**
+       * Required
+       * @default false
+       */
+      required: boolean;
+      /** Options */
+      options: string[];
+      /** Current Value */
+      current_value: string | string[] | null;
+      /** Section */
+      section: string | null;
+      /** Help Text */
+      help_text: string | null;
+    };
+    /** FormSummary */
+    FormSummary: {
+      /**
+       * Prepared At
+       * Format: date-time
+       */
+      prepared_at: string;
+      /** Blockers */
+      blockers: number;
+      /** Missing Required */
+      missing_required: number;
+    };
     /** Health */
     Health: {
       /**
@@ -809,6 +1025,8 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+      /** Platforms */
+      platforms: components["schemas"]["JobSource"][];
       /** Description */
       description: string | null;
       company: components["schemas"]["CompanyOut"];
@@ -848,6 +1066,8 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+      /** Platforms */
+      platforms: components["schemas"]["JobSource"][];
     };
     /**
      * JobSource
@@ -1142,6 +1362,53 @@ export interface components {
        */
       timezone: string;
     };
+    /** PrepareQueued */
+    PrepareQueued: {
+      /**
+       * Application Id
+       * Format: uuid
+       */
+      application_id: string;
+      /** Queued */
+      queued: boolean;
+    };
+    /** PreparedFormOut */
+    PreparedFormOut: {
+      /**
+       * Application Id
+       * Format: uuid
+       */
+      application_id: string;
+      /** Adapter */
+      adapter: string;
+      /** Form Url */
+      form_url: string;
+      /**
+       * Prepared At
+       * Format: date-time
+       */
+      prepared_at: string;
+      /** Edited At */
+      edited_at: string | null;
+      /** Fields */
+      fields: components["schemas"]["FormField"][];
+      /** Answers */
+      answers: components["schemas"]["Answer"][];
+      /** Unanswered */
+      unanswered: components["schemas"]["Unanswered"][];
+      /** Blockers */
+      blockers: components["schemas"]["Blocker"][];
+      /** Fill Report */
+      fill_report: components["schemas"]["FieldFill"][];
+      /** Missing Required */
+      missing_required: string[];
+      /** Has Screenshot */
+      has_screenshot: boolean;
+      /** Has Final Screenshot */
+      has_final_screenshot: boolean;
+      /** Confirmation Text */
+      confirmation_text: string | null;
+    };
     /** Project */
     Project: {
       /** Id */
@@ -1271,6 +1538,12 @@ export interface components {
        * @enum {string}
        */
       review_mode_linkedin: "all" | "low_confidence" | "none";
+      /** Apply Dry Run */
+      apply_dry_run: boolean;
+      /** Apply Min Confidence */
+      apply_min_confidence: number;
+      /** Digest Hour */
+      digest_hour: number;
       daily_caps: components["schemas"]["DailyCaps"] | null;
       /** Gmail Alert Label */
       gmail_alert_label: string;
@@ -1335,6 +1608,13 @@ export interface components {
       dropped_fact_ids: string[];
       /** Dropped Entry Ids */
       dropped_entry_ids: string[];
+    };
+    /** Unanswered */
+    Unanswered: {
+      /** Field Key */
+      field_key: string;
+      /** Reason */
+      reason: string;
     };
     /**
      * Workplace
@@ -1701,6 +1981,207 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["TailorQueued"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  post_prepare_api_applications__application_id__prepare_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        application_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PrepareQueued"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_prepared_form_api_applications__application_id__prepared_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        application_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PreparedFormOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  patch_answers_api_applications__application_id__answers_patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        application_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AnswersPatch"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PreparedFormOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_screenshot_api_applications__application_id__screenshots__which__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        application_id: string;
+        which: "prepared" | "final";
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "image/png": unknown;
         };
       };
       /** @description Not Found */

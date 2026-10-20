@@ -8,6 +8,7 @@ import { ErrorState } from "@/components/error-state";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiError } from "@/lib/api/client";
 import type { Application } from "@/lib/api/types";
 import { useApplication } from "@/lib/queries/applications";
@@ -16,6 +17,7 @@ import { useJob } from "@/lib/queries/jobs";
 
 import { AnswersTable } from "./answers-table";
 import { ApplicationStatusBadge } from "./application-status-badge";
+import { FormPanel } from "./form-panel";
 import { JobSummary } from "./job-summary";
 import { ResumePanel } from "./resume-panel";
 import { ReviewActions } from "./review-actions";
@@ -81,17 +83,34 @@ function Workspace({ application }: { application: Application }) {
       )}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
-        <div className="min-w-0 space-y-6">
-          <Section title="Tailored resume">
-            <ResumePanel
-              versionId={application.resume_version_id}
-              events={events.data?.items ?? []}
-            />
-          </Section>
-          <Section title="Form answers">
-            <AnswersTable answers={application.answers} />
-          </Section>
-        </div>
+        <Tabs
+          // A stuck application is usually stuck on the form, so that's where to start.
+          defaultValue={application.status === "needs_human" ? "form" : "resume"}
+          className="min-w-0 gap-4"
+        >
+          <TabsList aria-label="Application sections">
+            <TabsTrigger value="resume">Resume</TabsTrigger>
+            <TabsTrigger value="form">Form</TabsTrigger>
+          </TabsList>
+          <TabsContent value="resume" className="space-y-6">
+            <Section title="Tailored resume">
+              <ResumePanel
+                versionId={application.resume_version_id}
+                events={events.data?.items ?? []}
+              />
+            </Section>
+            {Object.keys(application.answers).length > 0 && (
+              <Section title="Form answers">
+                <AnswersTable answers={application.answers} />
+              </Section>
+            )}
+          </TabsContent>
+          <TabsContent value="form">
+            <Section title="Application form">
+              <FormPanel application={application} />
+            </Section>
+          </TabsContent>
+        </Tabs>
         <div className="min-w-0 space-y-6">
           <Section title="Job">
             {job.isPending ? (

@@ -33,7 +33,7 @@ import { useCompanyNames } from "@/lib/queries/companies";
 import { useJobs } from "@/lib/queries/jobs";
 
 import { FitScore } from "./fit-score";
-import { PlatformBadge } from "./platform-badge";
+import { JobPlatforms } from "./platform-badge";
 import { describeLocation } from "./workplace";
 
 export const JOBS_PAGE_SIZE = 25;
@@ -205,7 +205,7 @@ export function JobsBrowser() {
                       {describeLocation(job)}
                     </TableCell>
                     <TableCell className="hidden lg:table-cell">
-                      {job.ats_provider ? <PlatformBadge platform={job.ats_provider} /> : "—"}
+                      <JobPlatforms job={job} />
                     </TableCell>
                     <TableCell className="text-muted-foreground hidden sm:table-cell">
                       {job.posted_at ? formatDate(job.posted_at) : "—"}

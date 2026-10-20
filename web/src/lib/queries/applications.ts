@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { ApiError, api, unwrap } from "@/lib/api/client";
+import { API_URL, ApiError, api, unwrap } from "@/lib/api/client";
 import type {
+  AnswerEdit,
   ApplicationCreate,
   ApplicationExists,
   ApplicationStatus,
+  PreparedForm,
   QueryOf,
 } from "@/lib/api/types";
 
@@ -79,6 +81,85 @@ export function useTailorApplication() {
       else toast.info("Already queued", { description: "A tailoring run is waiting to start." });
     },
     onError: (error) => toast.error("Could not re-tailor", { description: error.message }),
+    onSettled: (_data, _error, id) =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.applications.detail(id) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.events.all }),
+      ]),
+  });
+}
+
+/** Statuses the backend fills the form in from (POST /prepare). */
+export const PREPARABLE: readonly ApplicationStatus[] = [
+  "tailored",
+  "pending_review",
+  "needs_human",
+];
+
+/** Statuses whose prepared answers can still be edited (PATCH /answers). */
+export const ANSWERS_EDITABLE: readonly ApplicationStatus[] = ["pending_review", "needs_human"];
+
+/** The filled-in form, or null when it hasn't been prepared yet. */
+export function usePreparedForm(id: string) {
+  return useQuery({
+    queryKey: queryKeys.applications.prepared(id),
+    queryFn: async ({ signal }): Promise<PreparedForm | null> => {
+      try {
+        return await unwrap(
+          api.GET("/api/applications/{application_id}/prepared", {
+            params: { path: { application_id: id } },
+            signal,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+    },
+  });
+}
+
+export function screenshotUrl(id: string, which: "prepared" | "final", version: string) {
+  // The version busts the browser cache when the form is prepared again.
+  return `${API_URL}/api/applications/${id}/screenshots/${which}?v=${encodeURIComponent(version)}`;
+}
+
+export function useEditAnswers(id: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (answers: AnswerEdit[]) =>
+      unwrap(
+        api.PATCH("/api/applications/{application_id}/answers", {
+          params: { path: { application_id: id } },
+          body: { answers },
+        }),
+      ),
+    onSuccess: (form) => {
+      queryClient.setQueryData(queryKeys.applications.prepared(id), form);
+      toast.success("Answer saved");
+    },
+    // The queue shows how many questions are still open.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.reviewItems.all }),
+  });
+}
+
+export function usePrepareApplication() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(
+        api.POST("/api/applications/{application_id}/prepare", {
+          params: { path: { application_id: id } },
+        }),
+      ),
+    onSuccess: ({ queued }) => {
+      if (queued)
+        toast.success("Filling in the form", { description: "This takes a minute or two." });
+      else toast.info("Already queued", { description: "The form is waiting to be filled in." });
+    },
+    onError: (error) => toast.error("Could not prepare the form", { description: error.message }),
     onSettled: (_data, _error, id) =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.applications.detail(id) }),

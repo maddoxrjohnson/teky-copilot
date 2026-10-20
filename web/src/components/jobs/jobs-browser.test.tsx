@@ -63,6 +63,31 @@ describe("JobsBrowser", () => {
     expect(jobs.last().has("q")).toBe(false);
   });
 
+  it("shows every platform a job was seen on", async () => {
+    server.use(
+      mockApi.get("/api/jobs", () =>
+        page([
+          makeJob({
+            title: "Seen around",
+            platforms: ["linkedin", "hiringcafe", "greenhouse"],
+            ats_provider: "greenhouse",
+          }),
+          makeJob({ title: "Only on Handshake", platforms: ["handshake"] }),
+          makeJob({ title: "Nowhere", platforms: [] }),
+        ]),
+      ),
+    );
+    renderWithProviders(<JobsBrowser />);
+
+    const cells = async (title: string) => {
+      const row = (await screen.findByRole("link", { name: title })).closest("tr")!;
+      return within(row).getAllByRole("cell").at(4)!;
+    };
+    expect((await cells("Seen around")).textContent).toBe("LinkedInhiring.cafeGreenhouse");
+    expect((await cells("Only on Handshake")).textContent).toBe("Handshake");
+    expect((await cells("Nowhere")).textContent).toBe("—");
+  });
+
   it("writes the search to the URL and goes back to the first page", async () => {
     memoryRouter.reset("/jobs?page=3");
     const jobs = serveJobs(80);
