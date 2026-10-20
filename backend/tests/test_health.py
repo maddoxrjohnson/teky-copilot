@@ -1,9 +1,13 @@
 import httpx
 import pytest
 from asgi_lifespan import LifespanManager
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.api.app import create_app
 from teky.config import Settings
+from teky.db.models import Company
+from teky.services.jobs import upsert_company
 
 
 @pytest.mark.db
@@ -25,3 +29,13 @@ async def test_health_degraded_when_db_unreachable(settings: Settings) -> None:
         resp = await c.get("/health")
     assert resp.status_code == 503
     assert resp.json()["status"] == "degraded"
+
+
+@pytest.mark.db
+async def test_api_shares_the_rolled_back_test_session(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    await upsert_company(db, "Visible To The App")
+    resp = await client.get("/health")
+    assert resp.status_code == 200
+    assert await db.scalar(select(Company.name)) == "Visible To The App"

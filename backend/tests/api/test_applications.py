@@ -1,0 +1,117 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from teky.db.models import Application, Job
+from teky.domain.applications import ApplicationStatus
+from teky.services.workflow import transition_application
+from tests.factories import make_application, make_job
+
+pytestmark = pytest.mark.db
+
+
+async def test_create_application(client: httpx.AsyncClient, db: AsyncSession) -> None:
+    job = await make_job(db)
+    resp = await client.post("/api/applications", json={"job_id": str(job.id)})
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["status"] == "discovered"
+    assert body["channel"] == "ats"
+
+    fetched = await client.get(f"/api/applications/{body['id']}")
+    assert fetched.json() == body
+
+    events = (await client.get("/api/events", params={"entity_id": body["id"]})).json()["items"]
+    assert [(e["kind"], e["payload"]) for e in events] == [("created", {"job_id": str(job.id)})]
+
+
+async def test_create_application_with_channel(client: httpx.AsyncClient, db: AsyncSession) -> None:
+    job = await make_job(db)
+    resp = await client.post(
+        "/api/applications", json={"job_id": str(job.id), "channel": "copilot"}
+    )
+    assert resp.json()["channel"] == "copilot"
+
+
+async def test_create_application_rejects_unknown_channel(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    job = await make_job(db)
+    resp = await client.post("/api/applications", json={"job_id": str(job.id), "channel": "fax"})
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
+
+
+async def test_create_application_twice_conflicts(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    job = await make_job(db)
+    first = await client.post("/api/applications", json={"job_id": str(job.id)})
+    assert first.status_code == 201
+    again = await client.post("/api/applications", json={"job_id": str(job.id)})
+    assert again.status_code == 409
+    assert again.json()["code"] == "conflict"
+
+
+async def test_create_application_for_missing_job(client: httpx.AsyncClient) -> None:
+    resp = await client.post("/api/applications", json={"job_id": str(uuid.uuid4())})
+    assert resp.status_code == 404
+    assert set(resp.json()) == {"detail", "code"}
+
+
+async def test_a_failed_request_keeps_the_tests_own_rows(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    await make_job(db)
+    resp = await client.post("/api/applications", json={"job_id": str(uuid.uuid4())})
+    assert resp.status_code == 404
+    assert await db.scalar(select(func.count()).select_from(Job)) == 1
+
+
+async def test_get_application_not_found(client: httpx.AsyncClient) -> None:
+    resp = await client.get(f"/api/applications/{uuid.uuid4()}")
+    assert resp.status_code == 404
+
+
+async def test_list_applications_by_status(client: httpx.AsyncClient, db: AsyncSession) -> None:
+    await make_application(db, await make_job(db, "One"))
+    matched = await make_application(db, await make_job(db, "Two"))
+    await transition_application(db, matched, ApplicationStatus.MATCHED)
+
+    resp = await client.get("/api/applications", params={"status": "matched"})
+    body = resp.json()
+    assert body["total"] == 1
+    assert body["items"][0]["id"] == str(matched.id)
+    assert (await client.get("/api/applications")).json()["total"] == 2
+
+
+async def test_applications_list_most_recently_updated_first(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    now = datetime.now(UTC)
+    apps = [await make_application(db) for _ in range(3)]
+    for age, app in zip((2, 0, 1), apps, strict=True):
+        await db.execute(
+            update(Application)
+            .where(Application.id == app.id)
+            .values(updated_at=now - timedelta(hours=age))
+        )
+
+    resp = await client.get("/api/applications")
+    assert [a["id"] for a in resp.json()["items"]] == [str(apps[i].id) for i in (1, 2, 0)]
+
+
+async def test_applications_paginate(client: httpx.AsyncClient, db: AsyncSession) -> None:
+    for _ in range(3):
+        await make_application(db)
+    body = (await client.get("/api/applications", params={"limit": 2, "offset": 2})).json()
+    assert (body["total"], len(body["items"])) == (3, 1)
+
+
+async def test_list_applications_rejects_unknown_status(client: httpx.AsyncClient) -> None:
+    resp = await client.get("/api/applications", params={"status": "bogus"})
+    assert resp.status_code == 422

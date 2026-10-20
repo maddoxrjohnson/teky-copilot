@@ -5,7 +5,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from teky import __version__
-from teky.api.routes import health
+from teky.api.errors import register_error_handlers
+from teky.api.routes import api_router, health
 from teky.config import Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
 from teky.logging import configure_logging
@@ -31,5 +32,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    register_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(api_router)
     return app

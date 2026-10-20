@@ -1,0 +1,36 @@
+import httpx
+import pytest
+from asgi_lifespan import LifespanManager
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.api.app import create_app
+from teky.config import Settings
+from teky.db.models import Application
+from teky.domain.applications import ApplicationStatus
+from tests.factories import make_job
+
+pytestmark = pytest.mark.db
+
+
+async def test_a_request_commits_through_the_real_session(
+    settings: Settings, committed: async_sessionmaker[AsyncSession]
+) -> None:
+    async with committed() as session, session.begin():
+        job_id = (await make_job(session)).id
+
+    app = create_app(settings)
+    async with (
+        LifespanManager(app) as manager,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=manager.app), base_url="http://t") as c,
+    ):
+        created = await c.post("/api/applications", json={"job_id": str(job_id)})
+        assert created.status_code == 201
+        missing = await c.post("/api/review-items/00000000-0000-0000-0000-000000000000/approve")
+        assert missing.status_code == 404
+
+    async with committed() as session:
+        status = await session.scalar(
+            select(Application.status).where(Application.job_id == job_id)
+        )
+    assert status is ApplicationStatus.DISCOVERED

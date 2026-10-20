@@ -1,19 +1,11 @@
-from typing import Literal
-
 from fastapi import APIRouter, Response, status
-from pydantic import BaseModel
 from sqlalchemy import text
 
 from teky import __version__
 from teky.api.deps import SessionDep
+from teky.api.schemas.common import Health
 
 router = APIRouter(tags=["health"])
-
-
-class Health(BaseModel):
-    status: Literal["ok", "degraded"]
-    version: str
-    database: bool
 
 
 @router.get("/health")

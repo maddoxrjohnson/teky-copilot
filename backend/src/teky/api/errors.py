@@ -1,0 +1,79 @@
+import uuid
+from http import HTTPStatus
+
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException
+
+from teky.db.base import Base
+from teky.domain.state import InvalidTransition
+from teky.services.workflow import ReviewAlreadyResolved
+
+_UNIQUE_VIOLATION = "23505"
+_FOREIGN_KEY_VIOLATION = "23503"
+
+
+class NotFound(Exception):
+    def __init__(self, entity: str, entity_id: uuid.UUID) -> None:
+        super().__init__(f"{entity} {entity_id} not found")
+
+
+class Conflict(Exception):
+    pass
+
+
+_DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
+    NotFound: (status.HTTP_404_NOT_FOUND, "not_found"),
+    Conflict: (status.HTTP_409_CONFLICT, "conflict"),
+    InvalidTransition: (status.HTTP_409_CONFLICT, "invalid_transition"),
+    ReviewAlreadyResolved: (status.HTTP_409_CONFLICT, "already_resolved"),
+}
+
+
+async def get_or_404[M: Base](session: AsyncSession, model: type[M], entity_id: uuid.UUID) -> M:
+    obj = await session.get(model, entity_id)
+    if obj is None:
+        raise NotFound(model.__name__, entity_id)
+    return obj
+
+
+def _error(status_code: int, detail: str, code: str) -> JSONResponse:
+    return JSONResponse({"detail": detail, "code": code}, status_code=status_code)
+
+
+async def _domain_error(_: Request, exc: Exception) -> JSONResponse:
+    status_code, code = _DOMAIN_ERRORS[type(exc)]
+    return _error(status_code, str(exc), code)
+
+
+async def _http_error(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, HTTPException)
+    code = HTTPStatus(exc.status_code).phrase.lower().replace(" ", "_")
+    return _error(exc.status_code, str(exc.detail), code)
+
+
+async def _validation_error(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RequestValidationError)
+    detail = "; ".join(
+        f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}" for err in exc.errors()
+    )
+    return _error(status.HTTP_422_UNPROCESSABLE_CONTENT, detail, "validation_error")
+
+
+async def _database_error(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, DBAPIError)
+    # Constraint violations here come from racing writers, so they are the client's to retry.
+    if getattr(exc.orig, "pgcode", None) in (_UNIQUE_VIOLATION, _FOREIGN_KEY_VIOLATION):
+        return _error(status.HTTP_409_CONFLICT, "the data changed concurrently", "conflict")
+    return _error(status.HTTP_500_INTERNAL_SERVER_ERROR, "database error", "internal_error")
+
+
+def register_error_handlers(app: FastAPI) -> None:
+    for error in _DOMAIN_ERRORS:
+        app.add_exception_handler(error, _domain_error)
+    app.add_exception_handler(HTTPException, _http_error)
+    app.add_exception_handler(RequestValidationError, _validation_error)
+    app.add_exception_handler(DBAPIError, _database_error)
