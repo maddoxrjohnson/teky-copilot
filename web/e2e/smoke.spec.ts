@@ -1,0 +1,138 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// What `teky seed-demo` puts in the database; see backend/src/teky/services/demo.py.
+const IN_REVIEW = "Backend Engineer, New Grad";
+const IN_REVIEW_COMPANY = "Halcyon Robotics";
+
+function queueGroup(page: Page, name: string) {
+  return page.getByRole("region", { name });
+}
+
+test.describe.configure({ mode: "serial" });
+
+test("the review queue shows the seeded items", async ({ page }) => {
+  await page.goto("/review");
+
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+    "Applications",
+    "Needs a human",
+    "Outreach",
+  ]);
+  const applications = queueGroup(page, "Applications");
+  await expect(applications.getByRole("article")).toHaveCount(1);
+  await expect(applications).toContainText(IN_REVIEW);
+  await expect(applications).toContainText(IN_REVIEW_COMPANY);
+
+  await expect(queueGroup(page, "Needs a human")).toContainText("visa sponsorship");
+
+  const outreach = queueGroup(page, "Outreach");
+  await expect(outreach.getByRole("article")).toHaveCount(2);
+  await expect(outreach).toContainText(`To Priya Natarajan at ${IN_REVIEW_COMPANY}`);
+  await expect(outreach).toContainText("To Marcus Bell at Pinecrest Logistics");
+});
+
+test("the application workspace shows the resume diff and PDF", async ({ page, request }) => {
+  await page.goto("/review");
+  await queueGroup(page, "Applications").getByRole("link", { name: "Open" }).click();
+
+  await expect(page).toHaveURL(/\/applications\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole("heading", { level: 1, name: IN_REVIEW })).toBeVisible();
+
+  const summary = page.getByRole("list", { name: "Summary of changes" });
+  await expect(summary).toContainText("2 rewritten");
+  await expect(summary).toContainText("1 fell back to the original");
+
+  const rewrite = page.locator("li[data-change=rewritten]").filter({ hasText: "rate-limiting" });
+  await expect(rewrite.getByText("Original")).toBeVisible();
+  await expect(rewrite.getByText("On the page")).toBeVisible();
+  await expect(rewrite.locator("ins").first()).toBeVisible();
+
+  const fallback = page.locator("li[data-change=fallback]");
+  await expect(fallback.getByText("Fallback")).toBeVisible();
+  await expect(fallback).toContainText("ownership");
+
+  const cut = page.getByRole("region", { name: "Cut to fit one page" });
+  await expect(cut.getByText("Whole entry cut")).toBeVisible();
+  await expect(cut.locator("li[data-change=cut]")).toHaveCount(3);
+
+  await page.getByRole("tab", { name: "PDF" }).click();
+  const pdf = page.getByTitle("Tailored resume PDF");
+  await expect(pdf).toBeVisible();
+  const response = await request.get((await pdf.getAttribute("src"))!);
+  expect(response.ok()).toBe(true);
+  expect(response.headers()["content-type"]).toContain("application/pdf");
+});
+
+test("approving an application takes it out of the queue", async ({ page }) => {
+  await page.goto("/review");
+  await queueGroup(page, "Applications").getByRole("link", { name: "Open" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: IN_REVIEW })).toBeVisible();
+
+  await page.getByRole("button", { name: "Approve" }).click();
+  const confirm = page.getByRole("dialog", { name: "Approve this application?" });
+  await expect(confirm).toContainText(`${IN_REVIEW} at ${IN_REVIEW_COMPANY}`);
+  await confirm.getByRole("button", { name: "Approve" }).click();
+
+  await expect(page.getByText("Application approved")).toBeVisible();
+  await expect(
+    page.getByText("Nothing waiting on you: this application is approved."),
+  ).toBeVisible();
+
+  await page.goto("/review");
+  await expect(queueGroup(page, "Outreach")).toBeVisible();
+  await expect(queueGroup(page, "Applications")).toHaveCount(0);
+  await expect(page.getByText(IN_REVIEW, { exact: true })).toHaveCount(0);
+});
+
+test("the jobs list filters through the URL", async ({ page }) => {
+  await page.goto("/jobs");
+  const rows = page.getByRole("row").filter({ has: page.getByRole("link") });
+
+  // Six open jobs; the closed one only shows when asked for.
+  await expect(rows).toHaveCount(6);
+  await expect(
+    page.getByRole("link", { name: "Senior Staff Engineer, Infrastructure" }),
+  ).toHaveCount(0);
+
+  await page.getByLabel("Search titles").fill("platform");
+  await expect(page).toHaveURL(/[?&]q=platform/);
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: "Platform Engineer (Entry Level)" })).toContainText(
+    "Pinecrest Logistics",
+  );
+
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(rows).toHaveCount(6);
+
+  await page.getByRole("combobox", { name: "Minimum fit" }).click();
+  await page.getByRole("option", { name: "80%+" }).click();
+  await expect(page).toHaveURL(/[?&]min_fit=80/);
+  await expect(rows).toHaveCount(2);
+  await expect(page.getByRole("link", { name: IN_REVIEW })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Software Engineer I, Data Platform" }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await page.getByRole("combobox", { name: "Status" }).click();
+  await page.getByRole("option", { name: "Closed" }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Senior Staff Engineer, Infrastructure");
+
+  await rows.getByRole("link").click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Senior Staff Engineer, Infrastructure" }),
+  ).toBeVisible();
+});
+
+test("settings show the preferences file and running config", async ({ page }) => {
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Search preferences" })).toBeVisible();
+  await expect(page.getByText("America/New_York")).toBeVisible();
+  await expect(
+    page
+      .getByRole("listitem")
+      .filter({ hasText: "LinkedIn outreach" })
+      .getByText("all", { exact: true }),
+  ).toBeVisible();
+});
