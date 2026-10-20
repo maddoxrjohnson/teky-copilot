@@ -50,9 +50,14 @@ export default defineConfig({
     {
       // The standalone server is what the image runs; it needs the static assets beside it.
       command:
-        "pnpm build && cp -r public .next/standalone/ && cp -r .next/static .next/standalone/.next/ && node .next/standalone/server.js",
+        "pnpm build && cp -r public .next/e2e/standalone/ && cp -r .next/e2e/static .next/e2e/standalone/.next/e2e/ && node .next/e2e/standalone/server.js",
       url: WEB_URL,
-      env: { NEXT_PUBLIC_API_URL: API_URL, PORT: String(WEB_PORT), HOSTNAME: "localhost" },
+      env: {
+        NEXT_DIST_DIR: ".next/e2e",
+        NEXT_PUBLIC_API_URL: API_URL,
+        PORT: String(WEB_PORT),
+        HOSTNAME: "localhost",
+      },
       reuseExistingServer: false,
       timeout: 300_000,
     },

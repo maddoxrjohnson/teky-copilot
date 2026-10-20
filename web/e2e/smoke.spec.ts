@@ -44,6 +44,17 @@ test("the application workspace shows the resume diff and PDF", async ({ page, r
   await expect(page).toHaveURL(/\/applications\/[0-9a-f-]{36}$/);
   await expect(page.getByRole("heading", { level: 1, name: IN_REVIEW })).toBeVisible();
 
+  // The PDF is what opens first.
+  const pdf = page.getByTitle("Tailored resume PDF");
+  await expect(pdf).toBeVisible();
+  const response = await request.get((await pdf.getAttribute("src"))!);
+  expect(response.ok()).toBe(true);
+  expect(response.headers()["content-type"]).toContain("application/pdf");
+  await expect(
+    page.getByRole("link", { name: "Resume (opens the PDF in a new tab)" }),
+  ).toHaveAttribute("href", (await pdf.getAttribute("src"))!);
+
+  await page.getByRole("tab", { name: "Changes" }).click();
   const summary = page.getByRole("list", { name: "Summary of changes" });
   await expect(summary).toContainText("2 rewritten");
   await expect(summary).toContainText("1 fell back to the original");
@@ -69,13 +80,6 @@ test("the application workspace shows the resume diff and PDF", async ({ page, r
   await expect(
     people.getByRole("listitem", { name: "Lena Park" }).getByRole("link", { name: /LinkedIn/ }),
   ).toHaveAttribute("target", "_blank");
-
-  await page.getByRole("tab", { name: "PDF" }).click();
-  const pdf = page.getByTitle("Tailored resume PDF");
-  await expect(pdf).toBeVisible();
-  const response = await request.get((await pdf.getAttribute("src"))!);
-  expect(response.ok()).toBe(true);
-  expect(response.headers()["content-type"]).toContain("application/pdf");
 });
 
 test("a stuck application's form can be answered from its workspace", async ({ page }) => {
