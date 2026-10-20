@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- Synthetic: shaped like a Handshake apply modal, not copied from Handshake. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Junior Python Developer | Copperleaf Health | Handshake</title>
+    <script src="recorder.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Junior Python Developer</h1>
+      <div class="employer-name">Copperleaf Health</div>
+      <p>Cleveland, OH · Hybrid</p>
+    </main>
+    <div role="dialog" aria-modal="true" aria-labelledby="apply-title">
+      <h2 id="apply-title">Apply to Copperleaf Health</h2>
+      <form action="/never" method="post">
+        <label for="first">First name</label>
+        <input id="first" name="first_name" required />
+        <label for="last">Last name</label>
+        <input id="last" name="last_name" required />
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" required />
+        <label for="phone">Phone</label>
+        <input id="phone" name="phone" type="tel" />
+        <label for="linkedin">LinkedIn profile</label>
+        <input id="linkedin" name="linkedin" type="url" />
+        <div class="question">
+          <div class="question-label">Resume <span class="required">*</span></div>
+          <div class="dropzone">
+            <button type="button">Upload new</button>
+            <input type="file" name="resume" accept="application/pdf" style="display: none" />
+          </div>
+        </div>
+        <label for="sponsor">Will you now or in the future require visa sponsorship?</label>
+        <select id="sponsor" name="sponsorship" required>
+          <option value="">Choose…</option>
+          <option value="y">Yes</option>
+          <option value="n">No</option>
+        </select>
+        <label for="why">Why do you want to work at Copperleaf Health?</label>
+        <textarea id="why" name="why" required></textarea>
+        <button type="submit">Submit Application</button>
+      </form>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,442 @@
+// A port of backend/src/teky/apply/extract_fields.js, limited to the one form or dialog the user
+// has open, plus the clean-up normalize_fields does on the Python side.
+import type { FieldKind, FieldValue, FormField } from "../types";
+
+export const CONTROLS = "input, select, textarea";
+const SKIPPED_TYPES = new Set(["hidden", "submit", "button", "reset", "image", "password"]);
+const KINDS: Record<string, FieldKind> = {
+  email: "email",
+  tel: "tel",
+  url: "url",
+  date: "date",
+  month: "date",
+  file: "file",
+  radio: "radio",
+  checkbox: "checkbox",
+};
+const DIALOGS = "dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]";
+
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+export const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+const quote = (s: string) => `"${s.replace(/["\\]/g, "\\$&")}"`;
+
+export function shown(el: Element | null): boolean {
+  if (!el) return false;
+  if (typeof el.checkVisibility === "function") {
+    return el.checkVisibility({ visibilityProperty: true });
+  }
+  // jsdom has no checkVisibility.
+  for (let node: Element | null = el; node; node = node.parentElement) {
+    if (node instanceof HTMLElement && node.hidden) return false;
+    const style = getComputedStyle(node);
+    if (style.display === "none") return false;
+    if (node === el && style.visibility === "hidden") return false;
+  }
+  return true;
+}
+
+// File inputs are usually hidden behind a styled "Attach" button, so their wrapper decides.
+const usable = (el: Element) =>
+  el instanceof HTMLInputElement && el.type === "file" ? shown(el.parentElement) : shown(el);
+
+const textOf = (node: Element | null): string => {
+  if (!node) return "";
+  const copy = node.cloneNode(true) as Element;
+  copy
+    .querySelectorAll(`${CONTROLS}, button, [role=listbox], [role=option], script, style`)
+    .forEach((n) => n.remove());
+  return clean(copy.textContent);
+};
+
+const byIds = (ids: string | null) =>
+  clean(
+    (ids ?? "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => textOf(document.getElementById(id)))
+      .join(" "),
+  );
+
+const isUnique = (selector: string) => {
+  try {
+    return document.querySelectorAll(selector).length === 1;
+  } catch {
+    return false;
+  }
+};
+
+const cssPath = (el: Element) => {
+  const parts: string[] = [];
+  for (let node: Element | null = el; node && node !== document.body; node = node.parentElement) {
+    if (node.id && isUnique(`#${CSS.escape(node.id)}`)) {
+      parts.unshift(`#${CSS.escape(node.id)}`);
+      return parts.join(" > ");
+    }
+    const tag = node.tagName.toLowerCase();
+    const siblings = node.parentElement ? [...node.parentElement.children] : [node];
+    const same = siblings.filter((c) => c.tagName === node?.tagName);
+    parts.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(node) + 1})` : tag);
+  }
+  return `body > ${parts.join(" > ")}`;
+};
+
+export const keyFor = (el: Element) => {
+  if (el.id && isUnique(`#${CSS.escape(el.id)}`)) return `#${CSS.escape(el.id)}`;
+  const name = el.getAttribute("name");
+  const byName = name && `${el.tagName.toLowerCase()}[name=${quote(name)}]`;
+  if (byName && isUnique(byName)) return byName;
+  return cssPath(el);
+};
+
+interface LabelRef {
+  text: string;
+  node: Element | null;
+}
+
+const ownLabel = (el: Element): LabelRef => {
+  const labelledBy = el.getAttribute("aria-labelledby");
+  if (labelledBy && byIds(labelledBy)) {
+    const first = labelledBy.split(/\s+/).find(Boolean) ?? "";
+    return { text: byIds(labelledBy), node: document.getElementById(first) };
+  }
+  const forLabel = el.id ? document.querySelector(`label[for=${quote(el.id)}]`) : null;
+  if (forLabel && textOf(forLabel)) return { text: textOf(forLabel), node: forLabel };
+  const wrapping = el.closest("label");
+  if (wrapping) {
+    const caption = wrapping.querySelector("[class*=label]:not(:has(input, select, textarea))");
+    const node = caption && textOf(caption) ? caption : wrapping;
+    if (textOf(node)) return { text: textOf(node), node };
+  }
+  return { text: clean(el.getAttribute("aria-label")), node: null };
+};
+
+const LABELISH = "label, legend, [class*=label], [class*=Label], [class*=question], [class*=title]";
+const HELPISH = "[class*=description], [class*=help], [class*=hint], [class*=instruction], small";
+
+const questionContainer = (members: Element[], root: Element) => {
+  const all = (node: Element) => [...node.querySelectorAll(CONTROLS)].filter(usable);
+  let node = members[0]?.parentElement ?? null;
+  for (let depth = 0; node && node !== document.body && depth < 6; depth++) {
+    const controls = all(node).filter((c) => !members.some((m) => m === c || m.contains(c)));
+    if (controls.length) return null;
+    const label = [...node.querySelectorAll(LABELISH)].find(
+      (n) =>
+        !n.querySelector(CONTROLS) &&
+        !members.some((m) => n.contains(m)) &&
+        // In a group, a label tied to one input names that option, not the question.
+        !(
+          members.length > 1 &&
+          n instanceof HTMLLabelElement &&
+          n.control &&
+          members.includes(n.control)
+        ) &&
+        textOf(n),
+    );
+    if (label) return { node, label };
+    if (node === root) return null;
+    node = node.parentElement;
+  }
+  return null;
+};
+
+const REQUIRED_MARK = ".required, [class*=required], abbr[title=required]";
+const markedRequired = (node: Element | null) =>
+  !!node && (node.matches(REQUIRED_MARK) || !!node.querySelector(REQUIRED_MARK));
+
+const helpFor = (
+  members: Element[],
+  container: { node: Element } | null,
+  labelNode: Element | null,
+) => {
+  const described = members.map((m) => byIds(m.getAttribute("aria-describedby"))).join(" ");
+  if (clean(described)) return clean(described);
+  if (!container) return null;
+  const help = [...container.node.querySelectorAll(HELPISH)].find(
+    (n) => n !== labelNode && !(labelNode && n.contains(labelNode)) && !n.querySelector(CONTROLS),
+  );
+  return help ? textOf(help) || null : null;
+};
+
+export const optionLabel = (input: Element) =>
+  ownLabel(input).text || (input as HTMLInputElement).value;
+
+const comboValue = (el: Control): FieldValue => {
+  const control = el.closest("[class*=control], [class*=Control]") ?? el.parentElement;
+  if (!control) return el.value || null;
+  const multi = [...control.querySelectorAll("[class*=multi-value__label], [class*=multiValue]")];
+  if (multi.length) return multi.map(textOf);
+  const single = control.querySelector("[class*=single-value], [class*=singleValue]");
+  return single ? textOf(single) : el.value || null;
+};
+
+const comboOptions = (el: Element) => {
+  const id = el.getAttribute("aria-controls") ?? el.getAttribute("aria-owns");
+  const box = id ? document.getElementById(id) : null;
+  return box ? [...box.querySelectorAll("[role=option]")].map(textOf).filter(Boolean) : [];
+};
+
+const SEARCHY = "input[type=search], [role=search]";
+
+// A search bar wrapped in a <form> is still a search bar, not an application.
+const isSearch = (form: Element) =>
+  form.matches(SEARCHY) ||
+  !!form.querySelector(SEARCHY) ||
+  [...form.querySelectorAll("[role=combobox]")].some((c) =>
+    /search/i.test(`${ownLabel(c).text} ${c.getAttribute("placeholder") ?? ""}`),
+  );
+
+// The innermost open dialog wins, then the form the user is typing in, then the busiest form.
+// With none of those open there is nothing of the user's to fill, so nothing is read.
+export function findScope(): Element | null {
+  const dialogs = [...document.querySelectorAll(DIALOGS)].filter(
+    (d) => shown(d) && d.querySelector(CONTROLS),
+  );
+  const innermost = dialogs.filter((d) => !dialogs.some((o) => o !== d && d.contains(o)));
+  const top = innermost[innermost.length - 1];
+  if (top) return top;
+  const typing = document.activeElement?.closest("form");
+  if (typing && !isSearch(typing)) return typing;
+  let best: Element | null = null;
+  let most = 0;
+  for (const form of document.querySelectorAll("form")) {
+    if (isSearch(form)) continue;
+    const count = [...form.querySelectorAll(CONTROLS)].filter(usable).length;
+    if (count > most) [best, most] = [form, count];
+  }
+  return best;
+}
+
+// LinkedIn's "Select an option" carries itself as its value, so an empty value isn't enough.
+const PLACEHOLDER = /^[-\s]*(?:select|choose|pick)\b|^-+$/i;
+const isPlaceholder = (option: HTMLOptionElement, index: number) =>
+  option.value === "" || (index === 0 && PLACEHOLDER.test(clean(option.textContent)));
+
+interface Pending {
+  members: Element[];
+  key: string;
+  kind: FieldKind;
+  options?: string[];
+  optionKeys?: string[];
+  value: FieldValue;
+  labelOverride?: LabelRef;
+}
+
+export interface Extraction {
+  root: Element;
+  fields: FormField[];
+  // The elements behind each key, so filling never looks a key up again across the whole page.
+  elements: Map<string, Element[]>;
+}
+
+export function extractFields(root: Element): Extraction {
+  const headings = [...root.querySelectorAll("h1, h2, h3, h4, [role=heading]")];
+  const sectionFor = (el: Element) => {
+    let found: Element | null = null;
+    for (const h of headings) {
+      if (h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) found = h;
+    }
+    return found ? textOf(found) || null : null;
+  };
+
+  const raw: { anchor: Element; field: FormField }[] = [];
+  const elements = new Map<string, Element[]>();
+  const push = ({ members, key, kind, options, optionKeys, value, labelOverride }: Pending) => {
+    const el = members[0];
+    if (!el) return;
+    if (!elements.has(key)) elements.set(key, members);
+    const own = labelOverride ?? ownLabel(el);
+    const container = questionContainer(members, root);
+    let label = own.text;
+    let labelNode = own.node;
+    if (!label || members.length > 1) {
+      const fieldset = el.closest("fieldset");
+      const onlyOurs =
+        fieldset &&
+        [...fieldset.querySelectorAll(CONTROLS)].filter(usable).every((c) => members.includes(c));
+      const legend = onlyOurs ? fieldset.querySelector("legend") : null;
+      const group = el.closest("[role=radiogroup], [role=group]");
+      const groupLabel =
+        (group &&
+          (byIds(group.getAttribute("aria-labelledby")) ||
+            clean(group.getAttribute("aria-label")))) ||
+        "";
+      if (legend && textOf(legend)) [label, labelNode] = [textOf(legend), legend];
+      else if (groupLabel) label = groupLabel;
+      else if (container) [label, labelNode] = [textOf(container.label), container.label];
+    }
+    raw.push({
+      anchor: el,
+      field: {
+        key,
+        label: label || clean(el.getAttribute("placeholder")) || el.getAttribute("name") || "",
+        kind,
+        required:
+          members.some(
+            (m) => (m as Control).required || m.getAttribute("aria-required") === "true",
+          ) || markedRequired(labelNode),
+        options: options ?? [],
+        option_keys: optionKeys ?? [],
+        current_value: value,
+        section: sectionFor(el),
+        help_text: helpFor(members, container, labelNode),
+      },
+    });
+  };
+
+  const seenGroups = new Set<string>();
+  for (const el of root.querySelectorAll<Control>(CONTROLS)) {
+    const type = (el.getAttribute("type") ?? "text").toLowerCase();
+    if (el instanceof HTMLInputElement && SKIPPED_TYPES.has(type)) continue;
+    if (!usable(el)) continue;
+
+    if (el instanceof HTMLSelectElement) {
+      const options = [...el.options].filter((o, i) => !o.disabled && !isPlaceholder(o, i));
+      const chosen = options.filter((o) => o.selected).map(textOf);
+      push({
+        members: [el],
+        key: keyFor(el),
+        kind: "select",
+        options: options.map(textOf),
+        value: el.multiple ? chosen : (chosen[0] ?? null),
+      });
+    } else if (el instanceof HTMLTextAreaElement) {
+      push({ members: [el], key: keyFor(el), kind: "textarea", value: el.value || null });
+    } else if (type === "radio" || type === "checkbox") {
+      const name = el.getAttribute("name");
+      if (name && seenGroups.has(`${type}:${name}`)) continue;
+      if (name) seenGroups.add(`${type}:${name}`);
+      const members = name
+        ? [...root.querySelectorAll(`input[type=${type}][name=${quote(name)}]`)].filter(usable)
+        : [el];
+      const key =
+        name && (members.length > 1 || !el.id)
+          ? `input[type=${type}][name=${quote(name)}]`
+          : keyFor(el);
+      const checked = members.filter((m) => (m as HTMLInputElement).checked).map(optionLabel);
+      // A lone checkbox ("I agree...") is its own question, with itself as the one option.
+      push({
+        members,
+        key,
+        kind: type,
+        options: members.map(optionLabel),
+        optionKeys: members.map(keyFor),
+        value: type === "radio" ? (checked[0] ?? null) : checked,
+        labelOverride: members.length > 1 ? { text: "", node: null } : undefined,
+      });
+    } else if (el.getAttribute("role") === "combobox" || el.closest("[role=combobox]")) {
+      push({
+        members: [el],
+        key: keyFor(el),
+        kind: "combobox",
+        options: comboOptions(el),
+        value: comboValue(el),
+      });
+    } else {
+      const input = el as HTMLInputElement;
+      const files = type === "file" ? [...(input.files ?? [])].map((f) => f.name) : null;
+      push({
+        members: [el],
+        key: keyFor(el),
+        kind: KINDS[type] ?? "text",
+        options: input.list ? [...input.list.querySelectorAll("option")].map((o) => o.value) : [],
+        value: files ? (files.length ? files : null) : el.value || null,
+      });
+    }
+  }
+
+  // Yes/No and other choices drawn as plain buttons. Picking one takes a click, which is the
+  // user's to make, but the question still belongs on the sheet so it gets flagged.
+  const groups = new Set<Element>();
+  for (const button of root.querySelectorAll("button, [role=radio]")) {
+    if (!shown(button) || button.closest("[role=listbox], form[role=search]")) continue;
+    const parent = button.parentElement;
+    if (!parent || groups.has(parent)) continue;
+    const choices = [...parent.children].filter(
+      (c) => c.tagName === "BUTTON" || c.getAttribute("role") === "radio",
+    );
+    if (choices.length < 2 || choices.length !== parent.children.length) continue;
+    const texts = choices.map(textOf);
+    const isGroup =
+      parent.matches("[role=radiogroup], [role=group]") ||
+      choices.some((c) => c.hasAttribute("aria-pressed") || c.getAttribute("role") === "radio") ||
+      (texts.length === 2 && texts.includes("Yes") && texts.includes("No"));
+    if (!isGroup) continue;
+    groups.add(parent);
+    const picked = choices.find(
+      (c) =>
+        c.getAttribute("aria-pressed") === "true" ||
+        c.getAttribute("aria-checked") === "true" ||
+        /(^|[\s_-])(selected|active|checked)/i.test(c.className),
+    );
+    push({
+      members: choices,
+      key: keyFor(parent),
+      kind: "radio",
+      options: texts,
+      optionKeys: choices.map(keyFor),
+      value: picked ? textOf(picked) : null,
+      labelOverride: { text: "", node: null },
+    });
+  }
+
+  raw.sort((a, b) =>
+    a.anchor.compareDocumentPosition(b.anchor) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+  );
+  return { root, fields: normalizeFields(raw.map((r) => r.field)), elements };
+}
+
+const REQUIRED_SUFFIX = /\s*(?:[*✱]+|\(required\))\s*$/i;
+const helpText = (text: string | null) => {
+  const cleaned = clean(text);
+  // react-select points aria-describedby at its "Select..." placeholder.
+  return !cleaned || /^select\W*$/i.test(cleaned) ? null : cleaned;
+};
+
+export function normalizeFields(raw: FormField[]): FormField[] {
+  const seen = new Set<string>();
+  const fields: FormField[] = [];
+  for (const item of raw) {
+    if (seen.has(item.key)) continue;
+    seen.add(item.key);
+    let label = clean(item.label);
+    let required = item.required;
+    if (REQUIRED_SUFFIX.test(label)) {
+      label = label.replace(REQUIRED_SUFFIX, "");
+      required = true;
+    }
+    const picks = new Map<string, string>();
+    item.options.forEach((option, i) => {
+      const text = clean(option);
+      if (text && !picks.has(text)) picks.set(text, item.option_keys[i] ?? "");
+    });
+    let value = item.current_value;
+    if (Array.isArray(value)) value = value.map(clean).filter(Boolean);
+    else if (value !== null) value = clean(value) || null;
+    fields.push({
+      ...item,
+      label: label || item.key,
+      required,
+      options: [...picks.keys()],
+      option_keys: [...picks.values()].filter(Boolean),
+      current_value: value,
+      section: clean(item.section) || null,
+      help_text: helpText(item.help_text),
+    });
+  }
+  return fields;
+}
+
+const COMPANY =
+  "[class*=company-name], [class*=companyName], [data-testid*=company], [class*=employer]";
+
+// Just enough of the page to pick the right packet: its address, the posting title and company.
+export function pageContext(): { url: string; title: string | null; company: string | null } {
+  const heading = [...document.querySelectorAll("h1")].find((h) => shown(h) && textOf(h));
+  const company = [...document.querySelectorAll(COMPANY)].find((n) => shown(n) && textOf(n));
+  return {
+    url: location.href,
+    title: (heading && textOf(heading)) || clean(document.title) || null,
+    company: company ? textOf(company) : null,
+  };
+}

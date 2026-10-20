@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Teky Copilot</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Teky Copilot</h1>
+      <span id="status" class="status">Not connected</span>
+    </header>
+
+    <details id="settings">
+      <summary>Settings</summary>
+      <form id="settings-form">
+        <label>API base URL <input id="base-url" type="url" required /></label>
+        <label>
+          Pairing token
+          <input
+            id="token"
+            type="password"
+            autocomplete="off"
+            placeholder="Paste from the dashboard"
+          />
+        </label>
+        <button id="save" type="submit">Save</button>
+      </form>
+    </details>
+
+    <section>
+      <h2>Application</h2>
+      <p id="match" class="muted"></p>
+      <select id="queue" aria-label="Queued application"></select>
+      <div class="row">
+        <button id="fill" type="button">Fill this form</button>
+        <button id="submitted" type="button" class="secondary">I submitted it</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>LinkedIn outreach</h2>
+      <select id="drafts" aria-label="Approved draft"></select>
+      <p id="draft-body" class="draft"></p>
+      <p id="draft-count" class="muted"></p>
+      <div class="row">
+        <button id="insert" type="button">Insert LinkedIn note</button>
+        <button id="sent" type="button" class="secondary">I sent it</button>
+      </div>
+    </section>
+
+    <p id="message" role="status"></p>
+    <script src="popup.js"></script>
+  </body>
+</html>

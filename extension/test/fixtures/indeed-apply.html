@@ -1,0 +1,42 @@
+<!-- Synthetic: shaped like an Indeed apply step, not copied from Indeed. -->
+<div class="job-header">
+  <h2>Data Analyst</h2>
+  <span class="companyName">Initech</span>
+</div>
+<h1>Answer these questions from the employer</h1>
+<form id="ia-questions" action="/apply" method="post">
+  <input type="hidden" name="csrf" value="abc" />
+  <input type="text" name="website_hp" style="display: none" />
+  <div class="ia-Question">
+    <label id="q-city-label" for="q-city">City, state <span>*</span></label>
+    <input
+      id="q-city"
+      role="combobox"
+      aria-controls="q-city-list"
+      aria-required="true"
+      aria-labelledby="q-city-label"
+    />
+    <ul id="q-city-list" role="listbox"></ul>
+  </div>
+  <div class="ia-Question">
+    <span id="q-degree-label">What is the highest level of education you have completed?</span>
+    <div role="radiogroup" aria-labelledby="q-degree-label">
+      <label><input type="radio" name="degree" value="0" /> High school</label>
+      <label><input type="radio" name="degree" value="1" /> Bachelor's</label>
+      <label><input type="radio" name="degree" value="2" /> Master's</label>
+    </div>
+  </div>
+  <div class="ia-Question">
+    <label for="q-sql">How many years of SQL experience do you have? (required)</label>
+    <input id="q-sql" type="number" />
+  </div>
+  <div class="ia-Question">
+    <label for="q-why">Tell us about a project you're proud of.</label>
+    <textarea id="q-why" aria-required="true"></textarea>
+  </div>
+  <div class="ia-Question">
+    <span class="ia-label">Willing to commute?</span>
+    <div><button type="button">Yes</button><button type="button">No</button></div>
+  </div>
+  <button type="submit">Continue</button>
+</form>

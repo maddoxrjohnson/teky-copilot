@@ -1,0 +1,109 @@
+// Mirrors backend/src/teky/apply (form.py, answers.py) and the /api/copilot responses.
+
+export type FieldKind =
+  | "text"
+  | "textarea"
+  | "email"
+  | "tel"
+  | "url"
+  | "select"
+  | "radio"
+  | "checkbox"
+  | "file"
+  | "date"
+  | "combobox";
+
+export type FieldValue = string | string[] | null;
+
+export interface FormField {
+  key: string;
+  label: string;
+  kind: FieldKind;
+  required: boolean;
+  options: string[];
+  option_keys: string[];
+  current_value: FieldValue;
+  section: string | null;
+  help_text: string | null;
+}
+
+export type Source = "profile" | "resume" | "answer_bank" | "llm" | "default" | "human";
+
+export interface FileRef {
+  kind: "resume" | "cover_letter";
+  path: string;
+}
+
+export interface Answer {
+  field_key: string;
+  value: string | string[] | FileRef;
+  source: Source;
+  confidence: number;
+  rationale: string;
+}
+
+export interface Unanswered {
+  field_key: string;
+  reason: string;
+}
+
+export interface AnswerSheet {
+  answers: Answer[];
+  unanswered: Unanswered[];
+}
+
+export interface QueuedApplication {
+  application_id: string;
+  job: {
+    title: string;
+    company: string;
+    location: string | null;
+    url: string | null;
+    platform: string | null;
+  };
+  resume_pdf_url: string | null;
+  approved_at: string | null;
+}
+
+export interface Match {
+  application_id: string;
+  confidence: number;
+}
+
+export interface OutreachDraft {
+  draft_id: string;
+  contact: {
+    name: string;
+    title: string | null;
+    company: string | null;
+    profile_url: string | null;
+  };
+  body: string;
+  note_fits: boolean;
+}
+
+export interface PageContext {
+  url: string;
+  title: string | null;
+  company: string | null;
+}
+
+export interface Resume {
+  name: string;
+  base64: string;
+}
+
+export interface FillSummary {
+  filled: number;
+  flagged: number;
+  page_url: string;
+}
+
+// LinkedIn's limit for a connection note on a paid account; free accounts get 200, which the
+// box's own maxlength enforces.
+export const NOTE_LIMIT = 300;
+
+export type NoteResult =
+  | { ok: true; target: "note" | "message" }
+  | { ok: false; error: string }
+  | { ok: false; confirm: true; heading: string | null };

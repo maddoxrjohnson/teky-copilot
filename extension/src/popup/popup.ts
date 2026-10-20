@@ -1,0 +1,279 @@
+import { Api, loadSettings, saveSettings } from "../api";
+import {
+  NOTE_LIMIT,
+  type AnswerSheet,
+  type FormField,
+  type Match,
+  type NoteResult,
+  type OutreachDraft,
+  type PageContext,
+  type QueuedApplication,
+  type Resume,
+} from "../types";
+import type { NoteTarget } from "../page/note";
+import "./popup.css";
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const status = $<HTMLSpanElement>("status");
+const settings = $<HTMLDetailsElement>("settings");
+const baseUrlInput = $<HTMLInputElement>("base-url");
+const tokenInput = $<HTMLInputElement>("token");
+const saveButton = $<HTMLButtonElement>("save");
+const matchLine = $<HTMLParagraphElement>("match");
+const queueSelect = $<HTMLSelectElement>("queue");
+const fillButton = $<HTMLButtonElement>("fill");
+const submittedButton = $<HTMLButtonElement>("submitted");
+const draftSelect = $<HTMLSelectElement>("drafts");
+const draftBody = $<HTMLParagraphElement>("draft-body");
+const draftCount = $<HTMLParagraphElement>("draft-count");
+const insertButton = $<HTMLButtonElement>("insert");
+const sentButton = $<HTMLButtonElement>("sent");
+const message = $<HTMLParagraphElement>("message");
+
+let api: Api | null = null;
+let tab: chrome.tabs.Tab | null = null;
+let queue: QueuedApplication[] = [];
+let drafts: OutreachDraft[] = [];
+let match: Match | null = null;
+
+const say = (text: string, error = false) => {
+  message.textContent = text;
+  message.className = error ? "error" : "";
+};
+
+const describe = (app: QueuedApplication) => `${app.job.title} — ${app.job.company}`;
+
+const percent = (m: Match) => `${Math.round(m.confidence * 100)}%`;
+
+const onPage = () => !!tab?.id && /^https?:/.test(tab.url ?? "");
+
+// Only a job id in the URL is sure enough to preselect; a title and company can be a repost.
+const sure = (m: Match | null) => m?.confidence === 1;
+
+const profilePath = (url: string | null | undefined) => {
+  try {
+    const parsed = new URL(url ?? "");
+    const slug = /^\/in\/([^/]+)/.exec(parsed.pathname)?.[1];
+    return parsed.hostname.endsWith("linkedin.com") && slug ? slug.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+};
+
+// Every call into the page goes through here, and only from a button the user just clicked.
+async function inPage<A extends unknown[], R>(
+  func: (...args: A) => R,
+  ...args: A
+): Promise<Awaited<R>> {
+  const tabId = tab?.id;
+  if (!tabId || !onPage()) throw new Error("Open the application page in this tab first.");
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["inject.js"] });
+  const [result] = await chrome.scripting.executeScript({ target: { tabId }, func, args });
+  return result?.result as Awaited<R>;
+}
+
+async function busy(button: HTMLButtonElement, work: () => Promise<void>) {
+  button.disabled = true;
+  say("");
+  try {
+    await work();
+  } catch (error) {
+    say(error instanceof Error ? error.message : String(error), true);
+  } finally {
+    // render() decides the buttons that depend on state; the rest just come back.
+    button.disabled = false;
+    render();
+  }
+}
+
+function render() {
+  const connected = !!api;
+  status.textContent = connected ? "Connected" : "Not connected";
+  status.className = connected ? "status on" : "status";
+
+  const chosen = queueSelect.value;
+  queueSelect.replaceChildren(
+    new Option(queue.length ? "Pick an application…" : "Nothing approved is waiting", ""),
+    ...queue.map((app) => {
+      const label =
+        match?.application_id === app.application_id
+          ? `${describe(app)} (match ${percent(match)})`
+          : describe(app);
+      return new Option(label, app.application_id);
+    }),
+  );
+  queueSelect.value = queue.some((a) => a.application_id === chosen) ? chosen : "";
+  const matched = queue.find((a) => a.application_id === match?.application_id);
+  matchLine.textContent = !connected
+    ? "Pair with Teky in Settings to begin."
+    : matched && match
+      ? sure(match)
+        ? `This page is ${describe(matched)}. Pick another below if it isn't.`
+        : `This page might be ${describe(matched)} (${percent(match)} sure). Teky will ask before filling.`
+      : "No queued application matches this page. Pick one below.";
+  fillButton.disabled = !connected || !onPage();
+  submittedButton.disabled = !connected || !queueSelect.value;
+
+  const draftChosen = draftSelect.value;
+  draftSelect.replaceChildren(
+    new Option(drafts.length ? "Pick a draft…" : "No approved LinkedIn drafts", ""),
+    ...drafts.map((d) => {
+      const where = [d.contact.title, d.contact.company].filter(Boolean).join(", ");
+      return new Option(where ? `${d.contact.name} (${where})` : d.contact.name, d.draft_id);
+    }),
+  );
+  draftSelect.value = drafts.some((d) => d.draft_id === draftChosen) ? draftChosen : "";
+  const draft = drafts.find((d) => d.draft_id === draftSelect.value);
+  draftBody.textContent = draft?.body ?? "";
+  draftCount.textContent = draft
+    ? `${draft.body.length}/${NOTE_LIMIT} characters (200 on a free account)${draft.note_fits ? "" : " — too long for a connection note; fine for a message"}`
+    : "";
+  draftCount.className = draft && !draft.note_fits ? "error" : "muted";
+  insertButton.disabled = !connected || !draft || !onPage();
+  sentButton.disabled = !connected || !draft;
+}
+
+async function refresh() {
+  if (!api) return;
+  const page: PageContext = { url: tab?.url ?? "", title: tab?.title ?? null, company: null };
+  const [queued, linkedin, found] = await Promise.all([
+    api.queue(),
+    api.linkedinDrafts(),
+    onPage() ? api.match(page) : Promise.resolve(null),
+  ]);
+  queue = queued;
+  drafts = linkedin;
+  match = found;
+  render();
+  if (sure(match) && match) queueSelect.value = match.application_id;
+  render();
+}
+
+async function connect() {
+  const saved = await loadSettings();
+  baseUrlInput.value = saved.baseUrl;
+  tokenInput.value = saved.token;
+  api = null;
+  if (!saved.token) {
+    settings.open = true;
+    return;
+  }
+  const candidate = new Api(saved.baseUrl, saved.token);
+  await candidate.me();
+  api = candidate;
+  await refresh();
+}
+
+async function fillForm() {
+  if (!api) return;
+  let applicationId = queueSelect.value;
+  if (!applicationId) {
+    const page = await inPage(() => window.tekyCopilot?.pageContext());
+    match = page ? await api.match(page) : null;
+    if (!match) throw new Error("Couldn't tell which application this is. Pick it from the list.");
+    const guess = queue.find((a) => a.application_id === match?.application_id);
+    if (
+      !sure(match) &&
+      !confirm(`Fill this form as ${guess ? describe(guess) : "the matched application"}?`)
+    ) {
+      return;
+    }
+    applicationId = match.application_id;
+    queueSelect.value = applicationId;
+  }
+  const app = queue.find((a) => a.application_id === applicationId);
+  const fields = await inPage(() => window.tekyCopilot?.extract());
+  if (!fields) throw new Error("Open the application form first, then click Fill again.");
+  if (!fields.length) throw new Error("The open form has no fields Teky can fill.");
+  const sheet = await api.answers(applicationId, fields);
+  const wantsResume = sheet.answers.some(
+    (a) => typeof a.value === "object" && !Array.isArray(a.value) && a.value.kind === "resume",
+  );
+  const resume = wantsResume
+    ? await api.resumePdf(applicationId, app?.resume_pdf_url ?? null)
+    : null;
+  const summary = await inPage(
+    (f: FormField[], s: AnswerSheet, r: Resume | null) => window.tekyCopilot?.fill(f, s, r),
+    fields,
+    sheet,
+    resume,
+  );
+  if (!summary) throw new Error("Teky couldn't fill this page.");
+  await api.filled(applicationId, summary);
+  say(
+    `Filled ${summary.filled}, ${summary.flagged} to check. Review the form, submit it yourself, then come back and press "I submitted it".`,
+  );
+}
+
+async function markSubmitted() {
+  const app = queue.find((a) => a.application_id === queueSelect.value);
+  if (!api || !app) return;
+  if (!confirm(`Did you press Submit on ${describe(app)} yourself?`)) return;
+  await api.submitted(app.application_id);
+  queue = queue.filter((a) => a !== app);
+  if (match?.application_id === app.application_id) match = null;
+  say(`Recorded ${describe(app)} as submitted.`);
+}
+
+async function insertDraft() {
+  const draft = drafts.find((d) => d.draft_id === draftSelect.value);
+  if (!api || !draft) return;
+  const insert = (target: NoteTarget) =>
+    inPage(
+      (body: string, t: NoteTarget): NoteResult | undefined =>
+        window.tekyCopilot?.insertNote(body, t),
+      draft.body,
+      target,
+    );
+  const contact = draft.contact.name;
+  const onProfile =
+    !!profilePath(draft.contact.profile_url) &&
+    profilePath(tab?.url) === profilePath(draft.contact.profile_url);
+  let result = await insert({ contact, confirmed: false, onProfile });
+  if (result && !result.ok && "confirm" in result) {
+    const box = result.heading ? `The box Teky found ("${result.heading}")` : "The box Teky found";
+    if (!confirm(`${box} doesn't name ${contact}. Is it really for ${contact}?`)) return;
+    result = await insert({ contact, confirmed: true, onProfile });
+  }
+  if (!result) throw new Error("Teky couldn't reach this page.");
+  if (!result.ok) throw new Error("error" in result ? result.error : "Nothing was inserted.");
+  await api.inserted(draft.draft_id);
+  say('Draft inserted. Read it over, send it yourself, then press "I sent it".');
+}
+
+async function markSent() {
+  const draft = drafts.find((d) => d.draft_id === draftSelect.value);
+  if (!api || !draft) return;
+  if (!confirm(`Did you press Send to ${draft.contact.name} yourself?`)) return;
+  await api.sent(draft.draft_id);
+  drafts = drafts.filter((d) => d !== draft);
+  say(`Recorded the note to ${draft.contact.name} as sent.`);
+}
+
+$<HTMLFormElement>("settings-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void busy(saveButton, async () => {
+    await saveSettings({ baseUrl: baseUrlInput.value, token: tokenInput.value });
+    await connect();
+    if (api) settings.open = false;
+    say(api ? "Connected to Teky." : "Saved. Paste a pairing token to connect.");
+  });
+});
+queueSelect.addEventListener("change", render);
+draftSelect.addEventListener("change", render);
+fillButton.addEventListener("click", () => void busy(fillButton, fillForm));
+submittedButton.addEventListener("click", () => void busy(submittedButton, markSubmitted));
+insertButton.addEventListener("click", () => void busy(insertButton, insertDraft));
+sentButton.addEventListener("click", () => void busy(sentButton, markSent));
+
+void (async () => {
+  [tab = null] = await chrome.tabs.query({ active: true, currentWindow: true });
+  try {
+    await connect();
+  } catch (error) {
+    settings.open = true;
+    say(error instanceof Error ? error.message : String(error), true);
+  }
+  render();
+})();

@@ -1,0 +1,31 @@
+// Injected with chrome.scripting only after the user clicks a button in the popup. It does
+// nothing on its own: it hangs these functions on the extension's isolated world for the
+// popup's follow-up executeScript calls.
+import type { AnswerSheet, FormField, Resume } from "../types";
+import { extractFields, findScope, pageContext, type Extraction } from "./extract";
+import { fill } from "./fill";
+import { insertNote } from "./note";
+
+let last: Extraction | null = null;
+
+const copilot = {
+  pageContext,
+  // null when no application form or dialog is open, so nothing else on the page is read.
+  extract: (): FormField[] | null => {
+    const root = findScope();
+    last = root ? extractFields(root) : null;
+    return last?.fields ?? null;
+  },
+  fill: (fields: FormField[], sheet: AnswerSheet, resume: Resume | null) =>
+    last ? fill(fields, sheet, resume, last) : null,
+  insertNote,
+};
+
+declare global {
+  interface Window {
+    tekyCopilot?: typeof copilot;
+  }
+}
+
+// A second click reuses the first injection, so its highlights can still be cleared.
+window.tekyCopilot ??= copilot;

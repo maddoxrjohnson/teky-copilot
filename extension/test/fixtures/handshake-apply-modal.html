@@ -1,0 +1,42 @@
+<!-- Synthetic: shaped like a Handshake apply modal, not copied from Handshake. -->
+<main>
+  <h1>Software Engineering Intern</h1>
+  <div class="employer-name">Globex</div>
+</main>
+<div role="dialog" aria-modal="true" class="modal">
+  <h2>Apply to Globex</h2>
+  <form>
+    <div class="question">
+      <div class="question-label">Resume <span class="required">*</span></div>
+      <div class="dropzone">
+        <button type="button">Upload new</button>
+        <input type="file" name="resume" style="display: none" />
+      </div>
+    </div>
+    <div class="question">
+      <div class="question-label">Cover letter</div>
+      <div class="dropzone">
+        <button type="button">Upload new</button>
+        <input type="file" name="cover_letter" style="display: none" />
+      </div>
+    </div>
+    <div class="question">
+      <div class="question-title">Which best describes your work authorization?</div>
+      <select name="work_auth" required>
+        <option value="">Choose…</option>
+        <option value="1">U.S. citizen or permanent resident</option>
+        <option value="2">Require sponsorship</option>
+      </select>
+    </div>
+    <div class="question">
+      <div class="question-title">Why are you interested in Globex?</div>
+      <div class="question-help">A few sentences is plenty.</div>
+      <textarea name="why_globex"></textarea>
+    </div>
+    <label class="consent">
+      <input type="checkbox" name="share_profile" />
+      I agree to share my Handshake profile with Globex
+    </label>
+    <button type="submit">Submit Application</button>
+  </form>
+</div>

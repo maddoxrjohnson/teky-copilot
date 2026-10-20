@@ -1,0 +1,60 @@
+<!-- Synthetic: shaped like a LinkedIn Easy Apply step, not copied from LinkedIn. -->
+<header>
+  <form role="search"><input id="global-search" aria-label="Search" /></form>
+</header>
+<main>
+  <h1 class="job-title">Platform Engineer</h1>
+  <a class="job-details-company-name">Acme Robotics</a>
+  <p>About the job: build the things that build the things.</p>
+</main>
+<div role="dialog" aria-modal="true" aria-labelledby="easy-apply-title" class="easy-apply-modal">
+  <h2 id="easy-apply-title">Apply to Acme Robotics</h2>
+  <form>
+    <h3>Contact info</h3>
+    <div class="form-element">
+      <label for="first-name">First name</label>
+      <input id="first-name" type="text" value="Maddox" required />
+    </div>
+    <div class="form-element">
+      <label for="phone-country">Phone country code</label>
+      <select id="phone-country" required>
+        <option value="Select an option">Select an option</option>
+        <option value="us">United States (+1)</option>
+        <option value="ca">Canada (+1)</option>
+      </select>
+    </div>
+    <div class="form-element">
+      <label for="phone">Mobile phone number</label>
+      <input id="phone" type="text" required />
+    </div>
+    <h3>Resume</h3>
+    <div class="upload">
+      <label for="resume-upload" class="upload-button">Upload resume</label>
+      <input id="resume-upload" type="file" accept=".pdf" style="display: none" />
+    </div>
+    <h3>Additional questions</h3>
+    <fieldset>
+      <legend>
+        Are you legally authorized to work in the United States? <span class="required">*</span>
+      </legend>
+      <input type="radio" id="auth-yes" name="authorized" value="yes" /><label for="auth-yes"
+        >Yes</label
+      >
+      <input type="radio" id="auth-no" name="authorized" value="no" /><label for="auth-no"
+        >No</label
+      >
+    </fieldset>
+    <div class="form-element">
+      <label for="years-python">How many years of work experience do you have with Python?</label>
+      <input id="years-python" type="text" required />
+    </div>
+    <div class="form-element">
+      <label for="clearance">Do you hold an active security clearance?</label>
+      <input id="clearance" type="text" required />
+    </div>
+    <footer>
+      <button type="button" aria-label="Back to previous step">Back</button>
+      <button type="submit" aria-label="Continue to next step">Next</button>
+    </footer>
+  </form>
+</div>
