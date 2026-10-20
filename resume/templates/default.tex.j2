@@ -1,0 +1,94 @@
+((= One column, real text, no tables or graphics: what applicant tracking systems parse best. =))
+\documentclass[letterpaper,11pt]{article}
+
+\usepackage[margin=0.5in]{geometry}
+\usepackage{fontspec}
+\setmainfont{lmroman10-regular.otf}[
+  BoldFont = lmroman10-bold.otf,
+  ItalicFont = lmroman10-italic.otf,
+  BoldItalicFont = lmroman10-bolditalic.otf,
+  Ligatures = {TeX, NoCommon},
+  Kerning = Off,
+]
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\raggedright
+\hyphenpenalty=10000
+\exhyphenpenalty=10000
+
+\titleformat{\section}{\large\bfseries}{}{0pt}{}[\vspace{-4pt}\rule{\textwidth}{0.4pt}]
+\titlespacing*{\section}{0pt}{8pt}{4pt}
+\setlist[itemize]{leftmargin=1.4em, label=\textbullet, topsep=1pt, itemsep=0pt, parsep=1pt}
+
+\newcommand{\entry}[4]{%
+  \textbf{#1}\hfill #2\par
+  \textit{#3}\hfill \textit{#4}\par
+}
+
+\begin{document}
+
+\begin{center}
+  {\LARGE\bfseries ((( contact.name )))}\par\vspace{3pt}
+  ((( contact.email )))
+((*- if contact.phone *)) ~\textbar{} ((( contact.phone )))((* endif *))
+((*- if contact.location *)) ~\textbar{} ((( contact.location )))((* endif *))
+((*- for link in contact.links *)) ~\textbar{} \href{((( link.url | url )))}{((( link.label )))}((* endfor *))
+
+\end{center}
+
+((* if education *))
+\section{Education}
+((* for school in education *))
+\entry{((( school.school )))}{((( school.location )))}{((( school.degree ))) ((* if school.gpa *))\enspace GPA: ((( school.gpa )))((* endif *))}{((* if school.start *))((( school.start ))) -- ((* endif *))((( school.end )))}
+((* if school.coursework *))
+\textit{Coursework:} ((( school.coursework | map(attribute="text") | join(", ") )))\par
+((* endif *))
+\vspace{2pt}
+((* endfor *))
+((* endif *))
+
+((* if experience *))
+\section{Experience}
+((* for job, bullets in experience *))
+\entry{((( job.org )))}{((( job.location )))}{((( job.role )))}{((( job.start ))) -- ((( job.end )))}
+\begin{itemize}
+((* for bullet in bullets *))
+  \item ((( bullet )))
+((* endfor *))
+\end{itemize}
+((* endfor *))
+((* endif *))
+
+((* if projects *))
+\section{Projects}
+((* for project, bullets in projects *))
+\textbf{((( project.name )))}((* if project.tech *))\enspace\textbar\enspace \textit{((( project.tech | join(", ") )))}((* endif *))((* if project.link *))\hfill \href{((( project.link.url | url )))}{((( project.link.label )))}((* endif *))\par
+\begin{itemize}
+((* for bullet in bullets *))
+  \item ((( bullet )))
+((* endfor *))
+\end{itemize}
+((* endfor *))
+((* endif *))
+
+((* if skills *))
+\section{Skills}
+((* for category, items in skills *))
+\textbf{((( category ))):} ((( items | join(", ") )))\par
+((* endfor *))
+((* endif *))
+
+((* for title, facts in extras.items() *))
+\section{((( title )))}
+\begin{itemize}
+((* for fact in facts *))
+  \item ((( fact.text )))
+((* endfor *))
+\end{itemize}
+((* endfor *))
+
+\end{document}

@@ -35,6 +35,10 @@ dist/
 *.tsbuildinfo
 next-env.d.ts
 
+# personal resume data
+resume/master.yaml
+resume/*.local.*
+
 # generated artifacts
 var/
 *.pdf

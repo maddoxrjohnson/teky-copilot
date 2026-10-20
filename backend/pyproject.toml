@@ -8,12 +8,16 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.20.0",
+    "anthropic>=1.15.0",
     "arq>=0.28.0",
     "asyncpg>=0.32.0",
     "fastapi>=0.150.0",
     "httpx>=0.28.1",
+    "jinja2>=3.1.6",
     "pgvector>=0.5.1",
     "pydantic-settings>=2.16.0",
+    "pypdf>=6.21.1",
+    "pyyaml>=6.0.3",
     "sqlalchemy[asyncio]>=2.1.5",
     "structlog>=26.1.0",
     "uvicorn[standard]>=0.54.0",
@@ -34,6 +38,7 @@ dev = [
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
     "ruff>=0.17.1",
+    "types-pyyaml>=6.0.12.20260906",
 ]
 
 [tool.ruff]
@@ -58,4 +63,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
-markers = ["db: requires a running Postgres"]
+markers = [
+    "db: requires a running Postgres",
+    "tectonic: compiles real LaTeX with the tectonic binary",
+]

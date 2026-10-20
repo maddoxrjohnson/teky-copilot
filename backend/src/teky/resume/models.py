@@ -1,0 +1,148 @@
+import uuid
+from collections import Counter
+from collections.abc import Iterator
+from functools import cached_property
+from pathlib import Path
+from typing import Self
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class Schema(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Fact(Schema):
+    id: str = Field(min_length=1)
+    text: str = Field(min_length=1)
+    tags: list[str] = []
+
+
+class Link(Schema):
+    label: str
+    url: str
+
+
+class Contact(Schema):
+    name: str
+    email: str
+    phone: str | None = None
+    location: str | None = None
+    links: list[Link] = []
+
+
+class Education(Schema):
+    school: str
+    degree: str
+    location: str | None = None
+    start: str | None = None
+    end: str
+    gpa: str | None = None
+    coursework: list[Fact] = []
+
+
+class Experience(Schema):
+    id: str
+    org: str
+    role: str
+    location: str | None = None
+    start: str
+    end: str = "Present"
+    bullets: list[Fact] = Field(min_length=1)
+
+
+class Project(Schema):
+    id: str
+    name: str
+    tech: list[str] = []
+    link: Link | None = None
+    bullets: list[Fact] = Field(min_length=1)
+
+
+type Entry = Experience | Project
+
+
+class MasterResume(Schema):
+    model_config = ConfigDict(ignored_types=(cached_property,))
+
+    contact: Contact
+    education: list[Education] = []
+    experience: list[Experience] = []
+    projects: list[Project] = []
+    skills: dict[str, list[str]] = {}
+    extras: dict[str, list[Fact]] = {}
+
+    @model_validator(mode="after")
+    def _ids_are_unique(self) -> Self:
+        for kind, ids in (
+            ("fact", [fact.id for fact in self._all_facts()]),
+            ("entry", [entry.id for entry in self.entries]),
+        ):
+            if dupes := sorted(i for i, n in Counter(ids).items() if n > 1):
+                raise ValueError(f"duplicate {kind} ids: {', '.join(dupes)}")
+        return self
+
+    def _all_facts(self) -> Iterator[Fact]:
+        for school in self.education:
+            yield from school.coursework
+        for entry in self.entries:
+            yield from entry.bullets
+        for facts in self.extras.values():
+            yield from facts
+
+    @property
+    def entries(self) -> list[Entry]:
+        return [*self.experience, *self.projects]
+
+    @cached_property
+    def facts(self) -> dict[str, Fact]:
+        return {fact.id: fact for fact in self._all_facts()}
+
+    @cached_property
+    def entries_by_id(self) -> dict[str, Entry]:
+        return {entry.id: entry for entry in self.entries}
+
+
+def load_master(path: Path) -> MasterResume:
+    return MasterResume.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
+class TailoredBullet(Schema):
+    fact_id: str
+    text: str = Field(min_length=1)
+
+
+class TailoredEntry(Schema):
+    entry_id: str
+    bullets: list[TailoredBullet] = Field(min_length=1)
+
+
+class TailoredResume(Schema):
+    """Rank is list order: entries most relevant first, and bullets within an entry likewise."""
+
+    job_id: uuid.UUID | None = None
+    entries: list[TailoredEntry]
+    skills: dict[str, list[str]]
+
+    @classmethod
+    def from_master(cls, master: MasterResume, job_id: uuid.UUID | None = None) -> Self:
+        return cls(
+            job_id=job_id,
+            entries=[
+                TailoredEntry(
+                    entry_id=entry.id,
+                    bullets=[TailoredBullet(fact_id=f.id, text=f.text) for f in entry.bullets],
+                )
+                for entry in master.entries
+            ],
+            skills=master.skills,
+        )
+
+    @property
+    def bullets(self) -> list[TailoredBullet]:
+        return [bullet for entry in self.entries for bullet in entry.bullets]
+
+    @property
+    def source_fact_ids(self) -> list[str]:
+        return [bullet.fact_id for bullet in self.bullets]
