@@ -1,11 +1,16 @@
+import base64
+import gzip
+import json
+import re
 from urllib.parse import quote
 
 import pytest
 
 from teky.domain.enums import JobSource, Workplace
+from teky.ingest.message import parse_rfc822
 from teky.ingest.parsers import handshake, hiringcafe, indeed, linkedin, parser_for
 from teky.ingest.parsers.common import candidate_urls, clean, details, find_cards
-from tests.ingest.samples import load_email, mail
+from tests.ingest.samples import EMAILS, load_email, mail
 
 type Row = tuple[str, str, str, str | None, Workplace]
 
@@ -76,6 +81,152 @@ def test_indeed_skips_ads_without_a_job_key() -> None:
     assert "Get Hired Faster with Indeed Resume" not in titles
 
 
+def test_linkedin_saved_job_reminder() -> None:
+    assert rows("linkedin_saved") == [
+        (
+            "4400000101",
+            "Software Engineer (Full-Stack)",
+            "Northwind Traders",
+            "United States",
+            Workplace.UNKNOWN,
+        ),
+        (
+            "4400000102",
+            "Backend Developer",
+            "Contoso",
+            "Austin, Texas, United States",
+            Workplace.UNKNOWN,
+        ),
+        (
+            "4400000103",
+            "Software Engineer (Cyber) - Intern",
+            "Fabrikam, Inc.",
+            "King County, Washington, United States",
+            Workplace.UNKNOWN,
+        ),
+    ]
+
+
+def test_linkedin_recommendations_wrap_each_card_in_one_link() -> None:
+    assert rows("linkedin_recommended") == [
+        ("4400000201", "Junior Software Engineer", "Contoso", "United States", Workplace.REMOTE),
+        ("4400000202", "Software Engineer I", "Tailspin Toys", "United States", Workplace.REMOTE),
+        (
+            "4400000203",
+            "Associate Software Engineer - Java",
+            "Litware",
+            "Denver, CO",
+            Workplace.UNKNOWN,
+        ),
+        ("4400000204", "Software Developer", "Proseware", "Boston, MA", Workplace.HYBRID),
+    ]
+    first = linkedin.parse(load_email("linkedin_recommended"))[0]
+    assert (first.raw["salary"], first.raw["badges"]) == ("$80K-$105K / year", ["Easy Apply"])
+
+
+def test_linkedin_hiring_manager_pitch_takes_its_job_from_the_subject() -> None:
+    assert rows("linkedin_hiring") == [
+        ("4400000301", "Lead DevOps Engineer", "Wingtip Analytics", None, Workplace.UNKNOWN)
+    ]
+
+
+def test_linkedin_nudges_without_job_links_are_not_alerts() -> None:
+    html = (
+        '<p>Let job opportunities find you</p><a href="https://www.linkedin.com/comm/'
+        'profile-opportunities/job-opportunities">Get started</a>'
+        '<a href="https://www.linkedin.com/comm/jobs/search-results/">Search for jobs</a>'
+    )
+    assert (
+        parser_for(mail("jobs-noreply@linkedin.com", "Jordan, looking for a new job?", html))
+        is None
+    )
+    # The dedicated alert sender stays detected, so a redesigned alert still reaches the LLM.
+    assert parser_for(mail("jobalerts-noreply@linkedin.com", "Software Engineer", html)) is linkedin
+
+
+def test_indeed_job_match() -> None:
+    (posting,) = indeed.parse(load_email("indeed_match"))
+    assert (posting.external_id, posting.title, posting.company_name) == (
+        "5c3d2e1f0a9b8c7d",
+        "Junior Data Engineer",
+        "Proseware",
+    )
+    assert (posting.location, posting.workplace) == ("Denver, CO 80202", Workplace.HYBRID)
+    assert posting.url == "https://www.indeed.com/viewjob?jk=5c3d2e1f0a9b8c7d"
+    assert posting.raw["salary"] == "$68,000 - $76,000 a year"
+    assert posting.raw["employment_type"] == "Full-time"
+
+
+def cts_link(target: str) -> str:
+    packed = gzip.compress(json.dumps({"u": target, "m": {"clickType": "viewjob"}}).encode())
+    return "https://cts.indeed.com/v3/" + base64.urlsafe_b64encode(packed).decode().rstrip("=")
+
+
+def test_indeed_click_links_unzip_to_the_job() -> None:
+    target = "https://www.indeed.com/rc/clk?jk=0123456789abcdef&from=jobi2a"
+    assert list(candidate_urls(cts_link(target)))[-1] == target
+    assert list(candidate_urls("https://cts.indeed.com/v3/H4sIbroken")) == [
+        "https://cts.indeed.com/v3/H4sIbroken"
+    ]
+
+
+def test_sponsored_indeed_match_without_a_job_key_still_parses() -> None:
+    ad = cts_link("https://www.indeed.com/pagead/clk?ad=opaque&from=jobi2a_jobsourcer")
+    html = f"""<table>
+      <tr><td><a href="{ad}">View job</a></td></tr>
+      <tr><td><a href="{ad}">Data Analyst</a></td></tr><tr><td>Litware</td></tr>
+      <tr><td>Remote</td></tr><tr><td>Salary</td></tr><tr><td>$60,000 a year</td></tr>
+      <tr><td>Work setting</td></tr><tr><td>Remote</td></tr>
+      <tr><td>Job description preview</td></tr><tr><td>Salary is great here</td></tr></table>"""
+    message = mail("donotreply@match.indeed.com", "Data Analyst @ Litware", html)
+
+    (posting,) = indeed.parse(message)
+
+    assert posting.external_id.startswith("match-")
+    assert posting.url == "https://mail.google.com/mail/u/0/#all/m1"
+    assert (posting.title, posting.company_name, posting.location) == (
+        "Data Analyst",
+        "Litware",
+        "Remote",
+    )
+    assert (posting.workplace, posting.raw["salary"]) == (Workplace.REMOTE, "$60,000 a year")
+
+
+def test_indeed_match_subject_may_name_an_application_role() -> None:
+    message = mail("donotreply@match.indeed.com", "Application Developer (Entry Level) @ Litware")
+    assert parser_for(message) is indeed
+
+
+def test_forwarded_handshake_alert_is_detected_by_its_sender() -> None:
+    raw = (EMAILS / "handshake.synthetic.eml").read_bytes()
+    # A Gmail filter forward from the school account keeps From; only the routing changes.
+    forwarded = re.sub(
+        rb"^To: .*$",
+        b"To: jordan.rivera@example.com\r\n"
+        b"X-Forwarded-To: jordan.rivera@example.com\r\n"
+        b"X-Forwarded-For: jrivera@school.example.edu jordan.rivera@example.com\r\n"
+        b"Delivered-To: jrivera@school.example.edu",
+        raw.replace(b"\r\n", b"\n"),
+        count=1,
+        flags=re.MULTILINE,
+    )
+    assert forwarded != raw
+    message = parse_rfc822(forwarded, gmail_id="fwd")
+    assert parser_for(message) is handshake
+    assert len(handshake.parse(message)) == 2
+
+
+def test_handshake_alert_with_an_unfamiliar_subject_counts_by_its_job_links() -> None:
+    message = load_email("handshake")
+    renamed = mail(
+        message.sender, "Tailspin Toys and 4 other employers are hiring", message.html or ""
+    )
+    assert parser_for(renamed) is handshake
+    assert (
+        parser_for(mail(message.sender, "Tailspin Toys and 4 other employers are hiring")) is None
+    )
+
+
 def test_handshake_alert() -> None:
     assert rows("handshake") == [
         (
@@ -112,7 +263,11 @@ def test_hiringcafe_alert() -> None:
     ("name", "source"),
     [
         ("linkedin", JobSource.LINKEDIN),
+        ("linkedin_saved", JobSource.LINKEDIN),
+        ("linkedin_recommended", JobSource.LINKEDIN),
+        ("linkedin_hiring", JobSource.LINKEDIN),
         ("indeed", JobSource.INDEED),
+        ("indeed_match", JobSource.INDEED),
         ("handshake", JobSource.HANDSHAKE),
         ("hiringcafe", JobSource.HIRINGCAFE),
     ],
@@ -129,6 +284,11 @@ def test_every_fixture_is_detected_by_its_own_parser(name: str, source: JobSourc
     ("sender", "subject"),
     [
         ("jobs-noreply@linkedin.com", "Your application was sent to Contoso"),
+        ("jobs-noreply@linkedin.com", "Jordan, your application was sent to Contoso"),
+        ("editors-noreply@linkedin.com", "Marketing's hottest new job title"),
+        ("invitations@linkedin.com", "See Ada's and other people's connections, jobs and more"),
+        ("no-reply@indeed.com", "These architecture and engineering firms are hiring now"),
+        ("donotreply@match.indeed.com", "Your weekly profile tips"),
         ("messages-noreply@linkedin.com", "Ada sent you a message"),
         ("indeedapply@indeed.com", "Indeed Application: Backend Engineer"),
         ("notifications@mail.joinhandshake.com", "Contoso is hosting an event near you"),

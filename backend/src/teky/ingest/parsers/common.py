@@ -1,6 +1,8 @@
 import base64
 import binascii
+import json
 import re
+import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -38,7 +40,7 @@ _BADGE = re.compile(
 )
 _CHROME = re.compile(
     r"""^(?:
-        view\ (?:job|details|company|all.*) | see\ (?:all|more|company).*
+        view(?:\ (?:job|details|company|all.*))? | see\ (?:all|more|company).*
         | apply(?:\ now)? | save(?:\ job)?
         | just\ posted | today | yesterday | .*\bago | posted\b.* | reposted\b.*
         | \d+\+?\ applicants?
@@ -67,6 +69,9 @@ _LOCATION = re.compile(
     re.IGNORECASE,
 )
 _NESTED_URL_KEYS = frozenset({"url", "u", "dest", "destination", "redirect", "target", "r", "q"})
+# base64 of a gzip header; Indeed's cts.indeed.com/v3/<blob> links carry gzipped JSON.
+_GZIP_B64 = "H4sI"
+_MAX_UNZIPPED = 64 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,10 +149,15 @@ def candidate_urls(href: str, depth: int = 0) -> Iterator[str]:
     yield href
     if depth >= 2:
         return
-    for key, value in parse_qsl(urlsplit(href).query, keep_blank_values=False):
+    parts = urlsplit(href)
+    for key, value in parse_qsl(parts.query, keep_blank_values=False):
         nested = value if value.lower().startswith("http") else _base64_url(value)
         if nested and (key.lower() in _NESTED_URL_KEYS or nested != value):
             yield from candidate_urls(nested, depth + 1)
+    for segment in parts.path.split("/"):
+        if segment.startswith(_GZIP_B64):
+            for nested in _gzipped_urls(segment):
+                yield from candidate_urls(nested, depth + 1)
 
 
 def _base64_url(value: str) -> str | None:
@@ -158,6 +168,26 @@ def _base64_url(value: str) -> str | None:
     except (binascii.Error, UnicodeDecodeError, ValueError):
         return None
     return decoded if decoded.startswith(("http://", "https://")) else None
+
+
+def _gzipped_urls(segment: str) -> list[str]:
+    try:
+        packed = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
+        unzip = zlib.decompressobj(wbits=31)
+        payload = json.loads(unzip.decompress(packed, _MAX_UNZIPPED))
+    except (binascii.Error, zlib.error, ValueError):
+        return []
+    found: list[str] = []
+    stack = [payload]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, str) and item.startswith(("http://", "https://")):
+            found.append(item)
+    return found
 
 
 def host_of(url: str) -> str:
@@ -174,6 +204,14 @@ def sent_from(message: MailMessage, *domains: str) -> bool:
 
 def _within(host: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
+
+
+def has_job_link(html: str | None, job_id: JobIdFinder) -> bool:
+    return any(
+        job_id(url)
+        for anchor in LexborHTMLParser(html or "").css("a[href]")
+        for url in candidate_urls(anchor.attributes.get("href") or "")
+    )
 
 
 def find_cards(html: str, job_id: JobIdFinder) -> list[Card]:

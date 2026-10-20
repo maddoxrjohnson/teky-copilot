@@ -8,6 +8,7 @@ from teky.ingest.parsers.common import (
     Card,
     Details,
     details,
+    has_job_link,
     is_noise,
     on_domain,
     parse_cards,
@@ -27,7 +28,11 @@ def detect(message: MailMessage) -> bool:
     if not sent_from(message, "joinhandshake.com"):
         return False
     subject = message.subject
-    return bool(_ALERT.search(subject)) and not _NOT_ALERT.search(subject)
+    if _NOT_ALERT.search(subject):
+        return False
+    # Detection reads only From, subject and links: alerts reach Teky forwarded from a school
+    # account, so To is that account's address rather than this mailbox's.
+    return bool(_ALERT.search(subject)) or has_job_link(message.html, job_id)
 
 
 def job_id(url: str) -> str | None:

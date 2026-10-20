@@ -2,15 +2,20 @@ import asyncio
 import base64
 import html
 import json
+import random
+import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from typing import Any, Protocol
 
+import structlog
 from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +23,8 @@ from teky.config import Settings
 from teky.db.models import OAuthCredential
 from teky.ingest.message import MailMessage, parse_rfc822
 from teky.ingest.tokens import TokenCipher, load_token, save_token
+
+log = structlog.get_logger()
 
 PROVIDER = "gmail"
 SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
@@ -37,7 +44,21 @@ THREAD_HEADERS = (
 )
 
 
-READ_RETRIES = 3
+READ_RETRIES = 6
+# Gmail's quota is per user per minute and counted in units (messages.get is 5, send 100).
+# Bursts trip it well below the nominal 15,000/min, so calls are paced far under that.
+UNITS_PER_SECOND = 10.0
+BURST_UNITS = 25.0
+GET_UNITS = 5
+LIST_UNITS = 5
+THREAD_UNITS = 10
+SEND_UNITS = 100
+BACKOFF_SECONDS = 2.0
+MAX_BACKOFF_SECONDS = 64.0
+_RATE_REASONS = (b"rateLimitExceeded", b"userRateLimitExceeded")
+_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+type Sleep = Callable[[float], Awaitable[None]]
 
 
 class GmailAuthError(Exception):
@@ -73,6 +94,52 @@ class ThreadMessage:
 
     def header(self, name: str) -> str:
         return self.headers.get(name.lower(), "")
+
+
+class Pacer:
+    def __init__(
+        self,
+        rate: float = UNITS_PER_SECOND,
+        burst: float = BURST_UNITS,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Sleep = asyncio.sleep,
+    ) -> None:
+        self.rate = rate
+        self.burst = burst
+        self._clock = clock
+        self._sleep = sleep
+        self._tokens = burst
+        self._at = clock()
+
+    async def take(self, units: float) -> None:
+        # A call costing more than the bucket holds (a send) waits for a full one and leaves
+        # it in debt, which the calls after it pay off.
+        needed = min(units, self.burst)
+        while True:
+            now = self._clock()
+            self._tokens = min(self.burst, self._tokens + (now - self._at) * self.rate)
+            self._at = now
+            # The slack keeps float rounding from leaving it a hair short forever.
+            if self._tokens >= needed - 1e-6:
+                self._tokens -= units
+                return
+            await self._sleep((needed - self._tokens) / self.rate)
+
+
+def retryable(exc: Exception) -> bool:
+    if isinstance(exc, HttpError):
+        status = exc.status_code
+        if status in _RETRY_STATUSES:
+            return True
+        return status == 403 and any(reason in exc.content for reason in _RATE_REASONS)
+    return isinstance(exc, (TimeoutError, ConnectionError))
+
+
+def backoff(attempt: int) -> float:
+    delay = min(MAX_BACKOFF_SECONDS, BACKOFF_SECONDS * 2.0**attempt)
+    # Half fixed, half random, so a stalled worker and a manual run don't retry in lockstep.
+    return delay / 2 + random.uniform(0, delay / 2)
 
 
 def alert_query(settings: Settings) -> str:
@@ -141,8 +208,17 @@ async def load_credentials(session: AsyncSession, cipher: TokenCipher) -> Creden
 
 
 class GmailClient:
-    def __init__(self, credentials: Credentials, *, service: Any | None = None) -> None:
+    def __init__(
+        self,
+        credentials: Credentials,
+        *,
+        service: Any | None = None,
+        pacer: Pacer | None = None,
+        sleep: Sleep = asyncio.sleep,
+    ) -> None:
         self.credentials = credentials
+        self._pacer = pacer or Pacer(sleep=sleep)
+        self._sleep = sleep
         self._issued_token = credentials.token
         # Set when Google refuses the refresh token, which only a new consent fixes.
         self.lapsed = False
@@ -165,7 +241,7 @@ class GmailClient:
                 .messages()
                 .list(userId="me", q=query, pageToken=page, maxResults=100)
             )
-            response = await self._execute(request)
+            response = await self._execute(request, units=LIST_UNITS)
             ids.extend(item["id"] for item in response.get("messages", []))
             page = response.get("nextPageToken")
             if not page:
@@ -173,7 +249,7 @@ class GmailClient:
 
     async def get_message(self, message_id: str) -> MailMessage:
         request = self._service.users().messages().get(userId="me", id=message_id, format="raw")
-        response = await self._execute(request)
+        response = await self._execute(request, units=GET_UNITS)
         received = None
         if "internalDate" in response:
             received = datetime.fromtimestamp(int(response["internalDate"]) / 1000, UTC)
@@ -186,7 +262,7 @@ class GmailClient:
             body["threadId"] = thread_id
         request = self._service.users().messages().send(userId="me", body=body)
         # Never retried: a 500 after Gmail already delivered it would send it twice.
-        response = await self._execute(request, retries=0)
+        response = await self._execute(request, units=SEND_UNITS, retries=0)
         return SentMessage(id=str(response["id"]), thread_id=str(response.get("threadId", "")))
 
     async def get_thread(self, thread_id: str) -> list[ThreadMessage]:
@@ -195,23 +271,42 @@ class GmailClient:
             .threads()
             .get(userId="me", id=thread_id, format="metadata", metadataHeaders=THREAD_HEADERS)
         )
-        response = await self._execute(request)
+        response = await self._execute(request, units=THREAD_UNITS)
         return [_thread_message(item) for item in response.get("messages", [])]
 
-    async def _execute(self, request: Any, *, retries: int = READ_RETRIES) -> dict[str, Any]:
-        # googleapiclient backs off and retries 429s and 5xxs itself, given num_retries.
+    async def _execute(
+        self, request: Any, *, units: int, retries: int = READ_RETRIES
+    ) -> dict[str, Any]:
+        # googleapiclient's own retries wait seconds at most; a per-minute quota needs longer,
+        # so they're off and the waiting happens here.
         async with self._lock:
-            try:
-                response: dict[str, Any] = await asyncio.to_thread(
-                    request.execute, num_retries=retries
-                )
-            except RefreshError as exc:
-                # invalid_grant: revoked, or past the seven days an app in Testing gets.
-                if getattr(exc, "retryable", False):
-                    raise
-                self.lapsed = True
-                raise GmailAccessLapsed(LAPSED) from exc
-        return response
+            attempt = 0
+            while True:
+                await self._pacer.take(units)
+                try:
+                    response: dict[str, Any] = await asyncio.to_thread(
+                        request.execute, num_retries=0
+                    )
+                except RefreshError as exc:
+                    # invalid_grant: revoked, or past the seven days an app in Testing gets.
+                    if getattr(exc, "retryable", False):
+                        raise
+                    self.lapsed = True
+                    raise GmailAccessLapsed(LAPSED) from exc
+                except Exception as exc:
+                    if attempt >= retries or not retryable(exc):
+                        raise
+                    delay = backoff(attempt)
+                    log.warning(
+                        "gmail.retrying",
+                        error=str(exc)[:200],
+                        attempt=attempt + 1,
+                        delay=round(delay, 1),
+                    )
+                    await self._sleep(delay)
+                    attempt += 1
+                    continue
+                return response
 
 
 def _thread_message(item: dict[str, Any]) -> ThreadMessage:

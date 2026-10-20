@@ -1,8 +1,14 @@
 import asyncio
+import base64
 import itertools
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.message import EmailMessage
+from typing import Any
+
+import httplib2
+from googleapiclient.errors import HttpError
 
 from teky.ingest.gmail import SentMessage, ThreadMessage
 
@@ -78,3 +84,43 @@ class FakeGmail:
 
     def reply(self, thread_id: str, message: ThreadMessage | None = None) -> None:
         self.threads[thread_id].append(message or incoming())
+
+
+def http_error(status: int, reason: str = "") -> HttpError:
+    error = {"code": status, "message": reason, "errors": [{"reason": reason}]}
+    return HttpError(httplib2.Response({"status": status}), json.dumps({"error": error}).encode())
+
+
+class _Request:
+    def __init__(self, run: Any) -> None:
+        self._run = run
+
+    def execute(self, num_retries: int = 0) -> dict[str, Any]:
+        result: dict[str, Any] = self._run()
+        return result
+
+
+class RawMailService:
+    def __init__(self, raw: dict[str, bytes], failures: list[Exception] | None = None) -> None:
+        self.raw = raw
+        # Raised by the next gets, one each, the way Gmail refuses a burst.
+        self.failures = list(failures or [])
+        self.gets: list[str] = []
+
+    def users(self) -> "RawMailService":
+        return self
+
+    def messages(self) -> "RawMailService":
+        return self
+
+    def list(self, **kwargs: Any) -> _Request:
+        return _Request(lambda: {"messages": [{"id": i} for i in self.raw]})
+
+    def get(self, *, userId: str, id: str, format: str) -> _Request:
+        def run() -> dict[str, Any]:
+            self.gets.append(id)
+            if self.failures:
+                raise self.failures.pop(0)
+            return {"raw": base64.urlsafe_b64encode(self.raw[id]).decode()}
+
+        return _Request(run)

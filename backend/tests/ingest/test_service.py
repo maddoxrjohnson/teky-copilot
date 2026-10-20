@@ -2,6 +2,7 @@ from collections.abc import Iterator
 
 import pytest
 import respx
+from google.oauth2.credentials import Credentials
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -10,12 +11,14 @@ from teky.config import Settings
 from teky.db.models import IngestedEmail, Job, JobSourceRecord
 from teky.domain.enums import JobSource, Workplace
 from teky.ingest.fallback import ExtractedJob, ExtractedJobs, extract_with_llm
+from teky.ingest.gmail import GmailClient, Pacer
 from teky.ingest.message import MailMessage
 from teky.ingest.parsers import linkedin
 from teky.ingest.service import ingest_alerts
 from teky.llm.base import LLMError, LLMUnavailable
 from teky.llm.fake import FakeLLM
-from tests.ingest.samples import FakeMailbox, load_email, mail
+from tests.gmail_fakes import RawMailService, http_error
+from tests.ingest.samples import EMAILS, FakeMailbox, load_email, mail
 
 pytestmark = pytest.mark.db
 
@@ -215,3 +218,43 @@ async def test_an_email_that_wont_download_is_left_for_the_next_run(
 
     assert (summary.failed, summary.jobs) == (1, 2)
     assert set(await ingested(committed)) == {"hiringcafe"}
+
+
+async def test_a_first_run_rides_out_gmail_rate_limits(
+    committed: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    names = ("linkedin", "linkedin_saved", "indeed_match", "handshake", "hiringcafe")
+    raw = {name: (EMAILS / f"{name}.synthetic.eml").read_bytes() for name in names}
+    burst = [http_error(403, "rateLimitExceeded"), http_error(429, "rateLimitExceeded")]
+    service = RawMailService(raw, failures=burst * 2)
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    gmail = GmailClient(
+        Credentials(token="t"),  # type: ignore[no-untyped-call]
+        service=service,
+        pacer=Pacer(rate=1e9, burst=1e9),
+        sleep=sleep,
+    )
+
+    summary = await ingest_alerts(committed, gmail, llm=FakeLLM(), settings=settings)
+
+    assert (summary.listed, summary.failed, summary.unrecognized) == (5, 0, 0)
+    assert summary.jobs == 3 + 3 + 1 + 2 + 2
+    assert len(waits) == 4
+    assert set(await ingested(committed)) == set(names)
+
+
+async def test_seen_emails_are_skipped_before_their_bodies_are_fetched(
+    committed: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    async with committed() as session, session.begin():
+        session.add(IngestedEmail(gmail_id="indeed", source=JobSource.INDEED, parsed_count=3))
+    mailbox = FakeMailbox(load_email("indeed"), load_email("indeed_match"))
+
+    summary = await ingest_alerts(committed, mailbox, llm=FakeLLM(), settings=settings)
+
+    assert mailbox.fetched == ["indeed_match"]
+    assert (summary.listed, summary.already_seen, summary.jobs) == (2, 1, 1)

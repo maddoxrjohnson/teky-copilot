@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from teky.domain.enums import JobSource
 from teky.domain.jobs import JobPosting
 from teky.ingest.message import MailMessage
-from teky.ingest.parsers.common import on_domain, parse_cards, sent_from
+from teky.ingest.parsers.common import has_job_link, on_domain, parse_cards, sent_from
 
 SOURCE = JobSource.HIRINGCAFE
 
@@ -15,7 +15,9 @@ def detect(message: MailMessage) -> bool:
     if not sent_from(message, "hiring.cafe", "hiringcafe.com"):
         return False
     subject = message.subject.lower()
-    return any(word in subject for word in ("job", "alert", "role", "opening"))
+    if any(word in subject for word in ("job", "alert", "role", "opening")):
+        return True
+    return has_job_link(message.html, job_id)
 
 
 def job_id(url: str) -> str | None:

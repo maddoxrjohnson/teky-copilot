@@ -9,6 +9,7 @@ import structlog.testing
 from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
+from googleapiclient.errors import HttpError
 from pydantic import SecretStr
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -22,6 +23,7 @@ from teky.ingest.gmail import (
     GmailAccessLapsed,
     GmailAuthError,
     GmailClient,
+    Pacer,
     alert_query,
     load_credentials,
     run_consent_flow,
@@ -30,6 +32,7 @@ from teky.ingest.gmail import (
 from teky.ingest.message import parse_rfc822
 from teky.ingest.service import open_gmail
 from teky.ingest.tokens import TokenCipher, save_token
+from tests.gmail_fakes import http_error
 from tests.ingest.samples import EMAILS
 
 
@@ -280,12 +283,11 @@ async def test_threads_are_read_as_headers_only() -> None:
 
 async def test_a_reply_is_sent_into_its_thread() -> None:
     service = ThreadService()
-    client = GmailClient(credentials(), service=service)
+    client = GmailClient(credentials(), service=service, pacer=unpaced())
     email = EmailMessage()
     email["To"] = "ada@acme.dev"
     email.set_content("hi")
 
-    FakeRequest.executed.clear()
     sent = await client.send(email, thread_id="t1")
     fresh = await client.send(email)
     await client.get_thread("t1")
@@ -294,8 +296,6 @@ async def test_a_reply_is_sent_into_its_thread() -> None:
     assert fresh.thread_id == "t-new"
     assert service.fake.sent[0]["threadId"] == "t1"
     assert "threadId" not in service.fake.sent[1]
-    # Reads ride out a passing 429 or 5xx; a send never repeats, so it can't go out twice.
-    assert FakeRequest.executed == [0, 0, READ_RETRIES]
 
 
 class RefusedRequest:
@@ -372,3 +372,115 @@ async def test_a_refresh_keeps_the_consent_time(
 
     async with committed() as session:
         assert await session.scalar(select(OAuthCredential.connected_at)) == consented
+
+
+def unpaced() -> Pacer:
+    return Pacer(rate=1e9, burst=1e9)
+
+
+RATE_LIMITED = http_error(403, "rateLimitExceeded")
+
+
+class FlakyRequest:
+    def __init__(self, failures: list[Exception], response: dict[str, Any]) -> None:
+        self.failures = failures
+        self.response = response
+        self.attempts = 0
+
+    def execute(self, num_retries: int = 0) -> dict[str, Any]:
+        self.attempts += 1
+        if self.failures:
+            raise self.failures.pop(0)
+        return self.response
+
+
+class FlakyMessages:
+    def __init__(self, request: FlakyRequest) -> None:
+        self.request = request
+
+    def get(self, **kwargs: Any) -> FlakyRequest:
+        return self.request
+
+    def send(self, **kwargs: Any) -> FlakyRequest:
+        return self.request
+
+
+def flaky_client(
+    failures: list[Exception], sleeps: list[float]
+) -> tuple[GmailClient, FlakyRequest]:
+    raw = base64.urlsafe_b64encode((EMAILS / "indeed.synthetic.eml").read_bytes()).decode()
+    request = FlakyRequest(failures, {"raw": raw, "id": "m1", "threadId": "t1"})
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    service = FakeService(FlakyMessages(request))  # type: ignore[arg-type]
+    return GmailClient(credentials(), service=service, pacer=unpaced(), sleep=sleep), request
+
+
+async def test_reads_back_off_through_rate_limits() -> None:
+    sleeps: list[float] = []
+    failures: list[Exception] = [RATE_LIMITED, http_error(429), http_error(503), TimeoutError()]
+    client, request = flaky_client(failures, sleeps)
+
+    message = await client.get_message("m1")
+
+    assert message.sender == "alert@indeed.com"
+    assert request.attempts == 5
+    # Each wait doubles, with jitter keeping it in the upper half of its step.
+    assert len(sleeps) == 4
+    for attempt, delay in enumerate(sleeps):
+        assert 2.0 * 2**attempt / 2 <= delay <= 2.0 * 2**attempt
+
+
+async def test_a_lasting_rate_limit_gives_up_after_the_retries() -> None:
+    client, request = flaky_client([RATE_LIMITED] * (READ_RETRIES + 1), [])
+
+    with pytest.raises(HttpError):
+        await client.get_message("m1")
+    assert request.attempts == READ_RETRIES + 1
+
+
+@pytest.mark.parametrize(
+    "error", [http_error(403, "insufficientPermissions"), http_error(404, "notFound")]
+)
+async def test_errors_that_wont_pass_are_not_retried(error: HttpError) -> None:
+    client, request = flaky_client([error], [])
+
+    with pytest.raises(HttpError):
+        await client.get_message("m1")
+    assert request.attempts == 1
+
+
+async def test_a_send_is_never_retried() -> None:
+    client, request = flaky_client([http_error(503)], [])
+    email = EmailMessage()
+    email.set_content("hi")
+
+    # A 500 can come after Gmail already delivered it, and a retry would send it twice.
+    with pytest.raises(HttpError):
+        await client.send(email)
+    assert request.attempts == 1
+
+
+async def test_pacer_spends_its_burst_then_keeps_to_the_rate() -> None:
+    now = [0.0]
+    sleeps: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    pacer = Pacer(rate=25, burst=50, clock=lambda: now[0], sleep=sleep)
+    for _ in range(30):
+        await pacer.take(5)
+
+    # Ten gets ride the burst; the other twenty wait 0.2s each, so 30 gets take 4s.
+    assert len(sleeps) == 20
+    assert now[0] == pytest.approx(4.0)
+
+    await pacer.take(100)
+    # A send costs more than the bucket holds: it waits for a full bucket and runs into debt.
+    assert now[0] == pytest.approx(6.0)
+    await pacer.take(5)
+    assert now[0] == pytest.approx(8.2)
