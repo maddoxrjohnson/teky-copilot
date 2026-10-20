@@ -1,10 +1,11 @@
 import base64
 import hashlib
 from collections.abc import Sequence
+from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from pydantic import SecretStr
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,21 +70,38 @@ async def rotate_tokens(session: AsyncSession, cipher: TokenCipher) -> int:
 
 
 async def save_token(
-    session: AsyncSession, cipher: TokenCipher, provider: str, token: str, scopes: Sequence[str]
+    session: AsyncSession,
+    cipher: TokenCipher,
+    provider: str,
+    token: str,
+    scopes: Sequence[str],
+    *,
+    consented: bool = True,
 ) -> None:
     stmt = insert(OAuthCredential).values(
         provider=provider, encrypted_token=cipher.encrypt(token), scopes=list(scopes)
     )
+    updates: dict[str, Any] = {
+        "encrypted_token": stmt.excluded.encrypted_token,
+        "scopes": stmt.excluded.scopes,
+        "updated_at": func.now(),
+    }
+    if consented:
+        updates |= {"connected_at": func.now(), "expired_at": None}
     await session.execute(
-        stmt.on_conflict_do_update(
-            index_elements=[OAuthCredential.provider],
-            set_={
-                "encrypted_token": stmt.excluded.encrypted_token,
-                "scopes": stmt.excluded.scopes,
-                "updated_at": func.now(),
-            },
-        )
+        stmt.on_conflict_do_update(index_elements=[OAuthCredential.provider], set_=updates)
     )
+
+
+async def mark_expired(session: AsyncSession, provider: str) -> bool:
+    """Record that the provider refused the token; False if that was already known."""
+    marked = await session.scalar(
+        update(OAuthCredential)
+        .where(OAuthCredential.provider == provider, OAuthCredential.expired_at.is_(None))
+        .values(expired_at=func.now())
+        .returning(OAuthCredential.id)
+    )
+    return marked is not None
 
 
 async def load_token(session: AsyncSession, cipher: TokenCipher, provider: str) -> str | None:

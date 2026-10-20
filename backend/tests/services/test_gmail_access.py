@@ -1,0 +1,137 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from pydantic import SecretStr
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.config import Settings
+from teky.db.models import Notification, OAuthCredential
+from teky.domain.enums import NotificationKind
+from teky.ingest.gmail import PROVIDER
+from teky.ingest.tokens import TokenCipher, mark_expired, save_token
+from teky.services.gmail_access import GmailStatus, gmail_status, queue_expiry_reminder
+from teky.services.notifications import render_gmail_expiring
+
+pytestmark = pytest.mark.db
+
+CONNECTED = datetime(2026, 10, 13, 9, 0, tzinfo=UTC)
+EXPIRES = CONNECTED + timedelta(days=7)
+
+
+@pytest.fixture
+def sessions(db: AsyncSession) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+
+
+@pytest.fixture
+def keyed(settings: Settings) -> Settings:
+    return settings.model_copy(
+        update={"secret_key": SecretStr("a long enough test key"), "gmail_token_ttl_days": 7}
+    )
+
+
+async def connect(db: AsyncSession, settings: Settings, at: datetime = CONNECTED) -> None:
+    await save_token(db, TokenCipher(settings), PROVIDER, '{"token": "t"}', ["a"])
+    await db.execute(update(OAuthCredential).values(connected_at=at))
+
+
+async def reminders(db: AsyncSession) -> list[Notification]:
+    rows = await db.scalars(
+        select(Notification).where(Notification.kind == NotificationKind.GMAIL_EXPIRING)
+    )
+    return list(rows)
+
+
+async def test_status_without_a_connection(db: AsyncSession, keyed: Settings) -> None:
+    assert await gmail_status(db, keyed) == GmailStatus(connected=False)
+
+
+async def test_status_counts_the_ttl_from_the_consent(db: AsyncSession, keyed: Settings) -> None:
+    await connect(db, keyed)
+    status = await gmail_status(db, keyed, CONNECTED + timedelta(days=1))
+    assert status == GmailStatus(
+        connected=True, connected_at=CONNECTED, expires_at=EXPIRES, expired=False
+    )
+    assert (await gmail_status(db, keyed, EXPIRES)).expired
+
+
+async def test_a_ttl_of_zero_never_expires(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], keyed: Settings
+) -> None:
+    published = keyed.model_copy(update={"gmail_token_ttl_days": 0})
+    await connect(db, published)
+    status = await gmail_status(db, published, CONNECTED + timedelta(days=60))
+    assert (status.expires_at, status.expired) == (None, False)
+    soon = EXPIRES - timedelta(hours=1)
+    assert not await queue_expiry_reminder(sessions, settings=published, now=soon)
+
+
+async def test_a_refused_token_reads_as_expired(db: AsyncSession, keyed: Settings) -> None:
+    await connect(db, keyed)
+    assert await mark_expired(db, PROVIDER)
+    assert not await mark_expired(db, PROVIDER)
+    assert (await gmail_status(db, keyed, CONNECTED + timedelta(hours=1))).expired
+
+
+async def test_the_reminder_waits_for_the_last_day(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], keyed: Settings
+) -> None:
+    await connect(db, keyed)
+    early = EXPIRES - timedelta(hours=25)
+    assert not await queue_expiry_reminder(sessions, settings=keyed, now=early)
+    assert await reminders(db) == []
+
+    assert await queue_expiry_reminder(sessions, settings=keyed, now=EXPIRES - timedelta(hours=23))
+    [note] = await reminders(db)
+    assert note.payload == {"expires_at": EXPIRES.isoformat()}
+    assert note.available_at <= datetime.now(UTC)
+
+
+async def test_the_reminder_goes_once_per_connection(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], keyed: Settings
+) -> None:
+    await connect(db, keyed)
+    soon = EXPIRES - timedelta(hours=10)
+    assert await queue_expiry_reminder(sessions, settings=keyed, now=soon)
+    assert not await queue_expiry_reminder(sessions, settings=keyed, now=soon + timedelta(hours=1))
+    assert len(await reminders(db)) == 1
+
+    # A fresh consent is a new connection, with a reminder of its own a week later.
+    reconnected = EXPIRES - timedelta(hours=2)
+    await connect(db, keyed, at=reconnected)
+    assert not await queue_expiry_reminder(sessions, settings=keyed, now=soon + timedelta(hours=2))
+    later = reconnected + timedelta(days=7) - timedelta(hours=3)
+    assert await queue_expiry_reminder(sessions, settings=keyed, now=later)
+    assert len(await reminders(db)) == 2
+
+
+async def test_no_reminder_once_it_has_lapsed(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], keyed: Settings
+) -> None:
+    await connect(db, keyed)
+    assert not await queue_expiry_reminder(sessions, settings=keyed, now=EXPIRES)
+    await mark_expired(db, PROVIDER)
+    soon = EXPIRES - timedelta(hours=5)
+    assert not await queue_expiry_reminder(sessions, settings=keyed, now=soon)
+    assert await reminders(db) == []
+
+
+async def test_reconnecting_clears_the_expiry(db: AsyncSession, keyed: Settings) -> None:
+    await connect(db, keyed)
+    await mark_expired(db, PROVIDER)
+    await save_token(db, TokenCipher(keyed), PROVIDER, '{"token": "new"}', ["a"])
+    status = await gmail_status(db, keyed)
+    assert not status.expired
+    assert status.connected_at is not None
+    assert status.connected_at > CONNECTED
+
+
+def test_the_reminder_says_how_to_reconnect(settings: Settings) -> None:
+    message = render_gmail_expiring({"expires_at": EXPIRES.isoformat()}, settings)
+    assert message.subject == "Teky: Gmail access expires tomorrow"
+    assert "cd ~/teky/backend && uv run teky auth gmail" in message.text
+    assert "Tue Oct 20, 09:00 UTC" in message.text
+    assert "cd ~/teky/backend &amp;&amp; uv run teky auth gmail" in message.html

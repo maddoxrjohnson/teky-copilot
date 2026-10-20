@@ -84,4 +84,39 @@ describe("SettingsView", () => {
     expect(hunter).toHaveTextContent("Not set");
     expect(hunter).toHaveTextContent("guessed addresses stay unverified");
   });
+
+  it("shows when the Gmail connection expires", async () => {
+    server.use(
+      mockApi.get("/api/preferences", () => makePreferences()),
+      mockApi.get("/api/settings", () =>
+        makeAppSettings({
+          gmail: {
+            connected: true,
+            connected_at: "2026-10-18T09:00:00Z",
+            expires_at: "2026-10-25T09:00:00Z",
+            expired: false,
+            expires_soon: false,
+          },
+        }),
+      ),
+    );
+    renderWithProviders(<SettingsView />);
+
+    expect(await screen.findByRole("heading", { name: "Gmail" })).toBeInTheDocument();
+    expect(field("Connection")).toHaveTextContent("Connected");
+    expect(field("Expires")).toHaveTextContent(/Oct 25, 2026/);
+  });
+
+  it("flags a lapsed Gmail token and one that never expires", async () => {
+    const gmail = { ...makeAppSettings().gmail, expired: true };
+    server.use(mockApi.get("/api/settings", () => makeAppSettings({ gmail })));
+    const { unmount } = renderWithProviders(<SettingsView />);
+    expect(await screen.findByText(/Lapsed/)).toBeInTheDocument();
+    unmount();
+
+    const published = { ...makeAppSettings().gmail, expires_at: null };
+    server.use(mockApi.get("/api/settings", () => makeAppSettings({ gmail: published })));
+    renderWithProviders(<SettingsView />);
+    expect(await screen.findByText("Doesn’t expire")).toBeInTheDocument();
+  });
 });

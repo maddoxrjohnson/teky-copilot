@@ -5267,6 +5267,49 @@
         "required": ["stage", "count"],
         "title": "FunnelStage"
       },
+      "GmailStatusOut": {
+        "properties": {
+          "connected": {
+            "type": "boolean",
+            "title": "Connected"
+          },
+          "connected_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "expired": {
+            "type": "boolean",
+            "title": "Expired"
+          },
+          "expires_soon": {
+            "type": "boolean",
+            "title": "Expires Soon"
+          }
+        },
+        "type": "object",
+        "required": ["connected", "connected_at", "expires_at", "expired", "expires_soon"],
+        "title": "GmailStatusOut"
+      },
       "Health": {
         "properties": {
           "status": {
@@ -7090,6 +7133,33 @@
               }
             ]
           },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "section": {
+            "type": "string",
+            "title": "Section",
+            "default": "Projects"
+          },
           "bullets": {
             "items": {
               "$ref": "#/components/schemas/Fact"
@@ -7806,6 +7876,9 @@
               }
             ],
             "title": "Gmail Send Blocker"
+          },
+          "gmail": {
+            "$ref": "#/components/schemas/GmailStatusOut"
           }
         },
         "type": "object",
@@ -7827,7 +7900,8 @@
           "brave_configured",
           "github_configured",
           "hunter_configured",
-          "gmail_send_blocker"
+          "gmail_send_blocker",
+          "gmail"
         ],
         "title": "SettingsOut",
         "description": "An allowlist of settings safe to show; keys and secrets are never added here."

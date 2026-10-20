@@ -396,6 +396,13 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
     github_configured: true,
     hunter_configured: false,
     gmail_send_blocker: null,
+    gmail: {
+      connected: true,
+      connected_at: "2026-10-18T09:00:00Z",
+      expires_at: "2026-10-25T09:00:00Z",
+      expired: false,
+      expires_soon: false,
+    },
     ...overrides,
   };
 }

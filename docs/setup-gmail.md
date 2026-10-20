@@ -31,11 +31,29 @@ OAuth consent screen**.
 3. **Data access:** add the two scopes above, `gmail.readonly` and `gmail.send`. Google lists them
    as restricted and sensitive scopes; that's expected for an app only you use.
 
-While the app is in Testing, Google expires refresh tokens for Gmail scopes after seven days, so the
-worker loses access once a week (its log shows `worker.ingest_not_configured` with a Gmail error).
-Run `teky auth gmail` again when that happens. To avoid it, set the publishing status to **In
-production** without submitting for verification: you'll click through a "Google hasn't verified
-this app" warning when you connect, and the token stops expiring.
+Stay in **Testing**. Publishing the app to **In production** asks for full branding first (a
+home page, a privacy policy and an authorized domain you own), which is a lot of setup for an app
+only you use.
+
+The catch is that, while the app is in Testing, Google expires refresh tokens for Gmail scopes seven
+days after you consent, so Teky loses access once a week. It keeps track of that for you:
+
+- The day before the token runs out, the worker emails you "Teky: Gmail access expires tomorrow"
+  with the command to run.
+- The dashboard shows a banner across every page from a day before until you reconnect, and Settings
+  shows when the current connection expires.
+- If Google refuses the token anyway (it lapsed, or you revoked access), the worker records that
+  instead of retrying, and the banner says "Gmail access lapsed".
+
+Either way, reconnect with:
+
+```sh
+cd ~/teky/backend && uv run teky auth gmail
+```
+
+If you did publish the app to production, its tokens don't expire; set
+`TEKY_GMAIL_TOKEN_TTL_DAYS=0` in `.env` to turn the reminder and the expiry banner off. A token
+Google refuses is still reported.
 
 ## 4. Create a Desktop OAuth client
 
@@ -71,7 +89,7 @@ A browser opens on Google's consent screen. Leave both permissions ticked: witho
 outreach and email notifications can't go out, and Settings in the dashboard says so. On success the
 command prints `Gmail connected.`
 
-Run it again when the token expires as described above. To change `TEKY_SECRET_KEY` without
+Run it again when the token expires, as described in step 3; reconnecting starts a new seven days. To change `TEKY_SECRET_KEY` without
 reconnecting, move the old value to `TEKY_PREVIOUS_SECRET_KEY`, set the new one, and run
 `uv run teky secrets rotate`.
 

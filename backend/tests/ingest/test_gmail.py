@@ -1,14 +1,16 @@
 import base64
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+import structlog.testing
+from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
@@ -17,6 +19,7 @@ from teky.ingest.gmail import (
     PROVIDER,
     READ_RETRIES,
     SCOPES,
+    GmailAccessLapsed,
     GmailAuthError,
     GmailClient,
     alert_query,
@@ -293,3 +296,79 @@ async def test_a_reply_is_sent_into_its_thread() -> None:
     assert "threadId" not in service.fake.sent[1]
     # Reads ride out a passing 429 or 5xx; a send never repeats, so it can't go out twice.
     assert FakeRequest.executed == [0, 0, READ_RETRIES]
+
+
+class RefusedRequest:
+    def execute(self, num_retries: int = 0) -> dict[str, Any]:
+        raise RefreshError("invalid_grant: Token has been expired or revoked.")
+
+
+class RefusingMessages(FakeMessages):
+    def list(self, **kwargs: Any) -> Any:
+        return RefusedRequest()
+
+
+async def test_a_refused_refresh_reads_as_lapsed_access() -> None:
+    gmail = GmailClient(credentials(), service=FakeService(RefusingMessages([], {})))
+    with pytest.raises(GmailAccessLapsed, match="teky auth gmail"):
+        await gmail.list_message_ids("label:x")
+    assert gmail.lapsed
+
+
+@pytest.mark.db
+async def test_lapsed_access_is_recorded_once_and_stops_further_calls(
+    committed: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keyed = settings.model_copy(update={"secret_key": SecretStr("a long enough test key")})
+    cipher = TokenCipher(keyed)
+    async with committed() as session, session.begin():
+        await save_credentials(session, cipher, credentials())
+    service = FakeService(RefusingMessages([], {}))
+    monkeypatch.setattr(
+        "teky.ingest.service.GmailClient", lambda creds: GmailClient(creds, service=service)
+    )
+
+    with structlog.testing.capture_logs() as logs:
+        async with open_gmail(committed, keyed) as gmail:
+            # Swallowed, the way ingest carries on past one message it couldn't fetch.
+            with pytest.raises(GmailAccessLapsed):
+                await gmail.list_message_ids("label:x")
+        with pytest.raises(GmailAccessLapsed):
+            async with open_gmail(committed, keyed):
+                pass
+    assert [e["event"] for e in logs].count("gmail.access_lapsed") == 1
+
+    async with committed() as session:
+        assert await session.scalar(select(OAuthCredential.expired_at)) is not None
+        with pytest.raises(GmailAccessLapsed):
+            await load_credentials(session, cipher)
+
+    async with committed() as session, session.begin():
+        await save_credentials(session, cipher, credentials())
+        assert (await load_credentials(session, cipher)).refresh_token == "refresh"
+
+
+@pytest.mark.db
+async def test_a_refresh_keeps_the_consent_time(
+    committed: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keyed = settings.model_copy(update={"secret_key": SecretStr("a long enough test key")})
+    cipher = TokenCipher(keyed)
+    consented = datetime.now(UTC) - timedelta(days=3)
+    async with committed() as session, session.begin():
+        await save_credentials(session, cipher, credentials("stale"))
+        await session.execute(update(OAuthCredential).values(connected_at=consented))
+    service = FakeService(FakeMessages([], {}))
+    monkeypatch.setattr(
+        "teky.ingest.service.GmailClient", lambda creds: GmailClient(creds, service=service)
+    )
+
+    async with open_gmail(committed, keyed) as gmail:
+        gmail.credentials.token = "fresh"
+
+    async with committed() as session:
+        assert await session.scalar(select(OAuthCredential.connected_at)) == consented

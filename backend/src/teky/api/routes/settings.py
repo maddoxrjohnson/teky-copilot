@@ -1,11 +1,14 @@
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, status
 from pydantic import SecretStr
 
 from teky.api.deps import SessionDep, SettingsDep
 from teky.api.schemas.common import ErrorBody
-from teky.api.schemas.settings import SettingsOut
+from teky.api.schemas.settings import GmailStatusOut, SettingsOut
 from teky.config import secret_value
 from teky.preferences import Preferences, PreferencesError, load_preferences
+from teky.services.gmail_access import gmail_status
 from teky.services.outreach import send_blocker
 
 router = APIRouter(tags=["settings"])
@@ -28,6 +31,8 @@ async def get_app_settings(session: SessionDep, settings: SettingsDep) -> Settin
         prefs: Preferences | None = load_preferences(settings.preferences_path)
     except PreferencesError:
         prefs = None
+    now = datetime.now(UTC)
+    gmail = await gmail_status(session, settings, now)
     return SettingsOut(
         **settings.model_dump(include=set(SettingsOut.model_fields)),
         daily_caps=prefs.daily_caps if prefs else None,
@@ -38,6 +43,13 @@ async def get_app_settings(session: SessionDep, settings: SettingsDep) -> Settin
         github_configured=_has(settings.github_token),
         hunter_configured=_has(settings.hunter_api_key),
         gmail_send_blocker=await send_blocker(session),
+        gmail=GmailStatusOut(
+            connected=gmail.connected,
+            connected_at=gmail.connected_at,
+            expires_at=gmail.expires_at,
+            expired=gmail.expired,
+            expires_soon=gmail.expires_soon(now),
+        ),
     )
 
 

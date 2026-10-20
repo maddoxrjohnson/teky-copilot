@@ -30,6 +30,7 @@ from teky.preferences import PreferencesError, load_preferences
 from teky.resume.models import load_master
 from teky.services import applying, contacts, notifications, outreach, suggestions
 from teky.services.applying import OpenWorkspace, WrongChannel
+from teky.services.gmail_access import queue_expiry_reminder
 from teky.services.ingestion import IngestionReport, RunStatus, record_run, run_ingestion
 from teky.services.notifications import has_due, open_notifier, schedule_digest
 from teky.services.tailoring import tailor_application
@@ -212,6 +213,13 @@ async def daily_digest(ctx: dict[str, Any]) -> bool:
     return await schedule_digest(ctx["sessionmaker"], settings=settings, zone=zone)
 
 
+async def remind_gmail_expiry(ctx: dict[str, Any]) -> bool:
+    settings = ctx["settings"]
+    if settings.demo:
+        return False
+    return await queue_expiry_reminder(ctx["sessionmaker"], settings=settings)
+
+
 async def ingest(ctx: dict[str, Any]) -> dict[str, Any]:
     await asyncio.sleep(random.uniform(0, ctx["settings"].ingest_jitter_seconds))
     return await ingest_now(ctx)
@@ -352,6 +360,8 @@ class WorkerSettings:
             cron(track_outreach, minute=set(range(7, 60, 15)), timeout=900, max_tries=1),
             # Hourly, and the job itself checks for the digest hour in the preferences timezone.
             cron(daily_digest, minute=0, timeout=120),
+            # Hourly so the reminder lands about a day ahead; it still goes once per connection.
+            cron(remind_gmail_expiry, minute=30, timeout=60),
         ]
     )
     on_startup = startup

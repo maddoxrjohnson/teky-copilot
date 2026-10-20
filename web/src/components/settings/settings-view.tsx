@@ -7,8 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/client";
-import { plural } from "@/lib/format";
-import type { AppSettings, Preferences } from "@/lib/api/types";
+import { formatDateTime, plural, timeAgo } from "@/lib/format";
+import type { AppSettings, GmailStatus, Preferences } from "@/lib/api/types";
 import { useAppSettings, usePreferences } from "@/lib/queries/settings";
 
 import { CopilotCard } from "./copilot-card";
@@ -143,6 +143,8 @@ function AppSettingsCards() {
         </CardContent>
       </Card>
 
+      <GmailCard gmail={s.gmail} label={s.gmail_alert_label} lookback={s.gmail_lookback_days} />
+
       <OutreachCard settings={s} />
 
       <Card>
@@ -156,10 +158,6 @@ function AppSettingsCards() {
             <Field label="Environment">
               <Badge variant="outline">{s.env}</Badge>
             </Field>
-            <Field label="Gmail label">
-              <code>{s.gmail_alert_label}</code>
-            </Field>
-            <Field label="Looks back">{plural(s.gmail_lookback_days, "day")}</Field>
             <Field label="Checks every">{plural(s.ingest_interval_minutes, "minute")}</Field>
             <Field label="Smart model">
               <code>{s.llm_model_smart}</code>
@@ -180,6 +178,62 @@ function AppSettingsCards() {
         </CardContent>
       </Card>
     </>
+  );
+}
+
+const WARN = "text-amber-800 dark:text-amber-300";
+
+function GmailCard({
+  gmail,
+  label,
+  lookback,
+}: {
+  gmail: GmailStatus;
+  label: string;
+  lookback: number;
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>Gmail</h2>
+        </CardTitle>
+        <CardDescription>
+          Reads job alerts and sends from your account. Reconnect with <code>teky auth gmail</code>.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Fields>
+          <Field label="Connection">
+            {!gmail.connected ? (
+              <span className={WARN}>Not connected</span>
+            ) : gmail.expired ? (
+              <span className={WARN}>Lapsed: Google no longer accepts the token</span>
+            ) : (
+              "Connected"
+            )}
+          </Field>
+          {gmail.connected_at ? (
+            <Field label="Connected on">{formatDateTime(gmail.connected_at)}</Field>
+          ) : null}
+          {gmail.connected ? (
+            <Field label="Expires">
+              {gmail.expires_at ? (
+                <span className={gmail.expires_soon || gmail.expired ? WARN : undefined}>
+                  {formatDateTime(gmail.expires_at)} ({timeAgo(gmail.expires_at)})
+                </span>
+              ) : (
+                "Doesn’t expire"
+              )}
+            </Field>
+          ) : null}
+          <Field label="Gmail label">
+            <code>{label}</code>
+          </Field>
+          <Field label="Looks back">{plural(lookback, "day")}</Field>
+        </Fields>
+      </CardContent>
+    </Card>
   );
 }
 

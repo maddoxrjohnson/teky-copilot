@@ -1,6 +1,18 @@
+from datetime import datetime
+
 from pydantic import BaseModel
 
 from teky.preferences import DailyCaps, Outreach
+
+
+class GmailStatusOut(BaseModel):
+    connected: bool
+    connected_at: datetime | None
+    # When Google is expected to drop the token; null when it doesn't expire on a schedule.
+    expires_at: datetime | None
+    # Google refused the token, or its expiry passed; only `teky auth gmail` brings it back.
+    expired: bool
+    expires_soon: bool
 
 
 class SettingsOut(BaseModel):
@@ -31,3 +43,4 @@ class SettingsOut(BaseModel):
     hunter_configured: bool
     # Why outreach email can't go out right now (Gmail not connected or not allowed to send).
     gmail_send_blocker: str | None
+    gmail: GmailStatusOut

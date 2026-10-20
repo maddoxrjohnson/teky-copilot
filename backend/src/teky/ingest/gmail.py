@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from email.message import EmailMessage
 from typing import Any, Protocol
 
+from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
@@ -41,6 +42,13 @@ READ_RETRIES = 3
 
 class GmailAuthError(Exception):
     pass
+
+
+class GmailAccessLapsed(GmailAuthError):
+    pass
+
+
+LAPSED = "Gmail access lapsed; run `teky auth gmail` to reconnect"
 
 
 class Mailbox(Protocol):
@@ -93,7 +101,7 @@ def run_consent_flow(settings: Settings) -> Credentials:
 
 
 async def save_credentials(
-    session: AsyncSession, cipher: TokenCipher, credentials: Credentials
+    session: AsyncSession, cipher: TokenCipher, credentials: Credentials, *, consented: bool = True
 ) -> None:
     # The consent screen lets the user untick a permission, so what was granted can be less than
     # what was asked for; sending checks the stored list before it tries.
@@ -102,16 +110,24 @@ async def save_credentials(
         granted = granted.split()
     scopes = granted or credentials.scopes or SCOPES
     token: str = credentials.to_json()  # type: ignore[no-untyped-call]
-    await save_token(session, cipher, PROVIDER, token, scopes)
+    await save_token(session, cipher, PROVIDER, token, scopes, consented=consented)
 
 
 async def load_credentials(session: AsyncSession, cipher: TokenCipher) -> Credentials:
     token = await load_token(session, cipher, PROVIDER)
     if token is None:
         raise GmailAuthError("Gmail isn't connected yet; run `teky auth gmail`")
-    granted = await session.scalar(
-        select(OAuthCredential.scopes).where(OAuthCredential.provider == PROVIDER)
-    )
+    row = (
+        await session.execute(
+            select(OAuthCredential.scopes, OAuthCredential.expired_at).where(
+                OAuthCredential.provider == PROVIDER
+            )
+        )
+    ).one()
+    granted, expired_at = row
+    if expired_at is not None:
+        # Google would only refuse again; no point spending a request to hear it.
+        raise GmailAccessLapsed(LAPSED)
     try:
         # The granted scopes, so saving a refreshed token keeps them rather than claiming all.
         credentials: Credentials = Credentials.from_authorized_user_info(  # type: ignore[no-untyped-call]
@@ -128,6 +144,8 @@ class GmailClient:
     def __init__(self, credentials: Credentials, *, service: Any | None = None) -> None:
         self.credentials = credentials
         self._issued_token = credentials.token
+        # Set when Google refuses the refresh token, which only a new consent fixes.
+        self.lapsed = False
         self._service = service or build(
             "gmail", "v1", credentials=credentials, cache_discovery=False
         )
@@ -183,7 +201,16 @@ class GmailClient:
     async def _execute(self, request: Any, *, retries: int = READ_RETRIES) -> dict[str, Any]:
         # googleapiclient backs off and retries 429s and 5xxs itself, given num_retries.
         async with self._lock:
-            response: dict[str, Any] = await asyncio.to_thread(request.execute, num_retries=retries)
+            try:
+                response: dict[str, Any] = await asyncio.to_thread(
+                    request.execute, num_retries=retries
+                )
+            except RefreshError as exc:
+                # invalid_grant: revoked, or past the seven days an app in Testing gets.
+                if getattr(exc, "retryable", False):
+                    raise
+                self.lapsed = True
+                raise GmailAccessLapsed(LAPSED) from exc
         return response
 
 

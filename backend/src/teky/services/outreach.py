@@ -41,7 +41,7 @@ from teky.domain.enums import (
     ReviewStatus,
 )
 from teky.domain.outreach import UNSENT, OutreachKind, OutreachStatus, channel_for
-from teky.ingest.gmail import PROVIDER, SEND_SCOPE, SentMessage, ThreadMessage
+from teky.ingest.gmail import LAPSED, PROVIDER, SEND_SCOPE, SentMessage, ThreadMessage
 from teky.llm.base import LLM
 from teky.network.drafting import (
     Brief,
@@ -116,11 +116,18 @@ class OutreachMail(Protocol):
 
 
 async def send_blocker(session: AsyncSession) -> str | None:
-    scopes = await session.scalar(
-        select(OAuthCredential.scopes).where(OAuthCredential.provider == PROVIDER)
-    )
-    if scopes is None:
+    row = (
+        await session.execute(
+            select(OAuthCredential.scopes, OAuthCredential.expired_at).where(
+                OAuthCredential.provider == PROVIDER
+            )
+        )
+    ).first()
+    if row is None:
         return "Gmail isn't connected, so outreach email can't be sent; run `teky auth gmail`"
+    scopes, expired_at = row
+    if expired_at is not None:
+        return LAPSED
     if SEND_SCOPE not in scopes:
         return f"the Gmail connection wasn't allowed to send mail; {_RECONNECT}"
     return None

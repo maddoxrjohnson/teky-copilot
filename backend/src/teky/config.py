@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     google_client_secrets: Path = REPO_ROOT / "secrets/google_client.json"
     gmail_alert_label: str = "teky-alerts"
     gmail_lookback_days: int = 14
+    # Google expires refresh tokens this many days after consent while the OAuth app is in
+    # Testing; 0 for an app published to production, whose tokens don't expire.
+    gmail_token_ttl_days: int = Field(7, ge=0)
 
     http_timeout: float = 20.0
     http_max_retries: int = 3

@@ -321,6 +321,12 @@ class OAuthCredential(UUIDPrimaryKey, TimestampMixin, Base):
     provider: Mapped[str] = mapped_column(String(50), unique=True)
     encrypted_token: Mapped[bytes] = mapped_column(LargeBinary)
     scopes: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, server_default="{}")
+    # When the user last went through the consent screen; a refresh doesn't move it.
+    connected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    # Set once Google refuses to refresh the token, until the next consent.
+    expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class IngestedEmail(UUIDPrimaryKey, TimestampMixin, Base):

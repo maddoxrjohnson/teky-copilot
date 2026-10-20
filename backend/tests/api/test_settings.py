@@ -1,10 +1,17 @@
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import pytest
 from pydantic import SecretStr
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.api.schemas.settings import SettingsOut
 from teky.config import REPO_ROOT, Settings
+from teky.db.models import OAuthCredential
+from teky.ingest.gmail import LAPSED, PROVIDER
+from teky.ingest.tokens import TokenCipher, mark_expired, save_token
 from teky.preferences import load_preferences
 from teky.redaction import is_secret_key
 from tests.clients import client_with
@@ -74,6 +81,13 @@ async def test_settings_show_no_secrets(settings: Settings) -> None:
         "gmail_send_blocker": (
             "Gmail isn't connected, so outreach email can't be sent; run `teky auth gmail`"
         ),
+        "gmail": {
+            "connected": False,
+            "connected_at": None,
+            "expires_at": None,
+            "expired": False,
+            "expires_soon": False,
+        },
     }
     assert "secret" not in resp.text
     assert "database_url" not in body
@@ -92,3 +106,42 @@ async def test_settings_without_preferences(settings: Settings, tmp_path: Path) 
 def test_no_settings_field_is_named_like_a_secret() -> None:
     # A new field holding a key would have to be named for it, and this catches that name.
     assert [name for name in SettingsOut.model_fields if is_secret_key(name)] == []
+
+
+async def connect(db: AsyncSession, settings: Settings, at: datetime) -> None:
+    keyed = settings.model_copy(update={"secret_key": SecretStr("a long enough test key")})
+    await save_token(db, TokenCipher(keyed), PROVIDER, '{"token": "t"}', ["a"])
+    await db.execute(update(OAuthCredential).values(connected_at=at))
+
+
+@pytest.mark.db
+async def test_settings_show_when_gmail_access_runs_out(
+    client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings
+) -> None:
+    connected = datetime.now(UTC) - timedelta(days=6, hours=2)
+    await connect(db, api_settings, connected)
+
+    gmail = (await client.get("/api/settings")).json()["gmail"]
+
+    expires = connected + timedelta(days=api_settings.gmail_token_ttl_days)
+    assert gmail == {
+        "connected": True,
+        "connected_at": connected.isoformat().replace("+00:00", "Z"),
+        "expires_at": expires.isoformat().replace("+00:00", "Z"),
+        "expired": False,
+        "expires_soon": True,
+    }
+
+
+@pytest.mark.db
+async def test_settings_report_a_refused_gmail_token(
+    client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings
+) -> None:
+    await connect(db, api_settings, datetime.now(UTC) - timedelta(hours=1))
+    await mark_expired(db, PROVIDER)
+
+    body = (await client.get("/api/settings")).json()
+
+    assert body["gmail"]["expired"] is True
+    assert body["gmail"]["expires_soon"] is False
+    assert body["gmail_send_blocker"] == LAPSED

@@ -5,6 +5,7 @@ import { HealthBadge } from "@/components/health-badge";
 import { cn } from "@/lib/utils";
 
 import { DemoBanner } from "./demo-banner";
+import { GmailBanner } from "./gmail-banner";
 import { GoShortcuts } from "./go-shortcuts";
 import { PendingReviewCount } from "./pending-review-count";
 import { SidebarNav } from "./sidebar-nav";
@@ -29,6 +30,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="bg-background/90 sticky top-0 z-10 border-b backdrop-blur">
           <DemoBanner />
+          <GmailBanner />
           <div className="flex h-14 items-center gap-3 px-4 md:px-8">
             <Brand className="md:hidden" />
             <div className="ml-auto flex items-center gap-2">

@@ -1456,6 +1456,19 @@ export interface components {
       /** Count */
       count: number;
     };
+    /** GmailStatusOut */
+    GmailStatusOut: {
+      /** Connected */
+      connected: boolean;
+      /** Connected At */
+      connected_at: string | null;
+      /** Expires At */
+      expires_at: string | null;
+      /** Expired */
+      expired: boolean;
+      /** Expires Soon */
+      expires_soon: boolean;
+    };
     /** Health */
     Health: {
       /**
@@ -2259,6 +2272,15 @@ export interface components {
        */
       tech: string[];
       link?: components["schemas"]["Link"] | null;
+      /** Start */
+      start?: string | null;
+      /** End */
+      end?: string | null;
+      /**
+       * Section
+       * @default Projects
+       */
+      section: string;
       /** Bullets */
       bullets: components["schemas"]["Fact"][];
     };
@@ -2518,6 +2540,7 @@ export interface components {
       hunter_configured: boolean;
       /** Gmail Send Blocker */
       gmail_send_blocker: string | null;
+      gmail: components["schemas"]["GmailStatusOut"];
     };
     /** SubmittedOut */
     SubmittedOut: {

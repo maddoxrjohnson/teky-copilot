@@ -88,6 +88,8 @@ class NotificationKind(StrEnum):
     OUTREACH_REPLY = "outreach_reply"
     # Outreach that can't go out until the user does something (reconnect Gmail, check a send).
     OUTREACH_ATTENTION = "outreach_attention"
+    # Gmail's refresh token is about to lapse and the user has to reconnect.
+    GMAIL_EXPIRING = "gmail_expiring"
 
 
 class NotificationStatus(StrEnum):

@@ -207,6 +207,8 @@ async def render(session: AsyncSession, note: Notification, settings: Settings) 
             return render_outreach_reply(note.payload, settings)
         case NotificationKind.OUTREACH_ATTENTION:
             return render_outreach_attention(note.payload, settings)
+        case NotificationKind.GMAIL_EXPIRING:
+            return render_gmail_expiring(note.payload, settings)
 
 
 def outreach_link(settings: Settings) -> str:
@@ -239,6 +241,30 @@ def render_outreach_attention(payload: dict[str, Any], settings: Settings) -> Me
         f'<p><a href="{html.escape(link)}">Open outreach</a></p>'
     )
     return Message(subject="Teky outreach needs you", text=text, html=body)
+
+
+RECONNECT_COMMAND = "cd ~/teky/backend && uv run teky auth gmail"
+
+
+def render_gmail_expiring(payload: dict[str, Any], settings: Settings) -> Message:
+    at = datetime.fromisoformat(payload["expires_at"]).astimezone(UTC)
+    expires = f"{at:%a %b} {at.day}, {at:%H:%M} UTC"
+    link = f"{settings.web_origin.rstrip('/')}/settings"
+    text = (
+        f"Google stops letting Teky into Gmail around {expires}, when the token from your last "
+        "`teky auth gmail` runs out. Until you reconnect, alerts aren't read and no outreach or "
+        "notification goes out.\n\n"
+        f"Reconnect from the machine Teky runs on:\n\n    {RECONNECT_COMMAND}\n\n{link}\n"
+    )
+    body = (
+        f"<p>Google stops letting Teky into Gmail around <b>{html.escape(expires)}</b>, when the "
+        "token from your last <code>teky auth gmail</code> runs out. Until you reconnect, alerts "
+        "aren't read and no outreach or notification goes out.</p>"
+        "<p>Reconnect from the machine Teky runs on:</p>"
+        f"<pre>{html.escape(RECONNECT_COMMAND)}</pre>"
+        f'<p><a href="{html.escape(link)}">Open settings</a></p>'
+    )
+    return Message(subject="Teky: Gmail access expires tomorrow", text=text, html=body)
 
 
 async def _render_needs_human(

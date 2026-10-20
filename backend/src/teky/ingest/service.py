@@ -12,6 +12,7 @@ from teky.db.models import IngestedEmail
 from teky.domain.jobs import JobPosting
 from teky.ingest.fallback import extract_with_llm
 from teky.ingest.gmail import (
+    PROVIDER,
     GmailAuthError,
     GmailClient,
     Mailbox,
@@ -21,7 +22,7 @@ from teky.ingest.gmail import (
 )
 from teky.ingest.message import MailMessage
 from teky.ingest.parsers import AlertParser, parser_for
-from teky.ingest.tokens import TokenCipher
+from teky.ingest.tokens import TokenCipher, mark_expired
 from teky.llm.base import LLM, LLMUnavailable
 from teky.services.jobs import upsert_job_from_source
 
@@ -142,10 +143,15 @@ async def open_gmail(
     try:
         yield gmail
     finally:
-        # google-auth refreshes expired tokens in memory; keeping the new one saves a refresh.
-        if gmail.refreshed:
+        if gmail.lapsed:
             async with sessionmaker() as session, session.begin():
-                await save_credentials(session, cipher, gmail.credentials)
+                newly = await mark_expired(session, PROVIDER)
+            if newly:
+                log.warning("gmail.access_lapsed")
+        elif gmail.refreshed:
+            # google-auth refreshes expired tokens in memory; keeping the new one saves a refresh.
+            async with sessionmaker() as session, session.begin():
+                await save_credentials(session, cipher, gmail.credentials, consented=False)
 
 
 async def _record(

@@ -48,6 +48,31 @@ describe("AppShell", () => {
     expect(screen.queryByText(/Demo mode/)).not.toBeInTheDocument();
   });
 
+  it("asks to reconnect once Gmail access has lapsed", async () => {
+    const gmail = { ...makeAppSettings().gmail, expired: true };
+    server.use(mockApi.get("/api/settings", () => makeAppSettings({ gmail })));
+    renderWithProviders(<AppShell>content</AppShell>);
+    const banner = await screen.findByText(/Gmail access lapsed/);
+    expect(banner.parentElement).toHaveTextContent("run teky auth gmail to reconnect");
+  });
+
+  it("warns a day before Gmail access expires", async () => {
+    const gmail = {
+      ...makeAppSettings().gmail,
+      expires_at: new Date(Date.now() + 5 * 3_600_000).toISOString(),
+      expires_soon: true,
+    };
+    server.use(mockApi.get("/api/settings", () => makeAppSettings({ gmail })));
+    renderWithProviders(<AppShell>content</AppShell>);
+    expect(await screen.findByText("Gmail access expires in 5 hours")).toBeVisible();
+  });
+
+  it("says nothing about Gmail while the connection is fine", async () => {
+    renderWithProviders(<AppShell>content</AppShell>);
+    expect(await screen.findByRole("link", { name: /pending review/ })).toBeVisible();
+    expect(screen.queryByText(/Gmail access/)).not.toBeInTheDocument();
+  });
+
   it("navigates with g-prefixed shortcuts but not while typing", async () => {
     const { user } = renderWithProviders(
       <AppShell>
