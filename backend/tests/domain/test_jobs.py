@@ -1,0 +1,161 @@
+import string
+
+import pytest
+from hypothesis import assume, given
+from hypothesis import strategies as st
+
+from teky.domain.enums import JobSource
+from teky.domain.jobs import JobPosting, dedupe_key, normalize_company_name, normalize_text
+
+words = st.lists(
+    st.text(alphabet=string.ascii_letters + string.digits, min_size=1, max_size=8),
+    min_size=1,
+    max_size=6,
+)
+separators = st.text(alphabet=" \t\n" + string.punctuation, min_size=1, max_size=3)
+
+
+@st.composite
+def noisy(draw: st.DrawFn, parts: list[str]) -> str:
+    seps = [draw(separators) for _ in parts]
+    cased = [draw(st.sampled_from([w.lower(), w.upper(), w.title(), w])) for w in parts]
+    lead = draw(st.text(alphabet=" " + string.punctuation, max_size=2))
+    return lead + "".join(w + s for w, s in zip(cased, seps, strict=True))
+
+
+@given(st.text())
+def test_normalize_text_is_idempotent(value: str) -> None:
+    once = normalize_text(value)
+    assert normalize_text(once) == once
+
+
+@given(st.data(), words)
+def test_normalize_text_ignores_case_whitespace_and_punctuation(
+    data: st.DataObject, parts: list[str]
+) -> None:
+    assert normalize_text(data.draw(noisy(parts))) == " ".join(parts).lower()
+
+
+@pytest.mark.parametrize("value", [None, "", "   ", "--/--", "___"])
+def test_blank_text_normalizes_to_empty(value: str | None) -> None:
+    assert normalize_text(value) == ""
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("Café", "cafe"),
+        ("Straße", "STRASSE"),
+        ("ﬁnance", "finance"),
+        ("Data_Engineer", "data engineer"),
+        ("C++/Rust Engineer", "c rust engineer"),
+    ],
+)
+def test_normalize_text_folds_unicode_and_separators(a: str, b: str) -> None:
+    assert normalize_text(a) == normalize_text(b)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("Яндекс", "Озон"),
+        ("株式会社メルカリ", "株式会社ソニー"),
+        ("ガス", "カス"),
+        ("!!!", "???"),
+    ],
+)
+def test_non_latin_and_symbol_names_stay_distinct(a: str, b: str) -> None:
+    assert normalize_company_name(a)
+    assert normalize_company_name(a) != normalize_company_name(b)
+
+
+def test_non_latin_titles_give_distinct_keys() -> None:
+    assert dedupe_key("Яндекс", "Инженер", None) != dedupe_key("Яндекс", "Аналитик", None)
+    assert normalize_text("ЯНДЕКС  Инженер!") == "яндекс инженер"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Acme, Inc.", "acme"),
+        ("ACME Corp", "acme"),
+        ("Acme Co., Ltd.", "acme"),
+        ("Acme Holdings LLC", "acme holdings"),
+        ("Inc", "inc"),
+        ("Co", "co"),
+        ("Coinbase", "coinbase"),
+        ("Inc. Magazine", "inc magazine"),
+    ],
+)
+def test_company_suffixes_are_dropped_only_at_the_end(name: str, expected: str) -> None:
+    assert normalize_company_name(name) == expected
+
+
+@given(st.data(), words, words, words)
+def test_dedupe_key_survives_formatting_noise(
+    data: st.DataObject, company: list[str], title: list[str], location: list[str]
+) -> None:
+    clean = dedupe_key(" ".join(company), " ".join(title), " ".join(location))
+    messy = dedupe_key(
+        data.draw(noisy(company)) + data.draw(st.sampled_from(["", " Inc.", ", LLC"])),
+        data.draw(noisy(title)),
+        data.draw(noisy(location)),
+    )
+    assert messy == clean
+
+
+triples = st.tuples(st.text(), st.text(), st.text())
+
+
+def _normalized(job: tuple[str, str, str]) -> tuple[str, str, str]:
+    company, title, location = job
+    return normalize_company_name(company), normalize_text(title), normalize_text(location)
+
+
+@given(triples, triples)
+def test_distinct_jobs_get_distinct_keys(a: tuple[str, str, str], b: tuple[str, str, str]) -> None:
+    assume(_normalized(a) != _normalized(b))
+    assert dedupe_key(*a) != dedupe_key(*b)
+
+
+def test_fields_do_not_bleed_into_each_other() -> None:
+    assert dedupe_key("Acme", "Engineer", None) != dedupe_key("Acme Engineer", "", None)
+    assert dedupe_key("Acme", "Engineer", "Remote") != dedupe_key("Acme", "Engineer Remote", None)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        (("Acme", "Backend Engineer", "Remote"), ("Acme", "Frontend Engineer", "Remote")),
+        (("Acme", "Engineer", "New York"), ("Acme", "Engineer", "London")),
+        (("Acme", "Engineer", "Remote"), ("Globex", "Engineer", "Remote")),
+        (("Acme", "Engineer I", None), ("Acme", "Engineer II", None)),
+    ],
+)
+def test_realistic_neighbours_differ(
+    a: tuple[str, str, str | None], b: tuple[str, str, str | None]
+) -> None:
+    assert dedupe_key(*a) != dedupe_key(*b)
+
+
+def test_missing_and_blank_location_are_the_same_job() -> None:
+    assert dedupe_key("Acme", "Engineer", None) == dedupe_key("Acme", "Engineer", "  ")
+
+
+def test_key_is_a_sha256_hex_digest() -> None:
+    key = dedupe_key("Acme", "Engineer", None)
+    assert len(key) == 64
+    assert set(key) <= set(string.hexdigits.lower())
+
+
+def test_posting_key_matches_the_function() -> None:
+    posting = JobPosting(
+        company_name="Acme, Inc.",
+        title="Backend Engineer",
+        location="Remote",
+        apply_url="https://example.com/apply",
+        source=JobSource.LINKEDIN,
+        external_id="1",
+        url="https://example.com/1",
+    )
+    assert posting.dedupe_key == dedupe_key("acme", "backend engineer", "remote")

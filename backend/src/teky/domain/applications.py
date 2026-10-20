@@ -1,0 +1,59 @@
+from enum import StrEnum
+
+from teky.domain.state import StateMachine
+
+
+class ApplicationStatus(StrEnum):
+    DISCOVERED = "discovered"
+    MATCHED = "matched"
+    TAILORED = "tailored"
+    PENDING_REVIEW = "pending_review"
+    APPROVED = "approved"
+    SUBMITTING = "submitting"
+    SUBMITTED = "submitted"
+    NEEDS_HUMAN = "needs_human"
+    FAILED = "failed"
+    REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"
+
+
+APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] = {
+    ApplicationStatus.DISCOVERED: frozenset(
+        {ApplicationStatus.MATCHED, ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.REJECTED}
+    ),
+    ApplicationStatus.MATCHED: frozenset(
+        {ApplicationStatus.TAILORED, ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.REJECTED}
+    ),
+    ApplicationStatus.TAILORED: frozenset(
+        {
+            ApplicationStatus.PENDING_REVIEW,
+            ApplicationStatus.NEEDS_HUMAN,
+            ApplicationStatus.REJECTED,
+        }
+    ),
+    ApplicationStatus.PENDING_REVIEW: frozenset(
+        {ApplicationStatus.APPROVED, ApplicationStatus.REJECTED, ApplicationStatus.TAILORED}
+    ),
+    ApplicationStatus.APPROVED: frozenset(
+        {ApplicationStatus.SUBMITTING, ApplicationStatus.REJECTED}
+    ),
+    ApplicationStatus.SUBMITTING: frozenset(
+        {ApplicationStatus.SUBMITTED, ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.FAILED}
+    ),
+    ApplicationStatus.NEEDS_HUMAN: frozenset(
+        {
+            ApplicationStatus.PENDING_REVIEW,
+            ApplicationStatus.APPROVED,
+            ApplicationStatus.REJECTED,
+            ApplicationStatus.FAILED,
+        }
+    ),
+    ApplicationStatus.FAILED: frozenset(
+        {ApplicationStatus.PENDING_REVIEW, ApplicationStatus.REJECTED}
+    ),
+    ApplicationStatus.SUBMITTED: frozenset({ApplicationStatus.WITHDRAWN}),
+    ApplicationStatus.REJECTED: frozenset(),
+    ApplicationStatus.WITHDRAWN: frozenset(),
+}
+
+application_machine = StateMachine(APPLICATION_TRANSITIONS)
