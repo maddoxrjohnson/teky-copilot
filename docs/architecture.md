@@ -150,10 +150,27 @@ flowchart TD
     J --> K
     K -- rejected --> X[fit_score 0, kept for the record]
     K -- passes --> L[LLM fit score]
+    L -- no description --> W[Provisional score,<br/>needs description]
+    W -- pasted, or sent by the extension --> L
     L -- below min_fit_score --> Y[Kept, not applied]
-    L -- passes --> M[Application<br/>channel ats or copilot<br/>status matched]
+    L -- passes, under the daily cap --> M[Application<br/>channel ats or copilot<br/>status matched]
     M --> N[enqueue tailor]
 ```
+
+Alert emails carry no description, and Teky never opens the boards they link to, so a job the ATS
+lookup couldn't resolve is scored from its title, company and location and marked
+`fit_provisional`. Only a job with a description (from the ATS, or captured by the user) and a
+score that read it can become an application or use up the daily cap. A description comes in
+through `PUT /api/jobs/{id}/description` (pasted on the Jobs page) or
+`PUT /api/copilot/jobs/{id}/description` (the extension's "Send this job to Teky", which reads the
+description container of the listing the user has open, only on that click). Either one records a
+`description_added` event and queues `rescore_job`, which rescores the job (a `fit_rescored` event
+holds the old and new scores) and runs the apply step; the next ingest pass does the same if that
+job was lost. The text is stored as untrusted and only reaches a model fenced in an
+`<untrusted>` block. Should tailoring still meet a job with no description, it withdraws the
+application before anything went out and the job waits for a description again; a withdrawn
+application that never reached the company doesn't block a new one (`applications.job_id` is
+unique only among the rest).
 
 Tailoring runs as its own job. It extracts the posting's requirements with the fast model, drafts
 with the smart model, runs both guard layers (retrying up to twice with the violations fed back),
@@ -254,9 +271,12 @@ approved note into the dialog you opened, and you send it.
 
 Notifications are rows written in the same transaction as the change that calls for them, so a
 `needs_human` notification exists exactly when the application moved there. A cron every minute
-claims pending rows one at a time with `SELECT ... FOR UPDATE SKIP LOCKED`, renders them, and sends
-them through Gmail (or to the worker log when Gmail isn't connected). Failures retry with
-exponential backoff capped at an hour, and a row is marked failed after six attempts. The daily
+claims due rows with `SELECT ... FOR UPDATE SKIP LOCKED`, renders them, and sends them through Gmail
+(or to the worker log when Gmail isn't connected). Alerts are coalesced: they wait until the first
+of them is `TEKY_NOTIFY_BATCH_MINUTES` old (10 by default), then every pending alert goes out in one
+email listing each with its dashboard link, and all of them are marked sent in the transaction that
+holds their locks. Failures retry with exponential backoff capped at an hour, and a row is marked
+failed after six attempts. The daily
 digest is a row with a per-day dedupe key, written hourly but only once a day at `TEKY_DIGEST_HOUR`
 in the preferences timezone.
 

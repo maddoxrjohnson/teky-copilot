@@ -18,7 +18,10 @@ Teky never automates LinkedIn, Handshake, Indeed or Hiring Cafe.
    listing seen on several platforms is merged into one job.
 3. **Score.** Keyword and location filters from `preferences.yaml` reject obvious misses before any
    LLM call. The rest get an LLM fit score against your preferences and resume, and only jobs at or
-   above `min_fit_score` become applications.
+   above `min_fit_score` become applications. A job known only from an alert has no description,
+   so it gets a provisional score from its title, company and location and waits under **Needs
+   description** on the Jobs page. Paste the description there, or open the listing and click
+   **Send this job to Teky** in the extension; Teky rescores it and applies if it clears the bar.
 4. **Tailor.** An LLM picks and rephrases facts from your master resume for the posting. A verifier
    checks every rewrite, Tectonic compiles the result, and the lowest-ranked bullets are dropped
    until it fits on one page.
@@ -27,7 +30,8 @@ Teky never automates LinkedIn, Handshake, Indeed or Hiring Cafe.
    approval a second job refills the form, checks it still matches what you approved, and submits
    it. Dry run is on by default, so that last click is skipped until you turn it off.
 6. **Copilot (platform-only jobs).** When a job exists only on LinkedIn, Handshake or Indeed, a
-   Chrome extension fills the form you have open in your own browser. You press submit.
+   Chrome extension fills the form you have open in your own browser. You press submit. The same
+   extension sends a listing's description to Teky when you click its button on that listing.
 7. **Network.** For applied jobs Teky finds recruiters, hiring managers, engineers and alumni from
    the company's team pages, GitHub and (optionally) Brave Search, guesses addresses from the
    domain's pattern, and drafts short emails and LinkedIn notes that only cite resume facts.
@@ -35,7 +39,8 @@ Teky never automates LinkedIn, Handshake, Indeed or Hiring Cafe.
    times in working hours, under a daily cap. Replies and bounces are picked up from the thread, and
    an unanswered email gets at most one follow-up draft, which also needs approval.
 9. **Notify.** Anything that needs you (a CAPTCHA, an unanswerable question, a reply) lands in the
-   review queue and in your inbox, plus a daily digest.
+   review queue and in your inbox, plus a daily digest. Alerts that come in close together share
+   one email (`TEKY_NOTIFY_BATCH_MINUTES`, 10 by default).
 10. **Measure.** An analytics page shows the funnel from discovered to heard back, response rates by
     platform, and time to hear back. Interviews, offers and rejections are recorded by hand on each
     application.
@@ -296,6 +301,10 @@ extension.
    `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick
    `extension/dist`. Create a pairing token under Settings in the dashboard and paste it into the
    extension's settings along with the API URL (`http://localhost:8000`).
+
+   Upgrading from a version that made applications for jobs with no description? Run
+   `uv run teky repair platform-applications` in `backend/` once: it withdraws those (they never
+   reached anyone) and puts their jobs back under Needs description. Running it again does nothing.
 
 6. **When you trust it.** Set `TEKY_APPLY_DRY_RUN=false` to let approved applications actually
    submit. `TEKY_APPLY_HEADLESS=false` shows the browser while it works.
