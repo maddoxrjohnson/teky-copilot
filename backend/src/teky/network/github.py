@@ -10,6 +10,7 @@ from teky.domain.enums import ContactKind
 from teky.domain.jobs import normalize_company_name
 from teky.network.candidates import ContactCandidate, Source, looks_like_name
 from teky.network.links import clean_email
+from teky.network.search import mentions
 
 log = structlog.get_logger()
 
@@ -144,13 +145,14 @@ async def from_github(
     *,
     token: str | None,
     max_users: int,
+    school: str | None = None,
 ) -> tuple[list[ContactCandidate], str | None]:
     gh = GitHub(http, token)
     try:
         org = await find_org(gh, company_name, domain)
         if org is None:
             return [], None
-        people = await _people(gh, company_name, org["login"], max_users)
+        people = await _people(gh, company_name, org["login"], max_users, school)
         return people, org_site(org.get("blog"), company_name, org["login"])
     except GitHubLimited as exc:
         log.info("contacts.github_rate_limited", path=str(exc))
@@ -158,7 +160,7 @@ async def from_github(
 
 
 async def _people(
-    gh: GitHub, company_name: str, login: str, max_users: int
+    gh: GitHub, company_name: str, login: str, max_users: int, school: str | None = None
 ) -> list[ContactCandidate]:
     members = [m["login"] for m in await gh.get(f"/orgs/{login}/members", per_page=50) or []]
     repos = await gh.get(f"/orgs/{login}/repos", sort="pushed", per_page=30) or []
@@ -198,6 +200,7 @@ async def _people(
                 # Only what the user chose to publish on their profile.
                 email=clean_email(profile.get("email")),
                 kind_hint=ContactKind.ENGINEER,
+                alumni=bool(school) and mentions(profile.get("bio") or "", school or ""),
             )
         )
     log.info("contacts.github", org=login, people=len(found))

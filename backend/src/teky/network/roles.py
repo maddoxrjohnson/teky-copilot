@@ -164,6 +164,8 @@ class Rankable(Protocol):
     def confidence(self) -> float: ...
     @property
     def email_confidence(self) -> float | None: ...
+    @property
+    def alumni(self) -> bool: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,13 +184,15 @@ def tier(contact: Rankable, keywords: set[str]) -> Tier:
         (kind is ContactKind.RECRUITER, "recruiter"),
         (kind is ContactKind.HIRING_MANAGER and on_team, "hiring manager on the team"),
         (kind is ContactKind.ENGINEER and on_team, "engineer on the team"),
-        (kind is ContactKind.ALUMNI, "alumni"),
+        (kind is ContactKind.ALUMNI or contact.alumni, "alumni"),
         (kind is ContactKind.HIRING_MANAGER, "hiring manager"),
         (kind is ContactKind.ENGINEER, "engineer"),
     )
+    # Alumni who are also something more useful keep that rank, and say both.
     for index, (matches, reason) in enumerate(tiers):
         if matches:
-            return Tier(index, reason)
+            also = ", alumni" if contact.alumni and reason != "alumni" else ""
+            return Tier(index, reason + also)
     return Tier(len(tiers), "other")
 
 

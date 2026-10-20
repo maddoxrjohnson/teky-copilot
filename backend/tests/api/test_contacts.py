@@ -117,6 +117,17 @@ async def test_the_user_corrects_a_contact(client: httpx.AsyncClient, db: AsyncS
     assert event.payload == {"fields": ["email", "email_status", "kind", "title"]}
 
 
+async def test_the_user_marks_and_unmarks_an_alum(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    company = await upsert_company(db, "Acme")
+    contact = await add_contact(db, company.id, "Jane Doe")
+    url = f"/api/contacts/{contact.id}"
+    assert (await client.patch(url, json={"alumni": True})).json()["alumni"] is True
+    assert (await client.patch(url, json={"alumni": None})).json()["alumni"] is True
+    assert (await client.patch(url, json={"alumni": False})).json()["alumni"] is False
+
+
 async def test_patch_validates(client: httpx.AsyncClient, db: AsyncSession) -> None:
     company = await upsert_company(db, "Acme")
     contact = await add_contact(db, company.id, "Jane Doe")

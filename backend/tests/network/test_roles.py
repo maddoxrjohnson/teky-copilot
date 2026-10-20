@@ -106,6 +106,7 @@ class Person:
     team: str | None = None
     confidence: float = 0.8
     email_confidence: float | None = None
+    alumni: bool = False
 
 
 def test_ranking_for_an_application() -> None:
@@ -131,6 +132,20 @@ def test_ranking_for_an_application() -> None:
         "other",
     ]
     assert ranked[2][1].reason == "hiring manager on the team"
+
+
+def test_an_alum_keeps_their_role_and_says_both() -> None:
+    people = [
+        Person("engineer", ContactKind.ENGINEER, "Software Engineer, Billing", alumni=True),
+        Person("recruiter", ContactKind.RECRUITER, "Technical Recruiter", alumni=True),
+        Person("other", ContactKind.OTHER, "Office Manager", alumni=True),
+    ]
+    ranked = rank(people, "Software Engineer - Perception")
+    assert [(p.name, t.reason) for p, t in ranked] == [
+        ("recruiter", "recruiter, alumni"),
+        ("engineer", "alumni"),
+        ("other", "alumni"),
+    ]
 
 
 def test_ties_go_to_the_more_certain_contact() -> None:

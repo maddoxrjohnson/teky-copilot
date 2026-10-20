@@ -31,7 +31,7 @@ def search_queries(
     return queries
 
 
-def _mentions(text: str, phrase: str) -> bool:
+def mentions(text: str, phrase: str) -> bool:
     needle = normalize_text(phrase)
     return bool(needle) and f" {needle} " in f" {normalize_text(text)} "
 
@@ -51,14 +51,14 @@ def parse_result(
     names_company = False
     for part in parts[1:]:
         at = _AT.match(part)
-        if at and _mentions(at["company"], company):
+        if at and mentions(at["company"], company):
             role, names_company = at["title"], True
         elif normalize_company_name(part) == company:
             names_company = True
         elif role is None:
             role = part
     # Results only count when they tie the person to this company, not to one with a similar name.
-    if not names_company and not _mentions(snippet, company):
+    if not names_company and not mentions(snippet, company):
         return None
     return ContactCandidate(
         full_name=name,
@@ -67,7 +67,7 @@ def parse_result(
         source_url=url or None,
         title=role.strip() if role else None,
         linkedin_url=linkedin_profile_url(url),
-        alumni=bool(school) and _mentions(f"{title} {snippet}", school or ""),
+        alumni=bool(school) and mentions(f"{title} {snippet}", school or ""),
     )
 
 

@@ -139,7 +139,7 @@ async def send_blocker(session: AsyncSession) -> str | None:
 def _shared_school(contact: Contact, kind: OutreachKind, school: str | None) -> str | None:
     if school is None:
         return None
-    if kind is OutreachKind.ALUMNI_EMAIL or contact.kind is ContactKind.ALUMNI:
+    if kind is OutreachKind.ALUMNI_EMAIL or contact.alumni or contact.kind is ContactKind.ALUMNI:
         return school
     about = f"{contact.title or ''} {contact.notes or ''}".casefold()
     return school if school.casefold() in about else None

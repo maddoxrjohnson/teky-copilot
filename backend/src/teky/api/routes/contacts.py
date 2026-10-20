@@ -64,7 +64,7 @@ async def patch_contact(
     contact = await get_or_404(session, Contact, contact_id)
     changes = body.model_dump(exclude_unset=True)
     # These can't be cleared, so an explicit null leaves them as they are.
-    for name in ("full_name", "kind", "email_status"):
+    for name in ("full_name", "kind", "alumni", "email_status"):
         if name in changes and changes[name] is None:
             del changes[name]
     if "full_name" in changes:

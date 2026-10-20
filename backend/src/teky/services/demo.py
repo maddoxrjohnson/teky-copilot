@@ -745,6 +745,7 @@ async def _seed_outreach(
 async def _contact(
     session: AsyncSession, job: Job, full_name: str, title: str, **fields: object
 ) -> Contact:
+    fields.setdefault("alumni", fields.get("kind") is ContactKind.ALUMNI)
     contact = Contact(
         company_id=job.company_id, full_name=full_name, title=title, confidence=0.9, **fields
     )

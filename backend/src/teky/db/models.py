@@ -246,6 +246,8 @@ class Contact(UUIDPrimaryKey, TimestampMixin, Base):
     source: Mapped[str] = mapped_column(String(100))
     source_url: Mapped[str | None] = mapped_column(Text)
     confidence: Mapped[float] = mapped_column(Float)
+    # Went to the user's school, whatever their role; a recruiter can be an alum too.
+    alumni: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     notes: Mapped[str | None] = mapped_column(Text)
     discovered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

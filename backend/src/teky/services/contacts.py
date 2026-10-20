@@ -129,6 +129,7 @@ async def _gather(
             domain,
             token=secret_value(settings.github_token),
             max_users=settings.contacts_github_max_users,
+            school=school,
         )
         domain = domain or (site if site and not is_blocked_host(site) else None)
         return people
@@ -200,6 +201,7 @@ def _new_contact(company_id: uuid.UUID, cand: ContactCandidate, kind: ContactKin
         source=_merge_sources("", cand.sources),
         source_url=cand.source_url,
         confidence=round(cand.confidence, 2),
+        alumni=cand.alumni,
     )
 
 
@@ -212,6 +214,10 @@ def _fill(contact: Contact, cand: ContactCandidate, kind: ContactKind) -> bool:
             changed = True
     if contact.edited_at is None and contact.kind is ContactKind.OTHER and kind is not contact.kind:
         contact.kind = kind
+        changed = True
+    # Discovery only ever adds the evidence; the user can take it back.
+    if contact.edited_at is None and cand.alumni and not contact.alumni:
+        contact.alumni = True
         changed = True
     sources = _merge_sources(contact.source, cand.sources)
     if sources != contact.source:

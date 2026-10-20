@@ -40,7 +40,8 @@ def mock_org(respx_mock: respx.MockRouter) -> None:
         ],
     )
     respx_mock.get(f"{API}/users/janedoe").respond(
-        200, json=user("janedoe", "Jane Doe", email=None, company="Acme")
+        200,
+        json=user("janedoe", "Jane Doe", email=None, company="Acme", bio="Northfield State '19"),
     )
     respx_mock.get(f"{API}/users/priya").respond(
         200, json=user("priya", "Priya Raman", email="priya@acme.example", company="@acme-robotics")
@@ -69,6 +70,19 @@ async def test_members_and_employed_contributors(
     assert not forks
     auth = {c.request.headers.get("authorization") for c in respx_mock.calls}
     assert auth == {"Bearer ghp_test"}
+
+
+async def test_a_bio_naming_the_users_school_marks_an_alum(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    mock_org(respx_mock)
+    people, _ = await from_github(
+        http, "Acme Robotics", "acme.example", token=None, max_users=30, school="Northfield State"
+    )
+    assert [(p.full_name, p.alumni) for p in people] == [
+        ("Jane Doe", True),
+        ("Priya Raman", False),
+    ]
 
 
 async def test_an_org_whose_site_is_elsewhere_is_not_theirs(

@@ -4764,6 +4764,10 @@
             "type": "number",
             "title": "Confidence"
           },
+          "alumni": {
+            "type": "boolean",
+            "title": "Alumni"
+          },
           "notes": {
             "anyOf": [
               {
@@ -4831,6 +4835,7 @@
           "source",
           "source_url",
           "confidence",
+          "alumni",
           "notes",
           "discovered_at",
           "edited_at",
@@ -4888,6 +4893,17 @@
                 "type": "null"
               }
             ]
+          },
+          "alumni": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alumni"
           },
           "email": {
             "anyOf": [
@@ -7752,6 +7768,10 @@
             "type": "number",
             "title": "Confidence"
           },
+          "alumni": {
+            "type": "boolean",
+            "title": "Alumni"
+          },
           "notes": {
             "anyOf": [
               {
@@ -7827,6 +7847,7 @@
           "source",
           "source_url",
           "confidence",
+          "alumni",
           "notes",
           "discovered_at",
           "edited_at",

@@ -1203,6 +1203,8 @@ export interface components {
       source_url: string | null;
       /** Confidence */
       confidence: number;
+      /** Alumni */
+      alumni: boolean;
       /** Notes */
       notes: string | null;
       /**
@@ -1234,6 +1236,8 @@ export interface components {
       /** Team */
       team?: string | null;
       kind?: components["schemas"]["ContactKind"] | null;
+      /** Alumni */
+      alumni?: boolean | null;
       /** Email */
       email?: string | null;
       email_status?: components["schemas"]["EmailStatus"] | null;
@@ -2482,6 +2486,8 @@ export interface components {
       source_url: string | null;
       /** Confidence */
       confidence: number;
+      /** Alumni */
+      alumni: boolean;
       /** Notes */
       notes: string | null;
       /**

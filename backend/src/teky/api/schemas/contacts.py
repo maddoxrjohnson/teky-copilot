@@ -22,6 +22,7 @@ class ContactOut(ORMModel):
     source: str
     source_url: str | None
     confidence: float
+    alumni: bool
     notes: str | None
     discovered_at: datetime
     edited_at: datetime | None
@@ -42,6 +43,7 @@ class ContactPatch(BaseModel):
     title: str | None = Field(None, max_length=300)
     team: str | None = Field(None, max_length=200)
     kind: ContactKind | None = None
+    alumni: bool | None = None
     email: str | None = Field(None, max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     # Defaults to verified when the email itself is corrected: the user knows best.
     email_status: EmailStatus | None = None

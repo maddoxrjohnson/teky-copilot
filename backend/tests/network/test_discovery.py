@@ -174,6 +174,8 @@ async def test_discovers_ranks_and_stores_contacts(
 
     kim = by_name["Kim Nguyen"]
     assert kim.kind is ContactKind.ALUMNI
+    assert kim.alumni
+    assert [c.full_name for c in by_name.values() if c.alumni] == ["Kim Nguyen"]
     assert kim.linkedin_url == "https://www.linkedin.com/in/kim-nguyen-example"
 
     queries = [c.request.url.params["q"] for c in search.calls]
