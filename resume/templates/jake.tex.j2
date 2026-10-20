@@ -1,0 +1,204 @@
+%-------------------------
+% Resume in Latex
+% Author : Jake Gutierrez
+% Based off of: https://github.com/sb2nov/resume
+% License : MIT
+%------------------------
+
+\documentclass[letterpaper,11pt]{article}
+
+\usepackage{latexsym}
+\usepackage[empty]{fullpage}
+\usepackage{titlesec}
+\usepackage{marvosym}
+\usepackage[usenames,dvipsnames]{color}
+\usepackage{verbatim}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+\usepackage[english]{babel}
+\usepackage{tabularx}
+((= Tectonic is XeTeX, which writes Unicode text natively and has no glyphtounicode. =))
+\ifdefined\pdfgentounicode\input{glyphtounicode}\fi
+
+
+\pagestyle{fancy}
+\fancyhf{} % clear all header and footer fields
+\fancyfoot{}
+\setlength{\footskip}{4.08003pt}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0pt}
+
+% Adjust margins
+\addtolength{\oddsidemargin}{-0.5in}
+\addtolength{\evensidemargin}{-0.5in}
+\addtolength{\textwidth}{1in}
+\addtolength{\topmargin}{-.5in}
+\addtolength{\textheight}{1.0in}
+
+\urlstyle{same}
+
+\raggedbottom
+\raggedright
+\setlength{\tabcolsep}{0in}
+
+% Sections formatting
+\titleformat{\section}{
+  \vspace{-4pt}\scshape\raggedright\large
+}{}{0em}{}[\color{black}\titlerule \vspace{-5pt}]
+
+% Ensure that generate pdf is machine readable/ATS parsable
+\ifdefined\pdfgentounicode\pdfgentounicode=1\fi
+
+%-------------------------
+% Custom commands
+\newcommand{\resumeItem}[1]{
+  \item\small{
+    {#1 \vspace{-2pt}}
+  }
+}
+
+\newcommand{\resumeSubheading}[4]{
+  \vspace{-2pt}\item
+    \begin{tabular*}{0.97\textwidth}[t]{l@{\extracolsep{\fill}}r}
+      \textbf{#1} & #2 \\
+      \textit{\small#3} & \textit{\small #4} \\
+    \end{tabular*}\vspace{-7pt}
+}
+
+\newcommand{\resumeSubSubheading}[2]{
+    \item
+    \begin{tabular*}{0.97\textwidth}{l@{\extracolsep{\fill}}r}
+      \textit{\small#1} & \textit{\small #2} \\
+    \end{tabular*}\vspace{-7pt}
+}
+
+\newcommand{\resumeProjectHeading}[2]{
+    \item
+    \begin{tabular*}{0.97\textwidth}{l@{\extracolsep{\fill}}r}
+      \small#1 & #2 \\
+    \end{tabular*}\vspace{-7pt}
+}
+
+\newcommand{\resumeSubItem}[1]{\resumeItem{#1}\vspace{-4pt}}
+
+\renewcommand\labelitemii{$\vcenter{\hbox{\tiny$\bullet$}}$}
+
+\newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=0.15in, label={}]}
+\newcommand{\resumeSubHeadingListEnd}{\end{itemize}}
+\newcommand{\resumeItemListStart}{\begin{itemize}}
+\newcommand{\resumeItemListEnd}{\end{itemize}\vspace{-5pt}}
+
+%-------------------------------------------
+%%%%%%  RESUME STARTS HERE  %%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+
+\begin{document}
+
+%----------HEADING----------
+
+\begin{center}
+    \textbf{\Huge \scshape ((( contact.name )))} \\ \vspace{1pt}
+    \small
+((* if contact.phone *))
+    ((( contact.phone ))) $|$
+((* endif *))
+((* if contact.location *))
+    ((( contact.location ))) $|$
+((* endif *))
+    \href{mailto:((( contact.email | url )))}{\underline{((( contact.email )))}}
+((* for link in contact.links *))
+    $|$ \href{((( link.url | url )))}{\underline{((( link.label )))}}
+((* endfor *))
+\end{center}
+
+((* if education *))
+
+%-----------EDUCATION-----------
+\section{Education}
+  \resumeSubHeadingListStart
+((* for school in education *))
+    \resumeSubheading
+      {((( school.school )))}{((( school.location )))}
+      {((( school.degree )))((* if school.gpa *)), GPA: ((( school.gpa )))((* endif *))}{((* if school.start *))((( school.start ))) -- ((* endif *))((( school.end )))}
+((* if school.coursework *))
+      \resumeItemListStart
+        \resumeItem{\textbf{Relevant Coursework:} ((( school.coursework | map(attribute="text") | join(", ") )))}
+      \resumeItemListEnd
+((* endif *))
+((* endfor *))
+  \resumeSubHeadingListEnd
+((* endif *))
+
+((* if experience *))
+
+%-----------EXPERIENCE-----------
+\section{Experience}
+  \resumeSubHeadingListStart
+((* for job, bullets in experience *))
+
+    \resumeSubheading
+      {((( job.role )))}{((( job.start ))) -- ((( job.end )))}
+      {((( job.org )))}{((( job.location )))}
+      \resumeItemListStart
+((* for bullet in bullets *))
+        \resumeItem{((( bullet )))}
+((* endfor *))
+      \resumeItemListEnd
+((* endfor *))
+
+  \resumeSubHeadingListEnd
+((* endif *))
+
+((* for section in projects | map(attribute="0.section") | unique *))
+
+%-----------((( section | upper )))-----------
+\section{((( section )))}
+    \resumeSubHeadingListStart
+((* for project, bullets in projects if project.section == section *))
+
+      \resumeProjectHeading
+          {\textbf{((* if project.link *))\href{((( project.link.url | url )))}{((( project.name )))}((* else *))((( project.name )))((* endif *))}((* if project.tech *)) $|$ \emph{((( project.tech | join(", ") )))}((* endif *))}{((* if project.start *))((( project.start ))) -- ((* endif *))((( project.end )))}
+          \resumeItemListStart
+((* for bullet in bullets *))
+            \resumeItem{((( bullet )))}
+((* endfor *))
+          \resumeItemListEnd
+((* endfor *))
+
+    \resumeSubHeadingListEnd
+((* endfor *))
+
+((* if skills *))
+
+%-----------PROGRAMMING SKILLS-----------
+\section{Technical Skills}
+ \begin{itemize}[leftmargin=0.15in, label={}]
+    \small{\item{
+((* for category, items in skills *))
+     \textbf{((( category )))}{: ((( items | join(", ") )))}((* if not loop.last *)) \\((* endif *))
+
+((* endfor *))
+    }}
+ \end{itemize}
+((* endif *))
+
+((* for title, facts in extras.items() *))
+
+%-----------((( title | upper )))-----------
+\section{((( title )))}
+ \begin{itemize}[leftmargin=0.15in, label={}]
+    \small{\item{
+((* for fact in facts *))
+((= Jake's style bolds an extra's role, up to the first comma, and runs the rest after it. =))
+((* set lead, comma, rest = fact.text.partition(", ") *))
+     ((* if comma *))\textbf{((( lead )))}{, ((( rest )))}((* else *))((( lead )))((* endif *))((* if not loop.last *)) \\((* endif *))
+
+((* endfor *))
+    }}
+ \end{itemize}
+((* endfor *))
+
+
+%-------------------------------------------
+\end{document}

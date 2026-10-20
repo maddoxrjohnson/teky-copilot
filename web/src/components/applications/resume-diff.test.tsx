@@ -37,6 +37,9 @@ const master = makeMasterResume({
       name: "Teky",
       tech: ["Python", "Next.js"],
       link: null,
+      start: null,
+      end: null,
+      section: "Projects",
       bullets: [
         { id: "teky-agent", text: "Built a job search agent", tags: [] },
         { id: "teky-pdf", text: "Compiled resumes with LaTeX", tags: [] },

@@ -105,7 +105,7 @@ def test_text_without_specials_only_changes_typographic_unicode(raw: str) -> Non
     ("url", "expected"),
     [
         ("https://github.com/someone", "https://github.com/someone"),
-        ("https://example.com/a?b=1&c=2", "https://example.com/a?b=1&c=2"),
+        ("https://example.com/a?b=1&c=2", r"https://example.com/a?b=1\&c=2"),
         ("https://example.com/page#section", r"https://example.com/page\#section"),
         ("https://example.com/a%20b", r"https://example.com/a\%20b"),
         ("https://example.com/a b", r"https://example.com/a\%20b"),

@@ -49,3 +49,4 @@ var/
 .DS_Store
 .idea/
 .vscode/
+/resume.tex

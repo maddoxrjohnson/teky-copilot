@@ -18,7 +18,9 @@ def test_render_resume_prints_latex(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     master = REPO_ROOT / "resume/example.yaml"
-    monkeypatch.setattr("sys.argv", ["teky", "render-resume", "--master", str(master)])
+    template = REPO_ROOT / "resume/templates/default.tex.j2"
+    argv = ["teky", "render-resume", "--master", str(master), "--template", str(template)]
+    monkeypatch.setattr("sys.argv", argv)
     main()
     tex = capsys.readouterr().out
     assert tex.startswith(r"\documentclass")

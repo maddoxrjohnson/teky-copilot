@@ -28,3 +28,13 @@ def test_an_env_file_in_the_cwd_overrides_the_root_one(
 def test_the_log_level_ignores_case() -> None:
     settings = Settings(_env_file=None, log_level="debug")  # type: ignore[call-arg]
     assert settings.log_level == "DEBUG"
+
+
+def test_the_resume_template_is_picked_by_a_repo_relative_path() -> None:
+    assert Settings(_env_file=None).resume_template.name == "default.tex.j2"  # type: ignore[call-arg]
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        resume_template=Path("resume/templates/jake.tex.j2"),
+    )
+    assert settings.resume_template == REPO_ROOT / "resume/templates/jake.tex.j2"
+    assert settings.resume_template.is_file()

@@ -62,9 +62,10 @@ def latex_escape(value: object) -> Tex:
 
 
 def latex_url(url: str) -> Tex:
-    # hyperref reads \href targets almost verbatim; only % and # still need a backslash.
+    # hyperref reads \href targets almost verbatim; only % and # still need a backslash, and &
+    # too when the link sits in a tabular cell, where it would end the cell.
     encoded = quote(url, safe=_URL_SAFE)
-    return Tex(encoded.replace("%", r"\%").replace("#", r"\#"))
+    return Tex(encoded.replace("%", r"\%").replace("#", r"\#").replace("&", r"\&"))
 
 
 def make_environment(template_dir: Path) -> jinja2.Environment:

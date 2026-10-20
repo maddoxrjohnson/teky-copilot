@@ -1,12 +1,14 @@
 from pathlib import Path
 
 import pytest
+from pypdf import PdfReader
 
 from teky.resume.compiler import CompileError, Compiler
 from teky.resume.models import MasterResume, TailoredBullet, TailoredEntry, TailoredResume
 from teky.resume.pdf import extract_text, missing_bullets
 from teky.resume.render import render
 from teky.resume.structure import TailoringError
+from tests.resume.conftest import JAKE_TEMPLATE
 from tests.resume.samples import small_master
 
 
@@ -94,8 +96,49 @@ def test_contact_fields_are_escaped(template: Path) -> None:
     assert "\\href{https://example.com/\\#me}{site}" in tex
 
 
+def test_projects_go_under_their_own_sections_with_dates(template: Path) -> None:
+    master = small_master(
+        projects=[
+            {
+                "id": "engine",
+                "name": "Analytical Engine",
+                "end": "1843",
+                "bullets": [{"id": "proj.engine.1", "text": "Computed Bernoulli numbers"}],
+            },
+            {
+                "id": "loom",
+                "name": "Jacquard Loom",
+                "section": "Course Projects",
+                "start": "1801",
+                "end": "Present",
+                "bullets": [{"id": "proj.loom.1", "text": "Wove punched cards"}],
+            },
+        ]
+    )
+    for tex in (render(master, None, template), render(master, None, JAKE_TEMPLATE)):
+        assert tex.count("\\section{Projects}") == tex.count("\\section{Course Projects}") == 1
+        assert tex.index("Analytical Engine") < tex.index("{Course Projects}")
+        assert tex.index("{Course Projects}") < tex.index("Jacquard Loom")
+        assert "1801 -- Present" in tex
+        assert "1843" in tex
+
+
+def test_the_jake_template_bolds_each_extra_up_to_its_first_comma(master: MasterResume) -> None:
+    tex = render(master, None, JAKE_TEMPLATE)
+
+    assert "\\textbf{Vice President}{, NSU ACM chapter: organized" in tex
+    for job in master.experience:
+        assert f"{{{job.role}}}{{{job.start} -- {job.end}}}" in tex
+    for fact in master.facts.values():
+        assert fact.text.split()[0] in tex
+
+
 @pytest.mark.tectonic
-async def test_special_characters_survive_a_real_compile(tmp_path: Path, template: Path) -> None:
+@pytest.mark.parametrize("name", ["default.tex.j2", "jake.tex.j2"])
+async def test_special_characters_survive_a_real_compile(
+    tmp_path: Path, template: Path, name: str
+) -> None:
+    template = template.with_name(name)
     nasty = [
         "R&D at 100% of $5 for C# and snake_case {braces}",
         "Paths like ~/bin and C:\\Users, x^2, a<b>c, a|b and `backticks`",
@@ -119,6 +162,8 @@ async def test_special_characters_survive_a_real_compile(tmp_path: Path, templat
     assert missing_bullets(text, tailored.bullets) == []
     assert "\\textbf{not bold}" in text
     assert "passwd" in text
+    links = [annot.get_object()["/A"]["/URI"] for annot in PdfReader(pdf).pages[0]["/Annots"]]
+    assert "https://example.com/a%20b?x=1&y=2#frag" in links
 
 
 @pytest.mark.tectonic

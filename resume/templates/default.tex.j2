@@ -63,17 +63,20 @@
 ((* endfor *))
 ((* endif *))
 
-((* if projects *))
-\section{Projects}
-((* for project, bullets in projects *))
-\textbf{((( project.name )))}((* if project.tech *))\enspace\textbar\enspace \textit{((( project.tech | join(", ") )))}((* endif *))((* if project.link *))\hfill \href{((( project.link.url | url )))}{((( project.link.label )))}((* endif *))\par
+((* for section in projects | map(attribute="0.section") | unique *))
+\section{((( section )))}
+((* for project, bullets in projects if project.section == section *))
+\textbf{((( project.name )))}((* if project.tech *))\enspace\textbar\enspace \textit{((( project.tech | join(", ") )))}((* endif *))\hfill
+((*- if project.link *)) \href{((( project.link.url | url )))}{((( project.link.label )))}((* endif *))
+((*- if project.link and project.end *)) ~\textbar{}((* endif *))
+((*- if project.end *)) \textit{((* if project.start *))((( project.start ))) -- ((* endif *))((( project.end )))}((* endif *))\par
 \begin{itemize}
 ((* for bullet in bullets *))
   \item ((( bullet )))
 ((* endfor *))
 \end{itemize}
 ((* endfor *))
-((* endif *))
+((* endfor *))
 
 ((* if skills *))
 \section{Skills}

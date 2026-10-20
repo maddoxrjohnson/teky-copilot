@@ -57,6 +57,10 @@ class Project(Schema):
     name: str
     tech: list[str] = []
     link: Link | None = None
+    start: str | None = None
+    end: str | None = None
+    # The heading it goes under, so course projects can sit apart from the rest.
+    section: str = "Projects"
     bullets: list[Fact] = Field(min_length=1)
 
 
