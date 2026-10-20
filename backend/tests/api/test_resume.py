@@ -1,26 +1,26 @@
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
 import pytest
-from asgi_lifespan import LifespanManager
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.api.app import create_app
 from teky.config import REPO_ROOT, Settings
-from teky.db.models import ResumeVersion
+from teky.db.models import Job, ResumeVersion
 from teky.resume.models import MasterResume, load_master
-from tests.factories import make_job
-from tests.fakes import FakeQueue
+from tests.clients import client_with
+from tests.factories import make_application, make_job
 from tests.resume.samples import blank_pdf
 
 EXAMPLE = REPO_ROOT / "resume/example.yaml"
 
 
-async def make_version(db: AsyncSession, pdf_path: Path | None = None) -> ResumeVersion:
-    job = await make_job(db)
+async def make_version(
+    db: AsyncSession, pdf_path: Path | None = None, *, job: Job | None = None
+) -> ResumeVersion:
+    job = job or await make_job(db)
     version = ResumeVersion(
         job_id=job.id,
         tex_source=r"\documentclass{article}",
@@ -42,7 +42,74 @@ async def test_get_resume_version(client: httpx.AsyncClient, db: AsyncSession) -
     assert body["job_id"] == str(version.job_id)
     assert body["source_fact_ids"] == ["exp.acme.1", "proj.engine.1"]
     assert body["verified"] is False
+    assert body["tailored"] is None
     assert "tex_source" not in body
+
+
+SNAPSHOT = {
+    "resume": {
+        "job_id": None,
+        "entries": [
+            {"entry_id": "acme", "bullets": [{"fact_id": "exp.acme.1", "text": "Shipped"}]}
+        ],
+        "skills": {"Languages": ["Python"]},
+    },
+    "bullets": [
+        {
+            "entry_id": "acme",
+            "fact_id": "exp.acme.1",
+            "text": "Shipped",
+            "fact_text": "Shipped the widget",
+            "rewritten": True,
+            "fallback_reason": None,
+        }
+    ],
+    "dropped_fact_ids": ["exp.acme.2"],
+    "dropped_entry_ids": [],
+}
+
+
+@pytest.mark.db
+async def test_resume_version_includes_the_tailored_snapshot(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    version = await make_version(db)
+    version.tailored = SNAPSHOT
+    await db.flush()
+    resp = await client.get(f"/api/resume-versions/{version.id}")
+    assert resp.json()["tailored"] == SNAPSHOT
+
+
+@pytest.mark.db
+async def test_list_resume_versions_for_an_application(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await make_application(db, resume=False)
+    job = await db.get_one(Job, app.job_id)
+    older = await make_version(db, job=job)
+    newer = await make_version(db, job=job)
+    await db.execute(
+        update(ResumeVersion)
+        .where(ResumeVersion.id == older.id)
+        .values(created_at=datetime.now(UTC) - timedelta(hours=1))
+    )
+    await make_version(db)
+
+    async def listed(**params: str) -> list[str]:
+        resp = await client.get("/api/resume-versions", params=params)
+        assert resp.status_code == 200
+        return [v["id"] for v in resp.json()["items"]]
+
+    expected = [str(newer.id), str(older.id)]
+    assert await listed(application_id=str(app.id)) == expected
+    assert await listed(job_id=str(job.id)) == expected
+    assert len(await listed()) == 3
+
+
+@pytest.mark.db
+async def test_list_resume_versions_for_a_missing_application(client: httpx.AsyncClient) -> None:
+    resp = await client.get("/api/resume-versions", params={"application_id": str(uuid.uuid4())})
+    assert resp.status_code == 404
 
 
 @pytest.mark.db
@@ -79,16 +146,6 @@ async def test_resume_pdf_missing(
 async def test_resume_pdf_for_missing_version(client: httpx.AsyncClient) -> None:
     resp = await client.get(f"/api/resume-versions/{uuid.uuid4()}/pdf")
     assert resp.status_code == 404
-
-
-@asynccontextmanager
-async def client_with(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(settings, queue=FakeQueue())
-    async with (
-        LifespanManager(app) as manager,
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=manager.app), base_url="http://t") as c,
-    ):
-        yield c
 
 
 async def test_master_resume(settings: Settings) -> None:

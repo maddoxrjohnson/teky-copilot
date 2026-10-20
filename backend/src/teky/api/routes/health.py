@@ -8,7 +8,7 @@ from teky.api.schemas.common import Health
 router = APIRouter(tags=["health"])
 
 
-@router.get("/health")
+@router.get("/health", responses={status.HTTP_503_SERVICE_UNAVAILABLE: {"model": Health}})
 async def health(session: SessionDep, response: Response) -> Health:
     try:
         await session.execute(text("select 1"))

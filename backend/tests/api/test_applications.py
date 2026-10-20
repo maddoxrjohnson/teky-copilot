@@ -54,7 +54,11 @@ async def test_create_application_twice_conflicts(
     assert first.status_code == 201
     again = await client.post("/api/applications", json={"job_id": str(job.id)})
     assert again.status_code == 409
-    assert again.json()["code"] == "conflict"
+    assert again.json() == {
+        "detail": f"job {job.id} already has an application",
+        "code": "conflict",
+        "application_id": first.json()["id"],
+    }
 
 
 async def test_create_application_for_missing_job(client: httpx.AsyncClient) -> None:
@@ -115,3 +119,20 @@ async def test_applications_paginate(client: httpx.AsyncClient, db: AsyncSession
 async def test_list_applications_rejects_unknown_status(client: httpx.AsyncClient) -> None:
     resp = await client.get("/api/applications", params={"status": "bogus"})
     assert resp.status_code == 422
+
+
+async def test_applications_embed_their_job(client: httpx.AsyncClient, db: AsyncSession) -> None:
+    job = await make_job(db, "Platform Engineer", company="Globex", fit_score=0.75)
+    created = (await client.post("/api/applications", json={"job_id": str(job.id)})).json()
+    summary = {
+        "id": str(job.id),
+        "title": "Platform Engineer",
+        "company_name": "Globex",
+        "apply_url": job.apply_url,
+        "fit_score": 0.75,
+    }
+
+    assert created["job"] == summary
+    assert (await client.get(f"/api/applications/{created['id']}")).json()["job"] == summary
+    [listed] = (await client.get("/api/applications")).json()["items"]
+    assert listed["job"] == summary

@@ -1,7 +1,9 @@
 import uuid
 from http import HTTPStatus
+from typing import Any
 
 from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError
@@ -10,6 +12,7 @@ from starlette.exceptions import HTTPException
 
 from teky.db.base import Base
 from teky.domain.state import InvalidTransition
+from teky.preferences import PreferencesError, PreferencesMissing
 from teky.services.workflow import MissingResume, ReviewAlreadyResolved
 
 _UNIQUE_VIOLATION = "23505"
@@ -22,7 +25,10 @@ class NotFound(Exception):
 
 
 class Conflict(Exception):
-    pass
+    def __init__(self, detail: str, **extra: Any) -> None:
+        super().__init__(detail)
+        # Extra fields for the error body, declared per route by an ErrorBody subclass.
+        self.extra = extra
 
 
 _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
@@ -31,6 +37,8 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     InvalidTransition: (status.HTTP_409_CONFLICT, "invalid_transition"),
     ReviewAlreadyResolved: (status.HTTP_409_CONFLICT, "already_resolved"),
     MissingResume: (status.HTTP_409_CONFLICT, "missing_resume"),
+    PreferencesMissing: (status.HTTP_404_NOT_FOUND, "preferences_missing"),
+    PreferencesError: (status.HTTP_500_INTERNAL_SERVER_ERROR, "preferences_invalid"),
 }
 
 
@@ -41,13 +49,16 @@ async def get_or_404[M: Base](session: AsyncSession, model: type[M], entity_id: 
     return obj
 
 
-def _error(status_code: int, detail: str, code: str) -> JSONResponse:
-    return JSONResponse({"detail": detail, "code": code}, status_code=status_code)
+def _error(
+    status_code: int, detail: str, code: str, extra: dict[str, Any] | None = None
+) -> JSONResponse:
+    body = {**jsonable_encoder(extra or {}), "detail": detail, "code": code}
+    return JSONResponse(body, status_code=status_code)
 
 
 async def _domain_error(_: Request, exc: Exception) -> JSONResponse:
     status_code, code = _DOMAIN_ERRORS[type(exc)]
-    return _error(status_code, str(exc), code)
+    return _error(status_code, str(exc), code, getattr(exc, "extra", None))
 
 
 async def _http_error(_: Request, exc: Exception) -> JSONResponse:

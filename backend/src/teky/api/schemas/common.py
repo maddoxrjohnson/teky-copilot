@@ -4,7 +4,10 @@ from pydantic import BaseModel, ConfigDict
 
 
 class ORMModel(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    # Responses always carry every field, so the client types shouldn't mark defaults optional.
+    model_config = ConfigDict(
+        from_attributes=True, json_schema_serialization_defaults_required=True
+    )
 
 
 class Page[T](BaseModel):

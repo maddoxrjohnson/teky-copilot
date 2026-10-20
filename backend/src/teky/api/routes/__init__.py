@@ -9,11 +9,12 @@ from teky.api.routes import (
     outreach,
     resume,
     reviews,
+    settings,
 )
 from teky.api.schemas.common import ErrorBody
 
 _ERRORS = {code: {"model": ErrorBody} for code in (404, 409, 422)}
 
 api_router = APIRouter(prefix="/api", responses=_ERRORS)  # type: ignore[arg-type]
-for module in (companies, jobs, applications, reviews, outreach, resume, events, ingest):
+for module in (companies, jobs, applications, reviews, outreach, resume, events, ingest, settings):
     api_router.include_router(module.router)

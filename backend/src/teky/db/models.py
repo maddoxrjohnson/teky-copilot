@@ -117,6 +117,8 @@ class ResumeVersion(UUIDPrimaryKey, TimestampMixin, Base):
         ARRAY(String), default=list, server_default="{}"
     )
     verified: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    # A TailoredSnapshot; null for versions made before tailoring recorded one.
+    tailored: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 class Application(UUIDPrimaryKey, TimestampMixin, Base):
@@ -137,6 +139,8 @@ class Application(UUIDPrimaryKey, TimestampMixin, Base):
     failure_reason: Mapped[str | None] = mapped_column(Text)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    job: Mapped[Job] = relationship(lazy="raise")
+
 
 class Contact(UUIDPrimaryKey, TimestampMixin, Base):
     __tablename__ = "contacts"
@@ -148,6 +152,8 @@ class Contact(UUIDPrimaryKey, TimestampMixin, Base):
     linkedin_url: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str] = mapped_column(String(100))
     confidence: Mapped[float] = mapped_column(Float)
+
+    company: Mapped[Company] = relationship(lazy="raise")
 
 
 class OutreachDraft(UUIDPrimaryKey, TimestampMixin, Base):
@@ -168,6 +174,8 @@ class OutreachDraft(UUIDPrimaryKey, TimestampMixin, Base):
     body: Mapped[str] = mapped_column(Text)
     scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    contact: Mapped[Contact] = relationship(lazy="raise")
 
 
 class ReviewItem(UUIDPrimaryKey, TimestampMixin, Base):

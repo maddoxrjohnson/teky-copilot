@@ -13,7 +13,7 @@ from teky.domain.state import InvalidTransition
 from teky.llm.base import LLM, LLMError
 from teky.resume.compiler import CompileError, Compiler
 from teky.resume.fit import FitError, FitResult, ensure_fits_one_page
-from teky.resume.models import MasterResume, TailoredBullet
+from teky.resume.models import BulletOutcome, MasterResume, TailoredBullet, TailoredSnapshot
 from teky.resume.pdf import extract_text, missing_bullets
 from teky.resume.tailor import TailorError, TailorResult, tailor_resume
 from teky.services.events import record_event
@@ -74,20 +74,37 @@ async def tailor_application(
 
     async with sessionmaker() as session, session.begin():
         app = await session.get_one(Application, application_id, with_for_update=True)
-        version = ResumeVersion(
-            job_id=posting.job_id,
-            tex_source=fit.tex,
-            pdf_path=str(fit.pdf_path),
-            source_fact_ids=fit.tailored.source_fact_ids,
-            # Every rewrite left on the page passed both guard layers where it sits, so what is
-            # left to verify is that an ATS can read every bullet back.
-            verified=not missing,
+        version = await store_resume(
+            session, app, master=master, result=result, fit=fit, missing=missing
         )
-        session.add(version)
-        await session.flush()
-        report = _report(version, result, fit, missing)
-        record_event(session, EntityType.APPLICATION, app.id, "resume_tailored", report)
         return await _advance(session, app, version, missing)
+
+
+async def store_resume(
+    session: AsyncSession,
+    app: Application,
+    *,
+    master: MasterResume,
+    result: TailorResult,
+    fit: FitResult,
+    missing: list[TailoredBullet],
+) -> ResumeVersion:
+    """Record the tailored resume and its report; moving the application is the caller's job."""
+    version = ResumeVersion(
+        job_id=app.job_id,
+        tex_source=fit.tex,
+        pdf_path=str(fit.pdf_path),
+        source_fact_ids=fit.tailored.source_fact_ids,
+        # Every rewrite left on the page passed both guard layers where it sits, so what is
+        # left to verify is that an ATS can read every bullet back.
+        verified=not missing,
+        tailored=tailored_snapshot(master, result, fit).model_dump(mode="json"),
+    )
+    session.add(version)
+    await session.flush()
+    report = _report(version, result, fit, missing)
+    record_event(session, EntityType.APPLICATION, app.id, "resume_tailored", report)
+    return version
 
 
 async def _tailor(
@@ -164,6 +181,41 @@ def _report(
         "dropped_entry_ids": fit.dropped_entry_ids,
         "missing_from_pdf": [bullet.fact_id for bullet in missing],
     }
+
+
+def tailored_snapshot(
+    master: MasterResume, result: TailorResult, fit: FitResult
+) -> TailoredSnapshot:
+    reasons: dict[str, list[str]] = {}
+    for violation in result.violations:
+        if violation.fact_id in result.reverted:
+            reasons.setdefault(violation.fact_id, []).append(
+                f"{violation.kind}: {violation.detail}"
+            )
+    rewritten = set(result.rewritten)
+    reverted = set(result.reverted)
+    bullets = [
+        BulletOutcome(
+            entry_id=entry.entry_id,
+            fact_id=bullet.fact_id,
+            text=bullet.text,
+            fact_text=master.facts[bullet.fact_id].text,
+            rewritten=bullet.fact_id in rewritten,
+            fallback_reason=(
+                "; ".join(reasons.get(bullet.fact_id, ["the rewrite was not approved"]))
+                if bullet.fact_id in reverted
+                else None
+            ),
+        )
+        for entry in fit.tailored.entries
+        for bullet in entry.bullets
+    ]
+    return TailoredSnapshot(
+        resume=fit.tailored,
+        bullets=bullets,
+        dropped_fact_ids=fit.dropped_fact_ids,
+        dropped_entry_ids=fit.dropped_entry_ids,
+    )
 
 
 async def _give_up(

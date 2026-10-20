@@ -146,3 +146,22 @@ class TailoredResume(Schema):
     @property
     def source_fact_ids(self) -> list[str]:
         return [bullet.fact_id for bullet in self.bullets]
+
+
+class BulletOutcome(Schema):
+    entry_id: str
+    fact_id: str
+    text: str
+    fact_text: str
+    rewritten: bool
+    # Set when a rewrite broke a guard and the fact's own text went on the page instead.
+    fallback_reason: str | None
+
+
+class TailoredSnapshot(Schema):
+    """What tailoring put on the page, bullet by bullet, and what the one-page fit cut."""
+
+    resume: TailoredResume
+    bullets: list[BulletOutcome]
+    dropped_fact_ids: list[str]
+    dropped_entry_ids: list[str]

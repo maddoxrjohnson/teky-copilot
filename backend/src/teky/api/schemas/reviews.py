@@ -1,10 +1,39 @@
 import uuid
 from datetime import datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from teky.api.schemas.common import ORMModel
-from teky.domain.enums import ReviewKind, ReviewStatus
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ApplicationChannel, OutreachChannel, ReviewKind, ReviewStatus
+from teky.domain.outreach import OutreachStatus
+
+
+class ApplicationSubject(BaseModel):
+    type: Literal["application"]
+    application_id: uuid.UUID
+    job_id: uuid.UUID
+    job_title: str
+    company_name: str
+    channel: ApplicationChannel
+    fit_score: float | None
+    status: ApplicationStatus
+    resume_version_id: uuid.UUID | None
+
+
+class OutreachSubject(BaseModel):
+    type: Literal["outreach"]
+    draft_id: uuid.UUID
+    contact_id: uuid.UUID
+    contact_name: str
+    company_name: str
+    channel: OutreachChannel
+    subject: str | None
+    status: OutreachStatus
+
+
+type ReviewSubject = Annotated[ApplicationSubject | OutreachSubject, Field(discriminator="type")]
 
 
 class ReviewItemOut(ORMModel):
@@ -16,6 +45,8 @@ class ReviewItemOut(ORMModel):
     notes: str | None
     created_at: datetime
     resolved_at: datetime | None
+    # Null only if the subject was deleted out from under the review.
+    subject: ReviewSubject | None = None
 
 
 class ReviewDecision(BaseModel):

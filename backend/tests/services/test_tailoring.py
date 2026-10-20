@@ -13,7 +13,7 @@ from teky.domain.enums import ReviewKind, ReviewStatus
 from teky.domain.state import InvalidTransition
 from teky.llm.base import LLMError
 from teky.llm.fake import FakeLLM
-from teky.resume.models import MasterResume, TailoredBullet, load_master
+from teky.resume.models import MasterResume, TailoredBullet, TailoredSnapshot, load_master
 from teky.resume.pdf import extract_text, missing_bullets
 from teky.services import tailoring
 from teky.services.tailoring import tailor_application
@@ -118,6 +118,20 @@ async def test_a_tailored_resume_goes_to_review(harness: Harness, one_page: str)
     assert stored.verified
     assert stored.tex_source.startswith("\\documentclass")
     assert stored.source_fact_ids[0] == "exp.cobalt.1"
+    assert stored.tailored is not None
+    snapshot = TailoredSnapshot.model_validate(stored.tailored)
+    assert snapshot.resume.source_fact_ids == stored.source_fact_ids
+    assert snapshot.resume.job_id == app.job_id
+    assert (snapshot.dropped_fact_ids, snapshot.dropped_entry_ids) == ([], [])
+    first = snapshot.bullets[0]
+    assert (first.entry_id, first.fact_id, first.text) == (
+        "cobalt",
+        "exp.cobalt.1",
+        REWRITES["exp.cobalt.1"],
+    )
+    assert first.rewritten
+    assert first.fact_text == harness.master.facts["exp.cobalt.1"].text
+    assert first.fallback_reason is None
     [review] = await reviews_for(harness.db, app.id, ReviewStatus.PENDING)
     assert review.kind is ReviewKind.APPLICATION
 
@@ -129,6 +143,39 @@ async def test_a_tailored_resume_goes_to_review(harness: Harness, one_page: str)
     assert sorted(report["rewritten"]) == sorted(f for f in REWRITES if f in stored.source_fact_ids)
     moves = [(e["from"], e["to"]) for e in await harness.payloads(app, "status_changed")]
     assert moves == [("matched", "tailored"), ("tailored", "pending_review")]
+
+
+@pytest.mark.usefixtures("readable")
+async def test_the_snapshot_records_fallbacks_and_cuts(harness: Harness, tmp_path: Path) -> None:
+    # Two pages on the first compile, one after that, so the fit cuts the lowest ranked bullet.
+    one, two = blank_pdf(tmp_path / "one.pdf", 1), blank_pdf(tmp_path / "two.pdf", 2)
+    marker = tmp_path / "compiled-once"
+    tectonic, _ = fake_tectonic(
+        tmp_path,
+        f'if [ -f {marker} ]; then cp {one} "$outdir/$name.pdf"; '
+        f'else touch {marker}; cp {two} "$outdir/$name.pdf"; fi\n',
+    )
+    drafts = [draft(harness.master) for _ in range(3)]
+    llm = fake_llm(*drafts, rejected=("exp.cobalt.2",))
+    app = await harness.application()
+
+    version = await harness.run(app, llm, tectonic_bin=tectonic)
+
+    assert version is not None
+    assert version.tailored is not None
+    snapshot = TailoredSnapshot.model_validate(version.tailored)
+    assert (snapshot.dropped_fact_ids, snapshot.dropped_entry_ids) == (["proj.tinykv.1"], [])
+    bullets = {b.fact_id: b for b in snapshot.bullets}
+    assert "proj.tinykv.1" not in bullets
+    assert "proj.tinykv.1" not in snapshot.resume.source_fact_ids
+    reverted = bullets["exp.cobalt.2"]
+    assert reverted.text == reverted.fact_text == harness.master.facts["exp.cobalt.2"].text
+    assert not reverted.rewritten
+    assert reverted.fallback_reason is not None
+    assert reverted.fallback_reason.startswith("unsupported: ")
+    assert bullets["exp.cobalt.1"].rewritten
+    assert bullets["exp.cobalt.1"].fallback_reason is None
+    assert not bullets["exp.cobalt.5"].rewritten
 
 
 @pytest.mark.usefixtures("readable")

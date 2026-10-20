@@ -1,15 +1,23 @@
 import uuid
+from collections.abc import Sequence
 
 from fastapi import APIRouter
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.api.deps import SessionDep
 from teky.api.errors import get_or_404
 from teky.api.pagination import Limit, Offset, paginate
 from teky.api.schemas.common import Page
-from teky.api.schemas.reviews import ReviewDecision, ReviewItemOut
-from teky.db.models import ReviewItem
-from teky.domain.enums import ReviewStatus
+from teky.api.schemas.reviews import (
+    ApplicationSubject,
+    OutreachSubject,
+    ReviewDecision,
+    ReviewItemOut,
+    ReviewSubject,
+)
+from teky.db.models import Application, Company, Contact, Job, OutreachDraft, ReviewItem
+from teky.domain.enums import ReviewKind, ReviewStatus
 from teky.services.workflow import resolve_review
 
 router = APIRouter(prefix="/review-items", tags=["review-items"])
@@ -18,7 +26,10 @@ router = APIRouter(prefix="/review-items", tags=["review-items"])
 @router.get("")
 async def list_review_items(
     session: SessionDep,
+    *,
     status: ReviewStatus = ReviewStatus.PENDING,
+    kind: ReviewKind | None = None,
+    subject_id: uuid.UUID | None = None,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> Page[ReviewItemOut]:
@@ -27,7 +38,19 @@ async def list_review_items(
         .where(ReviewItem.status == status)
         .order_by(ReviewItem.created_at, ReviewItem.id)
     )
-    return await paginate(session, stmt, ReviewItemOut, limit, offset)
+    if kind is not None:
+        stmt = stmt.where(ReviewItem.kind == kind)
+    if subject_id is not None:
+        stmt = stmt.where(ReviewItem.subject_id == subject_id)
+    page = await paginate(session, stmt, ReviewItemOut, limit, offset)
+    await _attach_subjects(session, page.items)
+    return page
+
+
+@router.get("/{item_id}")
+async def get_review_item(session: SessionDep, item_id: uuid.UUID) -> ReviewItemOut:
+    item = await get_or_404(session, ReviewItem, item_id)
+    return await _out(session, item)
 
 
 async def _decide(
@@ -35,7 +58,7 @@ async def _decide(
 ) -> ReviewItemOut:
     item = await get_or_404(session, ReviewItem, item_id)
     notes = body.notes if body else None
-    return ReviewItemOut.model_validate(await resolve_review(session, item, decision, notes=notes))
+    return await _out(session, await resolve_review(session, item, decision, notes=notes))
 
 
 @router.post("/{item_id}/approve")
@@ -50,3 +73,55 @@ async def reject(
     session: SessionDep, item_id: uuid.UUID, body: ReviewDecision | None = None
 ) -> ReviewItemOut:
     return await _decide(session, item_id, ReviewStatus.REJECTED, body)
+
+
+async def _out(session: AsyncSession, item: ReviewItem) -> ReviewItemOut:
+    out = ReviewItemOut.model_validate(item)
+    await _attach_subjects(session, [out])
+    return out
+
+
+async def _attach_subjects(session: AsyncSession, items: Sequence[ReviewItemOut]) -> None:
+    # One query per kind of subject, however many items the page holds.
+    app_ids = [i.subject_id for i in items if i.kind is not ReviewKind.OUTREACH]
+    draft_ids = [i.subject_id for i in items if i.kind is ReviewKind.OUTREACH]
+    subjects: dict[uuid.UUID, ReviewSubject] = {}
+    if app_ids:
+        rows = await session.execute(
+            select(Application, Job.title, Job.fit_score, Company.name)
+            .join(Job, Application.job_id == Job.id)
+            .join(Company, Job.company_id == Company.id)
+            .where(Application.id.in_(app_ids))
+        )
+        for app, title, fit_score, company in rows:
+            subjects[app.id] = ApplicationSubject(
+                type="application",
+                application_id=app.id,
+                job_id=app.job_id,
+                job_title=title,
+                company_name=company,
+                channel=app.channel,
+                fit_score=fit_score,
+                status=app.status,
+                resume_version_id=app.resume_version_id,
+            )
+    if draft_ids:
+        draft_rows = await session.execute(
+            select(OutreachDraft, Contact.full_name, Company.name)
+            .join(Contact, OutreachDraft.contact_id == Contact.id)
+            .join(Company, Contact.company_id == Company.id)
+            .where(OutreachDraft.id.in_(draft_ids))
+        )
+        for draft, contact_name, company in draft_rows:
+            subjects[draft.id] = OutreachSubject(
+                type="outreach",
+                draft_id=draft.id,
+                contact_id=draft.contact_id,
+                contact_name=contact_name,
+                company_name=company,
+                channel=draft.channel,
+                subject=draft.subject,
+                status=draft.status,
+            )
+    for item in items:
+        item.subject = subjects.get(item.subject_id)
