@@ -1,11 +1,11 @@
 from typing import ClassVar
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
 from teky.apply.adapters.base import WORKDAY_ACCOUNT, SubmitResult
-from teky.apply.adapters.generic import GenericAdapter
+from teky.apply.adapters.generic import CLOSED_POSTING, SUBMITS_JS, GenericAdapter
 from teky.apply.form import FormField
 
 
@@ -66,10 +66,24 @@ class LeverAdapter(GenericAdapter):
         return True
 
 
+# Ashby renders the form with script and no <form> element; these are its own class names.
+_ASHBY_FORM = (
+    ".ashby-application-form-container, .ashby-application-form-section-container,"
+    " .ashby-application-form-field-entry"
+)
+_AUTOFILL = ".ashby-application-form-autofill-uploader"
+_ASHBY_TAB = (
+    "a#job-application-form, a[role=tab][href$='/application'],"
+    " .ashby-job-posting-right-pane-application-tab"
+)
+
+
 class AshbyAdapter(GenericAdapter):
     name: ClassVar[str] = "ashby"
-    form_selector: ClassVar[str | None] = ".ashby-application-form-container form"
+    form_selector: ClassVar[str | None] = _ASHBY_FORM
     submit_selector: ClassVar[str | None] = ".ashby-application-form-submit-button"
+    # The page is a script that fetches the posting before it draws anything.
+    form_timeout_ms: ClassVar[float] = 30_000
 
     def matches(self, url: str) -> bool:
         return _host(url) == "jobs.ashbyhq.com"
@@ -77,6 +91,44 @@ class AshbyAdapter(GenericAdapter):
     def application_url(self, url: str) -> str:
         # Ashby's posting page puts the form on a tab of its own, at <posting>/application.
         return _with_last_segment(url, "application") if self.matches(url) else url
+
+    async def open(self, page: Page, url: str) -> None:
+        await self._goto(page, self.application_url(url))
+        form = page.locator(_ASHBY_FORM).first
+        closed = page.get_by_text(CLOSED_POSTING).first
+        tab = page.locator(_ASHBY_TAB).first
+        await (
+            form.or_(closed).or_(tab).first.wait_for(state="attached", timeout=self.form_timeout_ms)
+        )
+        # The overview's description can carry closed-sounding words, so the tab wins.
+        if await form.count() or not await tab.count():
+            return
+        # Still on the overview: go to the Application tab's own address, or switch to it in
+        # place when it has none.
+        link = page.locator(f"{_ASHBY_TAB} >> xpath=ancestor-or-self::a[@href]").first
+        href = await link.get_attribute("href") if await link.count() else None
+        target = urljoin(page.url, href) if href else None
+        if target and target.split("#")[0] != page.url.split("#")[0]:
+            await self._goto(page, target)
+        else:
+            # Opening must never send anything, so only a link or a tab gets clicked.
+            control = page.locator(
+                f"{_ASHBY_TAB} >> xpath=ancestor-or-self::*[self::a or @role='tab']"
+            ).first
+            if not await control.count() or await control.evaluate(SUBMITS_JS):
+                return
+            await control.click()
+        await form.or_(closed).first.wait_for(state="attached", timeout=self.form_timeout_ms)
+
+    async def fields(self, page: Page) -> list[FormField]:
+        # "Autofill from resume" isn't a question: a file dropped there makes Ashby rewrite the
+        # answers already typed in. The real resume field comes after it.
+        fields = await super().fields(page)
+        return [
+            f
+            for f in fields
+            if not await page.locator(f.key).first.evaluate(f"el => !!el.closest({_AUTOFILL!r})")
+        ]
 
 
 class WorkdayAdapter(GenericAdapter):

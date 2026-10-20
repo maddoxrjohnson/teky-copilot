@@ -1,5 +1,6 @@
 <!doctype html>
-<!-- Mirrors the markup of a jobs.ashbyhq.com/<company>/<posting>/application form: yes/no
+<!-- Mirrors the markup of a jobs.ashbyhq.com/<company>/<posting>/application tab: no <form>
+     element, the fields drawn by script inside a container div and sent with fetch, yes/no
      questions drawn as button pairs, a hidden file input behind an "Upload File" button, and
      required markers carried by a class on the label. -->
 <html lang="en">
@@ -11,12 +12,25 @@
       .ashby-application-form-question-title { display: block; font-weight: 600; }
       ._required_4hf1k_44::after { content: "*"; color: #c00; }
       ._active_y2cw4_62 { background: #333; color: #fff; }
+      ._input_1svni_78 { display: none; }
     </style>
   </head>
   <body>
     <div class="ashby-job-posting-header"><h1 class="ashby-job-posting-heading">Platform Engineer</h1></div>
-    <div class="ashby-application-form-container _container_ud4nd_29">
-      <form id="ashby-form" action="/submit/ashby" method="post" enctype="multipart/form-data" novalidate>
+    <nav class="_tabs_5yu8i_29">
+      <a class="_tab_5yu8i_29" role="tab" id="job-overview" href="/acme/5e6f7081">Overview</a>
+      <a class="_tab_5yu8i_29 _active_5yu8i_56" role="tab" id="job-application-form" aria-selected="true" href="/acme/5e6f7081/application">Application</a>
+    </nav>
+    <div class="_container_ud4nd_29 ashby-application-form-container">
+      <div id="form">
+        <div class="ashby-application-form-autofill-uploader">
+          <div class="ashby-application-form-autofill-input-root">
+            <input type="file" tabindex="-1" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0);">
+            <h3 class="ashby-application-form-autofill-input-title">Autofill from resume</h3>
+            <p>Upload your resume here to autofill key application fields.</p>
+            <button class="_button_8wvgw_29">Upload file</button>
+          </div>
+        </div>
         <div class="_section_101oc_37">
           <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
             <label class="ashby-application-form-question-title _heading_101oc_53 _required_4hf1k_44" for="_systemfield_name">Name</label>
@@ -44,19 +58,19 @@
           </div>
           <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
             <label class="ashby-application-form-question-title _heading_101oc_53 _required_4hf1k_44" for="2b3c4d5e-2222-4c2e-9e8f-5d6a7b8c9d03">Are you legally authorized to work in the United States?</label>
-            <div class="_yesno_hkyf8_143">
-              <button class="_option_y2cw4_33 _container_y2cw4_29" type="button">Yes</button>
-              <button class="_option_y2cw4_33 _container_y2cw4_29" type="button">No</button>
+            <div class="_yesno_hkyf8_143 ashby-application-form-input-yesno">
+              <button class="_option_y2cw4_33 ashby-application-form-input-yesno-option" aria-pressed="false" data-option="yes">Yes</button>
+              <button class="_option_y2cw4_33 ashby-application-form-input-yesno-option" aria-pressed="false" data-option="no">No</button>
+              <input type="checkbox" class="_input_1svni_78" tabindex="-1" id="2b3c4d5e-2222-4c2e-9e8f-5d6a7b8c9d03" name="2b3c4d5e-2222-4c2e-9e8f-5d6a7b8c9d03">
             </div>
-            <input type="hidden" id="2b3c4d5e-2222-4c2e-9e8f-5d6a7b8c9d03" name="2b3c4d5e-2222-4c2e-9e8f-5d6a7b8c9d03">
           </div>
           <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
             <label class="ashby-application-form-question-title _heading_101oc_53 _required_4hf1k_44" for="3c4d5e6f-3333-4c2e-9e8f-5d6a7b8c9d04">Will you now or in the future require visa sponsorship to work in the United States?</label>
-            <div class="_yesno_hkyf8_143">
-              <button class="_option_y2cw4_33 _container_y2cw4_29" type="button">Yes</button>
-              <button class="_option_y2cw4_33 _container_y2cw4_29" type="button">No</button>
+            <div class="_yesno_hkyf8_143 ashby-application-form-input-yesno">
+              <button class="_option_y2cw4_33 ashby-application-form-input-yesno-option" aria-pressed="false" data-option="yes">Yes</button>
+              <button class="_option_y2cw4_33 ashby-application-form-input-yesno-option" aria-pressed="false" data-option="no">No</button>
+              <input type="checkbox" class="_input_1svni_78" tabindex="-1" id="3c4d5e6f-3333-4c2e-9e8f-5d6a7b8c9d04" name="3c4d5e6f-3333-4c2e-9e8f-5d6a7b8c9d04">
             </div>
-            <input type="hidden" id="3c4d5e6f-3333-4c2e-9e8f-5d6a7b8c9d04" name="3c4d5e6f-3333-4c2e-9e8f-5d6a7b8c9d04">
           </div>
           <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
             <label class="ashby-application-form-question-title _heading_101oc_53" for="4d5e6f70-4444-4c2e-9e8f-5d6a7b8c9d05">GPA</label>
@@ -96,17 +110,35 @@
             <label for="privacy-consent">I agree to Acme Robotics processing my personal data as described in the privacy notice.</label>
           </div>
         </div>
-        <button type="submit" class="ashby-application-form-submit-button _button_8wvgw_29 _primary_8wvgw_96">Submit Application</button>
-      </form>
+        <button class="_button_8wvgw_29 _primary_8wvgw_96 ashby-application-form-submit-button">Submit Application</button>
+      </div>
     </div>
     <script>
-      for (const group of document.querySelectorAll("._yesno_hkyf8_143")) {
-        const store = group.parentElement.querySelector("input[type=hidden]");
+      document.querySelector(".ashby-application-form-submit-button").addEventListener("click", async () => {
+        const body = new FormData();
+        for (const el of document.querySelectorAll("#form [name]")) {
+          const yesNo = el.closest(".ashby-application-form-input-yesno");
+          if (yesNo) {
+            const pressed = yesNo.querySelector("[aria-pressed=true]");
+            if (pressed) body.append(el.name, pressed.textContent.trim());
+          } else if (el.type === "file") {
+            for (const file of el.files) body.append(el.name, file);
+          } else if ((el.type !== "radio" && el.type !== "checkbox") || el.checked) {
+            body.append(el.name, el.value);
+          }
+        }
+        const response = await fetch("/submit/ashby", { method: "POST", body });
+        if (response.ok) location.assign("/confirmation?board=ashby");
+      });
+      for (const group of document.querySelectorAll(".ashby-application-form-input-yesno")) {
+        const store = group.querySelector("input[type=checkbox]");
         for (const button of group.querySelectorAll("button")) {
           button.addEventListener("click", () => {
-            group.querySelectorAll("button").forEach((b) => b.classList.remove("_active_y2cw4_62"));
-            button.classList.add("_active_y2cw4_62");
-            store.value = button.textContent.trim();
+            for (const other of group.querySelectorAll("button")) {
+              other.classList.toggle("_active_y2cw4_62", other === button);
+              other.setAttribute("aria-pressed", String(other === button));
+            }
+            store.checked = button.dataset.option === "yes";
           });
         }
       }

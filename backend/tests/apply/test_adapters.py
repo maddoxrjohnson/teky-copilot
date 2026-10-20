@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -5,6 +6,7 @@ from playwright.async_api import Browser, Page, Route
 from playwright.async_api import Error as PlaywrightError
 
 from teky.apply.adapters import (
+    POSTING_CLOSED,
     WORKDAY_ACCOUNT,
     AshbyAdapter,
     FieldFill,
@@ -15,6 +17,7 @@ from teky.apply.adapters import (
     WorkdayAdapter,
     adapter_for,
 )
+from teky.apply.adapters.generic import CLOSED_POSTING
 from teky.apply.answers import Answer, Documents, FileRef, JobContext, map_answers
 from teky.apply.browser import application_session
 from teky.apply.form import FormField
@@ -512,6 +515,79 @@ async def test_lever_opens_the_apply_page(page: Page) -> None:
     await LeverAdapter(pace=no_pause).open(page, "https://jobs.lever.co/acme/8f1e2d3c")
     assert page.url == "https://jobs.lever.co/acme/8f1e2d3c/apply"
     assert await page.locator("#btn-submit").is_visible()
+
+
+def serve(page_name: str) -> Callable[[Route], Awaitable[None]]:
+    async def handler(route: Route) -> None:
+        await route.fulfill(content_type="text/html", body=(PAGES / page_name).read_text())
+
+    return handler
+
+
+@pytest.mark.browser
+async def test_ashby_goes_straight_to_the_application_tab(page: Page) -> None:
+    overview = serve("ashby_overview.html")
+    requested: list[str] = []
+    page.on("request", lambda request: requested.append(request.url))
+    await page.route("https://jobs.ashbyhq.com/acme/5e6f7081", overview)
+    await page.route("https://jobs.ashbyhq.com/acme/5e6f7081/application", serve("ashby.html"))
+
+    await AshbyAdapter(pace=no_pause).open(page, "https://jobs.ashbyhq.com/acme/5e6f7081")
+    assert page.url == "https://jobs.ashbyhq.com/acme/5e6f7081/application"
+    assert "https://jobs.ashbyhq.com/acme/5e6f7081" not in requested
+    labels = [f.label for f in await AshbyAdapter().fields(page)]
+    assert labels[:2] == ["Name", "Email"]
+    assert "Autofill from resume" not in labels
+
+
+@pytest.mark.browser
+async def test_ashby_follows_the_application_tab_from_the_overview(page: Page) -> None:
+    # An Ashby board on the company's own domain, where the address can't be rewritten.
+    posting = "https://careers.acme-robotics.example/jobs/5e6f7081"
+    await page.route(posting, serve("ashby_overview.html"))
+    await page.route(f"{posting}/application", serve("ashby.html"))
+
+    await AshbyAdapter(pace=no_pause).open(page, posting)
+    assert page.url == f"{posting}/application"
+    assert await page.locator(".ashby-application-form-submit-button").is_visible()
+
+
+@pytest.mark.browser
+async def test_ashby_says_when_a_posting_is_gone(page: Page) -> None:
+    await page.route(
+        "https://jobs.ashbyhq.com/acme/0badf00d/application", serve("ashby_closed.html")
+    )
+    adapter = AshbyAdapter(pace=no_pause)
+    await adapter.open(page, "https://jobs.ashbyhq.com/acme/0badf00d")
+    assert await adapter.detect_blockers(page) == [POSTING_CLOSED]
+    assert await adapter.fields(page) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "closed"),
+    [
+        ("Job not found", True),
+        ("This job is no longer accepting applications.", True),
+        ("Overview\nThe position has been filled.\nBack to jobs", True),
+        ("We are not accepting applications from third-party recruiters.", False),
+        (
+            "Every applicant hears back from a person on our recruiting team, and if the job is "
+            "no longer available we tell you why within a week.",
+            False,
+        ),
+    ],
+)
+def test_closed_wording_is_a_message_of_its_own(text: str, closed: bool) -> None:
+    assert bool(CLOSED_POSTING.search(text)) is closed
+
+
+@pytest.mark.browser
+async def test_closed_wording_beside_a_form_is_not_a_blocker(page: Page) -> None:
+    await page.set_content(
+        "<p>Our Denver role is no longer accepting applications.</p>"
+        "<form><label>Name <input name=name></label><button>Submit</button></form>"
+    )
+    assert await GenericAdapter().detect_blockers(page) == []
 
 
 @pytest.mark.browser

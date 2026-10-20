@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- Mirrors a jobs.ashbyhq.com/<company>/<posting> overview tab: the description, with the
+     form one tab over at <posting>/application. The tab only appears once the script has run. -->
+<html lang="en">
+  <head><meta charset="utf-8"><title>Platform Engineer @ Acme Robotics</title></head>
+  <body>
+    <div class="ashby-job-posting-header"><h1 class="ashby-job-posting-heading">Platform Engineer</h1></div>
+    <div id="root"></div>
+    <script>
+      setTimeout(() => {
+        const application = new URL("application", location.href.replace(/\/?$/, "/"));
+        document.getElementById("root").innerHTML = `
+          <div class="ashby-job-posting-left-pane"><p>Location</p><p>Remote - USA</p></div>
+          <div class="ashby-job-posting-right-pane">
+            <nav>
+              <a class="_tab_5yu8i_29 _active_5yu8i_56" role="tab" id="job-overview" aria-selected="true" href="${location.pathname}">
+                <span class="ashby-job-posting-right-pane-overview-tab">Overview</span>
+              </a>
+              <a class="_tab_5yu8i_29" role="tab" id="job-application-form" href="${application.pathname}">
+                <span class="ashby-job-posting-right-pane-application-tab">Application</span>
+              </a>
+            </nav>
+            <p>Acme Robotics builds the platform our warehouse robots run on.</p>
+            <p>We are not accepting applications from agencies.</p>
+            <a href="${application.pathname}">Apply for this Job</a>
+          </div>`;
+      }, 200);
+    </script>
+  </body>
+</html>

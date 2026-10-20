@@ -10,6 +10,7 @@ from teky.apply.profile import Schema
 Pace = Callable[[], Awaitable[None]]
 
 WORKDAY_ACCOUNT = "workday requires an account"
+POSTING_CLOSED = "the posting is no longer accepting applications"
 
 
 class FieldFill(Schema):

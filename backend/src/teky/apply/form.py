@@ -112,12 +112,16 @@ async def _probe_options(page: Page, key: str, timeout_ms: float) -> list[str]:
     control = page.locator(key)
     try:
         await control.click(timeout=timeout_ms)
-        await page.locator("[role=listbox] [role=option]").first.wait_for(timeout=timeout_ms)
+        # Phone widgets keep a hidden country listbox on the page, so only a shown one counts.
+        await page.locator("[role=listbox]:visible [role=option]").first.wait_for(
+            timeout=timeout_ms
+        )
         options: list[str] = await control.evaluate(
             """el => {
                 const id = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
                 const box = (id && document.getElementById(id)) ||
-                    document.querySelector("[role=listbox]");
+                    [...document.querySelectorAll("[role=listbox]")].find((b) =>
+                        b.checkVisibility());
                 return [...box.querySelectorAll("[role=option]")].map(o => o.textContent);
             }"""
         )
@@ -127,7 +131,9 @@ async def _probe_options(page: Page, key: str, timeout_ms: float) -> list[str]:
         await page.keyboard.press("Escape")
         # A slow menu can open after the Escape; close it again so it can't cover other fields.
         try:
-            await page.locator("[role=listbox]").wait_for(state="detached", timeout=timeout_ms)
+            await page.locator("[role=listbox]:visible").first.wait_for(
+                state="detached", timeout=timeout_ms
+            )
         except PlaywrightError:
             await page.keyboard.press("Escape")
     return [o for o in map(clean, options) if o]

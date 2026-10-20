@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- What jobs.ashbyhq.com shows at a posting's address once it has been taken down. -->
+<html lang="en">
+  <head><meta charset="utf-8"><title>Jobs</title></head>
+  <body>
+    <div class="ashby-job-posting-header">
+      <a class="ashby-job-board-back-to-all-jobs-button" href="/acme">Back to jobs</a>
+    </div>
+    <div id="root"></div>
+    <script>
+      setTimeout(() => {
+        document.getElementById("root").innerHTML =
+          "<h2>Job not found</h2><p>The job you requested was not found.</p>" +
+          '<a href="/acme">View all open positions</a>';
+      }, 200);
+    </script>
+  </body>
+</html>

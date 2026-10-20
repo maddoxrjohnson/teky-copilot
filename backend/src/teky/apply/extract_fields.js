@@ -163,7 +163,9 @@
     const container = questionContainer(members);
     let label = own.text;
     let labelNode = own.node;
-    if (!label || members.length > 1) {
+    // Greenhouse labels its hidden file input with the word on the button next to it.
+    const buttonWord = members[0].type === "file" && /^(attach|upload( file)?|browse)$/i.test(label);
+    if (!label || members.length > 1 || buttonWord) {
       const fieldset = members[0].closest("fieldset");
       const onlyOurs =
         fieldset &&
@@ -176,7 +178,11 @@
             clean(group.getAttribute("aria-label")))) ||
         "";
       if (legend && textOf(legend)) [label, labelNode] = [textOf(legend), legend];
-      else if (groupLabel) label = groupLabel;
+      else if (groupLabel) {
+        label = groupLabel;
+        const first = (group.getAttribute("aria-labelledby") || "").split(/\s+/)[0];
+        labelNode = (first && document.getElementById(first)) || labelNode;
+      }
       else if (container) [label, labelNode] = [textOf(container.label), container.label];
       else if (!label) label = own.text;
     }
@@ -201,6 +207,8 @@
   for (const el of document.querySelectorAll(CONTROLS)) {
     const type = (el.getAttribute("type") || "text").toLowerCase();
     if (el.tagName === "INPUT" && SKIPPED_TYPES.has(type)) continue;
+    // react-select mirrors each dropdown in an input like this only to block an empty submit.
+    if (el.getAttribute("aria-hidden") === "true" && el.tabIndex === -1) continue;
     if (!usable(el)) continue;
 
     if (el.tagName === "SELECT") {
@@ -259,10 +267,12 @@
     if (!shown(button) || button.closest("[role=listbox], form[role=search]")) continue;
     const parent = button.parentElement;
     if (groups.has(parent)) continue;
-    const choices = [...parent.children].filter(
+    // Ashby keeps the answer in a hidden checkbox next to its two buttons.
+    const children = [...parent.children].filter(shown);
+    const choices = children.filter(
       (c) => c.tagName === "BUTTON" || c.getAttribute("role") === "radio",
     );
-    if (choices.length < 2 || choices.length !== parent.children.length) continue;
+    if (choices.length < 2 || choices.length !== children.length) continue;
     const texts = choices.map(textOf);
     const isGroup =
       parent.matches("[role=radiogroup], [role=group]") ||

@@ -62,7 +62,7 @@ async def test_greenhouse(page: Page, ats: MockATS) -> None:
     offices = fields_by["Which offices could you work from?"]
     assert offices.key == 'input[type=checkbox][name="question_32541508[]"]'
     assert offices.options == ["New York", "Boston", "Remote (US)"]
-    assert await page.locator("[role=listbox]").count() == 0
+    assert await page.locator("[role=listbox]:visible").count() == 0
 
 
 async def test_lever(page: Page, ats: MockATS) -> None:
@@ -106,6 +106,7 @@ async def test_ashby(page: Page, ats: MockATS) -> None:
     fields = await extract_fields(page)
 
     assert summary(fields) == [
+        ("Autofill from resume", "file", False),
         ("Name", "text", True),
         ("Email", "email", True),
         ("Phone Number", "tel", False),

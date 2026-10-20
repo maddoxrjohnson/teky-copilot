@@ -1,4 +1,5 @@
 import asyncio
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,7 +10,14 @@ import structlog
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
 
-from teky.apply.adapters.base import WORKDAY_ACCOUNT, FieldFill, FillReport, Pace, SubmitResult
+from teky.apply.adapters.base import (
+    POSTING_CLOSED,
+    WORKDAY_ACCOUNT,
+    FieldFill,
+    FillReport,
+    Pace,
+    SubmitResult,
+)
 from teky.apply.answers import Answer, Documents, FileRef, pick_option
 from teky.apply.browser import pause
 from teky.apply.escalation import CONFIRMATION, read_signals
@@ -73,8 +81,24 @@ _WORKDAY_SIGN_IN = (
     "[data-automation-id=signInContent], [data-automation-id=signInLink], "
     "[data-automation-id=utilityButtonSignIn], [data-automation-id=createAccountLink]"
 )
+# What boards show in place of the form once a posting is taken down or filled: a short line
+# of its own, not a sentence in a description like "not accepting applications from agencies".
+CLOSED_POSTING = re.compile(
+    r"^[^\n]{0,60}\b(?:"
+    r"(?:no longer|not) accepting applications(?! (?:from|by|via|through))"
+    r"|(?:job|position|posting) (?:you requested was )?not found"
+    r"|(?:job|position|posting) (?:is )?no longer (?:available|open|active)"
+    r"|(?:job|position) has (?:already )?been filled"
+    r"|(?:job|position|posting) (?:has been|is) closed"
+    r")\b[^\n]{0,40}$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_FILLABLE = (
+    "input:not([type=hidden], [type=submit], [type=button], [type=reset], [type=image]):visible,"
+    " select:visible, textarea:visible"
+)
 # Clicking one of these sends the form it belongs to.
-_SUBMITS_JS = "el => el.tagName === 'BUTTON' && el.type === 'submit' && !!el.form"
+SUBMITS_JS = "el => el.tagName === 'BUTTON' && el.type === 'submit' && !!el.form"
 
 
 @dataclass
@@ -99,11 +123,7 @@ class GenericAdapter:
         return url
 
     async def open(self, page: Page, url: str) -> None:
-        target = self.application_url(url)
-        # The URL came from an email or a scraped page; file: or javascript: must never load.
-        if urlsplit(target).scheme not in ("http", "https"):
-            raise ValueError(f"refusing to open {target!r}: not an http(s) URL")
-        await page.goto(target, wait_until="domcontentloaded")
+        await self._goto(page, self.application_url(url))
         if self.form_selector:
             await page.locator(self.form_selector).first.wait_for(state="attached")
             return
@@ -111,6 +131,12 @@ class GenericAdapter:
         if await page.locator("form input:visible, form textarea:visible").count():
             return
         await self._follow_apply(page)
+
+    async def _goto(self, page: Page, url: str) -> None:
+        # The URL came from an email or a scraped page; file: or javascript: must never load.
+        if urlsplit(url).scheme not in ("http", "https"):
+            raise ValueError(f"refusing to open {url!r}: not an http(s) URL")
+        await page.goto(url, wait_until="domcontentloaded")
 
     async def _follow_apply(self, page: Page) -> None:
         """A careers page that hides the form behind a single "Apply" link or button. Opening
@@ -125,11 +151,19 @@ class GenericAdapter:
     async def detect_blockers(self, page: Page) -> list[str]:
         signals = await read_signals(page)
         blockers = [f"{signals.captcha} challenge"] if signals.captcha else []
+        if await self._closed(page):
+            blockers.append(POSTING_CLOSED)
         if await page.locator(_WORKDAY_SIGN_IN).count():
             blockers.append(WORKDAY_ACCOUNT)
         elif signals.login_wall:
             blockers.append("the form wants a login or a new account")
         return blockers
+
+    async def _closed(self, page: Page) -> bool:
+        # A form still on the page means the wording is about some other posting.
+        if await page.locator(_FILLABLE).count():
+            return False
+        return bool(CLOSED_POSTING.search(await page.locator("body").inner_text()))
 
     async def fill(
         self,
@@ -328,7 +362,7 @@ class GenericAdapter:
 
     async def _choose(self, page: Page, field: FormField, option: str) -> None:
         control = _option_control(page, field, option)
-        if await control.evaluate(_SUBMITS_JS):
+        if await control.evaluate(SUBMITS_JS):
             raise FillError("its buttons would send the form, so it's left to a person")
         if await control.evaluate("el => el.tagName") == "INPUT":
             await control.check()

@@ -1,4 +1,5 @@
 from teky.apply.adapters.base import (
+    POSTING_CLOSED,
     WORKDAY_ACCOUNT,
     Adapter,
     FieldFill,
@@ -11,6 +12,7 @@ from teky.apply.adapters.generic import GenericAdapter
 from teky.apply.browser import pause
 
 __all__ = [
+    "POSTING_CLOSED",
     "WORKDAY_ACCOUNT",
     "Adapter",
     "AshbyAdapter",

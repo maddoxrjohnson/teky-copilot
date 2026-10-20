@@ -58,11 +58,16 @@
                   <button type="button" class="icon-button icon-button--sm" aria-label="Toggle flyout" tabindex="-1"><svg class="svg-icon" aria-hidden="true"></svg></button>
                 </div>
               </div>
+              <input required tabindex="-1" aria-hidden="true" class="remix-css-1a0ro4n-requiredInput" value="" style="opacity: 0; width: 100%; height: 1px; position: absolute; bottom: 0; pointer-events: none;">
             </div>
           </div>
           <div class="text-input-wrapper">
             <div class="input-wrapper">
               <label id="phone-label" for="phone" class="label">Phone<span aria-hidden="true">*</span></label>
+              <ul class="iti__country-list iti__hide" id="iti-0__country-listbox" role="listbox" aria-label="List of countries" style="display: none;">
+                <li class="iti__country" role="option" tabindex="-1">Afghanistan +93</li>
+                <li class="iti__country" role="option" tabindex="-1">Albania +355</li>
+              </ul>
               <input id="phone" name="phone" class="input input__single-line" aria-label="Phone" aria-describedby="phone-description phone-error" aria-invalid="false" aria-errormessage="phone-error" aria-required="true" type="tel" maxlength="255" autocomplete="tel" value="">
             </div>
           </div>
@@ -84,11 +89,12 @@
               </div>
             </div>
           </div>
-          <div class="file-upload" role="group" aria-labelledby="upload-label-resume" aria-describedby="resume-allowable-file-types">
+          <div class="file-upload" role="group" aria-labelledby="upload-label-resume" aria-required="true" aria-describedby="resume-allowable-file-types">
             <div id="upload-label-resume" class="label upload-label">Resume/CV<span aria-hidden="true">*</span></div>
             <div class="file-upload__wrapper">
               <div class="secondary-button">
                 <button type="button" class="btn btn--pill" onclick="document.getElementById('resume').click()">Attach</button>
+                <label class="visually-hidden" for="resume">Attach</label>
                 <input id="resume" name="resume" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf">
               </div>
               <button type="button" class="btn btn--pill">Dropbox</button>
@@ -171,6 +177,7 @@
                   <button type="button" class="icon-button icon-button--sm" aria-label="Toggle flyout" tabindex="-1"><svg class="svg-icon" aria-hidden="true"></svg></button>
                 </div>
               </div>
+              <input required tabindex="-1" aria-hidden="true" class="remix-css-1a0ro4n-requiredInput" value="" style="opacity: 0; width: 100%; height: 1px; position: absolute; bottom: 0; pointer-events: none;">
             </div>
           </div>
           <div class="text-input-wrapper">
