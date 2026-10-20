@@ -1,0 +1,656 @@
+from pathlib import Path
+
+import pytest
+from playwright.async_api import Browser, Page, Route
+from playwright.async_api import Error as PlaywrightError
+
+from teky.apply.adapters import (
+    WORKDAY_ACCOUNT,
+    AshbyAdapter,
+    FieldFill,
+    FillReport,
+    GenericAdapter,
+    GreenhouseAdapter,
+    LeverAdapter,
+    WorkdayAdapter,
+    adapter_for,
+)
+from teky.apply.answers import Answer, Documents, FileRef, JobContext, map_answers
+from teky.apply.browser import application_session, no_pause
+from teky.apply.form import FormField
+from teky.apply.profile import Profile
+from teky.resume.models import MasterResume
+from tests.apply.mock_ats import PAGES, MockATS
+
+LEVER_CARD = "cards[8f1e2d3c-0000-4000-8000-00000000c4d5]"
+PDF_BYTES = b"%PDF-1.4 tailored resume"
+
+
+@pytest.fixture
+def documents(tmp_path: Path) -> Documents:
+    resume = tmp_path / "Jordan_Rivera_Resume.pdf"
+    resume.write_bytes(PDF_BYTES)
+    return Documents(resume=resume)
+
+
+def answer(key: str, value: str | list[str] | FileRef) -> Answer:
+    return Answer(field_key=key, value=value, source="profile", confidence=0.95)
+
+
+def resume_ref(documents: Documents) -> FileRef:
+    assert documents.resume is not None
+    return FileRef(kind="resume", path=documents.resume)
+
+
+def keys(fields: list[FormField]) -> dict[str, str]:
+    return {f.label: f.key for f in fields}
+
+
+def outcome(report: FillReport) -> dict[str, tuple[str | list[str] | None, bool]]:
+    return {f.field_key: (f.actual, f.ok) for f in report.fields}
+
+
+@pytest.mark.parametrize(
+    ("url", "name"),
+    [
+        ("https://job-boards.greenhouse.io/acme/jobs/4012345", "greenhouse"),
+        ("https://boards.greenhouse.io/acme/jobs/4012345#app", "greenhouse"),
+        ("https://jobs.lever.co/acme/8f1e2d3c", "lever"),
+        ("https://jobs.eu.lever.co/acme/8f1e2d3c/apply", "lever"),
+        ("https://jobs.ashbyhq.com/acme/5e6f7081", "ashby"),
+        ("https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/Engineer_R123", "workday"),
+        ("https://careers.acme-robotics.com/jobs/platform-engineer", "generic"),
+    ],
+)
+def test_the_adapter_follows_the_host(url: str, name: str) -> None:
+    assert adapter_for(url).name == name
+
+
+@pytest.mark.parametrize(
+    ("adapter", "url", "expected"),
+    [
+        (
+            LeverAdapter(),
+            "https://jobs.lever.co/acme/8f1e2d3c?lever-source=careers",
+            "https://jobs.lever.co/acme/8f1e2d3c/apply?lever-source=careers",
+        ),
+        (
+            LeverAdapter(),
+            "https://jobs.lever.co/acme/8f1e/apply/",
+            "https://jobs.lever.co/acme/8f1e/apply",
+        ),
+        (
+            AshbyAdapter(),
+            "https://jobs.ashbyhq.com/acme/5e6f7081#overview",
+            "https://jobs.ashbyhq.com/acme/5e6f7081/application",
+        ),
+        (LeverAdapter(), "http://127.0.0.1:8000/lever", "http://127.0.0.1:8000/lever"),
+    ],
+)
+def test_application_urls(adapter: GenericAdapter, url: str, expected: str) -> None:
+    assert adapter.application_url(url) == expected
+
+
+def test_failed_uploads_are_only_file_fields() -> None:
+    report = FillReport(
+        fields=[
+            FieldFill(field_key="#resume", label="Resume", kind="file", expected="r.pdf"),
+            FieldFill(field_key="#name", label="Name", kind="text", expected="Jo", actual="J"),
+            FieldFill(
+                field_key="#cover", label="Cover", kind="file", expected="c.pdf", error="gone"
+            ),
+        ]
+    )
+    assert report.failed_uploads == {
+        "#resume": "Resume: shows None, not 'r.pdf'",
+        "#cover": "gone",
+    }
+    assert [f.field_key for f in report.mismatches] == ["#resume", "#name", "#cover"]
+
+
+@pytest.mark.browser
+async def test_greenhouse_fills_reads_back_and_submits(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    adapter = GreenhouseAdapter(pace=no_pause)
+    await adapter.open(page, ats.url("greenhouse"))
+    fields = await adapter.fields(page)
+    why = "I want to build the platform\nrobots ship on."
+    answers = [
+        answer("#first_name", "Jordan"),
+        answer("#email", "jordan.rivera@example.com"),
+        answer("#country", "United States +1"),
+        answer("#candidate-location", "Columbus, OH"),
+        answer("#resume", resume_ref(documents)),
+        answer("#question_32541503", "Yes"),
+        answer("#question_32541504", "No"),
+        answer("#question_32541507", why),
+        answer('input[type=checkbox][name="question_32541508[]"]', ["New York", "Remote (US)"]),
+        answer("#gender", "Decline To Self Identify"),
+    ]
+
+    report = await adapter.fill(page, answers, documents, fields=fields)
+    assert report.ok, report.mismatches
+    assert outcome(report) == {
+        "#first_name": ("Jordan", True),
+        "#email": ("jordan.rivera@example.com", True),
+        "#country": ("United States +1", True),
+        "#candidate-location": ("Columbus, Ohio, United States", True),
+        "#resume": ("Jordan_Rivera_Resume.pdf", True),
+        "#question_32541503": ("Yes", True),
+        "#question_32541504": ("No", True),
+        "#question_32541507": (why, True),
+        'input[type=checkbox][name="question_32541508[]"]': (["New York", "Remote (US)"], True),
+        "#gender": ("Decline To Self Identify", True),
+    }
+    # A second pass finds everything already in place and leaves it that way.
+    again = await adapter.fill(page, answers, documents, fields=fields)
+    assert outcome(again) == outcome(report)
+
+    assert await adapter.detect_blockers(page) == []
+    result = await adapter.submit(page)
+    assert result.confirmed
+    assert result.url.endswith("/confirmation?board=greenhouse")
+    assert result.confirmation_text is not None
+    assert "Thank you for applying." in result.confirmation_text
+
+    posted = ats.last("greenhouse")
+    assert posted.value("first_name") == "Jordan"
+    assert posted.value("email") == "jordan.rivera@example.com"
+    assert posted.value("country") == "United States +1"
+    assert posted.value("candidate-location") == "Columbus, Ohio, United States"
+    assert posted.value("question_32541503") == "Yes"
+    assert posted.value("question_32541504") == "No"
+    assert posted.value("question_32541507") == why.replace("\n", "\r\n")
+    assert posted.fields["question_32541508[]"] == ["1101", "1103"]
+    assert posted.value("gender") == "Decline To Self Identify"
+    assert posted.value("last_name") == ""
+    assert posted.files["resume"].filename == "Jordan_Rivera_Resume.pdf"
+    assert posted.files["resume"].data == PDF_BYTES
+    assert "cover_letter" not in posted.files
+    assert len(ats.submissions) == 1
+
+
+@pytest.mark.browser
+async def test_refilling_with_new_answers_replaces_the_old_ones(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    adapter = GreenhouseAdapter(pace=no_pause)
+    await adapter.open(page, ats.url("greenhouse"))
+    fields = await adapter.fields(page)
+    offices = 'input[type=checkbox][name="question_32541508[]"]'
+    await adapter.fill(
+        page,
+        [answer(offices, ["New York", "Boston"]), answer("#gender", "Male")],
+        documents,
+        fields=fields,
+    )
+    report = await adapter.fill(
+        page,
+        [answer(offices, ["Remote (US)"]), answer("#gender", "Female")],
+        documents,
+        fields=fields,
+    )
+    assert outcome(report) == {offices: (["Remote (US)"], True), "#gender": ("Female", True)}
+
+
+@pytest.mark.browser
+async def test_fill_reports_what_did_not_stick(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    await adapter.open(page, ats.url("greenhouse"))
+    too_long = "x" * 300
+    report = await adapter.fill(
+        page,
+        [
+            answer("#first_name", too_long),
+            answer("#gender", "Prefer to describe"),
+            answer("#candidate-location", "Reykjavik, Iceland"),
+            answer("#cover_letter", FileRef(kind="cover_letter", path=Path("/nope/cover.pdf"))),
+            answer("#nickname", "Jordy"),
+            answer("#last_name", "Rivera"),
+        ],
+        documents,
+    )
+    by_key = {f.field_key: f for f in report.fields}
+    # maxlength=255 cuts the text short, and the read-back catches it.
+    assert by_key["#first_name"].actual == "x" * 255
+    assert not by_key["#first_name"].ok
+    assert by_key["#gender"].error is not None
+    assert "isn't one of" in by_key["#gender"].error
+    assert by_key["#candidate-location"].error == "no suggestions for 'Reykjavik'"
+    assert not by_key["#cover_letter"].ok
+    assert by_key["#cover_letter"].error is not None
+    assert "/nope/cover.pdf" in by_key["#cover_letter"].error
+    assert by_key["#nickname"].error == "the field isn't on the page"
+    assert by_key["#last_name"].ok
+    assert list(report.failed_uploads) == ["#cover_letter"]
+    assert sorted(f.field_key for f in report.mismatches) == sorted(
+        ["#first_name", "#gender", "#candidate-location", "#cover_letter", "#nickname"]
+    )
+
+
+@pytest.mark.browser
+async def test_lever_fills_reads_back_and_submits(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    adapter = LeverAdapter(pace=no_pause)
+    await adapter.open(page, ats.url("lever"))
+    answers = [
+        answer("#resume-upload-input", resume_ref(documents)),
+        answer('input[name="name"]', "Jordan Rivera"),
+        answer('input[name="email"]', "jordan.rivera@example.com"),
+        answer('input[name="urls[GitHub]"]', "https://github.com/jrivera-dev"),
+        answer(f'input[type=radio][name="{LEVER_CARD}[field0]"]', "Yes"),
+        answer(f'input[type=checkbox][name="{LEVER_CARD}[field1]"]', ["Go", "Python"]),
+        answer(f'select[name="{LEVER_CARD}[field4]"]', "Company careers page"),
+        answer('select[name="eeo[gender]"]', "Decline to self-identify"),
+    ]
+
+    report = await adapter.fill(page, answers, documents)
+    assert report.ok, report.mismatches
+    assert {k: v for k, (v, _) in outcome(report).items()} == {
+        "#resume-upload-input": "Jordan_Rivera_Resume.pdf",
+        'input[name="name"]': "Jordan Rivera",
+        'input[name="email"]': "jordan.rivera@example.com",
+        'input[name="urls[GitHub]"]': "https://github.com/jrivera-dev",
+        f'input[type=radio][name="{LEVER_CARD}[field0]"]': "Yes",
+        f'input[type=checkbox][name="{LEVER_CARD}[field1]"]': ["Go", "Python"],
+        f'select[name="{LEVER_CARD}[field4]"]': "Company careers page",
+        'select[name="eeo[gender]"]': "Decline to self-identify",
+    }
+    assert await page.locator(".filename").inner_text() == "Jordan_Rivera_Resume.pdf"
+    # The invisible hCaptcha on Lever's form isn't something a person has to solve.
+    assert await adapter.detect_blockers(page) == []
+
+    result = await adapter.submit(page)
+    assert result.confirmed
+    posted = ats.last("lever")
+    assert posted.value("name") == "Jordan Rivera"
+    assert posted.value("email") == "jordan.rivera@example.com"
+    assert posted.value("urls[GitHub]") == "https://github.com/jrivera-dev"
+    assert posted.value(f"{LEVER_CARD}[field0]") == "Yes"
+    assert posted.fields[f"{LEVER_CARD}[field1]"] == ["Go", "Python"]
+    assert posted.value(f"{LEVER_CARD}[field4]") == "Company careers page"
+    assert posted.value("eeo[gender]") == "Decline to self-identify"
+    assert posted.value("eeo[race]") == ""
+    assert posted.files["resume"].filename == "Jordan_Rivera_Resume.pdf"
+    assert posted.files["resume"].content_type == "application/pdf"
+
+
+@pytest.mark.browser
+async def test_lever_notices_when_the_page_does_not_show_the_file(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    adapter = LeverAdapter(pace=no_pause, settle_ms=500)
+    await adapter.open(page, ats.url("lever"))
+    # As if Lever's upload had failed: the input holds the file, the page never says so.
+    await page.evaluate(
+        "document.querySelector('.application-file-input')"
+        ".replaceWith(document.querySelector('.application-file-input').cloneNode())"
+    )
+    report = await adapter.fill(
+        page, [answer("#resume-upload-input", resume_ref(documents))], documents
+    )
+    assert report.failed_uploads == {
+        "#resume-upload-input": "the page doesn't show Jordan_Rivera_Resume.pdf as attached"
+    }
+
+
+@pytest.mark.browser
+async def test_ashby_fills_reads_back_and_submits(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    adapter = AshbyAdapter(pace=no_pause)
+    await adapter.open(page, ats.url("ashby"))
+    fields = await adapter.fields(page)
+    key = keys(fields)
+    consent = (
+        "I agree to Acme Robotics processing my personal data as described in the privacy notice."
+    )
+    answers = [
+        answer(key["Name"], "Jordan Rivera"),
+        answer(key["Email"], "jordan.rivera@example.com"),
+        answer(key["Resume"], resume_ref(documents)),
+        answer(key["Are you legally authorized to work in the United States?"], "Yes"),
+        answer(
+            key[
+                "Will you now or in the future require visa sponsorship to work in the United "
+                "States?"
+            ],
+            "No",
+        ),
+        answer(key["Which team are you most interested in?"], "Developer Experience"),
+        answer(key["Gender"], "Decline to self-identify"),
+        answer(key["Veteran Status"], "I am not a protected veteran"),
+        answer(key[consent], consent),
+    ]
+
+    report = await adapter.fill(page, answers, documents, fields=fields)
+    assert report.ok, report.mismatches
+    assert [f.actual for f in report.fields] == [
+        "Jordan Rivera",
+        "jordan.rivera@example.com",
+        "Jordan_Rivera_Resume.pdf",
+        "Yes",
+        "No",
+        "Developer Experience",
+        "Decline to self-identify",
+        "I am not a protected veteran",
+        [consent],
+    ]
+    again = await adapter.fill(page, answers, documents, fields=fields)
+    assert [f.actual for f in again.fields] == [f.actual for f in report.fields]
+
+    result = await adapter.submit(page)
+    assert result.confirmed
+    posted = ats.last("ashby")
+    assert posted.value("_systemfield_name") == "Jordan Rivera"
+    assert posted.value("_systemfield_email") == "jordan.rivera@example.com"
+    assert posted.value("2b3c4d5e-2222-4c2e-9e8f-5d6a7b8c9d03") == "Yes"
+    assert posted.value("3c4d5e6f-3333-4c2e-9e8f-5d6a7b8c9d04") == "No"
+    assert posted.value("5e6f7081-5555-4c2e-9e8f-5d6a7b8c9d06") == "Developer Experience"
+    assert posted.value("eeo_gender") == "Decline to self-identify"
+    assert posted.value("eeo_veteran") == "I am not a protected veteran"
+    assert posted.value("privacy_consent") == "yes"
+    assert posted.files["_systemfield_resume"].filename == "Jordan_Rivera_Resume.pdf"
+    assert posted.files["_systemfield_resume"].data == PDF_BYTES
+
+
+@pytest.mark.browser
+async def test_greenhouse_from_mapped_answers_to_submission(
+    page: Page, ats: MockATS, profile: Profile, master: MasterResume, documents: Documents
+) -> None:
+    adapter = GreenhouseAdapter(pace=no_pause)
+    await adapter.open(page, ats.url("greenhouse"))
+    fields = await adapter.fields(page)
+    sheet = await map_answers(
+        fields,
+        profile,
+        master=master,
+        documents=documents,
+        job=JobContext(
+            title="Software Engineer, Platform", company="Acme Robotics", description=""
+        ),
+    )
+
+    report = await adapter.fill(page, sheet.answers, documents, fields=fields)
+    assert report.ok, report.mismatches
+    assert (await adapter.submit(page)).confirmed
+    posted = ats.last("greenhouse")
+    assert posted.value("first_name") == "Jordan"
+    assert posted.value("last_name") == "Rivera"
+    assert posted.value("preferred_name") == "Jordy"
+    assert posted.value("phone") == "(555) 014-2290"
+    assert posted.value("candidate-location") == "Columbus, Ohio, United States"
+    assert posted.value("question_32541504") == "No"
+    assert posted.value("veteran_status") == "I am not a protected veteran"
+    assert posted.files["resume"].data == PDF_BYTES
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("name", "adapter", "blockers"),
+    [
+        ("greenhouse_captcha", GreenhouseAdapter(), ["recaptcha challenge"]),
+        ("login_wall", GenericAdapter(), [WORKDAY_ACCOUNT]),
+        ("login_wall_careers", GenericAdapter(), ["the form wants a login or a new account"]),
+        ("ashby", AshbyAdapter(), []),
+        ("confirmation", GenericAdapter(), []),
+    ],
+)
+async def test_blockers(
+    page: Page, ats: MockATS, name: str, adapter: GenericAdapter, blockers: list[str]
+) -> None:
+    await page.goto(ats.url(name))
+    assert await adapter.detect_blockers(page) == blockers
+
+
+@pytest.mark.browser
+async def test_workday_markup_on_a_workday_host_needs_an_account(page: Page) -> None:
+    async def tenant(route: Route) -> None:
+        await route.fulfill(content_type="text/html", body=(PAGES / "login_wall.html").read_text())
+
+    url = "https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/Engineer_R123"
+    await page.route(url, tenant)
+    await page.goto(url)
+    assert await WorkdayAdapter().detect_blockers(page) == [WORKDAY_ACCOUNT]
+
+
+@pytest.mark.browser
+async def test_test_hook_attributes_alone_are_not_workday(page: Page) -> None:
+    await page.set_content(
+        '<form><label>Name <input name=name data-automation-id="name"></label>'
+        '<label>Resume <input type=file name=resume data-automation-id="resume"></label>'
+        '<button data-automation-id="submit">Submit</button></form>'
+    )
+    assert await GenericAdapter().detect_blockers(page) == []
+
+
+@pytest.mark.browser
+async def test_a_plain_login_page_is_a_blocker(page: Page) -> None:
+    await page.set_content(
+        "<h1>Acme Careers</h1><form><input name=email><input type=password name=pw>"
+        "<button>Sign in</button></form>"
+    )
+    assert await GenericAdapter().detect_blockers(page) == [
+        "the form wants a login or a new account"
+    ]
+
+
+@pytest.mark.browser
+async def test_workday_never_submits(page: Page, ats: MockATS) -> None:
+    await page.goto(ats.url("login_wall"))
+    adapter = WorkdayAdapter(pace=no_pause)
+    assert await adapter.fields(page) == []
+    result = await adapter.submit(page)
+    assert (result.clicked, result.blocker) == (False, WORKDAY_ACCOUNT)
+    assert ats.submissions == []
+
+
+@pytest.mark.browser
+async def test_generic_submits_through_a_single_clear_button(page: Page, ats: MockATS) -> None:
+    adapter = GenericAdapter(pace=no_pause)
+    await adapter.open(page, ats.url("ashby"))
+    await page.fill("#_systemfield_name", "Jordan Rivera")
+    result = await adapter.submit(page)
+    assert result.confirmed
+    assert ats.last("ashby").value("_systemfield_name") == "Jordan Rivera"
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    "buttons",
+    [
+        '<button type="submit">Save draft</button><button type="submit">Submit</button>',
+        '<button type="button">Next</button>',
+    ],
+)
+async def test_generic_leaves_an_unclear_submit_to_a_person(
+    page: Page, ats: MockATS, buttons: str
+) -> None:
+    await page.set_content(
+        f'<form action="{ats.url("submit/careers")}" method="post">'
+        f"<label>Name <input name=name></label>{buttons}</form>"
+    )
+    result = await GenericAdapter(pace=no_pause).submit(page)
+    assert not result.clicked
+    assert result.blocker is not None
+    assert result.blocker.startswith("no single clear submit button")
+    assert ats.submissions == []
+
+
+@pytest.mark.browser
+async def test_submit_without_a_confirmation_is_not_confirmed(page: Page, ats: MockATS) -> None:
+    await page.set_content('<form onsubmit="return false"><input name=q><button>Submit</button>')
+    result = await GenericAdapter(pace=no_pause, submit_timeout_s=0.5).submit(page)
+    assert result.clicked
+    assert not result.confirmed
+
+
+@pytest.mark.browser
+async def test_generic_open_follows_a_lone_apply_link(page: Page, ats: MockATS) -> None:
+    async def careers(route: Route) -> None:
+        await route.fulfill(
+            content_type="text/html",
+            body=f'<h1>Platform Engineer</h1><a href="{ats.url("ashby")}">Apply now</a>',
+        )
+
+    await page.route("https://careers.acme-robotics.example/**", careers)
+    await GenericAdapter(pace=no_pause).open(page, "https://careers.acme-robotics.example/jobs/1")
+    assert page.url == ats.url("ashby")
+
+
+@pytest.mark.browser
+async def test_lever_opens_the_apply_page(page: Page) -> None:
+    async def lever(route: Route) -> None:
+        await route.fulfill(content_type="text/html", body=(PAGES / "lever.html").read_text())
+
+    await page.route("https://jobs.lever.co/acme/8f1e2d3c/apply", lever)
+    await LeverAdapter(pace=no_pause).open(page, "https://jobs.lever.co/acme/8f1e2d3c")
+    assert page.url == "https://jobs.lever.co/acme/8f1e2d3c/apply"
+    assert await page.locator("#btn-submit").is_visible()
+
+
+@pytest.mark.browser
+async def test_a_session_refuses_blocked_platforms_and_keeps_evidence(
+    browser: Browser, ats: MockATS, tmp_path: Path
+) -> None:
+    async with application_session(browser, tmp_path, "app-1") as session:
+        session.page.set_default_timeout(5000)
+        # The route stops a direct visit; only the resolver rules see a redirect hop.
+        for url, error in (
+            ("https://www.linkedin.com/jobs/view/123", "ERR_BLOCKED_BY_CLIENT"),
+            (ats.url("redirect?to=http://www.indeed.com:65534/viewjob"), "ERR_NAME_NOT_RESOLVED"),
+        ):
+            with pytest.raises(PlaywrightError, match=error):
+                await session.page.goto(url)
+            # Chromium swaps in its error page right after; a goto racing it gets interrupted.
+            await session.page.wait_for_url(lambda u: u.startswith("chrome-error:"))
+        await session.page.goto(ats.url("greenhouse"))
+        shot = await session.screenshot("Filled form")
+
+    assert session.blocked == [
+        "https://www.linkedin.com/jobs/view/123",
+        "http://www.indeed.com:65534/viewjob",
+    ]
+    assert shot == tmp_path / "applications" / "app-1" / "01-filled-form.png"
+    assert shot.read_bytes().startswith(b"\x89PNG")
+    assert session.trace_path.stat().st_size > 0
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    "form",
+    [
+        # Only a select, so nothing for the "has a form" check to see, and an Apply button that
+        # is the form's own submit.
+        "<select name=source><option>Referral</option><option>Other</option></select>"
+        "<button>Apply</button>",
+        '<div role=combobox aria-label="Source"></div><button type=submit>Apply now</button>',
+    ],
+)
+async def test_opening_never_submits_the_form(page: Page, ats: MockATS, form: str) -> None:
+    body = f'<h1>Platform Engineer</h1><form action="{ats.url("submit/careers")}" method="post">'
+    body += f"{form}</form>"
+
+    async def careers(route: Route) -> None:
+        await route.fulfill(content_type="text/html", body=body)
+
+    await page.route("https://careers.acme-robotics.example/**", careers)
+    await GenericAdapter(pace=no_pause).open(page, "https://careers.acme-robotics.example/jobs/1")
+    assert ats.submissions == []
+    assert page.url == "https://careers.acme-robotics.example/jobs/1"
+
+
+@pytest.mark.browser
+async def test_opening_clicks_an_apply_button_that_only_reveals_the_form(
+    page: Page, ats: MockATS
+) -> None:
+    await page.set_content(
+        "<h1>Platform Engineer</h1>"
+        "<button onclick=\"document.querySelector('form').hidden = false\">Apply</button>"
+        f'<form hidden action="{ats.url("submit/careers")}" method="post">'
+        "<label>Name <input name=name></label><button>Submit</button></form>"
+    )
+    await GenericAdapter(pace=no_pause)._follow_apply(page)
+    assert await page.locator("input[name=name]").is_visible()
+    assert ats.submissions == []
+
+
+@pytest.mark.browser
+async def test_yes_no_buttons_that_would_submit_are_left_to_a_person(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await page.set_content(
+        f'<form action="{ats.url("submit/careers")}" method="post">'
+        "<div><label>Are you authorized to work in the US?</label>"
+        "<div><button>Yes</button><button>No</button></div></div>"
+        "<label>Name <input name=name></label></form>"
+    )
+    adapter = GenericAdapter(pace=no_pause)
+    fields = await adapter.fields(page)
+    [group] = [f for f in fields if f.kind == "radio"]
+
+    report = await adapter.fill(page, [answer(group.key, "Yes")], documents, fields=fields)
+
+    assert not report.ok
+    assert ats.submissions == []
+
+
+@pytest.mark.browser
+async def test_boxes_are_found_by_their_own_selector_not_their_position(
+    page: Page, documents: Documents
+) -> None:
+    await page.set_content(
+        "<form><fieldset><legend>Which offices?</legend>"
+        '<input type=checkbox name=office value="">'
+        "<label><input type=checkbox name=office value=ny> New York</label>"
+        "<label><input type=checkbox name=office value=ny2> New York</label>"
+        "<label><input type=checkbox name=office value=bos> Boston</label>"
+        "</fieldset></form>"
+    )
+    adapter = GenericAdapter(pace=no_pause)
+    fields = await adapter.fields(page)
+    [offices] = fields
+    assert offices.options == ["New York", "Boston"]
+
+    report = await adapter.fill(page, [answer(offices.key, ["Boston"])], documents, fields=fields)
+
+    assert report.ok, report.mismatches
+    checked = await page.locator("input:checked").evaluate_all("els => els.map(e => e.value)")
+    assert checked == ["bos"]
+
+
+@pytest.mark.browser
+async def test_an_exact_fill_takes_no_near_match(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    adapter = GreenhouseAdapter(pace=no_pause)
+    await adapter.open(page, ats.url("greenhouse"))
+    fields = await adapter.fields(page)
+
+    loose = await adapter.fill(page, [answer("#gender", "female")], documents, fields=fields)
+    exact = await adapter.fill(
+        page, [answer("#question_32541504", "no")], documents, fields=fields, exact=True
+    )
+
+    assert loose.ok
+    [miss] = exact.fields
+    assert not miss.ok
+    assert miss.error == "the reviewed answer isn't among the options any more"
+
+
+@pytest.mark.browser
+async def test_a_board_that_thanks_in_place_is_confirmed(page: Page, ats: MockATS) -> None:
+    adapter = GenericAdapter(pace=no_pause, submit_timeout_s=5)
+    await adapter.open(page, ats.url("fetch_submit"))
+    await page.fill("#name", "Jordan Rivera")
+
+    result = await adapter.submit(page)
+
+    assert result.confirmed
+    assert result.url == ats.url("fetch_submit")
+    assert result.confirmation_text == "Thanks for applying to Acme Robotics!"
+    assert ats.last("fetch").value("name") == "Jordan Rivera"

@@ -1,0 +1,78 @@
+from collections.abc import Awaitable, Callable, Sequence
+from typing import ClassVar, Protocol
+
+from playwright.async_api import Page
+
+from teky.apply.answers import Answer, Documents
+from teky.apply.form import FieldKind, FormField
+from teky.apply.profile import Schema
+
+Pace = Callable[[], Awaitable[None]]
+
+WORKDAY_ACCOUNT = "workday requires an account"
+
+
+class FieldFill(Schema):
+    field_key: str
+    label: str
+    kind: FieldKind | None = None
+    # What the control should show once filled: the option picked, the file's name, the text.
+    expected: str | list[str]
+    # What it shows, read back from the DOM after every field was filled.
+    actual: str | list[str] | None = None
+    ok: bool = False
+    error: str | None = None
+
+
+class FillReport(Schema):
+    fields: list[FieldFill]
+
+    @property
+    def ok(self) -> bool:
+        return all(f.ok for f in self.fields)
+
+    @property
+    def mismatches(self) -> list[FieldFill]:
+        return [f for f in self.fields if not f.ok]
+
+    @property
+    def failed_uploads(self) -> dict[str, str]:
+        """In the shape `escalation.decide` takes."""
+        return {
+            f.field_key: f.error or f"{f.label}: shows {f.actual!r}, not {f.expected!r}"
+            for f in self.fields
+            if f.kind == "file" and not f.ok
+        }
+
+
+class SubmitResult(Schema):
+    confirmed: bool
+    confirmation_text: str | None = None
+    url: str
+    # False when nothing was clicked, and `blocker` says why.
+    clicked: bool = True
+    blocker: str | None = None
+
+
+class Adapter(Protocol):
+    name: ClassVar[str]
+
+    def matches(self, url: str) -> bool: ...
+
+    async def open(self, page: Page, url: str) -> None: ...
+
+    async def fields(self, page: Page) -> list[FormField]: ...
+
+    async def fill(
+        self,
+        page: Page,
+        answers: Sequence[Answer],
+        files: Documents,
+        *,
+        fields: Sequence[FormField] | None = None,
+        exact: bool = False,
+    ) -> FillReport: ...
+
+    async def submit(self, page: Page) -> SubmitResult: ...
+
+    async def detect_blockers(self, page: Page) -> list[str]: ...

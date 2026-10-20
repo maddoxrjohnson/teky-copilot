@@ -1,0 +1,408 @@
+import asyncio
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import ClassVar
+
+import structlog
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Locator, Page
+
+from teky.apply.adapters.base import WORKDAY_ACCOUNT, FieldFill, FillReport, Pace, SubmitResult
+from teky.apply.answers import Answer, Documents, FileRef, pick_option
+from teky.apply.browser import pause
+from teky.apply.escalation import CONFIRMATION, read_signals
+from teky.apply.form import FormField, clean, extract_fields
+
+log = structlog.get_logger()
+
+TEXT_KINDS = frozenset({"text", "textarea", "email", "tel", "url", "date"})
+_YES = frozenset({"yes", "true", "y", "i agree", "agree", "checked"})
+_SUBMIT_MARK = "data-teky-submit"
+
+
+class FillError(Exception):
+    pass
+
+
+# Marks the one button that would send the application, if there is exactly one. Buttons that
+# open file pickers, toggle dropdowns or pick Yes/No are type=button, so they don't count.
+_FIND_SUBMIT_JS = """([mark, words]) => {
+  const shown = (el) => el.checkVisibility({ visibilityProperty: true }) && !el.disabled;
+  const pattern = new RegExp(words, "i");
+  const text = (el) => (el.innerText || el.value || el.getAttribute("aria-label") || "").trim();
+  const typed = [...document.querySelectorAll(
+    "form button[type=submit], form input[type=submit], form button:not([type])"
+  )];
+  const named = [...document.querySelectorAll("button, input[type=submit], [role=button]")]
+    .filter((el) => pattern.test(text(el)));
+  const found = [...new Set([...typed, ...named])].filter(shown);
+  document.querySelectorAll(`[${mark}]`).forEach((el) => el.removeAttribute(mark));
+  if (found.length === 1) found[0].setAttribute(mark, "");
+  return found.map(text);
+}"""
+_SUBMIT_WORDS = r"^(submit|send)( (my|your))?( application)?$|^apply( now)?$"
+_APPLY_WORDS = r"^\s*apply( now| for this (job|position|role))?\s*$"
+_APPLY_MARK = "data-teky-apply"
+
+# Marks the lone "Apply" control that opens the form, if it can't be the one that sends it: a
+# real link, or a button outside any form on a page with nothing to fill in yet. An "Apply"
+# button on a form is usually that form's submit.
+_FIND_APPLY_JS = """([mark, words]) => {
+  const shown = (el) => el.checkVisibility({ visibilityProperty: true }) && !el.disabled;
+  const pattern = new RegExp(words, "i");
+  const text = (el) => (el.innerText || el.getAttribute("aria-label") || "").trim();
+  document.querySelectorAll(`[${mark}]`).forEach((el) => el.removeAttribute(mark));
+  const found = [...document.querySelectorAll("a[href], button, [role=button], [role=link]")]
+    .filter((el) => shown(el) && pattern.test(text(el)));
+  if (found.length !== 1) return false;
+  const [el] = found;
+  const link = el.tagName === "A" && !/^\\s*(javascript:|#)/i.test(el.getAttribute("href"));
+  const fillable = [...document.querySelectorAll(
+    "input:not([type=hidden], [type=submit], [type=button], [type=reset], [type=image]), " +
+      "select, textarea, [role=combobox], [contenteditable=true]"
+  )].some(shown);
+  if (!link && (fillable || el.closest("form") || el.form)) return false;
+  el.setAttribute(mark, "");
+  return true;
+}"""
+# Workday's own sign-in controls, rather than its data-automation-id attributes in general,
+# which other sites use as test hooks too.
+_WORKDAY_SIGN_IN = (
+    "[data-automation-id=signInContent], [data-automation-id=signInLink], "
+    "[data-automation-id=utilityButtonSignIn], [data-automation-id=createAccountLink]"
+)
+# Clicking one of these sends the form it belongs to.
+_SUBMITS_JS = "el => el.tagName === 'BUTTON' && el.type === 'submit' && !!el.form"
+
+
+@dataclass
+class GenericAdapter:
+    """Any form the generic extractor can read: a company's own careers page, or an ATS
+    without an adapter of its own. The board adapters build on it."""
+
+    pace: Pace = pause
+    submit_timeout_s: float = 20.0
+    # How long the page gets to react to an action: type-ahead suggestions, an upload's name.
+    settle_ms: float = 5000
+
+    name: ClassVar[str] = "generic"
+    # The application form, waited for after opening the page.
+    form_selector: ClassVar[str | None] = None
+    submit_selector: ClassVar[str | None] = None
+
+    def matches(self, url: str) -> bool:
+        return True
+
+    def application_url(self, url: str) -> str:
+        return url
+
+    async def open(self, page: Page, url: str) -> None:
+        await page.goto(self.application_url(url), wait_until="domcontentloaded")
+        if self.form_selector:
+            await page.locator(self.form_selector).first.wait_for(state="attached")
+            return
+        await page.wait_for_load_state("load")
+        if await page.locator("form input:visible, form textarea:visible").count():
+            return
+        await self._follow_apply(page)
+
+    async def _follow_apply(self, page: Page) -> None:
+        """A careers page that hides the form behind a single "Apply" link or button. Opening
+        must never send anything, so a control that might be a submit is left alone."""
+        if await page.evaluate(_FIND_APPLY_JS, [_APPLY_MARK, _APPLY_WORDS]):
+            await page.locator(f"[{_APPLY_MARK}]").click()
+            await page.wait_for_load_state("load")
+
+    async def fields(self, page: Page) -> list[FormField]:
+        return await extract_fields(page)
+
+    async def detect_blockers(self, page: Page) -> list[str]:
+        signals = await read_signals(page)
+        blockers = [f"{signals.captcha} challenge"] if signals.captcha else []
+        if await page.locator(_WORKDAY_SIGN_IN).count():
+            blockers.append(WORKDAY_ACCOUNT)
+        elif signals.login_wall:
+            blockers.append("the form wants a login or a new account")
+        return blockers
+
+    async def fill(
+        self,
+        page: Page,
+        answers: Sequence[Answer],
+        files: Documents,
+        *,
+        fields: Sequence[FormField] | None = None,
+        exact: bool = False,
+    ) -> FillReport:
+        """Puts every answer on the page, then reads each control back.
+
+        Filling again with the same answers changes nothing, so a retry after a partial
+        failure is safe. With `exact`, a choice is only made when the page offers the answer
+        word for word, the way it was reviewed.
+        """
+        if fields is None:
+            fields = await self.fields(page)
+        by_key = {f.key: f for f in fields}
+        current = await self._current(page)
+        planned: list[tuple[FormField, str | list[str], str | None]] = []
+        missing: list[FieldFill] = []
+        for answer in answers:
+            field = by_key.get(answer.field_key)
+            if field is None:
+                missing.append(
+                    FieldFill(
+                        field_key=answer.field_key,
+                        label=answer.field_key,
+                        expected=_wanted(answer.value),
+                        error="the field isn't on the page",
+                    )
+                )
+                continue
+            try:
+                target = await self._fill_one(
+                    page, field, answer, files, current.get(field.key), exact=exact
+                )
+                planned.append((field, target, None))
+            except (FillError, PlaywrightError, OSError) as exc:
+                reason = str(exc).splitlines()[0]
+                # The reason can quote the answer, so it stays in the report and out of logs.
+                log.info("apply.fill_failed", field=field.key, error=type(exc).__name__)
+                planned.append((field, _wanted(answer.value), reason))
+            await self.pace()
+
+        current = await self._current(page)
+        results: list[FieldFill] = []
+        for field, expected, fill_error in planned:
+            actual = await self._read_back(page, field, current.get(field.key))
+            error = fill_error
+            if error is None and not _same(field, expected, actual):
+                error = f"shows {actual!r}"
+            if (
+                error is None
+                and field.kind == "file"
+                and isinstance(expected, str)
+                and not await self.upload_shown(page, field, expected)
+            ):
+                error = f"the page doesn't show {expected} as attached"
+            results.append(
+                FieldFill(
+                    field_key=field.key,
+                    label=field.label,
+                    kind=field.kind,
+                    expected=expected,
+                    actual=actual,
+                    ok=error is None,
+                    error=error,
+                )
+            )
+        return FillReport(fields=results + missing)
+
+    async def upload_shown(self, page: Page, field: FormField, filename: str) -> bool:
+        """Whether the page itself acknowledges the attachment, beyond the input holding it."""
+        return True
+
+    async def submit(self, page: Page) -> SubmitResult:
+        button = await self._submit_button(page)
+        if isinstance(button, str):
+            return SubmitResult(confirmed=False, url=page.url, clicked=False, blocker=button)
+        await button.click()
+        return await self._outcome(page)
+
+    async def _submit_button(self, page: Page) -> Locator | str:
+        if self.submit_selector:
+            button = page.locator(self.submit_selector)
+            if await button.count() == 1:
+                return button
+        found: list[str] = await page.evaluate(_FIND_SUBMIT_JS, [_SUBMIT_MARK, _SUBMIT_WORDS])
+        if len(found) != 1:
+            names = ", ".join(repr(clean(n)) for n in found) or "none"
+            return f"no single clear submit button (found {names})"
+        return page.locator(f"[{_SUBMIT_MARK}]")
+
+    async def _outcome(self, page: Page) -> SubmitResult:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.submit_timeout_s
+        while True:
+            try:
+                await page.wait_for_load_state()
+                if (await read_signals(page)).confirmation:
+                    return SubmitResult(
+                        confirmed=True, confirmation_text=await _confirmation(page), url=page.url
+                    )
+            except PlaywrightError:
+                # The page navigated away mid-read; look again once it has settled.
+                pass
+            if loop.time() >= deadline:
+                return SubmitResult(confirmed=False, url=page.url)
+            await asyncio.sleep(0.25)
+
+    async def _current(self, page: Page) -> dict[str, str | list[str] | None]:
+        return {f.key: f.current_value for f in await extract_fields(page, probe=False)}
+
+    async def _read_back(
+        self, page: Page, field: FormField, current: str | list[str] | None
+    ) -> str | list[str] | None:
+        if field.kind in TEXT_KINDS:
+            # Exact, not whitespace-collapsed the way the extractor reports it.
+            return await page.locator(field.key).input_value()
+        if field.kind == "file":
+            return current[0] if isinstance(current, list) and len(current) == 1 else current
+        return current
+
+    async def _fill_one(
+        self,
+        page: Page,
+        field: FormField,
+        answer: Answer,
+        files: Documents,
+        current: str | list[str] | None,
+        *,
+        exact: bool = False,
+    ) -> str | list[str]:
+        """Sets one control and returns what it should then show."""
+        value = answer.value
+        if field.kind == "file":
+            if not isinstance(value, FileRef):
+                raise FillError("a file field needs a document, not text")
+            path = getattr(files, value.kind) or value.path
+            return await self._attach(page, field, Path(path))
+        if isinstance(value, FileRef):
+            raise FillError(f"a {field.kind} field can't take a document")
+
+        if field.kind in TEXT_KINDS:
+            text = value if isinstance(value, str) else ", ".join(value)
+            control = page.locator(field.key)
+            if await control.input_value() != text:
+                await control.fill(text)
+            return text
+        if field.kind == "checkbox":
+            return await self._check(page, field, value, current, exact=exact)
+        if field.kind == "combobox" and not field.options:
+            return await self._search_and_pick(page, field, _first(value), current)
+
+        option = _option(field, _first(value), exact=exact)
+        if current == option:
+            return option
+        if field.kind == "select":
+            await page.locator(field.key).select_option(label=option)
+        elif field.kind == "radio":
+            await self._choose(page, field, option)
+        else:
+            await self._pick(page, page.locator(field.key), option)
+        return option
+
+    async def _attach(self, page: Page, field: FormField, path: Path) -> str:
+        await page.locator(field.key).set_input_files(path)
+        return path.name
+
+    async def _check(
+        self,
+        page: Page,
+        field: FormField,
+        value: str | list[str],
+        current: str | list[str] | None,
+        *,
+        exact: bool,
+    ) -> list[str]:
+        values = [value] if isinstance(value, str) else value
+        if len(field.options) == 1 and not exact:
+            # A lone "I agree" box answered with its own label or a plain yes.
+            wanted = (
+                [field.options[0]]
+                if any(v == field.options[0] or v.strip().lower() in _YES for v in values)
+                else []
+            )
+        else:
+            wanted = [_option(field, v, exact=exact) for v in values]
+        if sorted(current or []) == sorted(wanted):
+            return wanted
+        for option in field.options:
+            await _option_control(page, field, option).set_checked(option in wanted)
+        return wanted
+
+    async def _choose(self, page: Page, field: FormField, option: str) -> None:
+        control = _option_control(page, field, option)
+        if await control.evaluate(_SUBMITS_JS):
+            raise FillError("its buttons would send the form, so it's left to a person")
+        if await control.evaluate("el => el.tagName") == "INPUT":
+            await control.check()
+        else:
+            # A row of buttons standing in for radios, the way Ashby draws Yes/No.
+            await control.click()
+
+    async def _pick(self, page: Page, control: Locator, option: str) -> None:
+        await control.click()
+        await _open_menu(page).get_by_role("option", name=option, exact=True).first.click()
+
+    async def _search_and_pick(
+        self, page: Page, field: FormField, value: str, current: str | list[str] | None
+    ) -> str:
+        """A search-as-you-type dropdown, like a city lookup: type the start of the answer and
+        take the suggestion that matches it."""
+        search = value.split(",", maxsplit=1)[0].strip()
+        if isinstance(current, str) and pick_option([current], [value, search]):
+            return current
+        control = page.locator(field.key)
+        await control.fill(search)
+        options = _open_menu(page).get_by_role("option")
+        try:
+            await options.first.wait_for(timeout=self.settle_ms)
+        except PlaywrightError as exc:
+            raise FillError(f"no suggestions for {search!r}") from exc
+        texts = [clean(t) for t in await options.all_inner_texts()]
+        choice = pick_option(texts, [value, search])
+        if choice is None:
+            await page.keyboard.press("Escape")
+            raise FillError(f"none of the suggestions for {search!r} fit {value!r}: {texts}")
+        await options.nth(texts.index(choice)).click()
+        return choice
+
+
+def _open_menu(page: Page) -> Locator:
+    # Not every combobox points at its menu with aria-controls; the open menu is the one shown.
+    return page.locator("[role=listbox]:visible").first
+
+
+def _first(value: str | list[str]) -> str:
+    if isinstance(value, str):
+        return value
+    if len(value) != 1:
+        raise FillError(f"expected one choice, got {value}")
+    return value[0]
+
+
+def _option_control(page: Page, field: FormField, option: str) -> Locator:
+    index = field.options.index(option)
+    if field.option_keys:
+        return page.locator(field.option_keys[index])
+    return page.locator(field.key).nth(index)
+
+
+def _option(field: FormField, value: str, *, exact: bool = False) -> str:
+    if value in field.options:
+        return value
+    if exact:
+        raise FillError("the reviewed answer isn't among the options any more")
+    option = pick_option(field.options, [value])
+    if option is None:
+        raise FillError(f"{value!r} isn't one of {field.options}")
+    return option
+
+
+def _wanted(value: str | list[str] | FileRef) -> str | list[str]:
+    return value.path.name if isinstance(value, FileRef) else value
+
+
+def _same(field: FormField, expected: str | list[str], actual: str | list[str] | None) -> bool:
+    if field.kind == "checkbox":
+        return sorted(expected) == sorted(actual or [])
+    if field.kind in TEXT_KINDS:
+        return expected == actual
+    return isinstance(actual, str) and isinstance(expected, str) and clean(actual) == expected
+
+
+async def _confirmation(page: Page) -> str | None:
+    text = await page.locator("body").inner_text()
+    lines = [line.strip() for line in text.splitlines() if CONFIRMATION.search(line)]
+    return " ".join(lines)[:500] or None
