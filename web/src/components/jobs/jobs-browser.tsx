@@ -1,0 +1,263 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useId, useState } from "react";
+
+import { ErrorState } from "@/components/error-state";
+import { Pagination } from "@/components/pagination";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import type { QueryOf } from "@/lib/api/types";
+import { formatDate } from "@/lib/format";
+import { usePageParam } from "@/lib/hooks/use-page-param";
+import { useSetSearchParams } from "@/lib/hooks/use-set-search-params";
+import { useCompanyNames } from "@/lib/queries/companies";
+import { useJobs } from "@/lib/queries/jobs";
+
+import { FitScore } from "./fit-score";
+import { PlatformBadge } from "./platform-badge";
+import { describeLocation } from "./workplace";
+
+export const JOBS_PAGE_SIZE = 25;
+
+const fitOptions = ["50", "60", "70", "80", "90"];
+const statusOptions = [
+  { value: "open", label: "Open" },
+  { value: "closed", label: "Closed" },
+  { value: "all", label: "All" },
+];
+
+type Filters = { q: string; minFit: string | null; status: string };
+
+function readFilters(params: URLSearchParams): Filters {
+  const minFit = params.get("min_fit");
+  return {
+    q: params.get("q") ?? "",
+    minFit: minFit && fitOptions.includes(minFit) ? minFit : null,
+    status: params.get("status") ?? "open",
+  };
+}
+
+function toQuery({ q, minFit, status }: Filters, offset: number): QueryOf<"/api/jobs"> {
+  return {
+    limit: JOBS_PAGE_SIZE,
+    offset,
+    ...(q && { q }),
+    ...(minFit && { min_fit_score: Number(minFit) / 100 }),
+    ...((status === "open" || status === "closed") && { status }),
+  };
+}
+
+export function JobsBrowser() {
+  const searchParams = useSearchParams();
+  const setParams = useSetSearchParams();
+  const filters = readFilters(searchParams);
+  const { offset, setOffset } = usePageParam(JOBS_PAGE_SIZE);
+  const jobs = useJobs(toQuery(filters, offset));
+  const companies = useCompanyNames();
+  const router = useRouter();
+
+  const [search, setSearch] = useState(filters.q);
+  const searchId = useId();
+
+  useEffect(() => {
+    const q = search.trim();
+    if (q === filters.q) return;
+    const timer = setTimeout(() => setParams({ q, page: null }), 300);
+    return () => clearTimeout(timer);
+  }, [search, filters.q, setParams]);
+
+  const filtered = filters.q !== "" || filters.minFit !== null || filters.status !== "open";
+
+  function clearFilters() {
+    setSearch("");
+    setParams({ q: null, min_fit: null, status: null, page: null });
+  }
+
+  return (
+    <div className="space-y-4">
+      <form
+        role="search"
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setParams({ q: search.trim(), page: null });
+        }}
+      >
+        <div className="grid w-full gap-1.5 sm:w-72">
+          <Label htmlFor={searchId}>Search titles</Label>
+          <Input
+            id={searchId}
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="e.g. backend, platform"
+            maxLength={200}
+          />
+        </div>
+        <FilterSelect
+          label="Minimum fit"
+          value={filters.minFit ?? "any"}
+          onValueChange={(value) =>
+            setParams({ min_fit: value === "any" ? null : value, page: null })
+          }
+          options={[
+            { value: "any", label: "Any" },
+            ...fitOptions.map((value) => ({ value, label: `${value}%+` })),
+          ]}
+        />
+        <FilterSelect
+          label="Status"
+          value={filters.status}
+          onValueChange={(value) =>
+            setParams({ status: value === "open" ? null : value, page: null })
+          }
+          options={statusOptions}
+        />
+        {filtered && (
+          <Button type="button" variant="ghost" onClick={clearFilters}>
+            Clear filters
+          </Button>
+        )}
+      </form>
+
+      {jobs.isError ? (
+        <ErrorState title="Couldn’t load jobs." error={jobs.error} onRetry={jobs.refetch} />
+      ) : (
+        <div className="rounded-lg border" aria-busy={jobs.isFetching}>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-28">Fit</TableHead>
+                <TableHead>Title</TableHead>
+                <TableHead>Company</TableHead>
+                <TableHead className="hidden md:table-cell">Location</TableHead>
+                <TableHead className="hidden lg:table-cell">Platform</TableHead>
+                <TableHead className="hidden sm:table-cell">Posted</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {jobs.isPending ? (
+                Array.from({ length: 6 }, (_, row) => (
+                  <TableRow key={row}>
+                    {Array.from({ length: 6 }, (_, cell) => (
+                      <TableCell key={cell} className={cell > 2 ? "hidden md:table-cell" : ""}>
+                        <Skeleton className="h-4 w-full max-w-40" />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              ) : jobs.data.items.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-muted-foreground h-32 text-center">
+                    {filtered ? "No jobs match these filters." : "No jobs discovered yet."}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                jobs.data.items.map((job) => (
+                  <TableRow
+                    key={job.id}
+                    className="cursor-pointer"
+                    // The title link is the keyboard path; this just widens the click target.
+                    onClick={(event) => {
+                      if ((event.target as HTMLElement).closest("a")) return;
+                      router.push(`/jobs/${job.id}`);
+                    }}
+                  >
+                    <TableCell>
+                      <FitScore score={job.fit_score} />
+                    </TableCell>
+                    <TableCell className="max-w-72 font-medium whitespace-normal">
+                      <Link
+                        href={`/jobs/${job.id}`}
+                        className="focus-visible:ring-ring/50 rounded-sm hover:underline focus-visible:ring-3 focus-visible:outline-none"
+                      >
+                        {job.title}
+                      </Link>
+                      {job.closed_at && (
+                        <span className="text-muted-foreground ml-2 text-xs font-normal">
+                          Closed
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {companies.data?.get(job.company_id) ?? "—"}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground hidden md:table-cell">
+                      {describeLocation(job)}
+                    </TableCell>
+                    <TableCell className="hidden lg:table-cell">
+                      {job.ats_provider ? <PlatformBadge platform={job.ats_provider} /> : "—"}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground hidden sm:table-cell">
+                      {job.posted_at ? formatDate(job.posted_at) : "—"}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+
+      {jobs.data && (
+        <Pagination
+          label="Jobs pages"
+          total={jobs.data.total}
+          limit={JOBS_PAGE_SIZE}
+          offset={offset}
+          onOffsetChange={setOffset}
+        />
+      )}
+    </div>
+  );
+}
+
+function FilterSelect({
+  label,
+  value,
+  onValueChange,
+  options,
+}: {
+  label: string;
+  value: string;
+  onValueChange: (value: string) => void;
+  options: { value: string; label: string }[];
+}) {
+  const id = useId();
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Select value={value} onValueChange={onValueChange}>
+        <SelectTrigger id={id} className="min-w-28">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}

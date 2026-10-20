@@ -1,0 +1,102 @@
+import { screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import type { ApplicationCreate } from "@/lib/api/types";
+import { makeApplication, makeCompany, makeJobDetail } from "@/test/fixtures";
+import { apiError, mockApi } from "@/test/msw";
+import { renderWithProviders } from "@/test/render";
+import { server } from "@/test/server";
+
+import { JobDetailView } from "./job-detail";
+
+function serveJob() {
+  const job = makeJobDetail({
+    title: "Platform Engineer",
+    description: "You will own the deploy pipeline.",
+    company: makeCompany({ name: "Initech" }),
+  });
+  server.use(mockApi.get("/api/jobs/{job_id}", () => job));
+  return job;
+}
+
+describe("JobDetailView", () => {
+  it("shows the description, company and where the job was seen", async () => {
+    const job = serveJob();
+    renderWithProviders(<JobDetailView id={job.id} />);
+
+    expect(await screen.findByRole("heading", { name: "Platform Engineer" })).toBeInTheDocument();
+    expect(screen.getByText("You will own the deploy pipeline.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Initech" })).toHaveAttribute(
+      "href",
+      "https://acme.com/careers",
+    );
+    expect(screen.getByRole("link", { name: /View on LinkedIn/ })).toHaveAttribute(
+      "href",
+      "https://linkedin.com/jobs/view/123",
+    );
+  });
+
+  it("creates an application for the job", async () => {
+    const job = serveJob();
+    let sent: ApplicationCreate | undefined;
+    server.use(
+      mockApi.post(
+        "/api/applications",
+        async ({ request }) => {
+          sent = (await request.json()) as ApplicationCreate;
+          return makeApplication({ id: "app-1", job_id: job.id, status: "discovered" });
+        },
+        201,
+      ),
+    );
+    const { user } = renderWithProviders(<JobDetailView id={job.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Create application" }));
+
+    expect(await screen.findByText("Application created (discovered).")).toBeInTheDocument();
+    expect(sent).toEqual({ job_id: job.id, channel: "ats" });
+    expect(screen.queryByRole("button", { name: "Create application" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View application" })).toHaveAttribute(
+      "href",
+      "/applications/app-1",
+    );
+  });
+
+  it("says so when the job already has an application", async () => {
+    const job = serveJob();
+    server.use(
+      mockApi.post("/api/applications", () =>
+        apiError(409, "conflict", `job ${job.id} already has an application`),
+      ),
+    );
+    const { user } = renderWithProviders(<JobDetailView id={job.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Create application" }));
+
+    expect(await screen.findByText("Already has an application.")).toBeInTheDocument();
+  });
+
+  it("reports other failures and lets you try again", async () => {
+    const job = serveJob();
+    server.use(
+      mockApi.post("/api/applications", () => apiError(500, "internal", "Database is down")),
+    );
+    const { user } = renderWithProviders(<JobDetailView id={job.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Create application" }));
+
+    expect(await screen.findByText("Could not create application")).toBeInTheDocument();
+    expect(screen.getByText("Database is down")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create application" })).toBeEnabled();
+  });
+
+  it("shows a not-found state for an unknown job", async () => {
+    server.use(
+      mockApi.get("/api/jobs/{job_id}", () => apiError(404, "not_found", "Job not found")),
+    );
+    renderWithProviders(<JobDetailView id="00000000-0000-4000-8000-999999999999" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Job not found");
+    expect(screen.getByRole("link", { name: "All jobs" })).toHaveAttribute("href", "/jobs");
+  });
+});

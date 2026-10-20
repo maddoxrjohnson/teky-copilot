@@ -1,0 +1,132 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { makeCompany, makeJob, page } from "@/test/fixtures";
+import { mockApi } from "@/test/msw";
+import { memoryRouter } from "@/test/navigation";
+import { renderWithProviders } from "@/test/render";
+import { server } from "@/test/server";
+
+import { JobsBrowser } from "./jobs-browser";
+
+vi.mock("next/navigation", () => import("@/test/navigation").then((m) => m.nextNavigationMock));
+
+/** Answers /api/jobs with `total` jobs and records the query of every request. */
+function serveJobs(total: number) {
+  const requests: URLSearchParams[] = [];
+  const company = makeCompany({ name: "Initech" });
+  server.use(
+    mockApi.get("/api/companies", () => page([company])),
+    mockApi.get("/api/jobs", ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      requests.push(query);
+      const offset = Number(query.get("offset"));
+      const limit = Number(query.get("limit"));
+      const count = Math.max(0, Math.min(limit, total - offset));
+      const items = Array.from({ length: count }, (_, i) =>
+        makeJob({ title: `Job ${offset + i + 1}`, company_id: company.id }),
+      );
+      return page(items, { total, limit, offset });
+    }),
+  );
+  return { requests, last: () => requests.at(-1)! };
+}
+
+describe("JobsBrowser", () => {
+  beforeEach(() => memoryRouter.reset("/jobs"));
+
+  it("queries the API with the filters in the URL", async () => {
+    memoryRouter.reset("/jobs?q=rust&min_fit=70&status=closed&page=2");
+    const jobs = serveJobs(60);
+
+    renderWithProviders(<JobsBrowser />);
+
+    expect(await screen.findByRole("link", { name: "Job 26" })).toBeInTheDocument();
+    expect(Object.fromEntries(jobs.last())).toEqual({
+      q: "rust",
+      min_fit_score: "0.7",
+      status: "closed",
+      limit: "25",
+      offset: "25",
+    });
+    expect(screen.getByLabelText("Search titles")).toHaveValue("rust");
+    expect(screen.getByText("26–50 of 60")).toBeInTheDocument();
+  });
+
+  it("defaults to open jobs and shows company names", async () => {
+    const jobs = serveJobs(3);
+    renderWithProviders(<JobsBrowser />);
+
+    const row = (await screen.findByRole("link", { name: "Job 1" })).closest("tr")!;
+    expect(within(row).getByText("Initech")).toBeInTheDocument();
+    expect(jobs.last().get("status")).toBe("open");
+    expect(jobs.last().has("q")).toBe(false);
+  });
+
+  it("writes the search to the URL and goes back to the first page", async () => {
+    memoryRouter.reset("/jobs?page=3");
+    const jobs = serveJobs(80);
+    const { user } = renderWithProviders(<JobsBrowser />);
+    await screen.findByRole("link", { name: "Job 51" });
+
+    await user.type(screen.getByLabelText("Search titles"), "platform");
+
+    await waitFor(() => expect(memoryRouter.searchParams.get("q")).toBe("platform"));
+    expect(memoryRouter.searchParams.has("page")).toBe(false);
+    await waitFor(() => expect(jobs.last().get("q")).toBe("platform"));
+    expect(jobs.last().get("offset")).toBe("0");
+  });
+
+  it("writes the minimum fit to the URL", async () => {
+    const jobs = serveJobs(3);
+    const { user } = renderWithProviders(<JobsBrowser />);
+    await screen.findByRole("link", { name: "Job 1" });
+
+    await user.click(screen.getByRole("combobox", { name: "Minimum fit" }));
+    await user.click(screen.getByRole("option", { name: "80%+" }));
+
+    expect(memoryRouter.searchParams.get("min_fit")).toBe("80");
+    await waitFor(() => expect(jobs.last().get("min_fit_score")).toBe("0.8"));
+  });
+
+  it("pages through results via the URL", async () => {
+    const jobs = serveJobs(30);
+    const { user } = renderWithProviders(<JobsBrowser />);
+    await screen.findByRole("link", { name: "Job 1" });
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(memoryRouter.searchParams.get("page")).toBe("2");
+    expect(await screen.findByRole("link", { name: "Job 26" })).toBeInTheDocument();
+    expect(jobs.last().get("offset")).toBe("25");
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Previous" }));
+    expect(memoryRouter.searchParams.has("page")).toBe(false);
+    expect(await screen.findByRole("link", { name: "Job 1" })).toBeInTheDocument();
+  });
+
+  it("clears every filter at once", async () => {
+    memoryRouter.reset("/jobs?q=rust&min_fit=90&status=all");
+    serveJobs(0);
+    const { user } = renderWithProviders(<JobsBrowser />);
+    expect(await screen.findByText("No jobs match these filters.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+
+    expect(memoryRouter.searchParams.toString()).toBe("");
+    expect(screen.getByLabelText("Search titles")).toHaveValue("");
+    expect(await screen.findByText("No jobs discovered yet.")).toBeInTheDocument();
+  });
+
+  it("opens the job when its row is clicked", async () => {
+    serveJobs(1);
+    const { user } = renderWithProviders(<JobsBrowser />);
+    const link = await screen.findByRole("link", { name: "Job 1" });
+
+    await user.click(within(link.closest("tr")!).getByText("Initech"));
+
+    expect(memoryRouter.pathname).toBe(link.getAttribute("href"));
+  });
+});
