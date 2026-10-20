@@ -1,0 +1,213 @@
+from datetime import UTC, datetime
+
+import pytest
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from teky.db.models import Company, Event, Job, JobSourceRecord
+from teky.domain.enums import AtsProvider, JobSource
+from teky.services.jobs import upsert_company, upsert_job_from_source
+from tests.factories import events_for, posting
+
+pytestmark = pytest.mark.db
+
+LONG_AGO = datetime(2000, 1, 1, tzinfo=UTC)
+
+
+async def count(db: AsyncSession, model: type[Company | Job | JobSourceRecord | Event]) -> int:
+    return await db.scalar(select(func.count()).select_from(model)) or 0
+
+
+async def sources_of(db: AsyncSession, job: Job) -> dict[JobSource, str]:
+    rows = await db.execute(
+        select(JobSourceRecord.source, JobSourceRecord.external_id).where(
+            JobSourceRecord.job_id == job.id
+        )
+    )
+    return dict(rows.all())
+
+
+async def test_upsert_company_matches_on_normalized_name(db: AsyncSession) -> None:
+    first = await upsert_company(db, "Acme, Inc.")
+    assert (await upsert_company(db, "ACME corp")).id == first.id
+    assert (await upsert_company(db, "Acme Robotics")).id != first.id
+    assert first.name == "Acme, Inc."
+
+
+async def test_non_latin_company_names_stay_apart(db: AsyncSession) -> None:
+    names = ["株式会社メルカリ", "Яндекс", "Озон", "!!!", "???"]
+    companies = [await upsert_company(db, name) for name in names]
+    assert len({c.id for c in companies}) == len(names)
+
+
+async def test_filling_a_gap_bumps_updated_at(db: AsyncSession) -> None:
+    company = await upsert_company(db, "Acme")
+    await db.execute(update(Company).values(updated_at=LONG_AGO))
+    await db.refresh(company)
+
+    assert (await upsert_company(db, "Acme")).updated_at == LONG_AGO
+    assert (await upsert_company(db, "Acme", domain="acme.com")).updated_at > LONG_AGO
+
+
+async def test_upsert_company_fills_gaps_without_overwriting(db: AsyncSession) -> None:
+    await upsert_company(db, "Acme", domain="acme.com")
+    company = await upsert_company(
+        db, "Acme", domain="evil.example", ats_provider=AtsProvider.LEVER, ats_slug="acme"
+    )
+    assert (company.domain, company.ats_provider, company.ats_slug) == (
+        "acme.com",
+        AtsProvider.LEVER,
+        "acme",
+    )
+
+
+async def test_ingesting_the_same_posting_twice_is_a_no_op(db: AsyncSession) -> None:
+    job = await upsert_job_from_source(db, posting())
+    again = await upsert_job_from_source(db, posting())
+
+    assert again.id == job.id
+    assert await count(db, Job) == 1
+    assert await count(db, Company) == 1
+    assert await count(db, JobSourceRecord) == 1
+    assert [e.kind for e in await events_for(db, job.id)] == ["discovered"]
+
+
+async def test_one_role_seen_on_many_platforms_is_one_job(db: AsyncSession) -> None:
+    greenhouse = posting(ats_provider=AtsProvider.GREENHOUSE, ats_job_id="gh-1")
+    sightings = [
+        greenhouse,
+        posting(
+            company_name="ACME",
+            title="backend engineer",
+            location="remote",
+            source=JobSource.LINKEDIN,
+            external_id="li-9",
+        ),
+        posting(
+            company_name="Acme Inc",
+            title="Backend  Engineer!",
+            source=JobSource.INDEED,
+            external_id="in-4",
+        ),
+        posting(source=JobSource.HANDSHAKE, external_id="hs-2"),
+    ]
+    jobs = [await upsert_job_from_source(db, p) for p in sightings]
+    for p in sightings:
+        await upsert_job_from_source(db, p)
+
+    assert {j.id for j in jobs} == {jobs[0].id}
+    assert await count(db, Job) == 1
+    assert await sources_of(db, jobs[0]) == {
+        JobSource.GREENHOUSE: "1",
+        JobSource.LINKEDIN: "li-9",
+        JobSource.INDEED: "in-4",
+        JobSource.HANDSHAKE: "hs-2",
+    }
+    discovered = await db.scalar(select(func.count()).where(Event.kind == "discovered"))
+    assert discovered == 1
+    [event] = await events_for(db, jobs[0].id)
+    assert event.payload == {"source": "greenhouse"}
+
+
+async def test_ats_id_wins_over_a_changed_title(db: AsyncSession) -> None:
+    job = await upsert_job_from_source(
+        db, posting(ats_provider=AtsProvider.GREENHOUSE, ats_job_id="gh-1")
+    )
+    retitled = posting(
+        title="Senior Backend Engineer", ats_provider=AtsProvider.GREENHOUSE, ats_job_id="gh-1"
+    )
+    assert (await upsert_job_from_source(db, retitled)).id == job.id
+    assert await count(db, Job) == 1
+
+
+async def test_ats_ids_are_learned_from_a_later_sighting(db: AsyncSession) -> None:
+    job = await upsert_job_from_source(db, posting(source=JobSource.LINKEDIN, external_id="li"))
+    await upsert_job_from_source(
+        db, posting(ats_provider=AtsProvider.GREENHOUSE, ats_job_id="gh-1")
+    )
+    assert (job.ats_provider, job.ats_job_id) == (AtsProvider.GREENHOUSE, "gh-1")
+
+    retitled = posting(
+        title="Staff Backend Engineer", ats_provider=AtsProvider.GREENHOUSE, ats_job_id="gh-1"
+    )
+    assert (await upsert_job_from_source(db, retitled)).id == job.id
+
+
+async def test_a_listing_follows_the_job_its_ats_id_points_at(db: AsyncSession) -> None:
+    unlinked = await upsert_job_from_source(
+        db, posting(title="Backend Eng", source=JobSource.HIRINGCAFE, external_id="hc")
+    )
+    linked = await upsert_job_from_source(
+        db, posting(ats_provider=AtsProvider.GREENHOUSE, ats_job_id="gh-1")
+    )
+
+    resighted = posting(
+        title="Backend Eng",
+        source=JobSource.HIRINGCAFE,
+        external_id="hc",
+        ats_provider=AtsProvider.GREENHOUSE,
+        ats_job_id="gh-1",
+    )
+    assert (await upsert_job_from_source(db, resighted)).id == linked.id
+    assert await sources_of(db, linked) == {JobSource.GREENHOUSE: "1", JobSource.HIRINGCAFE: "hc"}
+    assert await sources_of(db, unlinked) == {}
+
+
+async def test_a_listing_edited_on_its_platform_stays_the_same_job(db: AsyncSession) -> None:
+    job = await upsert_job_from_source(db, posting(source=JobSource.LINKEDIN, external_id="li"))
+    edited = posting(title="Backend Engineer II", source=JobSource.LINKEDIN, external_id="li")
+
+    assert (await upsert_job_from_source(db, edited)).id == job.id
+    assert await count(db, Job) == 1
+    assert await sources_of(db, job) == {JobSource.LINKEDIN: "li"}
+
+
+async def test_different_roles_stay_separate(db: AsyncSession) -> None:
+    backend = await upsert_job_from_source(db, posting())
+    frontend = await upsert_job_from_source(db, posting(title="Frontend Engineer", external_id="2"))
+    elsewhere = await upsert_job_from_source(db, posting(location="Berlin", external_id="3"))
+
+    assert len({backend.id, frontend.id, elsewhere.id}) == 3
+    assert backend.company_id == frontend.company_id == elsewhere.company_id
+
+
+async def test_external_ids_are_scoped_to_their_platform(db: AsyncSession) -> None:
+    first = await upsert_job_from_source(db, posting(source=JobSource.LINKEDIN, external_id="7"))
+    second = await upsert_job_from_source(
+        db, posting(title="Data Engineer", source=JobSource.INDEED, external_id="7")
+    )
+    assert first.id != second.id
+    assert await count(db, JobSourceRecord) == 2
+
+
+async def test_later_sightings_fill_gaps_but_never_overwrite(db: AsyncSession) -> None:
+    job = await upsert_job_from_source(db, posting(description=None))
+    posted = datetime(2026, 10, 1, tzinfo=UTC)
+
+    await upsert_job_from_source(
+        db, posting(source=JobSource.LINKEDIN, description="Build APIs", posted_at=posted)
+    )
+    await upsert_job_from_source(
+        db, posting(source=JobSource.INDEED, description="Something else", posted_at=LONG_AGO)
+    )
+
+    await db.refresh(job)
+    assert (job.description, job.posted_at) == ("Build APIs", posted)
+
+
+async def test_resighting_refreshes_the_source_record(db: AsyncSession) -> None:
+    job = await upsert_job_from_source(db, posting(raw={"v": 1}))
+    await db.execute(update(JobSourceRecord).values(seen_at=LONG_AGO))
+
+    await upsert_job_from_source(db, posting(url="https://acme.example/jobs/1", raw={"v": 2}))
+
+    row = (
+        await db.execute(
+            select(JobSourceRecord.url, JobSourceRecord.raw, JobSourceRecord.seen_at).where(
+                JobSourceRecord.job_id == job.id
+            )
+        )
+    ).one()
+    assert row.url == "https://acme.example/jobs/1"
+    assert row.raw == {"v": 2}
+    assert row.seen_at > LONG_AGO

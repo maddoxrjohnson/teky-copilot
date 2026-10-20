@@ -1,0 +1,190 @@
+import uuid
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any, assert_never
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from teky.db.models import Application, Job, OutreachDraft, ReviewItem
+from teky.domain.applications import ApplicationStatus, application_machine
+from teky.domain.enums import ApplicationChannel, EntityType, ReviewKind, ReviewStatus
+from teky.domain.outreach import OutreachStatus, outreach_machine
+from teky.services.events import record_event
+
+APPLICATION_REVIEWS = {
+    ApplicationStatus.PENDING_REVIEW: ReviewKind.APPLICATION,
+    ApplicationStatus.NEEDS_HUMAN: ReviewKind.NEEDS_HUMAN,
+}
+OUTREACH_REVIEWS = {OutreachStatus.PENDING_REVIEW: ReviewKind.OUTREACH}
+
+
+class ReviewAlreadyResolved(Exception):
+    def __init__(self, item: ReviewItem) -> None:
+        super().__init__(f"review {item.id} is already {item.status}")
+        self.item = item
+
+
+async def create_application(
+    session: AsyncSession, job: Job, channel: ApplicationChannel
+) -> Application | None:
+    """Return None when the job already has an application."""
+    stmt = (
+        insert(Application)
+        .values(job_id=job.id, status=ApplicationStatus.DISCOVERED, channel=channel)
+        .on_conflict_do_nothing(index_elements=[Application.job_id])
+        .returning(Application)
+    )
+    app = await session.scalar(stmt)
+    if app is not None:
+        record_event(session, EntityType.APPLICATION, app.id, "created", {"job_id": str(job.id)})
+    return app
+
+
+async def transition_application(
+    session: AsyncSession,
+    app: Application,
+    to: ApplicationStatus,
+    *,
+    reason: str | None = None,
+    actor: str = "system",
+) -> Application:
+    await _lock(session, app)
+    src = app.status
+    application_machine.check(src, to)
+
+    app.status = to
+    failing = to in (ApplicationStatus.FAILED, ApplicationStatus.NEEDS_HUMAN)
+    app.failure_reason = reason if failing else None
+    if to is ApplicationStatus.SUBMITTED:
+        app.submitted_at = datetime.now(UTC)
+
+    record_event(
+        session, EntityType.APPLICATION, app.id, "status_changed", _moved(src, to, reason, actor)
+    )
+    await _sync_review(session, app.id, APPLICATION_REVIEWS.get(to), reason, actor)
+    await session.flush()
+    return app
+
+
+async def transition_outreach(
+    session: AsyncSession,
+    draft: OutreachDraft,
+    to: OutreachStatus,
+    *,
+    reason: str | None = None,
+    actor: str = "system",
+) -> OutreachDraft:
+    await _lock(session, draft)
+    src = draft.status
+    outreach_machine.check(src, to)
+
+    draft.status = to
+    if to is OutreachStatus.SENT:
+        draft.sent_at = datetime.now(UTC)
+
+    record_event(
+        session, EntityType.OUTREACH, draft.id, "status_changed", _moved(src, to, reason, actor)
+    )
+    await _sync_review(session, draft.id, OUTREACH_REVIEWS.get(to), reason, actor)
+    await session.flush()
+    return draft
+
+
+async def resolve_review(
+    session: AsyncSession,
+    item: ReviewItem,
+    decision: ReviewStatus,
+    *,
+    notes: str | None = None,
+    actor: str = "human",
+) -> ReviewItem:
+    if decision not in (ReviewStatus.APPROVED, ReviewStatus.REJECTED):
+        raise ValueError(f"a review is approved or rejected, not {decision}")
+    approved = decision is ReviewStatus.APPROVED
+    # Lock the subject before the item, the same order a plain transition takes them in.
+    match item.kind:
+        case ReviewKind.APPLICATION | ReviewKind.NEEDS_HUMAN:
+            app = await session.get_one(Application, item.subject_id)
+            to_app = ApplicationStatus.APPROVED if approved else ApplicationStatus.REJECTED
+            await _lock(session, app)
+            await _claim(session, item)
+            application_machine.check(app.status, to_app)
+            _close(session, item, decision, actor, notes=notes)
+            await transition_application(session, app, to_app, reason=notes, actor=actor)
+        case ReviewKind.OUTREACH:
+            draft = await session.get_one(OutreachDraft, item.subject_id)
+            to_draft = OutreachStatus.APPROVED if approved else OutreachStatus.REJECTED
+            await _lock(session, draft)
+            await _claim(session, item)
+            outreach_machine.check(draft.status, to_draft)
+            _close(session, item, decision, actor, notes=notes)
+            await transition_outreach(session, draft, to_draft, reason=notes, actor=actor)
+        case unknown:
+            assert_never(unknown)
+    return item
+
+
+async def _claim(session: AsyncSession, item: ReviewItem) -> None:
+    await _lock(session, item)
+    if item.status is not ReviewStatus.PENDING:
+        raise ReviewAlreadyResolved(item)
+
+
+def _moved(src: StrEnum, dst: StrEnum, reason: str | None, actor: str) -> dict[str, Any]:
+    return {"from": src, "to": dst, "reason": reason, "actor": actor}
+
+
+async def _lock(session: AsyncSession, obj: Application | OutreachDraft | ReviewItem) -> None:
+    # Flush the caller's pending edits so the locking refresh doesn't discard them.
+    await session.flush()
+    await session.refresh(obj, with_for_update=True)
+
+
+async def _sync_review(
+    session: AsyncSession,
+    subject_id: uuid.UUID,
+    kind: ReviewKind | None,
+    reason: str | None,
+    actor: str,
+) -> None:
+    pending = await session.scalar(
+        select(ReviewItem)
+        .where(ReviewItem.subject_id == subject_id, ReviewItem.status == ReviewStatus.PENDING)
+        .with_for_update()
+    )
+    if pending is not None:
+        if pending.kind is kind:
+            return
+        _close(session, pending, ReviewStatus.DISMISSED, actor)
+        await session.flush()
+    if kind is None:
+        return
+
+    item = ReviewItem(id=uuid.uuid4(), kind=kind, subject_id=subject_id, reason=reason)
+    session.add(item)
+    record_event(
+        session,
+        EntityType.REVIEW_ITEM,
+        item.id,
+        "opened",
+        {"kind": kind, "subject_id": str(subject_id)},
+    )
+
+
+def _close(
+    session: AsyncSession,
+    item: ReviewItem,
+    status: ReviewStatus,
+    actor: str,
+    *,
+    notes: str | None = None,
+) -> None:
+    item.status = status
+    item.resolved_at = datetime.now(UTC)
+    if notes is not None:
+        item.notes = notes
+    record_event(
+        session, EntityType.REVIEW_ITEM, item.id, "resolved", {"status": status, "actor": actor}
+    )

@@ -1,0 +1,143 @@
+from typing import Any
+
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from teky.db.models import Company, Job, JobSourceRecord
+from teky.domain.enums import AtsProvider, EntityType
+from teky.domain.jobs import JobPosting, normalize_company_name
+from teky.services.events import record_event
+
+
+async def upsert_company(
+    session: AsyncSession,
+    name: str,
+    *,
+    domain: str | None = None,
+    ats_provider: AtsProvider | None = None,
+    ats_slug: str | None = None,
+    careers_url: str | None = None,
+) -> Company:
+    normalized = normalize_company_name(name)
+    known: dict[str, Any] = {
+        "domain": domain,
+        "ats_provider": ats_provider,
+        "ats_slug": ats_slug,
+        "careers_url": careers_url,
+    }
+    company = await _company_named(session, normalized)
+    if company is None:
+        created: Company | None = await session.scalar(
+            insert(Company)
+            .values(name=name, normalized_name=normalized, **known)
+            .on_conflict_do_nothing(index_elements=[Company.normalized_name])
+            .returning(Company)
+        )
+        if created is not None:
+            return created
+        company = await _company_named(session, normalized)
+        assert company is not None
+
+    # Later sightings only fill gaps; they never overwrite what is already known. Rows with
+    # nothing to fill are left unlocked so concurrent ingests don't queue up on them.
+    gaps = {
+        col: func.coalesce(getattr(Company, col), value)
+        for col, value in known.items()
+        if value is not None and getattr(company, col) is None
+    }
+    if not gaps:
+        return company
+    filled = update(Company).where(Company.id == company.id).values(gaps).returning(Company)
+    return (await session.scalars(filled, execution_options={"populate_existing": True})).one()
+
+
+async def upsert_job_from_source(session: AsyncSession, posting: JobPosting) -> Job:
+    company = await upsert_company(session, posting.company_name, ats_provider=posting.ats_provider)
+    job = await _find_job(session, posting)
+    if job is None:
+        job = await _insert_job(session, company, posting)
+    else:
+        job.description = job.description or posting.description
+        job.posted_at = job.posted_at or posting.posted_at
+        job.location = job.location or posting.location
+        if job.ats_job_id is None and posting.ats_job_id is not None:
+            job.ats_provider = posting.ats_provider
+            job.ats_job_id = posting.ats_job_id
+
+    seen = insert(JobSourceRecord).values(
+        job_id=job.id,
+        source=posting.source,
+        external_id=posting.external_id,
+        url=posting.url,
+        raw=posting.raw,
+    )
+    # job_id is re-pointed too: an ATS id learned later can resolve the listing to another job.
+    refreshed = {
+        "job_id": seen.excluded.job_id,
+        "url": seen.excluded.url,
+        "raw": seen.excluded.raw,
+        "seen_at": func.now(),
+        "updated_at": func.now(),
+    }
+    await session.execute(
+        seen.on_conflict_do_update(
+            index_elements=[JobSourceRecord.source, JobSourceRecord.external_id], set_=refreshed
+        )
+    )
+    return job
+
+
+async def _company_named(session: AsyncSession, normalized: str) -> Company | None:
+    return await session.scalar(select(Company).where(Company.normalized_name == normalized))
+
+
+async def _find_job(session: AsyncSession, posting: JobPosting) -> Job | None:
+    if posting.ats_provider and posting.ats_job_id:
+        job = await session.scalar(
+            select(Job).where(
+                Job.ats_provider == posting.ats_provider, Job.ats_job_id == posting.ats_job_id
+            )
+        )
+        if job is not None:
+            return job
+    # A platform's own listing id outlives edits to the title or location it was keyed on.
+    job = await session.scalar(
+        select(Job)
+        .join(JobSourceRecord)
+        .where(
+            JobSourceRecord.source == posting.source,
+            JobSourceRecord.external_id == posting.external_id,
+        )
+    )
+    if job is not None:
+        return job
+    return await session.scalar(select(Job).where(Job.dedupe_key == posting.dedupe_key))
+
+
+async def _insert_job(session: AsyncSession, company: Company, posting: JobPosting) -> Job:
+    # No conflict target: a concurrent ingest can win on dedupe_key or on the ATS id.
+    stmt = (
+        insert(Job)
+        .values(
+            company_id=company.id,
+            title=posting.title,
+            location=posting.location,
+            workplace=posting.workplace,
+            description=posting.description,
+            apply_url=posting.apply_url,
+            ats_provider=posting.ats_provider,
+            ats_job_id=posting.ats_job_id,
+            posted_at=posting.posted_at,
+            dedupe_key=posting.dedupe_key,
+        )
+        .on_conflict_do_nothing()
+        .returning(Job)
+    )
+    job = await session.scalar(stmt)
+    if job is None:
+        job = await _find_job(session, posting)
+        assert job is not None
+        return job
+    record_event(session, EntityType.JOB, job.id, "discovered", {"source": posting.source})
+    return job
