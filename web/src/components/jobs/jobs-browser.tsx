@@ -32,6 +32,7 @@ import { useSetSearchParams } from "@/lib/hooks/use-set-search-params";
 import { useCompanyNames } from "@/lib/queries/companies";
 import { useJobs } from "@/lib/queries/jobs";
 
+import { AddDescriptionDialog, needsDescription } from "./add-description";
 import { FitScore } from "./fit-score";
 import { JobPlatforms } from "./platform-badge";
 import { describeLocation } from "./workplace";
@@ -45,7 +46,12 @@ const statusOptions = [
   { value: "all", label: "All" },
 ];
 
-type Filters = { q: string; minFit: string | null; status: string };
+const viewOptions = [
+  { value: "all", label: "All jobs" },
+  { value: "needs_description", label: "Needs description" },
+];
+
+type Filters = { q: string; minFit: string | null; status: string; view: string };
 
 function readFilters(params: URLSearchParams): Filters {
   const minFit = params.get("min_fit");
@@ -53,16 +59,18 @@ function readFilters(params: URLSearchParams): Filters {
     q: params.get("q") ?? "",
     minFit: minFit && fitOptions.includes(minFit) ? minFit : null,
     status: params.get("status") ?? "open",
+    view: params.get("view") === "needs_description" ? "needs_description" : "all",
   };
 }
 
-function toQuery({ q, minFit, status }: Filters, offset: number): QueryOf<"/api/jobs"> {
+function toQuery({ q, minFit, status, view }: Filters, offset: number): QueryOf<"/api/jobs"> {
   return {
     limit: JOBS_PAGE_SIZE,
     offset,
     ...(q && { q }),
     ...(minFit && { min_fit_score: Number(minFit) / 100 }),
     ...((status === "open" || status === "closed") && { status }),
+    ...(view === "needs_description" && { needs_description: true }),
   };
 }
 
@@ -93,11 +101,13 @@ export function JobsBrowser() {
     return () => clearTimeout(timer);
   }, [search, filters.q, setParams]);
 
-  const filtered = filters.q !== "" || filters.minFit !== null || filters.status !== "open";
+  const waiting = filters.view === "needs_description";
+  const filtered =
+    filters.q !== "" || filters.minFit !== null || filters.status !== "open" || waiting;
 
   function clearFilters() {
     setSearch("");
-    setParams({ q: null, min_fit: null, status: null, page: null });
+    setParams({ q: null, min_fit: null, status: null, view: null, page: null });
   }
 
   return (
@@ -140,12 +150,27 @@ export function JobsBrowser() {
           }
           options={statusOptions}
         />
+        <FilterSelect
+          label="Show"
+          value={filters.view}
+          onValueChange={(value) => setParams({ view: value === "all" ? null : value, page: null })}
+          options={viewOptions}
+        />
         {filtered && (
           <Button type="button" variant="ghost" onClick={clearFilters}>
             Clear filters
           </Button>
         )}
       </form>
+
+      {waiting && (
+        <p className="text-muted-foreground max-w-prose text-sm">
+          Alert emails name a job but leave out its description, and Teky never opens the boards
+          they link to. These are scored from the title alone, best first. Add a description, by
+          pasting it or with the extension’s “Send this job to Teky”, and Teky rescores the job and
+          applies if it fits.
+        </p>
+      )}
 
       {jobs.isError ? (
         <ErrorState title="Couldn’t load jobs." error={jobs.error} onRetry={jobs.refetch} />
@@ -176,7 +201,11 @@ export function JobsBrowser() {
               ) : jobs.data.items.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={6} className="text-muted-foreground h-32 text-center">
-                    {filtered ? "No jobs match these filters." : "No jobs discovered yet."}
+                    {waiting
+                      ? "No job is waiting for a description."
+                      : filtered
+                        ? "No jobs match these filters."
+                        : "No jobs discovered yet."}
                   </TableCell>
                 </TableRow>
               ) : (
@@ -186,12 +215,15 @@ export function JobsBrowser() {
                     className="cursor-pointer"
                     // The title link is the keyboard path; this just widens the click target.
                     onClick={(event) => {
-                      if ((event.target as HTMLElement).closest("a")) return;
+                      const target = event.target as HTMLElement;
+                      // Clicks in the description dialog bubble here through its portal.
+                      if (!event.currentTarget.contains(target)) return;
+                      if (target.closest("a, button")) return;
                       router.push(`/jobs/${job.id}`);
                     }}
                   >
                     <TableCell>
-                      <FitScore score={job.fit_score} />
+                      <FitScore score={job.fit_score} provisional={job.fit_provisional} />
                     </TableCell>
                     <TableCell className="max-w-72 font-medium whitespace-normal">
                       <Link
@@ -204,6 +236,12 @@ export function JobsBrowser() {
                         <span className="text-muted-foreground ml-2 text-xs font-normal">
                           Closed
                         </span>
+                      )}
+                      {needsDescription(job) && (
+                        <div className="mt-1 flex flex-wrap items-center gap-2 font-normal">
+                          <span className="text-muted-foreground text-xs">Needs description</span>
+                          <AddDescriptionDialog job={job} />
+                        </div>
                       )}
                     </TableCell>
                     <TableCell className="text-muted-foreground">

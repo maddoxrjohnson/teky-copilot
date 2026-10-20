@@ -3,7 +3,7 @@ import { http, HttpResponse, type HttpResponseResolver } from "msw";
 import { API_URL } from "@/lib/api/client";
 import type { paths } from "@/lib/api/schema";
 
-type Method = "get" | "post" | "patch" | "delete";
+type Method = "get" | "post" | "put" | "patch" | "delete";
 type PathsWith<M extends Method> = {
   [P in keyof paths]: paths[P][M] extends { responses: unknown } ? P : never;
 }[keyof paths];
@@ -45,6 +45,7 @@ function typed<M extends Method>(method: M) {
 export const mockApi = {
   get: typed("get"),
   post: typed("post"),
+  put: typed("put"),
   patch: typed("patch"),
   delete: typed("delete"),
 };

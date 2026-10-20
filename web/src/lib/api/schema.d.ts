@@ -127,6 +127,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/jobs/{job_id}/description": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Put Description
+     * @description Add the description an alert left out, pasted from the listing. The job is rescored with
+     *     it and, if it clears the bar and the daily cap allows, becomes an application.
+     */
+    put: operations["put_description_api_jobs__job_id__description_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/applications": {
     parameters: {
       query?: never;
@@ -705,6 +726,47 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/copilot/jobs/match": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Match Job
+     * @description The job still waiting for a description that this page is the listing for: by the job id
+     *     in its URL, or else by a close title and company.
+     */
+    post: operations["match_job_api_copilot_jobs_match_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/copilot/jobs/{job_id}/description": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Job Description
+     * @description The description the user sent from the listing they have open, with one click.
+     */
+    put: operations["job_description_api_copilot_jobs__job_id__description_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/copilot/applications/{application_id}/answers": {
     parameters: {
       query?: never;
@@ -1205,6 +1267,34 @@ export interface components {
        */
       outreach_per_day: number;
     };
+    /** DescriptionIn */
+    DescriptionIn: {
+      /** Text */
+      text: string;
+      /**
+       * Source
+       * @default pasted
+       * @enum {string}
+       */
+      source: "pasted" | "extension";
+    };
+    /** DescriptionSaved */
+    DescriptionSaved: {
+      /**
+       * Job Id
+       * Format: uuid
+       */
+      job_id: string;
+      /** Chars */
+      chars: number;
+      /** Rescore Queued */
+      rescore_queued: boolean;
+    };
+    /**
+     * DescriptionSource
+     * @enum {string}
+     */
+    DescriptionSource: "ats" | "alert" | "pasted" | "extension";
     /** DiscoverQueued */
     DiscoverQueued: {
       /**
@@ -1563,10 +1653,20 @@ export interface components {
        */
       scored: number;
       /**
+       * Rescored
+       * @default 0
+       */
+      rescored: number;
+      /**
        * Below Min
        * @default 0
        */
       below_min: number;
+      /**
+       * Needs Description
+       * @default 0
+       */
+      needs_description: number;
       /**
        * Jobs Failed
        * @default 0
@@ -1616,6 +1716,11 @@ export interface components {
       closed_at: string | null;
       /** Fit Score */
       fit_score: number | null;
+      /** Fit Provisional */
+      fit_provisional: boolean;
+      /** Has Description */
+      has_description: boolean;
+      description_source: components["schemas"]["DescriptionSource"] | null;
       /**
        * Created At
        * Format: date-time
@@ -1628,6 +1733,22 @@ export interface components {
       company: components["schemas"]["CompanyOut"];
       /** Sources */
       sources: components["schemas"]["JobSourceOut"][];
+    };
+    /** JobMatchOut */
+    JobMatchOut: {
+      /**
+       * Job Id
+       * Format: uuid
+       */
+      job_id: string;
+      /** Title */
+      title: string;
+      /** Company */
+      company: string;
+      /** Fit Score */
+      fit_score: number | null;
+      /** Confidence */
+      confidence: number;
     };
     /** JobOut */
     JobOut: {
@@ -1657,6 +1778,11 @@ export interface components {
       closed_at: string | null;
       /** Fit Score */
       fit_score: number | null;
+      /** Fit Provisional */
+      fit_provisional: boolean;
+      /** Has Description */
+      has_description: boolean;
+      description_source: components["schemas"]["DescriptionSource"] | null;
       /**
        * Created At
        * Format: date-time
@@ -1760,6 +1886,16 @@ export interface components {
       body: string;
       /** Note Fits */
       note_fits: boolean;
+    };
+    /**
+     * ListingDescription
+     * @description The description text the extension read off the listing the user has open.
+     */
+    ListingDescription: {
+      /** Text */
+      text: string;
+      /** Page Url */
+      page_url: string;
     };
     /** MasterResume */
     MasterResume: {
@@ -2981,6 +3117,7 @@ export interface operations {
         status?: ("open" | "closed") | null;
         company_id?: string | null;
         min_fit_score?: number | null;
+        needs_description?: boolean | null;
         q?: string | null;
         limit?: number;
         offset?: number;
@@ -3039,6 +3176,59 @@ export interface operations {
       cookie?: never;
     };
     requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobDetail"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  put_description_api_jobs__job_id__description_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DescriptionIn"];
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {
@@ -4910,6 +5100,128 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["MatchOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  match_job_api_copilot_jobs_match_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MatchRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobMatchOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  job_description_api_copilot_jobs__job_id__description_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ListingDescription"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DescriptionSaved"];
         };
       };
       /** @description Unauthorized */

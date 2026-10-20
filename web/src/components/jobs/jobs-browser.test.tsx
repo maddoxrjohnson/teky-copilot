@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { makeCompany, makeJob, page } from "@/test/fixtures";
+import { makeCompany, makeJob, makeJobDetail, page } from "@/test/fixtures";
 import { mockApi } from "@/test/msw";
 import { memoryRouter } from "@/test/navigation";
 import { renderWithProviders } from "@/test/render";
@@ -153,5 +153,58 @@ describe("JobsBrowser", () => {
     await user.click(within(link.closest("tr")!).getByText("Initech"));
 
     expect(memoryRouter.pathname).toBe(link.getAttribute("href"));
+  });
+
+  it("lists the jobs waiting for a description and takes one pasted in", async () => {
+    memoryRouter.reset("/jobs?view=needs_description");
+    const company = makeCompany({ name: "Initech" });
+    const waiting = makeJob({
+      title: "Platform Engineer",
+      company_id: company.id,
+      fit_score: 0.72,
+      fit_provisional: true,
+      has_description: false,
+      description_source: null,
+      apply_url: "https://www.linkedin.com/jobs/view/4012345678/",
+    });
+    const queries: URLSearchParams[] = [];
+    let sent: unknown;
+    server.use(
+      mockApi.get("/api/companies", () => page([company])),
+      mockApi.get("/api/jobs", ({ request }) => {
+        queries.push(new URL(request.url).searchParams);
+        return page([waiting]);
+      }),
+      mockApi.put("/api/jobs/{job_id}/description", async ({ request }) => {
+        sent = await request.json();
+        return makeJobDetail({ ...waiting, has_description: true, description: "pasted" });
+      }),
+    );
+    const { user } = renderWithProviders(<JobsBrowser />);
+
+    const row = (await screen.findByRole("link", { name: "Platform Engineer" })).closest("tr")!;
+    expect(queries.at(-1)?.get("needs_description")).toBe("true");
+    expect(within(row).getByText("provisional")).toBeInTheDocument();
+    expect(within(row).getByText("Needs description")).toBeInTheDocument();
+
+    await user.click(within(row).getByRole("button", { name: "Add description" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("link", { name: /Open listing/ })).toHaveAttribute(
+      "href",
+      "https://www.linkedin.com/jobs/view/4012345678/",
+    );
+    const save = within(dialog).getByRole("button", { name: "Save description" });
+    const box = within(dialog).getByLabelText("Job description");
+    await user.type(box, "Too short");
+    expect(save).toBeDisabled();
+    await user.clear(box);
+    await user.click(box);
+    await user.paste("You will run the platform. ".repeat(10));
+    await user.click(save);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(sent).toEqual({ text: "You will run the platform. ".repeat(10), source: "pasted" });
+    // Typing in the dialog never counted as a click on the row behind it.
+    expect(memoryRouter.pathname).toBe("/jobs");
   });
 });

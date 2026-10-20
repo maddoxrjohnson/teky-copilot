@@ -153,4 +153,38 @@ describe("JobDetailView", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Job not found");
     expect(screen.getByRole("link", { name: "All jobs" })).toHaveAttribute("href", "/jobs");
   });
+
+  it("asks for a description before a job from an alert can be applied to", async () => {
+    const job = makeJobDetail({
+      title: "Platform Engineer",
+      description: null,
+      has_description: false,
+      fit_provisional: true,
+      fit_score: 0.64,
+    });
+    server.use(mockApi.get("/api/jobs/{job_id}", () => job));
+    renderWithProviders(<JobDetailView id={job.id} />);
+
+    expect(await screen.findByLabelText("Job description")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create application" })).not.toBeInTheDocument();
+    expect(screen.getAllByText("provisional")).not.toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Save description" })).toBeDisabled();
+  });
+
+  it("offers no paste box for a job without a provisional score", async () => {
+    // Ruled out by its title, or already held by an application made before.
+    const job = makeJobDetail({
+      description: null,
+      has_description: false,
+      fit_provisional: false,
+      fit_score: 0,
+    });
+    server.use(mockApi.get("/api/jobs/{job_id}", () => job));
+    renderWithProviders(<JobDetailView id={job.id} />);
+
+    expect(
+      await screen.findByText("No description was captured for this posting."),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Job description")).not.toBeInTheDocument();
+  });
 });

@@ -1,6 +1,15 @@
 import { cn } from "@/lib/utils";
 
-export function FitScore({ score, className }: { score: number | null; className?: string }) {
+export function FitScore({
+  score,
+  provisional = false,
+  className,
+}: {
+  score: number | null;
+  /** Scored without a description, from the title, company and location alone. */
+  provisional?: boolean;
+  className?: string;
+}) {
   if (score === null) {
     return <span className="text-muted-foreground text-xs">Unscored</span>;
   }
@@ -21,6 +30,14 @@ export function FitScore({ score, className }: { score: number | null; className
         {percent}
         <span className="sr-only">% fit</span>
       </span>
+      {provisional && (
+        <span
+          className="text-muted-foreground text-xs italic"
+          title="Scored from the title alone; a description will rescore it"
+        >
+          provisional
+        </span>
+      )}
     </div>
   );
 }

@@ -10,6 +10,7 @@ export type Job = Schemas["JobOut"];
 export type JobSource = Schemas["JobSource"];
 export type AtsProvider = Schemas["AtsProvider"];
 export type JobDetail = Schemas["JobDetail"];
+export type DescriptionIn = Schemas["DescriptionIn"];
 export type Application = Schemas["ApplicationOut"];
 export type ApplicationExists = Schemas["ApplicationExists"];
 export type ApplicationCreate = Schemas["ApplicationCreate"];

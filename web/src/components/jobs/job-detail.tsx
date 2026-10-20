@@ -14,6 +14,7 @@ import type { JobDetail } from "@/lib/api/types";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { useJob } from "@/lib/queries/jobs";
 
+import { AddDescriptionForm, needsDescription } from "./add-description";
 import { CreateApplicationButton } from "./create-application-button";
 import { FitScore } from "./fit-score";
 import { PlatformBadge, platformLabel } from "./platform-badge";
@@ -47,6 +48,9 @@ export function JobDetailView({ id }: { id: string }) {
 }
 
 function JobDetailContent({ job }: { job: JobDetail }) {
+  // Not a job that's unscored, ruled out, or already held by an application: the backend
+  // would refuse a description for those.
+  const waiting = needsDescription(job);
   return (
     <>
       <BackLink />
@@ -79,7 +83,7 @@ function JobDetailContent({ job }: { job: JobDetail }) {
                 <span className="sr-only">(opens in a new tab)</span>
               </a>
             </Button>
-            <CreateApplicationButton jobId={job.id} />
+            {job.has_description && <CreateApplicationButton jobId={job.id} />}
           </>
         }
       />
@@ -89,7 +93,16 @@ function JobDetailContent({ job }: { job: JobDetail }) {
           <h2 id="job-description" className="mb-3 text-sm font-medium">
             Description
           </h2>
-          {job.description ? (
+          {waiting ? (
+            <div className="max-w-prose space-y-3">
+              <p className="text-muted-foreground text-sm">
+                The alert only named this job, so it’s scored from the title and Teky won’t apply
+                until it has a description. Paste it from the listing, or open the listing and use
+                the extension’s “Send this job to Teky”.
+              </p>
+              <AddDescriptionForm job={job} />
+            </div>
+          ) : job.description ? (
             <div className="max-w-prose text-sm leading-relaxed whitespace-pre-wrap">
               {job.description}
             </div>
@@ -109,7 +122,7 @@ function JobDetailContent({ job }: { job: JobDetail }) {
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
                 <dt className="text-muted-foreground">Fit</dt>
                 <dd>
-                  <FitScore score={job.fit_score} />
+                  <FitScore score={job.fit_score} provisional={job.fit_provisional} />
                 </dd>
                 <dt className="text-muted-foreground">Status</dt>
                 <dd>
