@@ -8,11 +8,7 @@ import { queryKeys } from "./keys";
 
 type ReviewItemsQuery = QueryOf<"/api/review-items">;
 
-/**
- * The one pending list the queue, workspace and outreach drawer all read, so a decision made in
- * one shows up in the others without a refetch. The endpoint caps a page at 200 and can't filter
- * by subject, so a longer queue would hide items from the per-subject lookup.
- */
+/** The queue shows one page of pending items, as many as the endpoint returns at once. */
 export const PENDING_REVIEW = { status: "pending", limit: 200 } as const;
 
 export function useReviewItems(query: ReviewItemsQuery = {}) {
@@ -24,11 +20,8 @@ export function useReviewItems(query: ReviewItemsQuery = {}) {
 
 /** The pending review item for an application or outreach draft, if there is one. */
 export function usePendingReviewItemFor(subjectId: string, kind?: ReviewKind) {
-  const query = useReviewItems(PENDING_REVIEW);
-  const item = query.data?.items.find(
-    (review) => review.subject_id === subjectId && (kind === undefined || review.kind === kind),
-  );
-  return { ...query, item };
+  const query = useReviewItems({ status: "pending", subject_id: subjectId, ...(kind && { kind }) });
+  return { ...query, item: query.data?.items[0] };
 }
 
 export function usePendingReviewCount() {

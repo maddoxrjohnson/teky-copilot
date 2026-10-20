@@ -19,14 +19,12 @@ import type { OutreachStatus } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
 import { usePageParam } from "@/lib/hooks/use-page-param";
 import { useSetSearchParams } from "@/lib/hooks/use-set-search-params";
-import { useOutreachDrafts } from "@/lib/queries/outreach-drafts";
+import { useOutreachDraft, useOutreachDrafts } from "@/lib/queries/outreach-drafts";
 
 import { ChannelBadge, OutreachStatusBadge, headline } from "./badges";
 import { OutreachDrawer } from "./outreach-drawer";
 
 const PAGE_SIZE = 25;
-// Drafts linked from the review queue may sit beyond the first page of their tab.
-const PENDING_DRAFTS = { status: "pending_review", limit: 200 } as const;
 
 const tabs: { value: OutreachStatus | "all"; label: string }[] = [
   { value: "pending_review", label: "Pending review" },
@@ -105,10 +103,9 @@ function DraftList({
     ...(status !== "all" && { status }),
   });
   const onPage = drafts.data?.items.find((draft) => draft.id === openId);
-  const pending = useOutreachDrafts(PENDING_DRAFTS, {
-    enabled: openId !== null && drafts.isSuccess && !onPage,
-  });
-  const open = onPage ?? pending.data?.items.find((draft) => draft.id === openId) ?? null;
+  // Drafts linked from the review queue may not be on this page or tab.
+  const linked = useOutreachDraft(openId !== null && drafts.isSuccess && !onPage ? openId : null);
+  const open = onPage ?? linked.data ?? null;
 
   if (drafts.isError) {
     return (
@@ -128,6 +125,7 @@ function DraftList({
             <TableRow>
               <TableHead className="w-24">Channel</TableHead>
               <TableHead>Message</TableHead>
+              <TableHead className="hidden lg:table-cell">To</TableHead>
               <TableHead className="hidden sm:table-cell">Status</TableHead>
               <TableHead className="hidden md:table-cell">Updated</TableHead>
             </TableRow>
@@ -142,6 +140,9 @@ function DraftList({
                   <TableCell>
                     <Skeleton className="h-4 w-full max-w-80" />
                   </TableCell>
+                  <TableCell className="hidden lg:table-cell">
+                    <Skeleton className="h-4 w-28" />
+                  </TableCell>
                   <TableCell className="hidden sm:table-cell">
                     <Skeleton className="h-5 w-20" />
                   </TableCell>
@@ -152,7 +153,7 @@ function DraftList({
               ))
             ) : drafts.data.items.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={4} className="text-muted-foreground h-32 text-center">
+                <TableCell colSpan={5} className="text-muted-foreground h-32 text-center">
                   {status === "pending_review"
                     ? "No outreach is waiting on you."
                     : "No outreach drafts here."}
@@ -180,6 +181,12 @@ function DraftList({
                       {headline(draft)}
                     </button>
                     <p className="text-muted-foreground truncate text-xs">{draft.body}</p>
+                  </TableCell>
+                  <TableCell className="hidden lg:table-cell">
+                    <span className="block">{draft.recipient.full_name}</span>
+                    <span className="text-muted-foreground block text-xs">
+                      {draft.recipient.company_name}
+                    </span>
                   </TableCell>
                   <TableCell className="hidden sm:table-cell">
                     <OutreachStatusBadge status={draft.status} />

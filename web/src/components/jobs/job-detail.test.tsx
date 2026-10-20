@@ -1,4 +1,5 @@
 import { screen } from "@testing-library/react";
+import { HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { ApplicationCreate } from "@/lib/api/types";
@@ -62,7 +63,33 @@ describe("JobDetailView", () => {
     );
   });
 
-  it("says so when the job already has an application", async () => {
+  it("links to the application the job already has", async () => {
+    const job = serveJob();
+    server.use(
+      mockApi.post("/api/applications", () =>
+        HttpResponse.json(
+          {
+            detail: `job ${job.id} already has an application`,
+            code: "conflict",
+            application_id: "app-9",
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    const { user } = renderWithProviders(<JobDetailView id={job.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Create application" }));
+
+    expect(await screen.findByText("Already has an application.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View application" })).toHaveAttribute(
+      "href",
+      "/applications/app-9",
+    );
+    expect(screen.queryByText("Could not create application")).not.toBeInTheDocument();
+  });
+
+  it("falls back to the list when the conflict doesn't name the application", async () => {
     const job = serveJob();
     server.use(
       mockApi.post("/api/applications", () =>
@@ -73,7 +100,10 @@ describe("JobDetailView", () => {
 
     await user.click(await screen.findByRole("button", { name: "Create application" }));
 
-    expect(await screen.findByText("Already has an application.")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "View applications" })).toHaveAttribute(
+      "href",
+      "/applications",
+    );
   });
 
   it("reports other failures and lets you try again", async () => {

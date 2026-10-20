@@ -15,6 +15,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** The full error body, for the few errors that carry more than {detail, code}. */
+    readonly body: unknown = null,
   ) {
     super(message);
     this.name = "ApiError";
@@ -32,6 +34,7 @@ export async function unwrap<T>(result: Result<T> | Promise<Result<T>>): Promise
       response.status,
       typeof body.code === "string" ? body.code : "http_error",
       typeof body.detail === "string" ? body.detail : response.statusText || "Request failed",
+      error ?? null,
     );
   }
   return data as T;

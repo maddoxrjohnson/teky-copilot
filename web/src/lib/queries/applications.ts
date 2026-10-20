@@ -1,8 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { api, unwrap } from "@/lib/api/client";
-import type { ApplicationCreate, ApplicationStatus, QueryOf } from "@/lib/api/types";
+import { ApiError, api, unwrap } from "@/lib/api/client";
+import type {
+  ApplicationCreate,
+  ApplicationExists,
+  ApplicationStatus,
+  QueryOf,
+} from "@/lib/api/types";
 
 import { queryKeys } from "./keys";
 
@@ -21,10 +26,9 @@ export function useApplications(query: QueryOf<"/api/applications"> = {}) {
   });
 }
 
-export function useApplication(id: string, { enabled = true }: { enabled?: boolean } = {}) {
+export function useApplication(id: string) {
   return useQuery({
     queryKey: queryKeys.applications.detail(id),
-    enabled,
     queryFn: ({ signal }) =>
       unwrap(
         api.GET("/api/applications/{application_id}", {
@@ -47,6 +51,16 @@ export function useCreateApplication() {
         queryClient.invalidateQueries({ queryKey: queryKeys.reviewItems.all }),
       ]),
   });
+}
+
+/**
+ * Whether a create failed because the job already has an application, and which one. The id is
+ * missing only when two creates raced.
+ */
+export function applicationConflict(error: unknown): { existingId: string | null } | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  const body = error.body as Partial<ApplicationExists> | null;
+  return { existingId: body?.application_id ?? null };
 }
 
 export function useTailorApplication() {

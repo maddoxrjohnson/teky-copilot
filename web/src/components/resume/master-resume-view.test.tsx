@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { makeMasterResume } from "@/test/fixtures";
+import { makeMasterResume, makeResumeVersion } from "@/test/fixtures";
 import { mockApi } from "@/test/msw";
 import { memoryRouter } from "@/test/navigation";
 import { renderWithProviders } from "@/test/render";
@@ -30,14 +30,13 @@ describe("MasterResumeView", () => {
   it("highlights the facts a resume version used", async () => {
     memoryRouter.reset("/resume?version=11111111-1111-4111-8111-111111111111");
     server.use(
-      mockApi.get("/api/resume-versions/{version_id}", ({ params }) => ({
-        id: String(params.version_id),
-        job_id: null,
-        source_fact_ids: ["acme-latency"],
-        verified: true,
-        created_at: "2026-10-19T12:00:00Z",
-        updated_at: "2026-10-19T12:00:00Z",
-      })),
+      mockApi.get("/api/resume-versions/{version_id}", ({ params }) =>
+        makeResumeVersion({
+          id: String(params.version_id),
+          source_fact_ids: ["acme-latency"],
+          created_at: "2026-10-19T12:00:00Z",
+        }),
+      ),
     );
     renderWithProviders(<MasterResumeView />);
 

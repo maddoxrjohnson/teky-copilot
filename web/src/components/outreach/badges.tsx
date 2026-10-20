@@ -37,7 +37,7 @@ export function OutreachStatusBadge({ status }: { status: OutreachStatus }) {
   return <Badge variant={variant}>{statusLabels[status]}</Badge>;
 }
 
-export function headline(draft: OutreachDraft) {
+export function headline(draft: Pick<OutreachDraft, "subject" | "channel">) {
   if (draft.subject) return draft.subject;
   return draft.channel === "linkedin" ? "LinkedIn message" : "(no subject)";
 }

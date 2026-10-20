@@ -23,7 +23,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import type { OutreachDraft } from "@/lib/api/types";
+import type { OutreachDraft, Recipient } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
 import {
   useApproveReviewItem,
@@ -65,6 +65,10 @@ export function OutreachDrawer({
             <SheetDescription>Updated {formatDateTime(draft.updated_at)}</SheetDescription>
           </SheetHeader>
 
+          <div>
+            <p className="text-muted-foreground mb-1 text-xs font-medium">To</p>
+            <RecipientCard recipient={draft.recipient} />
+          </div>
           {draft.channel === "email" && (
             <div>
               <p className="text-muted-foreground mb-1 text-xs font-medium">Subject</p>
@@ -144,6 +148,8 @@ function DraftDecision({ draft, onDecided }: { draft: OutreachDraft; onDecided: 
   }
 
   const channel = draft.channel === "email" ? "an email" : "a LinkedIn message";
+  const { recipient } = draft;
+  const address = draft.channel === "email" ? recipient.email : recipient.linkedin_url;
 
   return (
     <SheetFooter className="flex-row justify-end gap-2">
@@ -161,7 +167,9 @@ function DraftDecision({ draft, onDecided }: { draft: OutreachDraft; onDecided: 
           <DialogHeader>
             <DialogTitle>Approve this outreach?</DialogTitle>
             <DialogDescription>
-              Teky will send “{headline(draft)}” as {channel}
+              Teky will send “{headline(draft)}” as {channel} to {recipient.full_name}
+              {recipient.title ? `, ${recipient.title}` : ""} at {recipient.company_name}
+              {address ? ` (${address})` : ""}
               {draft.scheduled_for ? ` on ${formatDateTime(draft.scheduled_for)}` : ""}.
             </DialogDescription>
           </DialogHeader>
@@ -207,5 +215,36 @@ function DraftDecision({ draft, onDecided }: { draft: OutreachDraft; onDecided: 
         }
       />
     </SheetFooter>
+  );
+}
+
+function RecipientCard({ recipient }: { recipient: Recipient }) {
+  return (
+    <div className="text-sm">
+      <p className="font-medium">{recipient.full_name}</p>
+      <p className="text-muted-foreground">
+        {[recipient.title, recipient.company_name].filter(Boolean).join(" · ")}
+      </p>
+      {(recipient.email || recipient.linkedin_url) && (
+        <p className="text-muted-foreground flex flex-wrap gap-x-3">
+          {recipient.email && (
+            <a href={`mailto:${recipient.email}`} className="hover:underline">
+              {recipient.email}
+            </a>
+          )}
+          {recipient.linkedin_url && (
+            <a
+              href={recipient.linkedin_url}
+              target="_blank"
+              rel="noreferrer"
+              className="hover:underline"
+            >
+              LinkedIn profile
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          )}
+        </p>
+      )}
+    </div>
   );
 }

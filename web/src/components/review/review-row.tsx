@@ -5,9 +5,8 @@ import Link from "next/link";
 import { useId, type Ref } from "react";
 
 import { Button } from "@/components/ui/button";
-import type { Application, ReviewItem } from "@/lib/api/types";
+import type { ReviewItem } from "@/lib/api/types";
 import { formatDateTime, timeAgo } from "@/lib/format";
-import { useApplication } from "@/lib/queries/applications";
 import { cn } from "@/lib/utils";
 
 import { ReviewSubject } from "./review-subject";
@@ -20,13 +19,14 @@ export function hrefFor(item: ReviewItem) {
 
 /**
  * Why the queue won't approve this item in one keystroke, or null if it can. Stuck items need a
- * look in the workspace, and the backend refuses applications without a tailored resume.
+ * look in the workspace, and the backend refuses deleted subjects and applications without a
+ * tailored resume.
  */
-export function approvalBlocker(item: ReviewItem, application: Application | undefined) {
+export function approvalBlocker(item: ReviewItem) {
   if (item.kind === "needs_human") return "Teky got stuck here. Open it to sort it out.";
-  if (item.kind === "application") {
-    if (!application) return "Still loading this application.";
-    if (!application.resume_version_id) return "Needs a tailored resume before approval.";
+  if (!item.subject) return "There's nothing left to approve.";
+  if (item.subject.type === "application" && !item.subject.resume_version_id) {
+    return "Needs a tailored resume before approval.";
   }
   return null;
 }
@@ -48,8 +48,7 @@ export function ReviewRow({
   onApprove: () => void;
   onReject: () => void;
 }) {
-  const application = useApplication(item.subject_id, { enabled: item.kind !== "outreach" });
-  const blocker = approvalBlocker(item, application.data);
+  const blocker = approvalBlocker(item);
   const blockerId = useId();
   const stuck = item.kind === "needs_human";
 
@@ -70,7 +69,7 @@ export function ReviewRow({
         {item.reason && (
           <p className="text-sm text-orange-800 dark:text-orange-300">{item.reason}</p>
         )}
-        {blocker && !application.isPending && (
+        {blocker && (
           <p id={blockerId} className="text-muted-foreground text-xs">
             {blocker}
           </p>

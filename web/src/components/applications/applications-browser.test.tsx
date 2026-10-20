@@ -1,8 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { makeApplication, makeJobDetail, page } from "@/test/fixtures";
-import { apiError, mockApi } from "@/test/msw";
+import { makeApplication, page } from "@/test/fixtures";
+import { mockApi } from "@/test/msw";
 import { memoryRouter } from "@/test/navigation";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
@@ -14,6 +14,7 @@ vi.mock("next/navigation", () => import("@/test/navigation").then((m) => m.nextN
 /** Answers /api/applications with `total` rows whose jobs are titled by position. */
 function serveApplications(total: number) {
   const requests: URLSearchParams[] = [];
+  let jobRequests = 0;
   server.use(
     mockApi.get("/api/applications", ({ request }) => {
       const query = new URL(request.url).searchParams;
@@ -21,16 +22,23 @@ function serveApplications(total: number) {
       const offset = Number(query.get("offset"));
       const limit = Number(query.get("limit"));
       const count = Math.max(0, Math.min(limit, total - offset));
-      const items = Array.from({ length: count }, (_, i) =>
-        makeApplication({ job_id: `job-${offset + i + 1}` }),
-      );
+      const items = Array.from({ length: count }, (_, i) => {
+        const application = makeApplication();
+        const job = {
+          ...application.job,
+          title: `Role ${offset + i + 1}`,
+          company_name: "Initech",
+        };
+        return { ...application, job };
+      });
       return page(items, { total, limit, offset });
     }),
-    mockApi.get("/api/jobs/{job_id}", ({ params }) =>
-      makeJobDetail({ id: String(params.job_id), title: `Role ${params.job_id}` }),
-    ),
+    mockApi.get("/api/jobs/{job_id}", () => {
+      jobRequests += 1;
+      return new Response(null, { status: 500 });
+    }),
   );
-  return { last: () => requests.at(-1)! };
+  return { last: () => requests.at(-1)!, jobRequests: () => jobRequests };
 }
 
 describe("ApplicationsBrowser", () => {
@@ -41,7 +49,7 @@ describe("ApplicationsBrowser", () => {
     const applications = serveApplications(30);
     const { user } = renderWithProviders(<ApplicationsBrowser />);
 
-    expect(await screen.findByRole("link", { name: "Role job-26" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Role 26" })).toBeInTheDocument();
     expect(applications.last().get("offset")).toBe("25");
 
     await user.click(screen.getByRole("combobox", { name: "Status" }));
@@ -89,11 +97,13 @@ describe("ApplicationsBrowser", () => {
     expect(await screen.findByText("No needs human applications.")).toBeInTheDocument();
   });
 
-  it("says so when a row's job can't be loaded", async () => {
-    serveApplications(1);
-    server.use(mockApi.get("/api/jobs/{job_id}", () => apiError(500, "boom", "Server error")));
+  it("names each row's job from the list alone", async () => {
+    const applications = serveApplications(2);
     renderWithProviders(<ApplicationsBrowser />);
 
-    expect(await screen.findByRole("link", { name: "Job unavailable" })).toBeInTheDocument();
+    const row = (await screen.findByRole("link", { name: "Role 1" })).closest("tr")!;
+    expect(within(row).getByText("Initech")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Role 2" })).toBeInTheDocument();
+    expect(applications.jobRequests()).toBe(0);
   });
 });

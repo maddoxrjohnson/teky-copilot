@@ -9,6 +9,7 @@ import {
   makeMasterResume,
   makeResumeVersion,
   makeReviewItem,
+  makeTailoredSnapshot,
   page,
 } from "@/test/fixtures";
 import { apiError, mockApi } from "@/test/msw";
@@ -17,11 +18,22 @@ import { server } from "@/test/server";
 
 import { ApplicationWorkspace } from "./application-workspace";
 
-function seed(overrides: Partial<Application> = {}) {
+function seed(overrides: Partial<Application> = {}, { tailored = true } = {}) {
   const job = makeJobDetail({ title: "Backend Engineer", apply_url: "https://acme.com/jobs/42" });
-  const version = makeResumeVersion({ job_id: job.id, source_fact_ids: ["acme-latency"] });
+  const version = makeResumeVersion({
+    job_id: job.id,
+    source_fact_ids: ["acme-latency", "acme-oncall"],
+    tailored: tailored ? makeTailoredSnapshot() : null,
+  });
   const application = makeApplication({
     job_id: job.id,
+    job: {
+      id: job.id,
+      title: job.title,
+      company_name: job.company.name,
+      apply_url: job.apply_url,
+      fit_score: job.fit_score,
+    },
     resume_version_id: version.id,
     answers: {
       sponsorship: { question: "Will you need visa sponsorship?", value: false, confidence: 0.95 },
@@ -31,8 +43,7 @@ function seed(overrides: Partial<Application> = {}) {
     ...overrides,
   });
   const item = makeReviewItem({ subject_id: application.id });
-  // Another application's pending item, listed first so a sloppy lookup picks it.
-  const decoy = makeReviewItem();
+  const reviewQueries: URLSearchParams[] = [];
   const events = [
     makeEvent({ entity_id: application.id, kind: "created", created_at: "2026-10-18T09:00:00Z" }),
     makeEvent({
@@ -57,30 +68,39 @@ function seed(overrides: Partial<Application> = {}) {
     ),
     mockApi.get("/api/resume-versions/{version_id}", () => version),
     mockApi.get("/api/resume/master", () => makeMasterResume()),
-    mockApi.get("/api/review-items", ({ request }) =>
-      new URL(request.url).searchParams.get("status") === "pending"
-        ? page([decoy, item])
-        : page([]),
-    ),
+    mockApi.get("/api/review-items", ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      reviewQueries.push(query);
+      return query.get("status") === "pending" && query.get("subject_id") === application.id
+        ? page([item])
+        : page([]);
+    }),
   );
-  return { application, item, job };
+  return { application, item, job, reviewQueries };
 }
 
 describe("ApplicationWorkspace", () => {
   it("lays out the job, resume changes, answers and timeline", async () => {
-    const { application } = seed();
+    const { application, reviewQueries } = seed();
     renderWithProviders(<ApplicationWorkspace id={application.id} />);
 
     expect(
       await screen.findByRole("heading", { level: 1, name: "Backend Engineer" }),
     ).toBeVisible();
-    expect(screen.getByRole("link", { name: /View posting/ })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: /View posting/ })).toHaveAttribute(
       "href",
       "https://acme.com/jobs/42",
     );
 
     const latency = (await screen.findByText("Cut p99 latency by 40%")).closest("li")!;
-    expect(within(latency).getByText("Reworded")).toBeInTheDocument();
+    expect(within(latency).getByText("Rewritten")).toBeInTheDocument();
+    expect(latency).toHaveTextContent("Cut p99 API latency by 40% with Redis caching");
+    const oncall = screen.getByText("Ran the on-call rotation").closest("li")!;
+    expect(within(oncall).getByText("Fallback")).toBeInTheDocument();
+    expect(Object.fromEntries(reviewQueries[0])).toEqual({
+      status: "pending",
+      subject_id: application.id,
+    });
 
     const salary = screen.getByText("Expected salary").closest("tr")!;
     expect(salary).toHaveAttribute("data-low-confidence");
@@ -144,6 +164,17 @@ describe("ApplicationWorkspace", () => {
     expect(await screen.findByText("Needs a tailored resume before approval.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
+  });
+
+  it("explains a version tailored before bullets were recorded", async () => {
+    const { application } = seed({}, { tailored: false });
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(await screen.findByText(/there is no diff/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View on master resume" })).toHaveAttribute(
+      "href",
+      `/resume?version=${application.resume_version_id}`,
+    );
   });
 
   it("re-tailors and reports a conflict", async () => {

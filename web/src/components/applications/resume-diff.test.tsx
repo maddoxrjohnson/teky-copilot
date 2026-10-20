@@ -1,8 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { diffResume, findTailorReport } from "@/lib/resume-diff";
-import { makeEvent, makeMasterResume, makeResumeVersion } from "@/test/fixtures";
+import { diffResume, unreadableFacts } from "@/lib/resume-diff";
+import { makeEvent, makeMasterResume, makeTailoredSnapshot } from "@/test/fixtures";
 
 import { ResumeDiff } from "./resume-diff";
 
@@ -45,84 +45,155 @@ const master = makeMasterResume({
   ],
 });
 
-// Tailoring ranked the project above the internship and reworded one bullet in each.
-const version = makeResumeVersion({
-  source_fact_ids: ["teky-agent", "acme-oncall", "acme-latency"],
-  verified: false,
+// Tailoring ranked the project above the internship, rewrote one bullet, had one rewrite
+// rejected, and the one-page fit cut a project bullet and the whole cafe job.
+const bullets = [
+  {
+    entry_id: "proj-teky",
+    fact_id: "teky-agent",
+    text: "Built an autonomous job search agent in Python",
+    fact_text: "Built a job search agent",
+    rewritten: true,
+    fallback_reason: null,
+  },
+  {
+    entry_id: "exp-acme",
+    fact_id: "acme-oncall",
+    text: "Ran the on-call rotation",
+    fact_text: "Ran the on-call rotation",
+    rewritten: false,
+    fallback_reason: "unsupported: ownership: the fact doesn't say they led it",
+  },
+  {
+    entry_id: "exp-acme",
+    fact_id: "acme-latency",
+    text: "Cut p99 latency by 40%",
+    fact_text: "Cut p99 latency by 40%",
+    rewritten: false,
+    fallback_reason: null,
+  },
+];
+const snapshot = makeTailoredSnapshot({
+  resume: {
+    job_id: null,
+    skills: {},
+    entries: [
+      { entry_id: "proj-teky", bullets: [bullets[0]] },
+      { entry_id: "exp-acme", bullets: [bullets[1], bullets[2]] },
+    ],
+  },
+  bullets,
+  dropped_fact_ids: ["teky-pdf", "cafe-latte"],
+  dropped_entry_ids: ["exp-cafe"],
 });
 
-const report = findTailorReport(
-  [
-    makeEvent({ kind: "created" }),
-    makeEvent({
-      kind: "resume_tailored",
-      payload: {
-        resume_version_id: version.id,
-        rewritten: ["teky-agent", "acme-latency"],
-        reverted: ["acme-oncall"],
-        dropped_fact_ids: ["teky-pdf", "cafe-latte"],
-        dropped_entry_ids: ["exp-cafe"],
-        missing_from_pdf: ["acme-latency"],
-        violations: [{ fact_id: "acme-oncall", kind: "added_claim", detail: "said 'led'" }],
-      },
-    }),
-  ],
-  version.id,
-);
-
 describe("diffResume", () => {
-  it("orders entries and bullets the way tailoring ranked them", () => {
-    const entries = diffResume(master, version, report);
+  it("keeps tailoring's order and sorts out what changed", () => {
+    const diff = diffResume(master, snapshot, new Set(["acme-latency"]));
 
-    expect(entries.map((e) => [e.id, e.change])).toEqual([
-      ["proj-teky", "included"],
-      ["exp-acme", "included"],
-      ["exp-cafe", "cut"],
+    expect(diff.entries.map((e) => e.id)).toEqual(["proj-teky", "exp-acme"]);
+    expect(diff.entries[1].bullets.map((b) => [b.factId, b.change, b.unreadable])).toEqual([
+      ["acme-oncall", "fallback", false],
+      ["acme-latency", "kept", true],
     ]);
-    expect(entries[1].bullets.map((b) => [b.id, b.change])).toEqual([
-      ["acme-oncall", "reverted"],
-      ["acme-latency", "reworded"],
-      ["acme-docs", "unused"],
+    expect(diff.entries[0].bullets[0]).toMatchObject({
+      change: "rewritten",
+      text: "Built an autonomous job search agent in Python",
+      original: "Built a job search agent",
+    });
+    expect(diff.dropped).toEqual([
+      {
+        id: "exp-cafe",
+        title: "Barista, Corner Cafe",
+        subtitle: "2022 – 2023",
+        whole: true,
+        facts: [{ id: "cafe-latte", text: "Made 200 lattes a day" }],
+      },
+      {
+        id: "proj-teky",
+        title: "Teky",
+        subtitle: "Python, Next.js",
+        whole: false,
+        facts: [{ id: "teky-pdf", text: "Compiled resumes with LaTeX" }],
+      },
     ]);
-    expect(entries[0].bullets.map((b) => b.change)).toEqual(["reworded", "cut"]);
-    expect(entries[1].bullets[0].violations).toEqual(["added_claim: said 'led'"]);
   });
 
-  it("without a report, only tells used facts from unused ones", () => {
-    const entries = diffResume(master, version, null);
-    const changes = entries.flatMap((e) => e.bullets.map((b) => b.change));
-    expect(new Set(changes)).toEqual(new Set(["kept", "unused"]));
-    expect(entries.find((e) => e.id === "exp-cafe")?.change).toBe("unused");
+  it("falls back to ids for entries the master no longer has", () => {
+    const diff = diffResume(
+      makeMasterResume({ experience: [], projects: [] }),
+      makeTailoredSnapshot({ dropped_fact_ids: ["gone-fact"] }),
+    );
+    expect(diff.entries[0].title).toBe("exp-acme");
+    expect(diff.dropped[0].facts).toEqual([{ id: "gone-fact", text: "gone-fact" }]);
   });
+});
 
-  it("ignores reports for other versions", () => {
-    expect(
-      findTailorReport([makeEvent({ kind: "resume_tailored", payload: {} })], version.id),
-    ).toBeNull();
+describe("unreadableFacts", () => {
+  it("reads the latest report for this version only", () => {
+    const events = [
+      makeEvent({ kind: "created" }),
+      makeEvent({
+        kind: "resume_tailored",
+        payload: { resume_version_id: "v1", missing_from_pdf: ["old"] },
+      }),
+      makeEvent({
+        kind: "resume_tailored",
+        payload: { resume_version_id: "v1", missing_from_pdf: ["acme-latency", 7] },
+      }),
+      makeEvent({
+        kind: "resume_tailored",
+        payload: { resume_version_id: "v2", missing_from_pdf: ["other"] },
+      }),
+    ];
+    expect(unreadableFacts(events, "v1")).toEqual(new Set(["acme-latency"]));
+    expect(unreadableFacts(events, "v3")).toEqual(new Set());
   });
 });
 
 describe("ResumeDiff", () => {
-  it("marks rewrites, cuts and unreadable bullets", () => {
-    render(<ResumeDiff entries={diffResume(master, version, report)} report={report} />);
+  it("shows rewrites side by side, fallbacks with their reason, and cuts", () => {
+    render(<ResumeDiff diff={diffResume(master, snapshot, new Set(["acme-latency"]))} />);
+
+    const agent = screen.getByText("Rewritten").closest("li")!;
+    expect(within(agent).getByText("Original").nextElementSibling).toHaveTextContent(
+      "Built a job search agent",
+    );
+    expect(within(agent).getByText("On the page").nextElementSibling).toHaveTextContent(
+      "Built an autonomous job search agent in Python",
+    );
+    expect([...agent.querySelectorAll("ins")].map((node) => node.textContent?.trim())).toEqual([
+      "an autonomous",
+      "in Python",
+    ]);
+    expect([...agent.querySelectorAll("del")].map((node) => node.textContent?.trim())).toEqual([
+      "a",
+    ]);
+
+    const oncall = screen.getByText("Ran the on-call rotation").closest("li")!;
+    expect(oncall).toHaveAttribute("data-change", "fallback");
+    expect(within(oncall).getByText("Fallback")).toBeInTheDocument();
+    expect(within(oncall).getByText(/ownership: the fact doesn't say they led it/)).toBeVisible();
 
     const latency = screen.getByText("Cut p99 latency by 40%").closest("li")!;
-    expect(within(latency).getByText("Reworded")).toBeInTheDocument();
     expect(within(latency).getByText("Not readable in PDF")).toBeInTheDocument();
 
-    const compiled = screen.getByText("Compiled resumes with LaTeX").closest("li")!;
-    expect(compiled).toHaveAttribute("data-change", "cut");
-    expect(within(compiled).getByText("Cut to fit one page")).toBeInTheDocument();
+    const cut = screen.getByRole("region", { name: "Cut to fit one page" });
+    expect(within(cut).getByText("Compiled resumes with LaTeX").closest("li")).toHaveAttribute(
+      "data-change",
+      "cut",
+    );
+    expect(within(cut).getByText("Whole entry cut")).toBeInTheDocument();
 
-    expect(screen.getByText("Whole entry cut to fit one page")).toBeInTheDocument();
-    expect(screen.getByText(/doesn’t return the tailored wording/)).toBeInTheDocument();
-    expect(screen.getByText("2 reworded")).toBeInTheDocument();
-    expect(screen.getByText("2 cut to fit one page")).toBeInTheDocument();
+    const summary = screen.getByRole("list", { name: "Summary of changes" });
+    expect(summary).toHaveTextContent("1 kept as written");
+    expect(summary).toHaveTextContent("1 rewritten");
+    expect(summary).toHaveTextContent("1 fell back to the original");
+    expect(summary).toHaveTextContent("2 cut to fit one page");
   });
 
-  it("explains what it can't tell without a tailoring report", () => {
-    render(<ResumeDiff entries={diffResume(master, version, null)} report={null} />);
-    expect(screen.getByText(/No tailoring report was found/)).toBeInTheDocument();
-    expect(screen.getByText("1 entry not used for this job")).toBeInTheDocument();
+  it("leaves out the cut section when nothing was cut", () => {
+    render(<ResumeDiff diff={diffResume(makeMasterResume(), makeTailoredSnapshot())} />);
+    expect(screen.queryByRole("region", { name: "Cut to fit one page" })).not.toBeInTheDocument();
   });
 });

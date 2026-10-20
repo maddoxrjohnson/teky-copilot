@@ -1,165 +1,108 @@
-import type { Event, MasterResume, ResumeVersion } from "@/lib/api/types";
+import type { Event, MasterResume, TailoredSnapshot } from "@/lib/api/types";
 
-/**
- * What tailoring did to one master fact:
- * kept as written, reworded, reworded then reverted by the guard, cut to fit one page, or never
- * picked for this job.
- */
-export type BulletChange = "kept" | "reworded" | "reverted" | "cut" | "unused";
+/** Kept as written, reworded, or reworded but rejected so the original went on the page. */
+export type BulletChange = "kept" | "rewritten" | "fallback";
 
 export type DiffBullet = {
-  id: string;
+  factId: string;
+  /** What is on the page. */
   text: string;
+  /** The master resume's wording. */
+  original: string;
   change: BulletChange;
+  fallbackReason: string | null;
   unreadable: boolean;
-  violations: string[];
 };
 
-export type DiffEntry = {
-  id: string;
-  title: string;
-  subtitle: string;
-  change: "included" | "cut" | "unused";
-  bullets: DiffBullet[];
-};
+type Heading = { id: string; title: string; subtitle: string };
 
-/** The payload of a `resume_tailored` event, read defensively since events are untyped JSON. */
-export type TailorReport = {
-  versionId: string;
-  attempts: number | null;
-  rewritten: string[];
-  reverted: string[];
-  droppedFactIds: string[];
-  droppedEntryIds: string[];
-  missingFromPdf: string[];
-  violations: { factId: string | null; kind: string; detail: string }[];
-};
+export type DiffEntry = Heading & { bullets: DiffBullet[] };
 
-/** The latest resume_tailored report for this version, or null. */
-export function findTailorReport(events: Event[], versionId: string): TailorReport | null {
-  const reports = events.filter((e) => e.kind === "resume_tailored").map(parseReport);
-  return reports.findLast((r) => r.versionId === versionId) ?? null;
-}
+/** An entry the one-page fit cut from, whole or just some of its bullets. */
+export type DroppedEntry = Heading & { whole: boolean; facts: { id: string; text: string }[] };
 
-function parseReport(event: Event): TailorReport {
-  const p = event.payload;
-  return {
-    versionId: typeof p.resume_version_id === "string" ? p.resume_version_id : "",
-    attempts: typeof p.attempts === "number" ? p.attempts : null,
-    rewritten: strings(p.rewritten),
-    reverted: strings(p.reverted),
-    droppedFactIds: strings(p.dropped_fact_ids),
-    droppedEntryIds: strings(p.dropped_entry_ids),
-    missingFromPdf: strings(p.missing_from_pdf),
-    violations: (Array.isArray(p.violations) ? p.violations : []).flatMap((v) =>
-      v && typeof v === "object"
-        ? [
-            {
-              factId: typeof v.fact_id === "string" ? v.fact_id : null,
-              kind: String(v.kind ?? "violation"),
-              detail: String(v.detail ?? ""),
-            },
-          ]
-        : [],
-    ),
-  };
-}
-
-function strings(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
-}
-
-const ENTRY_ORDER = { included: 0, cut: 1, unused: 2 } as const;
-const BULLET_ORDER: Record<BulletChange, number> = {
-  kept: 0,
-  reworded: 0,
-  reverted: 0,
-  cut: 1,
-  unused: 2,
-};
+export type ResumeDiff = { entries: DiffEntry[]; dropped: DroppedEntry[] };
 
 /**
- * Lines up every experience and project fact in the master resume against a tailored version.
- * Entries and bullets on the page come first, in the order tailoring ranked them.
+ * Lines a tailored version up against the master resume: the entries on the page in the order
+ * tailoring ranked them, then what the one-page fit cut. The master only supplies headings and
+ * the text of cut bullets, so a fact or entry it no longer has shows up under its id.
  */
 export function diffResume(
   master: MasterResume,
-  version: ResumeVersion,
-  report: TailorReport | null,
-): DiffEntry[] {
-  const rank = new Map(version.source_fact_ids.map((id, index) => [id, index]));
-  const rewritten = new Set(report?.rewritten);
-  const reverted = new Set(report?.reverted);
-  const dropped = new Set(report?.droppedFactIds);
-  const droppedEntries = new Set(report?.droppedEntryIds);
-  const unreadable = new Set(report?.missingFromPdf);
-
-  function changeOf(id: string): BulletChange {
-    if (rank.has(id)) {
-      if (rewritten.has(id)) return "reworded";
-      if (reverted.has(id)) return "reverted";
-      return "kept";
-    }
-    return dropped.has(id) ? "cut" : "unused";
-  }
-
-  const sources = [
-    ...master.experience.map((job) => ({
+  snapshot: TailoredSnapshot,
+  unreadable: ReadonlySet<string> = new Set(),
+): ResumeDiff {
+  const headings = new Map<string, Heading>();
+  const facts = new Map<string, { entryId: string; text: string }>();
+  for (const job of master.experience) {
+    headings.set(job.id, {
       id: job.id,
       title: `${job.role}, ${job.org}`,
       subtitle: `${job.start} – ${job.end}`,
-      facts: job.bullets,
-    })),
-    ...master.projects.map((project) => ({
+    });
+    for (const fact of job.bullets) facts.set(fact.id, { entryId: job.id, text: fact.text });
+  }
+  for (const project of master.projects) {
+    headings.set(project.id, {
       id: project.id,
       title: project.name,
       subtitle: project.tech.join(", "),
-      facts: project.bullets,
-    })),
-  ];
+    });
+    for (const fact of project.bullets)
+      facts.set(fact.id, { entryId: project.id, text: fact.text });
+  }
+  const heading = (id: string) => headings.get(id) ?? { id, title: id, subtitle: "" };
 
-  const byRank = (id: string) => rank.get(id) ?? Number.MAX_SAFE_INTEGER;
+  const entries = snapshot.resume.entries.map((entry): DiffEntry => ({
+    ...heading(entry.entry_id),
+    bullets: snapshot.bullets
+      .filter((bullet) => bullet.entry_id === entry.entry_id)
+      .map((bullet) => ({
+        factId: bullet.fact_id,
+        text: bullet.text,
+        original: bullet.fact_text,
+        change: bullet.fallback_reason ? "fallback" : bullet.rewritten ? "rewritten" : "kept",
+        fallbackReason: bullet.fallback_reason,
+        unreadable: unreadable.has(bullet.fact_id),
+      })),
+  }));
 
-  return sources
-    .map((source): DiffEntry => {
-      const bullets = source.facts
-        .map((fact) => ({
-          id: fact.id,
-          text: fact.text,
-          change: changeOf(fact.id),
-          unreadable: unreadable.has(fact.id),
-          violations: (report?.violations ?? [])
-            .filter((v) => v.factId === fact.id)
-            .map((v) => `${v.kind}: ${v.detail}`),
-        }))
-        .sort(
-          (a, b) => BULLET_ORDER[a.change] - BULLET_ORDER[b.change] || byRank(a.id) - byRank(b.id),
-        );
-      const included = bullets.some((b) => rank.has(b.id));
-      return {
-        id: source.id,
-        title: source.title,
-        subtitle: source.subtitle,
-        change: included ? "included" : droppedEntries.has(source.id) ? "cut" : "unused",
-        bullets,
-      };
-    })
-    .sort(
-      (a, b) =>
-        ENTRY_ORDER[a.change] - ENTRY_ORDER[b.change] ||
-        Math.min(...a.bullets.map((x) => byRank(x.id))) -
-          Math.min(...b.bullets.map((x) => byRank(x.id))),
-    );
+  const dropped = new Map<string, DroppedEntry>();
+  const droppedEntry = (id: string) => {
+    let entry = dropped.get(id);
+    if (!entry) {
+      entry = { ...heading(id), whole: snapshot.dropped_entry_ids.includes(id), facts: [] };
+      dropped.set(id, entry);
+    }
+    return entry;
+  };
+  for (const id of snapshot.dropped_entry_ids) droppedEntry(id);
+  for (const id of snapshot.dropped_fact_ids) {
+    const fact = facts.get(id);
+    droppedEntry(fact?.entryId ?? "unknown").facts.push({ id, text: fact?.text ?? id });
+  }
+
+  return { entries, dropped: [...dropped.values()] };
 }
 
-export function countChanges(entries: DiffEntry[]) {
-  const counts: Record<BulletChange, number> = {
-    kept: 0,
-    reworded: 0,
-    reverted: 0,
-    cut: 0,
-    unused: 0,
-  };
+export function countChanges({ entries, dropped }: ResumeDiff) {
+  const counts = { kept: 0, rewritten: 0, fallback: 0, cut: 0 };
   for (const entry of entries) for (const bullet of entry.bullets) counts[bullet.change] += 1;
+  for (const entry of dropped) counts.cut += entry.facts.length;
   return counts;
+}
+
+/**
+ * Facts the ATS-readability check couldn't find in this version's PDF. Only the version's
+ * `resume_tailored` event records them.
+ */
+export function unreadableFacts(events: Event[], versionId: string): Set<string> {
+  const report = events.findLast(
+    (event) => event.kind === "resume_tailored" && event.payload.resume_version_id === versionId,
+  );
+  const missing = report?.payload.missing_from_pdf;
+  return new Set(
+    Array.isArray(missing) ? missing.filter((id): id is string => typeof id === "string") : [],
+  );
 }

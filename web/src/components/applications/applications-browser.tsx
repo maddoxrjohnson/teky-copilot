@@ -27,7 +27,6 @@ import { humanize, timeAgo } from "@/lib/format";
 import { usePageParam } from "@/lib/hooks/use-page-param";
 import { useSetSearchParams } from "@/lib/hooks/use-set-search-params";
 import { useApplications } from "@/lib/queries/applications";
-import { useJob } from "@/lib/queries/jobs";
 
 import { ApplicationStatusBadge } from "./application-status-badge";
 
@@ -139,7 +138,7 @@ export function ApplicationsBrowser() {
 }
 
 function ApplicationRow({ application }: { application: Application }) {
-  const { data: job, isError } = useJob(application.job_id);
+  const { job } = application;
 
   return (
     <TableRow>
@@ -148,9 +147,9 @@ function ApplicationRow({ application }: { application: Application }) {
           href={`/applications/${application.id}`}
           className="focus-visible:ring-ring/50 block truncate rounded-sm font-medium hover:underline focus-visible:ring-3 focus-visible:outline-none"
         >
-          {job?.title ?? (isError ? "Job unavailable" : "Loading…")}
+          {job.title}
         </Link>
-        <span className="text-muted-foreground block truncate text-xs">{job?.company.name}</span>
+        <span className="text-muted-foreground block truncate text-xs">{job.company_name}</span>
       </TableCell>
       <TableCell>
         <ApplicationStatusBadge status={application.status} />

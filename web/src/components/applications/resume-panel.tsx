@@ -10,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { API_URL } from "@/lib/api/client";
 import type { Event } from "@/lib/api/types";
 import { useMasterResume, useResumeVersion } from "@/lib/queries/resume";
-import { diffResume, findTailorReport } from "@/lib/resume-diff";
+import { diffResume, unreadableFacts } from "@/lib/resume-diff";
 
 import { ResumeDiff } from "./resume-diff";
 
@@ -27,7 +27,6 @@ export function ResumePanel({ versionId, events }: { versionId: string | null; e
   }
 
   const pdfUrl = `${API_URL}/api/resume-versions/${versionId}/pdf`;
-  const report = findTailorReport(events, versionId);
 
   return (
     <Tabs defaultValue="changes">
@@ -71,8 +70,19 @@ export function ResumePanel({ versionId, events }: { versionId: string | null; e
           <p role="alert" className="text-destructive text-sm">
             Couldn’t load the resume: {(version.error ?? master.error)?.message}
           </p>
+        ) : version.data.tailored === null ? (
+          <p className="bg-muted/60 text-muted-foreground rounded-md px-3 py-2 text-xs">
+            This version was tailored before Teky kept a record of each bullet, so there is no diff.
+            Check the PDF, or see which facts it used on the master resume.
+          </p>
         ) : (
-          <ResumeDiff entries={diffResume(master.data, version.data, report)} report={report} />
+          <ResumeDiff
+            diff={diffResume(
+              master.data,
+              version.data.tailored,
+              unreadableFacts(events, versionId),
+            )}
+          />
         )}
       </TabsContent>
 

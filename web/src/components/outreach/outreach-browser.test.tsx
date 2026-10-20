@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ReviewDecision } from "@/lib/api/types";
 import { makeOutreachDraft, makeReviewItem, page } from "@/test/fixtures";
-import { mockApi } from "@/test/msw";
+import { apiError, mockApi } from "@/test/msw";
 import { memoryRouter } from "@/test/navigation";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
@@ -42,7 +42,14 @@ describe("OutreachBrowser", () => {
     let approved: { id: unknown; body: ReviewDecision | null } | undefined;
     server.use(
       mockApi.get("/api/outreach-drafts", () => page([draft])),
-      mockApi.get("/api/review-items", () => page([makeReviewItem({ kind: "outreach" }), review])),
+      mockApi.get("/api/review-items", ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        return params.get("subject_id") === draft.id &&
+          params.get("kind") === "outreach" &&
+          params.get("status") === "pending"
+          ? page([review])
+          : page([]);
+      }),
       mockApi.post("/api/review-items/{item_id}/approve", async ({ params, request }) => {
         approved = { id: params.item_id, body: (await request.json()) as ReviewDecision | null };
         return makeReviewItem({ ...review, status: "approved" });
@@ -54,12 +61,19 @@ describe("OutreachBrowser", () => {
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("Hi Sam, ...");
     expect(dialog).toHaveTextContent("Email");
+    expect(dialog).toHaveTextContent("Sam Rivera");
+    expect(within(dialog).getByRole("link", { name: "sam@acme.example" })).toHaveAttribute(
+      "href",
+      "mailto:sam@acme.example",
+    );
 
     expect(memoryRouter.searchParams.get("draft")).toBe(draft.id);
 
     await user.click(await screen.findByRole("button", { name: "Approve" }));
     const confirm = await screen.findByRole("dialog", { name: "Approve this outreach?" });
-    expect(confirm).toHaveTextContent("“Referral for the platform role” as an email");
+    expect(confirm).toHaveTextContent(
+      "Teky will send “Referral for the platform role” as an email to Sam Rivera, Recruiter at Acme (sam@acme.example).",
+    );
     expect(approved).toBeUndefined();
     await user.click(within(confirm).getByRole("button", { name: "Approve" }));
 
@@ -111,6 +125,20 @@ describe("OutreachBrowser", () => {
       "href",
       "/applications/app-7",
     );
+  });
+
+  it("fetches a linked draft that isn't on the current page", async () => {
+    const draft = makeOutreachDraft({ status: "sent", subject: "Thanks for the chat" });
+    memoryRouter.reset(`/outreach?draft=${draft.id}`);
+    server.use(
+      mockApi.get("/api/outreach-drafts", () => page([makeOutreachDraft()])),
+      mockApi.get("/api/outreach-drafts/{draft_id}", ({ params }) =>
+        params.draft_id === draft.id ? draft : apiError(404, "not_found", "Draft not found"),
+      ),
+    );
+    renderWithProviders(<OutreachBrowser />);
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Thanks for the chat");
   });
 
   it("is read-only when no review item matches the draft", async () => {

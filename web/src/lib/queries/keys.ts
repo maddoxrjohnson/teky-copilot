@@ -24,6 +24,7 @@ export const queryKeys = {
     all: ["outreach-drafts"] as const,
     list: (query: QueryOf<"/api/outreach-drafts"> = {}) =>
       ["outreach-drafts", "list", query] as const,
+    detail: (id: string) => ["outreach-drafts", "detail", id] as const,
   },
   events: {
     all: ["events"] as const,
@@ -38,4 +39,6 @@ export const queryKeys = {
     master: ["resume", "master"] as const,
     version: (id: string) => ["resume", "versions", id] as const,
   },
+  preferences: ["preferences"] as const,
+  settings: ["settings"] as const,
 };

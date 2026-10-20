@@ -1,6 +1,5 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheckBigIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -10,8 +9,7 @@ import { toast } from "sonner";
 import { ErrorState } from "@/components/error-state";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { Application, ReviewItem, ReviewKind } from "@/lib/api/types";
-import { queryKeys } from "@/lib/queries/keys";
+import type { ReviewItem, ReviewKind } from "@/lib/api/types";
 import {
   PENDING_REVIEW,
   useApproveReviewItem,
@@ -45,7 +43,6 @@ const GROUPS: { kind: ReviewKind; title: string; hint: string; noun: string }[] 
  */
 export function ReviewQueue() {
   const router = useRouter();
-  const queryClient = useQueryClient();
   const { data, isPending, isError, error, refetch } = useReviewItems(PENDING_REVIEW);
   const approve = useApproveReviewItem();
   const reject = useRejectReviewItem();
@@ -67,10 +64,7 @@ export function ReviewQueue() {
 
   function approveItem(item: ReviewItem) {
     if (approve.isPending && approve.variables?.id === item.id) return;
-    const application = queryClient.getQueryData<Application>(
-      queryKeys.applications.detail(item.subject_id),
-    );
-    const blocker = approvalBlocker(item, application);
+    const blocker = approvalBlocker(item);
     if (blocker) {
       toast.info(blocker);
       return;

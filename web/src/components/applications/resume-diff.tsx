@@ -3,152 +3,200 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import {
   countChanges,
-  type BulletChange,
+  type DiffBullet,
   type DiffEntry,
-  type TailorReport,
+  type DroppedEntry,
+  type ResumeDiff as Diff,
 } from "@/lib/resume-diff";
 import { cn } from "@/lib/utils";
+import { diffWords } from "@/lib/word-diff";
 
-const CHANGE: Record<BulletChange, { label: string; row: string; text?: string; badge?: string }> =
-  {
-    kept: { label: "Kept", row: "border-transparent" },
-    reworded: {
-      label: "Reworded",
-      row: "border-amber-500 bg-amber-500/5",
-      badge: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
-    },
-    reverted: {
-      label: "Rewrite reverted",
-      row: "border-sky-500/60",
-      badge: "bg-sky-500/15 text-sky-800 dark:text-sky-300",
-    },
-    cut: {
-      label: "Cut to fit one page",
-      row: "border-destructive/60",
-      text: "text-muted-foreground line-through decoration-destructive/60",
-      badge: "bg-destructive/10 text-destructive",
-    },
-    unused: { label: "Not used", row: "border-transparent", text: "text-muted-foreground" },
-  };
+const TONE = {
+  rewritten: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+  fallback: "bg-sky-500/15 text-sky-800 dark:text-sky-300",
+  cut: "bg-destructive/10 text-destructive",
+};
 
-export function ResumeDiff({
-  entries,
-  report,
-}: {
-  entries: DiffEntry[];
-  report: TailorReport | null;
-}) {
-  const counts = countChanges(entries);
-  const shown = entries.filter((e) => e.change !== "unused");
-  const unused = entries.filter((e) => e.change === "unused");
+const SUMMARY = [
+  { key: "kept", label: "kept as written" },
+  { key: "rewritten", label: "rewritten", tone: TONE.rewritten },
+  { key: "fallback", label: "fell back to the original", tone: TONE.fallback },
+  { key: "cut", label: "cut to fit one page", tone: TONE.cut },
+] as const;
+
+export function ResumeDiff({ diff }: { diff: Diff }) {
+  const counts = countChanges(diff);
 
   return (
     <div className="space-y-6">
       <ul className="flex flex-wrap gap-2 text-xs" aria-label="Summary of changes">
-        {(Object.keys(CHANGE) as BulletChange[]).map((change) => (
-          <li key={change}>
-            <Badge variant="outline" className={CHANGE[change].badge}>
-              {counts[change]} {CHANGE[change].label.toLowerCase()}
+        {SUMMARY.map((item) => (
+          <li key={item.key}>
+            <Badge variant="outline" className={"tone" in item ? item.tone : undefined}>
+              {counts[item.key]} {item.label}
             </Badge>
           </li>
         ))}
       </ul>
 
-      {report === null ? (
-        <Note>
-          No tailoring report was found for this version, so rewordings and one-page cuts can’t be
-          told apart from facts that were simply not used.
-        </Note>
-      ) : (
-        counts.reworded > 0 && (
-          <Note>
-            The API doesn’t return the tailored wording yet. Reworded bullets show the master fact
-            they came from; check the PDF for the final text.
-          </Note>
-        )
-      )}
-
-      {shown.map((entry) => (
-        <EntryDiff key={entry.id} entry={entry} />
+      {diff.entries.map((entry) => (
+        <section key={entry.id} aria-labelledby={`entry-${entry.id}`} className="space-y-2">
+          <EntryHeading id={`entry-${entry.id}`} entry={entry} />
+          <ul className="space-y-1">
+            {entry.bullets.map((bullet) => (
+              <BulletDiff key={bullet.factId} bullet={bullet} />
+            ))}
+          </ul>
+        </section>
       ))}
 
-      {unused.length > 0 && (
-        <details>
-          <summary className="text-muted-foreground hover:text-foreground cursor-pointer text-sm">
-            {unused.length} {unused.length === 1 ? "entry" : "entries"} not used for this job
-          </summary>
-          <div className="mt-4 space-y-6">
-            {unused.map((entry) => (
-              <EntryDiff key={entry.id} entry={entry} />
-            ))}
+      {diff.dropped.length > 0 && (
+        <section aria-labelledby="resume-dropped" className="space-y-4 border-t pt-4">
+          <div>
+            <h3 id="resume-dropped" className="text-sm font-semibold">
+              Cut to fit one page
+            </h3>
+            <p className="text-muted-foreground text-xs">
+              Tailoring picked these, but they didn’t fit. They are shown as the master resume words
+              them.
+            </p>
           </div>
-        </details>
+          {diff.dropped.map((entry) => (
+            <DroppedDiff key={entry.id} entry={entry} />
+          ))}
+        </section>
       )}
     </div>
   );
 }
 
-function EntryDiff({ entry }: { entry: DiffEntry }) {
-  const headingId = `entry-${entry.id}`;
+function EntryHeading({
+  id,
+  entry,
+  level = "h3",
+  children,
+}: {
+  id: string;
+  entry: DiffEntry | DroppedEntry;
+  level?: "h3" | "h4";
+  children?: ReactNode;
+}) {
+  const Heading = level;
   return (
-    <section aria-labelledby={headingId} className="space-y-2">
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <h3
-          id={headingId}
-          className={cn(
-            "text-sm font-semibold",
-            entry.change !== "included" && "text-muted-foreground",
-          )}
-        >
-          {entry.title}
-        </h3>
-        {entry.subtitle && <span className="text-muted-foreground text-xs">{entry.subtitle}</span>}
-        {entry.change === "cut" && (
-          <Badge variant="destructive" className="ml-auto">
-            Whole entry cut to fit one page
-          </Badge>
-        )}
-      </div>
-      <ul className="space-y-1">
-        {entry.bullets.map((bullet) => {
-          const change = CHANGE[bullet.change];
-          return (
-            <li
-              key={bullet.id}
-              data-change={bullet.change}
-              className={cn("rounded-r border-l-2 py-1.5 pr-2 pl-3 text-sm", change.row)}
-            >
-              <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:gap-3">
-                <p className={cn("flex-1 leading-relaxed", change.text)}>
-                  {!change.badge && <span className="sr-only">{change.label}: </span>}
-                  {bullet.text}
-                </p>
-                <div className="flex shrink-0 flex-wrap gap-1">
-                  {change.badge && (
-                    <Badge variant="secondary" className={change.badge}>
-                      {change.label}
-                    </Badge>
-                  )}
-                  {bullet.unreadable && <Badge variant="destructive">Not readable in PDF</Badge>}
-                </div>
-              </div>
-              {bullet.violations.length > 0 && (
-                <ul className="text-muted-foreground mt-1 list-disc pl-4 text-xs">
-                  {bullet.violations.map((v) => (
-                    <li key={v}>{v}</li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+      <Heading id={id} className="text-sm font-semibold">
+        {entry.title}
+      </Heading>
+      {entry.subtitle && <span className="text-muted-foreground text-xs">{entry.subtitle}</span>}
+      {children}
+    </div>
   );
 }
 
-function Note({ children }: { children: ReactNode }) {
+function BulletDiff({ bullet }: { bullet: DiffBullet }) {
   return (
-    <p className="bg-muted/60 text-muted-foreground rounded-md px-3 py-2 text-xs">{children}</p>
+    <li
+      data-change={bullet.change}
+      className={cn(
+        "rounded-r border-l-2 py-1.5 pr-2 pl-3 text-sm",
+        bullet.change === "rewritten" && "border-amber-500 bg-amber-500/5",
+        bullet.change === "fallback" && "border-sky-500/60",
+        bullet.change === "kept" && "border-transparent",
+      )}
+    >
+      {bullet.change === "rewritten" ? (
+        <SideBySide before={bullet.original} after={bullet.text} />
+      ) : (
+        <p className="leading-relaxed">
+          {bullet.change === "kept" && <span className="sr-only">Kept as written: </span>}
+          {bullet.text}
+        </p>
+      )}
+      <div className="mt-1 flex flex-wrap items-center gap-1 empty:hidden">
+        {bullet.change === "rewritten" && (
+          <Badge variant="secondary" className={TONE.rewritten}>
+            Rewritten
+          </Badge>
+        )}
+        {bullet.change === "fallback" && (
+          <Badge variant="secondary" className={TONE.fallback}>
+            Fallback
+          </Badge>
+        )}
+        {bullet.unreadable && <Badge variant="destructive">Not readable in PDF</Badge>}
+      </div>
+      {bullet.fallbackReason && (
+        <p className="text-muted-foreground mt-1 text-xs">
+          Rewrite rejected, so the original went on the page: {bullet.fallbackReason}
+        </p>
+      )}
+    </li>
+  );
+}
+
+/** The master wording and the rewrite next to each other, with the words that changed marked. */
+function SideBySide({ before, after }: { before: string; after: string }) {
+  const sides = diffWords(before, after);
+  return (
+    <div className="grid gap-2 sm:grid-cols-2 sm:gap-4">
+      <div>
+        <p className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+          Original
+        </p>
+        <p className="leading-relaxed">
+          {sides.before.map((segment, index) =>
+            segment.changed ? (
+              <del key={index} className="bg-destructive/15 decoration-destructive/60 rounded-sm">
+                {segment.text}
+              </del>
+            ) : (
+              <span key={index}>{segment.text}</span>
+            ),
+          )}
+        </p>
+      </div>
+      <div>
+        <p className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+          On the page
+        </p>
+        <p className="leading-relaxed">
+          {sides.after.map((segment, index) =>
+            segment.changed ? (
+              <ins key={index} className="rounded-sm bg-emerald-500/20 no-underline">
+                {segment.text}
+              </ins>
+            ) : (
+              <span key={index}>{segment.text}</span>
+            ),
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function DroppedDiff({ entry }: { entry: DroppedEntry }) {
+  return (
+    <section aria-labelledby={`dropped-${entry.id}`} className="space-y-2">
+      <EntryHeading id={`dropped-${entry.id}`} entry={entry} level="h4">
+        {entry.whole && (
+          <Badge variant="destructive" className="ml-auto">
+            Whole entry cut
+          </Badge>
+        )}
+      </EntryHeading>
+      <ul className="space-y-1">
+        {entry.facts.map((fact) => (
+          <li
+            key={fact.id}
+            data-change="cut"
+            className="border-destructive/60 text-muted-foreground decoration-destructive/60 rounded-r border-l-2 py-1.5 pr-2 pl-3 text-sm line-through"
+          >
+            <span className="sr-only">Cut: </span>
+            {fact.text}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

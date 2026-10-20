@@ -55,19 +55,19 @@ export function ApplicationWorkspace({ id }: { id: string }) {
 function Workspace({ application }: { application: Application }) {
   const job = useJob(application.job_id);
   const events = useEvents({ entity_id: application.id, limit: 200 });
-  const title = job.data ? `${job.data.title} at ${job.data.company.name}` : "this application";
+  const { title, company_name } = application.job;
 
   return (
     <>
       <PageHeader
-        title={job.data?.title ?? "Application"}
+        title={title}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            {job.data?.company.name}
+            {company_name}
             <ApplicationStatusBadge status={application.status} />
           </span>
         }
-        actions={<ReviewActions application={application} title={title} />}
+        actions={<ReviewActions application={application} title={`${title} at ${company_name}`} />}
       />
 
       {application.failure_reason && (

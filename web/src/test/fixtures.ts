@@ -1,5 +1,7 @@
 import type {
+  AppSettings,
   Application,
+  ApplicationSubject,
   Company,
   Event,
   Health,
@@ -7,9 +9,12 @@ import type {
   JobDetail,
   MasterResume,
   OutreachDraft,
+  OutreachSubject,
   Page,
+  Preferences,
   ResumeVersion,
   ReviewItem,
+  TailoredSnapshot,
 } from "@/lib/api/types";
 
 const NOW = "2026-10-20T12:00:00Z";
@@ -28,16 +33,54 @@ export function makeHealth(overrides: Partial<Health> = {}): Health {
   return { status: "ok", version: "0.1.0", database: true, ...overrides };
 }
 
+/** The subject defaults to one matching the item's kind and subject_id. */
 export function makeReviewItem(overrides: Partial<ReviewItem> = {}): ReviewItem {
+  const kind = overrides.kind ?? "application";
+  const subjectId = overrides.subject_id ?? uuid();
   return {
     id: uuid(),
-    kind: "application",
+    kind,
     status: "pending",
-    subject_id: uuid(),
+    subject_id: subjectId,
     reason: null,
     notes: null,
     created_at: NOW,
     resolved_at: null,
+    subject:
+      kind === "outreach"
+        ? makeOutreachSubject({ draft_id: subjectId })
+        : makeApplicationSubject({ application_id: subjectId }),
+    ...overrides,
+  };
+}
+
+export function makeApplicationSubject(
+  overrides: Partial<ApplicationSubject> = {},
+): ApplicationSubject {
+  return {
+    type: "application",
+    application_id: uuid(),
+    job_id: uuid(),
+    job_title: "Software Engineer",
+    company_name: "Acme",
+    channel: "ats",
+    fit_score: 0.8,
+    status: "pending_review",
+    resume_version_id: uuid(),
+    ...overrides,
+  };
+}
+
+export function makeOutreachSubject(overrides: Partial<OutreachSubject> = {}): OutreachSubject {
+  return {
+    type: "outreach",
+    draft_id: uuid(),
+    contact_id: uuid(),
+    contact_name: "Sam Rivera",
+    company_name: "Acme",
+    channel: "email",
+    subject: "Hello",
+    status: "pending_review",
     ...overrides,
   };
 }
@@ -61,9 +104,17 @@ export function makeJob(overrides: Partial<Job> = {}): Job {
 }
 
 export function makeApplication(overrides: Partial<Application> = {}): Application {
+  const jobId = overrides.job_id ?? uuid();
   return {
     id: uuid(),
-    job_id: uuid(),
+    job_id: jobId,
+    job: {
+      id: jobId,
+      title: "Software Engineer",
+      company_name: "Acme",
+      apply_url: "https://example.com/jobs/1",
+      fit_score: 0.8,
+    },
     status: "pending_review",
     channel: "ats",
     resume_version_id: null,
@@ -89,6 +140,14 @@ export function makeOutreachDraft(overrides: Partial<OutreachDraft> = {}): Outre
     sent_at: null,
     created_at: NOW,
     updated_at: NOW,
+    recipient: {
+      contact_id: overrides.contact_id ?? uuid(),
+      full_name: "Sam Rivera",
+      title: "Recruiter",
+      email: "sam@acme.example",
+      linkedin_url: null,
+      company_name: "Acme",
+    },
     ...overrides,
   };
 }
@@ -177,8 +236,78 @@ export function makeResumeVersion(overrides: Partial<ResumeVersion> = {}): Resum
     job_id: null,
     source_fact_ids: [],
     verified: true,
+    tailored: null,
     created_at: NOW,
     updated_at: NOW,
+    ...overrides,
+  };
+}
+
+/**
+ * Against makeMasterResume(): the latency bullet rewritten, the on-call rewrite rejected, and
+ * nothing cut.
+ */
+export function makeTailoredSnapshot(overrides: Partial<TailoredSnapshot> = {}): TailoredSnapshot {
+  const bullets = [
+    {
+      entry_id: "exp-acme",
+      fact_id: "acme-latency",
+      text: "Cut p99 API latency by 40% with Redis caching",
+      fact_text: "Cut p99 latency by 40%",
+      rewritten: true,
+      fallback_reason: null,
+    },
+    {
+      entry_id: "exp-acme",
+      fact_id: "acme-oncall",
+      text: "Ran the on-call rotation",
+      fact_text: "Ran the on-call rotation",
+      rewritten: false,
+      fallback_reason: "unsupported: ownership: the fact doesn't say they led it",
+    },
+  ];
+  return {
+    resume: {
+      job_id: null,
+      entries: [
+        { entry_id: "exp-acme", bullets: bullets.map(({ fact_id, text }) => ({ fact_id, text })) },
+      ],
+      skills: {},
+    },
+    bullets,
+    dropped_fact_ids: [],
+    dropped_entry_ids: [],
+    ...overrides,
+  };
+}
+
+export function makePreferences(overrides: Partial<Preferences> = {}): Preferences {
+  return {
+    titles: ["Backend Engineer", "Platform Engineer"],
+    keywords: ["Python", "distributed systems"],
+    excluded_keywords: { title: ["senior", "staff"], anywhere: ["security clearance"] },
+    locations: ["New York, NY"],
+    remote_ok: true,
+    min_fit_score: 0.6,
+    daily_caps: { applications_per_day: 10, outreach_per_day: 5 },
+    timezone: "America/New_York",
+    ...overrides,
+  };
+}
+
+export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettings {
+  return {
+    env: "dev",
+    review_mode_apply: "all",
+    review_mode_email: "all",
+    review_mode_linkedin: "low_confidence",
+    daily_caps: { applications_per_day: 10, outreach_per_day: 5 },
+    gmail_alert_label: "teky-alerts",
+    gmail_lookback_days: 14,
+    ingest_interval_minutes: 30,
+    llm_model_smart: "claude-sonnet-5-5",
+    llm_model_fast: "claude-haiku-5-5",
+    llm_configured: true,
     ...overrides,
   };
 }

@@ -9,18 +9,25 @@ export type Company = Schemas["CompanyOut"];
 export type Job = Schemas["JobOut"];
 export type JobDetail = Schemas["JobDetail"];
 export type Application = Schemas["ApplicationOut"];
+export type ApplicationExists = Schemas["ApplicationExists"];
 export type ApplicationCreate = Schemas["ApplicationCreate"];
 export type ApplicationStatus = Schemas["ApplicationStatus"];
 export type ReviewItem = Schemas["ReviewItemOut"];
 export type ReviewKind = Schemas["ReviewKind"];
 export type ReviewStatus = Schemas["ReviewStatus"];
 export type ReviewDecision = Schemas["ReviewDecision"];
+export type ApplicationSubject = Schemas["ApplicationSubject"];
+export type OutreachSubject = Schemas["OutreachSubject"];
 export type OutreachDraft = Schemas["OutreachDraftOut"];
 export type OutreachStatus = Schemas["OutreachStatus"];
+export type Recipient = Schemas["RecipientOut"];
 export type Event = Schemas["EventOut"];
 export type ResumeVersion = Schemas["ResumeVersionOut"];
+export type TailoredSnapshot = Schemas["TailoredSnapshot"];
 export type MasterResume = Schemas["MasterResume"];
 export type Fact = Schemas["Fact"];
+export type Preferences = Schemas["Preferences"];
+export type AppSettings = Schemas["SettingsOut"];
 
 export type Page<T> = { items: T[]; total: number; limit: number; offset: number };
 

@@ -2,13 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { delay } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  makeApplication,
-  makeJobDetail,
-  makeOutreachDraft,
-  makeReviewItem,
-  page,
-} from "@/test/fixtures";
+import { makeApplicationSubject, makeOutreachSubject, makeReviewItem, page } from "@/test/fixtures";
 import { apiError, mockApi } from "@/test/msw";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
@@ -23,57 +17,40 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: navigation.push }),
 }));
 
-const jobTitles = new Map<string, string>();
 /** Ids the fake server has resolved, so refetches after a decision leave them out. */
 const decided = new Set<string>();
-/** Applications served without a tailored resume. */
-const untailored = new Set<string>();
 
-/** Two applications, one outreach draft and one needs_human item, each fully resolvable. */
-function seed() {
-  jobTitles.clear();
+function applicationItem(title: string, created_at: string, overrides = {}) {
+  return makeReviewItem({
+    kind: "application",
+    created_at,
+    subject: makeApplicationSubject({ job_title: title, ...overrides }),
+  });
+}
+
+/** Two applications, one outreach draft and one needs_human item. */
+function seed({ untailored = false } = {}) {
   decided.clear();
-  untailored.clear();
-  const titleFor = (applicationId: string, title: string) =>
-    jobTitles.set(`job-${applicationId}`, title);
 
-  const older = makeReviewItem({ kind: "application", created_at: "2026-10-18T09:00:00Z" });
-  const newer = makeReviewItem({ kind: "application", created_at: "2026-10-19T09:00:00Z" });
+  const older = applicationItem("Backend Engineer", "2026-10-18T09:00:00Z", {
+    ...(untailored && { resume_version_id: null }),
+  });
+  const newer = applicationItem("Platform Engineer", "2026-10-19T09:00:00Z");
   const stuck = makeReviewItem({
     kind: "needs_human",
     reason: "Captcha on the application form",
     created_at: "2026-10-17T09:00:00Z",
+    subject: makeApplicationSubject({ job_title: "Data Engineer", status: "needs_human" }),
   });
-  const draft = makeOutreachDraft({ status: "pending_review", subject: "Coffee chat?" });
   const outreach = makeReviewItem({
     kind: "outreach",
-    subject_id: draft.id,
     created_at: "2026-10-16T09:00:00Z",
+    subject: makeOutreachSubject({ subject: "Coffee chat?", contact_name: "Priya Natarajan" }),
   });
-  titleFor(older.subject_id, "Backend Engineer");
-  titleFor(newer.subject_id, "Platform Engineer");
-  titleFor(stuck.subject_id, "Data Engineer");
 
   // Out of order on purpose: the queue sorts by age itself.
   const items = [newer, outreach, stuck, older];
-  server.use(
-    mockApi.get("/api/review-items", () => page(items.filter((i) => !decided.has(i.id)))),
-    mockApi.get("/api/applications/{application_id}", ({ params }) => {
-      const id = String(params.application_id);
-      return makeApplication({
-        id,
-        job_id: `job-${id}`,
-        resume_version_id: untailored.has(id) ? null : `resume-${id}`,
-      });
-    }),
-    mockApi.get("/api/jobs/{job_id}", ({ params }) =>
-      makeJobDetail({
-        id: String(params.job_id),
-        title: jobTitles.get(String(params.job_id)) ?? "Unknown",
-      }),
-    ),
-    mockApi.get("/api/outreach-drafts", () => page([draft])),
-  );
+  server.use(mockApi.get("/api/review-items", () => page(items.filter((i) => !decided.has(i.id)))));
   return { older, newer, stuck, outreach, items };
 }
 
@@ -104,7 +81,8 @@ describe("ReviewQueue", () => {
       .map((row) => within(row).getByText(/Engineer$/).textContent);
     expect(titles).toEqual(["Backend Engineer", "Platform Engineer"]);
 
-    expect(await screen.findByText("Coffee chat?")).toBeInTheDocument();
+    expect(screen.getByText("Coffee chat?")).toBeInTheDocument();
+    expect(screen.getByText("To Priya Natarajan at Acme")).toBeInTheDocument();
     expect(screen.getByText("Captcha on the application form")).toBeInTheDocument();
   });
 
@@ -240,8 +218,7 @@ describe("ReviewQueue", () => {
   });
 
   it("won't one-key approve a stuck item or one without a tailored resume", async () => {
-    const { older, stuck } = seed();
-    untailored.add(older.subject_id);
+    const { stuck } = seed({ untailored: true });
     let approvals = 0;
     server.use(
       mockApi.post("/api/review-items/{item_id}/approve", () => {
@@ -252,9 +229,7 @@ describe("ReviewQueue", () => {
     const { user } = await renderQueue();
 
     const first = rows()[0];
-    expect(
-      await within(first).findByText("Needs a tailored resume before approval."),
-    ).toBeVisible();
+    expect(within(first).getByText("Needs a tailored resume before approval.")).toBeVisible();
     expect(within(first).getByRole("button", { name: "Approve" })).toBeDisabled();
     await user.keyboard("ja");
     // The row's note plus a toast explaining why nothing happened.
@@ -308,6 +283,17 @@ describe("ReviewQueue", () => {
     await user.click(screen.getByLabelText("Search"));
     await user.keyboard("r");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("says so when an item's subject is gone", async () => {
+    server.use(
+      mockApi.get("/api/review-items", () =>
+        page([makeReviewItem({ kind: "outreach", subject: null })]),
+      ),
+    );
+    renderWithProviders(<ReviewQueue />);
+    expect(await screen.findByText("The draft behind this item is gone.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
   });
 
   it("shows an empty state when nothing is pending", async () => {
