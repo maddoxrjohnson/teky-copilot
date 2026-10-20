@@ -218,6 +218,24 @@ describe("FormPanel", () => {
     expect(within(why).getByRole("textbox", { name: "Why Acme?" })).toHaveValue("I like rockets.");
   });
 
+  it("gives a long answer in a one-line input room to read", async () => {
+    const base = makePreparedForm();
+    const long =
+      "Runpod builds the infrastructure I keep reaching for, and I'd like to work on it full time.";
+    const { app } = seed({
+      form: {
+        fields: base.fields.map((f) => (f.key === "#why" ? { ...f, kind: "text" } : f)),
+        answers: base.answers.map((a) => (a.field_key === "#why" ? { ...a, value: long } : a)),
+      },
+    });
+    renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    const box = within(row("Why Acme?")).getByRole("textbox", { name: "Why Acme?" });
+    expect(box.tagName).toBe("TEXTAREA");
+    expect(box).toHaveValue(long);
+  });
+
   it("locks answers once the application is approved", async () => {
     const { app } = seed({ application: { status: "approved" } });
     renderWithProviders(<FormPanel application={app} />);

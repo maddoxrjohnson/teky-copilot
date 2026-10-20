@@ -1,16 +1,17 @@
 "use client";
 
-import { ArrowLeftIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowLeftIcon, FileTextIcon, TriangleAlertIcon } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { ErrorState } from "@/components/error-state";
 import { PeopleSection } from "@/components/people/people-section";
 import { PageHeader } from "@/components/page-header";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ApiError } from "@/lib/api/client";
+import { ApiError, apiUrl } from "@/lib/api/client";
 import type { Application } from "@/lib/api/types";
 import { useApplication } from "@/lib/queries/applications";
 import { useEvents } from "@/lib/queries/events";
@@ -70,7 +71,24 @@ function Workspace({ application }: { application: Application }) {
             <ApplicationStatusBadge status={application.status} />
           </span>
         }
-        actions={<ReviewActions application={application} title={`${title} at ${company_name}`} />}
+        actions={
+          <>
+            {application.resume_version_id && (
+              <Button variant="outline" size="sm" asChild>
+                <a
+                  href={apiUrl(`/api/resume-versions/${application.resume_version_id}/pdf`)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <FileTextIcon aria-hidden />
+                  Resume
+                  <span className="sr-only">(opens the PDF in a new tab)</span>
+                </a>
+              </Button>
+            )}
+            <ReviewActions application={application} title={`${title} at ${company_name}`} />
+          </>
+        }
       />
 
       {application.failure_reason && (

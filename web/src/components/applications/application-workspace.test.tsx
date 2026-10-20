@@ -86,7 +86,7 @@ function seed(overrides: Partial<Application> = {}, { tailored = true } = {}) {
 describe("ApplicationWorkspace", () => {
   it("lays out the job, resume changes and timeline", async () => {
     const { application, reviewQueries } = seed();
-    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
 
     expect(
       await screen.findByRole("heading", { level: 1, name: "Backend Engineer" }),
@@ -96,6 +96,12 @@ describe("ApplicationWorkspace", () => {
       "https://acme.example/jobs/42",
     );
 
+    expect(screen.getByRole("link", { name: /^Resume ?\(opens the PDF/ })).toHaveAttribute(
+      "href",
+      expect.stringContaining(`/api/resume-versions/${application.resume_version_id}/pdf`),
+    );
+
+    await user.click(await screen.findByRole("tab", { name: "Changes" }));
     const latency = (await screen.findByText("Cut p99 latency by 40%")).closest("li")!;
     expect(within(latency).getByText("Rewritten")).toBeInTheDocument();
     expect(latency).toHaveTextContent("Cut p99 API latency by 40% with Redis caching");
@@ -212,8 +218,9 @@ describe("ApplicationWorkspace", () => {
 
   it("explains a version tailored before bullets were recorded", async () => {
     const { application } = seed({}, { tailored: false });
-    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
 
+    await user.click(await screen.findByRole("tab", { name: "Changes" }));
     expect(await screen.findByText(/there is no diff/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View on master resume" })).toHaveAttribute(
       "href",
@@ -274,7 +281,7 @@ describe("ApplicationWorkspace", () => {
     expect(screen.getByRole("note")).toHaveTextContent("Dry run is on.");
 
     await user.click(screen.getByRole("tab", { name: "Resume" }));
-    expect(await screen.findByText("Cut p99 latency by 40%")).toBeInTheDocument();
+    expect(await screen.findByTitle("Tailored resume PDF")).toBeInTheDocument();
   });
 
   it("says so when the application doesn't exist", async () => {

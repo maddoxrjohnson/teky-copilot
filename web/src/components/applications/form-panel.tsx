@@ -377,7 +377,7 @@ function AnswerRow({
           />
         ) : (
           <span className="flex items-start gap-2">
-            <span className="min-w-0 flex-1">
+            <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">
               {answer ? (
                 display(answer.value)
               ) : (
@@ -455,6 +455,8 @@ function ConfidenceMeter({ value, low }: { value: number; low: boolean }) {
 
 type Draft = string | string[];
 
+const LONG_ANSWER = 60;
+
 function isChoiceField(field: FormField) {
   return CHOICE_KINDS.has(field.kind) && field.options.length > 0;
 }
@@ -515,6 +517,11 @@ function AnswerEditor({
   const edit = useEditAnswers(applicationId);
   const errorId = useId();
   const isChoice = isChoiceField(field);
+  // Forms often ask open questions through one-line inputs; a long answer needs room to read.
+  // Decided once, so the box doesn't swap out from under the cursor while typing.
+  const [multiline] = useState(
+    () => field.kind === "textarea" || (typeof draft === "string" && draft.length > LONG_ANSWER),
+  );
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -582,7 +589,7 @@ function AnswerEditor({
             </option>
           ))}
         </NativeSelect>
-      ) : field.kind === "textarea" ? (
+      ) : multiline ? (
         <Textarea
           {...common}
           value={draft as string}

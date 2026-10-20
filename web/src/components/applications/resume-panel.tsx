@@ -29,11 +29,11 @@ export function ResumePanel({ versionId, events }: { versionId: string | null; e
   const pdfUrl = apiUrl(`/api/resume-versions/${versionId}/pdf`);
 
   return (
-    <Tabs defaultValue="changes">
+    <Tabs defaultValue="pdf">
       <div className="flex flex-wrap items-center gap-2">
         <TabsList>
-          <TabsTrigger value="changes">Changes</TabsTrigger>
           <TabsTrigger value="pdf">PDF</TabsTrigger>
+          <TabsTrigger value="changes">Changes</TabsTrigger>
         </TabsList>
         {version.data && (
           <Badge
