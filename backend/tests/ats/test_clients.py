@@ -6,6 +6,7 @@ import pytest
 import respx
 
 from teky.ats import (
+    Board,
     fetch_jobs,
     greenhouse,
     html_to_text,
@@ -199,6 +200,33 @@ async def test_workday_pages_using_the_first_total(
 
     assert len(jobs) == 25
     assert [json.loads(c.request.content)["offset"] for c in route.calls] == [0, 20]
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Senior Engineer (React, GCP, Node)", "Senior Engineer"),
+        ("Full Stack Engineer - 4 [Hybrid]", "Full Stack Engineer - 4"),
+        ("Data Analyst", "Data Analyst"),
+        (None, ""),
+    ],
+)
+def test_workday_search_leaves_out_asides(title: str | None, expected: str) -> None:
+    assert workday.search_text(title) == expected
+
+
+async def test_workday_probe(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:
+    api = "https://initech.wd5.myworkdayjobs.com/wday/cxs/initech"
+    respx_mock.post(f"{api}/External/jobs").respond(200, json=fixture("workday_jobs.json"))
+    respx_mock.post(f"{api}/Gone/jobs").respond(404, json={"errorCode": "S21"})
+    respx_mock.post(f"{api}/Login/jobs").respond(200, html="<html>Sign in</html>")
+
+    board = await workday.probe(http, "initech|wd5|External")
+    assert board == Board(AtsProvider.WORKDAY, "initech|wd5|External")
+    assert await workday.probe(http, "initech|wd5|Gone") is None
+    # Discovery counts this as a miss, as it does any probe that isn't the API's JSON.
+    with pytest.raises(json.JSONDecodeError):
+        await workday.probe(http, "initech|wd5|Login")
 
 
 @pytest.mark.parametrize("slug", ["initech", "initech|wd5", "initech||External"])

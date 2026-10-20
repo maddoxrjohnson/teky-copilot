@@ -122,6 +122,13 @@ def test_picks_the_right_level_among_siblings() -> None:
     assert result.job.title == "Software Engineer, New Grad"
 
 
+def test_picks_the_right_numbered_grade_among_siblings() -> None:
+    board = [ats_job(f"Full-stack Engineer {grade}", "Richmond, VA") for grade in (4, 5)]
+    result = resolve(alert("Full Stack Engineer 5", "Richmond, VA"), board, threshold=THRESHOLD)
+    assert result.job is not None
+    assert result.job.title == "Full-stack Engineer 5"
+
+
 def test_picks_the_right_city_among_siblings() -> None:
     board = [ats_job("Software Engineer", city) for city in ("Austin, TX", "Seattle, WA")]
     result = resolve(alert("Software Engineer", "Seattle, WA"), board, threshold=THRESHOLD)
@@ -134,6 +141,19 @@ def test_same_title_in_two_cities_without_a_location_is_ambiguous() -> None:
     result = resolve(alert("Software Engineer", None), board, threshold=THRESHOLD)
     assert result.job is None
     assert any("ambiguous" in reason for reason in result.reasons)
+
+
+def test_one_role_listed_per_country_resolves_to_the_us_one() -> None:
+    board = [
+        ats_job("Software Engineer II, Backend", place) for place in ("Remote Canada", "Remote US")
+    ]
+    result = resolve(
+        alert("Software Engineer II, Backend", "Richmond, Virginia, United States"),
+        board,
+        threshold=THRESHOLD,
+    )
+    assert result.job is not None
+    assert result.job.location == "Remote US"
 
 
 def test_ats_id_is_decisive() -> None:
@@ -171,6 +191,7 @@ def test_nothing_to_compare() -> None:
         ("Software Engineer (Remote, US)", "Software Engineer", 1.0, 1.0),
         ("Senior Software Engineer", "Software Engineer, New Grad", 0.0, 0.6),
         ("Software Engineer I", "Software Engineer", 0.9, 0.99),
+        ("Full Stack Engineer 5", "Full-stack Engineer 4", 0.0, 0.6),
     ],
 )
 def test_title_similarity(a: str, b: str, low: float, high: float) -> None:
@@ -189,6 +210,16 @@ def test_title_similarity(a: str, b: str, low: float, high: float) -> None:
         ("Boston, MA", Workplace.UNKNOWN, "Austin, TX", Workplace.UNKNOWN, 0.0),
         ("California", Workplace.UNKNOWN, "San Jose, CA", Workplace.UNKNOWN, 0.85),
         ("Remote", Workplace.REMOTE, "Chicago, IL", Workplace.ONSITE, 0.4),
+        ("Richmond, VA", Workplace.UNKNOWN, "VA - Richmond", Workplace.UNKNOWN, 1.0),
+        ("Greater Richmond Region", Workplace.UNKNOWN, "Richmond, VA", Workplace.UNKNOWN, 1.0),
+        ("Richmond, VA 23219", Workplace.UNKNOWN, "US-VA-Richmond", Workplace.UNKNOWN, 1.0),
+        ("Washington, DC", Workplace.UNKNOWN, "Washington, D.C.", Workplace.UNKNOWN, 1.0),
+        # Job sites show a remote role in the reader's own city.
+        ("Richmond, Virginia, United States", Workplace.UNKNOWN, "Remote US", Workplace.UNKNOWN,
+         0.5),
+        ("Richmond, Virginia, United States", Workplace.UNKNOWN, "Remote Canada",
+         Workplace.UNKNOWN, 0.0),
+        ("United States", Workplace.REMOTE, "Remote - Canada", Workplace.UNKNOWN, 0.0),
     ],
 )  # fmt: skip
 def test_location_agreement(

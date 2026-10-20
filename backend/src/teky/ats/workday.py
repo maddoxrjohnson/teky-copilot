@@ -5,7 +5,7 @@ from typing import Any, NamedTuple
 
 import httpx
 
-from teky.ats.base import AtsJob, html_to_text, parse_timestamp, workplace_from_text
+from teky.ats.base import AtsJob, Board, html_to_text, parse_timestamp, workplace_from_text
 from teky.domain.enums import AtsProvider
 
 PAGE_SIZE = 20
@@ -13,6 +13,7 @@ PAGE_SIZE = 20
 MAX_PAGES = 5
 
 _POSTED_DAYS_AGO = re.compile(r"posted (\d+) days? ago", re.IGNORECASE)
+_ASIDES = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 _MANY_LOCATIONS = re.compile(r"^\d+ locations$", re.IGNORECASE)
 
 
@@ -41,6 +42,16 @@ class Tenant(NamedTuple):
         return f"{self.origin}/wday/cxs/{self.tenant}/{self.site}"
 
 
+async def probe(http: httpx.AsyncClient, slug: str) -> Board | None:
+    tenant = Tenant.parse(slug)
+    response = await _search(http, tenant, limit=1, offset=0, search="")
+    # A tenant or site that doesn't exist answers with an error page, not with JSON.
+    if response.status_code in (400, 404, 422):
+        return None
+    response.raise_for_status()
+    return Board(AtsProvider.WORKDAY, tenant.slug) if "jobPostings" in response.json() else None
+
+
 async def fetch_jobs(
     http: httpx.AsyncClient, slug: str, *, search: str | None = None, now: datetime | None = None
 ) -> list[AtsJob]:
@@ -48,17 +59,9 @@ async def fetch_jobs(
     now = now or datetime.now(UTC)
     jobs: list[AtsJob] = []
     total: int | None = None
+    search = search_text(search)
     for _ in range(MAX_PAGES):
-        response = await http.post(
-            f"{tenant.api}/jobs",
-            json={
-                "appliedFacets": {},
-                "limit": PAGE_SIZE,
-                "offset": len(jobs),
-                "searchText": search or "",
-            },
-            headers={"Accept": "application/json"},
-        )
+        response = await _search(http, tenant, limit=PAGE_SIZE, offset=len(jobs), search=search)
         response.raise_for_status()
         page = response.json()
         # Workday only reports the total on the first page and sends 0 after that.
@@ -68,6 +71,22 @@ async def fetch_jobs(
         if not postings or len(jobs) >= total:
             break
     return jobs
+
+
+def search_text(title: str | None) -> str:
+    # Workday matches every word, so the stack in "Engineer (React, GCP, Node)" that alerts
+    # add, and the ATS's own title may not have, would hide the posting.
+    return " ".join(_ASIDES.sub(" ", title or "").split())
+
+
+async def _search(
+    http: httpx.AsyncClient, tenant: Tenant, *, limit: int, offset: int, search: str | None
+) -> httpx.Response:
+    return await http.post(
+        f"{tenant.api}/jobs",
+        json={"appliedFacets": {}, "limit": limit, "offset": offset, "searchText": search or ""},
+        headers={"Accept": "application/json"},
+    )
 
 
 async def fetch_details(http: httpx.AsyncClient, job: AtsJob) -> AtsJob:

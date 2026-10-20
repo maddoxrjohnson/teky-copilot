@@ -61,6 +61,10 @@ class OfflineError(RefusedHost):
         super().__init__(host, "demo mode makes no requests")
 
 
+class UnresolvableHost(httpcore.ConnectError):
+    pass
+
+
 class OfflineTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         raise OfflineError(request.url.host)
@@ -193,7 +197,7 @@ class PublicOnlyBackend(httpcore.AsyncNetworkBackend):
             try:
                 addresses = await (self._resolver or resolve)(host, port)
             except OSError as exc:
-                raise httpcore.ConnectError(f"can't resolve {host}: {exc}") from exc
+                raise UnresolvableHost(f"can't resolve {host}: {exc}") from exc
         for address in addresses:
             if not is_public_address(address):
                 raise PrivateAddressError(host, address)
@@ -254,7 +258,8 @@ class PoliteTransport(httpx.AsyncBaseTransport):
             try:
                 response = await self.inner.handle_async_request(request)
             except (httpx.TimeoutException, httpx.NetworkError) as exc:
-                if last:
+                # A name that doesn't exist won't by the next attempt either.
+                if last or isinstance(exc.__cause__, UnresolvableHost):
                     raise
                 delay = self._backoff(attempt)
                 log.info("http.retry", host=host, error=type(exc).__name__, delay=delay)

@@ -1,24 +1,33 @@
 import asyncio
 import re
 from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urljoin
 
 import httpx
 import structlog
 from rapidfuzz import fuzz
+from selectolax.lexbor import LexborHTMLParser
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.ats.base import Board
-from teky.ats.clients import PROBES
+from teky.ats import workday
+from teky.ats.base import AtsJob, Board
+from teky.ats.clients import PROBES, fetch_jobs
+from teky.ats.resolver import location_agreement, resolve, same_city
 from teky.config import Settings
 from teky.db.models import Company
 from teky.domain.enums import AtsProvider
-from teky.domain.jobs import normalize_company_name
+from teky.domain.jobs import JobPosting, normalize_company_name
 from teky.http import RefusedHost, is_blocked_host
+from teky.network.fetch import PageFetcher
 
 log = structlog.get_logger()
 
 Found = tuple[AtsProvider, str]
+# A board's listings by (provider, slug, search), shared with whoever resolves against it next.
+BoardJobs = dict[tuple[AtsProvider, str, str | None], list[AtsJob]]
 
 _SLUG = r"([A-Za-z0-9][A-Za-z0-9_.-]*)"
 _EMBEDS: tuple[tuple[AtsProvider, re.Pattern[str]], ...] = (
@@ -44,26 +53,70 @@ _WORKDAY = (
         r"([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?(?!wday/)([A-Za-z0-9_-]+)"
     ),
 )
+_WORKDAY_SITE = re.compile(
+    r"(wd\d+)\.myworkdaysite\.com/(?:[a-z]{2}-[A-Z]{2}/)?recruiting/([a-z0-9-]+)/([A-Za-z0-9_-]+)"
+)
 # Path segments that show up after an ATS host without naming a board.
-_NOT_SLUGS = frozenset({"embed", "js", "api", "v1", "static", "assets", "favicon.ico", "oauth"})
+_NOT_SLUGS = frozenset(
+    {"embed", "js", "api", "v1", "static", "assets", "favicon.ico", "oauth", "login"}
+)
 # Too generic on their own to trust a board that merely exists under that name.
 _GENERIC_WORDS = frozenset(
     {"the", "general", "american", "national", "united", "global", "first", "new", "data"}
 )
+# Words a company's name carries that its board's address often leaves out.
+_NAME_TAILS = frozenset(
+    {
+        "technologies", "technology", "tech", "group", "solutions", "services", "company",
+        "holdings", "international", "incorporated", "pc", "lp", "llp", "partners", "systems",
+    }
+)  # fmt: skip
 _NAME_MATCH = 85
 _GUESS_NAME_MATCH = 90
+_CAREER_LINK = re.compile(r"\b(search|jobs?|careers?|openings|positions|opportunities)\b", re.I)
+_SEARCH_LINK = re.compile(r"search|results|all jobs|openings", re.I)
+_PHENOM = re.compile(r"phenompeople|phenom-?cdn|\bphApp\b")
+_FOLLOWED_LINKS = 3
+_SEARCHED_POSTINGS = 3
 
 
 def slug_candidates(company_name: str) -> list[str]:
-    words = [w for w in normalize_company_name(company_name).split() if w.isascii()]
+    words = _words(company_name)
     if not words:
         return []
-    if len(words) > 1 and words[0] == "the":
-        words = words[1:]
     candidates = ["".join(words), "-".join(words)]
     if len(words) > 1 and len(words[0]) >= 4 and words[0] not in _GENERIC_WORDS:
         candidates.append(words[0])
     return list(dict.fromkeys(candidates))
+
+
+# Weaker guesses than slug_candidates: the company's domain, or its name without a tail like
+# "Group". A board found under one has to show that it belongs to the company.
+def slug_variants(company_name: str, domain: str | None = None) -> list[str]:
+    words = _words(company_name)
+    variants: list[str] = []
+    if domain:
+        label = domain.lower().removeprefix("www.").split(".")[0]
+        variants += [label, label.replace("-", "")]
+    trimmed = _trimmed(words)
+    if trimmed != words:
+        variants += ["".join(trimmed), "-".join(trimmed)]
+    taken = set(slug_candidates(company_name))
+    return [v for v in dict.fromkeys(variants) if v and v not in taken]
+
+
+def _trimmed(words: list[str]) -> list[str]:
+    trimmed = list(words)
+    while len(trimmed) > 1 and trimmed[-1] in _NAME_TAILS:
+        trimmed.pop()
+    return trimmed
+
+
+def _words(company_name: str) -> list[str]:
+    words = [w for w in normalize_company_name(company_name).split() if w.isascii()]
+    if len(words) > 1 and words[0] == "the":
+        words = words[1:]
+    return words
 
 
 def detect_embedded_ats(text: str) -> Found | None:
@@ -77,8 +130,63 @@ def detect_embedded_ats(text: str) -> Found | None:
                 hits[(provider, slug)] += 1
     for pattern in _WORKDAY:
         for tenant, instance, site in pattern.findall(text):
-            hits[(AtsProvider.WORKDAY, f"{tenant}|{instance}|{site}")] += 1
+            if site.casefold() not in _NOT_SLUGS:
+                hits[(AtsProvider.WORKDAY, f"{tenant}|{instance}|{site}")] += 1
+    for instance, tenant, site in _WORKDAY_SITE.findall(text):
+        hits[(AtsProvider.WORKDAY, f"{tenant}|{instance}|{site}")] += 1
     return hits.most_common(1)[0][0] if hits else None
+
+
+# Links on the same site that may lead to the listings, job searches first.
+def career_links(html: str, base_url: str) -> list[str]:
+    base = httpx.URL(base_url)
+    site = ".".join(base.host.split(".")[-2:])
+    ranked: list[tuple[int, str]] = []
+    for anchor in LexborHTMLParser(html).css("a[href]"):
+        text = " ".join(anchor.text(deep=True).split())
+        try:
+            url = httpx.URL(urljoin(base_url, anchor.attributes.get("href") or ""))
+        except httpx.InvalidURL:
+            continue
+        if url.scheme not in ("http", "https") or is_blocked_host(url.host):
+            continue
+        if url.host != site and not url.host.endswith(f".{site}"):
+            continue
+        if not (_CAREER_LINK.search(text) or _CAREER_LINK.search(url.path.replace("-", " "))):
+            continue
+        rank = 0 if _SEARCH_LINK.search(f"{text} {url.path}") else 1
+        ranked.append((rank, str(url.copy_with(fragment=None))))
+    ranked.sort(key=lambda pair: pair[0])
+    here = base_url.rstrip("/")
+    return [u for u in dict.fromkeys(u for _, u in ranked) if u.rstrip("/") != here]
+
+
+# Where the company's careers site may be, each with whether it's surely theirs.
+def careers_pages(company_name: str, domain: str | None) -> list[tuple[str, bool]]:
+    if domain:
+        domain = domain.lower().removeprefix("www.")
+        return [
+            (url, True)
+            for url in (
+                f"https://www.{domain}/careers",
+                f"https://careers.{domain}/",
+                f"https://jobs.{domain}/",
+            )
+        ]
+    words = _words(company_name)
+    if not words:
+        return []
+    # A name doesn't say which .com is the company's, so what these lead to has to prove it.
+    names = dict.fromkeys(["".join(words), "".join(_trimmed(words))])
+    return [
+        (url, False)
+        for name in names
+        for url in (
+            f"https://www.{name}.com/careers",
+            f"https://careers.{name}.com/",
+            f"https://www.{name}careers.com/",
+        )
+    ]
 
 
 async def discover_ats(
@@ -87,22 +195,175 @@ async def discover_ats(
     careers_url: str | None = None,
     *,
     prefer: AtsProvider | None = None,
+    domain: str | None = None,
+    postings: Sequence[JobPosting] = (),
+    threshold: float | None = None,
+    fetched: BoardJobs | None = None,
 ) -> Found | None:
-    if careers_url:
-        found = await _from_careers_page(http, careers_url)
-        if found is not None:
-            return found
+    # Given some of the company's postings, a board that lists one of them wins over one that
+    # only carries the company's name.
+    search = _Search(
+        http,
+        company_name,
+        list(postings)[:_SEARCHED_POSTINGS],
+        threshold=threshold,
+        fetched={} if fetched is None else fetched,
+    )
+    if careers_url and (found := await search.pages([(careers_url, True)])):
+        return found
 
     providers = sorted(PROBES, key=lambda p: p is not prefer)
-    candidates = slug_candidates(company_name)
-    for index, slug in enumerate(candidates):
-        # The trailing first-word guess could be anyone's board, so it must name the company.
-        needs_name = index >= 2
+    # The trailing first-word guess and the variants could be anyone's board, so those must
+    # name the company or list one of its postings.
+    guesses = [(slug, index < 2) for index, slug in enumerate(slug_candidates(company_name))]
+    guesses += [(slug, False) for slug in slug_variants(company_name, domain)]
+    for slug, exact in guesses:
         boards = await asyncio.gather(*(_probe(http, provider, slug) for provider in providers))
         for board in boards:
-            if board is not None and _plausible(board, company_name, needs_name=needs_name):
-                return board.provider, board.slug
-    return None
+            if board is None:
+                continue
+            named = _plausible(board, company_name, needs_name=not exact)
+            if found := await search.weigh(board, named=named, exact=exact):
+                return found
+
+    # Careers pages are slower and messier than the board APIs, so they come last. A site
+    # guessed from the name alone could be anyone's, and without a posting there's no telling.
+    pages = careers_pages(company_name, domain)
+    if not search.postings:
+        pages = [(url, own) for url, own in pages if own]
+    if found := await search.pages(pages):
+        return found
+    if search.best is not None:
+        log.info("ats.board_without_posting", company=company_name, board=search.best)
+    return search.best
+
+
+@dataclass
+class _Search:
+    http: httpx.AsyncClient
+    company_name: str
+    postings: list[JobPosting]
+    threshold: float | None
+    fetched: BoardJobs
+    fetcher: PageFetcher = field(init=False)
+    # The likeliest board that names the company without listing any of the postings.
+    best: Found | None = None
+    _best_score: tuple[float, int] = (-1.0, 0)
+    _seen: set[Found] = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        self.fetcher = PageFetcher(self.http)
+
+    async def weigh(
+        self, board: Board, *, named: bool, exact: bool = False, own: bool = False
+    ) -> Found | None:
+        found = (board.provider, board.slug)
+        if found in self._seen:
+            return None
+        self._seen.add(found)
+        # The company's own careers site settles it, whatever it lists today.
+        if own or not self.postings:
+            return found if named else None
+        jobs = await self._jobs(board)
+        if self._lists_a_posting(jobs, near=not named):
+            return found
+        # The board under the company's exact name, hiring in a posting's city, is surely theirs;
+        # searching on would only cost more requests.
+        if named and exact and self._hires_nearby(jobs):
+            return found
+        if named:
+            # Two companies can share a name; the board hiring where the postings are wins.
+            score = (self._place_score(jobs), len(jobs))
+            if score > self._best_score:
+                self.best, self._best_score = found, score
+        return None
+
+    async def pages(self, starts: Sequence[tuple[str, bool]]) -> Found | None:
+        for url, own in starts:
+            for provider, slug in await self._site(url):
+                if provider is AtsProvider.WORKDAY:
+                    board = await _probe_workday(self.http, slug)
+                    named = own or _tenant_named(slug, self.company_name)
+                else:
+                    board = await _probe(self.http, provider, slug)
+                    named = board is not None and (
+                        own or _plausible(board, self.company_name, needs_name=True)
+                    )
+                if board is not None and (found := await self.weigh(board, named=named, own=own)):
+                    return found
+        return None
+
+    async def _site(self, url: str) -> list[Found]:
+        try:
+            if is_blocked_host(httpx.URL(url).host):
+                return []
+        except httpx.InvalidURL:
+            return []
+        response = await self.fetcher.get(url)
+        if response is None:
+            return []
+        if found := detect_embedded_ats(f"{response.url}\n{response.text}"):
+            return [found]
+        # A careers landing page often links to the board only from its job search.
+        links = career_links(response.text, str(response.url))
+        if _PHENOM.search(response.text):
+            # Phenom sites draw their search with script, but list each job's apply link in
+            # the search page's data, at <locale>/search-results.
+            links.insert(0, urljoin(str(response.url).rstrip("/") + "/", "search-results"))
+        for link in links[:_FOLLOWED_LINKS]:
+            page = await self.fetcher.get(link)
+            if page is not None and (found := detect_embedded_ats(f"{page.url}\n{page.text}")):
+                return [found]
+        return []
+
+    async def _jobs(self, board: Board) -> list[AtsJob]:
+        searches: list[str | None] = [None]
+        if board.provider is AtsProvider.WORKDAY:
+            searches = [p.title for p in self.postings]
+        jobs: list[AtsJob] = []
+        for search in searches:
+            key = (board.provider, board.slug, search)
+            if key not in self.fetched:
+                try:
+                    self.fetched[key] = await fetch_jobs(
+                        self.http, board.provider, board.slug, search=search
+                    )
+                except (httpx.HTTPError, RefusedHost, ValueError, KeyError, TypeError) as exc:
+                    log.info("ats.board_unreadable", board=board.slug, error=str(exc))
+                    self.fetched[key] = []
+            jobs += self.fetched[key]
+        return jobs
+
+    def _lists_a_posting(self, jobs: list[AtsJob], *, near: bool) -> bool:
+        for posting in self.postings:
+            match = resolve(posting, jobs, threshold=self.threshold).job
+            if match is None:
+                continue
+            if not near:
+                return True
+            # "Software Engineer" is on half the boards there are, and plenty of them hire
+            # remote or somewhere in the same state, so a board that doesn't carry the
+            # company's name has to list it in the same city.
+            if same_city(posting.location, posting.workplace, match.location, match.workplace):
+                return True
+        return False
+
+    def _hires_nearby(self, jobs: list[AtsJob]) -> bool:
+        return any(
+            same_city(p.location, p.workplace, j.location, j.workplace)
+            for p in self.postings
+            for j in jobs
+        )
+
+    def _place_score(self, jobs: list[AtsJob]) -> float:
+        return max(
+            (
+                location_agreement(p.location, p.workplace, j.location, j.workplace)[0]
+                for p in self.postings
+                for j in jobs
+            ),
+            default=0.0,
+        )
 
 
 async def discover_company_ats(
@@ -112,11 +373,20 @@ async def discover_company_ats(
     *,
     settings: Settings,
     now: datetime | None = None,
+    postings: Sequence[JobPosting] = (),
 ) -> Found | None:
     now = now or datetime.now(UTC)
     if not discovery_due(company, settings=settings, now=now):
         return known_ats(company)
-    found = await discover_ats(http, company.name, company.careers_url, prefer=company.ats_provider)
+    found = await discover_ats(
+        http,
+        company.name,
+        company.careers_url,
+        prefer=company.ats_provider,
+        domain=company.domain,
+        postings=postings,
+        threshold=settings.ats_match_threshold,
+    )
     record_discovery(company, found, now)
     await session.flush()
     return found
@@ -142,33 +412,29 @@ def record_discovery(company: Company, found: Found | None, now: datetime) -> No
     log.info("ats.discovered", company=company.name, found=found)
 
 
-async def _from_careers_page(http: httpx.AsyncClient, url: str) -> Found | None:
-    try:
-        parsed = httpx.URL(url)
-        if parsed.scheme not in ("http", "https") or is_blocked_host(parsed.host):
-            return None
-        response = await http.get(parsed)
-        response.raise_for_status()
-    except (httpx.HTTPError, httpx.InvalidURL, RefusedHost) as exc:
-        log.info("ats.careers_page_failed", url=url, error=str(exc))
-        return None
-    found = detect_embedded_ats(f"{response.url}\n{response.text}")
-    if found is None:
-        return None
-    provider, slug = found
-    if provider not in PROBES:
-        return found
-    board = await _probe(http, provider, slug)
-    return (board.provider, board.slug) if board is not None else None
-
-
 async def _probe(http: httpx.AsyncClient, provider: AtsProvider, slug: str) -> Board | None:
     try:
         return await PROBES[provider](http, slug)
     # A 200 can still be a bot-challenge page or some other shape than the API's JSON.
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (httpx.HTTPError, RefusedHost, ValueError, KeyError, TypeError, AttributeError) as exc:
         log.info("ats.probe_failed", provider=provider, slug=slug, error=str(exc))
         return None
+
+
+async def _probe_workday(http: httpx.AsyncClient, slug: str) -> Board | None:
+    try:
+        return await workday.probe(http, slug)
+    except (httpx.HTTPError, RefusedHost, ValueError, KeyError, TypeError, AttributeError) as exc:
+        log.info("ats.probe_failed", provider=AtsProvider.WORKDAY, slug=slug, error=str(exc))
+        return None
+
+
+def _tenant_named(slug: str, company_name: str) -> bool:
+    tenant = slug.split("|", 1)[0].replace("-", "")
+    name = "".join(_words(company_name))
+    # Tenants are often the start of the name: "thermofisher" for Thermo Fisher Scientific.
+    # Not a trimmed variant, though: "aes" is another company than The AES Group.
+    return tenant == name or (len(tenant) >= 5 and name.startswith(tenant))
 
 
 def _plausible(board: Board, company_name: str, *, needs_name: bool) -> bool:

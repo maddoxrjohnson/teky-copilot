@@ -3,7 +3,14 @@ import pytest
 import respx
 
 from teky.config import Settings
-from teky.http import BlockedHostError, HostRateLimiter, create_http_client, is_blocked_host
+from teky.http import (
+    BlockedHostError,
+    HostRateLimiter,
+    PublicOnlyBackend,
+    PublicOnlyTransport,
+    create_http_client,
+    is_blocked_host,
+)
 
 
 @pytest.mark.parametrize(
@@ -124,3 +131,20 @@ async def test_rate_limiter_spaces_requests_per_host() -> None:
     now = 10.0
     await limiter.acquire("api.lever.co")
     assert sleeps == [0.5, 1.0]
+
+
+async def test_a_name_that_does_not_resolve_is_not_retried(settings: Settings) -> None:
+    lookups: list[str] = []
+
+    async def nowhere(host: str, port: int) -> list[str]:
+        lookups.append(host)
+        raise OSError("Name or service not known")
+
+    async def no_sleep(seconds: float) -> None:
+        pass
+
+    transport = PublicOnlyTransport(PublicOnlyBackend(resolver=nowhere))
+    async with create_http_client(settings, transport=transport, sleep=no_sleep) as http:
+        with pytest.raises(httpx.ConnectError, match="can't resolve"):
+            await http.get("https://careers.nowhere-labs.example/")
+    assert lookups == ["careers.nowhere-labs.example"]

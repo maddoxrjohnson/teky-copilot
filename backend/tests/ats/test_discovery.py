@@ -6,9 +6,10 @@ import respx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.ats import discover_ats, discover_company_ats, slug_candidates
-from teky.ats.discovery import detect_embedded_ats
+from teky.ats.discovery import career_links, careers_pages, detect_embedded_ats, slug_variants
 from teky.config import Settings
-from teky.domain.enums import AtsProvider
+from teky.domain.enums import AtsProvider, JobSource, Workplace
+from teky.domain.jobs import JobPosting
 from teky.services.jobs import upsert_company
 from tests.ats.conftest import fixture
 
@@ -16,6 +17,10 @@ GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards"
 LEVER = "https://api.lever.co/v0/postings"
 ASHBY = "https://api.ashbyhq.com/posting-api/job-board"
 NOW = datetime(2026, 10, 20, tzinfo=UTC)
+
+
+def robots_allow_all(respx_mock: respx.MockRouter) -> None:
+    respx_mock.get(url__regex=r"/robots\.txt$").respond(404)
 
 
 def everything_else_misses(respx_mock: respx.MockRouter) -> respx.Route:
@@ -79,6 +84,7 @@ def test_detect_embedded_ats(html: str, expected: tuple[AtsProvider, str] | None
 async def test_careers_page_embed_wins(
     http: httpx.AsyncClient, respx_mock: respx.MockRouter
 ) -> None:
+    robots_allow_all(respx_mock)
     respx_mock.get("https://acme.example/careers").respond(
         200,
         html='<div id="grnhse_app"></div><script src="https://boards.greenhouse.io/embed/job_board/js?for=acmeinc"></script>',
@@ -91,6 +97,7 @@ async def test_careers_page_embed_wins(
 async def test_careers_page_redirecting_to_an_ats_counts(
     http: httpx.AsyncClient, respx_mock: respx.MockRouter
 ) -> None:
+    robots_allow_all(respx_mock)
     respx_mock.get("https://acme.example/jobs").respond(
         301, headers={"Location": "https://jobs.lever.co/acme-co"}
     )
@@ -248,3 +255,334 @@ async def test_a_known_provider_is_probed_first(
 
     found = await discover_company_ats(db, http, company, settings=settings, now=NOW)
     assert found == (AtsProvider.ASHBY, "lumen")
+
+
+WORKDAY_CXS = "https://initech.wd5.myworkdayjobs.com/wday/cxs/initech/External/jobs"
+
+
+def posting(title: str, location: str | None = "Richmond, VA", company: str = "Acme") -> JobPosting:
+    return JobPosting(
+        company_name=company,
+        title=title,
+        apply_url="https://mail.example/alert/1",
+        source=JobSource.LINKEDIN,
+        external_id="1",
+        url="https://mail.example/alert/1",
+        location=location,
+        workplace=Workplace.UNKNOWN,
+    )
+
+
+def greenhouse_jobs(*jobs: tuple[str, str]) -> dict[str, object]:
+    return {
+        "jobs": [
+            {
+                "id": 1000 + i,
+                "title": title,
+                "location": {"name": place},
+                "absolute_url": f"https://job-boards.greenhouse.io/x/jobs/{1000 + i}",
+                "content": "",
+            }
+            for i, (title, place) in enumerate(jobs)
+        ]
+    }
+
+
+def ashby_jobs(*jobs: tuple[str, str]) -> dict[str, object]:
+    return {
+        "apiVersion": "1",
+        "jobs": [
+            {
+                "id": f"a{i}",
+                "title": title,
+                "location": place,
+                "jobUrl": f"https://jobs.ashbyhq.com/x/a{i}",
+                "descriptionPlain": "",
+            }
+            for i, (title, place) in enumerate(jobs)
+        ],
+    }
+
+
+def workday_page(*jobs: tuple[str, str]) -> dict[str, object]:
+    return {
+        "total": len(jobs),
+        "jobPostings": [
+            {
+                "title": title,
+                "externalPath": f"/job/{place.split(',')[0]}/{title.replace(' ', '-')}_R{i}",
+                "locationsText": place,
+                "postedOn": "Posted Today",
+            }
+            for i, (title, place) in enumerate(jobs)
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "domain", "expected"),
+    [
+        ("Dominion Power Services", None, ["dominionpower", "dominion-power"]),
+        ("AES Group", None, ["aes"]),
+        # Already guessed as the first word.
+        ("Contoso Group", None, []),
+        ("Lumen", None, []),
+        ("Acme Robotics", "acme-bots.example", ["acme-bots", "acmebots"]),
+        ("Acme Robotics", "www.acmerobotics.example", []),
+    ],
+)
+def test_slug_variants(name: str, domain: str | None, expected: list[str]) -> None:
+    assert slug_variants(name, domain) == expected
+
+
+def test_careers_pages_trust_only_a_known_domain() -> None:
+    assert careers_pages("Acme", "acme.example") == [
+        ("https://www.acme.example/careers", True),
+        ("https://careers.acme.example/", True),
+        ("https://jobs.acme.example/", True),
+    ]
+    guessed = careers_pages("Contoso Group", None)
+    assert ("https://www.contosogroup.com/careers", False) in guessed
+    assert ("https://www.contoso.com/careers", False) in guessed
+    assert all(not own for _, own in guessed)
+
+
+def test_career_links_stay_on_the_site_and_put_searches_first() -> None:
+    html = """
+      <a href="/about">About us</a>
+      <a href="/life-at-acme">Life at Acme</a>
+      <a href="https://careers.acme.example/teams">Our careers</a>
+      <a href="/jobs/search?q=">Search jobs</a>
+      <a href="https://www.linkedin.com/company/acme/jobs">Jobs on LinkedIn</a>
+      <a href="https://elsewhere.example/jobs">Jobs</a>
+    """
+    assert career_links(html, "https://www.acme.example/careers") == [
+        "https://www.acme.example/jobs/search?q=",
+        "https://careers.acme.example/teams",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("html", "expected"),
+    [
+        (
+            '<a href="https://acme.wd1.myworkdaysite.com/en-US/recruiting/acme/Careers">',
+            (AtsProvider.WORKDAY, "acme|wd1|Careers"),
+        ),
+        (
+            '<a href="https://acme.wd12.myworkdayjobs.com/Acme_Careers/login">Sign in</a>',
+            (AtsProvider.WORKDAY, "acme|wd12|Acme_Careers"),
+        ),
+        ('<a href="https://acme.wd12.myworkdayjobs.com/login">Sign in</a>', None),
+    ],
+)
+def test_detect_workday_links(html: str, expected: tuple[AtsProvider, str] | None) -> None:
+    assert detect_embedded_ats(html) == expected
+
+
+async def test_a_trimmed_name_counts_when_its_board_lists_the_posting(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{GREENHOUSE}/contoso").respond(200, json={"name": "Contoso"})
+    respx_mock.get(f"{GREENHOUSE}/contoso/jobs").respond(
+        200, json=greenhouse_jobs(("Data Engineer II", "Richmond, VA"))
+    )
+    everything_else_misses(respx_mock)
+
+    alert = posting("Data Engineer II", company="Contoso Group")
+    found = await discover_ats(http, "Contoso Group", postings=[alert])
+    assert found == (AtsProvider.GREENHOUSE, "contoso")
+
+
+async def test_a_trimmed_name_listing_the_title_elsewhere_is_someone_else(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # Same title, but another company's board: it hires in another state.
+    respx_mock.get(f"{GREENHOUSE}/contoso").respond(200, json={"name": "Contoso"})
+    respx_mock.get(f"{GREENHOUSE}/contoso/jobs").respond(
+        200, json=greenhouse_jobs(("Software Engineer", "Austin, TX"))
+    )
+    everything_else_misses(respx_mock)
+
+    alert = posting("Software Engineer", company="Contoso Group")
+    assert await discover_ats(http, "Contoso Group", postings=[alert]) is None
+
+
+@pytest.mark.parametrize(
+    ("theirs", "ours"),
+    [
+        # Both remote, or merely in the same state, says nothing about whose board it is.
+        ("Remote", "Remote"),
+        ("Norfolk, VA", "Richmond, VA"),
+    ],
+)
+async def test_a_common_title_on_a_board_not_named_for_the_company_needs_its_city(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, theirs: str, ours: str
+) -> None:
+    respx_mock.get(f"{GREENHOUSE}/apex").respond(200, json={"name": "Apex"})
+    respx_mock.get(f"{GREENHOUSE}/apex/jobs").respond(
+        200, json=greenhouse_jobs(("Software Engineer", theirs))
+    )
+    everything_else_misses(respx_mock)
+
+    alert = posting("Software Engineer", ours, company="Apex Group")
+    assert await discover_ats(http, "Apex Group", postings=[alert]) is None
+
+
+async def test_without_postings_a_trimmed_name_must_name_the_company(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{GREENHOUSE}/contoso").respond(200, json={"name": "Contoso"})
+    everything_else_misses(respx_mock)
+    assert await discover_ats(http, "Contoso Group") is None
+
+
+async def test_the_board_listing_the_posting_beats_one_that_shares_the_name(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # Two companies called Lumen; only one of them is hiring for the alert's job.
+    respx_mock.get(f"{GREENHOUSE}/lumen").respond(200, json={"name": "Lumen"})
+    respx_mock.get(f"{GREENHOUSE}/lumen/jobs").respond(
+        200, json=greenhouse_jobs(("VP, Corporate Travel", "London, UK"))
+    )
+    respx_mock.get(f"{ASHBY}/lumen").respond(
+        200, json=ashby_jobs(("Software Engineering Intern", "McLean, VA"))
+    )
+    everything_else_misses(respx_mock)
+
+    alert = posting("Software Engineering Intern", "McLean, VA", company="Lumen")
+    assert await discover_ats(http, "Lumen", postings=[alert]) == (AtsProvider.ASHBY, "lumen")
+
+
+async def test_when_no_board_lists_the_posting_the_one_hiring_nearby_wins(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{GREENHOUSE}/lumen").respond(200, json={"name": "Lumen"})
+    respx_mock.get(f"{GREENHOUSE}/lumen/jobs").respond(
+        200, json=greenhouse_jobs(("VP, Corporate Travel", "London, UK"))
+    )
+    respx_mock.get(f"{ASHBY}/lumen").respond(
+        200, json=ashby_jobs(("Account Executive", "McLean, VA"))
+    )
+    everything_else_misses(respx_mock)
+
+    alert = posting("Software Engineering Intern", "McLean, VA", company="Lumen")
+    assert await discover_ats(http, "Lumen", postings=[alert]) == (AtsProvider.ASHBY, "lumen")
+
+
+async def test_a_guessed_careers_site_leads_to_workday(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://www.initech.com/careers").respond(
+        200, html='<h1>Careers at Initech</h1><a href="/careers/search">Search all jobs</a>'
+    )
+    respx_mock.get("https://www.initech.com/careers/search").respond(
+        200,
+        html='<a href="https://initech.wd5.myworkdayjobs.com/en-US/External/job/X_R1">Apply</a>',
+    )
+    search = respx_mock.post(WORKDAY_CXS).respond(
+        200, json=workday_page(("Data Analyst", "Richmond, VA"))
+    )
+    everything_else_misses(respx_mock)
+
+    alert = posting("Data Analyst", company="Initech")
+    found = await discover_ats(http, "Initech", postings=[alert])
+    assert found == (AtsProvider.WORKDAY, "initech|wd5|External")
+    assert any(b"Data Analyst" in call.request.content for call in search.calls)
+
+
+async def test_a_phenom_site_is_read_from_its_search_page(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://www.initech.com/careers").respond(
+        301, headers={"Location": "https://careers.initech.com/us/en"}
+    )
+    respx_mock.get("https://careers.initech.com/us/en").respond(
+        200, html='<script src="https://cdn.phenompeople.com/CareerConnectResources/x.js"></script>'
+    )
+    respx_mock.get("https://careers.initech.com/us/en/search-results").respond(
+        200,
+        html='<script>phApp.ddo = {"applyUrl":"https:\\/\\/initech.wd5.myworkdayjobs.com'
+        '\\/External\\/job\\/Richmond-VA\\/Data-Analyst_R1\\/apply"}</script>',
+    )
+    respx_mock.post(WORKDAY_CXS).respond(200, json=workday_page(("Data Analyst", "Richmond, VA")))
+    everything_else_misses(respx_mock)
+
+    alert = posting("Data Analyst", company="Initech")
+    found = await discover_ats(http, "Initech", postings=[alert])
+    assert found == (AtsProvider.WORKDAY, "initech|wd5|External")
+
+
+async def test_workday_on_a_guessed_site_has_to_be_the_companys_tenant(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # www.contosogroup.com turned out to be another company, running its own Workday.
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://www.contosogroup.com/careers").respond(
+        200, html='<a href="https://fabrikam.wd1.myworkdayjobs.com/Careers">Jobs</a>'
+    )
+    tenant = respx_mock.post(
+        "https://fabrikam.wd1.myworkdayjobs.com/wday/cxs/fabrikam/Careers/jobs"
+    ).respond(200, json=workday_page(("Accountant", "Dallas, TX")))
+    everything_else_misses(respx_mock)
+
+    alert = posting("Data Analyst", company="Contoso Group")
+    assert await discover_ats(http, "Contoso Group", postings=[alert]) is None
+    assert tenant.called
+
+
+async def test_without_postings_a_guessed_careers_site_is_left_alone(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    site = respx_mock.get("https://www.contosogroup.com/careers").respond(
+        200, html='<a href="https://contoso.wd1.myworkdayjobs.com/Careers">Jobs</a>'
+    )
+    everything_else_misses(respx_mock)
+
+    assert await discover_ats(http, "Contoso Group") is None
+    assert not site.called
+
+
+async def test_a_known_domain_is_trusted(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://www.fabrikam.example/careers").respond(
+        200, html='<a href="https://fabrikam.wd1.myworkdayjobs.com/Careers">Jobs</a>'
+    )
+    respx_mock.post(
+        "https://fabrikam.wd1.myworkdayjobs.com/wday/cxs/fabrikam/Careers/jobs"
+    ).respond(200, json=workday_page(("Accountant", "Dallas, TX")))
+    everything_else_misses(respx_mock)
+
+    found = await discover_ats(http, "Contoso Group", domain="fabrikam.example")
+    assert found == (AtsProvider.WORKDAY, "fabrikam|wd1|Careers")
+
+
+async def test_a_workday_site_that_does_not_exist_is_a_miss(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://www.initech.com/careers").respond(
+        200, html='<a href="https://initech.wd5.myworkdayjobs.com/External">Jobs</a>'
+    )
+    respx_mock.post(WORKDAY_CXS).respond(404, json={"errorCode": "S21", "httpStatus": 404})
+    everything_else_misses(respx_mock)
+    assert await discover_ats(http, "Initech") is None
+
+
+async def test_careers_pages_honor_robots_txt(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get("https://www.initech.com/robots.txt").respond(
+        200, text="User-agent: *\nDisallow: /careers\n"
+    )
+    page = respx_mock.get("https://www.initech.com/careers").respond(200, html="<h1>Jobs</h1>")
+    robots_allow_all(respx_mock)
+    everything_else_misses(respx_mock)
+
+    assert await discover_ats(http, "Initech") is None
+    assert not page.called

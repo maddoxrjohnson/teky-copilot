@@ -30,6 +30,10 @@ class Level(IntEnum):
     STAFF = 4
     PRINCIPAL = 5
     LEAD = 6
+    # Numbered grades past 3, the way Capital One titles "Full Stack Engineer 4" and "5".
+    GRADE_4 = 7
+    GRADE_5 = 8
+    GRADE_6 = 9
 
 
 # Longest phrases first so "new grad" is consumed before "grad" could be.
@@ -56,6 +60,9 @@ _LEVEL_PHRASES: tuple[tuple[str, Level], ...] = (
     ("sr", Level.SENIOR),
     ("iii", Level.SENIOR),
     ("3", Level.SENIOR),
+    ("4", Level.GRADE_4),
+    ("5", Level.GRADE_5),
+    ("6", Level.GRADE_6),
     ("staff", Level.STAFF),
     ("principal", Level.PRINCIPAL),
     ("distinguished", Level.PRINCIPAL),
@@ -75,6 +82,9 @@ _ONE_SIDED_LEVEL_PENALTY = {
     Level.STAFF: 0.18,
     Level.PRINCIPAL: 0.18,
     Level.LEAD: 0.15,
+    Level.GRADE_4: 0.15,
+    Level.GRADE_5: 0.15,
+    Level.GRADE_6: 0.15,
 }
 _LEVEL_CLASH_FACTOR = 0.55
 
@@ -126,6 +136,19 @@ _CITY_ALIASES = {
     "washington dc": "washington",
 }
 _COUNTRIES = frozenset({"us", "usa", "united states", "united states of america", "america"})
+# Boards list one role once per country it hires in, and an alert from the US means the US one.
+_FOREIGN = frozenset(
+    {
+        "canada", "mexico", "brazil", "argentina", "colombia", "costa rica", "uk",
+        "united kingdom", "england", "ireland", "germany", "france", "spain", "portugal",
+        "netherlands", "poland", "romania", "india", "philippines", "singapore", "japan",
+        "australia", "israel",
+    }
+)  # fmt: skip
+_ZIP = re.compile(r"\b\d{5}(?:\s\d{4})?\b")
+# LinkedIn's "Greater Richmond Region" is the metro area around the city.
+_METRO = re.compile(r"^greater (.+?)(?: (?:metropolitan|metro|region|area))*$")
+_REMOTE = re.compile(r"\b(remote|anywhere|work from home)\b", re.IGNORECASE)
 _ALTERNATIVES = re.compile(r";|\||\s/\s|\bor\b|\n")
 _WORKDAY_LOCATION = re.compile(r"^([A-Z]{2})-([A-Z]{2})-(.+)$")
 
@@ -142,6 +165,7 @@ class _Place:
     remote: bool = False
     city: str | None = None
     region: str | None = None
+    country: str | None = None
 
 
 def resolve(
@@ -248,10 +272,21 @@ def location_agreement(
     best, reason = 0.0, f"location clash: {a!r} vs {b!r}"
     for pa in places_a:
         for pb in places_b:
+            if pa.country and pb.country and pa.country != pb.country:
+                continue
             score, why = _place_agreement(pa, pb)
             if score > best:
                 best, reason = score, why
     return best, reason
+
+
+def same_city(a: str | None, workplace_a: Workplace, b: str | None, workplace_b: Workplace) -> bool:
+    return any(
+        pa.city and pb.city and _city_agreement(pa, pb)[0] == 1.0
+        for pa in _places(a, workplace_a)
+        for pb in _places(b, workplace_b)
+        if not (pa.country and pb.country and pa.country != pb.country)
+    )
 
 
 def _place_agreement(a: _Place, b: _Place) -> tuple[float, str]:
@@ -263,9 +298,11 @@ def _place_agreement(a: _Place, b: _Place) -> tuple[float, str]:
         if a.region == b.region:
             return 0.85, f"same state ({a.region})"
         return 0.0, f"different states ({a.region} vs {b.region})"
-    # A remote role often lists the office it reports to, so this is weak, not a clash.
+    # A remote role often lists the office it reports to, and job sites show a remote role
+    # in the reader's own city, so this is weak, not a clash.
     if a.remote or b.remote:
-        return 0.4, "remote on one side only"
+        same_country = a.country is not None and a.country == b.country
+        return (0.5 if same_country else 0.4), "remote on one side only"
     return 0.7, "location too coarse to compare"
 
 
@@ -280,7 +317,8 @@ def _city_agreement(a: _Place, b: _Place) -> tuple[float, str]:
 def _places(location: str | None, workplace: Workplace) -> list[_Place]:
     places = [p for part in _ALTERNATIVES.split(location or "") if (p := _place(part))]
     if workplace is Workplace.REMOTE and not any(p.remote for p in places):
-        places.append(_Place(remote=True))
+        country = next((p.country for p in places if p.country), None)
+        places.append(_Place(remote=True, country=country))
     return places
 
 
@@ -289,25 +327,32 @@ def _place(text: str) -> _Place | None:
     if workday := _WORKDAY_LOCATION.match(text):
         country, state, town = workday.groups()
         text = f"{town}, {state}, {country}"
-    remote = bool(re.search(r"\b(remote|anywhere|work from home)\b", text, re.IGNORECASE))
-    parts = [normalize_text(p) for p in re.split(r"[,()\-\u2013]", text)]
-    parts = [
-        p
-        for p in parts
-        if p and p not in _COUNTRIES and not re.fullmatch(r"remote|anywhere|work from home", p)
-    ]
+    remote = bool(_REMOTE.search(text))
+    # "Remote US" and "Remote - Canada" put the country in the same piece as the word remote.
+    parts = [normalize_text(_REMOTE.sub(" ", p)) for p in re.split(r"[,()\-\u2013]", text)]
+    country = "us" if any(p in _COUNTRIES for p in parts) else None
+    country = next((p for p in parts if p in _FOREIGN), country)
+    parts = [p for p in parts if p and p not in _COUNTRIES and p not in _FOREIGN]
 
-    city: str | None = None
-    region: str | None = None
-    for part in parts:
-        state = _US_STATES.get(part) or (part if part in _STATE_NAMES else None)
-        if state and (region is None) and (city is not None or len(parts) == 1):
-            region = state
-        elif city is None:
-            city = _CITY_ALIASES.get(part, part)
-    if city is None and region is None and not remote:
+    parts = [_METRO.sub(r"\1", _ZIP.sub("", p)).strip() for p in parts]
+    parts = [p for p in parts if p]
+
+    # The state comes after the city ("Richmond, VA") or before it ("VA - Richmond"), and in
+    # "Washington, DC" both could be one.
+    states = [i for i, p in enumerate(parts) if _state(p)]
+    region = _state(parts.pop(states[-1])) if states else None
+    city = _CITY_ALIASES.get(parts[0], parts[0]) if parts else None
+    if region and country is None:
+        country = "us"
+    if city is None and region is None and not remote and country is None:
         return None
-    return _Place(remote=remote, city=city, region=region)
+    return _Place(remote=remote, city=city, region=region, country=country)
+
+
+def _state(part: str) -> str | None:
+    # "D.C." normalizes to "d c".
+    code = part.replace(" ", "") if len(part) == 3 else part
+    return _US_STATES.get(code) or (part if part in _STATE_NAMES else None)
 
 
 def recency_agreement(a: datetime | None, b: datetime | None) -> tuple[float, str]:
