@@ -1,0 +1,89 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
+
+import type { CopilotPairing } from "@/lib/api/types";
+import { mockApi } from "@/test/msw";
+import { renderWithProviders } from "@/test/render";
+import { server } from "@/test/server";
+
+import { CopilotCard } from "./copilot-card";
+
+const NOW = "2026-10-20T12:00:00Z";
+
+function pairing(overrides: Partial<CopilotPairing> = {}): CopilotPairing {
+  return {
+    id: "00000000-0000-4000-8000-00000000aaaa",
+    label: "Laptop Chrome",
+    created_at: NOW,
+    last_used_at: null,
+    revoked_at: null,
+    ...overrides,
+  };
+}
+
+describe("CopilotCard", () => {
+  it("pairs a browser and shows the token once", async () => {
+    let pairings: CopilotPairing[] = [];
+    let sent: unknown;
+    server.use(
+      mockApi.get("/api/copilot/pairings", () => pairings),
+      mockApi.post(
+        "/api/copilot/pairings",
+        async ({ request }) => {
+          sent = await request.json();
+          const created = pairing({ label: "Work laptop" });
+          pairings = [created];
+          return { id: created.id, token: "tok-secret-123", label: "Work laptop", created_at: NOW };
+        },
+        201,
+      ),
+    );
+    const { user } = renderWithProviders(<CopilotCard />);
+    expect(await screen.findByText("No browser is paired yet.")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Label"), "Work laptop");
+    await user.click(screen.getByRole("button", { name: "Pair the extension" }));
+
+    const token = await screen.findByLabelText("Pairing token");
+    expect(token).toHaveValue("tok-secret-123");
+    expect(token).toHaveAttribute("readonly");
+    expect(sent).toEqual({ label: "Work laptop" });
+    const list = await screen.findByRole("list", { name: "Pairings" });
+    expect(list).toHaveTextContent("Work laptop");
+    expect(list).toHaveTextContent("never used");
+    expect(list).not.toHaveTextContent("tok-secret-123");
+
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await navigator.clipboard.readText()).toBe("tok-secret-123");
+    expect(await screen.findByText("Token copied")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByLabelText("Pairing token")).not.toBeInTheDocument();
+  });
+
+  it("revokes a pairing", async () => {
+    let pairings = [pairing(), pairing({ id: "old", label: "Old desktop", revoked_at: NOW })];
+    let revoked: unknown;
+    server.use(
+      mockApi.get("/api/copilot/pairings", () => pairings),
+      mockApi.delete("/api/copilot/pairings/{pairing_id}", ({ params }) => {
+        revoked = params.pairing_id;
+        pairings = pairings.map((p) => (p.id === revoked ? { ...p, revoked_at: NOW } : p));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderWithProviders(<CopilotCard />);
+
+    const list = await screen.findByRole("list", { name: "Pairings" });
+    const old = within(list).getByText("Old desktop").closest("li")!;
+    expect(within(old).getByText("Revoked")).toBeInTheDocument();
+    expect(within(old).queryByRole("button")).not.toBeInTheDocument();
+
+    await user.click(within(list).getByRole("button", { name: "Revoke Laptop Chrome" }));
+
+    await waitFor(() => expect(within(list).getAllByText("Revoked")).toHaveLength(2));
+    expect(revoked).toBe(pairing().id);
+    expect(await screen.findByText("Pairing revoked")).toBeInTheDocument();
+  });
+});

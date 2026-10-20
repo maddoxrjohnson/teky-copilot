@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/sheet";
 import type { OutreachDraft, Recipient } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
+import { NOTE_LIMIT } from "@/lib/queries/copilot";
 import {
   useApproveReviewItem,
   usePendingReviewItemFor,
@@ -80,7 +81,14 @@ export function OutreachDrawer({
             <div className="bg-muted/50 rounded-lg border p-3 leading-relaxed whitespace-pre-wrap">
               {draft.body}
             </div>
+            {draft.channel === "linkedin" && <NoteLength body={draft.body} />}
           </div>
+          {draft.channel === "linkedin" && draft.status === "approved" && (
+            <p role="note" className="bg-muted/50 rounded-lg border px-3 py-2 text-sm">
+              Use the Teky extension to insert this note. Open the Connect dialog (or a message) on
+              LinkedIn yourself, insert it from the extension, and press Send yourself.
+            </p>
+          )}
 
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
             <dt className="text-muted-foreground">Scheduled</dt>
@@ -215,6 +223,22 @@ function DraftDecision({ draft, onDecided }: { draft: OutreachDraft; onDecided: 
         }
       />
     </SheetFooter>
+  );
+}
+
+function NoteLength({ body }: { body: string }) {
+  const fits = body.length <= NOTE_LIMIT;
+  return (
+    <p
+      className={
+        fits
+          ? "text-muted-foreground mt-1 text-xs"
+          : "mt-1 text-xs text-amber-800 dark:text-amber-300"
+      }
+    >
+      {body.length}/{NOTE_LIMIT} characters (200 on a free LinkedIn account)
+      {fits ? "" : " · too long for a connection note, but fine as a message"}
+    </p>
   );
 }
 

@@ -151,4 +151,42 @@ describe("OutreachBrowser", () => {
     expect(await screen.findByText(/No pending review item was found/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
   });
+
+  it("points an approved LinkedIn draft at the extension and counts it against the note limit", async () => {
+    const draft = makeOutreachDraft({
+      channel: "linkedin",
+      status: "approved",
+      subject: null,
+      body: "Hi Sam, I applied to the platform role and would love to connect.",
+    });
+    memoryRouter.reset(`/outreach?status=approved&draft=${draft.id}`);
+    server.use(mockApi.get("/api/outreach-drafts", () => page([draft])));
+    renderWithProviders(<OutreachBrowser />);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("note")).toHaveTextContent(
+      "Use the Teky extension to insert this note",
+    );
+    expect(dialog).toHaveTextContent(`${draft.body.length}/300 characters`);
+    expect(dialog).not.toHaveTextContent("too long for a connection note");
+  });
+
+  it("warns when a LinkedIn draft is too long for a connection note", async () => {
+    const draft = makeOutreachDraft({
+      channel: "linkedin",
+      status: "pending_review",
+      subject: null,
+      body: "x".repeat(301),
+    });
+    memoryRouter.reset(`/outreach?draft=${draft.id}`);
+    server.use(mockApi.get("/api/outreach-drafts", () => page([draft])));
+    renderWithProviders(<OutreachBrowser />);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "301/300 characters (200 on a free LinkedIn account) · too long for a connection note",
+    );
+    // Not approved yet, so nothing to insert.
+    expect(within(dialog).queryByRole("note")).not.toBeInTheDocument();
+  });
 });

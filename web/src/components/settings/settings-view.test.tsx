@@ -29,7 +29,8 @@ describe("SettingsView", () => {
     expect(within(linkedin).getByText("low_confidence")).toBeInTheDocument();
     expect(field("Checks every")).toHaveTextContent("30 minutes");
     expect(field("LLM key")).toHaveTextContent(/Not set/);
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    // The extension's pairing label is the one thing to type into.
+    expect(screen.getByRole("textbox")).toHaveAccessibleName("Label");
   });
 
   it("explains a missing preferences.yaml without hiding the rest", async () => {

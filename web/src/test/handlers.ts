@@ -10,4 +10,6 @@ export const handlers = [
   mockApi.get("/api/outreach-drafts", () => page([])),
   mockApi.get("/api/events", () => page([])),
   mockApi.get("/api/companies", () => page([])),
+  mockApi.get("/api/copilot/pairings", () => []),
+  mockApi.get("/api/copilot/waiting", () => []),
 ];

@@ -10,6 +10,8 @@ import { ApiError } from "@/lib/api/client";
 import type { AppSettings, Preferences } from "@/lib/api/types";
 import { useAppSettings, usePreferences } from "@/lib/queries/settings";
 
+import { CopilotCard } from "./copilot-card";
+
 type ReviewMode = AppSettings["review_mode_apply"];
 
 const REVIEW_MODES = [
@@ -31,11 +33,13 @@ export function SettingsView() {
         role="note"
         className="bg-muted/50 text-muted-foreground rounded-lg border px-3 py-2 text-sm"
       >
-        Read-only. Preferences come from <code>preferences.yaml</code> and the rest from the
-        backend’s <code>TEKY_*</code> environment variables, so change them there.
+        Preferences come from <code>preferences.yaml</code> and the rest from the backend’s{" "}
+        <code>TEKY_*</code> environment variables, so change them there. Only the extension’s
+        pairings are managed here.
       </p>
       <PreferencesCard />
       <AppSettingsCards />
+      <CopilotCard />
     </div>
   );
 }

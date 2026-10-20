@@ -35,6 +35,9 @@ export type MasterResume = Schemas["MasterResume"];
 export type Fact = Schemas["Fact"];
 export type Preferences = Schemas["Preferences"];
 export type AppSettings = Schemas["SettingsOut"];
+export type CopilotPairing = Schemas["PairingOut"];
+export type CopilotPairingCreated = Schemas["PairingCreated"];
+export type CopilotQueued = Schemas["QueuedApplication"];
 
 export type Page<T> = { items: T[]; total: number; limit: number; offset: number };
 

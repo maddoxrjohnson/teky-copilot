@@ -40,6 +40,11 @@ export const queryKeys = {
     master: ["resume", "master"] as const,
     version: (id: string) => ["resume", "versions", id] as const,
   },
+  copilot: {
+    all: ["copilot"] as const,
+    pairings: ["copilot", "pairings"] as const,
+    waiting: ["copilot", "waiting"] as const,
+  },
   preferences: ["preferences"] as const,
   settings: ["settings"] as const,
 };

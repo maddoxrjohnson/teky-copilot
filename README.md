@@ -70,6 +70,17 @@ pnpm install
 pnpm dev
 ```
 
+The Copilot extension lives in `extension/`. Build it with `pnpm install && pnpm build` there (or
+`pnpm dev` to rebuild on save), then in Chrome open `chrome://extensions`, turn on Developer mode,
+choose **Load unpacked** and pick `extension/dist`. Create a pairing token under Settings →
+Copilot extension in the dashboard and paste it into the extension's Settings along with the API
+URL (`http://localhost:8000` by default). The extension only runs when you click it, only talks
+to that local API, and never presses submit, next or send for you. Approved copilot applications
+wait at the top of the dashboard's Applications page.
+
+`pnpm e2e` in `extension/` loads the built extension into Chromium and fills synthetic board pages
+served from localhost against a freshly seeded API (Postgres and Redis must be running).
+
 ## License
 
 [PolyForm Noncommercial 1.0.0](LICENSE)

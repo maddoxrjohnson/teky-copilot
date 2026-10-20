@@ -163,6 +163,18 @@ test("the jobs list filters through the URL", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("approved copilot applications wait on the applications page", async ({ page }) => {
+  await page.goto("/applications");
+
+  const row = page.getByRole("listitem", { name: "Junior Python Developer at Copperleaf Health" });
+  await expect(page.getByRole("heading", { name: "Copilot queue" })).toBeVisible();
+  await expect(row.getByRole("link", { name: /Open listing/ })).toHaveAttribute(
+    "href",
+    "https://handshake.example.com/jobs/demo-copperleafhealth",
+  );
+  await expect(row.getByRole("link", { name: "Resume PDF" })).toBeVisible();
+});
+
 test("settings show the preferences file and running config", async ({ page }) => {
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Search preferences" })).toBeVisible();
@@ -173,4 +185,15 @@ test("settings show the preferences file and running config", async ({ page }) =
       .filter({ hasText: "LinkedIn outreach" })
       .getByText("all", { exact: true }),
   ).toBeVisible();
+});
+
+test("pairing the extension shows its token once", async ({ page }) => {
+  await page.goto("/settings");
+  await page.getByLabel("Label").fill("e2e browser");
+  await page.getByRole("button", { name: "Pair the extension" }).click();
+
+  await expect(page.getByLabel("Pairing token")).not.toHaveValue("");
+  await expect(page.getByRole("list", { name: "Pairings" })).toContainText("e2e browser");
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByLabel("Pairing token")).toHaveCount(0);
 });
