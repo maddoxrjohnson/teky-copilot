@@ -1,6 +1,6 @@
 "use client";
 
-import { MessageSquarePlusIcon, SearchIcon } from "lucide-react";
+import { GraduationCapIcon, MessageSquarePlusIcon, SearchIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -20,10 +20,39 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NativeSelect } from "@/components/ui/native-select";
 import type { OutreachDraft, OutreachKind, RankedContact } from "@/lib/api/types";
-import { useCompanyContacts, useDiscoverContacts, useDraftOutreach } from "@/lib/queries/contacts";
+import {
+  useCompanyContacts,
+  useDiscoverContacts,
+  useDraftOutreach,
+  useSetAlumni,
+} from "@/lib/queries/contacts";
 import { useOutreachDrafts } from "@/lib/queries/outreach-drafts";
 
-import { ContactKindBadge, EmailStatusBadge } from "./badges";
+import { AlumBadge, ContactKindBadge, EmailStatusBadge } from "./badges";
+
+type Sort = "best" | "alumni" | "name";
+
+const SORTS: Record<Sort, string> = {
+  best: "Best match",
+  alumni: "Alumni first",
+  name: "Name",
+};
+
+function isAlum(contact: RankedContact) {
+  return contact.alumni || contact.kind === "alumni";
+}
+
+/** The API's ranking is the "best" order, so the other sorts keep it as their tiebreak. */
+export function arrangePeople(
+  contacts: RankedContact[],
+  sort: Sort,
+  alumniOnly: boolean,
+): RankedContact[] {
+  const shown = alumniOnly ? contacts.filter(isAlum) : [...contacts];
+  if (sort === "alumni") shown.sort((a, b) => Number(isAlum(b)) - Number(isAlum(a)));
+  if (sort === "name") shown.sort((a, b) => a.full_name.localeCompare(b.full_name));
+  return shown;
+}
 
 const DRAFTABLE: OutreachKind[] = [
   "recruiter_email",
@@ -44,6 +73,9 @@ export function PeopleSection({
   const contacts = useCompanyContacts(companyId, applicationId);
   const discover = useDiscoverContacts(companyId, applicationId);
   const drafts = useOutreachDrafts({ application_id: applicationId, limit: 200 });
+  const [sort, setSort] = useState<Sort>("best");
+  const [alumniOnly, setAlumniOnly] = useState(false);
+  const shown = contacts.data ? arrangePeople(contacts.data, sort, alumniOnly) : [];
   const latest = new Map<string, OutreachDraft>();
   // Newest first from the API, so the first one per contact wins.
   for (const draft of drafts.data?.items ?? []) {
@@ -75,16 +107,50 @@ export function PeopleSection({
       ) : contacts.data.length === 0 ? (
         <p className="text-muted-foreground text-sm">No one found yet.</p>
       ) : (
-        <ul aria-label="People" className="divide-y rounded-lg border">
-          {contacts.data.map((contact) => (
-            <ContactRow
-              key={contact.id}
-              contact={contact}
-              applicationId={applicationId}
-              draft={latest.get(contact.id)}
-            />
-          ))}
-        </ul>
+        <>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <span className="flex items-center gap-2">
+              <Label htmlFor={`people-sort-${companyId}`}>Sort</Label>
+              <NativeSelect
+                id={`people-sort-${companyId}`}
+                value={sort}
+                onChange={(event) => setSort(event.target.value as Sort)}
+                className="w-36"
+              >
+                {Object.entries(SORTS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </NativeSelect>
+            </span>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={alumniOnly}
+                onChange={(event) => setAlumniOnly(event.target.checked)}
+                className="accent-primary size-4"
+              />
+              Alumni only
+            </label>
+          </div>
+          {shown.length === 0 ? (
+            <p className="text-muted-foreground text-sm">
+              No alumni found here yet. Web search finds them best.
+            </p>
+          ) : (
+            <ul aria-label="People" className="divide-y rounded-lg border">
+              {shown.map((contact) => (
+                <ContactRow
+                  key={contact.id}
+                  contact={contact}
+                  applicationId={applicationId}
+                  draft={latest.get(contact.id)}
+                />
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </div>
   );
@@ -105,6 +171,7 @@ function ContactRow({
         <p className="flex flex-wrap items-center gap-2">
           <span className="font-medium">{contact.full_name}</span>
           <ContactKindBadge kind={contact.kind} />
+          {contact.alumni && contact.kind !== "alumni" && <AlumBadge />}
           <span className="text-muted-foreground text-xs">{contact.rank_reason}</span>
         </p>
         {contact.title && <p className="text-muted-foreground">{contact.title}</p>}
@@ -155,8 +222,30 @@ function ContactRow({
           </p>
         )}
       </div>
+      <AlumToggle contact={contact} />
       <DraftButton contact={contact} applicationId={applicationId} />
     </li>
+  );
+}
+
+function AlumToggle({ contact }: { contact: RankedContact }) {
+  const setAlumni = useSetAlumni();
+  const label = contact.alumni
+    ? `Unmark ${contact.full_name} as an alum`
+    : `Mark ${contact.full_name} as an alum`;
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={label}
+      aria-pressed={contact.alumni}
+      title={label}
+      disabled={setAlumni.isPending}
+      onClick={() => setAlumni.mutate({ contactId: contact.id, alumni: !contact.alumni })}
+      className={contact.alumni ? "text-primary" : "text-muted-foreground"}
+    >
+      <GraduationCapIcon aria-hidden />
+    </Button>
   );
 }
 

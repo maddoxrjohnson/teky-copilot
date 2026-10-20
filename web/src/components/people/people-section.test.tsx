@@ -61,6 +61,52 @@ describe("PeopleSection", () => {
     expect(queries).toEqual([APP]);
   });
 
+  it("sorts alumni first or shows only them, recruiters who are alums included", async () => {
+    serve(() => [
+      makeContact({ full_name: "Rae Recruiter" }),
+      makeContact({ full_name: "Eli Engineer", kind: "engineer", alumni: true }),
+      makeContact({ full_name: "Ana Alum", kind: "alumni", alumni: true }),
+      makeContact({ full_name: "Bo Builder", kind: "engineer" }),
+    ]);
+    const { user } = renderWithProviders(<PeopleSection companyId={COMPANY} applicationId={APP} />);
+    const names = () =>
+      within(screen.getByRole("list", { name: "People" }))
+        .getAllByRole("listitem")
+        .map((item) => item.getAttribute("aria-label"));
+
+    await screen.findByRole("list", { name: "People" });
+    expect(names()).toEqual(["Rae Recruiter", "Eli Engineer", "Ana Alum", "Bo Builder"]);
+    expect(
+      within(screen.getByRole("listitem", { name: "Eli Engineer" })).getByText("Alum"),
+    ).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("Sort"), "Alumni first");
+    expect(names()).toEqual(["Eli Engineer", "Ana Alum", "Rae Recruiter", "Bo Builder"]);
+    await user.selectOptions(screen.getByLabelText("Sort"), "Name");
+    expect(names()).toEqual(["Ana Alum", "Bo Builder", "Eli Engineer", "Rae Recruiter"]);
+
+    await user.click(screen.getByRole("checkbox", { name: "Alumni only" }));
+    expect(names()).toEqual(["Ana Alum", "Eli Engineer"]);
+  });
+
+  it("marks someone as an alum by hand", async () => {
+    const bodies: unknown[] = [];
+    const bo = makeContact({ full_name: "Bo Builder", kind: "engineer" });
+    serve(() => [bo]);
+    server.use(
+      mockApi.patch("/api/contacts/{contact_id}", async ({ params, request }) => {
+        expect(params.contact_id).toBe(bo.id);
+        bodies.push(await request.json());
+        return { ...bo, alumni: true };
+      }),
+    );
+    const { user } = renderWithProviders(<PeopleSection companyId={COMPANY} applicationId={APP} />);
+
+    await user.click(await screen.findByRole("button", { name: "Mark Bo Builder as an alum" }));
+
+    await waitFor(() => expect(bodies).toEqual([{ alumni: true }]));
+  });
+
   it("finds people and refreshes once the run finishes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let people: RankedContact[] = [];

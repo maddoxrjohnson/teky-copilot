@@ -13,6 +13,11 @@ export function ContactKindBadge({ kind }: { kind: ContactKind }) {
   return <Badge variant={kind === "other" ? "outline" : "secondary"}>{kindLabels[kind]}</Badge>;
 }
 
+// For an alum whose role badge says something else, like a recruiter.
+export function AlumBadge() {
+  return <Badge variant="secondary">Alum</Badge>;
+}
+
 const emailLabels: Record<EmailStatus, { label: string; hint: string }> = {
   verified: { label: "Verified", hint: "Confirmed by Hunter or by you" },
   likely: { label: "Likely", hint: "Published, or follows the company’s known pattern" },

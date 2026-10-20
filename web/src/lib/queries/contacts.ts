@@ -108,3 +108,18 @@ export function useDraftOutreach(applicationId: string) {
       ]),
   });
 }
+
+export function useSetAlumni() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ contactId, alumni }: { contactId: string; alumni: boolean }) =>
+      unwrap(
+        api.PATCH("/api/contacts/{contact_id}", {
+          params: { path: { contact_id: contactId } },
+          body: { alumni },
+        }),
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.contacts.all }),
+    onError: (error) => toast.error(`Couldn’t update: ${error.message}`),
+  });
+}

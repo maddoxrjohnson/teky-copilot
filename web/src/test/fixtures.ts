@@ -211,6 +211,7 @@ export function makeContact(overrides: Partial<RankedContact> = {}): RankedConta
     source: "team_page",
     source_url: "https://acme.example/team",
     confidence: 0.8,
+    alumni: false,
     notes: null,
     discovered_at: NOW,
     edited_at: null,
