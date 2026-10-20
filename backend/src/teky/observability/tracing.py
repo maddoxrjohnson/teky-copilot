@@ -1,0 +1,101 @@
+import asyncio
+import functools
+import inspect
+import time
+from collections.abc import Callable, Coroutine
+from typing import Any
+
+import structlog
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from sqlalchemy.ext.asyncio import AsyncEngine
+from structlog.types import EventDict, WrappedLogger
+
+from teky import __version__
+from teky.config import Settings
+from teky.observability.metrics import TASK_DURATION
+
+# A proxy until a provider is set, so with tracing off every span is a no-op.
+tracer = trace.get_tracer("teky")
+
+type Task = Callable[..., Coroutine[Any, Any, Any]]
+
+
+def configure_tracing(settings: Settings, service: str) -> TracerProvider | None:
+    """Export spans to the OTLP endpoint and instrument httpx; None when tracing is off."""
+    if not settings.otel_endpoint:
+        return None
+    exporter = OTLPSpanExporter(endpoint=f"{settings.otel_endpoint.rstrip('/')}/v1/traces")
+    provider = TracerProvider(
+        resource=Resource.create(
+            {
+                "service.name": service,
+                "service.version": __version__,
+                "deployment.environment.name": settings.env,
+            }
+        )
+    )
+    provider.add_span_processor(BatchSpanProcessor(exporter))
+    trace.set_tracer_provider(provider)
+    HTTPXClientInstrumentor().instrument(tracer_provider=provider)
+    return provider
+
+
+def instrument_engine(engine: AsyncEngine, provider: TracerProvider | None) -> None:
+    if provider is None:
+        return
+    SQLAlchemyInstrumentor().instrument(engine=engine.sync_engine, tracer_provider=provider)
+
+
+def add_trace_context(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:
+    context = trace.get_current_span().get_span_context()
+    if context.is_valid:
+        event_dict["trace_id"] = format(context.trace_id, "032x")
+        event_dict["span_id"] = format(context.span_id, "016x")
+    return event_dict
+
+
+def traced_task(name: str, task: Task) -> Task:
+    """Wrap an arq task in a span, a duration metric and log context.
+
+    Only `*_id` arguments become attributes; the tasks take nothing else worth tagging, and
+    nothing personal (addresses, message bodies) ever rides along.
+    """
+    signature = inspect.signature(task)
+
+    @functools.wraps(task)
+    async def run(ctx: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        bound = signature.bind_partial(ctx, *args, **kwargs).arguments
+        ids = {k: str(v) for k, v in bound.items() if k.endswith("_id") and v is not None}
+        attributes: dict[str, str | int] = {"teky.task": name}
+        attributes |= {f"teky.{k}": v for k, v in ids.items()}
+        if job_id := ctx.get("job_id"):
+            attributes["messaging.message.id"] = str(job_id)
+        if job_try := ctx.get("job_try"):
+            attributes["teky.task.try"] = int(job_try)
+        outcome = "error"
+        started = time.perf_counter()
+        with (
+            tracer.start_as_current_span(
+                f"task {name}", kind=trace.SpanKind.CONSUMER, attributes=attributes
+            ),
+            structlog.contextvars.bound_contextvars(task=name, **ids),
+        ):
+            try:
+                result = await task(ctx, *args, **kwargs)
+            except asyncio.CancelledError:
+                # How arq ends a run that hit its timeout.
+                outcome = "cancelled"
+                raise
+            else:
+                outcome = "ok"
+                return result
+            finally:
+                TASK_DURATION.labels(name, outcome).observe(time.perf_counter() - started)
+
+    return run
