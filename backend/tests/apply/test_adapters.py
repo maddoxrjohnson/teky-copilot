@@ -524,6 +524,8 @@ async def test_a_session_refuses_blocked_platforms_and_keeps_evidence(
             ("https://www.linkedin.com/jobs/view/123", "ERR_BLOCKED_BY_CLIENT"),
             (ats.url("redirect?to=http://www.indeed.com:65534/viewjob"), "ERR_NAME_NOT_RESOLVED"),
         ):
+            # Otherwise the wait below would see the previous attempt's error page.
+            await session.page.goto("about:blank")
             with pytest.raises(PlaywrightError, match=error):
                 await session.page.goto(url)
             # Chromium swaps in its error page right after; a goto racing it gets interrupted.

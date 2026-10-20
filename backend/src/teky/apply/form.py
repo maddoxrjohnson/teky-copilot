@@ -124,6 +124,11 @@ async def _probe_options(page: Page, key: str, timeout_ms: float) -> list[str]:
         options = []
     finally:
         await page.keyboard.press("Escape")
+        # A slow menu can open after the Escape; close it again so it can't cover other fields.
+        try:
+            await page.locator("[role=listbox]").wait_for(state="detached", timeout=timeout_ms)
+        except PlaywrightError:
+            await page.keyboard.press("Escape")
     return [o for o in map(clean, options) if o]
 
 
