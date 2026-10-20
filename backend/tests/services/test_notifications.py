@@ -23,6 +23,7 @@ from teky.services.notifications import (
     backoff,
     build_digest,
     dispatch_notifications,
+    has_due,
     notify,
     open_notifier,
     recipient,
@@ -100,17 +101,19 @@ async def test_dispatch_sends_with_a_deep_link(
     app = await make_application(db, job, ApplicationStatus.TAILORED)
     await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN, reason="login wall")
     outbox = Outbox()
+    [note] = await pending(db)
 
-    report = await dispatch_notifications(sessions, outbox, settings=settings)
+    report = await dispatch_notifications(
+        sessions, outbox, settings=settings, now=note.created_at + timedelta(minutes=10)
+    )
 
-    assert (report.sent, report.retrying, report.failed) == (1, 0, 0)
+    assert (report.sent, report.retrying, report.failed, report.emails) == (1, 0, 0, 1)
     [message] = outbox.sent
     assert message.subject == "Teky needs you: Platform Engineer at Lumen"
     link = f"{settings.web_origin}/applications/{app.id}"
     assert "Why: login wall" in message.text
     assert link in message.text
     assert f'href="{link}"' in message.html
-    [note] = await pending(db)
     await db.refresh(note)
     assert note.status is NotificationStatus.SENT
     assert note.sent_at is not None
@@ -318,3 +321,144 @@ async def test_gmail_notifications_carry_text_and_html() -> None:
     assert rich is not None
     assert "plain body" in plain.get_content()
     assert "<p>html body</p>" in rich.get_content()
+
+
+async def alerts_at(db: AsyncSession, *created: datetime) -> list[Notification]:
+    """A needs-you alert per time, each for an application of its own."""
+    notes = []
+    for number, at in enumerate(created):
+        job = await make_job(db, f"Engineer {number}", company=f"Company {number}")
+        app = await make_application(db, job, ApplicationStatus.TAILORED)
+        await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN, reason=f"why {number}")
+        note = await db.scalar(
+            select(Notification).where(Notification.payload["application_id"].astext == str(app.id))
+        )
+        assert note is not None
+        note.created_at = note.available_at = at
+        notes.append(note)
+    await db.flush()
+    return notes
+
+
+async def test_alerts_close_together_go_out_as_one_email(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    notes = await alerts_at(db, NOW, NOW + timedelta(minutes=3), NOW + timedelta(minutes=8))
+    outbox = Outbox()
+
+    # Until the first is ten minutes old, more may be on the way.
+    early = NOW + timedelta(minutes=9)
+    async with sessions() as session:
+        assert not await has_due(session, early, window=timedelta(minutes=10))
+    report = await dispatch_notifications(sessions, outbox, settings=settings, now=early)
+    assert (report.sent, report.emails) == (0, 0)
+
+    settled = NOW + timedelta(minutes=10)
+    async with sessions() as session:
+        assert await has_due(session, settled, window=timedelta(minutes=10))
+    report = await dispatch_notifications(sessions, outbox, settings=settings, now=settled)
+
+    assert (report.sent, report.emails) == (3, 1)
+    [message] = outbox.sent
+    assert message.subject == "Teky: 3 things need you"
+    for number, note in enumerate(notes):
+        link = f"{settings.web_origin}/applications/{note.payload['application_id']}"
+        assert f"Engineer {number} at Company {number}" in message.text
+        assert f"Why: why {number}" in message.text
+        assert link in message.text
+        assert f'href="{link}"' in message.html
+    for note in notes:
+        await db.refresh(note)
+        assert (note.status, note.attempts) == (NotificationStatus.SENT, 1)
+
+    # Sent once: a later run finds nothing.
+    again = await dispatch_notifications(
+        sessions, outbox, settings=settings, now=settled + timedelta(hours=1)
+    )
+    assert (again.sent, len(outbox.sent)) == (0, 1)
+
+
+async def test_a_lone_alert_reads_as_before_once_it_settles(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    await alerts_at(db, NOW)
+    outbox = Outbox()
+
+    await dispatch_notifications(
+        sessions, outbox, settings=settings, now=NOW + timedelta(minutes=10)
+    )
+
+    [message] = outbox.sent
+    assert message.subject == "Teky needs you: Engineer 0 at Company 0"
+
+
+async def test_a_digest_is_never_held_back_or_merged_with_alerts(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    await alerts_at(db, NOW)
+    await notify(db, NotificationKind.DIGEST, digest_payload(), available_at=NOW)
+    outbox = Outbox()
+
+    report = await dispatch_notifications(sessions, outbox, settings=settings, now=NOW)
+
+    assert (report.sent, report.emails) == (1, 1)
+    [digest] = outbox.sent
+    assert digest.subject.startswith("Teky digest")
+
+
+async def test_a_failed_batch_retries_together(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    notes = await alerts_at(db, NOW, NOW + timedelta(minutes=1))
+    outbox = Outbox(failures=1)
+    settled = NOW + timedelta(minutes=10)
+
+    report = await dispatch_notifications(sessions, outbox, settings=settings, now=settled)
+
+    assert (report.sent, report.retrying) == (0, 2)
+    for note in notes:
+        await db.refresh(note)
+        assert note.status is NotificationStatus.PENDING
+        assert note.available_at == settled + backoff(1)
+    retry = await dispatch_notifications(
+        sessions, outbox, settings=settings, now=settled + backoff(1)
+    )
+    assert (retry.sent, retry.emails) == (2, 1)
+
+
+async def test_an_alert_that_cannot_render_does_not_hold_back_the_rest(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    await alerts_at(db, NOW, NOW + timedelta(minutes=1))
+    await notify(db, NotificationKind.GMAIL_EXPIRING, {}, available_at=NOW)
+    broken = await db.scalar(
+        select(Notification).where(Notification.kind == NotificationKind.GMAIL_EXPIRING)
+    )
+    assert broken is not None
+    broken.created_at = NOW
+    await db.flush()
+    outbox = Outbox()
+
+    report = await dispatch_notifications(
+        sessions, outbox, settings=settings, now=NOW + timedelta(minutes=10)
+    )
+
+    assert (report.sent, report.emails, report.retrying) == (2, 1, 1)
+    [message] = outbox.sent
+    assert message.subject == "Teky: 2 things need you"
+    await db.refresh(broken)
+    assert broken.status is NotificationStatus.PENDING
+    assert broken.last_error is not None
+    assert "KeyError" in broken.last_error
+
+
+async def test_no_window_sends_alerts_right_away(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    await alerts_at(db, NOW)
+    outbox = Outbox()
+    eager = settings.model_copy(update={"notify_batch_minutes": 0})
+
+    report = await dispatch_notifications(sessions, outbox, settings=eager, now=NOW)
+
+    assert report.sent == 1

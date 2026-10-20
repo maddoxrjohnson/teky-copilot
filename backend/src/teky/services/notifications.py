@@ -9,7 +9,7 @@ from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -28,6 +28,7 @@ log = structlog.get_logger()
 MAX_ATTEMPTS = 6
 _BACKOFF_CAP = timedelta(hours=1)
 _DIGEST_LIST_LIMIT = 10
+_BATCH_LIMIT = 50
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,21 +131,65 @@ def backoff(attempts: int) -> timedelta:
 
 @dataclass(slots=True)
 class DispatchReport:
+    # Notifications, not emails: several alerts can share one.
     sent: int = 0
     retrying: int = 0
     failed: int = 0
+    emails: int = 0
 
 
-async def has_due(session: AsyncSession, now: datetime | None = None) -> bool:
+def _ready(now: datetime) -> ColumnElement[bool]:
+    return (Notification.status == NotificationStatus.PENDING) & (Notification.available_at <= now)
+
+
+def _settled(now: datetime, window: timedelta) -> ColumnElement[bool]:
+    # A digest goes when it's due. Alerts wait until the first of them is `window` old, so a
+    # burst (an ingest run's worth of failures, say) lands in one email instead of ten.
+    return or_(
+        Notification.kind == NotificationKind.DIGEST, Notification.created_at <= now - window
+    )
+
+
+def batch_window(settings: Settings) -> timedelta:
+    return timedelta(minutes=settings.notify_batch_minutes)
+
+
+async def has_due(
+    session: AsyncSession, now: datetime | None = None, *, window: timedelta = timedelta(0)
+) -> bool:
+    now = now or datetime.now(UTC)
     due = await session.scalar(
-        select(Notification.id)
-        .where(
-            Notification.status == NotificationStatus.PENDING,
-            Notification.available_at <= (now or datetime.now(UTC)),
-        )
-        .limit(1)
+        select(Notification.id).where(_ready(now), _settled(now, window)).limit(1)
     )
     return due is not None
+
+
+async def _next_batch(
+    session: AsyncSession, now: datetime, window: timedelta
+) -> list[Notification]:
+    # Held with SKIP LOCKED so a second worker takes other rows; every row is sent at most once
+    # per transaction, and marked sent in the same one.
+    digest = await session.scalar(
+        select(Notification)
+        .where(_ready(now), Notification.kind == NotificationKind.DIGEST)
+        .order_by(Notification.available_at, Notification.id)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+    if digest is not None:
+        return [digest]
+    alerts = list(
+        await session.scalars(
+            select(Notification)
+            .where(_ready(now), Notification.kind != NotificationKind.DIGEST)
+            .order_by(Notification.created_at, Notification.id)
+            .limit(_BATCH_LIMIT)
+            .with_for_update(skip_locked=True)
+        )
+    )
+    if not alerts or alerts[0].created_at > now - window:
+        return []
+    return alerts
 
 
 async def dispatch_notifications(
@@ -157,40 +202,71 @@ async def dispatch_notifications(
 ) -> DispatchReport:
     report = DispatchReport()
     now = now or datetime.now(UTC)
+    window = batch_window(settings)
     for _ in range(limit):
-        # One row per transaction, held with SKIP LOCKED so a second worker takes the next one.
+        # One email per transaction: a digest, or every alert that has settled.
         async with sessionmaker() as session, session.begin():
-            note = await session.scalar(
-                select(Notification)
-                .where(
-                    Notification.status == NotificationStatus.PENDING,
-                    Notification.available_at <= now,
-                )
-                .order_by(Notification.available_at, Notification.id)
-                .limit(1)
-                .with_for_update(skip_locked=True)
-            )
-            if note is None:
+            batch = await _next_batch(session, now, window)
+            if not batch:
                 break
-            note.attempts += 1
-            try:
-                await notifier.send(await render(session, note, settings))
-            except Exception as exc:
-                note.last_error = f"{type(exc).__name__}: {exc}"
-                if note.attempts >= MAX_ATTEMPTS:
-                    note.status = NotificationStatus.FAILED
-                    report.failed += 1
-                    log.exception("notify.gave_up", notification_id=str(note.id))
+            ready: list[Notification] = []
+            messages: list[Message] = []
+            for note in batch:
+                note.attempts += 1
+                try:
+                    async with session.begin_nested():
+                        messages.append(await render(session, note, settings))
+                except Exception as exc:
+                    # One bad payload must not hold back the alerts batched with it.
+                    _failed(note, exc, now, report)
                 else:
-                    note.available_at = now + backoff(note.attempts)
-                    report.retrying += 1
-                    log.warning("notify.retrying", notification_id=str(note.id), error=str(exc))
+                    ready.append(note)
+            if not ready:
+                continue
+            try:
+                await notifier.send(combine(messages, settings))
+            except Exception as exc:
+                for note in ready:
+                    _failed(note, exc, now, report)
             else:
-                note.status = NotificationStatus.SENT
-                note.sent_at = datetime.now(UTC)
-                note.last_error = None
-                report.sent += 1
+                sent_at = datetime.now(UTC)
+                for note in ready:
+                    note.status = NotificationStatus.SENT
+                    note.sent_at = sent_at
+                    note.last_error = None
+                report.sent += len(ready)
+                report.emails += 1
     return report
+
+
+def _failed(note: Notification, exc: Exception, now: datetime, report: DispatchReport) -> None:
+    note.last_error = f"{type(exc).__name__}: {exc}"
+    if note.attempts >= MAX_ATTEMPTS:
+        note.status = NotificationStatus.FAILED
+        report.failed += 1
+        log.exception("notify.gave_up", notification_id=str(note.id))
+    else:
+        note.available_at = now + backoff(note.attempts)
+        report.retrying += 1
+        log.warning("notify.retrying", notification_id=str(note.id), error=str(exc))
+
+
+def combine(messages: Sequence[Message], settings: Settings) -> Message:
+    if len(messages) == 1:
+        return messages[0]
+    link = f"{settings.web_origin.rstrip('/')}/review"
+    text = [f"{len(messages)} things came up in Teky.", ""]
+    body = [f"<p>{len(messages)} things came up in Teky.</p>"]
+    for number, message in enumerate(messages, 1):
+        text += [f"{number}. {message.subject}", "", message.text.rstrip(), ""]
+        body.append(f"<h3>{number}. {html.escape(message.subject)}</h3>{message.html}<hr>")
+    text.append(f"Review queue: {link}")
+    body.append(f'<p><a href="{html.escape(link)}">Open the review queue</a></p>')
+    return Message(
+        subject=f"Teky: {len(messages)} things need you",
+        text="\n".join(text) + "\n",
+        html="\n".join(body),
+    )
 
 
 def application_link(settings: Settings, application_id: uuid.UUID | str) -> str:
