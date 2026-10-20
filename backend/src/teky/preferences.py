@@ -9,6 +9,10 @@ class PreferencesError(Exception):
     pass
 
 
+class PreferencesMissing(PreferencesError):
+    pass
+
+
 class Schema(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -52,7 +56,7 @@ class Preferences(Schema):
 
 def load_preferences(path: Path) -> Preferences:
     if not path.is_file():
-        raise PreferencesError(
+        raise PreferencesMissing(
             f"no preferences at {path}; copy preferences.example.yaml there and edit it"
         )
     try:

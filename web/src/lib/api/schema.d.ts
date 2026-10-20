@@ -141,6 +141,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/review-items/{item_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Review Item */
+    get: operations["get_review_item_api_review_items__item_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/review-items/{item_id}/approve": {
     parameters: {
       query?: never;
@@ -192,6 +209,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/outreach-drafts/{draft_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Outreach Draft */
+    get: operations["get_outreach_draft_api_outreach_drafts__draft_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/resume/master": {
     parameters: {
       query?: never;
@@ -201,6 +235,23 @@ export interface paths {
     };
     /** Get Master Resume */
     get: operations["get_master_resume_api_resume_master_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/resume-versions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Resume Versions */
+    get: operations["list_resume_versions_api_resume_versions_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -260,6 +311,74 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/ingest/run": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Post Run */
+    post: operations["post_run_api_ingest_run_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/ingest/runs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Runs */
+    get: operations["list_runs_api_ingest_runs_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/preferences": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Preferences */
+    get: operations["get_preferences_api_preferences_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get App Settings */
+    get: operations["get_app_settings_api_settings_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -278,6 +397,15 @@ export interface components {
       job_id: string;
       /** @default ats */
       channel: components["schemas"]["ApplicationChannel"];
+    };
+    /** ApplicationExists */
+    ApplicationExists: {
+      /** Detail */
+      detail: string;
+      /** Code */
+      code: string;
+      /** Application Id */
+      application_id?: string | null;
     };
     /** ApplicationOut */
     ApplicationOut: {
@@ -313,6 +441,7 @@ export interface components {
        * Format: date-time
        */
       updated_at: string;
+      job: components["schemas"]["JobSummary"];
     };
     /**
      * ApplicationStatus
@@ -330,11 +459,54 @@ export interface components {
       | "failed"
       | "rejected"
       | "withdrawn";
+    /** ApplicationSubject */
+    ApplicationSubject: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "application";
+      /**
+       * Application Id
+       * Format: uuid
+       */
+      application_id: string;
+      /**
+       * Job Id
+       * Format: uuid
+       */
+      job_id: string;
+      /** Job Title */
+      job_title: string;
+      /** Company Name */
+      company_name: string;
+      channel: components["schemas"]["ApplicationChannel"];
+      /** Fit Score */
+      fit_score: number | null;
+      status: components["schemas"]["ApplicationStatus"];
+      /** Resume Version Id */
+      resume_version_id: string | null;
+    };
     /**
      * AtsProvider
      * @enum {string}
      */
     AtsProvider: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "other";
+    /** BulletOutcome */
+    BulletOutcome: {
+      /** Entry Id */
+      entry_id: string;
+      /** Fact Id */
+      fact_id: string;
+      /** Text */
+      text: string;
+      /** Fact Text */
+      fact_text: string;
+      /** Rewritten */
+      rewritten: boolean;
+      /** Fallback Reason */
+      fallback_reason: string | null;
+    };
     /** CompanyOut */
     CompanyOut: {
       /**
@@ -373,6 +545,19 @@ export interface components {
        */
       links: components["schemas"]["Link"][];
     };
+    /** DailyCaps */
+    DailyCaps: {
+      /**
+       * Applications Per Day
+       * @default 10
+       */
+      applications_per_day: number;
+      /**
+       * Outreach Per Day
+       * @default 5
+       */
+      outreach_per_day: number;
+    };
     /** Education */
     Education: {
       /** School */
@@ -397,7 +582,7 @@ export interface components {
      * EntityType
      * @enum {string}
      */
-    EntityType: "job" | "application" | "outreach" | "review_item";
+    EntityType: "job" | "application" | "outreach" | "review_item" | "ingest_run";
     /** ErrorBody */
     ErrorBody: {
       /** Detail */
@@ -426,6 +611,19 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+    };
+    /** ExcludedKeywords */
+    ExcludedKeywords: {
+      /**
+       * Title
+       * @default []
+       */
+      title: string[];
+      /**
+       * Anywhere
+       * @default []
+       */
+      anywhere: string[];
     };
     /** Experience */
     Experience: {
@@ -470,6 +668,113 @@ export interface components {
       version: string;
       /** Database */
       database: boolean;
+    };
+    /** IngestQueued */
+    IngestQueued: {
+      /** Queued */
+      queued: boolean;
+    };
+    /** IngestRunOut */
+    IngestRunOut: {
+      /**
+       * Run Id
+       * Format: uuid
+       */
+      run_id: string;
+      status: components["schemas"]["RunStatus"];
+      /**
+       * Started At
+       * Format: date-time
+       */
+      started_at: string;
+      /** Finished At */
+      finished_at: string | null;
+      counts: components["schemas"]["IngestionCounts"];
+      /** Errors */
+      errors: string[];
+    };
+    /** IngestionCounts */
+    IngestionCounts: {
+      /**
+       * Emails Listed
+       * @default 0
+       */
+      emails_listed: number;
+      /**
+       * Emails Already Seen
+       * @default 0
+       */
+      emails_already_seen: number;
+      /**
+       * Emails Unrecognized
+       * @default 0
+       */
+      emails_unrecognized: number;
+      /**
+       * Emails Failed
+       * @default 0
+       */
+      emails_failed: number;
+      /**
+       * Postings
+       * @default 0
+       */
+      postings: number;
+      /**
+       * Jobs Considered
+       * @default 0
+       */
+      jobs_considered: number;
+      /**
+       * Ats Matched
+       * @default 0
+       */
+      ats_matched: number;
+      /**
+       * Duplicates Merged
+       * @default 0
+       */
+      duplicates_merged: number;
+      /**
+       * Platform Only
+       * @default 0
+       */
+      platform_only: number;
+      /**
+       * Prefiltered
+       * @default 0
+       */
+      prefiltered: number;
+      /**
+       * Scored
+       * @default 0
+       */
+      scored: number;
+      /**
+       * Below Min
+       * @default 0
+       */
+      below_min: number;
+      /**
+       * Jobs Failed
+       * @default 0
+       */
+      jobs_failed: number;
+      /**
+       * Applied
+       * @default 0
+       */
+      applied: number;
+      /**
+       * Over Cap
+       * @default 0
+       */
+      over_cap: number;
+      /**
+       * Tailor Enqueued
+       * @default 0
+       */
+      tailor_enqueued: number;
     };
     /** JobDetail */
     JobDetail: {
@@ -576,6 +881,22 @@ export interface components {
         [key: string]: unknown;
       };
     };
+    /** JobSummary */
+    JobSummary: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Title */
+      title: string;
+      /** Company Name */
+      company_name: string;
+      /** Apply Url */
+      apply_url: string;
+      /** Fit Score */
+      fit_score: number | null;
+    };
     /** Link */
     Link: {
       /** Label */
@@ -655,6 +976,7 @@ export interface components {
        * Format: date-time
        */
       updated_at: string;
+      recipient: components["schemas"]["RecipientOut"];
     };
     /**
      * OutreachStatus
@@ -662,6 +984,32 @@ export interface components {
      */
     OutreachStatus:
       "draft" | "pending_review" | "approved" | "scheduled" | "sent" | "rejected" | "failed";
+    /** OutreachSubject */
+    OutreachSubject: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "outreach";
+      /**
+       * Draft Id
+       * Format: uuid
+       */
+      draft_id: string;
+      /**
+       * Contact Id
+       * Format: uuid
+       */
+      contact_id: string;
+      /** Contact Name */
+      contact_name: string;
+      /** Company Name */
+      company_name: string;
+      channel: components["schemas"]["OutreachChannel"];
+      /** Subject */
+      subject: string | null;
+      status: components["schemas"]["OutreachStatus"];
+    };
     /** Page[ApplicationOut] */
     Page_ApplicationOut_: {
       /** Items */
@@ -695,6 +1043,17 @@ export interface components {
       /** Offset */
       offset: number;
     };
+    /** Page[IngestRunOut] */
+    Page_IngestRunOut_: {
+      /** Items */
+      items: components["schemas"]["IngestRunOut"][];
+      /** Total */
+      total: number;
+      /** Limit */
+      limit: number;
+      /** Offset */
+      offset: number;
+    };
     /** Page[JobOut] */
     Page_JobOut_: {
       /** Items */
@@ -717,6 +1076,17 @@ export interface components {
       /** Offset */
       offset: number;
     };
+    /** Page[ResumeVersionOut] */
+    Page_ResumeVersionOut_: {
+      /** Items */
+      items: components["schemas"]["ResumeVersionOut"][];
+      /** Total */
+      total: number;
+      /** Limit */
+      limit: number;
+      /** Offset */
+      offset: number;
+    };
     /** Page[ReviewItemOut] */
     Page_ReviewItemOut_: {
       /** Items */
@@ -727,6 +1097,50 @@ export interface components {
       limit: number;
       /** Offset */
       offset: number;
+    };
+    /** Preferences */
+    Preferences: {
+      /** Titles */
+      titles: string[];
+      /**
+       * Keywords
+       * @default []
+       */
+      keywords: string[];
+      /**
+       * @default {
+       *       "title": [],
+       *       "anywhere": []
+       *     }
+       */
+      excluded_keywords: components["schemas"]["ExcludedKeywords"];
+      /**
+       * Locations
+       * @default []
+       */
+      locations: string[];
+      /**
+       * Remote Ok
+       * @default true
+       */
+      remote_ok: boolean;
+      /**
+       * Min Fit Score
+       * @default 0.6
+       */
+      min_fit_score: number;
+      /**
+       * @default {
+       *       "applications_per_day": 10,
+       *       "outreach_per_day": 5
+       *     }
+       */
+      daily_caps: components["schemas"]["DailyCaps"];
+      /**
+       * Timezone
+       * @default UTC
+       */
+      timezone: string;
     };
     /** Project */
     Project: {
@@ -743,6 +1157,24 @@ export interface components {
       /** Bullets */
       bullets: components["schemas"]["Fact"][];
     };
+    /** RecipientOut */
+    RecipientOut: {
+      /**
+       * Contact Id
+       * Format: uuid
+       */
+      contact_id: string;
+      /** Full Name */
+      full_name: string;
+      /** Title */
+      title: string | null;
+      /** Email */
+      email: string | null;
+      /** Linkedin Url */
+      linkedin_url: string | null;
+      /** Company Name */
+      company_name: string;
+    };
     /** ResumeVersionOut */
     ResumeVersionOut: {
       /**
@@ -756,6 +1188,7 @@ export interface components {
       source_fact_ids: string[];
       /** Verified */
       verified: boolean;
+      tailored: components["schemas"]["TailoredSnapshot"] | null;
       /**
        * Created At
        * Format: date-time
@@ -797,6 +1230,7 @@ export interface components {
       created_at: string;
       /** Resolved At */
       resolved_at: string | null;
+      subject: components["schemas"]["ReviewSubject"] | null;
     };
     /**
      * ReviewKind
@@ -808,6 +1242,49 @@ export interface components {
      * @enum {string}
      */
     ReviewStatus: "pending" | "approved" | "rejected" | "dismissed";
+    ReviewSubject:
+      components["schemas"]["ApplicationSubject"] | components["schemas"]["OutreachSubject"];
+    /**
+     * RunStatus
+     * @enum {string}
+     */
+    RunStatus: "finished" | "skipped" | "failed";
+    /**
+     * SettingsOut
+     * @description An allowlist of settings safe to show; keys and secrets are never added here.
+     */
+    SettingsOut: {
+      /** Env */
+      env: string;
+      /**
+       * Review Mode Apply
+       * @enum {string}
+       */
+      review_mode_apply: "all" | "low_confidence" | "none";
+      /**
+       * Review Mode Email
+       * @enum {string}
+       */
+      review_mode_email: "all" | "low_confidence" | "none";
+      /**
+       * Review Mode Linkedin
+       * @enum {string}
+       */
+      review_mode_linkedin: "all" | "low_confidence" | "none";
+      daily_caps: components["schemas"]["DailyCaps"] | null;
+      /** Gmail Alert Label */
+      gmail_alert_label: string;
+      /** Gmail Lookback Days */
+      gmail_lookback_days: number;
+      /** Ingest Interval Minutes */
+      ingest_interval_minutes: number;
+      /** Llm Model Smart */
+      llm_model_smart: string;
+      /** Llm Model Fast */
+      llm_model_fast: string;
+      /** Llm Configured */
+      llm_configured: boolean;
+    };
     /** TailorQueued */
     TailorQueued: {
       /**
@@ -817,6 +1294,47 @@ export interface components {
       application_id: string;
       /** Queued */
       queued: boolean;
+    };
+    /** TailoredBullet */
+    TailoredBullet: {
+      /** Fact Id */
+      fact_id: string;
+      /** Text */
+      text: string;
+    };
+    /** TailoredEntry */
+    TailoredEntry: {
+      /** Entry Id */
+      entry_id: string;
+      /** Bullets */
+      bullets: components["schemas"]["TailoredBullet"][];
+    };
+    /**
+     * TailoredResume
+     * @description Rank is list order: entries most relevant first, and bullets within an entry likewise.
+     */
+    TailoredResume: {
+      /** Job Id */
+      job_id?: string | null;
+      /** Entries */
+      entries: components["schemas"]["TailoredEntry"][];
+      /** Skills */
+      skills: {
+        [key: string]: string[];
+      };
+    };
+    /**
+     * TailoredSnapshot
+     * @description What tailoring put on the page, bullet by bullet, and what the one-page fit cut.
+     */
+    TailoredSnapshot: {
+      resume: components["schemas"]["TailoredResume"];
+      /** Bullets */
+      bullets: components["schemas"]["BulletOutcome"][];
+      /** Dropped Fact Ids */
+      dropped_fact_ids: string[];
+      /** Dropped Entry Ids */
+      dropped_entry_ids: string[];
     };
     /**
      * Workplace
@@ -843,6 +1361,15 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Health"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -1093,7 +1620,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ApplicationExists"];
         };
       };
       /** @description Unprocessable Content */
@@ -1209,6 +1736,8 @@ export interface operations {
     parameters: {
       query?: {
         status?: components["schemas"]["ReviewStatus"];
+        kind?: components["schemas"]["ReviewKind"] | null;
+        subject_id?: string | null;
         limit?: number;
         offset?: number;
       };
@@ -1225,6 +1754,55 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Page_ReviewItemOut_"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_review_item_api_review_items__item_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        item_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReviewItemOut"];
         };
       };
       /** @description Not Found */
@@ -1413,6 +1991,55 @@ export interface operations {
       };
     };
   };
+  get_outreach_draft_api_outreach_drafts__draft_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        draft_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OutreachDraftOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   get_master_resume_api_resume_master_get: {
     parameters: {
       query?: never;
@@ -1429,6 +2056,58 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["MasterResume"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_resume_versions_api_resume_versions_get: {
+    parameters: {
+      query?: {
+        application_id?: string | null;
+        job_id?: string | null;
+        limit?: number;
+        offset?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page_ResumeVersionOut_"];
         };
       };
       /** @description Not Found */
@@ -1579,6 +2258,206 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Page_EventOut_"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  post_run_api_ingest_run_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IngestQueued"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_runs_api_ingest_runs_get: {
+    parameters: {
+      query?: {
+        limit?: number;
+        offset?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page_IngestRunOut_"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_preferences_api_preferences_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Preferences"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_app_settings_api_settings_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SettingsOut"];
         };
       };
       /** @description Not Found */

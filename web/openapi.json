@@ -20,6 +20,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
           }
         }
       }
@@ -429,7 +439,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ApplicationExists"
                 }
               }
             },
@@ -586,6 +596,39 @@
             }
           },
           {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ReviewKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "subject_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject Id"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -616,6 +659,67 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page_ReviewItemOut_"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/review-items/{item_id}": {
+      "get": {
+        "tags": ["review-items"],
+        "summary": "Get Review Item",
+        "operationId": "get_review_item_api_review_items__item_id__get",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewItemOut"
                 }
               }
             }
@@ -899,6 +1003,67 @@
         }
       }
     },
+    "/api/outreach-drafts/{draft_id}": {
+      "get": {
+        "tags": ["outreach"],
+        "summary": "Get Outreach Draft",
+        "operationId": "get_outreach_draft_api_outreach_drafts__draft_id__get",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutreachDraftOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
     "/api/resume/master": {
       "get": {
         "tags": ["resume"],
@@ -944,6 +1109,114 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/resume-versions": {
+      "get": {
+        "tags": ["resume"],
+        "summary": "List Resume Versions",
+        "operationId": "list_resume_versions_api_resume_versions_get",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Application Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ResumeVersionOut_"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
           }
         }
       }
@@ -1172,6 +1445,237 @@
           }
         }
       }
+    },
+    "/api/ingest/run": {
+      "post": {
+        "tags": ["ingest"],
+        "summary": "Post Run",
+        "operationId": "post_run_api_ingest_run_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestQueued"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ingest/runs": {
+      "get": {
+        "tags": ["ingest"],
+        "summary": "List Runs",
+        "operationId": "list_runs_api_ingest_runs_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_IngestRunOut_"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/preferences": {
+      "get": {
+        "tags": ["settings"],
+        "summary": "Get Preferences",
+        "operationId": "get_preferences_api_preferences_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "tags": ["settings"],
+        "summary": "Get App Settings",
+        "operationId": "get_app_settings_api_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1196,6 +1700,33 @@
         "type": "object",
         "required": ["job_id"],
         "title": "ApplicationCreate"
+      },
+      "ApplicationExists": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "application_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Application Id"
+          }
+        },
+        "type": "object",
+        "required": ["detail", "code"],
+        "title": "ApplicationExists"
       },
       "ApplicationOut": {
         "properties": {
@@ -1264,6 +1795,9 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "job": {
+            "$ref": "#/components/schemas/JobSummary"
           }
         },
         "type": "object",
@@ -1277,7 +1811,8 @@
           "failure_reason",
           "submitted_at",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "job"
         ],
         "title": "ApplicationOut"
       },
@@ -1298,10 +1833,118 @@
         ],
         "title": "ApplicationStatus"
       },
+      "ApplicationSubject": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "application",
+            "title": "Type"
+          },
+          "application_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Application Id"
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "job_title": {
+            "type": "string",
+            "title": "Job Title"
+          },
+          "company_name": {
+            "type": "string",
+            "title": "Company Name"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/ApplicationChannel"
+          },
+          "fit_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit Score"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApplicationStatus"
+          },
+          "resume_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume Version Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "application_id",
+          "job_id",
+          "job_title",
+          "company_name",
+          "channel",
+          "fit_score",
+          "status",
+          "resume_version_id"
+        ],
+        "title": "ApplicationSubject"
+      },
       "AtsProvider": {
         "type": "string",
         "enum": ["greenhouse", "lever", "ashby", "workday", "smartrecruiters", "other"],
         "title": "AtsProvider"
+      },
+      "BulletOutcome": {
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "title": "Entry Id"
+          },
+          "fact_id": {
+            "type": "string",
+            "title": "Fact Id"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "fact_text": {
+            "type": "string",
+            "title": "Fact Text"
+          },
+          "rewritten": {
+            "type": "boolean",
+            "title": "Rewritten"
+          },
+          "fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["entry_id", "fact_id", "text", "fact_text", "rewritten", "fallback_reason"],
+        "title": "BulletOutcome"
       },
       "CompanyOut": {
         "properties": {
@@ -1421,6 +2064,25 @@
         "required": ["name", "email"],
         "title": "Contact"
       },
+      "DailyCaps": {
+        "properties": {
+          "applications_per_day": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Applications Per Day",
+            "default": 10
+          },
+          "outreach_per_day": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Outreach Per Day",
+            "default": 5
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DailyCaps"
+      },
       "Education": {
         "properties": {
           "school": {
@@ -1484,7 +2146,7 @@
       },
       "EntityType": {
         "type": "string",
-        "enum": ["job", "application", "outreach", "review_item"],
+        "enum": ["job", "application", "outreach", "review_item", "ingest_run"],
         "title": "EntityType"
       },
       "ErrorBody": {
@@ -1534,6 +2196,29 @@
         "type": "object",
         "required": ["id", "entity_type", "entity_id", "kind", "payload", "created_at"],
         "title": "EventOut"
+      },
+      "ExcludedKeywords": {
+        "properties": {
+          "title": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Title",
+            "default": []
+          },
+          "anywhere": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Anywhere",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ExcludedKeywords"
       },
       "Experience": {
         "properties": {
@@ -1628,6 +2313,145 @@
         "type": "object",
         "required": ["status", "version", "database"],
         "title": "Health"
+      },
+      "IngestQueued": {
+        "properties": {
+          "queued": {
+            "type": "boolean",
+            "title": "Queued"
+          }
+        },
+        "type": "object",
+        "required": ["queued"],
+        "title": "IngestQueued"
+      },
+      "IngestRunOut": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/IngestionCounts"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Errors"
+          }
+        },
+        "type": "object",
+        "required": ["run_id", "status", "started_at", "finished_at", "counts", "errors"],
+        "title": "IngestRunOut"
+      },
+      "IngestionCounts": {
+        "properties": {
+          "emails_listed": {
+            "type": "integer",
+            "title": "Emails Listed",
+            "default": 0
+          },
+          "emails_already_seen": {
+            "type": "integer",
+            "title": "Emails Already Seen",
+            "default": 0
+          },
+          "emails_unrecognized": {
+            "type": "integer",
+            "title": "Emails Unrecognized",
+            "default": 0
+          },
+          "emails_failed": {
+            "type": "integer",
+            "title": "Emails Failed",
+            "default": 0
+          },
+          "postings": {
+            "type": "integer",
+            "title": "Postings",
+            "default": 0
+          },
+          "jobs_considered": {
+            "type": "integer",
+            "title": "Jobs Considered",
+            "default": 0
+          },
+          "ats_matched": {
+            "type": "integer",
+            "title": "Ats Matched",
+            "default": 0
+          },
+          "duplicates_merged": {
+            "type": "integer",
+            "title": "Duplicates Merged",
+            "default": 0
+          },
+          "platform_only": {
+            "type": "integer",
+            "title": "Platform Only",
+            "default": 0
+          },
+          "prefiltered": {
+            "type": "integer",
+            "title": "Prefiltered",
+            "default": 0
+          },
+          "scored": {
+            "type": "integer",
+            "title": "Scored",
+            "default": 0
+          },
+          "below_min": {
+            "type": "integer",
+            "title": "Below Min",
+            "default": 0
+          },
+          "jobs_failed": {
+            "type": "integer",
+            "title": "Jobs Failed",
+            "default": 0
+          },
+          "applied": {
+            "type": "integer",
+            "title": "Applied",
+            "default": 0
+          },
+          "over_cap": {
+            "type": "integer",
+            "title": "Over Cap",
+            "default": 0
+          },
+          "tailor_enqueued": {
+            "type": "integer",
+            "title": "Tailor Enqueued",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "IngestionCounts"
       },
       "JobDetail": {
         "properties": {
@@ -1923,6 +2747,41 @@
         "required": ["source", "external_id", "url", "seen_at", "raw"],
         "title": "JobSourceOut"
       },
+      "JobSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "company_name": {
+            "type": "string",
+            "title": "Company Name"
+          },
+          "apply_url": {
+            "type": "string",
+            "title": "Apply Url"
+          },
+          "fit_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit Score"
+          }
+        },
+        "type": "object",
+        "required": ["id", "title", "company_name", "apply_url", "fit_score"],
+        "title": "JobSummary"
+      },
       "Link": {
         "properties": {
           "label": {
@@ -2079,6 +2938,9 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "recipient": {
+            "$ref": "#/components/schemas/RecipientOut"
           }
         },
         "type": "object",
@@ -2093,7 +2955,8 @@
           "scheduled_for",
           "sent_at",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "recipient"
         ],
         "title": "OutreachDraftOut"
       },
@@ -2101,6 +2964,62 @@
         "type": "string",
         "enum": ["draft", "pending_review", "approved", "scheduled", "sent", "rejected", "failed"],
         "title": "OutreachStatus"
+      },
+      "OutreachSubject": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "outreach",
+            "title": "Type"
+          },
+          "draft_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Draft Id"
+          },
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Contact Id"
+          },
+          "contact_name": {
+            "type": "string",
+            "title": "Contact Name"
+          },
+          "company_name": {
+            "type": "string",
+            "title": "Company Name"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/OutreachChannel"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OutreachStatus"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "draft_id",
+          "contact_id",
+          "contact_name",
+          "company_name",
+          "channel",
+          "subject",
+          "status"
+        ],
+        "title": "OutreachSubject"
       },
       "Page_ApplicationOut_": {
         "properties": {
@@ -2180,6 +3099,32 @@
         "required": ["items", "total", "limit", "offset"],
         "title": "Page[EventOut]"
       },
+      "Page_IngestRunOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IngestRunOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": ["items", "total", "limit", "offset"],
+        "title": "Page[IngestRunOut]"
+      },
       "Page_JobOut_": {
         "properties": {
           "items": {
@@ -2232,6 +3177,32 @@
         "required": ["items", "total", "limit", "offset"],
         "title": "Page[OutreachDraftOut]"
       },
+      "Page_ResumeVersionOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ResumeVersionOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": ["items", "total", "limit", "offset"],
+        "title": "Page[ResumeVersionOut]"
+      },
       "Page_ReviewItemOut_": {
         "properties": {
           "items": {
@@ -2257,6 +3228,69 @@
         "type": "object",
         "required": ["items", "total", "limit", "offset"],
         "title": "Page[ReviewItemOut]"
+      },
+      "Preferences": {
+        "properties": {
+          "titles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Titles"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keywords",
+            "default": []
+          },
+          "excluded_keywords": {
+            "$ref": "#/components/schemas/ExcludedKeywords",
+            "default": {
+              "title": [],
+              "anywhere": []
+            }
+          },
+          "locations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Locations",
+            "default": []
+          },
+          "remote_ok": {
+            "type": "boolean",
+            "title": "Remote Ok",
+            "default": true
+          },
+          "min_fit_score": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Min Fit Score",
+            "default": 0.6
+          },
+          "daily_caps": {
+            "$ref": "#/components/schemas/DailyCaps",
+            "default": {
+              "applications_per_day": 10,
+              "outreach_per_day": 5
+            }
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone",
+            "default": "UTC"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["titles"],
+        "title": "Preferences"
       },
       "Project": {
         "properties": {
@@ -2300,6 +3334,59 @@
         "required": ["id", "name", "bullets"],
         "title": "Project"
       },
+      "RecipientOut": {
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Contact Id"
+          },
+          "full_name": {
+            "type": "string",
+            "title": "Full Name"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "linkedin_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedin Url"
+          },
+          "company_name": {
+            "type": "string",
+            "title": "Company Name"
+          }
+        },
+        "type": "object",
+        "required": ["contact_id", "full_name", "title", "email", "linkedin_url", "company_name"],
+        "title": "RecipientOut"
+      },
       "ResumeVersionOut": {
         "properties": {
           "id": {
@@ -2330,6 +3417,16 @@
             "type": "boolean",
             "title": "Verified"
           },
+          "tailored": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TailoredSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -2342,7 +3439,15 @@
           }
         },
         "type": "object",
-        "required": ["id", "job_id", "source_fact_ids", "verified", "created_at", "updated_at"],
+        "required": [
+          "id",
+          "job_id",
+          "source_fact_ids",
+          "verified",
+          "tailored",
+          "created_at",
+          "updated_at"
+        ],
         "title": "ResumeVersionOut"
       },
       "ReviewDecision": {
@@ -2418,6 +3523,16 @@
               }
             ],
             "title": "Resolved At"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewSubject"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -2429,7 +3544,8 @@
           "reason",
           "notes",
           "created_at",
-          "resolved_at"
+          "resolved_at",
+          "subject"
         ],
         "title": "ReviewItemOut"
       },
@@ -2442,6 +3558,101 @@
         "type": "string",
         "enum": ["pending", "approved", "rejected", "dismissed"],
         "title": "ReviewStatus"
+      },
+      "ReviewSubject": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ApplicationSubject"
+          },
+          {
+            "$ref": "#/components/schemas/OutreachSubject"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "application": "#/components/schemas/ApplicationSubject",
+            "outreach": "#/components/schemas/OutreachSubject"
+          }
+        }
+      },
+      "RunStatus": {
+        "type": "string",
+        "enum": ["finished", "skipped", "failed"],
+        "title": "RunStatus"
+      },
+      "SettingsOut": {
+        "properties": {
+          "env": {
+            "type": "string",
+            "title": "Env"
+          },
+          "review_mode_apply": {
+            "type": "string",
+            "enum": ["all", "low_confidence", "none"],
+            "title": "Review Mode Apply"
+          },
+          "review_mode_email": {
+            "type": "string",
+            "enum": ["all", "low_confidence", "none"],
+            "title": "Review Mode Email"
+          },
+          "review_mode_linkedin": {
+            "type": "string",
+            "enum": ["all", "low_confidence", "none"],
+            "title": "Review Mode Linkedin"
+          },
+          "daily_caps": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DailyCaps"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gmail_alert_label": {
+            "type": "string",
+            "title": "Gmail Alert Label"
+          },
+          "gmail_lookback_days": {
+            "type": "integer",
+            "title": "Gmail Lookback Days"
+          },
+          "ingest_interval_minutes": {
+            "type": "integer",
+            "title": "Ingest Interval Minutes"
+          },
+          "llm_model_smart": {
+            "type": "string",
+            "title": "Llm Model Smart"
+          },
+          "llm_model_fast": {
+            "type": "string",
+            "title": "Llm Model Fast"
+          },
+          "llm_configured": {
+            "type": "boolean",
+            "title": "Llm Configured"
+          }
+        },
+        "type": "object",
+        "required": [
+          "env",
+          "review_mode_apply",
+          "review_mode_email",
+          "review_mode_linkedin",
+          "daily_caps",
+          "gmail_alert_label",
+          "gmail_lookback_days",
+          "ingest_interval_minutes",
+          "llm_model_smart",
+          "llm_model_fast",
+          "llm_configured"
+        ],
+        "title": "SettingsOut",
+        "description": "An allowlist of settings safe to show; keys and secrets are never added here."
       },
       "TailorQueued": {
         "properties": {
@@ -2458,6 +3669,114 @@
         "type": "object",
         "required": ["application_id", "queued"],
         "title": "TailorQueued"
+      },
+      "TailoredBullet": {
+        "properties": {
+          "fact_id": {
+            "type": "string",
+            "title": "Fact Id"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["fact_id", "text"],
+        "title": "TailoredBullet"
+      },
+      "TailoredEntry": {
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "title": "Entry Id"
+          },
+          "bullets": {
+            "items": {
+              "$ref": "#/components/schemas/TailoredBullet"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Bullets"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["entry_id", "bullets"],
+        "title": "TailoredEntry"
+      },
+      "TailoredResume": {
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/TailoredEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          },
+          "skills": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Skills"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["entries", "skills"],
+        "title": "TailoredResume",
+        "description": "Rank is list order: entries most relevant first, and bullets within an entry likewise."
+      },
+      "TailoredSnapshot": {
+        "properties": {
+          "resume": {
+            "$ref": "#/components/schemas/TailoredResume"
+          },
+          "bullets": {
+            "items": {
+              "$ref": "#/components/schemas/BulletOutcome"
+            },
+            "type": "array",
+            "title": "Bullets"
+          },
+          "dropped_fact_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dropped Fact Ids"
+          },
+          "dropped_entry_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dropped Entry Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["resume", "bullets", "dropped_fact_ids", "dropped_entry_ids"],
+        "title": "TailoredSnapshot",
+        "description": "What tailoring put on the page, bullet by bullet, and what the one-page fit cut."
       },
       "Workplace": {
         "type": "string",
