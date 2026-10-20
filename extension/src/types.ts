@@ -70,6 +70,20 @@ export interface Match {
   confidence: number;
 }
 
+export interface JobMatch {
+  job_id: string;
+  title: string;
+  company: string;
+  fit_score: number | null;
+  confidence: number;
+}
+
+export interface DescriptionSaved {
+  job_id: string;
+  chars: number;
+  rescore_queued: boolean;
+}
+
 export interface OutreachDraft {
   draft_id: string;
   contact: {

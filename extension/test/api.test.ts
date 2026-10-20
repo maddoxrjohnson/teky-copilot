@@ -37,6 +37,31 @@ describe("Api", () => {
     expect(init.credentials).toBe("omit");
   });
 
+  it("matches a listing to its job and puts the description to it", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("{}", { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ job_id: "j1", chars: 300, rescore_queued: true }));
+    vi.stubGlobal("fetch", fetch);
+    const api = new Api("http://localhost:8000", "secret");
+
+    await expect(
+      api.matchJob({ url: "https://x.test/job/1", title: null, company: null }),
+    ).resolves.toBeNull();
+    await api.sendDescription("j1", "The posting.", "https://x.test/job/1");
+
+    const [matchUrl] = fetch.mock.calls[0] as [URL, RequestInit];
+    expect(matchUrl.toString()).toBe("http://localhost:8000/api/copilot/jobs/match");
+    const [url, init] = fetch.mock.calls[1] as [URL, RequestInit];
+    expect(url.toString()).toBe("http://localhost:8000/api/copilot/jobs/j1/description");
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body as string)).toEqual({
+      text: "The posting.",
+      page_url: "https://x.test/job/1",
+    });
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer secret");
+  });
+
   it("won't follow a resume link off the local API", async () => {
     vi.stubGlobal("fetch", vi.fn());
     const api = new Api("http://localhost:8000", "secret");

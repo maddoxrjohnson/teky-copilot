@@ -1,7 +1,9 @@
 import type {
   AnswerSheet,
+  DescriptionSaved,
   FillSummary,
   FormField,
+  JobMatch,
   Match,
   OutreachDraft,
   PageContext,
@@ -84,9 +86,8 @@ export class Api {
     return response;
   }
 
-  private async json<T>(path: string, body?: unknown): Promise<T> {
-    const init: RequestInit =
-      body === undefined ? {} : { method: "POST", body: JSON.stringify(body) };
+  private async json<T>(path: string, body?: unknown, method = "POST"): Promise<T> {
+    const init: RequestInit = body === undefined ? {} : { method, body: JSON.stringify(body) };
     const response = await this.request(path, init);
     return (await response.json()) as T;
   }
@@ -110,6 +111,23 @@ export class Api {
       if (error instanceof ApiError && error.status === 404) return null;
       throw error;
     }
+  }
+
+  async matchJob(page: PageContext): Promise<JobMatch | null> {
+    try {
+      return await this.json<JobMatch>("/api/copilot/jobs/match", page);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  sendDescription(jobId: string, text: string, pageUrl: string) {
+    return this.json<DescriptionSaved>(
+      `/api/copilot/jobs/${jobId}/description`,
+      { text, page_url: pageUrl },
+      "PUT",
+    );
   }
 
   answers(applicationId: string, fields: FormField[]) {

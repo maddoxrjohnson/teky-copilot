@@ -3,6 +3,7 @@ import {
   NOTE_LIMIT,
   type AnswerSheet,
   type FormField,
+  type JobMatch,
   type Match,
   type NoteResult,
   type OutreachDraft,
@@ -22,6 +23,7 @@ const tokenInput = $<HTMLInputElement>("token");
 const saveButton = $<HTMLButtonElement>("save");
 const matchLine = $<HTMLParagraphElement>("match");
 const queueSelect = $<HTMLSelectElement>("queue");
+const sendJobButton = $<HTMLButtonElement>("send-job");
 const fillButton = $<HTMLButtonElement>("fill");
 const submittedButton = $<HTMLButtonElement>("submitted");
 const draftSelect = $<HTMLSelectElement>("drafts");
@@ -51,7 +53,7 @@ const percent = (m: Match) => `${Math.round(m.confidence * 100)}%`;
 const onPage = () => !!tab?.id && /^https?:/.test(tab.url ?? "");
 
 // Only a job id in the URL is sure enough to preselect; a title and company can be a repost.
-const sure = (m: Match | null) => m?.confidence === 1;
+const sure = (m: { confidence: number } | null) => m?.confidence === 1;
 
 const profilePath = (url: string | null | undefined) => {
   try {
@@ -115,6 +117,7 @@ function render() {
         ? `This page is ${describe(matched)}. Pick another below if it isn't.`
         : `This page might be ${describe(matched)} (${percent(match)} sure). Teky will ask before filling.`
       : "No queued application matches this page. Pick one below.";
+  sendJobButton.disabled = !connected || !onPage();
   fillButton.disabled = !connected || !onPage();
   submittedButton.disabled = !connected || !queueSelect.value;
 
@@ -208,6 +211,28 @@ async function fillForm() {
   );
 }
 
+// The API's minimum; anything shorter is a teaser line, not the posting.
+const DESCRIPTION_MIN = 200;
+
+const describeJob = (job: JobMatch) => `${job.title} — ${job.company}`;
+
+async function sendJob() {
+  if (!api) return;
+  const listing = await inPage(() => window.tekyCopilot?.describeListing());
+  if (!listing) throw new Error("Teky couldn't read this page.");
+  const { page, description } = listing;
+  if (!description || description.text.length < DESCRIPTION_MIN) {
+    throw new Error("Couldn't find the job description on this page. Open the job's own listing.");
+  }
+  const job = await api.matchJob(page);
+  if (!job) throw new Error("No job waiting for a description matches this page.");
+  if (!sure(job) && !confirm(`Send this description to ${describeJob(job)}?`)) return;
+  const saved = await api.sendDescription(job.job_id, description.text, page.url);
+  say(
+    `Sent ${saved.chars.toLocaleString()} characters for ${describeJob(job)}. Teky rescores it${saved.rescore_queued ? " now" : " on its next run"}.`,
+  );
+}
+
 async function markSubmitted() {
   const app = queue.find((a) => a.application_id === queueSelect.value);
   if (!api || !app) return;
@@ -264,6 +289,7 @@ $<HTMLFormElement>("settings-form").addEventListener("submit", (event) => {
 });
 queueSelect.addEventListener("change", render);
 draftSelect.addEventListener("change", render);
+sendJobButton.addEventListener("click", () => void busy(sendJobButton, sendJob));
 fillButton.addEventListener("click", () => void busy(fillButton, fillForm));
 submittedButton.addEventListener("click", () => void busy(submittedButton, markSubmitted));
 insertButton.addEventListener("click", () => void busy(insertButton, insertDraft));

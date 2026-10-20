@@ -2,6 +2,7 @@
 // nothing on its own: it hangs these functions on the extension's isolated world for the
 // popup's follow-up executeScript calls.
 import type { AnswerSheet, FormField, Resume } from "../types";
+import { extractDescription } from "./description";
 import { extractFields, findScope, pageContext, type Extraction } from "./extract";
 import { fill } from "./fill";
 import { insertNote } from "./note";
@@ -19,6 +20,8 @@ const copilot = {
   fill: (fields: FormField[], sheet: AnswerSheet, resume: Resume | null) =>
     last ? fill(fields, sheet, resume, last) : null,
   insertNote,
+  // The address, title, company and description of the listing open in this tab; nothing else.
+  describeListing: () => ({ page: pageContext(), description: extractDescription() }),
 };
 
 declare global {

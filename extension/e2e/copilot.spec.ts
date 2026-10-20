@@ -18,6 +18,9 @@ import { API_URL, PAGES_URL } from "../playwright.config";
 const COPILOT_JOB = "Junior Python Developer";
 const COPILOT_COMPANY = "Copperleaf Health";
 const LINKEDIN_CONTACT = "Marcus Bell";
+// Known only from an alert, so it waits for a description.
+const WAITING_JOB = "Software Engineer, New Grad";
+const WAITING_COMPANY = "Fernhollow Robotics";
 
 const DIST = resolve(import.meta.dirname, "../dist");
 
@@ -271,4 +274,46 @@ test("inserts an approved LinkedIn note into the dialog the user opened", async 
   }>(request, "/api/outreach-drafts?status=sent");
   // The demo also has a sent email waiting on a reply.
   expect(only(sent.items.filter((draft) => draft.channel === "linkedin")).sent_at).not.toBeNull();
+});
+
+test("sends the description of the listing the user has open, only when they click", async ({
+  pages,
+  token,
+  request,
+}) => {
+  type Listed = { items: { id: string; title: string; has_description: boolean }[] };
+  const waiting = await api<Listed>(request, "/api/jobs?needs_description=true");
+  const job = only(waiting.items.filter((item) => item.title === WAITING_JOB));
+  expect(job.has_description).toBe(false);
+
+  const tab = await pages.open("linkedin-job.html");
+  const popup = await pages.popup(tab);
+  await connect(popup, token);
+
+  // Matched by title and company alone, so it asks first.
+  const asked = new Promise<string>((done) =>
+    popup.once("dialog", (dialog) => {
+      done(dialog.message());
+      void dialog.accept();
+    }),
+  );
+  await popup.getByRole("button", { name: "Send this job to Teky" }).click();
+  expect(await asked).toBe(`Send this description to ${WAITING_JOB} — ${WAITING_COMPANY}?`);
+  await expect(popup.locator("#message")).toContainText(`for ${WAITING_JOB}`);
+
+  const detail = await api<{ description: string | null; description_source: string | null }>(
+    request,
+    `/api/jobs/${job.id}`,
+  );
+  expect(detail.description_source).toBe("extension");
+  expect(detail.description).toMatch(/^About the job\nFernhollow Robotics builds the fleet/);
+  expect(detail.description).toContain("- Python or Go, SQL, and some Docker");
+  for (const elsewhere of ["555-0177", "new grad\n", "Quillon", "See more", "Easy Apply"]) {
+    expect(detail.description).not.toContain(elsewhere);
+  }
+  // Read off the page, with nothing clicked, submitted or navigated there.
+  expect(await recorded(tab)).toEqual({ submits: 0, clicks: [] });
+  await expect(tab).toHaveURL(`${PAGES_URL}/linkedin-job.html`);
+  const after = await api<Listed>(request, "/api/jobs?needs_description=true");
+  expect(after.items.map((item) => item.id)).not.toContain(job.id);
 });

@@ -46,6 +46,30 @@ describe("what the extension's code can do", () => {
     expect(withoutSetChecked(source)).not.toMatch(/\.click\(/);
   });
 
+  it("reads a listing's description and nothing else off the page", () => {
+    const source = read("../src/page/description.ts");
+    const banned = [
+      /\.value\b|\.checked\b|\.files\b/,
+      /document\.cookie|localStorage|sessionStorage|indexedDB/,
+      /\blocation\b|history\.|window\.open/,
+      /\.click\(|dispatchEvent|\.focus\(/,
+      /\bfetch\(|XMLHttpRequest|sendBeacon|import\(/,
+      /setTimeout|setInterval|MutationObserver|requestAnimationFrame/,
+    ];
+    for (const pattern of banned) expect(source, `uses ${pattern}`).not.toMatch(pattern);
+    // Imports only the read-only helpers it shares with the field extractor.
+    expect(source.match(/^import .*$/gm)).toEqual(['import { clean, shown } from "./extract";']);
+  });
+
+  it("sends a job's description only when its button is clicked", () => {
+    const source = read("../src/popup/popup.ts");
+    expect(source.match(/\bsendJob\b/g)).toHaveLength(2);
+    expect(source).toContain(
+      'sendJobButton.addEventListener("click", () => void busy(sendJobButton, sendJob));',
+    );
+    expect(source.match(/describeListing/g)).toHaveLength(1);
+  });
+
   it("never opens, moves or reloads tabs from the popup", () => {
     const source = read("../src/popup/popup.ts");
     expect(source).not.toMatch(/chrome\.tabs\.(create|update|reload|goBack|goForward)/);
