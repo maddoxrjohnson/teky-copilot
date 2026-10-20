@@ -1,0 +1,41 @@
+import type { QueryOf } from "@/lib/api/types";
+
+/**
+ * Every query key starts with its domain so `invalidateQueries({ queryKey: queryKeys.x.all })`
+ * hits all lists and details of that domain at once.
+ */
+export const queryKeys = {
+  health: ["health"] as const,
+  reviewItems: {
+    all: ["review-items"] as const,
+    list: (query: QueryOf<"/api/review-items"> = {}) => ["review-items", "list", query] as const,
+  },
+  applications: {
+    all: ["applications"] as const,
+    list: (query: QueryOf<"/api/applications"> = {}) => ["applications", "list", query] as const,
+    detail: (id: string) => ["applications", "detail", id] as const,
+  },
+  jobs: {
+    all: ["jobs"] as const,
+    list: (query: QueryOf<"/api/jobs"> = {}) => ["jobs", "list", query] as const,
+    detail: (id: string) => ["jobs", "detail", id] as const,
+  },
+  outreachDrafts: {
+    all: ["outreach-drafts"] as const,
+    list: (query: QueryOf<"/api/outreach-drafts"> = {}) =>
+      ["outreach-drafts", "list", query] as const,
+  },
+  events: {
+    all: ["events"] as const,
+    list: (query: QueryOf<"/api/events"> = {}) => ["events", "list", query] as const,
+  },
+  companies: {
+    all: ["companies"] as const,
+    list: (query: QueryOf<"/api/companies"> = {}) => ["companies", "list", query] as const,
+  },
+  resume: {
+    all: ["resume"] as const,
+    master: ["resume", "master"] as const,
+    version: (id: string) => ["resume", "versions", id] as const,
+  },
+};

@@ -1,42 +1,34 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
-import { apiFetch, type Health } from "@/lib/api";
-
-type State = { kind: "loading" } | { kind: "ready"; health: Health } | { kind: "down" };
+import { cn } from "@/lib/utils";
+import { useHealth } from "@/lib/queries/health";
 
 export function HealthBadge() {
-  const [state, setState] = useState<State>({ kind: "loading" });
+  const { data: health, isPending, isError } = useHealth();
 
-  useEffect(() => {
-    let cancelled = false;
-    apiFetch<Health>("/health")
-      .then((health) => !cancelled && setState({ kind: "ready", health }))
-      .catch(() => !cancelled && setState({ kind: "down" }));
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const label =
-    state.kind === "loading"
-      ? "checking"
-      : state.kind === "down"
-        ? "api unreachable"
-        : state.health.status === "ok"
-          ? `api ${state.health.version}`
-          : "database down";
-  const ok = state.kind === "ready" && state.health.status === "ok";
+  const label = isPending
+    ? "checking"
+    : isError
+      ? "api unreachable"
+      : health.status === "ok"
+        ? `api ${health.version}`
+        : "database down";
+  const ok = health?.status === "ok" && !isError;
 
   return (
     <span
       role="status"
-      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs ${
-        ok ? "border-emerald-500/40 text-emerald-600" : "border-zinc-400/40 text-zinc-500"
-      }`}
+      className={cn(
+        "inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs",
+        ok
+          ? "border-emerald-500/40 text-emerald-700 dark:text-emerald-400"
+          : "border-border text-muted-foreground",
+      )}
     >
-      <span className={`size-2 rounded-full ${ok ? "bg-emerald-500" : "bg-zinc-400"}`} />
+      <span
+        aria-hidden
+        className={cn("size-2 rounded-full", ok ? "bg-emerald-500" : "bg-muted-foreground")}
+      />
       {label}
     </span>
   );

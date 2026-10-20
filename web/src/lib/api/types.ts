@@ -1,0 +1,32 @@
+import type { components, paths } from "./schema";
+
+type Schemas = components["schemas"];
+
+export type Health = Schemas["Health"];
+export type ErrorBody = Schemas["ErrorBody"];
+
+export type Company = Schemas["CompanyOut"];
+export type Job = Schemas["JobOut"];
+export type JobDetail = Schemas["JobDetail"];
+export type Application = Schemas["ApplicationOut"];
+export type ApplicationCreate = Schemas["ApplicationCreate"];
+export type ApplicationStatus = Schemas["ApplicationStatus"];
+export type ReviewItem = Schemas["ReviewItemOut"];
+export type ReviewKind = Schemas["ReviewKind"];
+export type ReviewStatus = Schemas["ReviewStatus"];
+export type ReviewDecision = Schemas["ReviewDecision"];
+export type OutreachDraft = Schemas["OutreachDraftOut"];
+export type OutreachStatus = Schemas["OutreachStatus"];
+export type Event = Schemas["EventOut"];
+export type ResumeVersion = Schemas["ResumeVersionOut"];
+export type MasterResume = Schemas["MasterResume"];
+export type Fact = Schemas["Fact"];
+
+export type Page<T> = { items: T[]; total: number; limit: number; offset: number };
+
+/** Query params accepted by a GET route, e.g. QueryOf<"/api/jobs">. */
+export type QueryOf<P extends keyof paths> = paths[P] extends {
+  get: { parameters: { query?: infer Q } };
+}
+  ? NonNullable<Q>
+  : never;
