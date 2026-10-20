@@ -47,6 +47,13 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
+      - run: ../scripts/install-tectonic.sh
+      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/tectonic
+          key: tectonic-0.17.0-${{ hashFiles('resume/templates/**') }}
+          restore-keys: tectonic-0.17.0-
       - run: uv run ruff format --check .
       - run: uv run ruff check .
       - run: uv run mypy
@@ -85,6 +92,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: backend
+          build-contexts: resume=./resume
           push: false
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend

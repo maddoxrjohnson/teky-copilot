@@ -11,9 +11,10 @@ anything that leaves the machine.
 - [ ] **Discovery** — reads job-alert emails (LinkedIn, Handshake, Indeed, Hiring Cafe) from a
       Gmail label and resolves each listing to the company's own posting through public ATS
       APIs (Greenhouse, Lever, Ashby, Workday). Teky never logs into or scrapes job platforms.
-- [ ] **Resume tailoring** — the master resume is LaTeX, broken into individual facts. An LLM
-      selects and rephrases facts for each posting; a verifier rejects anything that isn't
-      traceable back to the source. Compiled with Tectonic.
+- [ ] **Resume tailoring** — the master resume is YAML made of individual facts, rendered through
+      a LaTeX template. An LLM selects and rephrases facts for each posting; a verifier rejects
+      anything that isn't traceable back to the source. Compiled with Tectonic and trimmed until
+      it fits on one page.
 - [ ] **Applying** — Playwright fills ATS forms, captures a pre-submit snapshot, and stops for
       review. Anything uncertain (unknown questions, CAPTCHAs, login walls) is escalated.
 - [ ] **Copilot extension** — for platform-only listings, a browser extension autofills the
@@ -38,20 +39,28 @@ anything that leaves the machine.
 
 ```sh
 cp .env.example .env
+cp resume/example.yaml resume/master.yaml   # then make it yours; it stays out of git
 docker compose up --build
 ```
 
-API on `localhost:8000` (docs at `/docs`), dashboard on `localhost:3000`.
+API on `localhost:8000` (docs at `/docs`), dashboard on `localhost:3000`. `resume/` is mounted
+read-only into the API and worker, so edits to `master.yaml` need only a worker restart. The image
+ships Tectonic with its TeX bundle already cached, so compiling resumes needs no network.
 
 ### Development
 
 ```sh
 docker compose up -d postgres redis
 
+scripts/install-tectonic.sh
+cp resume/example.yaml resume/master.yaml   # then make it yours; it stays out of git
+
 cd backend
 uv sync
 uv run alembic upgrade head
 uv run teky serve --reload
+uv run arq teky.worker.main.WorkerSettings
+uv run teky render-resume | tectonic -X compile -   # preview the full master resume
 TEKY_TEST_DB=1 uv run pytest
 
 cd ../web

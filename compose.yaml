@@ -1,13 +1,19 @@
 name: teky
 
 x-backend: &backend
-  build: ./backend
+  build:
+    context: ./backend
+    additional_contexts:
+      resume: ./resume
   env_file:
     - path: .env
       required: false
   environment:
     TEKY_DATABASE_URL: postgresql+asyncpg://teky:teky@postgres:5432/teky
     TEKY_REDIS_URL: redis://redis:6379/0
+  volumes:
+    - ./resume:/app/resume:ro
+    - artifacts:/app/var/artifacts
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -65,3 +71,4 @@ services:
 
 volumes:
   pgdata:
+  artifacts:
