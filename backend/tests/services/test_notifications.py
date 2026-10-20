@@ -1,0 +1,320 @@
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from pydantic import SecretStr
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.config import Settings
+from teky.db.models import Notification
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import NotificationKind, NotificationStatus
+from teky.ingest.gmail import PROVIDER
+from teky.ingest.tokens import TokenCipher, save_token
+from teky.services.notifications import (
+    MAX_ATTEMPTS,
+    GmailNotifier,
+    LogNotifier,
+    Message,
+    backoff,
+    build_digest,
+    dispatch_notifications,
+    notify,
+    open_notifier,
+    recipient,
+    render_digest,
+    schedule_digest,
+)
+from teky.services.workflow import transition_application
+from tests.factories import make_application, make_job
+from tests.resume.canned import FIXTURES
+
+pytestmark = pytest.mark.db
+
+NOW = datetime(2026, 10, 20, 12, 0, tzinfo=UTC)
+
+
+@dataclass
+class Outbox:
+    sent: list[Message] = field(default_factory=list)
+    failures: int = 0
+
+    async def send(self, message: Message) -> None:
+        if self.failures:
+            self.failures -= 1
+            raise ConnectionError("gmail is down")
+        self.sent.append(message)
+
+
+@pytest.fixture
+def sessions(db: AsyncSession) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+
+
+async def pending(db: AsyncSession) -> list[Notification]:
+    rows = await db.scalars(select(Notification).order_by(Notification.created_at))
+    return list(rows)
+
+
+async def test_needs_human_is_queued_in_the_same_transaction(db: AsyncSession) -> None:
+    app = await make_application(db, status=ApplicationStatus.TAILORED)
+
+    savepoint = await db.begin_nested()
+    await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN, reason="captcha")
+    await savepoint.rollback()
+    assert await pending(db) == []
+
+    await db.refresh(app)
+    await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN, reason="captcha")
+    [note] = await pending(db)
+    assert note.kind is NotificationKind.NEEDS_HUMAN
+    assert note.status is NotificationStatus.PENDING
+    assert note.payload == {"application_id": str(app.id), "reason": "captcha", "from": "tailored"}
+
+
+async def test_other_moves_queue_nothing(db: AsyncSession) -> None:
+    app = await make_application(db, status=ApplicationStatus.TAILORED)
+    await transition_application(db, app, ApplicationStatus.PENDING_REVIEW)
+    assert await pending(db) == []
+
+
+async def test_a_dedupe_key_keeps_a_notification_from_being_written_twice(
+    db: AsyncSession,
+) -> None:
+    assert await notify(db, NotificationKind.DIGEST, {"n": 1}, dedupe_key="digest:x")
+    assert not await notify(db, NotificationKind.DIGEST, {"n": 2}, dedupe_key="digest:x")
+    [note] = await pending(db)
+    assert note.payload == {"n": 1}
+
+
+async def test_dispatch_sends_with_a_deep_link(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    job = await make_job(db, "Platform Engineer", company="Lumen")
+    app = await make_application(db, job, ApplicationStatus.TAILORED)
+    await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN, reason="login wall")
+    outbox = Outbox()
+
+    report = await dispatch_notifications(sessions, outbox, settings=settings)
+
+    assert (report.sent, report.retrying, report.failed) == (1, 0, 0)
+    [message] = outbox.sent
+    assert message.subject == "Teky needs you: Platform Engineer at Lumen"
+    link = f"{settings.web_origin}/applications/{app.id}"
+    assert "Why: login wall" in message.text
+    assert link in message.text
+    assert f'href="{link}"' in message.html
+    [note] = await pending(db)
+    await db.refresh(note)
+    assert note.status is NotificationStatus.SENT
+    assert note.sent_at is not None
+    assert note.attempts == 1
+
+
+async def test_a_failed_send_is_retried_with_backoff(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    await notify(db, NotificationKind.DIGEST, digest_payload(), available_at=NOW)
+    outbox = Outbox(failures=1)
+
+    report = await dispatch_notifications(sessions, outbox, settings=settings, now=NOW)
+
+    assert (report.sent, report.retrying) == (0, 1)
+    [note] = await pending(db)
+    await db.refresh(note)
+    assert note.status is NotificationStatus.PENDING
+    assert note.attempts == 1
+    assert note.last_error == "ConnectionError: gmail is down"
+    assert note.available_at == NOW + backoff(1)
+
+    # Not due yet, so a run a moment later leaves it alone.
+    report = await dispatch_notifications(sessions, outbox, settings=settings, now=NOW)
+    assert (report.sent, report.retrying) == (0, 0)
+
+    later = NOW + backoff(1)
+    report = await dispatch_notifications(sessions, outbox, settings=settings, now=later)
+    assert report.sent == 1
+    await db.refresh(note)
+    [sent] = await pending(db)
+    assert sent.status is NotificationStatus.SENT
+    assert sent.last_error is None
+
+
+async def test_dispatch_gives_up_after_the_last_attempt(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    await notify(db, NotificationKind.DIGEST, digest_payload(), available_at=NOW)
+    outbox = Outbox(failures=MAX_ATTEMPTS)
+    when = NOW
+    for _ in range(MAX_ATTEMPTS):
+        await dispatch_notifications(sessions, outbox, settings=settings, now=when)
+        when += timedelta(hours=2)
+
+    [note] = await pending(db)
+    await db.refresh(note)
+    assert note.status is NotificationStatus.FAILED
+    assert note.attempts == MAX_ATTEMPTS
+    assert outbox.sent == []
+
+
+def test_backoff_doubles_up_to_an_hour() -> None:
+    assert [backoff(n) for n in (1, 2, 3)] == [timedelta(minutes=m) for m in (1, 2, 4)]
+    assert backoff(20) == timedelta(hours=1)
+
+
+def digest_payload(**overrides: Any) -> dict[str, Any]:
+    return {
+        "date": "2026-10-20",
+        "pending_reviews": [],
+        "pending_outreach": 0,
+        "submitted_today": [],
+        "needs_human": [],
+        "new_jobs": 0,
+        "top_new_jobs": [],
+    } | overrides
+
+
+async def test_the_digest_lists_what_waits_and_what_went_out(db: AsyncSession) -> None:
+    in_review = await make_application(
+        db, await make_job(db, "Backend Engineer", company="Acme"), ApplicationStatus.TAILORED
+    )
+    await transition_application(db, in_review, ApplicationStatus.PENDING_REVIEW)
+    stuck = await make_application(
+        db, await make_job(db, "Data Engineer", company="Bolt"), ApplicationStatus.TAILORED
+    )
+    await transition_application(db, stuck, ApplicationStatus.NEEDS_HUMAN, reason="captcha")
+    sent = await make_application(
+        db, await make_job(db, "SRE", company="Core", fit_score=0.9), ApplicationStatus.SUBMITTED
+    )
+    sent.submitted_at = datetime.now(UTC)
+    old = await make_application(db, status=ApplicationStatus.SUBMITTED)
+    old.submitted_at = datetime.now(UTC) - timedelta(days=2)
+    await db.flush()
+    start = datetime.now(UTC) - timedelta(hours=1)
+
+    payload = await build_digest(db, day_start=start, now=datetime.now(UTC))
+
+    assert [i["title"] for i in payload["pending_reviews"]] == ["Backend Engineer"]
+    assert payload["needs_human"] == [
+        {"application_id": str(stuck.id), "title": "Data Engineer", "company": "Bolt"}
+        | {"reason": "captcha"}
+    ]
+    assert [i["application_id"] for i in payload["submitted_today"]] == [str(sent.id)]
+    assert payload["new_jobs"] == 4
+    assert payload["top_new_jobs"] == [{"title": "SRE", "company": "Core", "fit_score": 0.9}]
+
+
+def test_the_digest_renders_counts_and_links(settings: Settings) -> None:
+    item = {"application_id": "a1", "title": "Backend <Engineer>", "company": "Acme"}
+    payload = digest_payload(
+        pending_reviews=[item],
+        needs_human=[item | {"application_id": "a2", "reason": "captcha"}],
+        new_jobs=3,
+        top_new_jobs=[{"title": "SRE", "company": "Core", "fit_score": 0.91}],
+        pending_outreach=2,
+    )
+
+    message = render_digest(payload, settings)
+
+    assert message.subject == "Teky digest: 2 waiting, 0 submitted"
+    assert "Waiting for your review: 1" in message.text
+    assert f"{settings.web_origin}/applications/a1" in message.text
+    assert "(captcha)" in message.text
+    assert "Submitted today: 0" in message.text
+    assert "Outreach drafts waiting: 2" in message.text
+    assert "SRE at Core (fit 0.91)" in message.text
+    assert "Backend &lt;Engineer&gt;" in message.html
+    assert f'href="{settings.web_origin}/review"' in message.html
+
+
+async def test_the_digest_is_scheduled_once_at_the_local_hour(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    zone = ZoneInfo("America/New_York")
+    at_eight = datetime(2026, 10, 20, 8, 5, tzinfo=zone)
+    tuned = settings.model_copy(update={"digest_hour": 8})
+
+    assert not await schedule_digest(
+        sessions, settings=tuned, zone=zone, now=at_eight.replace(hour=7)
+    )
+    assert await schedule_digest(sessions, settings=tuned, zone=zone, now=at_eight)
+    assert not await schedule_digest(sessions, settings=tuned, zone=zone, now=at_eight)
+
+    [note] = await pending(db)
+    assert note.kind is NotificationKind.DIGEST
+    assert note.dedupe_key == "digest:2026-10-20"
+    assert note.payload["date"] == "2026-10-20"
+
+
+def test_notifications_go_to_the_configured_address_or_the_profile(settings: Settings) -> None:
+    with_profile = settings.model_copy(update={"profile_path": FIXTURES / "profile.yaml"})
+    assert recipient(with_profile) == "jordan.rivera@example.com"
+    assert recipient(with_profile.model_copy(update={"notify_email": "me@x.dev"})) == "me@x.dev"
+    missing = settings.model_copy(update={"profile_path": FIXTURES / "nope.yaml"})
+    assert recipient(missing) is None
+
+
+async def test_without_gmail_notifications_are_logged(
+    sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    configured = settings.model_copy(update={"notify_email": "me@x.dev", "secret_key": None})
+    async with open_notifier(sessions, configured) as notifier:
+        assert isinstance(notifier, LogNotifier)
+    keyed = configured.model_copy(update={"secret_key": SecretStr("k")})
+    async with open_notifier(sessions, keyed) as notifier:
+        assert isinstance(notifier, LogNotifier)
+
+
+async def test_a_broken_gmail_connection_holds_notifications_back(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    # Saved under another key, so loading it fails the way a rotated secret would.
+    other = settings.model_copy(update={"secret_key": SecretStr("old key")})
+    await save_token(db, TokenCipher(other), PROVIDER, "{}", ["scope"])
+    configured = settings.model_copy(
+        update={"notify_email": "me@x.dev", "secret_key": SecretStr("new key")}
+    )
+    async with open_notifier(sessions, configured) as notifier:
+        assert notifier is None
+    nobody = configured.model_copy(
+        update={"notify_email": None, "profile_path": FIXTURES / "nope.yaml"}
+    )
+    async with open_notifier(sessions, nobody) as notifier:
+        assert notifier is None
+
+
+async def test_the_log_stand_in_leaves_the_body_out(capsys: pytest.CaptureFixture[str]) -> None:
+    await LogNotifier().send(Message(subject="Teky needs you", text="phone 555-0142", html=""))
+    out = capsys.readouterr().out
+    assert "Teky needs you" in out
+    assert "555-0142" not in out
+
+
+async def test_gmail_notifications_carry_text_and_html() -> None:
+    @dataclass
+    class FakeGmail:
+        sent: list[EmailMessage] = field(default_factory=list)
+
+        async def send(self, message: EmailMessage) -> str:
+            self.sent.append(message)
+            return "id"
+
+    gmail = FakeGmail()
+    notifier = GmailNotifier(gmail, "me@x.dev")  # type: ignore[arg-type]
+
+    await notifier.send(Message(subject="Hi", text="plain body", html="<p>html body</p>"))
+
+    [email] = gmail.sent
+    assert (email["To"], email["Subject"]) == ("me@x.dev", "Hi")
+    plain = email.get_body(("plain",))
+    rich = email.get_body(("html",))
+    assert plain is not None
+    assert rich is not None
+    assert "plain body" in plain.get_content()
+    assert "<p>html body</p>" in rich.get_content()

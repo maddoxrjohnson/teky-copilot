@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 from datetime import UTC, datetime
+from email.message import EmailMessage
 from typing import Any, Protocol
 
 from google.oauth2.credentials import Credentials
@@ -14,7 +15,7 @@ from teky.ingest.message import MailMessage, parse_rfc822
 from teky.ingest.tokens import TokenCipher, load_token, save_token
 
 PROVIDER = "gmail"
-# send is unused for now, but asking for it up front spares a second consent screen later.
+# send is for notifications to the account itself.
 SCOPES = (
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.send",
@@ -115,6 +116,12 @@ class GmailClient:
             received = datetime.fromtimestamp(int(response["internalDate"]) / 1000, UTC)
         raw = base64.urlsafe_b64decode(response["raw"] + "=" * (-len(response["raw"]) % 4))
         return parse_rfc822(raw, gmail_id=message_id, received_at=received)
+
+    async def send(self, message: EmailMessage) -> str:
+        raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
+        request = self._service.users().messages().send(userId="me", body={"raw": raw})
+        response = await self._execute(request)
+        return str(response["id"])
 
     async def _execute(self, request: Any) -> dict[str, Any]:
         async with self._lock:

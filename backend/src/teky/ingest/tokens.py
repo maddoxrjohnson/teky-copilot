@@ -61,3 +61,10 @@ async def load_token(session: AsyncSession, cipher: TokenCipher, provider: str) 
         select(OAuthCredential.encrypted_token).where(OAuthCredential.provider == provider)
     )
     return None if blob is None else cipher.decrypt(blob)
+
+
+async def has_token(session: AsyncSession, provider: str) -> bool:
+    stored = await session.scalar(
+        select(OAuthCredential.provider).where(OAuthCredential.provider == provider)
+    )
+    return stored is not None
