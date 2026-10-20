@@ -25,3 +25,9 @@ class ApplicationOut(ORMModel):
 class ApplicationCreate(BaseModel):
     job_id: uuid.UUID
     channel: ApplicationChannel = ApplicationChannel.ATS
+
+
+class TailorQueued(BaseModel):
+    application_id: uuid.UUID
+    # False when a tailor job for the application was already queued or running.
+    queued: bool

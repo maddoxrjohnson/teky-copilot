@@ -1,3 +1,21 @@
+ARG TECTONIC_VERSION=0.17.0
+
+# One stage per architecture, each pinned to its release asset's digest; TARGETARCH picks one.
+FROM python:3.13-slim AS tectonic-amd64
+ARG TECTONIC_VERSION
+ADD --checksum=sha256:8533d07f9ccbd7a65824b9e0459041bca34af1eb33daba48f59215593753a3b7 \
+    https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40${TECTONIC_VERSION}/tectonic-${TECTONIC_VERSION}-x86_64-unknown-linux-musl.tar.gz \
+    /tmp/tectonic.tar.gz
+
+FROM python:3.13-slim AS tectonic-arm64
+ARG TECTONIC_VERSION
+ADD --checksum=sha256:b10954a95404f3ab2328d2fa59a5ebab8e657f893fab096f98be8db7c0c979b8 \
+    https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40${TECTONIC_VERSION}/tectonic-${TECTONIC_VERSION}-aarch64-unknown-linux-musl.tar.gz \
+    /tmp/tectonic.tar.gz
+
+FROM tectonic-${TARGETARCH} AS tectonic
+RUN tar -xzf /tmp/tectonic.tar.gz -C /usr/local/bin tectonic
+
 FROM python:3.13-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.12.17 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
@@ -8,12 +26,25 @@ COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
 
 FROM python:3.13-slim
-RUN useradd --create-home --uid 1000 teky
+RUN useradd --create-home --uid 1000 teky \
+    && install -d -o teky -g teky /app/var/artifacts
 WORKDIR /app
+COPY --from=tectonic /usr/local/bin/tectonic /usr/local/bin/tectonic
 COPY --from=build --chown=teky:teky /app /app
 COPY --chown=teky:teky alembic.ini ./
 COPY --chown=teky:teky migrations ./migrations
-ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
+# Only the shareable files: the personal master.yaml must never end up in an image layer.
+COPY --from=resume --chown=teky:teky example.yaml ./resume/
+COPY --from=resume --chown=teky:teky templates ./resume/templates
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 \
+    TEKY_RESUME_PATH=/app/resume/master.yaml \
+    TEKY_RESUME_TEMPLATE=/app/resume/templates/default.tex.j2 \
+    TEKY_ARTIFACTS_DIR=/app/var/artifacts
 USER teky
+# Compiling once fills the TeX bundle cache, so compiles at runtime never need the network.
+RUN mkdir /tmp/prewarm \
+    && teky render-resume --master resume/example.yaml > /tmp/prewarm/resume.tex \
+    && tectonic -X compile --untrusted --outdir /tmp/prewarm /tmp/prewarm/resume.tex \
+    && rm -rf /tmp/prewarm
 EXPOSE 8000
 CMD ["uvicorn", "teky.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]

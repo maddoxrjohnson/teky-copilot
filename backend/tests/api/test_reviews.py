@@ -16,7 +16,7 @@ pytestmark = pytest.mark.db
 
 
 async def _pending_application(db: AsyncSession) -> Application:
-    app = await make_application(db)
+    app = await make_application(db, resume=True)
     for status in (
         ApplicationStatus.MATCHED,
         ApplicationStatus.TAILORED,
@@ -175,3 +175,19 @@ async def test_events_filter_by_entity_type(client: httpx.AsyncClient, db: Async
     assert await kinds("review_item") == {"review_item"}
     assert await kinds("application") == {"application"}
     assert (await client.get("/api/events", params={"entity_type": "bogus"})).status_code == 422
+
+
+async def test_an_application_without_a_resume_cant_be_approved(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await make_application(db, status=ApplicationStatus.MATCHED)
+    await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN, reason="no description")
+    item_id = await _only_pending_item(client)
+
+    resp = await client.post(f"/api/review-items/{item_id}/approve")
+
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "missing_resume"
+    fetched = await client.get(f"/api/applications/{app.id}")
+    assert fetched.json()["status"] == "needs_human"
+    assert (await client.get("/api/review-items")).json()["total"] == 1

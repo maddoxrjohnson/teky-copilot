@@ -9,6 +9,7 @@ from teky.config import Settings
 from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
 from tests.factories import make_job
+from tests.fakes import FakeQueue
 
 pytestmark = pytest.mark.db
 
@@ -19,7 +20,7 @@ async def test_a_request_commits_through_the_real_session(
     async with committed() as session, session.begin():
         job_id = (await make_job(session)).id
 
-    app = create_app(settings)
+    app = create_app(settings, queue=FakeQueue())
     async with (
         LifespanManager(app) as manager,
         httpx.AsyncClient(transport=httpx.ASGITransport(app=manager.app), base_url="http://t") as c,

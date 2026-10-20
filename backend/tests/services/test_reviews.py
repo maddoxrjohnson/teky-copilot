@@ -11,6 +11,7 @@ from teky.domain.enums import ReviewKind, ReviewStatus
 from teky.domain.outreach import OutreachStatus
 from teky.services.workflow import (
     APPLICATION_REVIEWS,
+    MissingResume,
     ReviewAlreadyResolved,
     resolve_review,
     transition_application,
@@ -173,7 +174,7 @@ async def test_a_dismissed_review_cannot_be_decided(db: AsyncSession) -> None:
 @pytest.mark.parametrize("seed", range(12))
 async def test_random_walks_keep_reviews_in_step_with_status(db: AsyncSession, seed: int) -> None:
     rng = random.Random(seed)
-    app = await make_application(db)
+    app = await make_application(db, resume=True)
     moves = 0
 
     for _ in range(30):
@@ -195,3 +196,15 @@ async def test_random_walks_keep_reviews_in_step_with_status(db: AsyncSession, s
     assert len(events) == moves
     for before, after in itertools.pairwise(events):
         assert before.payload["to"] == after.payload["from"]
+
+
+async def test_approving_needs_a_resume(db: AsyncSession) -> None:
+    app = await make_application(db, status=ApplicationStatus.MATCHED)
+    await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN)
+    [item] = await reviews_for(db, app.id, PENDING)
+
+    with pytest.raises(MissingResume):
+        await resolve_review(db, item, ReviewStatus.APPROVED)
+
+    await resolve_review(db, item, ReviewStatus.REJECTED)
+    assert app.status is ApplicationStatus.REJECTED

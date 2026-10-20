@@ -42,6 +42,7 @@ APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] =
     ),
     ApplicationStatus.NEEDS_HUMAN: frozenset(
         {
+            ApplicationStatus.TAILORED,
             ApplicationStatus.PENDING_REVIEW,
             ApplicationStatus.APPROVED,
             ApplicationStatus.REJECTED,
@@ -57,3 +58,8 @@ APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] =
 }
 
 application_machine = StateMachine(APPLICATION_TRANSITIONS)
+
+# A resume can be (re)made for these; needs_human included, since a failed tailoring lands there.
+TAILORABLE = frozenset(
+    {ApplicationStatus.MATCHED, ApplicationStatus.PENDING_REVIEW, ApplicationStatus.NEEDS_HUMAN}
+)

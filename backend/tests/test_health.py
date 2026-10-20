@@ -8,6 +8,7 @@ from teky.api.app import create_app
 from teky.config import Settings
 from teky.db.models import Company
 from teky.services.jobs import upsert_company
+from tests.fakes import FakeQueue
 
 
 @pytest.mark.db
@@ -21,7 +22,7 @@ async def test_health_degraded_when_db_unreachable(settings: Settings) -> None:
     broken = settings.model_copy(
         update={"database_url": "postgresql+asyncpg://nobody:x@127.0.0.1:1/none"}
     )
-    app = create_app(broken)
+    app = create_app(broken, queue=FakeQueue())
     async with (
         LifespanManager(app) as manager,
         httpx.AsyncClient(transport=httpx.ASGITransport(app=manager.app), base_url="http://t") as c,

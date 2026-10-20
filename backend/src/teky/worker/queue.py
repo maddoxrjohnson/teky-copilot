@@ -1,0 +1,15 @@
+import uuid
+from typing import Any, Protocol
+
+
+class JobQueue(Protocol):
+    async def enqueue_job(
+        self, function: str, *args: Any, _job_id: str | None = None
+    ) -> object | None: ...
+
+
+async def enqueue_tailor(queue: JobQueue, application_id: uuid.UUID) -> bool:
+    """Return False when a tailor job for this application is already queued or running."""
+    # The job id dedupes double clicks; the task keeps no result, so the id frees up once it ends.
+    job = await queue.enqueue_job("tailor", str(application_id), _job_id=f"tailor:{application_id}")
+    return job is not None

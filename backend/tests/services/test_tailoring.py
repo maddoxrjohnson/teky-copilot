@@ -1,0 +1,318 @@
+import asyncio
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.config import Settings
+from teky.db.models import Application, ResumeVersion
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ReviewKind, ReviewStatus
+from teky.domain.state import InvalidTransition
+from teky.llm.base import LLMError
+from teky.llm.fake import FakeLLM
+from teky.resume.models import MasterResume, TailoredBullet, load_master
+from teky.resume.pdf import extract_text, missing_bullets
+from teky.services import tailoring
+from teky.services.tailoring import tailor_application
+from teky.services.workflow import transition_application
+from tests.factories import events_for, make_application, make_job, reviews_for
+from tests.resume.canned import JOB_DESCRIPTION, MASTER, REWRITES, draft, fake_llm
+from tests.resume.samples import blank_pdf, fake_tectonic, tectonic_copying
+
+pytestmark = pytest.mark.db
+
+
+@dataclass
+class Harness:
+    db: AsyncSession
+    sessions: async_sessionmaker[AsyncSession]
+    settings: Settings
+    master: MasterResume
+
+    async def application(
+        self, status: ApplicationStatus = ApplicationStatus.MATCHED
+    ) -> Application:
+        job = await make_job(self.db, "Backend Engineer, Platform (New Grad)", company="Lumen")
+        job.description = JOB_DESCRIPTION
+        return await make_application(self.db, job, status)
+
+    def llm(self) -> FakeLLM:
+        return fake_llm(draft(self.master))
+
+    async def run(
+        self, app: Application, llm: FakeLLM | None = None, **settings: object
+    ) -> ResumeVersion | None:
+        version = await tailor_application(
+            self.sessions,
+            app.id,
+            llm=llm or self.llm(),
+            master=self.master,
+            settings=self.settings.model_copy(update=settings),
+        )
+        await self.db.refresh(app)
+        return version
+
+    async def payloads(self, app: Application, kind: str) -> list[dict[str, Any]]:
+        return [event.payload for event in await events_for(self.db, app.id) if event.kind == kind]
+
+
+@pytest.fixture(scope="module")
+def master() -> MasterResume:
+    return load_master(MASTER)
+
+
+@pytest.fixture
+def harness(db: AsyncSession, settings: Settings, master: MasterResume, tmp_path: Path) -> Harness:
+    # Each transaction the service opens becomes a savepoint on the test's rolled-back connection.
+    sessions = async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+    isolated = settings.model_copy(update={"artifacts_dir": tmp_path / "artifacts"})
+    return Harness(db, sessions, isolated, master)
+
+
+@pytest.fixture
+def one_page(tmp_path: Path) -> str:
+    return tectonic_copying(tmp_path, blank_pdf(tmp_path / "one.pdf", 1))
+
+
+@pytest.fixture
+def readable(monkeypatch: pytest.MonkeyPatch, master: MasterResume) -> None:
+    # The fake tectonic makes a blank PDF; read it back as if every bullet were on it.
+    text = "\n".join([*(fact.text for fact in master.facts.values()), *REWRITES.values()])
+    monkeypatch.setattr(tailoring, "extract_text", lambda _: text)
+
+
+@pytest.mark.tectonic
+async def test_tailors_compiles_and_stores_a_verified_resume(
+    harness: Harness, artifacts_dir: Path
+) -> None:
+    app = await harness.application()
+
+    version = await harness.run(app, artifacts_dir=artifacts_dir)
+
+    assert version is not None
+    assert app.status is ApplicationStatus.PENDING_REVIEW
+    assert version.verified
+    assert version.pdf_path is not None
+    pdf = Path(version.pdf_path)
+    assert pdf.is_relative_to(artifacts_dir)
+    rewrite = TailoredBullet(fact_id="exp.cobalt.1", text=REWRITES["exp.cobalt.1"])
+    assert missing_bullets(extract_text(pdf), [rewrite]) == []
+
+
+@pytest.mark.usefixtures("readable")
+async def test_a_tailored_resume_goes_to_review(harness: Harness, one_page: str) -> None:
+    app = await harness.application()
+
+    version = await harness.run(app, tectonic_bin=one_page)
+
+    assert version is not None
+    assert app.status is ApplicationStatus.PENDING_REVIEW
+    assert app.resume_version_id == version.id
+    stored = await harness.db.get_one(ResumeVersion, version.id)
+    assert stored.job_id == app.job_id
+    assert stored.verified
+    assert stored.tex_source.startswith("\\documentclass")
+    assert stored.source_fact_ids[0] == "exp.cobalt.1"
+    [review] = await reviews_for(harness.db, app.id, ReviewStatus.PENDING)
+    assert review.kind is ReviewKind.APPLICATION
+
+    [report] = await harness.payloads(app, "resume_tailored")
+    assert report["resume_version_id"] == str(version.id)
+    assert report["verified"] is True
+    assert report["reverted"] == []
+    assert report["missing_from_pdf"] == []
+    assert sorted(report["rewritten"]) == sorted(f for f in REWRITES if f in stored.source_fact_ids)
+    moves = [(e["from"], e["to"]) for e in await harness.payloads(app, "status_changed")]
+    assert moves == [("matched", "tailored"), ("tailored", "pending_review")]
+
+
+@pytest.mark.usefixtures("readable")
+async def test_retailoring_replaces_the_resume_in_review(harness: Harness, one_page: str) -> None:
+    app = await harness.application(ApplicationStatus.TAILORED)
+    await transition_application(harness.db, app, ApplicationStatus.PENDING_REVIEW)
+    old_resume = app.resume_version_id
+    [old_review] = await reviews_for(harness.db, app.id)
+
+    version = await harness.run(app, tectonic_bin=one_page)
+
+    assert version is not None
+    assert app.status is ApplicationStatus.PENDING_REVIEW
+    assert app.resume_version_id == version.id != old_resume
+    [review] = await reviews_for(harness.db, app.id, ReviewStatus.PENDING)
+    assert review.kind is ReviewKind.APPLICATION
+    assert review.id != old_review.id
+
+
+@pytest.mark.usefixtures("readable")
+async def test_an_application_needing_a_human_can_be_tailored_again(
+    harness: Harness, one_page: str
+) -> None:
+    app = await harness.application()
+    flaky = harness.llm()
+    flaky.replies["JobRequirements"].appendleft(LLMError("overloaded"))
+
+    assert await harness.run(app, flaky, tectonic_bin=one_page) is None
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+
+    version = await harness.run(app, flaky, tectonic_bin=one_page)
+
+    assert version is not None
+    assert app.status is ApplicationStatus.PENDING_REVIEW
+    assert app.failure_reason is None
+    [review] = await reviews_for(harness.db, app.id, ReviewStatus.PENDING)
+    assert review.kind is ReviewKind.APPLICATION
+
+
+async def test_a_resume_the_ats_cant_read_needs_a_human(harness: Harness, one_page: str) -> None:
+    app = await harness.application()
+
+    assert await harness.run(app, tectonic_bin=one_page) is None
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason is not None
+    assert "can't be read back from the PDF" in app.failure_reason
+    stored = await harness.db.get_one(ResumeVersion, app.resume_version_id)
+    assert not stored.verified
+    [review] = await reviews_for(harness.db, app.id, ReviewStatus.PENDING)
+    assert review.kind is ReviewKind.NEEDS_HUMAN
+
+
+async def test_an_unreadable_retailoring_leaves_the_resume_in_review(
+    harness: Harness, one_page: str
+) -> None:
+    app = await harness.application(ApplicationStatus.TAILORED)
+    await transition_application(harness.db, app, ApplicationStatus.PENDING_REVIEW)
+    old_resume = app.resume_version_id
+    [old_review] = await reviews_for(harness.db, app.id)
+
+    assert await harness.run(app, tectonic_bin=one_page) is None
+    assert app.status is ApplicationStatus.PENDING_REVIEW
+    assert app.resume_version_id == old_resume
+    [report] = await harness.payloads(app, "resume_tailored")
+    assert report["verified"] is False
+    assert report["resume_version_id"] != str(old_resume)
+    [failed] = await harness.payloads(app, "tailoring_failed")
+    assert "can't be read back" in failed["reason"]
+    pending = await reviews_for(harness.db, app.id, ReviewStatus.PENDING)
+    assert [review.id for review in pending] == [old_review.id]
+
+
+async def test_a_compile_error_needs_a_human(harness: Harness, tmp_path: Path) -> None:
+    tectonic, _ = fake_tectonic(
+        tmp_path, 'printf "! Undefined control sequence.\\nl.3\\n" > "$outdir/$name.log"\nexit 1\n'
+    )
+    app = await harness.application()
+
+    assert await harness.run(app, tectonic_bin=tectonic) is None
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == "the tailored resume did not compile: tectonic exited with 1"
+    assert app.resume_version_id is None
+    [failed] = await harness.payloads(app, "tailoring_failed")
+    assert "Undefined control sequence" in failed["log_tail"]
+
+
+async def test_a_resume_that_never_fits_needs_a_human(harness: Harness, tmp_path: Path) -> None:
+    tectonic = tectonic_copying(tmp_path, blank_pdf(tmp_path / "two.pdf", 2))
+    app = await harness.application()
+
+    assert await harness.run(app, tectonic_bin=tectonic) is None
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason is not None
+    assert app.failure_reason.startswith("the tailored resume does not fit on one page")
+    assert await harness.payloads(app, "resume_tailored") == []
+
+
+async def test_an_llm_failure_needs_a_human(harness: Harness) -> None:
+    app = await harness.application()
+    llm = FakeLLM({"JobRequirements": [LLMError("claude-haiku-5-5 request failed: overloaded")]})
+
+    assert await harness.run(app, llm) is None
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == "tailoring failed: claude-haiku-5-5 request failed: overloaded"
+
+
+async def test_an_unexpected_error_is_recorded_and_needs_a_human(
+    monkeypatch: pytest.MonkeyPatch, harness: Harness
+) -> None:
+    async def disk_full(*_: object, **__: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tailoring, "ensure_fits_one_page", disk_full)
+    app = await harness.application()
+
+    assert await harness.run(app) is None
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == "tailoring crashed: OSError: disk full"
+    assert len(await harness.payloads(app, "tailoring_failed")) == 1
+
+
+async def test_tailoring_past_the_deadline_needs_a_human(
+    monkeypatch: pytest.MonkeyPatch, harness: Harness
+) -> None:
+    async def slow(*_: object, **__: object) -> None:
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(tailoring, "ensure_fits_one_page", slow)
+    app = await harness.application()
+
+    assert await harness.run(app, tailor_deadline=0.1) is None
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == "tailoring took longer than 0.1s"
+
+
+@pytest.mark.usefixtures("readable")
+async def test_a_decision_made_while_tailoring_wins(
+    monkeypatch: pytest.MonkeyPatch, harness: Harness, one_page: str
+) -> None:
+    app = await harness.application()
+    fit = tailoring.ensure_fits_one_page
+
+    async def rejected_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        async with harness.sessions() as session, session.begin():
+            other = await session.get_one(Application, app.id)
+            other.status = ApplicationStatus.REJECTED
+        return await fit(*args, **kwargs)
+
+    monkeypatch.setattr(tailoring, "ensure_fits_one_page", rejected_meanwhile)
+
+    assert await harness.run(app, tectonic_bin=one_page) is None
+    assert app.status is ApplicationStatus.REJECTED
+    assert app.resume_version_id is None
+    [failed] = await harness.payloads(app, "tailoring_failed")
+    assert failed["reason"] == "the application moved to rejected while tailoring"
+
+
+async def test_a_job_without_a_description_needs_a_human(harness: Harness) -> None:
+    app = await make_application(harness.db, status=ApplicationStatus.MATCHED)
+    llm = FakeLLM()
+
+    assert await harness.run(app, llm) is None
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert llm.calls == []
+
+
+@pytest.mark.parametrize(
+    "status", [ApplicationStatus.DISCOVERED, ApplicationStatus.TAILORED, ApplicationStatus.APPROVED]
+)
+async def test_only_tailorable_applications_are_tailored(
+    harness: Harness, status: ApplicationStatus
+) -> None:
+    app = await harness.application(status)
+    llm = FakeLLM()
+
+    with pytest.raises(InvalidTransition):
+        await harness.run(app, llm)
+    assert llm.calls == []
+
+
+async def test_failing_to_retailor_leaves_the_review_in_place(harness: Harness) -> None:
+    app = await harness.application(ApplicationStatus.PENDING_REVIEW)
+    llm = FakeLLM({"JobRequirements": [LLMError("overloaded")]})
+
+    assert await harness.run(app, llm) is None
+    assert app.status is ApplicationStatus.PENDING_REVIEW
+    assert len(await harness.payloads(app, "tailoring_failed")) == 1

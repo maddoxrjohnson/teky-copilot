@@ -20,6 +20,12 @@ APPLICATION_REVIEWS = {
 OUTREACH_REVIEWS = {OutreachStatus.PENDING_REVIEW: ReviewKind.OUTREACH}
 
 
+class MissingResume(Exception):
+    def __init__(self, app: Application) -> None:
+        super().__init__(f"application {app.id} has no resume to approve")
+        self.app = app
+
+
 class ReviewAlreadyResolved(Exception):
     def __init__(self, item: ReviewItem) -> None:
         super().__init__(f"review {item.id} is already {item.status}")
@@ -52,7 +58,7 @@ async def transition_application(
 ) -> Application:
     await _lock(session, app)
     src = app.status
-    application_machine.check(src, to)
+    _check_application(app, to)
 
     app.status = to
     failing = to in (ApplicationStatus.FAILED, ApplicationStatus.NEEDS_HUMAN)
@@ -110,7 +116,7 @@ async def resolve_review(
             to_app = ApplicationStatus.APPROVED if approved else ApplicationStatus.REJECTED
             await _lock(session, app)
             await _claim(session, item)
-            application_machine.check(app.status, to_app)
+            _check_application(app, to_app)
             _close(session, item, decision, actor, notes=notes)
             await transition_application(session, app, to_app, reason=notes, actor=actor)
         case ReviewKind.OUTREACH:
@@ -124,6 +130,12 @@ async def resolve_review(
         case unknown:
             assert_never(unknown)
     return item
+
+
+def _check_application(app: Application, to: ApplicationStatus) -> None:
+    application_machine.check(app.status, to)
+    if to is ApplicationStatus.APPROVED and app.resume_version_id is None:
+        raise MissingResume(app)
 
 
 async def _claim(session: AsyncSession, item: ReviewItem) -> None:

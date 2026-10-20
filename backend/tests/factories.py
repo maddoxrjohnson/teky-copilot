@@ -5,7 +5,16 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.db.models import Application, Company, Contact, Event, Job, OutreachDraft, ReviewItem
+from teky.db.models import (
+    Application,
+    Company,
+    Contact,
+    Event,
+    Job,
+    OutreachDraft,
+    ResumeVersion,
+    ReviewItem,
+)
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, JobSource, OutreachChannel, ReviewStatus
 from teky.domain.jobs import JobPosting
@@ -57,9 +66,19 @@ async def make_application(
     db: AsyncSession,
     job: Job | None = None,
     status: ApplicationStatus = ApplicationStatus.DISCOVERED,
+    *,
+    resume: bool | None = None,
 ) -> Application:
+    """By default an application past matched gets a resume, as tailoring would have made one."""
     job = job or await make_job(db)
     app = Application(job_id=job.id, status=status, channel=ApplicationChannel.ATS)
+    if resume is None:
+        resume = status not in (ApplicationStatus.DISCOVERED, ApplicationStatus.MATCHED)
+    if resume:
+        version = ResumeVersion(job_id=job.id, tex_source="\\documentclass{article}")
+        db.add(version)
+        await db.flush()
+        app.resume_version_id = version.id
     db.add(app)
     await db.flush()
     return app

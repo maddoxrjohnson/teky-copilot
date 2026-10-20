@@ -10,7 +10,7 @@ from starlette.exceptions import HTTPException
 
 from teky.db.base import Base
 from teky.domain.state import InvalidTransition
-from teky.services.workflow import ReviewAlreadyResolved
+from teky.services.workflow import MissingResume, ReviewAlreadyResolved
 
 _UNIQUE_VIOLATION = "23505"
 _FOREIGN_KEY_VIOLATION = "23503"
@@ -30,6 +30,7 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     Conflict: (status.HTTP_409_CONFLICT, "conflict"),
     InvalidTransition: (status.HTTP_409_CONFLICT, "invalid_transition"),
     ReviewAlreadyResolved: (status.HTTP_409_CONFLICT, "already_resolved"),
+    MissingResume: (status.HTTP_409_CONFLICT, "missing_resume"),
 }
 
 

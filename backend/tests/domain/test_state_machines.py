@@ -4,7 +4,12 @@ from enum import StrEnum
 
 import pytest
 
-from teky.domain.applications import APPLICATION_TRANSITIONS, ApplicationStatus, application_machine
+from teky.domain.applications import (
+    APPLICATION_TRANSITIONS,
+    TAILORABLE,
+    ApplicationStatus,
+    application_machine,
+)
 from teky.domain.enums import ReviewKind
 from teky.domain.outreach import OUTREACH_TRANSITIONS, OutreachStatus, outreach_machine
 from teky.domain.state import InvalidTransition, StateMachine
@@ -128,3 +133,8 @@ def test_unknown_source_state_allows_nothing() -> None:
     assert not machine.can(ApplicationStatus.MATCHED, ApplicationStatus.DISCOVERED)
     with pytest.raises(InvalidTransition, match="cannot move from matched to discovered"):
         machine.check(ApplicationStatus.MATCHED, ApplicationStatus.DISCOVERED)
+
+
+def test_every_tailorable_status_can_take_a_new_resume() -> None:
+    for status in TAILORABLE:
+        assert application_machine.can(status, ApplicationStatus.TAILORED)

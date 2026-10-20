@@ -1,6 +1,8 @@
 import asyncio
 import os
+import shutil
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import httpx
 import pytest
@@ -15,6 +17,7 @@ from teky.config import Settings
 from teky.db.base import Base
 from teky.db.session import create_engine, create_sessionmaker
 from tests.database import alembic_config, recreate_database
+from tests.fakes import FakeQueue
 
 
 @pytest.fixture(scope="session")
@@ -50,9 +53,24 @@ async def db(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
             await outer.rollback()
 
 
+@pytest.fixture(scope="session")
+def artifacts_dir(pytestconfig: pytest.Config) -> Path:
+    # Compiles are keyed by the tex they came from, so keeping them across runs is safe and saves
+    # real tectonic tests most of their time.
+    assert pytestconfig.cache is not None
+    return pytestconfig.cache.mkdir("artifacts")
+
+
 @pytest.fixture
-async def client(settings: Settings, db: AsyncSession) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(settings)
+def queue() -> FakeQueue:
+    return FakeQueue()
+
+
+@pytest.fixture
+async def client(
+    settings: Settings, db: AsyncSession, queue: FakeQueue
+) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app(settings, queue=queue)
 
     # A savepoint per request, so a failing request undoes its own work and not the test's setup.
     async def session_override() -> AsyncIterator[AsyncSession]:
@@ -79,9 +97,12 @@ async def committed(engine: AsyncEngine) -> AsyncIterator[async_sessionmaker[Asy
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    if os.environ.get("TEKY_TEST_DB"):
-        return
-    skip = pytest.mark.skip(reason="set TEKY_TEST_DB=1 with Postgres running")
+    skips: dict[str, pytest.MarkDecorator] = {}
+    if not os.environ.get("TEKY_TEST_DB"):
+        skips["db"] = pytest.mark.skip(reason="set TEKY_TEST_DB=1 with Postgres running")
+    if not shutil.which(Settings(_env_file=None).tectonic_bin):  # type: ignore[call-arg]
+        skips["tectonic"] = pytest.mark.skip(reason="tectonic is not installed")
     for item in items:
-        if "db" in item.keywords:
-            item.add_marker(skip)
+        for keyword, skip in skips.items():
+            if keyword in item.keywords:
+                item.add_marker(skip)
