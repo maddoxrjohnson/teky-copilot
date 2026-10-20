@@ -2,7 +2,9 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ReviewDecision } from "@/lib/api/types";
-import { makeOutreachDraft, makeReviewItem, page } from "@/test/fixtures";
+import { makeOutreachDraft, makeReviewItem, makeThreadStatus, page } from "@/test/fixtures";
+
+const NOW = "2026-10-21T14:20:00Z";
 import { apiError, mockApi } from "@/test/msw";
 import { memoryRouter } from "@/test/navigation";
 import { renderWithProviders } from "@/test/render";
@@ -84,6 +86,38 @@ describe("OutreachBrowser", () => {
     expect(screen.getByRole("tab", { name: "Pending review" })).toHaveFocus();
   });
 
+  it("makes the reviewer acknowledge what the check flagged before approving", async () => {
+    const draft = makeOutreachDraft({
+      status: "pending_review",
+      subject: "Platform role",
+      body: "Hi Sam, at Google I built things.",
+      violations: ["names not in the resume: Google"],
+    });
+    const review = makeReviewItem({ kind: "outreach", subject_id: draft.id });
+    let approved: unknown;
+    server.use(
+      mockApi.get("/api/outreach-drafts", () => page([draft])),
+      mockApi.get("/api/review-items", () => page([review])),
+      mockApi.post("/api/review-items/{item_id}/approve", async ({ request }) => {
+        approved = await request.json();
+        return makeReviewItem({ ...review, status: "approved" });
+      }),
+    );
+    const { user } = renderWithProviders(<OutreachBrowser />);
+
+    await user.click(await screen.findByRole("button", { name: "Platform role" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Sends to sam@acme.example");
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    const confirm = await screen.findByRole("dialog", { name: "Approve this outreach?" });
+    const send = within(confirm).getByRole("button", { name: "Approve" });
+    expect(send).toBeDisabled();
+
+    await user.click(within(confirm).getByRole("checkbox"));
+    await user.click(send);
+
+    await waitFor(() => expect(approved).toEqual({ notes: null, acknowledge_warnings: true }));
+  });
+
   it("needs a note to reject", async () => {
     const draft = makeOutreachDraft({ status: "pending_review", subject: "Quick question" });
     const review = makeReviewItem({ kind: "outreach", subject_id: draft.id });
@@ -106,7 +140,9 @@ describe("OutreachBrowser", () => {
 
     await user.type(within(dialog).getByLabelText("Why are you rejecting it?"), "Too pushy");
     await user.click(submit);
-    await waitFor(() => expect(rejected).toEqual({ notes: "Too pushy" }));
+    await waitFor(() =>
+      expect(rejected).toEqual({ notes: "Too pushy", acknowledge_warnings: false }),
+    );
   });
 
   it("opens the draft named in the URL and links to its application", async () => {
@@ -174,19 +210,117 @@ describe("OutreachBrowser", () => {
   it("warns when a LinkedIn draft is too long for a connection note", async () => {
     const draft = makeOutreachDraft({
       channel: "linkedin",
+      kind: "linkedin_connection_note",
       status: "pending_review",
       subject: null,
-      body: "x".repeat(301),
+      body: "x".repeat(250),
     });
     memoryRouter.reset(`/outreach?draft=${draft.id}`);
     server.use(mockApi.get("/api/outreach-drafts", () => page([draft])));
     renderWithProviders(<OutreachBrowser />);
 
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent(
-      "301/300 characters (200 on a free LinkedIn account) · too long for a connection note",
+    // The preference (200 here) is what the backend check holds a note to, not LinkedIn's 300.
+    await waitFor(() =>
+      expect(dialog).toHaveTextContent("250/200 characters · too long for a connection note"),
     );
     // Not approved yet, so nothing to insert.
     expect(within(dialog).queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("edits a pending draft, counting as you type, and shows what the check found", async () => {
+    const draft = makeOutreachDraft({
+      status: "pending_review",
+      subject: "Platform role",
+      body: "Hi Sam, at Google I built things.",
+      violations: ["names not in the resume: Google"],
+    });
+    const patches: unknown[] = [];
+    let current = draft;
+    server.use(
+      mockApi.get("/api/outreach-drafts", () => page([current])),
+      mockApi.get("/api/outreach-drafts/{draft_id}/thread", () =>
+        makeThreadStatus({ draft_id: draft.id, status: "pending_review", sent_at: null }),
+      ),
+      mockApi.patch("/api/outreach-drafts/{draft_id}", async ({ request }) => {
+        const body = (await request.json()) as { body: string };
+        patches.push(body);
+        current = { ...draft, body: body.body, violations: [], updated_at: "2026-10-20T13:00:00Z" };
+        return current;
+      }),
+    );
+    memoryRouter.reset(`/outreach?draft=${draft.id}`);
+    const { user } = renderWithProviders(<OutreachBrowser />);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("list", { name: "Check results" })).toHaveTextContent(
+      "names not in the resume: Google",
+    );
+    expect(within(dialog).getByLabelText("Subject")).toHaveValue("Platform role");
+    const body = within(dialog).getByLabelText("Body");
+    expect(dialog).toHaveTextContent("7/150 words");
+
+    await user.clear(body);
+    await user.type(body, "Hi Sam, at Cobalt Labs I built a rate limiter.");
+    expect(dialog).toHaveTextContent("10/150 words · 46 characters");
+    await user.click(within(dialog).getByRole("button", { name: "Save and recheck" }));
+
+    expect(await screen.findByText("Draft saved")).toBeInTheDocument();
+    expect(patches).toEqual([{ body: "Hi Sam, at Cobalt Labs I built a rate limiter." }]);
+    await waitFor(() =>
+      expect(within(dialog).queryByRole("list", { name: "Check results" })).not.toBeInTheDocument(),
+    );
+  });
+
+  it("shows a sent email's thread and its follow-up", async () => {
+    const draft = makeOutreachDraft({ status: "replied", sent_at: "2026-10-13T14:00:00Z" });
+    const followUp = { id: "f0110000-0000-4000-8000-000000000001", status: "cancelled" } as const;
+    server.use(
+      mockApi.get("/api/outreach-drafts", () => page([draft])),
+      mockApi.get("/api/outreach-drafts/{draft_id}/thread", () =>
+        makeThreadStatus({
+          draft_id: draft.id,
+          status: "replied",
+          sent_at: "2026-10-13T14:00:00Z",
+          replied_at: "2026-10-15T16:30:00Z",
+          follow_up: { ...followUp, scheduled_for: null, sent_at: null },
+        }),
+      ),
+    );
+    memoryRouter.reset(`/outreach?status=replied&draft=${draft.id}`);
+    renderWithProviders(<OutreachBrowser />);
+
+    const thread = await screen.findByRole("region", { name: "Thread" });
+    expect(thread).toHaveTextContent("Sent Oct 13, 2026");
+    expect(thread).toHaveTextContent("Replied Oct 15, 2026");
+    expect(thread).toHaveTextContent("Follow-up drafted");
+    expect(within(thread).getByText("Cancelled")).toBeInTheDocument();
+    expect(within(thread).getByRole("link", { name: "Open" })).toHaveAttribute(
+      "href",
+      `/outreach?status=all&draft=${followUp.id}`,
+    );
+    // Sent, so the body is no longer editable.
+    expect(screen.queryByLabelText("Body")).not.toBeInTheDocument();
+  });
+
+  it("warns when Gmail can't send an email that's waiting", async () => {
+    const draft = makeOutreachDraft({ status: "scheduled", scheduled_for: NOW });
+    server.use(
+      mockApi.get("/api/outreach-drafts", () => page([draft])),
+      mockApi.get("/api/outreach-drafts/{draft_id}/thread", () =>
+        makeThreadStatus({
+          draft_id: draft.id,
+          status: "scheduled",
+          sent_at: null,
+          send_blocker: "the Gmail connection wasn't allowed to send mail",
+        }),
+      ),
+    );
+    memoryRouter.reset(`/outreach?status=scheduled&draft=${draft.id}`);
+    renderWithProviders(<OutreachBrowser />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Can’t send yet: the Gmail connection wasn't allowed to send mail.",
+    );
   });
 });

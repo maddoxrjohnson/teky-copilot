@@ -39,7 +39,12 @@ export function usePendingReviewCount() {
   });
 }
 
-type Decision = { id: string; notes?: string };
+type Decision = {
+  id: string;
+  notes?: string;
+  /** Approve an email despite the draft check's or the address's warnings. */
+  acknowledgeWarnings?: boolean;
+};
 
 export function useApproveReviewItem() {
   return useDecideReviewItem("approved");
@@ -53,8 +58,12 @@ function useDecideReviewItem(status: "approved" | "rejected") {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ id, notes }: Decision) => {
-      const init = { params: { path: { item_id: id } }, body: notes ? { notes } : null };
+    mutationFn: ({ id, notes, acknowledgeWarnings }: Decision) => {
+      const body =
+        notes || acknowledgeWarnings
+          ? { notes: notes ?? null, acknowledge_warnings: acknowledgeWarnings ?? false }
+          : null;
+      const init = { params: { path: { item_id: id } }, body };
       return unwrap(
         status === "approved"
           ? api.POST("/api/review-items/{item_id}/approve", init)

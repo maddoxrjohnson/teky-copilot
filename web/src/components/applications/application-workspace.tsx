@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { ErrorState } from "@/components/error-state";
+import { PeopleSection } from "@/components/people/people-section";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -110,6 +111,9 @@ function Workspace({ application }: { application: Application }) {
               <FormPanel application={application} />
             </Section>
           </TabsContent>
+          <Section title="People">
+            <PeopleSection companyId={application.job.company_id} applicationId={application.id} />
+          </Section>
         </Tabs>
         <div className="min-w-0 space-y-6">
           <Section title="Job">

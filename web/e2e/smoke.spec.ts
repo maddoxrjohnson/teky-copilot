@@ -30,9 +30,11 @@ test("the review queue shows the seeded items", async ({ page }) => {
   await expect(stuck).toContainText("form: 2 blockers, 1 unanswered");
 
   const outreach = queueGroup(page, "Outreach");
-  await expect(outreach.getByRole("article")).toHaveCount(2);
+  await expect(outreach.getByRole("article")).toHaveCount(3);
   await expect(outreach).toContainText(`To Priya Natarajan at ${IN_REVIEW_COMPANY}`);
   await expect(outreach).toContainText("To Marcus Bell at Pinecrest Logistics");
+  // The one follow-up to an unanswered email.
+  await expect(outreach).toContainText("To Sam Okafor at Pinecrest Logistics");
 });
 
 test("the application workspace shows the resume diff and PDF", async ({ page, request }) => {
@@ -58,6 +60,15 @@ test("the application workspace shows the resume diff and PDF", async ({ page, r
   const cut = page.getByRole("region", { name: "Cut to fit one page" });
   await expect(cut.getByText("Whole entry cut")).toBeVisible();
   await expect(cut.locator("li[data-change=cut]")).toHaveCount(3);
+
+  const people = page.getByRole("list", { name: "People" });
+  await expect(people.getByRole("listitem")).toHaveCount(3);
+  const omar = people.getByRole("listitem", { name: "Omar Haddad" });
+  await expect(omar).toContainText("Hiring manager");
+  await expect(omar).toContainText("Invalid");
+  await expect(
+    people.getByRole("listitem", { name: "Lena Park" }).getByRole("link", { name: /LinkedIn/ }),
+  ).toHaveAttribute("target", "_blank");
 
   await page.getByRole("tab", { name: "PDF" }).click();
   const pdf = page.getByTitle("Tailored resume PDF");
@@ -116,6 +127,22 @@ test("approving an application takes it out of the queue", async ({ page }) => {
   await expect(queueGroup(page, "Outreach")).toBeVisible();
   await expect(queueGroup(page, "Applications")).toHaveCount(0);
   await expect(page.getByText(IN_REVIEW, { exact: true })).toHaveCount(0);
+});
+
+test("outreach shows a replied thread and a draft's check results", async ({ page }) => {
+  await page.goto("/outreach?status=replied");
+  await page.getByRole("button", { name: /Fellow Northfield State grad/ }).click();
+  const thread = page.getByRole("dialog").getByRole("region", { name: "Thread" });
+  await expect(thread).toContainText("Replied");
+
+  await page.goto("/outreach");
+  await page.getByRole("button", { name: "Backend Engineer, New Grad application" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("list", { name: "Check results" })).toContainText(
+    "hope this finds you well",
+  );
+  await expect(dialog.getByLabel("Body")).toBeEditable();
+  await expect(dialog).toContainText("/150 words");
 });
 
 test("the jobs list filters through the URL", async ({ page }) => {
@@ -178,7 +205,9 @@ test("approved copilot applications wait on the applications page", async ({ pag
 test("settings show the preferences file and running config", async ({ page }) => {
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Search preferences" })).toBeVisible();
-  await expect(page.getByText("America/New_York")).toBeVisible();
+  await expect(page.getByText("America/New_York", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Outreach" })).toBeVisible();
+  await expect(page.getByText("Weekdays 09:00–17:00 America/New_York")).toBeVisible();
   await expect(
     page
       .getByRole("listitem")

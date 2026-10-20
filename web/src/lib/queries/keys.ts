@@ -26,6 +26,12 @@ export const queryKeys = {
     list: (query: QueryOf<"/api/outreach-drafts"> = {}) =>
       ["outreach-drafts", "list", query] as const,
     detail: (id: string) => ["outreach-drafts", "detail", id] as const,
+    thread: (id: string) => ["outreach-drafts", "thread", id] as const,
+  },
+  contacts: {
+    all: ["contacts"] as const,
+    list: (companyId: string, applicationId?: string) =>
+      ["contacts", "list", companyId, applicationId ?? null] as const,
   },
   events: {
     all: ["events"] as const,

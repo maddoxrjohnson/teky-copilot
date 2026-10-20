@@ -19,8 +19,13 @@ anything that leaves the machine.
       review. Anything uncertain (unknown questions, CAPTCHAs, login walls) is escalated.
 - [ ] **Copilot extension** — for platform-only listings, a browser extension autofills the
       form you have open; you press submit.
-- [ ] **Networking** — finds recruiters and engineers at target companies and drafts emails and
-      connection notes for approval.
+- [ ] **Networking** — finds recruiters, hiring managers, engineers and alumni at a company from
+      its own team pages, GitHub and (optionally) Brave Search, guesses addresses from the
+      domain's pattern with a DNS MX check (and Hunter when configured; mail servers are never
+      probed), and drafts emails and LinkedIn notes that only cite facts from the master resume.
+      Approved emails go out as plain text from your Gmail at jittered times in working hours,
+      under a daily cap, with one follow-up at most and none once someone replies. LinkedIn
+      notes are only inserted by the extension; you press send.
 - [ ] **Review dashboard** — one queue for everything waiting on a decision, plus an email
       digest.
 
@@ -77,6 +82,13 @@ Copilot extension in the dashboard and paste it into the extension's Settings al
 URL (`http://localhost:8000` by default). The extension only runs when you click it, only talks
 to that local API, and never presses submit, next or send for you. Approved copilot applications
 wait at the top of the dashboard's Applications page.
+
+Outreach email is sent through the Gmail account `uv run teky auth gmail` connects. It asks for
+read and send access; if you connected before sending existed, or unticked send on Google's
+consent screen, run it again (Settings shows whether sending is allowed). Contact discovery takes
+three optional keys in `.env`: `TEKY_BRAVE_API_KEY` (web search), `TEKY_GITHUB_TOKEN` (higher
+GitHub rate limit) and `TEKY_HUNTER_API_KEY` (address patterns and verification). Each one that's
+missing just turns that source off; Settings shows which are set.
 
 `pnpm e2e` in `extension/` loads the built extension into Chromium and fills synthetic board pages
 served from localhost against a freshly seeded API (Postgres and Redis must be running).

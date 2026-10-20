@@ -1,12 +1,15 @@
 "use client";
 
-import { CheckIcon, XIcon } from "lucide-react";
+import { CheckIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 
 import { RejectDialog } from "@/components/review/reject-dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
   DialogContent,
@@ -23,16 +26,23 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import type { OutreachDraft, Recipient } from "@/lib/api/types";
+import type { OutreachDraft, OutreachStatus, Recipient } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
 import { NOTE_LIMIT } from "@/lib/queries/copilot";
+import { useEditOutreachDraft, useOutreachThread } from "@/lib/queries/outreach-drafts";
+import { useAppSettings } from "@/lib/queries/settings";
 import {
   useApproveReviewItem,
   usePendingReviewItemFor,
   useRejectReviewItem,
 } from "@/lib/queries/review-items";
 
-import { ChannelBadge, OutreachStatusBadge, headline } from "./badges";
+import { ChannelBadge, OutreachStatusBadge, headline, kindLabels } from "./badges";
+
+// The backend only lets a draft change while it waits for review.
+const EDITABLE: OutreachStatus[] = ["draft", "pending_review"];
+// What the drafting check holds an email to.
+const EMAIL_WORDS = 150;
 
 export function OutreachDrawer({
   draft,
@@ -63,26 +73,47 @@ export function OutreachDrawer({
               <OutreachStatusBadge status={draft.status} />
             </div>
             <SheetTitle>{headline(draft)}</SheetTitle>
-            <SheetDescription>Updated {formatDateTime(draft.updated_at)}</SheetDescription>
+            <SheetDescription>
+              {draft.kind ? `${kindLabels[draft.kind]} · ` : ""}Updated{" "}
+              {formatDateTime(draft.updated_at)}
+            </SheetDescription>
           </SheetHeader>
 
           <div>
             <p className="text-muted-foreground mb-1 text-xs font-medium">To</p>
             <RecipientCard recipient={draft.recipient} />
+            <SendsTo draft={draft} />
           </div>
-          {draft.channel === "email" && (
-            <div>
-              <p className="text-muted-foreground mb-1 text-xs font-medium">Subject</p>
-              <p>{draft.subject ?? <span className="text-muted-foreground">(no subject)</span>}</p>
-            </div>
+          {EDITABLE.includes(draft.status) ? (
+            <DraftEditor key={`${draft.id}:${draft.updated_at}`} draft={draft} />
+          ) : (
+            <>
+              {draft.channel === "email" && (
+                <div>
+                  <p className="text-muted-foreground mb-1 text-xs font-medium">Subject</p>
+                  <p>
+                    {draft.subject ?? <span className="text-muted-foreground">(no subject)</span>}
+                  </p>
+                </div>
+              )}
+              <div>
+                <p className="text-muted-foreground mb-1 text-xs font-medium">Body</p>
+                <div className="bg-muted/50 rounded-lg border p-3 leading-relaxed whitespace-pre-wrap">
+                  {draft.body}
+                </div>
+                <Length draft={draft} body={draft.body} />
+              </div>
+            </>
           )}
-          <div>
-            <p className="text-muted-foreground mb-1 text-xs font-medium">Body</p>
-            <div className="bg-muted/50 rounded-lg border p-3 leading-relaxed whitespace-pre-wrap">
-              {draft.body}
-            </div>
-            {draft.channel === "linkedin" && <NoteLength body={draft.body} />}
-          </div>
+          <Violations violations={draft.violations} />
+          {draft.failure_reason && (
+            <p
+              role="status"
+              className="rounded-lg border border-orange-500/40 bg-orange-500/10 px-3 py-2 text-sm text-orange-900 dark:text-orange-200"
+            >
+              {draft.failure_reason}
+            </p>
+          )}
           {draft.channel === "linkedin" && draft.status === "approved" && (
             <p role="note" className="bg-muted/50 rounded-lg border px-3 py-2 text-sm">
               Use the Teky extension to insert this note. Open the Connect dialog (or a message) on
@@ -97,6 +128,19 @@ export function OutreachDrawer({
             <dd>{draft.sent_at ? formatDateTime(draft.sent_at) : "—"}</dd>
             <dt className="text-muted-foreground">Created</dt>
             <dd>{formatDateTime(draft.created_at)}</dd>
+            {draft.follow_up_of_id && (
+              <>
+                <dt className="text-muted-foreground">Follows up</dt>
+                <dd>
+                  <Link
+                    href={`/outreach?status=all&draft=${draft.follow_up_of_id}`}
+                    className="underline underline-offset-3"
+                  >
+                    the first email
+                  </Link>
+                </dd>
+              </>
+            )}
             {draft.application_id && (
               <>
                 <dt className="text-muted-foreground">Application</dt>
@@ -111,6 +155,8 @@ export function OutreachDrawer({
               </>
             )}
           </dl>
+
+          {draft.channel === "email" && <ThreadPanel draft={draft} />}
 
           {draft.status === "pending_review" && (
             <DraftDecision
@@ -132,6 +178,7 @@ function DraftDecision({ draft, onDecided }: { draft: OutreachDraft; onDecided: 
   const approve = useApproveReviewItem();
   const reject = useRejectReviewItem();
   const [confirming, setConfirming] = useState(false);
+  const [acknowledged, setAcknowledged] = useState(false);
   const [rejecting, setRejecting] = useState(false);
 
   // The decision drops the item from the pending list straight away, so check this before the
@@ -157,7 +204,11 @@ function DraftDecision({ draft, onDecided }: { draft: OutreachDraft; onDecided: 
 
   const channel = draft.channel === "email" ? "an email" : "a LinkedIn message";
   const { recipient } = draft;
-  const address = draft.channel === "email" ? recipient.email : recipient.linkedin_url;
+  const address = draft.channel === "email" ? draft.to_email : recipient.linkedin_url;
+  // The backend refuses to approve these without an explicit acknowledgement.
+  const warnings =
+    draft.channel === "email" &&
+    (draft.violations.length > 0 || recipient.email_status === "unverified");
 
   return (
     <SheetFooter className="flex-row justify-end gap-2">
@@ -165,7 +216,12 @@ function DraftDecision({ draft, onDecided }: { draft: OutreachDraft; onDecided: 
         <XIcon aria-hidden />
         Reject
       </Button>
-      <Button onClick={() => setConfirming(true)}>
+      <Button
+        onClick={() => {
+          setAcknowledged(false);
+          setConfirming(true);
+        }}
+      >
         <CheckIcon aria-hidden />
         Approve
       </Button>
@@ -181,16 +237,32 @@ function DraftDecision({ draft, onDecided }: { draft: OutreachDraft; onDecided: 
               {draft.scheduled_for ? ` on ${formatDateTime(draft.scheduled_for)}` : ""}.
             </DialogDescription>
           </DialogHeader>
+          {warnings && (
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={acknowledged}
+                onChange={(event) => setAcknowledged(event.target.checked)}
+              />
+              <span>
+                {draft.violations.length > 0
+                  ? "The check flagged claims in this draft. I’ve read them and it’s accurate."
+                  : "The address is an unverified guess. Send to it anyway."}
+              </span>
+            </label>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirming(false)}>
               Cancel
             </Button>
             <Button
-              autoFocus
+              autoFocus={!warnings}
+              disabled={warnings && !acknowledged}
               onClick={() => {
                 setConfirming(false);
                 approve.mutate(
-                  { id: item.id },
+                  { id: item.id, acknowledgeWarnings: warnings },
                   {
                     onSuccess: () => {
                       toast.success("Outreach approved");
@@ -226,19 +298,210 @@ function DraftDecision({ draft, onDecided }: { draft: OutreachDraft; onDecided: 
   );
 }
 
-function NoteLength({ body }: { body: string }) {
-  const fits = body.length <= NOTE_LIMIT;
+function SendsTo({ draft }: { draft: OutreachDraft }) {
+  if (draft.channel !== "email") return null;
+  const current = draft.recipient.email;
+  const moved = Boolean(draft.to_email && current && draft.to_email !== current.toLowerCase());
+  return (
+    <p className="mt-1 text-sm">
+      <span className="text-muted-foreground">Sends to </span>
+      {draft.to_email ?? <span className="text-muted-foreground">no address</span>}
+      {moved && EDITABLE.includes(draft.status) && (
+        <span className="block text-xs text-amber-800 dark:text-amber-300">
+          The contact’s address is now {current}. Save the draft to send there instead.
+        </span>
+      )}
+    </p>
+  );
+}
+
+function DraftEditor({ draft }: { draft: OutreachDraft }) {
+  const [subject, setSubject] = useState(draft.subject ?? "");
+  const [body, setBody] = useState(draft.body);
+  const edit = useEditOutreachDraft(draft.id);
+  // A follow-up keeps the thread's subject, or Gmail would start a new thread.
+  const fixedSubject = draft.kind === "follow_up_email";
+  const moved =
+    draft.channel === "email" &&
+    (draft.to_email ?? "") !== (draft.recipient.email ?? "").toLowerCase() &&
+    !fixedSubject;
+  const changed = subject !== (draft.subject ?? "") || body !== draft.body || moved;
+
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        edit.mutate({
+          ...(subject !== (draft.subject ?? "") && { subject }),
+          ...(body !== draft.body && { body }),
+          // An unchanged body still saves, which picks up the contact's new address.
+          ...(moved && body === draft.body && { body }),
+        });
+      }}
+    >
+      {draft.channel === "email" && (
+        <div className="space-y-1">
+          <Label htmlFor={`subject-${draft.id}`}>Subject</Label>
+          <Input
+            id={`subject-${draft.id}`}
+            value={subject}
+            maxLength={500}
+            readOnly={fixedSubject}
+            onChange={(event) => setSubject(event.target.value)}
+          />
+          {fixedSubject && (
+            <p className="text-muted-foreground text-xs">
+              A follow-up keeps the first email’s subject so it stays in the same thread.
+            </p>
+          )}
+        </div>
+      )}
+      <div className="space-y-1">
+        <Label htmlFor={`body-${draft.id}`}>Body</Label>
+        <Textarea
+          id={`body-${draft.id}`}
+          value={body}
+          rows={10}
+          onChange={(event) => setBody(event.target.value)}
+          className="leading-relaxed"
+        />
+        <Length draft={draft} body={body} />
+      </div>
+      <div className="flex justify-end gap-2">
+        {changed && (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setSubject(draft.subject ?? "");
+              setBody(draft.body);
+            }}
+          >
+            Undo changes
+          </Button>
+        )}
+        <Button
+          type="submit"
+          variant="outline"
+          disabled={!changed || !body.trim() || edit.isPending}
+        >
+          {edit.isPending ? "Saving…" : "Save and recheck"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function wordCount(text: string) {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+/** Live length against the limit the check holds this kind of message to. */
+function Length({ draft, body }: { draft: OutreachDraft; body: string }) {
+  const settings = useAppSettings();
+  let text: string;
+  let over: boolean;
+  if (draft.kind === "linkedin_connection_note") {
+    // The same limit the backend check uses: the preference, which may be under LinkedIn's.
+    const limit = Math.min(
+      settings.data?.outreach?.connection_note_chars ?? NOTE_LIMIT,
+      NOTE_LIMIT,
+    );
+    over = body.length > limit;
+    text = `${body.length}/${limit} characters`;
+    if (over) text += " · too long for a connection note";
+  } else if (draft.channel === "linkedin") {
+    over = body.length > NOTE_LIMIT;
+    text = `${body.length}/${NOTE_LIMIT} characters`;
+    if (over) text += " · too long for a connection note, but fine as a message";
+  } else {
+    const words = wordCount(body);
+    over = words > EMAIL_WORDS;
+    text = `${words}/${EMAIL_WORDS} words · ${body.length} characters`;
+    if (over) text += " · too long for a cold email";
+  }
   return (
     <p
+      aria-live="polite"
       className={
-        fits
-          ? "text-muted-foreground mt-1 text-xs"
-          : "mt-1 text-xs text-amber-800 dark:text-amber-300"
+        over
+          ? "mt-1 text-xs text-amber-800 dark:text-amber-300"
+          : "text-muted-foreground mt-1 text-xs"
       }
     >
-      {body.length}/{NOTE_LIMIT} characters (200 on a free LinkedIn account)
-      {fits ? "" : " · too long for a connection note, but fine as a message"}
+      {text}
     </p>
+  );
+}
+
+function Violations({ violations }: { violations: string[] }) {
+  if (!violations.length) return null;
+  return (
+    <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
+      <p className="mb-1 flex items-center gap-1.5 font-medium text-amber-900 dark:text-amber-200">
+        <TriangleAlertIcon className="size-4" aria-hidden />
+        Fix before approving
+      </p>
+      <ul aria-label="Check results" className="list-disc space-y-0.5 pl-5">
+        {violations.map((violation) => (
+          <li key={violation}>{violation}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ThreadPanel({ draft }: { draft: OutreachDraft }) {
+  const thread = useOutreachThread(draft.id);
+  if (!thread.data) return null;
+  const { send_blocker: blocker, follow_up: followUp } = thread.data;
+  const unsent = ["pending_review", "approved", "scheduled"].includes(draft.status);
+  const sent = thread.data.sent_at !== null;
+
+  return (
+    <div className="space-y-2">
+      {blocker && unsent && (
+        <p
+          role="alert"
+          className="rounded-lg border border-orange-500/40 bg-orange-500/10 px-3 py-2 text-sm text-orange-900 dark:text-orange-200"
+        >
+          Can’t send yet: {blocker}.
+        </p>
+      )}
+      {sent && (
+        <section aria-label="Thread">
+          <p className="text-muted-foreground mb-1 text-xs font-medium">Thread</p>
+          <ul className="space-y-1 text-sm">
+            <li>Sent {formatDateTime(thread.data.sent_at!)}</li>
+            {thread.data.replied_at && <li>Replied {formatDateTime(thread.data.replied_at)}</li>}
+            {thread.data.bounced_at && (
+              <li className="text-destructive">Bounced {formatDateTime(thread.data.bounced_at)}</li>
+            )}
+            {!thread.data.replied_at && !thread.data.bounced_at && (
+              <li className="text-muted-foreground">
+                No reply yet
+                {thread.data.thread_checked_at
+                  ? ` (checked ${formatDateTime(thread.data.thread_checked_at)})`
+                  : ""}
+              </li>
+            )}
+            {followUp && (
+              <li className="flex items-center gap-2">
+                Follow-up drafted
+                <OutreachStatusBadge status={followUp.status} />
+                <Link
+                  href={`/outreach?status=all&draft=${followUp.id}`}
+                  className="underline underline-offset-3"
+                >
+                  Open
+                </Link>
+              </li>
+            )}
+          </ul>
+        </section>
+      )}
+    </div>
   );
 }
 

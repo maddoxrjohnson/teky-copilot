@@ -57,4 +57,31 @@ describe("SettingsView", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("min_fit_score: must be at most 1");
   });
+
+  it("shows outreach hours and which optional keys are set, never their values", async () => {
+    server.use(
+      mockApi.get("/api/preferences", () => makePreferences()),
+      mockApi.get("/api/settings", () =>
+        makeAppSettings({
+          brave_configured: true,
+          github_configured: false,
+          hunter_configured: false,
+          gmail_send_blocker: "the Gmail connection wasn't allowed to send mail",
+        }),
+      ),
+    );
+    renderWithProviders(<SettingsView />);
+
+    expect(await screen.findByRole("heading", { name: "Outreach" })).toBeInTheDocument();
+    expect(field("Sending hours")).toHaveTextContent("Weekdays 09:00–17:00 America/New_York");
+    expect(field("Email cap")).toHaveTextContent("5 a day");
+    expect(field("Follow-up")).toHaveTextContent("One, after 5 business days with no reply");
+    expect(field("Gmail sending")).toHaveTextContent("wasn't allowed to send mail");
+    const keys = screen.getByRole("list", { name: "Optional keys" });
+    const brave = within(keys).getByText("Brave Search").closest("li")!;
+    expect(within(brave).getByText("Set")).toBeInTheDocument();
+    const hunter = within(keys).getByText("Hunter").closest("li")!;
+    expect(hunter).toHaveTextContent("Not set");
+    expect(hunter).toHaveTextContent("guessed addresses stay unverified");
+  });
 });

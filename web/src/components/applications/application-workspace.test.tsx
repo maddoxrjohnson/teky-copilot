@@ -1,10 +1,11 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Application } from "@/lib/api/types";
 import {
   makeAppSettings,
   makeApplication,
+  makeContact,
   makeEvent,
   makeJobDetail,
   makeMasterResume,
@@ -20,6 +21,8 @@ import { server } from "@/test/server";
 
 import { ApplicationWorkspace } from "./application-workspace";
 
+vi.mock("next/navigation", () => import("@/test/navigation").then((m) => m.nextNavigationMock));
+
 function seed(overrides: Partial<Application> = {}, { tailored = true } = {}) {
   const job = makeJobDetail({ title: "Backend Engineer", apply_url: "https://acme.com/jobs/42" });
   const version = makeResumeVersion({
@@ -32,6 +35,7 @@ function seed(overrides: Partial<Application> = {}, { tailored = true } = {}) {
     job: {
       id: job.id,
       title: job.title,
+      company_id: job.company.id,
       company_name: job.company.name,
       apply_url: job.apply_url,
       fit_score: job.fit_score,
@@ -116,6 +120,20 @@ describe("ApplicationWorkspace", () => {
     expect(screen.getByText("tailored → pending review")).toBeInTheDocument();
   });
 
+  it("lists people at the job's company", async () => {
+    const { application, job } = seed();
+    server.use(
+      mockApi.get("/api/companies/{company_id}/contacts", ({ params }) =>
+        params.company_id === job.company.id ? [makeContact({ full_name: "Priya Raman" })] : [],
+      ),
+    );
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(await screen.findByRole("heading", { name: "People" })).toBeInTheDocument();
+    expect(await screen.findByRole("listitem", { name: "Priya Raman" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Find people" })).toBeEnabled();
+  });
+
   it("approves only after confirming", async () => {
     const { application, item } = seed();
     let approvedId: string | undefined;
@@ -155,7 +173,12 @@ describe("ApplicationWorkspace", () => {
     await user.type(within(dialog).getByLabelText("Why are you rejecting it?"), "Onsite only");
     await user.click(within(dialog).getByRole("button", { name: "Reject" }));
 
-    await waitFor(() => expect(rejected).toEqual({ id: item.id, body: { notes: "Onsite only" } }));
+    await waitFor(() =>
+      expect(rejected).toEqual({
+        id: item.id,
+        body: { notes: "Onsite only", acknowledge_warnings: false },
+      }),
+    );
     expect(await screen.findByText("Application rejected")).toBeInTheDocument();
   });
 

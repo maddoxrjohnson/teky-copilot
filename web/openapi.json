@@ -108,6 +108,297 @@
         }
       }
     },
+    "/api/companies/{company_id}/contacts/discover": {
+      "post": {
+        "tags": ["contacts"],
+        "summary": "Post Discover Contacts",
+        "operationId": "post_discover_contacts_api_companies__company_id__contacts_discover_post",
+        "parameters": [
+          {
+            "name": "company_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Company Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DiscoverRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoverQueued"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/companies/{company_id}/contacts": {
+      "get": {
+        "tags": ["contacts"],
+        "summary": "List Company Contacts",
+        "description": "Best first: recruiters, then the application's team, then alumni.",
+        "operationId": "list_company_contacts_api_companies__company_id__contacts_get",
+        "parameters": [
+          {
+            "name": "company_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Company Id"
+            }
+          },
+          {
+            "name": "application_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Application Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RankedContact"
+                  },
+                  "title": "Response List Company Contacts Api Companies  Company Id  Contacts Get"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/contacts/{contact_id}": {
+      "get": {
+        "tags": ["contacts"],
+        "summary": "Get Contact",
+        "operationId": "get_contact_api_contacts__contact_id__get",
+        "parameters": [
+          {
+            "name": "contact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Contact Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      },
+      "patch": {
+        "tags": ["contacts"],
+        "summary": "Patch Contact",
+        "operationId": "patch_contact_api_contacts__contact_id__patch",
+        "parameters": [
+          {
+            "name": "contact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Contact Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
     "/api/jobs": {
       "get": {
         "tags": ["jobs"],
@@ -1023,7 +1314,7 @@
       "post": {
         "tags": ["review-items"],
         "summary": "Approve",
-        "description": "Approving an ATS application also queues its submit.",
+        "description": "Approving an ATS application also queues its submit; approving an email gives it a send\ntime in working hours.",
         "operationId": "approve_api_review_items__item_id__approve_post",
         "parameters": [
           {
@@ -1176,6 +1467,78 @@
         }
       }
     },
+    "/api/applications/{application_id}/outreach/draft": {
+      "post": {
+        "tags": ["outreach"],
+        "summary": "Draft Outreach",
+        "description": "Write a message to one of the company's contacts; it goes to review before anything is\nsent.",
+        "operationId": "draft_outreach_api_applications__application_id__outreach_draft_post",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutreachDraftCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutreachDraftOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
     "/api/outreach-drafts": {
       "get": {
         "tags": ["outreach"],
@@ -1196,6 +1559,23 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "name": "application_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Application Id"
             }
           },
           {
@@ -1290,6 +1670,137 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OutreachDraftOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      },
+      "patch": {
+        "tags": ["outreach"],
+        "summary": "Patch Outreach Draft",
+        "description": "Edit the subject or body while the draft waits for review; the check runs again.",
+        "operationId": "patch_outreach_draft_api_outreach_drafts__draft_id__patch",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutreachDraftPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutreachDraftOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/outreach-drafts/{draft_id}/thread": {
+      "get": {
+        "tags": ["outreach"],
+        "summary": "Get Outreach Thread",
+        "operationId": "get_outreach_thread_api_outreach_drafts__draft_id__thread_get",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadStatusOut"
                 }
               }
             }
@@ -1639,6 +2150,32 @@
                 }
               ],
               "title": "Entity Type"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "newest_first",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Newest First"
             }
           },
           {
@@ -3625,6 +4162,281 @@
         "required": ["name", "email"],
         "title": "Contact"
       },
+      "ContactKind": {
+        "type": "string",
+        "enum": ["recruiter", "hiring_manager", "engineer", "alumni", "other"],
+        "title": "ContactKind"
+      },
+      "ContactOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "company_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Company Id"
+          },
+          "full_name": {
+            "type": "string",
+            "title": "Full Name"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ContactKind"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "email_status": {
+            "$ref": "#/components/schemas/EmailStatus"
+          },
+          "email_confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Confidence"
+          },
+          "linkedin_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedin Url"
+          },
+          "github_login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Login"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "discovered_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Discovered At"
+          },
+          "edited_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited At"
+          },
+          "replied_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replied At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "company_id",
+          "full_name",
+          "title",
+          "team",
+          "kind",
+          "email",
+          "email_status",
+          "email_confidence",
+          "linkedin_url",
+          "github_login",
+          "source",
+          "source_url",
+          "confidence",
+          "notes",
+          "discovered_at",
+          "edited_at",
+          "replied_at",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ContactOut"
+      },
+      "ContactPatch": {
+        "properties": {
+          "full_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Name"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContactKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 320,
+                "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "email_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "title": "ContactPatch"
+      },
       "CopilotMe": {
         "properties": {
           "ok": {
@@ -3661,6 +4473,40 @@
         "additionalProperties": false,
         "type": "object",
         "title": "DailyCaps"
+      },
+      "DiscoverQueued": {
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Company Id"
+          },
+          "queued": {
+            "type": "boolean",
+            "title": "Queued"
+          }
+        },
+        "type": "object",
+        "required": ["company_id", "queued"],
+        "title": "DiscoverQueued"
+      },
+      "DiscoverRequest": {
+        "properties": {
+          "application_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Application Id"
+          }
+        },
+        "type": "object",
+        "title": "DiscoverRequest"
       },
       "Education": {
         "properties": {
@@ -3723,9 +4569,23 @@
         "required": ["school", "degree", "end"],
         "title": "Education"
       },
+      "EmailStatus": {
+        "type": "string",
+        "enum": ["verified", "likely", "unverified", "invalid"],
+        "title": "EmailStatus"
+      },
       "EntityType": {
         "type": "string",
-        "enum": ["job", "application", "outreach", "review_item", "ingest_run", "copilot_pairing"],
+        "enum": [
+          "job",
+          "application",
+          "outreach",
+          "review_item",
+          "ingest_run",
+          "copilot_pairing",
+          "company",
+          "contact"
+        ],
         "title": "EntityType"
       },
       "ErrorBody": {
@@ -3999,6 +4859,45 @@
         "type": "object",
         "required": ["filled", "flagged", "page_url"],
         "title": "FilledReport"
+      },
+      "FollowUpOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OutreachStatus"
+          },
+          "scheduled_for": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled For"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          }
+        },
+        "type": "object",
+        "required": ["id", "status", "scheduled_for", "sent_at"],
+        "title": "FollowUpOut"
       },
       "FormField": {
         "properties": {
@@ -4593,6 +5492,11 @@
             "type": "string",
             "title": "Title"
           },
+          "company_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Company Id"
+          },
           "company_name": {
             "type": "string",
             "title": "Company Name"
@@ -4614,7 +5518,7 @@
           }
         },
         "type": "object",
-        "required": ["id", "title", "company_name", "apply_url", "fit_score"],
+        "required": ["id", "title", "company_id", "company_name", "apply_url", "fit_score"],
         "title": "JobSummary"
       },
       "Link": {
@@ -4765,6 +5669,46 @@
         "required": ["url"],
         "title": "MatchRequest"
       },
+      "Outreach": {
+        "properties": {
+          "work_start_hour": {
+            "type": "integer",
+            "maximum": 23.0,
+            "minimum": 0.0,
+            "title": "Work Start Hour",
+            "default": 9
+          },
+          "work_end_hour": {
+            "type": "integer",
+            "maximum": 24.0,
+            "minimum": 1.0,
+            "title": "Work End Hour",
+            "default": 17
+          },
+          "follow_up_after_business_days": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Follow Up After Business Days",
+            "default": 5
+          },
+          "connection_note_chars": {
+            "type": "integer",
+            "maximum": 300.0,
+            "minimum": 50.0,
+            "title": "Connection Note Chars",
+            "default": 200
+          },
+          "auto_suggest": {
+            "type": "boolean",
+            "title": "Auto Suggest",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Outreach"
+      },
       "OutreachChannel": {
         "type": "string",
         "enum": ["email", "linkedin"],
@@ -4807,6 +5751,21 @@
         "required": ["name", "title", "company", "profile_url"],
         "title": "OutreachContact"
       },
+      "OutreachDraftCreate": {
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Contact Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OutreachKind"
+          }
+        },
+        "type": "object",
+        "required": ["contact_id", "kind"],
+        "title": "OutreachDraftCreate"
+      },
       "OutreachDraftOut": {
         "properties": {
           "id": {
@@ -4834,6 +5793,16 @@
           "channel": {
             "$ref": "#/components/schemas/OutreachChannel"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutreachKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/OutreachStatus"
           },
@@ -4851,6 +5820,54 @@
           "body": {
             "type": "string",
             "title": "Body"
+          },
+          "to_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Email"
+          },
+          "to_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Name"
+          },
+          "fact_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fact Ids"
+          },
+          "violations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Violations"
+          },
+          "follow_up_of_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Follow Up Of Id"
           },
           "scheduled_for": {
             "anyOf": [
@@ -4876,6 +5893,41 @@
             ],
             "title": "Sent At"
           },
+          "replied_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replied At"
+          },
+          "bounced_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bounced At"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -4896,20 +5948,84 @@
           "contact_id",
           "application_id",
           "channel",
+          "kind",
           "status",
           "subject",
           "body",
+          "to_email",
+          "to_name",
+          "fact_ids",
+          "violations",
+          "follow_up_of_id",
           "scheduled_for",
           "sent_at",
+          "replied_at",
+          "bounced_at",
+          "failure_reason",
           "created_at",
           "updated_at",
           "recipient"
         ],
         "title": "OutreachDraftOut"
       },
+      "OutreachDraftPatch": {
+        "properties": {
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          }
+        },
+        "type": "object",
+        "title": "OutreachDraftPatch"
+      },
+      "OutreachKind": {
+        "type": "string",
+        "enum": [
+          "recruiter_email",
+          "hiring_manager_email",
+          "alumni_email",
+          "linkedin_connection_note",
+          "linkedin_message",
+          "follow_up_email"
+        ],
+        "title": "OutreachKind"
+      },
       "OutreachStatus": {
         "type": "string",
-        "enum": ["draft", "pending_review", "approved", "scheduled", "sent", "rejected", "failed"],
+        "enum": [
+          "draft",
+          "pending_review",
+          "approved",
+          "scheduled",
+          "sending",
+          "sent",
+          "replied",
+          "bounced",
+          "rejected",
+          "cancelled",
+          "failed"
+        ],
         "title": "OutreachStatus"
       },
       "OutreachSubject": {
@@ -4951,6 +6067,17 @@
             ],
             "title": "Subject"
           },
+          "to_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Email"
+          },
           "status": {
             "$ref": "#/components/schemas/OutreachStatus"
           }
@@ -4964,6 +6091,7 @@
           "company_name",
           "channel",
           "subject",
+          "to_email",
           "status"
         ],
         "title": "OutreachSubject"
@@ -5422,6 +6550,16 @@
               "outreach_per_day": 5
             }
           },
+          "outreach": {
+            "$ref": "#/components/schemas/Outreach",
+            "default": {
+              "work_start_hour": 9,
+              "work_end_hour": 17,
+              "follow_up_after_business_days": 5,
+              "connection_note_chars": 200,
+              "auto_suggest": true
+            }
+          },
           "timezone": {
             "type": "string",
             "title": "Timezone",
@@ -5675,6 +6813,199 @@
         "required": ["title", "company", "location", "url", "platform"],
         "title": "QueuedJob"
       },
+      "RankedContact": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "company_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Company Id"
+          },
+          "full_name": {
+            "type": "string",
+            "title": "Full Name"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ContactKind"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "email_status": {
+            "$ref": "#/components/schemas/EmailStatus"
+          },
+          "email_confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Confidence"
+          },
+          "linkedin_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedin Url"
+          },
+          "github_login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Login"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "discovered_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Discovered At"
+          },
+          "edited_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited At"
+          },
+          "replied_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replied At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "rank_reason": {
+            "type": "string",
+            "title": "Rank Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "company_id",
+          "full_name",
+          "title",
+          "team",
+          "kind",
+          "email",
+          "email_status",
+          "email_confidence",
+          "linkedin_url",
+          "github_login",
+          "source",
+          "source_url",
+          "confidence",
+          "notes",
+          "discovered_at",
+          "edited_at",
+          "replied_at",
+          "created_at",
+          "updated_at",
+          "rank",
+          "rank_reason"
+        ],
+        "title": "RankedContact"
+      },
       "RecipientOut": {
         "properties": {
           "contact_id": {
@@ -5708,6 +7039,9 @@
             ],
             "title": "Email"
           },
+          "email_status": {
+            "$ref": "#/components/schemas/EmailStatus"
+          },
           "linkedin_url": {
             "anyOf": [
               {
@@ -5725,7 +7059,15 @@
           }
         },
         "type": "object",
-        "required": ["contact_id", "full_name", "title", "email", "linkedin_url", "company_name"],
+        "required": [
+          "contact_id",
+          "full_name",
+          "title",
+          "email",
+          "email_status",
+          "linkedin_url",
+          "company_name"
+        ],
         "title": "RecipientOut"
       },
       "ResumeVersionOut": {
@@ -5803,6 +7145,11 @@
               }
             ],
             "title": "Notes"
+          },
+          "acknowledge_warnings": {
+            "type": "boolean",
+            "title": "Acknowledge Warnings",
+            "default": false
           }
         },
         "type": "object",
@@ -5992,6 +7339,27 @@
               }
             ]
           },
+          "outreach": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outreach"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
           "gmail_alert_label": {
             "type": "string",
             "title": "Gmail Alert Label"
@@ -6015,6 +7383,29 @@
           "llm_configured": {
             "type": "boolean",
             "title": "Llm Configured"
+          },
+          "brave_configured": {
+            "type": "boolean",
+            "title": "Brave Configured"
+          },
+          "github_configured": {
+            "type": "boolean",
+            "title": "Github Configured"
+          },
+          "hunter_configured": {
+            "type": "boolean",
+            "title": "Hunter Configured"
+          },
+          "gmail_send_blocker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gmail Send Blocker"
           }
         },
         "type": "object",
@@ -6027,12 +7418,18 @@
           "apply_min_confidence",
           "digest_hour",
           "daily_caps",
+          "outreach",
+          "timezone",
           "gmail_alert_label",
           "gmail_lookback_days",
           "ingest_interval_minutes",
           "llm_model_smart",
           "llm_model_fast",
-          "llm_configured"
+          "llm_configured",
+          "brave_configured",
+          "github_configured",
+          "hunter_configured",
+          "gmail_send_blocker"
         ],
         "title": "SettingsOut",
         "description": "An allowlist of settings safe to show; keys and secrets are never added here."
@@ -6199,6 +7596,111 @@
         "required": ["resume", "bullets", "dropped_fact_ids", "dropped_entry_ids"],
         "title": "TailoredSnapshot",
         "description": "What tailoring put on the page, bullet by bullet, and what the one-page fit cut."
+      },
+      "ThreadStatusOut": {
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Draft Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OutreachStatus"
+          },
+          "gmail_thread_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gmail Thread Id"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          },
+          "replied_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replied At"
+          },
+          "bounced_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bounced At"
+          },
+          "thread_checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread Checked At"
+          },
+          "follow_up": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FollowUpOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "send_blocker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Send Blocker"
+          }
+        },
+        "type": "object",
+        "required": [
+          "draft_id",
+          "status",
+          "gmail_thread_id",
+          "sent_at",
+          "replied_at",
+          "bounced_at",
+          "thread_checked_at",
+          "follow_up",
+          "send_blocker"
+        ],
+        "title": "ThreadStatusOut"
       },
       "Unanswered": {
         "properties": {

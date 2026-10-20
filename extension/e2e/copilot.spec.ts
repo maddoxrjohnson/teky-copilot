@@ -262,9 +262,9 @@ test("inserts an approved LinkedIn note into the dialog the user opened", async 
   popup.once("dialog", (dialog) => void dialog.accept());
   await popup.getByRole("button", { name: "I sent it" }).click();
   await expect(popup.locator("#message")).toContainText(`note to ${LINKEDIN_CONTACT} as sent`);
-  const sent = await api<{ items: { status: string; sent_at: string | null }[] }>(
-    request,
-    "/api/outreach-drafts?status=sent",
-  );
-  expect(only(sent.items).sent_at).not.toBeNull();
+  const sent = await api<{
+    items: { channel: string; status: string; sent_at: string | null }[];
+  }>(request, "/api/outreach-drafts?status=sent");
+  // The demo also has a sent email waiting on a reply.
+  expect(only(sent.items.filter((draft) => draft.channel === "linkedin")).sent_at).not.toBeNull();
 });

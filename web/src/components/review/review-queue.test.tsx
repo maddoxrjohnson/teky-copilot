@@ -183,7 +183,9 @@ describe("ReviewQueue", () => {
     );
     await user.click(submit);
 
-    await waitFor(() => expect(body).toEqual({ notes: "Needs a clearance" }));
+    await waitFor(() =>
+      expect(body).toEqual({ notes: "Needs a clearance", acknowledge_warnings: false }),
+    );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("Backend Engineer")).not.toBeInTheDocument());
     // Focus lands on the row that took its place, not on <body>.

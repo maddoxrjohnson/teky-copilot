@@ -32,8 +32,11 @@ const tabs: { value: OutreachStatus | "all"; label: string }[] = [
   { value: "approved", label: "Approved" },
   { value: "scheduled", label: "Scheduled" },
   { value: "sent", label: "Sent" },
+  { value: "replied", label: "Replied" },
+  { value: "bounced", label: "Bounced" },
+  { value: "failed", label: "Needs a check" },
   { value: "rejected", label: "Rejected" },
-  { value: "failed", label: "Failed" },
+  { value: "cancelled", label: "Cancelled" },
   { value: "all", label: "All" },
 ];
 

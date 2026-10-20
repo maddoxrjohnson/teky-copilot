@@ -152,6 +152,8 @@ function AppSettingsCards() {
         </CardContent>
       </Card>
 
+      <OutreachCard settings={s} />
+
       <Card>
         <CardHeader>
           <CardTitle>
@@ -192,6 +194,99 @@ function AppSettingsCards() {
         </CardContent>
       </Card>
     </>
+  );
+}
+
+const OPTIONAL_KEYS = [
+  {
+    name: "Brave Search",
+    env: "TEKY_BRAVE_API_KEY",
+    key: "brave_configured",
+    without: "web search for recruiters and alumni is skipped",
+  },
+  {
+    name: "GitHub token",
+    env: "TEKY_GITHUB_TOKEN",
+    key: "github_configured",
+    without: "GitHub is searched at the anonymous rate limit",
+  },
+  {
+    name: "Hunter",
+    env: "TEKY_HUNTER_API_KEY",
+    key: "hunter_configured",
+    without: "guessed addresses stay unverified",
+  },
+] as const;
+
+function hour(value: number) {
+  return `${value.toString().padStart(2, "0")}:00`;
+}
+
+function OutreachCard({ settings: s }: { settings: AppSettings }) {
+  const outreach = s.outreach;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>Outreach</h2>
+        </CardTitle>
+        <CardDescription>
+          Emails go out from your own Gmail as plain text, only after you approve them.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <Fields>
+          <Field label="Gmail sending">
+            {s.gmail_send_blocker ? (
+              <span className="text-amber-800 dark:text-amber-300">{s.gmail_send_blocker}</span>
+            ) : (
+              "Connected and allowed to send"
+            )}
+          </Field>
+          <Field label="Email cap">
+            {s.daily_caps ? `${s.daily_caps.outreach_per_day} a day` : "Unknown"}
+          </Field>
+          {outreach ? (
+            <>
+              <Field label="Sending hours">
+                Weekdays {hour(outreach.work_start_hour)}–{hour(outreach.work_end_hour)}
+                {s.timezone ? ` ${s.timezone}` : ""}
+              </Field>
+              <Field label="Follow-up">
+                One, after {plural(outreach.follow_up_after_business_days, "business day")} with no
+                reply
+              </Field>
+              <Field label="Connection notes">
+                Up to {outreach.connection_note_chars} characters
+              </Field>
+              <Field label="Suggestions">
+                {outreach.auto_suggest
+                  ? "On: approved or submitted applications get drafts for the top 2 people"
+                  : "Off"}
+              </Field>
+            </>
+          ) : (
+            <Field label="Hours">Unknown until preferences.yaml loads</Field>
+          )}
+        </Fields>
+        <ul aria-label="Optional keys" className="divide-y rounded-lg border">
+          {OPTIONAL_KEYS.map((key) => (
+            <li key={key.key} className="flex items-center justify-between gap-4 px-3 py-2">
+              <div>
+                <p className="font-medium">{key.name}</p>
+                <p className="text-muted-foreground text-xs">
+                  <code>{key.env}</code>
+                  {s[key.key] ? "" : `: without it, ${key.without}`}
+                </p>
+              </div>
+              <Badge variant={s[key.key] ? "secondary" : "outline"}>
+                {s[key.key] ? "Set" : "Not set"}
+              </Badge>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
   );
 }
 

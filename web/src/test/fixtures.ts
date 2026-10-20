@@ -15,12 +15,16 @@ import type {
   Page,
   Preferences,
   PreparedForm,
+  RankedContact,
   ResumeVersion,
   ReviewItem,
   TailoredSnapshot,
+  ThreadStatus,
 } from "@/lib/api/types";
 
 const NOW = "2026-10-20T12:00:00Z";
+/** The company every made-up application's job belongs to, so its people can be mocked. */
+export const COMPANY_ID = "00000000-0000-4000-8000-c0c0c0c0c0c0";
 let seq = 0;
 
 function uuid() {
@@ -84,6 +88,7 @@ export function makeOutreachSubject(overrides: Partial<OutreachSubject> = {}): O
     company_name: "Acme",
     channel: "email",
     subject: "Hello",
+    to_email: "sam@acme.example",
     status: "pending_review",
     ...overrides,
   };
@@ -116,6 +121,7 @@ export function makeApplication(overrides: Partial<Application> = {}): Applicati
     job: {
       id: jobId,
       title: "Software Engineer",
+      company_id: COMPANY_ID,
       company_name: "Acme",
       apply_url: "https://example.com/jobs/1",
       fit_score: 0.8,
@@ -139,11 +145,20 @@ export function makeOutreachDraft(overrides: Partial<OutreachDraft> = {}): Outre
     contact_id: uuid(),
     application_id: null,
     channel: "email",
+    kind: "recruiter_email",
     status: "draft",
     subject: "Hello",
     body: "Hi there",
+    to_email: "sam@acme.example",
+    to_name: "Sam Rivera",
+    fact_ids: [],
+    violations: [],
+    follow_up_of_id: null,
     scheduled_for: null,
     sent_at: null,
+    replied_at: null,
+    bounced_at: null,
+    failure_reason: null,
     created_at: NOW,
     updated_at: NOW,
     recipient: {
@@ -151,9 +166,53 @@ export function makeOutreachDraft(overrides: Partial<OutreachDraft> = {}): Outre
       full_name: "Sam Rivera",
       title: "Recruiter",
       email: "sam@acme.example",
+      email_status: "likely",
       linkedin_url: null,
       company_name: "Acme",
     },
+    ...overrides,
+  };
+}
+
+export function makeThreadStatus(overrides: Partial<ThreadStatus> = {}): ThreadStatus {
+  return {
+    draft_id: uuid(),
+    status: "sent",
+    gmail_thread_id: "thread-1",
+    sent_at: NOW,
+    replied_at: null,
+    bounced_at: null,
+    thread_checked_at: NOW,
+    follow_up: null,
+    send_blocker: null,
+    ...overrides,
+  };
+}
+
+export function makeContact(overrides: Partial<RankedContact> = {}): RankedContact {
+  return {
+    id: uuid(),
+    company_id: COMPANY_ID,
+    full_name: "Priya Raman",
+    title: "Technical Recruiter",
+    team: null,
+    kind: "recruiter",
+    email: "priya@acme.example",
+    email_status: "likely",
+    email_confidence: 0.8,
+    linkedin_url: null,
+    github_login: null,
+    source: "team_page",
+    source_url: "https://acme.com/team",
+    confidence: 0.8,
+    notes: null,
+    discovered_at: NOW,
+    edited_at: null,
+    replied_at: null,
+    created_at: NOW,
+    updated_at: NOW,
+    rank: 2,
+    rank_reason: "recruiter",
     ...overrides,
   };
 }
@@ -296,6 +355,13 @@ export function makePreferences(overrides: Partial<Preferences> = {}): Preferenc
     remote_ok: true,
     min_fit_score: 0.6,
     daily_caps: { applications_per_day: 10, outreach_per_day: 5 },
+    outreach: {
+      work_start_hour: 9,
+      work_end_hour: 17,
+      follow_up_after_business_days: 5,
+      connection_note_chars: 200,
+      auto_suggest: true,
+    },
     timezone: "America/New_York",
     ...overrides,
   };
@@ -317,6 +383,18 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
     llm_model_smart: "claude-sonnet-5-5",
     llm_model_fast: "claude-haiku-5-5",
     llm_configured: true,
+    outreach: {
+      work_start_hour: 9,
+      work_end_hour: 17,
+      follow_up_after_business_days: 5,
+      connection_note_chars: 200,
+      auto_suggest: true,
+    },
+    timezone: "America/New_York",
+    brave_configured: false,
+    github_configured: true,
+    hunter_configured: false,
+    gmail_send_blocker: null,
     ...overrides,
   };
 }

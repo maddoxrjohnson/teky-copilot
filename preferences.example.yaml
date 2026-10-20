@@ -43,7 +43,21 @@ min_fit_score: 0.6
 
 daily_caps:
   applications_per_day: 10
+  # Emails Teky sends from your Gmail. LinkedIn notes are sent by you and don't count.
   outreach_per_day: 5
+
+outreach:
+  # Emails go out on weekdays between these hours (in the timezone below), at jittered times.
+  work_start_hour: 9
+  work_end_hour: 17
+  # A sent email with no answer after this many business days (at most 20) gets one follow-up
+  # draft.
+  follow_up_after_business_days: 5
+  # 300 with LinkedIn Premium; free accounts get 200 characters per connection note.
+  connection_note_chars: 200
+  # When an application is approved or submitted, find people at the company and draft messages
+  # to the best two. Nothing goes out until you approve each one in review.
+  auto_suggest: true
 
 # The daily caps reset at midnight here.
 timezone: America/New_York

@@ -38,6 +38,61 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/companies/{company_id}/contacts/discover": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Post Discover Contacts */
+    post: operations["post_discover_contacts_api_companies__company_id__contacts_discover_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/companies/{company_id}/contacts": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Company Contacts
+     * @description Best first: recruiters, then the application's team, then alumni.
+     */
+    get: operations["list_company_contacts_api_companies__company_id__contacts_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/contacts/{contact_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Contact */
+    get: operations["get_contact_api_contacts__contact_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Patch Contact */
+    patch: operations["patch_contact_api_contacts__contact_id__patch"];
+    trace?: never;
+  };
   "/api/jobs": {
     parameters: {
       query?: never;
@@ -244,7 +299,8 @@ export interface paths {
     put?: never;
     /**
      * Approve
-     * @description Approving an ATS application also queues its submit.
+     * @description Approving an ATS application also queues its submit; approving an email gives it a send
+     *     time in working hours.
      */
     post: operations["approve_api_review_items__item_id__approve_post"];
     delete?: never;
@@ -264,6 +320,27 @@ export interface paths {
     put?: never;
     /** Reject */
     post: operations["reject_api_review_items__item_id__reject_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/applications/{application_id}/outreach/draft": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Draft Outreach
+     * @description Write a message to one of the company's contacts; it goes to review before anything is
+     *     sent.
+     */
+    post: operations["draft_outreach_api_applications__application_id__outreach_draft_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -296,6 +373,27 @@ export interface paths {
     };
     /** Get Outreach Draft */
     get: operations["get_outreach_draft_api_outreach_drafts__draft_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Patch Outreach Draft
+     * @description Edit the subject or body while the draft waits for review; the check runs again.
+     */
+    patch: operations["patch_outreach_draft_api_outreach_drafts__draft_id__patch"];
+    trace?: never;
+  };
+  "/api/outreach-drafts/{draft_id}/thread": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Outreach Thread */
+    get: operations["get_outreach_thread_api_outreach_drafts__draft_id__thread_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -933,6 +1031,82 @@ export interface components {
        */
       links: components["schemas"]["Link"][];
     };
+    /**
+     * ContactKind
+     * @enum {string}
+     */
+    ContactKind: "recruiter" | "hiring_manager" | "engineer" | "alumni" | "other";
+    /** ContactOut */
+    ContactOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Company Id
+       * Format: uuid
+       */
+      company_id: string;
+      /** Full Name */
+      full_name: string;
+      /** Title */
+      title: string | null;
+      /** Team */
+      team: string | null;
+      kind: components["schemas"]["ContactKind"];
+      /** Email */
+      email: string | null;
+      email_status: components["schemas"]["EmailStatus"];
+      /** Email Confidence */
+      email_confidence: number | null;
+      /** Linkedin Url */
+      linkedin_url: string | null;
+      /** Github Login */
+      github_login: string | null;
+      /** Source */
+      source: string;
+      /** Source Url */
+      source_url: string | null;
+      /** Confidence */
+      confidence: number;
+      /** Notes */
+      notes: string | null;
+      /**
+       * Discovered At
+       * Format: date-time
+       */
+      discovered_at: string;
+      /** Edited At */
+      edited_at: string | null;
+      /** Replied At */
+      replied_at: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
+    /** ContactPatch */
+    ContactPatch: {
+      /** Full Name */
+      full_name?: string | null;
+      /** Title */
+      title?: string | null;
+      /** Team */
+      team?: string | null;
+      kind?: components["schemas"]["ContactKind"] | null;
+      /** Email */
+      email?: string | null;
+      email_status?: components["schemas"]["EmailStatus"] | null;
+      /** Notes */
+      notes?: string | null;
+    };
     /** CopilotMe */
     CopilotMe: {
       /**
@@ -960,6 +1134,21 @@ export interface components {
        */
       outreach_per_day: number;
     };
+    /** DiscoverQueued */
+    DiscoverQueued: {
+      /**
+       * Company Id
+       * Format: uuid
+       */
+      company_id: string;
+      /** Queued */
+      queued: boolean;
+    };
+    /** DiscoverRequest */
+    DiscoverRequest: {
+      /** Application Id */
+      application_id?: string | null;
+    };
     /** Education */
     Education: {
       /** School */
@@ -981,11 +1170,23 @@ export interface components {
       coursework: components["schemas"]["Fact"][];
     };
     /**
+     * EmailStatus
+     * @enum {string}
+     */
+    EmailStatus: "verified" | "likely" | "unverified" | "invalid";
+    /**
      * EntityType
      * @enum {string}
      */
     EntityType:
-      "job" | "application" | "outreach" | "review_item" | "ingest_run" | "copilot_pairing";
+      | "job"
+      | "application"
+      | "outreach"
+      | "review_item"
+      | "ingest_run"
+      | "copilot_pairing"
+      | "company"
+      | "contact";
     /** ErrorBody */
     ErrorBody: {
       /** Detail */
@@ -1115,6 +1316,19 @@ export interface components {
       flagged: number;
       /** Page Url */
       page_url: string;
+    };
+    /** FollowUpOut */
+    FollowUpOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      status: components["schemas"]["OutreachStatus"];
+      /** Scheduled For */
+      scheduled_for: string | null;
+      /** Sent At */
+      sent_at: string | null;
     };
     /** FormField */
     FormField: {
@@ -1401,6 +1615,11 @@ export interface components {
       id: string;
       /** Title */
       title: string;
+      /**
+       * Company Id
+       * Format: uuid
+       */
+      company_id: string;
       /** Company Name */
       company_name: string;
       /** Apply Url */
@@ -1480,6 +1699,34 @@ export interface components {
       /** Company */
       company?: string | null;
     };
+    /** Outreach */
+    Outreach: {
+      /**
+       * Work Start Hour
+       * @default 9
+       */
+      work_start_hour: number;
+      /**
+       * Work End Hour
+       * @default 17
+       */
+      work_end_hour: number;
+      /**
+       * Follow Up After Business Days
+       * @default 5
+       */
+      follow_up_after_business_days: number;
+      /**
+       * Connection Note Chars
+       * @default 200
+       */
+      connection_note_chars: number;
+      /**
+       * Auto Suggest
+       * @default true
+       */
+      auto_suggest: boolean;
+    };
     /**
      * OutreachChannel
      * @enum {string}
@@ -1496,6 +1743,15 @@ export interface components {
       /** Profile Url */
       profile_url: string | null;
     };
+    /** OutreachDraftCreate */
+    OutreachDraftCreate: {
+      /**
+       * Contact Id
+       * Format: uuid
+       */
+      contact_id: string;
+      kind: components["schemas"]["OutreachKind"];
+    };
     /** OutreachDraftOut */
     OutreachDraftOut: {
       /**
@@ -1511,15 +1767,32 @@ export interface components {
       /** Application Id */
       application_id: string | null;
       channel: components["schemas"]["OutreachChannel"];
+      kind: components["schemas"]["OutreachKind"] | null;
       status: components["schemas"]["OutreachStatus"];
       /** Subject */
       subject: string | null;
       /** Body */
       body: string;
+      /** To Email */
+      to_email: string | null;
+      /** To Name */
+      to_name: string | null;
+      /** Fact Ids */
+      fact_ids: string[];
+      /** Violations */
+      violations: string[];
+      /** Follow Up Of Id */
+      follow_up_of_id: string | null;
       /** Scheduled For */
       scheduled_for: string | null;
       /** Sent At */
       sent_at: string | null;
+      /** Replied At */
+      replied_at: string | null;
+      /** Bounced At */
+      bounced_at: string | null;
+      /** Failure Reason */
+      failure_reason: string | null;
       /**
        * Created At
        * Format: date-time
@@ -1532,12 +1805,40 @@ export interface components {
       updated_at: string;
       recipient: components["schemas"]["RecipientOut"];
     };
+    /** OutreachDraftPatch */
+    OutreachDraftPatch: {
+      /** Subject */
+      subject?: string | null;
+      /** Body */
+      body?: string | null;
+    };
+    /**
+     * OutreachKind
+     * @enum {string}
+     */
+    OutreachKind:
+      | "recruiter_email"
+      | "hiring_manager_email"
+      | "alumni_email"
+      | "linkedin_connection_note"
+      | "linkedin_message"
+      | "follow_up_email";
     /**
      * OutreachStatus
      * @enum {string}
      */
     OutreachStatus:
-      "draft" | "pending_review" | "approved" | "scheduled" | "sent" | "rejected" | "failed";
+      | "draft"
+      | "pending_review"
+      | "approved"
+      | "scheduled"
+      | "sending"
+      | "sent"
+      | "replied"
+      | "bounced"
+      | "rejected"
+      | "cancelled"
+      | "failed";
     /** OutreachSubject */
     OutreachSubject: {
       /**
@@ -1562,6 +1863,8 @@ export interface components {
       channel: components["schemas"]["OutreachChannel"];
       /** Subject */
       subject: string | null;
+      /** To Email */
+      to_email: string | null;
       status: components["schemas"]["OutreachStatus"];
     };
     /**
@@ -1773,6 +2076,16 @@ export interface components {
        */
       daily_caps: components["schemas"]["DailyCaps"];
       /**
+       * @default {
+       *       "work_start_hour": 9,
+       *       "work_end_hour": 17,
+       *       "follow_up_after_business_days": 5,
+       *       "connection_note_chars": 200,
+       *       "auto_suggest": true
+       *     }
+       */
+      outreach: components["schemas"]["Outreach"];
+      /**
        * Timezone
        * @default UTC
        */
@@ -1868,6 +2181,66 @@ export interface components {
       url: string;
       platform: components["schemas"]["JobSource"] | null;
     };
+    /** RankedContact */
+    RankedContact: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Company Id
+       * Format: uuid
+       */
+      company_id: string;
+      /** Full Name */
+      full_name: string;
+      /** Title */
+      title: string | null;
+      /** Team */
+      team: string | null;
+      kind: components["schemas"]["ContactKind"];
+      /** Email */
+      email: string | null;
+      email_status: components["schemas"]["EmailStatus"];
+      /** Email Confidence */
+      email_confidence: number | null;
+      /** Linkedin Url */
+      linkedin_url: string | null;
+      /** Github Login */
+      github_login: string | null;
+      /** Source */
+      source: string;
+      /** Source Url */
+      source_url: string | null;
+      /** Confidence */
+      confidence: number;
+      /** Notes */
+      notes: string | null;
+      /**
+       * Discovered At
+       * Format: date-time
+       */
+      discovered_at: string;
+      /** Edited At */
+      edited_at: string | null;
+      /** Replied At */
+      replied_at: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+      /** Rank */
+      rank: number;
+      /** Rank Reason */
+      rank_reason: string;
+    };
     /** RecipientOut */
     RecipientOut: {
       /**
@@ -1881,6 +2254,7 @@ export interface components {
       title: string | null;
       /** Email */
       email: string | null;
+      email_status: components["schemas"]["EmailStatus"];
       /** Linkedin Url */
       linkedin_url: string | null;
       /** Company Name */
@@ -1915,6 +2289,11 @@ export interface components {
     ReviewDecision: {
       /** Notes */
       notes?: string | null;
+      /**
+       * Acknowledge Warnings
+       * @default false
+       */
+      acknowledge_warnings: boolean;
     };
     /** ReviewItemOut */
     ReviewItemOut: {
@@ -2000,6 +2379,9 @@ export interface components {
       /** Digest Hour */
       digest_hour: number;
       daily_caps: components["schemas"]["DailyCaps"] | null;
+      outreach: components["schemas"]["Outreach"] | null;
+      /** Timezone */
+      timezone: string | null;
       /** Gmail Alert Label */
       gmail_alert_label: string;
       /** Gmail Lookback Days */
@@ -2012,6 +2394,14 @@ export interface components {
       llm_model_fast: string;
       /** Llm Configured */
       llm_configured: boolean;
+      /** Brave Configured */
+      brave_configured: boolean;
+      /** Github Configured */
+      github_configured: boolean;
+      /** Hunter Configured */
+      hunter_configured: boolean;
+      /** Gmail Send Blocker */
+      gmail_send_blocker: string | null;
     };
     /** SubmittedOut */
     SubmittedOut: {
@@ -2076,6 +2466,28 @@ export interface components {
       dropped_fact_ids: string[];
       /** Dropped Entry Ids */
       dropped_entry_ids: string[];
+    };
+    /** ThreadStatusOut */
+    ThreadStatusOut: {
+      /**
+       * Draft Id
+       * Format: uuid
+       */
+      draft_id: string;
+      status: components["schemas"]["OutreachStatus"];
+      /** Gmail Thread Id */
+      gmail_thread_id: string | null;
+      /** Sent At */
+      sent_at: string | null;
+      /** Replied At */
+      replied_at: string | null;
+      /** Bounced At */
+      bounced_at: string | null;
+      /** Thread Checked At */
+      thread_checked_at: string | null;
+      follow_up: components["schemas"]["FollowUpOut"] | null;
+      /** Send Blocker */
+      send_blocker: string | null;
     };
     /** Unanswered */
     Unanswered: {
@@ -2146,6 +2558,212 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Page_CompanyOut_"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  post_discover_contacts_api_companies__company_id__contacts_discover_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        company_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["DiscoverRequest"] | null;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DiscoverQueued"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_company_contacts_api_companies__company_id__contacts_get: {
+    parameters: {
+      query?: {
+        application_id?: string | null;
+      };
+      header?: never;
+      path: {
+        company_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RankedContact"][];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_contact_api_contacts__contact_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        contact_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ContactOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  patch_contact_api_contacts__contact_id__patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        contact_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ContactPatch"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ContactOut"];
         };
       };
       /** @description Not Found */
@@ -2889,10 +3507,64 @@ export interface operations {
       };
     };
   };
+  draft_outreach_api_applications__application_id__outreach_draft_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        application_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OutreachDraftCreate"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OutreachDraftOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   list_outreach_drafts_api_outreach_drafts_get: {
     parameters: {
       query?: {
         status?: components["schemas"]["OutreachStatus"] | null;
+        application_id?: string | null;
         limit?: number;
         offset?: number;
       };
@@ -2958,6 +3630,108 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OutreachDraftOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  patch_outreach_draft_api_outreach_drafts__draft_id__patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        draft_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OutreachDraftPatch"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OutreachDraftOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_outreach_thread_api_outreach_drafts__draft_id__thread_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        draft_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ThreadStatusOut"];
         };
       };
       /** @description Not Found */
@@ -3191,6 +3965,8 @@ export interface operations {
       query?: {
         entity_id?: string | null;
         entity_type?: components["schemas"]["EntityType"] | null;
+        kind?: string | null;
+        newest_first?: boolean;
         limit?: number;
         offset?: number;
       };

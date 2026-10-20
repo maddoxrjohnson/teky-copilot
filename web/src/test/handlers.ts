@@ -1,4 +1,4 @@
-import { makeHealth, page } from "./fixtures";
+import { makeAppSettings, makeHealth, page } from "./fixtures";
 import { mockApi } from "./msw";
 
 /** Baseline: a healthy API with nothing in it. Override per test with server.use(...). */
@@ -10,6 +10,8 @@ export const handlers = [
   mockApi.get("/api/outreach-drafts", () => page([])),
   mockApi.get("/api/events", () => page([])),
   mockApi.get("/api/companies", () => page([])),
+  mockApi.get("/api/companies/{company_id}/contacts", () => []),
   mockApi.get("/api/copilot/pairings", () => []),
   mockApi.get("/api/copilot/waiting", () => []),
+  mockApi.get("/api/settings", () => makeAppSettings()),
 ];
