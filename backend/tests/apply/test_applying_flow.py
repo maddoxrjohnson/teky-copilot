@@ -115,7 +115,7 @@ async def test_prepare_review_and_submit_on_a_real_page(
     assert submitted.status is ApplicationStatus.SUBMITTED
     posted = ats.last("greenhouse")
     assert posted.value("first_name") == "Jordan"
-    assert posted.files["resume"].filename == resume.name
+    assert posted.files["resume"].filename == "Jordan Rivera Resume.pdf"
     assert posted.value("question_32541507") == "I like robots that ship."
     assert posted.value("question_32541506") == "2"
     assert posted.fields["question_32541508[]"] == ["1101"]
