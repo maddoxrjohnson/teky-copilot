@@ -1,0 +1,42 @@
+name: audit
+
+# Advisories land without any commit, so this also runs weekly on main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      # Audits the locked versions, dev tools included, without installing anything.
+      - run: uv export --frozen --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
+      - run: uvx pip-audit --disable-pip --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+
+  node:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [web, extension]
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ${{ matrix.package }}/package.json
+      # Fails on high and critical; reviewed exceptions live in pnpm-workspace.yaml.
+      - run: pnpm audit --audit-level high

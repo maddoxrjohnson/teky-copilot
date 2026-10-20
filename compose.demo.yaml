@@ -1,0 +1,63 @@
+# The dashboard on fictional data: `docker compose -f compose.demo.yaml up --build`, then
+# http://localhost:3000. It has a database of its own and reads no .env, so no real key or
+# mailbox gets near it, and TEKY_DEMO switches off Gmail, the LLM, outbound HTTP and the browser.
+name: teky-demo
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: teky
+      POSTGRES_PASSWORD: teky
+      POSTGRES_DB: teky
+    volumes: [demo-pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U teky"]
+      interval: 2s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 20
+
+  api:
+    build:
+      context: ./backend
+      additional_contexts:
+        resume: ./resume
+    environment:
+      TEKY_DEMO: "1"
+      TEKY_DATABASE_URL: postgresql+asyncpg://teky:teky@postgres:5432/teky
+      TEKY_REDIS_URL: redis://redis:6379/0
+      # Demo mode swaps each of these for the .example file beside it.
+      TEKY_PROFILE_PATH: /app/profile.yaml
+      TEKY_PREFERENCES_PATH: /app/preferences.yaml
+    volumes:
+      - ./profile.example.yaml:/app/profile.example.yaml:ro
+      - ./preferences.example.yaml:/app/preferences.example.yaml:ro
+    command:
+      - sh
+      - -c
+      - >-
+        alembic upgrade head && teky seed-demo &&
+        exec uvicorn teky.api.app:create_app --factory --host 0.0.0.0 --port 8000
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      retries: 30
+
+  web:
+    build: ./web
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  demo-pgdata:

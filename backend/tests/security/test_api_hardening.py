@@ -1,0 +1,128 @@
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi import HTTPException
+
+from teky.api.files import artifact_file
+from teky.config import Settings
+from tests.clients import client_with
+
+EXTENSION = "chrome-extension://" + "a" * 32
+
+
+async def test_other_hosts_are_refused(settings: Settings) -> None:
+    async with client_with(settings) as c:
+        # A DNS-rebinding page reaches the API with its own name in Host.
+        resp = await c.get("/health", headers={"Host": "attacker.example"})
+    assert resp.status_code == 400
+
+
+async def test_cors_lets_the_dashboard_in_and_nobody_else(settings: Settings) -> None:
+    preflight = {"Access-Control-Request-Method": "PATCH"}
+    async with client_with(settings) as c:
+        ours = await c.options(
+            "/api/settings", headers={"Origin": settings.web_origin, **preflight}
+        )
+        theirs = await c.options(
+            "/api/settings", headers={"Origin": "https://evil.example", **preflight}
+        )
+        extension = await c.options("/api/settings", headers={"Origin": EXTENSION, **preflight})
+    assert ours.headers["access-control-allow-origin"] == settings.web_origin
+    assert "access-control-allow-credentials" not in ours.headers
+    assert "access-control-allow-origin" not in theirs.headers
+    # The extension gets CORS on its own endpoints only.
+    assert "access-control-allow-origin" not in extension.headers
+
+
+async def test_cors_allows_only_the_headers_clients_send(settings: Settings) -> None:
+    async with client_with(settings) as c:
+        resp = await c.options(
+            "/api/settings",
+            headers={
+                "Origin": settings.web_origin,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "x-anything",
+            },
+        )
+    assert resp.status_code == 400
+
+
+async def test_responses_carry_security_headers(settings: Settings) -> None:
+    async with client_with(settings) as c:
+        resp = await c.get("/health")
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert resp.headers["referrer-policy"] == "no-referrer"
+    assert resp.headers["content-security-policy"] == f"frame-ancestors {settings.web_origin}"
+
+
+@pytest.fixture
+def artifacts(settings: Settings, tmp_path: Path) -> Settings:
+    (tmp_path / "artifacts" / "resumes").mkdir(parents=True)
+    return settings.model_copy(update={"artifacts_dir": tmp_path / "artifacts"})
+
+
+async def test_an_artifact_inside_the_directory_is_served(artifacts: Settings) -> None:
+    pdf = artifacts.artifacts_dir / "resumes" / "abc.pdf"
+    pdf.write_bytes(b"%PDF-1.7")
+    assert await artifact_file(artifacts, str(pdf), "missing") == pdf.resolve()
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "/etc/passwd",
+        "{root}/resumes/../../secret.txt",
+        "{root}/../secret.txt",
+        "{root}/link.pdf",
+        "{root}/resumes",
+        None,
+    ],
+)
+async def test_nothing_outside_the_artifacts_directory_is_served(
+    artifacts: Settings, stored: str | None
+) -> None:
+    root = artifacts.artifacts_dir
+    (root.parent / "secret.txt").write_text("not yours")
+    (root / "link.pdf").symlink_to(root.parent / "secret.txt")
+    path = stored.format(root=root) if stored else None
+    with pytest.raises(HTTPException) as caught:
+        await artifact_file(artifacts, path, "missing")
+    assert caught.value.status_code == 404
+
+
+@pytest.mark.db
+class TestCrossSiteWrites:
+    async def test_a_plain_form_post_is_refused(self, client: httpx.AsyncClient) -> None:
+        # What <form method=post action=http://localhost:8000/api/ingest/run> sends.
+        resp = await client.post(
+            "/api/ingest/run",
+            content=b"x=1",
+            headers={"Content-Type": "text/plain", "Origin": "https://evil.example"},
+        )
+        assert resp.status_code == 403
+        same = await client.post(
+            "/api/ingest/run", content=b"x=1", headers={"Content-Type": "text/plain"}
+        )
+        assert same.status_code == 415
+        assert same.json()["code"] == "unsupported_media_type"
+
+    async def test_another_origin_cannot_write_even_without_a_body(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        resp = await client.post("/api/ingest/run", headers={"Origin": "null"})
+        assert resp.status_code == 403
+        assert resp.json() == {"detail": "only the Teky dashboard can do this", "code": "forbidden"}
+
+    async def test_the_extension_writes_only_to_its_own_routes(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        resp = await client.post("/api/ingest/run", headers={"Origin": EXTENSION})
+        assert resp.status_code == 403
+
+    async def test_the_dashboard_and_the_cli_get_through(
+        self, client: httpx.AsyncClient, settings: Settings
+    ) -> None:
+        ours = await client.post("/api/ingest/run", headers={"Origin": settings.web_origin})
+        cli = await client.post("/api/ingest/run")
+        assert ours.status_code == cli.status_code == 202
