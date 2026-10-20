@@ -16,6 +16,13 @@ from teky.domain.state import InvalidTransition
 from teky.preferences import PreferencesError, PreferencesMissing
 from teky.services.applying import AnswersLocked, InvalidAnswer
 from teky.services.copilot import NotQueued
+from teky.services.outreach import (
+    CannotDraft,
+    DraftLocked,
+    GmailSendBlocked,
+    OutreachError,
+    UnacknowledgedWarnings,
+)
 from teky.services.workflow import MissingResume, ReviewAlreadyResolved
 
 _UNIQUE_VIOLATION = "23505"
@@ -47,6 +54,11 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     NotQueued: (status.HTTP_409_CONFLICT, "not_queued"),
     ProfileMissing: (status.HTTP_404_NOT_FOUND, "profile_missing"),
     ProfileError: (status.HTTP_500_INTERNAL_SERVER_ERROR, "profile_invalid"),
+    GmailSendBlocked: (status.HTTP_409_CONFLICT, "gmail_send_blocked"),
+    DraftLocked: (status.HTTP_409_CONFLICT, "draft_locked"),
+    CannotDraft: (status.HTTP_409_CONFLICT, "cannot_draft"),
+    UnacknowledgedWarnings: (status.HTTP_409_CONFLICT, "unacknowledged_warnings"),
+    OutreachError: (status.HTTP_409_CONFLICT, "outreach_error"),
 }
 
 

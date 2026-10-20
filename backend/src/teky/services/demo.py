@@ -31,6 +31,8 @@ from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import (
     ApplicationChannel,
     AtsProvider,
+    ContactKind,
+    EmailStatus,
     EntityType,
     JobSource,
     OutreachChannel,
@@ -38,7 +40,7 @@ from teky.domain.enums import (
     Workplace,
 )
 from teky.domain.jobs import JobPosting, normalize_company_name
-from teky.domain.outreach import OutreachStatus
+from teky.domain.outreach import OutreachKind, OutreachStatus, channel_for
 from teky.resume.compiler import CompileError, Compiler
 from teky.resume.fit import FitResult
 from teky.resume.models import (
@@ -279,36 +281,9 @@ async def seed_demo(session: AsyncSession, settings: Settings) -> bool:
         actor="human",
     )
 
-    recruiter = await _contact(
-        session, halcyon, "Priya Natarajan", "Technical Recruiter", email="priya@example.com"
-    )
-    manager = await _contact(
-        session,
-        pinecrest,
-        "Marcus Bell",
-        "Engineering Manager, Platform",
-        linkedin_url="https://www.linkedin.com/in/marcus-bell-example",
-    )
-    await _draft(
-        session,
-        recruiter,
-        in_review,
-        channel=OutreachChannel.EMAIL,
-        subject="Backend Engineer, New Grad application",
-        body="Hi Priya,\n\nI just applied for the Backend Engineer, New Grad role. Last summer I "
-        "built a Go rate limiter for 40+ internal APIs at Cobalt Labs, and Halcyon's platform "
-        "work looks like a close match. Would you have 15 minutes to talk about the team?\n\n"
-        "Thanks,\nJordan",
-    )
-    await _draft(
-        session,
-        manager,
-        submitted,
-        channel=OutreachChannel.LINKEDIN,
-        subject=None,
-        body="Hi Marcus, I applied to the Platform Engineer role on your team. I moved 12 services "
-        "onto a shared Helm chart at Cobalt Labs and would love to hear how Pinecrest ships.",
-    )
+    # The worker would otherwise find people and draft for these on its next sweep.
+    submitted.outreach_suggested_at = copilot.outreach_suggested_at = datetime.now(UTC)
+    await _seed_outreach(session, halcyon, in_review, pinecrest, submitted)
 
     _record_ingest_run(session)
     await session.flush()
@@ -458,23 +433,185 @@ async def _compile(tex: str, settings: Settings) -> tuple[Path, bool]:
     return placeholder, False
 
 
-async def _contact(
+async def _seed_outreach(
     session: AsyncSession,
-    job: Job,
-    full_name: str,
-    title: str,
-    *,
-    email: str | None = None,
-    linkedin_url: str | None = None,
+    halcyon: Job,
+    in_review: Application,
+    pinecrest: Job,
+    submitted: Application,
+) -> None:
+    """People at two companies, with drafts at every step from review to a reply."""
+    now = datetime.now(UTC)
+    priya = await _contact(
+        session,
+        halcyon,
+        "Priya Natarajan",
+        "Technical Recruiter",
+        kind=ContactKind.RECRUITER,
+        email="priya@example.com",
+        email_status=EmailStatus.LIKELY,
+        email_confidence=0.8,
+        source="team_page",
+        source_url="https://halcyon.example/team",
+    )
+    lena = await _contact(
+        session,
+        halcyon,
+        "Lena Park",
+        "Software Engineer, Robotics Platform",
+        kind=ContactKind.ALUMNI,
+        team="Robotics Platform",
+        email="lena.park@halcyon.example",
+        email_status=EmailStatus.VERIFIED,
+        email_confidence=0.97,
+        linkedin_url="https://www.linkedin.com/in/lena-park-example",
+        source="web_search",
+        source_url="https://search.example/lena-park",
+    )
+    omar = await _contact(
+        session,
+        halcyon,
+        "Omar Haddad",
+        "Engineering Manager, Platform",
+        kind=ContactKind.HIRING_MANAGER,
+        team="Platform",
+        email="ohaddad@halcyon.example",
+        email_status=EmailStatus.UNVERIFIED,
+        email_confidence=0.45,
+        source="team_page",
+        source_url="https://halcyon.example/about",
+    )
+    marcus = await _contact(
+        session,
+        pinecrest,
+        "Marcus Bell",
+        "Engineering Manager, Platform",
+        kind=ContactKind.HIRING_MANAGER,
+        team="Platform",
+        linkedin_url="https://www.linkedin.com/in/marcus-bell-example",
+        source="web_search",
+    )
+    dana = await _contact(
+        session,
+        pinecrest,
+        "Dana Whitfield",
+        "University Recruiter",
+        kind=ContactKind.RECRUITER,
+        email="dana.whitfield@pinecrest.example",
+        email_status=EmailStatus.LIKELY,
+        email_confidence=0.85,
+        source="team_page",
+        source_url="https://pinecrest.example/people",
+    )
+    sam = await _contact(
+        session,
+        pinecrest,
+        "Sam Okafor",
+        "Software Engineer, Platform",
+        kind=ContactKind.ENGINEER,
+        team="Platform",
+        email="sam.okafor@pinecrest.example",
+        email_status=EmailStatus.UNVERIFIED,
+        email_confidence=0.5,
+        github_login="sokafor-demo",
+        source="github,team_page",
+        source_url="https://github.com/sokafor-demo",
+    )
+
+    await _draft(
+        session,
+        priya,
+        in_review,
+        kind=OutreachKind.RECRUITER_EMAIL,
+        subject="Backend Engineer, New Grad application",
+        body="Hi Priya,\n\nI hope this finds you well. I just applied for the Backend Engineer, "
+        "New Grad role. Last summer I built a Go rate limiter for 40+ internal APIs at Cobalt "
+        "Labs, and Halcyon's platform work looks like a close match. Would you have 15 minutes "
+        "to talk about the team?\n\nThanks,\nJordan",
+        violations=["filler to cut: hope this finds you well"],
+    )
+    await _draft(
+        session,
+        marcus,
+        submitted,
+        kind=OutreachKind.LINKEDIN_CONNECTION_NOTE,
+        subject=None,
+        body="Hi Marcus, I applied to the Platform Engineer role on your team. I moved 12 services "
+        "onto a shared Helm chart at Cobalt Labs and would love to hear how Pinecrest ships.",
+    )
+
+    scheduled = await _draft(
+        session,
+        dana,
+        submitted,
+        kind=OutreachKind.RECRUITER_EMAIL,
+        subject="Platform Engineer (Entry Level) application",
+        body="Hi Dana,\n\nI applied for the Platform Engineer (Entry Level) role last week. At "
+        "Cobalt Labs I migrated 12 services from hand-written Kubernetes manifests to a shared "
+        "Helm chart. Could you pass my application to the platform team?\n\nThanks,\nJordan",
+    )
+    await _approve(session, scheduled)
+    scheduled.scheduled_for = (now + timedelta(days=1)).replace(minute=23, second=0, microsecond=0)
+    await transition_outreach(session, scheduled, OutreachStatus.SCHEDULED)
+
+    replied = await _draft(
+        session,
+        lena,
+        in_review,
+        kind=OutreachKind.ALUMNI_EMAIL,
+        subject="Fellow Northfield State grad, Backend Engineer role",
+        body="Hi Lena,\n\nI'm finishing my CS degree at Northfield State and applied for the "
+        "Backend Engineer, New Grad role at Halcyon. I built a Go rate limiter that cut "
+        "noisy-neighbor incidents by 70% at Cobalt Labs. Would you be up for a short chat about "
+        "the team?\n\nThanks,\nJordan",
+    )
+    await _sent(session, replied, now - timedelta(days=4), "demo-thread-lena")
+    replied.replied_at = lena.replied_at = now - timedelta(days=1)
+    await transition_outreach(session, replied, OutreachStatus.REPLIED)
+
+    bounced = await _draft(
+        session,
+        omar,
+        in_review,
+        kind=OutreachKind.HIRING_MANAGER_EMAIL,
+        subject="Backend Engineer, New Grad on the Platform team",
+        body="Hi Omar,\n\nI applied for the Backend Engineer, New Grad role. At Cobalt Labs I "
+        "built a Go rate limiter across 40+ internal APIs. Would a short call about the "
+        "Platform team work for you?\n\nThanks,\nJordan",
+    )
+    await _sent(session, bounced, now - timedelta(days=3), "demo-thread-omar")
+    bounced.bounced_at = now - timedelta(days=3) + timedelta(minutes=2)
+    omar.email_status = EmailStatus.INVALID
+    await transition_outreach(session, bounced, OutreachStatus.BOUNCED, reason="it bounced")
+
+    unanswered = await _draft(
+        session,
+        sam,
+        submitted,
+        kind=OutreachKind.HIRING_MANAGER_EMAIL,
+        subject="Platform Engineer (Entry Level), Helm migration work",
+        body="Hi Sam,\n\nI applied for the Platform Engineer (Entry Level) role on your team. "
+        "At Cobalt Labs I moved 12 services onto a shared Helm chart. Would you be open to a "
+        "short call about how the team works?\n\nThanks,\nJordan",
+    )
+    await _sent(session, unanswered, now - timedelta(days=8), "demo-thread-sam")
+    await _draft(
+        session,
+        sam,
+        submitted,
+        kind=OutreachKind.FOLLOW_UP_EMAIL,
+        subject="Re: Platform Engineer (Entry Level), Helm migration work",
+        body="Hi Sam,\n\nFollowing up on my note from last week about the Platform Engineer "
+        "role. Is a short call still possible?\n\nThanks,\nJordan",
+        follow_up_of=unanswered,
+    )
+
+
+async def _contact(
+    session: AsyncSession, job: Job, full_name: str, title: str, **fields: object
 ) -> Contact:
     contact = Contact(
-        company_id=job.company_id,
-        full_name=full_name,
-        title=title,
-        email=email,
-        linkedin_url=linkedin_url,
-        source="demo",
-        confidence=0.9,
+        company_id=job.company_id, full_name=full_name, title=title, confidence=0.9, **fields
     )
     session.add(contact)
     await session.flush()
@@ -486,22 +623,55 @@ async def _draft(
     contact: Contact,
     app: Application,
     *,
-    channel: OutreachChannel,
+    kind: OutreachKind,
     subject: str | None,
     body: str,
+    violations: list[str] | None = None,
+    follow_up_of: OutreachDraft | None = None,
 ) -> OutreachDraft:
     draft = OutreachDraft(
         contact_id=contact.id,
         application_id=app.id,
-        channel=channel,
+        channel=channel_for(kind),
+        kind=kind,
         status=OutreachStatus.DRAFT,
+        to_email=contact.email if channel_for(kind) is OutreachChannel.EMAIL else None,
+        to_name=contact.full_name,
         subject=subject,
         body=body,
+        fact_ids=["exp.cobalt.1"],
+        violations=violations or [],
+        follow_up_of_id=follow_up_of.id if follow_up_of else None,
+        gmail_thread_id=follow_up_of.gmail_thread_id if follow_up_of else None,
     )
     session.add(draft)
     await session.flush()
     record_event(session, EntityType.OUTREACH, draft.id, "created", {"contact_id": str(contact.id)})
-    return await transition_outreach(session, draft, OutreachStatus.PENDING_REVIEW)
+    reason = f"check before sending: {'; '.join(violations)}" if violations else None
+    return await transition_outreach(session, draft, OutreachStatus.PENDING_REVIEW, reason=reason)
+
+
+async def _approve(session: AsyncSession, draft: OutreachDraft) -> None:
+    review = await session.scalar(
+        select(ReviewItem).where(
+            ReviewItem.subject_id == draft.id, ReviewItem.status == ReviewStatus.PENDING
+        )
+    )
+    assert review is not None
+    await resolve_review(session, review, ReviewStatus.APPROVED)
+
+
+async def _sent(session: AsyncSession, draft: OutreachDraft, at: datetime, thread: str) -> None:
+    await _approve(session, draft)
+    draft.scheduled_for = draft.send_claimed_at = at
+    await transition_outreach(session, draft, OutreachStatus.SCHEDULED)
+    await transition_outreach(session, draft, OutreachStatus.SENDING)
+    await transition_outreach(session, draft, OutreachStatus.SENT)
+    draft.sent_at = at
+    draft.gmail_thread_id = thread
+    draft.gmail_message_id = f"{thread}-1"
+    draft.rfc_message_id = f"<{thread}@mail.example>"
+    draft.thread_checked_at = datetime.now(UTC) - timedelta(minutes=20)
 
 
 def _field(key: str, label: str, kind: str, *, required: bool = True, **extra: object) -> FormField:

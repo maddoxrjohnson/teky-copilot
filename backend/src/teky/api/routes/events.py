@@ -16,12 +16,17 @@ router = APIRouter(prefix="/events", tags=["events"])
 @router.get("")
 async def list_events(
     session: SessionDep,
+    *,
     entity_id: uuid.UUID | None = None,
     entity_type: EntityType | None = None,
+    kind: str | None = None,
+    newest_first: bool = False,
     limit: Limit = 100,
     offset: Offset = 0,
 ) -> Page[EventOut]:
-    stmt = select(Event).order_by(Event.id)
+    stmt = select(Event).order_by(Event.id.desc() if newest_first else Event.id)
+    if kind is not None:
+        stmt = stmt.where(Event.kind == kind)
     if entity_id is not None:
         stmt = stmt.where(Event.entity_id == entity_id)
     if entity_type is not None:

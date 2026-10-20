@@ -1,7 +1,7 @@
 from pydantic import BaseModel
 
 from teky.config import ReviewMode
-from teky.preferences import DailyCaps
+from teky.preferences import DailyCaps, Outreach
 
 
 class SettingsOut(BaseModel):
@@ -18,9 +18,18 @@ class SettingsOut(BaseModel):
     digest_hour: int
     # From preferences.yaml; null when it is missing or invalid.
     daily_caps: DailyCaps | None
+    # Sending hours, follow-up timing and suggestions, also from preferences.yaml.
+    outreach: Outreach | None
+    timezone: str | None
     gmail_alert_label: str
     gmail_lookback_days: int
     ingest_interval_minutes: int
     llm_model_smart: str
     llm_model_fast: str
     llm_configured: bool
+    # Whether each optional key is set, never the key itself.
+    brave_configured: bool
+    github_configured: bool
+    hunter_configured: bool
+    # Why outreach email can't go out right now (Gmail not connected or not allowed to send).
+    gmail_send_blocker: str | None

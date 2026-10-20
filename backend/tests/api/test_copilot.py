@@ -105,16 +105,18 @@ async def linkedin_draft(
     channel: OutreachChannel = OutreachChannel.LINKEDIN,
 ) -> OutreachDraft:
     company = await upsert_company(db, "Lumen Freight")
-    contact = Contact(
-        company_id=company.id,
-        full_name="Sam Ortiz",
-        title="Engineering Manager",
-        linkedin_url="https://www.linkedin.com/in/sam-ortiz-example",
-        source="manual",
-        confidence=0.9,
-    )
-    db.add(contact)
-    await db.flush()
+    contact = await db.scalar(select(Contact).where(Contact.company_id == company.id))
+    if contact is None:
+        contact = Contact(
+            company_id=company.id,
+            full_name="Sam Ortiz",
+            title="Engineering Manager",
+            linkedin_url="https://www.linkedin.com/in/sam-ortiz-example",
+            source="manual",
+            confidence=0.9,
+        )
+        db.add(contact)
+        await db.flush()
     draft = OutreachDraft(contact_id=contact.id, channel=channel, status=status, body=body)
     db.add(draft)
     await db.flush()

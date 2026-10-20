@@ -23,12 +23,12 @@ from teky.llm import AnthropicLLM
 from teky.logging import configure_logging
 from teky.preferences import PreferencesError, load_preferences
 from teky.resume.models import load_master
-from teky.services import applying, notifications
+from teky.services import applying, contacts, notifications, outreach, suggestions
 from teky.services.applying import OpenWorkspace, WrongChannel
 from teky.services.ingestion import IngestionReport, RunStatus, record_run, run_ingestion
 from teky.services.notifications import has_due, open_notifier, schedule_digest
 from teky.services.tailoring import tailor_application
-from teky.worker.queue import enqueue_prepare, enqueue_submit
+from teky.worker.queue import enqueue_prepare, enqueue_submit, enqueue_suggest_outreach
 
 log = structlog.get_logger()
 
@@ -101,24 +101,80 @@ async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
 
 
 async def sweep_applications(ctx: dict[str, Any]) -> dict[str, int]:
-    """Queue what a lost enqueue (or yesterday's cap) left waiting, and hand submits a dead
-    worker left in flight to a person."""
+    """Queue what a lost enqueue (or yesterday's cap) left waiting, hand submits a dead worker
+    left in flight to a person, and suggest outreach for applications that just went in."""
     settings = ctx["settings"]
+    sessionmaker = ctx["sessionmaker"]
     queue = ctx["redis"]
-    counts = {"prepare": 0, "submit": 0}
-    async with ctx["sessionmaker"]() as session, session.begin():
+    counts = {"prepare": 0, "submit": 0, "suggest": 0}
+    async with sessionmaker() as session, session.begin():
         counts["recovered"] = len(await applying.recover_stuck_submits(session, settings=settings))
-    async with ctx["sessionmaker"]() as session:
+    async with sessionmaker() as session:
         to_prepare = await applying.due_for_prepare(session)
         try:
             prefs = load_preferences(settings.preferences_path)
-            to_submit = await applying.due_for_submit(session, prefs=prefs)
         except PreferencesError:
-            to_submit = []
+            to_submit, to_suggest = [], []
+        else:
+            to_submit = await applying.due_for_submit(session, prefs=prefs)
+            auto = prefs.outreach.auto_suggest
+            to_suggest = await suggestions.due_for_suggestions(session) if auto else []
     for app_id in to_prepare:
         counts["prepare"] += await enqueue_prepare(queue, app_id)
     for app_id in to_submit:
         counts["submit"] += await enqueue_submit(queue, app_id)
+    for app_id in to_suggest:
+        # Marked only once queued; the job id keeps a re-queue after a crash from doubling up.
+        await enqueue_suggest_outreach(queue, app_id)
+        async with sessionmaker() as session, session.begin():
+            counts["suggest"] += await suggestions.mark_suggested(session, app_id)
+    return counts
+
+
+async def send_outreach(ctx: dict[str, Any]) -> dict[str, Any]:
+    settings = ctx["settings"]
+    sessionmaker = ctx["sessionmaker"]
+    try:
+        prefs = load_preferences(settings.preferences_path)
+    except PreferencesError as exc:
+        log.error("worker.outreach_not_configured", error=str(exc))
+        return {}
+    try:
+        async with open_gmail(sessionmaker, settings) as gmail:
+            report = await outreach.send_due_emails(sessionmaker, gmail, prefs=prefs)
+    except (GmailAuthError, TokenStoreError) as exc:
+        log.error("worker.outreach_gmail_unavailable", error=str(exc))
+        return {"blocked": await outreach.flag_blocked(sessionmaker, prefs=prefs) or str(exc)}
+    counts: dict[str, Any] = {o.value: report.count(o) for o in outreach.SendOutcome}
+    if report.blocked:
+        counts["blocked"] = report.blocked
+    return counts
+
+
+async def track_outreach(ctx: dict[str, Any]) -> dict[str, int]:
+    settings = ctx["settings"]
+    sessionmaker = ctx["sessionmaker"]
+    try:
+        prefs = load_preferences(settings.preferences_path)
+    except PreferencesError as exc:
+        log.error("worker.outreach_not_configured", error=str(exc))
+        return {}
+    async with sessionmaker() as session, session.begin():
+        counts = {"recovered": len(await outreach.recover_stuck_sends(session))}
+    async with sessionmaker() as session, session.begin():
+        counts["scheduled"] = len(await outreach.schedule_approved(session, prefs=prefs))
+    try:
+        async with open_gmail(sessionmaker, settings) as gmail:
+            report = await outreach.track_replies(sessionmaker, gmail)
+    except (GmailAuthError, TokenStoreError) as exc:
+        log.error("worker.outreach_gmail_unavailable", error=str(exc))
+        return counts
+    counts |= {"checked": report.checked, "replied": len(report.replied)}
+    counts["bounced"] = len(report.bounced)
+    follow_ups = await outreach.draft_due_follow_ups(
+        sessionmaker, llm=ctx["llm"], master=ctx["master"], settings=settings, prefs=prefs
+    )
+    counts["follow_ups"] = len(follow_ups)
     return counts
 
 
@@ -176,6 +232,40 @@ async def ingest_now(ctx: dict[str, Any]) -> dict[str, Any]:
     return report.payload()
 
 
+async def discover_contacts(
+    ctx: dict[str, Any], company_id: str, application_id: str | None = None
+) -> int:
+    ranked = await contacts.discover_contacts(
+        ctx["sessionmaker"],
+        uuid.UUID(company_id),
+        uuid.UUID(application_id) if application_id else None,
+        http=ctx["http"],
+        llm=ctx["llm"],
+        settings=ctx["settings"],
+        school=contacts.candidate_school(ctx["settings"], ctx["master"]),
+    )
+    return len(ranked)
+
+
+async def suggest_outreach(ctx: dict[str, Any], application_id: str) -> int:
+    settings = ctx["settings"]
+    try:
+        prefs = load_preferences(settings.preferences_path)
+    except PreferencesError as exc:
+        log.error("worker.suggest_not_configured", error=str(exc))
+        return 0
+    drafted = await suggestions.suggest_outreach(
+        ctx["sessionmaker"],
+        uuid.UUID(application_id),
+        http=ctx["http"],
+        llm=ctx["llm"],
+        master=ctx["master"],
+        settings=settings,
+        prefs=prefs,
+    )
+    return len(drafted)
+
+
 async def startup(ctx: dict[str, Any]) -> None:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_json)
@@ -199,6 +289,8 @@ _settings = get_settings()
 _INGEST_TIMEOUT = 1800
 # Room past the deadline to launch and close the browser and record the outcome.
 _APPLY_TIMEOUT = int(_settings.apply_deadline) + 120
+# Every request is rate limited per host, and GitHub alone can take a request per user.
+_DISCOVER_TIMEOUT = 900
 
 
 class WorkerSettings:
@@ -210,6 +302,9 @@ class WorkerSettings:
         func(prepare_application, keep_result=0, timeout=_APPLY_TIMEOUT),
         # One try: a rerun after a lost worker must not get near the submit button again.
         func(submit_application, keep_result=0, timeout=_APPLY_TIMEOUT, max_tries=1),
+        func(discover_contacts, keep_result=0, timeout=_DISCOVER_TIMEOUT),
+        # Discovery, then two drafts from the smart model.
+        func(suggest_outreach, keep_result=0, timeout=_DISCOVER_TIMEOUT + 300),
     ]
     cron_jobs: ClassVar = [
         cron(
@@ -219,6 +314,9 @@ class WorkerSettings:
         ),
         cron(sweep_applications, minute=set(range(0, 60, 10)), timeout=60),
         cron(dispatch_notifications, minute=None, timeout=300, max_tries=1),
+        # One try, like submit: a rerun shouldn't get near Gmail's send button again.
+        cron(send_outreach, minute=set(range(2, 60, 5)), timeout=300, max_tries=1),
+        cron(track_outreach, minute=set(range(7, 60, 15)), timeout=900, max_tries=1),
         # Hourly, and the job itself checks for the digest hour in the preferences timezone.
         cron(daily_digest, minute=0, timeout=120),
     ]

@@ -27,9 +27,12 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from teky.db.base import Base, TimestampMixin, UUIDPrimaryKey
 from teky.domain.applications import ApplicationStatus
+from teky.domain.contacts import contact_key
 from teky.domain.enums import (
     ApplicationChannel,
     AtsProvider,
+    ContactKind,
+    EmailStatus,
     JobSource,
     NotificationKind,
     NotificationStatus,
@@ -38,7 +41,7 @@ from teky.domain.enums import (
     ReviewStatus,
     Workplace,
 )
-from teky.domain.outreach import OutreachStatus
+from teky.domain.outreach import OutreachKind, OutreachStatus
 
 EMBEDDING_DIM = 1024
 
@@ -148,6 +151,8 @@ class Application(UUIDPrimaryKey, TimestampMixin, Base):
     # Committed just before the submit button is clicked, so a crash mid-submit can never lead to
     # a second click, even if the application is approved again.
     applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set once the sweep has queued contact discovery and suggested drafts, so it happens once.
+    outreach_suggested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     job: Mapped[Job] = relationship(lazy="raise")
 
@@ -183,16 +188,43 @@ class PreparedForm(UUIDPrimaryKey, TimestampMixin, Base):
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+def _contact_key(context: Any) -> str:
+    return contact_key(context.get_current_parameters()["full_name"])
+
+
 class Contact(UUIDPrimaryKey, TimestampMixin, Base):
     __tablename__ = "contacts"
+    __table_args__ = (UniqueConstraint("company_id", "normalized_name"),)
 
     company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"), index=True)
     full_name: Mapped[str] = mapped_column(String(300))
+    normalized_name: Mapped[str] = mapped_column(String(300), default=_contact_key)
     title: Mapped[str | None] = mapped_column(String(300))
+    team: Mapped[str | None] = mapped_column(String(200))
+    kind: Mapped[ContactKind] = mapped_column(
+        pg_enum(ContactKind, "contact_kind"), default=ContactKind.OTHER, server_default="other"
+    )
     email: Mapped[str | None] = mapped_column(String(320))
+    email_status: Mapped[EmailStatus] = mapped_column(
+        pg_enum(EmailStatus, "email_status"),
+        default=EmailStatus.UNVERIFIED,
+        server_default="unverified",
+    )
+    email_confidence: Mapped[float | None] = mapped_column(Float)
+    # Kept as data only: Teky never fetches LinkedIn.
     linkedin_url: Mapped[str | None] = mapped_column(Text)
+    github_login: Mapped[str | None] = mapped_column(String(100))
+    # Every source that found this person, comma separated, the most trusted first.
     source: Mapped[str] = mapped_column(String(100))
+    source_url: Mapped[str | None] = mapped_column(Text)
     confidence: Mapped[float] = mapped_column(Float)
+    notes: Mapped[str | None] = mapped_column(Text)
+    discovered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    # Set once the user corrects anything; rediscovery then only fills gaps.
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     company: Mapped[Company] = relationship(lazy="raise")
 
@@ -211,10 +243,32 @@ class OutreachDraft(UUIDPrimaryKey, TimestampMixin, Base):
         server_default="draft",
         index=True,
     )
+    # Null for drafts written by hand or before drafting recorded one.
+    kind: Mapped[OutreachKind | None] = mapped_column(pg_enum(OutreachKind, "outreach_kind"))
     subject: Mapped[str | None] = mapped_column(String(500))
     body: Mapped[str] = mapped_column(Text)
+    # The address the reviewer saw. Sending goes here, never to whatever the contact holds by then.
+    to_email: Mapped[str | None] = mapped_column(String(320))
+    to_name: Mapped[str | None] = mapped_column(String(300))
+    # Master resume facts the draft says it draws on; the truthfulness check holds it to them.
+    fact_ids: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, server_default="{}")
+    violations: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
+    # Unique, so a thread can only ever get one automated follow-up.
+    follow_up_of_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("outreach_drafts.id"), unique=True
+    )
     scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Committed just before Gmail is called, so a crash mid-send can never lead to a second send.
+    send_claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    gmail_message_id: Mapped[str | None] = mapped_column(String(64))
+    gmail_thread_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    # The RFC 822 Message-ID, which a follow-up's In-Reply-To and References point at.
+    rfc_message_id: Mapped[str | None] = mapped_column(Text)
+    thread_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    bounced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure_reason: Mapped[str | None] = mapped_column(Text)
 
     contact: Mapped[Contact] = relationship(lazy="raise")
 

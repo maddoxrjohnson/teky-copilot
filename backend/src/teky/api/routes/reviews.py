@@ -5,7 +5,7 @@ from fastapi import APIRouter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.api.deps import QueueDep, SessionDep
+from teky.api.deps import QueueDep, SessionDep, SettingsDep
 from teky.api.errors import get_or_404
 from teky.api.pagination import Limit, Offset, paginate
 from teky.api.schemas.common import Page
@@ -27,8 +27,18 @@ from teky.db.models import (
     ReviewItem,
 )
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, ReviewKind, ReviewStatus
+from teky.domain.enums import ApplicationChannel, OutreachChannel, ReviewKind, ReviewStatus
+from teky.preferences import load_preferences
 from teky.services.applying import form_fields, form_sheet, missing_required
+from teky.services.outreach import (
+    GmailSendBlocked,
+    OutreachError,
+    UnacknowledgedWarnings,
+    address_problem,
+    approval_warnings,
+    schedule_email,
+    send_blocker,
+)
 from teky.services.workflow import resolve_review
 from teky.worker.queue import enqueue_submit
 
@@ -75,10 +85,30 @@ async def _decide(
 
 @router.post("/{item_id}/approve")
 async def approve(
-    session: SessionDep, queue: QueueDep, item_id: uuid.UUID, body: ReviewDecision | None = None
+    session: SessionDep,
+    queue: QueueDep,
+    settings: SettingsDep,
+    item_id: uuid.UUID,
+    body: ReviewDecision | None = None,
 ) -> ReviewItemOut:
-    """Approving an ATS application also queues its submit."""
+    """Approving an ATS application also queues its submit; approving an email gives it a send
+    time in working hours."""
+    item = await get_or_404(session, ReviewItem, item_id)
+    draft = None
+    if item.kind is ReviewKind.OUTREACH:
+        draft = await get_or_404(session, OutreachDraft, item.subject_id)
+    prefs = None
+    if draft is not None and draft.channel is OutreachChannel.EMAIL:
+        if item.status is ReviewStatus.PENDING:
+            # Checked first, so an email is never approved into a state it can't leave.
+            if blocker := await send_blocker(session):
+                raise GmailSendBlocked(blocker)
+            await _check_email(session, draft, body)
+        prefs = load_preferences(settings.preferences_path)
     out = await _decide(session, item_id, ReviewStatus.APPROVED, body)
+    if draft is not None and prefs is not None:
+        await schedule_email(session, draft, prefs=prefs)
+        return await _out(session, item)
     if out.kind is not ReviewKind.OUTREACH:
         app = await session.get_one(Application, out.subject_id)
         if app.channel is ApplicationChannel.ATS and app.status is ApplicationStatus.APPROVED:
@@ -86,6 +116,18 @@ async def approve(
             await session.commit()
             await enqueue_submit(queue, app.id)
     return out
+
+
+async def _check_email(
+    session: AsyncSession, draft: OutreachDraft, body: ReviewDecision | None
+) -> None:
+    contact = await session.get_one(Contact, draft.contact_id)
+    if problem := address_problem(draft, contact):
+        raise OutreachError(f"{problem}; save the draft again to review the new address")
+    warnings = approval_warnings(draft, contact)
+    if warnings and not (body and body.acknowledge_warnings):
+        # One click shouldn't send a flagged claim or a shaky guess from the user's own Gmail.
+        raise UnacknowledgedWarnings(warnings)
 
 
 @router.post("/{item_id}/reject")
@@ -143,6 +185,7 @@ async def _attach_subjects(session: AsyncSession, items: Sequence[ReviewItemOut]
                 company_name=company,
                 channel=draft.channel,
                 subject=draft.subject,
+                to_email=draft.to_email,
                 status=draft.status,
             )
     for item in items:

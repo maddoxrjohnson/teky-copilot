@@ -167,6 +167,9 @@ _INFLATIONS = {
     "staff": r"\bstaff\b",
     "principal": r"\bprincipal\b",
 }
+# The part of _INFLATIONS that still reads as a claim in a short note, where "the whole team" or
+# "senior engineers" are just talk.
+_OWNERSHIP = ("led", "owned", "spearheaded", "architected", "mentored", "single-handedly")
 _NEGATIONS = {
     "not": r"\b(?:not|\w+n't)\b",
     "no": r"\bno\b",
@@ -399,9 +402,11 @@ class Guard:
             fact.id: content_words(fact.text) for entry in master.entries for fact in entry.bullets
         }
 
+    def known_terms_in(self, text: str) -> set[str]:
+        return {term for term, pattern in self.patterns if pattern.search(text)}
+
     def terms_in(self, text: str) -> set[str]:
-        found = {term for term, pattern in self.patterns if pattern.search(text)}
-        return found | set(technical_tokens(text))
+        return self.known_terms_in(text) | set(technical_tokens(text))
 
     def unsupported_terms(self, entry: Entry, source: str, rewrite: str) -> list[str]:
         # Being a master skill isn't enough: the candidate may never have used it in this role.
@@ -409,10 +414,7 @@ class Guard:
         return sorted(
             term
             for term in self.terms_in(rewrite)
-            if not any(
-                name in allowed or re.search(_core_pattern(name), source, re.IGNORECASE)
-                for name in _variants(term)
-            )
+            if not (_variants(term) & allowed or mentions(source, term))
         )
 
     def foreign_content(self, fact: Fact, rewrite: str) -> str | None:
@@ -428,6 +430,14 @@ class Guard:
         if closer:
             return f"reads more like {', '.join(closer)} than like its own fact"
         return None
+
+
+def mentions(source: str, term: str) -> bool:
+    return any(re.search(_core_pattern(name), source, re.IGNORECASE) for name in _variants(term))
+
+
+def added_ownership(source: str, text: str) -> list[str]:
+    return _added({k: _INFLATIONS[k] for k in _OWNERSHIP}, source, text)
 
 
 def _tech(entry: Entry) -> list[str]:

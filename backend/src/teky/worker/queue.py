@@ -33,3 +33,23 @@ async def enqueue_ingest_now(queue: JobQueue) -> bool:
     """Return False when a manual run is already queued or running."""
     job = await queue.enqueue_job("ingest_now", _job_id="ingest_now")
     return job is not None
+
+
+async def enqueue_discover_contacts(
+    queue: JobQueue, company_id: uuid.UUID, application_id: uuid.UUID | None = None
+) -> bool:
+    """Return False when discovery for this company is already queued or running."""
+    job = await queue.enqueue_job(
+        "discover_contacts",
+        str(company_id),
+        str(application_id) if application_id else None,
+        _job_id=f"contacts:{company_id}",
+    )
+    return job is not None
+
+
+async def enqueue_suggest_outreach(queue: JobQueue, application_id: uuid.UUID) -> bool:
+    job = await queue.enqueue_job(
+        "suggest_outreach", str(application_id), _job_id=f"suggest:{application_id}"
+    )
+    return job is not None

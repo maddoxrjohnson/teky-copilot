@@ -67,9 +67,19 @@ async def test_the_sweep_queues_lost_work_and_hands_stuck_submits_to_a_person(
         ),
     }
 
-    assert await main.sweep_applications(ctx) == {"prepare": 1, "submit": 1, "recovered": 1}
+    assert await main.sweep_applications(ctx) == {
+        "prepare": 1,
+        "submit": 1,
+        "suggest": 2,
+        "recovered": 1,
+    }
     await db.refresh(stuck)
     assert stuck.status is ApplicationStatus.NEEDS_HUMAN
-    assert set(queue.jobs) == {f"prepare:{stale.id}", f"submit:{approved.id}"}
+    assert set(queue.jobs) == {
+        f"prepare:{stale.id}",
+        f"submit:{approved.id}",
+        f"suggest:{copilot.id}",
+        f"suggest:{approved.id}",
+    }
     assert f"prepare:{fresh.id}" not in queue.jobs
     assert f"submit:{copilot.id}" not in queue.jobs

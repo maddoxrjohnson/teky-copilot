@@ -39,6 +39,8 @@ class OutreachSubject(BaseModel):
     company_name: str
     channel: OutreachChannel
     subject: str | None
+    # Where an approved email goes: the address as it was when drafted or last saved.
+    to_email: str | None
     status: OutreachStatus
 
 
@@ -60,3 +62,5 @@ class ReviewItemOut(ORMModel):
 
 class ReviewDecision(BaseModel):
     notes: str | None = None
+    # Needed to approve an email whose draft check or address raised warnings.
+    acknowledge_warnings: bool = False

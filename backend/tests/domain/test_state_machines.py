@@ -28,7 +28,13 @@ DOCUMENTED_EXITS: dict[type[StrEnum], dict[StrEnum, frozenset[StrEnum]]] = {
         ApplicationStatus.REJECTED: frozenset(),
         ApplicationStatus.WITHDRAWN: frozenset(),
     },
-    OutreachStatus: {OutreachStatus.SENT: frozenset(), OutreachStatus.REJECTED: frozenset()},
+    OutreachStatus: {
+        OutreachStatus.SENT: frozenset({OutreachStatus.REPLIED, OutreachStatus.BOUNCED}),
+        OutreachStatus.REPLIED: frozenset(),
+        OutreachStatus.BOUNCED: frozenset(),
+        OutreachStatus.REJECTED: frozenset(),
+        OutreachStatus.CANCELLED: frozenset(),
+    },
 }
 
 

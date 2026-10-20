@@ -1,5 +1,6 @@
 import base64
 from datetime import UTC, datetime
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
@@ -7,9 +8,11 @@ import pytest
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from pydantic import SecretStr
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
+from teky.db.models import OAuthCredential
 from teky.ingest.gmail import (
     PROVIDER,
     SCOPES,
@@ -184,3 +187,97 @@ async def test_a_refreshed_token_is_saved_for_the_next_run(
     async with committed() as session:
         loaded = await load_credentials(session, cipher)
     assert (loaded.token, loaded.refresh_token) == ("fresh", "refresh")
+
+
+@pytest.mark.db
+async def test_only_the_granted_scopes_are_stored_and_kept_across_a_refresh(
+    db: AsyncSession, settings: Settings
+) -> None:
+    cipher = TokenCipher(settings.model_copy(update={"secret_key": SecretStr("k")}))
+    readonly = SCOPES[0]
+    granted = Credentials(  # type: ignore[no-untyped-call]
+        token="access",
+        refresh_token="refresh",
+        client_id="client",
+        client_secret="secret",
+        token_uri="https://oauth2.googleapis.com/token",
+        scopes=list(SCOPES),
+        granted_scopes=[readonly],
+    )
+    await save_credentials(db, cipher, granted)
+
+    loaded = await load_credentials(db, cipher)
+    assert loaded.scopes == [readonly]
+    await save_credentials(db, cipher, loaded)
+    stored = await db.scalar(select(OAuthCredential.scopes))
+    assert stored == [readonly]
+
+
+class FakeThreads:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.sent: list[dict[str, Any]] = []
+
+    def get(self, **kwargs: Any) -> FakeRequest:
+        self.calls.append(kwargs)
+        header = [{"name": "From", "value": "Ada <ada@acme.dev>"}]
+        header.append({"name": "Message-ID", "value": "<m1@mail.gmail.com>"})
+        message = {
+            "id": "m1",
+            "labelIds": ["INBOX"],
+            "snippet": "Sure, let&#39;s talk &amp; plan",
+            "internalDate": "1792000000000",
+            "payload": {"headers": header},
+        }
+        return FakeRequest({"messages": [message]})
+
+    def send(self, *, userId: str, body: dict[str, Any]) -> FakeRequest:
+        self.sent.append(body)
+        return FakeRequest({"id": "m2", "threadId": body.get("threadId", "t-new")})
+
+
+class ThreadService:
+    def __init__(self) -> None:
+        self.fake = FakeThreads()
+
+    def users(self) -> "ThreadService":
+        return self
+
+    def threads(self) -> FakeThreads:
+        return self.fake
+
+    def messages(self) -> FakeThreads:
+        return self.fake
+
+
+async def test_threads_are_read_as_headers_only() -> None:
+    service = ThreadService()
+    client = GmailClient(credentials(), service=service)
+
+    [message] = await client.get_thread("t1")
+
+    [call] = service.fake.calls
+    assert (call["id"], call["format"]) == ("t1", "metadata")
+    assert "Auto-Submitted" in call["metadataHeaders"]
+    assert message.header("from") == "Ada <ada@acme.dev>"
+    assert message.header("Message-ID") == "<m1@mail.gmail.com>"
+    assert message.labels == frozenset({"INBOX"})
+    assert message.received_at is not None
+    # Gmail escapes snippets as HTML; Teky keeps the text itself.
+    assert message.snippet == "Sure, let's talk & plan"
+
+
+async def test_a_reply_is_sent_into_its_thread() -> None:
+    service = ThreadService()
+    client = GmailClient(credentials(), service=service)
+    email = EmailMessage()
+    email["To"] = "ada@acme.dev"
+    email.set_content("hi")
+
+    sent = await client.send(email, thread_id="t1")
+    fresh = await client.send(email)
+
+    assert (sent.id, sent.thread_id) == ("m2", "t1")
+    assert fresh.thread_id == "t-new"
+    assert service.fake.sent[0]["threadId"] == "t1"
+    assert "threadId" not in service.fake.sent[1]

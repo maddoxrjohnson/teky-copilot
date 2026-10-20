@@ -16,6 +16,7 @@ from teky.services.applying import AnswerEdit, Blocker
 class JobSummary(ORMModel):
     id: uuid.UUID
     title: str
+    company_id: uuid.UUID
     company_name: str = Field(validation_alias=AliasPath("company", "name"))
     apply_url: str
     fit_score: float | None

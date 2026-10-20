@@ -127,6 +127,7 @@ async def test_applications_embed_their_job(client: httpx.AsyncClient, db: Async
     summary = {
         "id": str(job.id),
         "title": "Platform Engineer",
+        "company_id": str(job.company_id),
         "company_name": "Globex",
         "apply_url": job.apply_url,
         "fit_score": 0.75,

@@ -25,7 +25,7 @@ def main() -> None:
     render_resume = sub.add_parser("render-resume", help="print the untailored resume as LaTeX")
     render_resume.add_argument("--master", type=Path, default=settings.resume_path)
     render_resume.add_argument("--template", type=Path, default=settings.resume_template)
-    auth = sub.add_parser("auth", help="connect an account teky reads from")
+    auth = sub.add_parser("auth", help="connect the Gmail account teky reads and sends from")
     auth.add_argument("provider", choices=["gmail"])
     sub.add_parser("seed-demo", help="fill the database with fictional demo data")
 

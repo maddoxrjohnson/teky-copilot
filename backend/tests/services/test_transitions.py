@@ -169,7 +169,7 @@ async def test_a_retried_submission_drops_the_old_failure_reason(db: AsyncSessio
 
 
 async def test_sending_is_timestamped(db: AsyncSession) -> None:
-    draft = await make_draft(db, status=OutreachStatus.SCHEDULED)
+    draft = await make_draft(db, status=OutreachStatus.SENDING)
     await transition_outreach(db, draft, OutreachStatus.SENT)
     assert draft.sent_at is not None
 

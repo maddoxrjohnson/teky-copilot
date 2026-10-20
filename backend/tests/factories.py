@@ -91,9 +91,14 @@ async def make_draft(
     status: OutreachStatus = OutreachStatus.DRAFT,
 ) -> OutreachDraft:
     company = company or await upsert_company(db, "Acme")
-    contact = Contact(company_id=company.id, full_name="Ada", source="manual", confidence=0.9)
-    db.add(contact)
-    await db.flush()
+    # One person per name at a company, so later drafts to that company go to the same Ada.
+    contact = await db.scalar(
+        select(Contact).where(Contact.company_id == company.id, Contact.normalized_name == "ada")
+    )
+    if contact is None:
+        contact = Contact(company_id=company.id, full_name="Ada", source="manual", confidence=0.9)
+        db.add(contact)
+        await db.flush()
     draft = OutreachDraft(
         contact_id=contact.id, channel=OutreachChannel.EMAIL, status=status, body="hi"
     )

@@ -199,6 +199,42 @@ async def render(session: AsyncSession, note: Notification, settings: Settings) 
             return await _render_needs_human(session, note.payload, settings)
         case NotificationKind.DIGEST:
             return render_digest(note.payload, settings)
+        case NotificationKind.OUTREACH_REPLY:
+            return render_outreach_reply(note.payload, settings)
+        case NotificationKind.OUTREACH_ATTENTION:
+            return render_outreach_attention(note.payload, settings)
+
+
+def outreach_link(settings: Settings) -> str:
+    return f"{settings.web_origin.rstrip('/')}/outreach"
+
+
+def render_outreach_reply(payload: dict[str, Any], settings: Settings) -> Message:
+    who = payload.get("contact") or payload.get("from") or "Someone"
+    subject = payload.get("subject") or "your email"
+    snippet = payload.get("snippet") or ""
+    link = outreach_link(settings)
+    text = (
+        f"{who} replied to {subject}.\n\n{snippet}\n\nFollow-ups for this thread are off.\n{link}\n"
+    )
+    body = (
+        f"<p><b>{html.escape(who)}</b> replied to {html.escape(subject)}.</p>"
+        f"<blockquote>{html.escape(snippet)}</blockquote>"
+        "<p>Follow-ups for this thread are off.</p>"
+        f'<p><a href="{html.escape(link)}">Open outreach</a></p>'
+    )
+    return Message(subject=f"Reply from {who}", text=text, html=body)
+
+
+def render_outreach_attention(payload: dict[str, Any], settings: Settings) -> Message:
+    reason = payload.get("reason") or "no reason given"
+    link = outreach_link(settings)
+    text = f"Outreach needs you: {reason}\n\n{link}\n"
+    body = (
+        f"<p>Outreach needs you: {html.escape(reason)}</p>"
+        f'<p><a href="{html.escape(link)}">Open outreach</a></p>'
+    )
+    return Message(subject="Teky outreach needs you", text=text, html=body)
 
 
 async def _render_needs_human(

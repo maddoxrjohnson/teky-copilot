@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Application, Contact, Job, ReviewItem
 from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import OutreachChannel
 from teky.domain.outreach import OutreachStatus
 from teky.services.workflow import transition_application, transition_outreach
 from tests.factories import make_application, make_draft
@@ -139,6 +140,8 @@ async def test_review_item_not_found(client: httpx.AsyncClient) -> None:
 async def test_outreach_list_and_approval(client: httpx.AsyncClient, db: AsyncSession) -> None:
     await make_draft(db)
     pending = await make_draft(db)
+    # An email would need Gmail to schedule it; a LinkedIn draft just waits for the extension.
+    pending.channel = OutreachChannel.LINKEDIN
     await transition_outreach(db, pending, OutreachStatus.PENDING_REVIEW)
 
     assert (await client.get("/api/outreach-drafts")).json()["total"] == 2
@@ -165,6 +168,27 @@ async def test_events_for_entity(
         ("matched", "tailored"),
         ("tailored", "pending_review"),
     ]
+
+
+async def test_events_filter_by_kind_newest_first(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await _pending_application(db)
+
+    resp = await client.get(
+        "/api/events",
+        params={
+            "entity_id": str(app.id),
+            "kind": "status_changed",
+            "newest_first": True,
+            "limit": 1,
+        },
+    )
+
+    page = resp.json()
+    assert page["total"] == 3
+    [latest] = page["items"]
+    assert latest["payload"]["to"] == "pending_review"
 
 
 async def test_events_filter_by_entity_type(client: httpx.AsyncClient, db: AsyncSession) -> None:
@@ -228,6 +252,7 @@ async def test_review_items_embed_their_subjects(
         "company_name": "Acme",
         "channel": "email",
         "subject": "Hello",
+        "to_email": None,
         "status": "pending_review",
     }
 
@@ -323,6 +348,7 @@ async def test_outreach_drafts_embed_their_recipient(
         "full_name": "Ada",
         "title": "Recruiter",
         "email": "ada@example.com",
+        "email_status": "unverified",
         "linkedin_url": None,
         "company_name": "Acme",
     }

@@ -1,9 +1,11 @@
 from fastapi import APIRouter, status
+from pydantic import SecretStr
 
-from teky.api.deps import SettingsDep
+from teky.api.deps import SessionDep, SettingsDep
 from teky.api.schemas.common import ErrorBody
 from teky.api.schemas.settings import SettingsOut
 from teky.preferences import Preferences, PreferencesError, load_preferences
+from teky.services.outreach import send_blocker
 
 router = APIRouter(tags=["settings"])
 
@@ -20,13 +22,23 @@ def get_preferences(settings: SettingsDep) -> Preferences:
 
 
 @router.get("/settings")
-def get_app_settings(settings: SettingsDep) -> SettingsOut:
+async def get_app_settings(session: SessionDep, settings: SettingsDep) -> SettingsOut:
     try:
-        caps = load_preferences(settings.preferences_path).daily_caps
+        prefs: Preferences | None = load_preferences(settings.preferences_path)
     except PreferencesError:
-        caps = None
+        prefs = None
     return SettingsOut(
         **settings.model_dump(include=set(SettingsOut.model_fields)),
-        daily_caps=caps,
+        daily_caps=prefs.daily_caps if prefs else None,
+        outreach=prefs.outreach if prefs else None,
+        timezone=prefs.timezone if prefs else None,
         llm_configured=settings.anthropic_api_key is not None,
+        brave_configured=_has(settings.brave_api_key),
+        github_configured=_has(settings.github_token),
+        hunter_configured=_has(settings.hunter_api_key),
+        gmail_send_blocker=await send_blocker(session),
     )
+
+
+def _has(key: SecretStr | None) -> bool:
+    return key is not None and bool(key.get_secret_value())

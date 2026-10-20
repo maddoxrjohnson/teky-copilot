@@ -40,6 +40,23 @@ class OutreachChannel(StrEnum):
     LINKEDIN = "linkedin"
 
 
+class ContactKind(StrEnum):
+    RECRUITER = "recruiter"
+    HIRING_MANAGER = "hiring_manager"
+    ENGINEER = "engineer"
+    ALUMNI = "alumni"
+    OTHER = "other"
+
+
+class EmailStatus(StrEnum):
+    # Confirmed by a verifier (Hunter) or by the user.
+    VERIFIED = "verified"
+    # Published by the person or company, or following a pattern seen on several addresses.
+    LIKELY = "likely"
+    UNVERIFIED = "unverified"
+    INVALID = "invalid"
+
+
 class ReviewKind(StrEnum):
     APPLICATION = "application"
     OUTREACH = "outreach"
@@ -61,11 +78,16 @@ class EntityType(StrEnum):
     REVIEW_ITEM = "review_item"
     INGEST_RUN = "ingest_run"
     COPILOT_PAIRING = "copilot_pairing"
+    COMPANY = "company"
+    CONTACT = "contact"
 
 
 class NotificationKind(StrEnum):
     NEEDS_HUMAN = "needs_human"
     DIGEST = "digest"
+    OUTREACH_REPLY = "outreach_reply"
+    # Outreach that can't go out until the user does something (reconnect Gmail, check a send).
+    OUTREACH_ATTENTION = "outreach_attention"
 
 
 class NotificationStatus(StrEnum):

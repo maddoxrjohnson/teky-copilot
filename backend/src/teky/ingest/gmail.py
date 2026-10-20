@@ -1,6 +1,8 @@
 import asyncio
 import base64
+import html
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from typing import Any, Protocol
@@ -8,17 +10,29 @@ from typing import Any, Protocol
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.config import Settings
+from teky.db.models import OAuthCredential
 from teky.ingest.message import MailMessage, parse_rfc822
 from teky.ingest.tokens import TokenCipher, load_token, save_token
 
 PROVIDER = "gmail"
-# send is for notifications to the account itself.
-SCOPES = (
-    "https://www.googleapis.com/auth/gmail.readonly",
-    "https://www.googleapis.com/auth/gmail.send",
+SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+# readonly reads alerts and outreach threads; send is for notifications and approved outreach.
+SCOPES = ("https://www.googleapis.com/auth/gmail.readonly", SEND_SCOPE)
+# What reply tracking reads of each message in a thread; bodies are never fetched.
+THREAD_HEADERS = (
+    "From",
+    "Subject",
+    "Message-ID",
+    "Auto-Submitted",
+    "X-Autoreply",
+    "X-Autorespond",
+    "Precedence",
+    "Content-Type",
+    "X-Failed-Recipients",
 )
 
 
@@ -29,6 +43,25 @@ class GmailAuthError(Exception):
 class Mailbox(Protocol):
     async def list_message_ids(self, query: str) -> list[str]: ...
     async def get_message(self, message_id: str) -> MailMessage: ...
+
+
+@dataclass(frozen=True, slots=True)
+class SentMessage:
+    id: str
+    thread_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class ThreadMessage:
+    id: str
+    # Header names lowercased; the first value of each.
+    headers: dict[str, str]
+    labels: frozenset[str]
+    snippet: str = ""
+    received_at: datetime | None = None
+
+    def header(self, name: str) -> str:
+        return self.headers.get(name.lower(), "")
 
 
 def alert_query(settings: Settings) -> str:
@@ -59,7 +92,12 @@ def run_consent_flow(settings: Settings) -> Credentials:
 async def save_credentials(
     session: AsyncSession, cipher: TokenCipher, credentials: Credentials
 ) -> None:
-    scopes = credentials.scopes or SCOPES
+    # The consent screen lets the user untick a permission, so what was granted can be less than
+    # what was asked for; sending checks the stored list before it tries.
+    granted = credentials.granted_scopes
+    if isinstance(granted, str):
+        granted = granted.split()
+    scopes = granted or credentials.scopes or SCOPES
     token: str = credentials.to_json()  # type: ignore[no-untyped-call]
     await save_token(session, cipher, PROVIDER, token, scopes)
 
@@ -68,9 +106,13 @@ async def load_credentials(session: AsyncSession, cipher: TokenCipher) -> Creden
     token = await load_token(session, cipher, PROVIDER)
     if token is None:
         raise GmailAuthError("Gmail isn't connected yet; run `teky auth gmail`")
+    granted = await session.scalar(
+        select(OAuthCredential.scopes).where(OAuthCredential.provider == PROVIDER)
+    )
     try:
+        # The granted scopes, so saving a refreshed token keeps them rather than claiming all.
         credentials: Credentials = Credentials.from_authorized_user_info(  # type: ignore[no-untyped-call]
-            json.loads(token), list(SCOPES)
+            json.loads(token), list(granted or SCOPES)
         )
     except ValueError as exc:
         raise GmailAuthError(
@@ -117,13 +159,41 @@ class GmailClient:
         raw = base64.urlsafe_b64decode(response["raw"] + "=" * (-len(response["raw"]) % 4))
         return parse_rfc822(raw, gmail_id=message_id, received_at=received)
 
-    async def send(self, message: EmailMessage) -> str:
-        raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
-        request = self._service.users().messages().send(userId="me", body={"raw": raw})
+    async def send(self, message: EmailMessage, *, thread_id: str | None = None) -> SentMessage:
+        body = {"raw": base64.urlsafe_b64encode(message.as_bytes()).decode()}
+        if thread_id:
+            body["threadId"] = thread_id
+        request = self._service.users().messages().send(userId="me", body=body)
         response = await self._execute(request)
-        return str(response["id"])
+        return SentMessage(id=str(response["id"]), thread_id=str(response.get("threadId", "")))
+
+    async def get_thread(self, thread_id: str) -> list[ThreadMessage]:
+        request = (
+            self._service.users()
+            .threads()
+            .get(userId="me", id=thread_id, format="metadata", metadataHeaders=THREAD_HEADERS)
+        )
+        response = await self._execute(request)
+        return [_thread_message(item) for item in response.get("messages", [])]
 
     async def _execute(self, request: Any) -> dict[str, Any]:
         async with self._lock:
             response: dict[str, Any] = await asyncio.to_thread(request.execute)
         return response
+
+
+def _thread_message(item: dict[str, Any]) -> ThreadMessage:
+    headers: dict[str, str] = {}
+    for header in item.get("payload", {}).get("headers", []):
+        headers.setdefault(header["name"].lower(), header["value"])
+    received = None
+    if "internalDate" in item:
+        received = datetime.fromtimestamp(int(item["internalDate"]) / 1000, UTC)
+    return ThreadMessage(
+        id=str(item["id"]),
+        headers=headers,
+        labels=frozenset(item.get("labelIds", [])),
+        # Gmail sends snippets HTML-escaped ("I&#39;d"), even for plain-text mail.
+        snippet=html.unescape(item.get("snippet", "")),
+        received_at=received,
+    )

@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from pydantic import SecretStr
 
 from teky.config import REPO_ROOT, Settings
@@ -34,11 +35,14 @@ async def test_preferences_invalid(settings: Settings, tmp_path: Path) -> None:
     assert resp.json()["code"] == "preferences_invalid"
 
 
+@pytest.mark.db
 async def test_settings_show_no_secrets(settings: Settings) -> None:
     keyed = settings.model_copy(
         update={
             "preferences_path": EXAMPLE,
             "anthropic_api_key": SecretStr("sk-ant-secret"),
+            "brave_api_key": SecretStr("brave-secret"),
+            "hunter_api_key": SecretStr(""),
             "secret_key": SecretStr("fernet-secret"),
             "review_mode_email": "low_confidence",
         }
@@ -56,20 +60,30 @@ async def test_settings_show_no_secrets(settings: Settings) -> None:
         "apply_min_confidence": 0.75,
         "digest_hour": keyed.digest_hour,
         "daily_caps": load_preferences(EXAMPLE).daily_caps.model_dump(),
+        "outreach": load_preferences(EXAMPLE).outreach.model_dump(),
+        "timezone": load_preferences(EXAMPLE).timezone,
         "gmail_alert_label": keyed.gmail_alert_label,
         "gmail_lookback_days": keyed.gmail_lookback_days,
         "ingest_interval_minutes": keyed.ingest_interval_minutes,
         "llm_model_smart": keyed.llm_model_smart,
         "llm_model_fast": keyed.llm_model_fast,
         "llm_configured": True,
+        "brave_configured": True,
+        "github_configured": False,
+        "hunter_configured": False,
+        "gmail_send_blocker": (
+            "Gmail isn't connected, so outreach email can't be sent; run `teky auth gmail`"
+        ),
     }
     assert "secret" not in resp.text
     assert "database_url" not in body
 
 
+@pytest.mark.db
 async def test_settings_without_preferences(settings: Settings, tmp_path: Path) -> None:
     missing = settings.model_copy(update={"preferences_path": tmp_path / "preferences.yaml"})
     async with client_with(missing) as c:
         body = (await c.get("/api/settings")).json()
     assert body["daily_caps"] is None
+    assert body["outreach"] is None
     assert body["llm_configured"] is (settings.anthropic_api_key is not None)

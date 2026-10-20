@@ -1,8 +1,16 @@
 from pathlib import Path
+from typing import Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 
 class PreferencesError(Exception):
@@ -26,7 +34,28 @@ class ExcludedKeywords(Schema):
 
 class DailyCaps(Schema):
     applications_per_day: int = Field(10, ge=0)
+    # Emails Teky sends for you; LinkedIn notes are sent by hand, so they don't count.
     outreach_per_day: int = Field(5, ge=0)
+
+
+class Outreach(Schema):
+    # Emails go out on weekdays between these local hours (the end is exclusive).
+    work_start_hour: int = Field(9, ge=0, le=23)
+    work_end_hour: int = Field(17, ge=1, le=24)
+    # How long a sent email waits for an answer before its one follow-up is drafted. Threads stop
+    # being checked for replies after 45 days, so the wait has to end well before that.
+    follow_up_after_business_days: int = Field(5, ge=1, le=20)
+    # LinkedIn allows 300 characters in a connection note, but free accounts get 200.
+    connection_note_chars: int = Field(200, ge=50, le=300)
+    # Once an application is approved or submitted, find people at the company and draft to the
+    # best two. The drafts still wait for review.
+    auto_suggest: bool = True
+
+    @model_validator(mode="after")
+    def _hours_ordered(self) -> Self:
+        if self.work_start_hour >= self.work_end_hour:
+            raise ValueError("work_start_hour must come before work_end_hour")
+        return self
 
 
 class Preferences(Schema):
@@ -37,6 +66,7 @@ class Preferences(Schema):
     remote_ok: bool = True
     min_fit_score: float = Field(0.6, ge=0.0, le=1.0)
     daily_caps: DailyCaps = DailyCaps()
+    outreach: Outreach = Outreach()
     # Daily caps reset at local midnight, not UTC midnight.
     timezone: str = "UTC"
 

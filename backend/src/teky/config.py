@@ -81,6 +81,16 @@ class Settings(BaseSettings):
     # job timeout, so a hung page is recorded as a failure instead of being cancelled.
     apply_deadline: float = 300.0
 
+    # Contact discovery. Each key is optional; without one that source (or Hunter verification)
+    # is skipped.
+    brave_api_key: SecretStr | None = None
+    github_token: SecretStr | None = None
+    hunter_api_key: SecretStr | None = None
+    contacts_max_pages: int = Field(8, ge=0)
+    contacts_github_max_users: int = Field(30, ge=0)
+    # Hunter bills per verification, so only the best-ranked guesses get one each run.
+    contacts_hunter_verify_limit: int = Field(5, ge=0)
+
     # Where notifications go; unset means the email in profile.yaml.
     notify_email: str | None = None
     # Local hour (in the preferences timezone) the daily digest goes out.

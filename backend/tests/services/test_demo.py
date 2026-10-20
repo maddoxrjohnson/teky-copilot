@@ -9,6 +9,7 @@ from teky.config import REPO_ROOT, Settings
 from teky.db.base import Base
 from teky.db.models import (
     Application,
+    Contact,
     Event,
     Job,
     OutreachDraft,
@@ -17,8 +18,8 @@ from teky.db.models import (
     ReviewItem,
 )
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, ReviewKind, ReviewStatus
-from teky.domain.outreach import OutreachStatus
+from teky.domain.enums import ApplicationChannel, ContactKind, ReviewKind, ReviewStatus
+from teky.domain.outreach import OutreachKind, OutreachStatus
 from teky.resume.models import TailoredSnapshot, load_master
 from teky.resume.pdf import page_count
 from teky.services import demo
@@ -96,14 +97,29 @@ async def test_seeds_a_dashboards_worth_of_data(db: AsyncSession, demo_settings:
 
     pending = list(await db.scalars(select(ReviewItem).where(ReviewItem.status == "pending")))
     assert sorted(item.kind for item in pending) == sorted(
-        [ReviewKind.APPLICATION, ReviewKind.NEEDS_HUMAN, ReviewKind.OUTREACH, ReviewKind.OUTREACH]
+        [ReviewKind.APPLICATION, ReviewKind.NEEDS_HUMAN, *[ReviewKind.OUTREACH] * 3]
     )
     drafts = list(await db.scalars(select(OutreachDraft)))
-    assert {d.status for d in drafts} == {OutreachStatus.PENDING_REVIEW}
+    assert sorted(d.status for d in drafts) == sorted(
+        [
+            *[OutreachStatus.PENDING_REVIEW] * 3,
+            OutreachStatus.SCHEDULED,
+            OutreachStatus.SENT,
+            OutreachStatus.REPLIED,
+            OutreachStatus.BOUNCED,
+        ]
+    )
+    [follow_up] = [d for d in drafts if d.follow_up_of_id is not None]
+    assert follow_up.kind is OutreachKind.FOLLOW_UP_EMAIL
+    assert any(d.violations for d in drafts)
     approved = await db.scalar(
         select(func.count()).where(ReviewItem.status == ReviewStatus.APPROVED)
     )
-    assert approved == 2
+    # Two applications, and the four emails that got past review.
+    assert approved == 6
+    assert {c.kind for c in await db.scalars(select(Contact))} == set(ContactKind) - {
+        ContactKind.OTHER
+    }
 
     submitted = apps[ApplicationStatus.SUBMITTED]
     moves = [
