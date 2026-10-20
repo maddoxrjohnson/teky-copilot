@@ -25,7 +25,9 @@ async def test_health_degraded_when_db_unreachable(settings: Settings) -> None:
     app = create_app(broken, queue=FakeQueue())
     async with (
         LifespanManager(app) as manager,
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=manager.app), base_url="http://t") as c,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=manager.app), base_url="http://localhost"
+        ) as c,
     ):
         resp = await c.get("/health")
     assert resp.status_code == 503

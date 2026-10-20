@@ -151,6 +151,11 @@
     return box ? [...box.querySelectorAll("[role=option]")].map(textOf).filter(Boolean) : [];
   };
 
+  // LinkedIn's "Select an option" carries itself as its value, so an empty value isn't enough.
+  const PLACEHOLDER = /^[-\s]*(?:select|choose|pick)\b|^-+$/i;
+  const isPlaceholder = (option, index) =>
+    option.value === "" || (index === 0 && PLACEHOLDER.test(clean(option.textContent)));
+
   const raw = [];
   const anchors = [];
   const push = (members, field) => {
@@ -199,7 +204,7 @@
     if (!usable(el)) continue;
 
     if (el.tagName === "SELECT") {
-      const options = [...el.options].filter((o) => o.value !== "" && !o.disabled);
+      const options = [...el.options].filter((o, i) => !o.disabled && !isPlaceholder(o, i));
       const chosen = options.filter((o) => o.selected).map(textOf);
       push([el], {
         key: keyFor(el),

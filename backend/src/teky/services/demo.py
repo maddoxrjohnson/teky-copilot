@@ -259,7 +259,17 @@ async def seed_demo(session: AsyncSession, settings: Settings) -> bool:
     await transition_application(session, submitted, ApplicationStatus.SUBMITTING)
     await transition_application(session, submitted, ApplicationStatus.SUBMITTED)
 
-    await _apply(session, copperleaf, ApplicationChannel.COPILOT)
+    # Handshake-only, so it waits for the user to fill it in with the browser extension.
+    copilot = await _apply(session, copperleaf, ApplicationChannel.COPILOT)
+    await _tailor(session, copilot, master, settings, tailored=False)
+    await transition_application(session, copilot, ApplicationStatus.PENDING_REVIEW)
+    review = await session.scalar(
+        select(ReviewItem).where(
+            ReviewItem.subject_id == copilot.id, ReviewItem.status == ReviewStatus.PENDING
+        )
+    )
+    assert review is not None
+    await resolve_review(session, review, ReviewStatus.APPROVED)
     passed = await _apply(session, northgate, matched=False)
     await transition_application(
         session,

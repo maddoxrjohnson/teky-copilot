@@ -16,6 +16,7 @@ from teky.api.deps import get_session
 from teky.config import Settings
 from teky.db.base import Base
 from teky.db.session import create_engine, create_sessionmaker
+from teky.llm.fake import FakeLLM
 from tests.database import alembic_config, recreate_database
 from tests.fakes import FakeQueue
 
@@ -67,10 +68,21 @@ def queue() -> FakeQueue:
 
 
 @pytest.fixture
+def llm() -> FakeLLM:
+    return FakeLLM()
+
+
+@pytest.fixture
+def api_settings(settings: Settings) -> Settings:
+    # Overridden by test modules that need the API configured differently.
+    return settings
+
+
+@pytest.fixture
 async def client(
-    settings: Settings, db: AsyncSession, queue: FakeQueue
+    api_settings: Settings, db: AsyncSession, queue: FakeQueue, llm: FakeLLM
 ) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(settings, queue=queue)
+    app = create_app(api_settings, queue=queue, llm=llm)
 
     # A savepoint per request, so a failing request undoes its own work and not the test's setup.
     async def session_override() -> AsyncIterator[AsyncSession]:
@@ -81,7 +93,7 @@ async def client(
     async with (
         LifespanManager(app) as manager,
         httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=manager.app), base_url="http://test"
+            transport=httpx.ASGITransport(app=manager.app), base_url="http://localhost"
         ) as client,
     ):
         yield client

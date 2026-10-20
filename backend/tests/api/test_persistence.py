@@ -23,7 +23,9 @@ async def test_a_request_commits_through_the_real_session(
     app = create_app(settings, queue=FakeQueue())
     async with (
         LifespanManager(app) as manager,
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=manager.app), base_url="http://t") as c,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=manager.app), base_url="http://localhost"
+        ) as c,
     ):
         created = await c.post("/api/applications", json={"job_id": str(job_id)})
         assert created.status_code == 201

@@ -10,10 +10,12 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException
 
+from teky.apply.profile import ProfileError, ProfileMissing
 from teky.db.base import Base
 from teky.domain.state import InvalidTransition
 from teky.preferences import PreferencesError, PreferencesMissing
 from teky.services.applying import AnswersLocked, InvalidAnswer
+from teky.services.copilot import NotQueued
 from teky.services.workflow import MissingResume, ReviewAlreadyResolved
 
 _UNIQUE_VIOLATION = "23505"
@@ -42,6 +44,9 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     AnswersLocked: (status.HTTP_409_CONFLICT, "answers_locked"),
     PreferencesMissing: (status.HTTP_404_NOT_FOUND, "preferences_missing"),
     PreferencesError: (status.HTTP_500_INTERNAL_SERVER_ERROR, "preferences_invalid"),
+    NotQueued: (status.HTTP_409_CONFLICT, "not_queued"),
+    ProfileMissing: (status.HTTP_404_NOT_FOUND, "profile_missing"),
+    ProfileError: (status.HTTP_500_INTERNAL_SERVER_ERROR, "profile_invalid"),
 }
 
 
@@ -53,10 +58,14 @@ async def get_or_404[M: Base](session: AsyncSession, model: type[M], entity_id: 
 
 
 def _error(
-    status_code: int, detail: str, code: str, extra: dict[str, Any] | None = None
+    status_code: int,
+    detail: str,
+    code: str,
+    extra: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body = {**jsonable_encoder(extra or {}), "detail": detail, "code": code}
-    return JSONResponse(body, status_code=status_code)
+    return JSONResponse(body, status_code=status_code, headers=headers)
 
 
 async def _domain_error(_: Request, exc: Exception) -> JSONResponse:
@@ -67,7 +76,9 @@ async def _domain_error(_: Request, exc: Exception) -> JSONResponse:
 async def _http_error(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, HTTPException)
     code = HTTPStatus(exc.status_code).phrase.lower().replace(" ", "_")
-    return _error(exc.status_code, str(exc.detail), code)
+    return _error(
+        exc.status_code, str(exc.detail), code, headers=dict(exc.headers) if exc.headers else None
+    )
 
 
 async def _validation_error(_: Request, exc: Exception) -> JSONResponse:

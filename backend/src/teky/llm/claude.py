@@ -63,6 +63,9 @@ class AnthropicLLM:
         system_block: BetaTextBlockParam = {"type": "text", "text": system}
         if cache_system:
             system_block["cache_control"] = {"type": "ephemeral"}
+        client = self.client
+        if client.api_key is None and client.auth_token is None and client.custom_auth is None:
+            raise LLMUnavailable("no Anthropic API key or login is set up")
         started = time.monotonic()
         try:
             response = await self.client.beta.messages.create(

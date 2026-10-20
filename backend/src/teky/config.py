@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     redis_url: RedisDsn = Field(default=RedisDsn("redis://localhost:6379/0"))
 
     web_origin: str = "http://localhost:3000"
+    # Chrome extension ids allowed to call the copilot API; empty allows any extension, which
+    # still needs a pairing token from the dashboard.
+    copilot_extension_ids: list[str] = []
 
     # Everything goes through a human until there is enough history to trust it.
     review_mode_apply: ReviewMode = "all"

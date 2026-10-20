@@ -131,6 +131,24 @@ async def test_api_errors_raise_after_the_sdk_gives_up() -> None:
         await ask(llm)
 
 
+async def test_no_key_or_login_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    client = anthropic.AsyncAnthropic(
+        api_key=None,
+        max_retries=0,
+        http_client=anthropic.DefaultAsyncHttpxClient(
+            transport=httpx2.MockTransport(lambda _: pytest.fail("sent without credentials"))
+        ),
+    )
+    if client.api_key or client.auth_token or client.custom_auth:
+        pytest.skip("a login profile supplied credentials")
+    llm = AnthropicLLM(Settings(_env_file=None), client=client)  # type: ignore[call-arg]
+
+    with pytest.raises(LLMUnavailable, match="no Anthropic API key"):
+        await ask(llm)
+
+
 async def test_logs_usage_and_cost() -> None:
     llm = make_llm(lambda _: httpx2.Response(200, json=message('{"value": 1, "reasons": []}')))
 

@@ -1,0 +1,873 @@
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.apply.answers import DraftAnswer, DraftAnswers
+from teky.config import REPO_ROOT, Settings
+from teky.db.models import (
+    Application,
+    Contact,
+    CopilotPairing,
+    Job,
+    OutreachDraft,
+    ResumeVersion,
+)
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ApplicationChannel, JobSource, OutreachChannel, ReviewStatus
+from teky.domain.outreach import OutreachStatus
+from teky.llm.base import LLMUnavailable
+from teky.llm.fake import FakeLLM
+from teky.preferences import load_preferences
+from teky.services.applying import SubmitOutcome, due_for_submit, submit_application
+from teky.services.jobs import upsert_company, upsert_job_from_source
+from teky.services.workflow import resolve_review, transition_application
+from tests.clients import client_with
+from tests.factories import events_for, make_application, posting, reviews_for
+from tests.resume.canned import FIXTURES, MASTER
+
+pytestmark = pytest.mark.db
+
+EXTENSION = "chrome-extension://" + "a" * 32
+LINKEDIN_ID = "4012345678"
+
+
+@pytest.fixture
+def api_settings(settings: Settings) -> Settings:
+    return settings.model_copy(
+        update={"profile_path": FIXTURES / "profile.yaml", "resume_path": MASTER}
+    )
+
+
+@pytest.fixture
+async def token(client: httpx.AsyncClient) -> str:
+    resp = await client.post("/api/copilot/pairings", json={"label": "laptop"})
+    assert resp.status_code == 201
+    value: str = resp.json()["token"]
+    return value
+
+
+def auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def board_job(
+    db: AsyncSession,
+    source: JobSource = JobSource.LINKEDIN,
+    external_id: str = LINKEDIN_ID,
+    url: str = f"https://www.linkedin.com/jobs/view/{LINKEDIN_ID}/",
+    *,
+    title: str = "Platform Engineer",
+    company: str = "Lumen Freight",
+) -> Job:
+    return await upsert_job_from_source(
+        db,
+        posting(
+            company_name=company,
+            title=title,
+            location="Columbus, OH",
+            apply_url=url,
+            source=source,
+            external_id=external_id,
+            url=url,
+            description="Build the platform.",
+        ),
+    )
+
+
+async def approved(
+    db: AsyncSession, tmp_path: Path, job: Job | None = None, *, pdf: bool = True
+) -> Application:
+    """A copilot application taken through tailoring and an approved review, as in real use."""
+    job = job or await board_job(db)
+    app = await make_application(
+        db, job, ApplicationStatus.TAILORED, channel=ApplicationChannel.COPILOT
+    )
+    if pdf:
+        path = tmp_path / f"{app.id}.pdf"
+        path.write_bytes(b"%PDF-1.7 tailored")
+        version = await db.get_one(ResumeVersion, app.resume_version_id)
+        version.pdf_path = str(path)
+    await transition_application(db, app, ApplicationStatus.PENDING_REVIEW)
+    [item] = await reviews_for(db, app.id, ReviewStatus.PENDING)
+    await resolve_review(db, item, ReviewStatus.APPROVED)
+    return app
+
+
+async def linkedin_draft(
+    db: AsyncSession,
+    body: str = "Hi Sam, I applied to the platform role and would love to connect.",
+    status: OutreachStatus = OutreachStatus.APPROVED,
+    channel: OutreachChannel = OutreachChannel.LINKEDIN,
+) -> OutreachDraft:
+    company = await upsert_company(db, "Lumen Freight")
+    contact = Contact(
+        company_id=company.id,
+        full_name="Sam Ortiz",
+        title="Engineering Manager",
+        linkedin_url="https://www.linkedin.com/in/sam-ortiz-example",
+        source="manual",
+        confidence=0.9,
+    )
+    db.add(contact)
+    await db.flush()
+    draft = OutreachDraft(contact_id=contact.id, channel=channel, status=status, body=body)
+    db.add(draft)
+    await db.flush()
+    return draft
+
+
+async def event_kinds(db: AsyncSession, entity_id: uuid.UUID) -> list[str]:
+    return [e.kind for e in await events_for(db, entity_id)]
+
+
+class TestPairing:
+    async def test_a_pairing_token_is_shown_once_and_stored_hashed(
+        self, client: httpx.AsyncClient, token: str
+    ) -> None:
+        listed = await client.get("/api/copilot/pairings")
+
+        assert listed.status_code == 200
+        [pairing] = listed.json()
+        assert pairing["label"] == "laptop"
+        assert "token" not in pairing
+        assert token not in listed.text
+        me = await client.get("/api/copilot/me", headers=auth(token))
+        assert me.status_code == 200
+        assert me.json() == {"ok": True, "pairing_id": pairing["id"]}
+        assert (await client.get("/api/copilot/pairings")).json()[0]["last_used_at"] is not None
+
+    async def test_a_revoked_token_stops_working(
+        self, client: httpx.AsyncClient, token: str
+    ) -> None:
+        [pairing] = (await client.get("/api/copilot/pairings")).json()
+
+        assert (await client.delete(f"/api/copilot/pairings/{pairing['id']}")).status_code == 204
+        assert (await client.delete(f"/api/copilot/pairings/{pairing['id']}")).status_code == 204
+
+        resp = await client.get("/api/copilot/me", headers=auth(token))
+        assert resp.status_code == 401
+        assert (await client.get("/api/copilot/pairings")).json()[0]["revoked_at"] is not None
+
+    async def test_revoking_an_unknown_pairing_is_a_404(self, client: httpx.AsyncClient) -> None:
+        assert (await client.delete(f"/api/copilot/pairings/{uuid.uuid4()}")).status_code == 404
+
+    @pytest.mark.parametrize(
+        "headers",
+        [{}, {"Authorization": "Bearer not-a-token"}, {"Authorization": "Basic dXNlcjpwdw=="}],
+    )
+    async def test_the_extension_endpoints_need_a_valid_token(
+        self, client: httpx.AsyncClient, headers: dict[str, str]
+    ) -> None:
+        for path in ("/api/copilot/me", "/api/copilot/queue", "/api/copilot/outreach/linkedin"):
+            resp = await client.get(path, headers=headers)
+            assert resp.status_code == 401, path
+            assert resp.json()["code"] == "unauthorized"
+            assert resp.headers["www-authenticate"] == "Bearer"
+
+
+async def test_the_queue_holds_only_approved_copilot_applications(
+    client: httpx.AsyncClient, db: AsyncSession, token: str, tmp_path: Path
+) -> None:
+    app = await approved(db, tmp_path)
+    await make_application(db, status=ApplicationStatus.APPROVED)
+    await make_application(
+        db, status=ApplicationStatus.PENDING_REVIEW, channel=ApplicationChannel.COPILOT
+    )
+
+    resp = await client.get("/api/copilot/queue", headers=auth(token))
+
+    assert resp.status_code == 200
+    [item] = resp.json()
+    assert item["application_id"] == str(app.id)
+    assert item["job"] == {
+        "title": "Platform Engineer",
+        "company": "Lumen Freight",
+        "location": "Columbus, OH",
+        "url": f"https://www.linkedin.com/jobs/view/{LINKEDIN_ID}/",
+        "platform": "linkedin",
+    }
+    assert item["resume_pdf_url"] == f"/api/copilot/applications/{app.id}/resume.pdf"
+    [review] = await reviews_for(db, app.id, ReviewStatus.APPROVED)
+    assert review.resolved_at is not None
+    assert datetime.fromisoformat(item["approved_at"]) == review.resolved_at
+
+
+def canonical(source: JobSource, external_id: str) -> str:
+    return {
+        JobSource.LINKEDIN: f"https://www.linkedin.com/jobs/view/{external_id}/",
+        JobSource.HANDSHAKE: f"https://app.joinhandshake.com/jobs/{external_id}",
+        JobSource.INDEED: f"https://www.indeed.com/viewjob?jk={external_id}",
+    }[source]
+
+
+class TestMatch:
+    @pytest.mark.parametrize(
+        ("source", "external_id", "page"),
+        [
+            (
+                JobSource.LINKEDIN,
+                LINKEDIN_ID,
+                f"https://www.linkedin.com/jobs/view/platform-engineer-at-lumen-{LINKEDIN_ID}/?trk=x",
+            ),
+            (
+                JobSource.LINKEDIN,
+                LINKEDIN_ID,
+                f"https://www.linkedin.com/jobs/search/?currentJobId={LINKEDIN_ID}&keywords=eng",
+            ),
+            (
+                JobSource.HANDSHAKE,
+                "9876543",
+                "https://northfield.joinhandshake.com/stu/jobs/9876543?searchId=abc",
+            ),
+            (JobSource.HANDSHAKE, "9876543", "https://app.joinhandshake.com/jobs/9876543/apply"),
+            (
+                JobSource.INDEED,
+                "0123456789abcdef",
+                "https://www.indeed.com/viewjob?jk=0123456789ABCDEF&from=serp",
+            ),
+            (
+                JobSource.INDEED,
+                "0123456789abcdef",
+                "https://ca.indeed.com/jobs?q=engineer&vjk=0123456789abcdef",
+            ),
+        ],
+    )
+    async def test_a_page_matches_by_the_job_id_in_its_url(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        tmp_path: Path,
+        source: JobSource,
+        external_id: str,
+        page: str,
+    ) -> None:
+        app = await approved(
+            db, tmp_path, await board_job(db, source, external_id, canonical(source, external_id))
+        )
+        other = "1111111111abcdef"
+        await approved(
+            db, tmp_path, await board_job(db, source, other, canonical(source, other), title="QA")
+        )
+
+        resp = await client.post(
+            "/api/copilot/match",
+            headers=auth(token),
+            json={"url": page, "title": "Something Else", "company": "Nobody"},
+        )
+
+        assert resp.status_code == 200
+        assert resp.json() == {"application_id": str(app.id), "confidence": 1.0}
+
+    async def test_without_a_job_id_a_close_title_and_company_match(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str, tmp_path: Path
+    ) -> None:
+        app = await approved(db, tmp_path)
+        await approved(
+            db, tmp_path, await board_job(db, external_id="4099999999", title="Data Engineer")
+        )
+
+        resp = await client.post(
+            "/api/copilot/match",
+            headers=auth(token),
+            json={
+                "url": "https://www.linkedin.com/feed/",
+                "title": "Platform engineer",
+                "company": "Lumen Freight, Inc.",
+            },
+        )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["application_id"] == str(app.id)
+        assert 0.85 <= body["confidence"] < 1.0
+
+    async def test_a_page_with_another_job_id_never_falls_back_to_the_title(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str, tmp_path: Path
+    ) -> None:
+        await approved(db, tmp_path)
+
+        resp = await client.post(
+            "/api/copilot/match",
+            headers=auth(token),
+            json={
+                "url": "https://www.linkedin.com/jobs/view/4000000456/",
+                "title": "Platform Engineer",
+                "company": "Lumen Freight",
+            },
+        )
+
+        assert resp.status_code == 404
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"url": "https://www.linkedin.com/jobs/view/4000000001/"},
+            {"url": "https://www.linkedin.com/feed/", "title": "Platform Engineer"},
+            {
+                "url": "https://www.linkedin.com/feed/",
+                "title": "Senior Staff Platform Engineer II",
+                "company": "Lumen Freight",
+            },
+            {
+                "url": "https://www.linkedin.com/feed/",
+                "title": "Platform Engineer",
+                "company": "Acme",
+            },
+        ],
+    )
+    async def test_no_good_match_is_a_404(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        tmp_path: Path,
+        body: dict[str, str],
+    ) -> None:
+        await approved(db, tmp_path)
+
+        resp = await client.post("/api/copilot/match", headers=auth(token), json=body)
+
+        assert resp.status_code == 404
+
+    async def test_an_application_still_in_review_is_never_matched(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        await make_application(
+            db,
+            await board_job(db),
+            ApplicationStatus.PENDING_REVIEW,
+            channel=ApplicationChannel.COPILOT,
+        )
+
+        resp = await client.post(
+            "/api/copilot/match",
+            headers=auth(token),
+            json={"url": f"https://www.linkedin.com/jobs/view/{LINKEDIN_ID}/"},
+        )
+
+        assert resp.status_code == 404
+
+
+FIELDS = [
+    {"key": "#first", "label": "First name", "kind": "text", "required": True},
+    {"key": "#resume", "label": "Resume", "kind": "file", "required": True},
+    {"key": "#why", "label": "Why do you want to work here?", "kind": "textarea"},
+    {"key": "#clearance", "label": "Do you hold a security clearance?", "kind": "text"},
+]
+
+
+class TestAnswers:
+    async def test_fields_are_answered_from_the_profile_then_the_llm(
+        self,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        tmp_path: Path,
+        llm: FakeLLM,
+    ) -> None:
+        app = await approved(db, tmp_path)
+        llm.add(
+            DraftAnswers,
+            DraftAnswers(
+                answers=[
+                    DraftAnswer(
+                        field_key="#why",
+                        value="I like freight.",
+                        confidence=0.9,
+                        rationale="resume",
+                    ),
+                    DraftAnswer(
+                        field_key="#clearance",
+                        value="needs_human",
+                        confidence=0.0,
+                        rationale="not stated",
+                    ),
+                ]
+            ),
+        )
+
+        resp = await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": FIELDS},
+        )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        by_key = {a["field_key"]: a for a in body["answers"]}
+        assert by_key["#first"]["value"] == "Jordan"
+        assert by_key["#first"]["source"] == "profile"
+        assert by_key["#resume"]["value"] == {
+            "kind": "resume",
+            "path": str(tmp_path / f"{app.id}.pdf"),
+        }
+        assert by_key["#why"]["source"] == "llm"
+        assert by_key["#why"]["confidence"] == 0.6
+        assert [u["field_key"] for u in body["unanswered"]] == ["#clearance"]
+        [call] = llm.calls_for(DraftAnswers)
+        assert "Lumen Freight" in call.messages[0]["content"]
+        [event] = [e for e in await events_for(db, app.id) if e.kind == "copilot_answers"]
+        assert event.payload["answered"] == 3
+        assert event.payload["unanswered"] == 1
+
+    async def test_an_llm_outage_still_returns_the_profile_answers(
+        self,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        tmp_path: Path,
+        llm: FakeLLM,
+    ) -> None:
+        app = await approved(db, tmp_path)
+        llm.add(DraftAnswers, LLMUnavailable("overloaded"))
+
+        resp = await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": FIELDS},
+        )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert {a["field_key"] for a in body["answers"]} == {"#first", "#resume"}
+        assert {u["field_key"] for u in body["unanswered"]} == {"#why", "#clearance"}
+
+    @pytest.mark.parametrize(
+        ("status", "channel"),
+        [
+            (ApplicationStatus.PENDING_REVIEW, ApplicationChannel.COPILOT),
+            (ApplicationStatus.SUBMITTED, ApplicationChannel.COPILOT),
+            (ApplicationStatus.APPROVED, ApplicationChannel.ATS),
+        ],
+    )
+    async def test_only_approved_copilot_applications_are_answered(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        llm: FakeLLM,
+        status: ApplicationStatus,
+        channel: ApplicationChannel,
+    ) -> None:
+        app = await make_application(db, status=status, channel=channel)
+
+        resp = await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": FIELDS},
+        )
+
+        assert resp.status_code == 409
+        assert resp.json()["code"] == "not_queued"
+        assert llm.calls == []
+
+
+async def test_the_approved_resume_pdf_downloads_with_the_token(
+    client: httpx.AsyncClient, db: AsyncSession, token: str, tmp_path: Path
+) -> None:
+    app = await approved(db, tmp_path)
+    path = f"/api/copilot/applications/{app.id}/resume.pdf"
+
+    resp = await client.get(path, headers=auth(token))
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/pdf"
+    assert resp.content == b"%PDF-1.7 tailored"
+    assert resp.headers["content-disposition"].endswith("''Jordan%20Rivera%20Resume.pdf")
+    assert (await client.get(path)).status_code == 401
+
+
+async def test_an_approved_application_without_a_pdf_is_a_404(
+    client: httpx.AsyncClient, db: AsyncSession, token: str, tmp_path: Path
+) -> None:
+    app = await approved(db, tmp_path, pdf=False)
+
+    queue = (await client.get("/api/copilot/queue", headers=auth(token))).json()
+    resp = await client.get(f"/api/copilot/applications/{app.id}/resume.pdf", headers=auth(token))
+
+    assert queue[0]["resume_pdf_url"] is None
+    assert resp.status_code == 404
+
+
+async def test_a_fill_is_recorded_without_moving_the_application(
+    client: httpx.AsyncClient, db: AsyncSession, token: str, tmp_path: Path
+) -> None:
+    app = await approved(db, tmp_path)
+
+    resp = await client.post(
+        f"/api/copilot/applications/{app.id}/filled",
+        headers=auth(token),
+        json={"filled": 7, "flagged": 2, "page_url": "https://www.linkedin.com/jobs/view/1/"},
+    )
+
+    assert resp.status_code == 204
+    await db.refresh(app)
+    assert app.status is ApplicationStatus.APPROVED
+    [event] = [e for e in await events_for(db, app.id) if e.kind == "copilot_filled"]
+    assert event.payload["filled"] == 7
+    assert event.payload["flagged"] == 2
+
+
+class TestSubmitted:
+    async def test_confirming_a_submit_moves_it_to_submitted_once(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str, tmp_path: Path
+    ) -> None:
+        app = await approved(db, tmp_path)
+        path = f"/api/copilot/applications/{app.id}/submitted"
+
+        first = await client.post(path, headers=auth(token))
+        again = await client.post(path, headers=auth(token))
+
+        assert first.status_code == again.status_code == 200
+        assert first.json()["status"] == "submitted"
+        assert first.json()["submitted_at"] is not None
+        assert first.json()["applied_at"] is not None
+        assert again.json() == first.json()
+        kinds = await event_kinds(db, app.id)
+        assert kinds.count("copilot_submitted") == 1
+        moves = [
+            (e.payload["to"], e.payload["actor"])
+            for e in await events_for(db, app.id)
+            if e.kind == "status_changed"
+        ][-2:]
+        assert moves == [("submitting", "human"), ("submitted", "human")]
+        listed = await client.get("/api/copilot/queue", headers=auth(token))
+        assert listed.json() == []
+
+    @pytest.mark.parametrize(
+        ("status", "channel"),
+        [
+            (ApplicationStatus.PENDING_REVIEW, ApplicationChannel.COPILOT),
+            (ApplicationStatus.APPROVED, ApplicationChannel.ATS),
+            (ApplicationStatus.SUBMITTED, ApplicationChannel.ATS),
+        ],
+    )
+    async def test_only_an_approved_copilot_application_can_be_confirmed(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        status: ApplicationStatus,
+        channel: ApplicationChannel,
+    ) -> None:
+        app = await make_application(db, status=status, channel=channel)
+
+        resp = await client.post(
+            f"/api/copilot/applications/{app.id}/submitted", headers=auth(token)
+        )
+
+        assert resp.status_code == 409
+        await db.refresh(app)
+        assert app.status is status
+
+    async def test_confirming_an_unknown_application_is_a_404(
+        self, client: httpx.AsyncClient, token: str
+    ) -> None:
+        resp = await client.post(
+            f"/api/copilot/applications/{uuid.uuid4()}/submitted", headers=auth(token)
+        )
+        assert resp.status_code == 404
+
+
+class TestDashboard:
+    async def test_the_dashboard_sees_the_queue_without_a_token(
+        self, client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+    ) -> None:
+        app = await approved(db, tmp_path)
+        await make_application(db, status=ApplicationStatus.APPROVED)
+
+        resp = await client.get("/api/copilot/waiting")
+
+        assert resp.status_code == 200
+        [item] = resp.json()
+        assert item["application_id"] == str(app.id)
+        assert item["job"]["url"] == f"https://www.linkedin.com/jobs/view/{LINKEDIN_ID}/"
+        assert item["resume_pdf_url"] == f"/api/resume-versions/{app.resume_version_id}/pdf"
+        pdf = await client.get(item["resume_pdf_url"])
+        assert pdf.status_code == 200
+        assert pdf.content == b"%PDF-1.7 tailored"
+
+    async def test_marking_it_submitted_on_the_dashboard_matches_the_extension(
+        self, client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+    ) -> None:
+        app = await approved(db, tmp_path)
+        path = f"/api/copilot/waiting/{app.id}/submitted"
+
+        first = await client.post(path, json={})
+        again = await client.post(path, json={})
+
+        assert first.status_code == again.status_code == 200
+        assert first.json()["status"] == "submitted"
+        assert first.json()["applied_at"] is not None
+        assert again.json() == first.json()
+        [event] = [e for e in await events_for(db, app.id) if e.kind == "copilot_submitted"]
+        assert event.payload == {"pairing_id": None}
+        assert (await client.get("/api/copilot/waiting")).json() == []
+
+    async def test_only_an_approved_copilot_application_can_be_marked(
+        self, client: httpx.AsyncClient, db: AsyncSession
+    ) -> None:
+        app = await make_application(db, status=ApplicationStatus.APPROVED)
+
+        resp = await client.post(f"/api/copilot/waiting/{app.id}/submitted", json={})
+
+        assert resp.status_code == 409
+        assert resp.json()["code"] == "not_queued"
+
+
+async def test_approved_copilot_applications_never_reach_the_ats_submitter(
+    client: httpx.AsyncClient, db: AsyncSession, settings: Settings, tmp_path: Path
+) -> None:
+    app = await approved(db, tmp_path)
+    prefs = load_preferences(REPO_ROOT / "preferences.example.yaml")
+
+    def no_browser(_: uuid.UUID) -> object:
+        raise AssertionError("the ATS submitter opened a browser for a copilot application")
+
+    assert app.id not in await due_for_submit(db, prefs=prefs)
+    outcome = await submit_application(
+        async_sessionmaker(
+            bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+        ),
+        app.id,
+        settings=settings,
+        prefs=prefs,
+        open_workspace=no_browser,  # type: ignore[arg-type]
+        adapter_for=no_browser,  # type: ignore[arg-type]
+    )
+    assert outcome is SubmitOutcome.SKIPPED
+    await db.refresh(app)
+    assert app.status is ApplicationStatus.APPROVED
+    assert app.applied_at is None
+
+
+class TestOutreach:
+    async def test_only_approved_linkedin_drafts_are_listed(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        short = await linkedin_draft(db)
+        long = await linkedin_draft(db, body="x" * 301)
+        await linkedin_draft(db, status=OutreachStatus.PENDING_REVIEW)
+        await linkedin_draft(db, channel=OutreachChannel.EMAIL)
+
+        resp = await client.get("/api/copilot/outreach/linkedin", headers=auth(token))
+
+        assert resp.status_code == 200
+        items = {item["draft_id"]: item for item in resp.json()}
+        assert set(items) == {str(short.id), str(long.id)}
+        assert items[str(short.id)] == {
+            "draft_id": str(short.id),
+            "contact": {
+                "name": "Sam Ortiz",
+                "title": "Engineering Manager",
+                "company": "Lumen Freight",
+                "profile_url": "https://www.linkedin.com/in/sam-ortiz-example",
+            },
+            "body": short.body,
+            "note_fits": True,
+        }
+        assert items[str(long.id)]["note_fits"] is False
+
+    async def test_inserting_is_recorded_and_sending_marks_it_sent_once(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        draft = await linkedin_draft(db)
+
+        inserted = await client.post(
+            f"/api/copilot/outreach/{draft.id}/inserted", headers=auth(token)
+        )
+        sent = await client.post(f"/api/copilot/outreach/{draft.id}/sent", headers=auth(token))
+        again = await client.post(f"/api/copilot/outreach/{draft.id}/sent", headers=auth(token))
+
+        assert inserted.status_code == 204
+        assert sent.status_code == again.status_code == 200
+        assert sent.json()["status"] == "sent"
+        assert sent.json()["sent_at"] is not None
+        assert again.json() == sent.json()
+        kinds = await event_kinds(db, draft.id)
+        assert kinds.count("copilot_inserted") == 1
+        assert kinds.count("copilot_sent") == 1
+        assert (
+            await client.get("/api/copilot/outreach/linkedin", headers=auth(token))
+        ).json() == []
+        assert (
+            await client.post(f"/api/copilot/outreach/{draft.id}/inserted", headers=auth(token))
+        ).status_code == 409
+
+    @pytest.mark.parametrize(
+        ("status", "channel"),
+        [
+            (OutreachStatus.PENDING_REVIEW, OutreachChannel.LINKEDIN),
+            (OutreachStatus.APPROVED, OutreachChannel.EMAIL),
+        ],
+    )
+    async def test_only_approved_linkedin_drafts_can_be_sent(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        status: OutreachStatus,
+        channel: OutreachChannel,
+    ) -> None:
+        draft = await linkedin_draft(db, status=status, channel=channel)
+
+        resp = await client.post(f"/api/copilot/outreach/{draft.id}/sent", headers=auth(token))
+
+        assert resp.status_code == 409
+        await db.refresh(draft)
+        assert draft.status is status
+        assert draft.sent_at is None
+
+
+def preflight(origin: str, method: str = "GET") -> dict[str, str]:
+    return {
+        "Origin": origin,
+        "Access-Control-Request-Method": method,
+        "Access-Control-Request-Headers": "authorization,content-type",
+    }
+
+
+class TestCORS:
+    async def test_an_extension_may_call_the_copilot_api(self, client: httpx.AsyncClient) -> None:
+        resp = await client.options("/api/copilot/queue", headers=preflight(EXTENSION))
+
+        assert resp.status_code == 200
+        assert resp.headers["access-control-allow-origin"] == EXTENSION
+        assert "authorization" in resp.headers["access-control-allow-headers"].lower()
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/copilot/pairings",
+            "/api/copilot/waiting",
+            "/api/applications",
+            "/api/review-items",
+        ],
+    )
+    async def test_an_extension_may_not_call_anything_else(
+        self, client: httpx.AsyncClient, settings: Settings, path: str
+    ) -> None:
+        refused = await client.options(path, headers=preflight(EXTENSION, "POST"))
+        dashboard = await client.options(path, headers=preflight(settings.web_origin, "POST"))
+
+        assert refused.status_code == 400
+        assert "access-control-allow-origin" not in refused.headers
+        assert dashboard.status_code == 200
+        assert dashboard.headers["access-control-allow-origin"] == settings.web_origin
+
+    async def test_web_pages_may_not_call_the_copilot_api(self, client: httpx.AsyncClient) -> None:
+        resp = await client.options(
+            "/api/copilot/queue", headers=preflight("https://www.linkedin.com")
+        )
+        assert resp.status_code == 400
+
+    async def test_the_extension_can_read_the_resume_file_name(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str, tmp_path: Path
+    ) -> None:
+        app = await approved(db, tmp_path)
+
+        resp = await client.get(
+            f"/api/copilot/applications/{app.id}/resume.pdf",
+            headers=auth(token) | {"Origin": EXTENSION},
+        )
+
+        assert resp.headers["access-control-expose-headers"] == "Content-Disposition"
+
+    async def test_an_allowlist_limits_which_extensions(self, settings: Settings) -> None:
+        allowed = "chrome-extension://" + "b" * 32
+        configured = settings.model_copy(update={"copilot_extension_ids": ["b" * 32]})
+        async with client_with(configured) as client:
+            ok = await client.options("/api/copilot/me", headers=preflight(allowed))
+            other = await client.options("/api/copilot/me", headers=preflight(EXTENSION))
+
+        assert ok.status_code == 200
+        assert other.status_code == 400
+
+
+async def test_tokens_are_never_stored(client: httpx.AsyncClient, db: AsyncSession) -> None:
+    resp = await client.post("/api/copilot/pairings", json={})
+    token = resp.json()["token"]
+    pairing = await db.get_one(CopilotPairing, uuid.UUID(resp.json()["id"]))
+    assert pairing.token_hash != token
+    assert len(pairing.token_hash) == 64
+    assert pairing.label is None
+    assert pairing.created_at <= datetime.now(UTC)
+
+
+class TestDashboardOnly:
+    @pytest.mark.parametrize("origin", [EXTENSION, "https://evil.example", "null"])
+    async def test_other_origins_cannot_pair_or_mark_submitted(
+        self, client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path, origin: str
+    ) -> None:
+        app = await approved(db, tmp_path)
+        headers = {"Origin": origin}
+
+        pair = await client.post("/api/copilot/pairings", json={}, headers=headers)
+        listed = await client.get("/api/copilot/pairings", headers=headers)
+        marked = await client.post(
+            f"/api/copilot/waiting/{app.id}/submitted", json={}, headers=headers
+        )
+        waiting = await client.get("/api/copilot/waiting", headers=headers)
+
+        assert pair.status_code == listed.status_code == marked.status_code == 403
+        assert waiting.status_code == 403
+        assert await db.scalar(select(func.count()).select_from(CopilotPairing)) == 0
+        await db.refresh(app)
+        assert app.status is ApplicationStatus.APPROVED
+
+    async def test_a_revoke_from_another_origin_is_refused(
+        self, client: httpx.AsyncClient, token: str
+    ) -> None:
+        [pairing] = (await client.get("/api/copilot/pairings")).json()
+
+        resp = await client.delete(
+            f"/api/copilot/pairings/{pairing['id']}", headers={"Origin": EXTENSION}
+        )
+
+        assert resp.status_code == 403
+        assert (await client.get("/api/copilot/me", headers=auth(token))).status_code == 200
+
+    async def test_the_dashboard_origin_is_allowed(
+        self, client: httpx.AsyncClient, settings: Settings
+    ) -> None:
+        resp = await client.post(
+            "/api/copilot/pairings", json={}, headers={"Origin": settings.web_origin}
+        )
+
+        assert resp.status_code == 201
+
+    @pytest.mark.parametrize(
+        "content_type", [None, "text/plain", "application/x-www-form-urlencoded"]
+    )
+    async def test_writes_must_be_json_so_they_always_preflight(
+        self, client: httpx.AsyncClient, content_type: str | None
+    ) -> None:
+        headers = {"Content-Type": content_type} if content_type else {}
+
+        resp = await client.post("/api/copilot/pairings", content=b"", headers=headers)
+
+        assert resp.status_code == 415
+        assert (await client.get("/api/copilot/pairings")).json() == []
+
+
+@pytest.mark.parametrize("host", ["evil.example", "localhost.evil.example", "10.0.0.5:8000"])
+async def test_a_rebound_host_is_refused(client: httpx.AsyncClient, host: str) -> None:
+    resp = await client.post("/api/copilot/pairings", json={}, headers={"Host": host})
+
+    assert resp.status_code == 400
+
+
+@pytest.mark.parametrize("host", ["localhost:8000", "127.0.0.1:8000", "[::1]:8000"])
+async def test_loopback_hosts_are_served(client: httpx.AsyncClient, host: str) -> None:
+    assert (await client.get("/health", headers={"Host": host})).status_code == 200

@@ -302,3 +302,14 @@ class Notification(UUIDPrimaryKey, TimestampMixin, Base):
     dedupe_key: Mapped[str | None] = mapped_column(String(200), unique=True)
     last_error: Mapped[str | None] = mapped_column(Text)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CopilotPairing(UUIDPrimaryKey, TimestampMixin, Base):
+    """A browser extension paired with this Teky; only the token's hash is kept."""
+
+    __tablename__ = "copilot_pairings"
+
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    label: Mapped[str | None] = mapped_column(String(100))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

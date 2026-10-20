@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.config import Settings
 from teky.db.session import session_scope
+from teky.llm.base import LLM
 from teky.worker.queue import JobQueue
 
 
@@ -24,6 +25,12 @@ def get_queue(request: Request) -> JobQueue:
     return queue
 
 
+def get_llm(request: Request) -> LLM:
+    llm: LLM = request.app.state.llm
+    return llm
+
+
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 QueueDep = Annotated[JobQueue, Depends(get_queue)]
+LLMDep = Annotated[LLM, Depends(get_llm)]

@@ -1,0 +1,366 @@
+"""The browser extension's side of Teky, for jobs that only exist on LinkedIn, Handshake or Indeed.
+
+Teky never visits those sites. The user opens the form in their own browser and the extension
+fills it from an approved application; the user clicks submit and tells Teky they did. Matching
+a page to an application uses only the URL and text the extension sends.
+"""
+
+import hashlib
+import re
+import secrets
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import structlog
+from rapidfuzz import fuzz
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from teky.apply.answers import AnswerSheet, Documents, JobContext, map_answers
+from teky.apply.form import FormField
+from teky.apply.profile import load_profile
+from teky.config import Settings
+from teky.db.models import (
+    Application,
+    Contact,
+    CopilotPairing,
+    Job,
+    OutreachDraft,
+    ResumeVersion,
+    ReviewItem,
+)
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import (
+    ApplicationChannel,
+    EntityType,
+    JobSource,
+    OutreachChannel,
+    ReviewStatus,
+)
+from teky.domain.jobs import normalize_company_name, normalize_text
+from teky.domain.outreach import OutreachStatus
+from teky.llm.base import LLM, LLMError
+from teky.resume.models import load_master
+from teky.services.events import record_event
+from teky.services.workflow import transition_application, transition_outreach
+
+log = structlog.get_logger()
+
+# LinkedIn cuts a connection request's note off at this many characters.
+NOTE_LIMIT = 300
+BOARDS = frozenset({JobSource.LINKEDIN, JobSource.HANDSHAKE, JobSource.INDEED})
+# Both the title and the company must be at least this close for a match without a job id.
+FUZZY_MIN = 0.85
+# Text alone can't tell two postings of the same role apart the way a job id can.
+FUZZY_MAX_CONFIDENCE = 0.9
+
+_LINKEDIN_VIEW = re.compile(r"/jobs/view/(?:[^/]*-)?(\d+)(?:/|$)")
+_HANDSHAKE_JOB = re.compile(r"/(?:jobs|job-search)/(\d+)(?:/|$)")
+_INDEED_KEY = re.compile(r"^[0-9a-f]{16}$")
+_DIGITS = re.compile(r"^\d+$")
+
+ListingKey = tuple[JobSource, str]
+
+
+class NotQueued(Exception):
+    """The application or draft isn't one the user has approved for the extension to fill."""
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+async def create_pairing(session: AsyncSession, label: str | None) -> tuple[CopilotPairing, str]:
+    token = secrets.token_urlsafe(32)
+    pairing = CopilotPairing(id=uuid.uuid4(), token_hash=hash_token(token), label=label)
+    session.add(pairing)
+    record_event(session, EntityType.COPILOT_PAIRING, pairing.id, "created", {"label": label})
+    await session.flush()
+    return pairing, token
+
+
+async def revoke_pairing(session: AsyncSession, pairing: CopilotPairing) -> None:
+    if pairing.revoked_at is not None:
+        return
+    pairing.revoked_at = datetime.now(UTC)
+    record_event(session, EntityType.COPILOT_PAIRING, pairing.id, "revoked")
+    await session.flush()
+
+
+async def authenticate(session: AsyncSession, token: str) -> CopilotPairing | None:
+    pairing = await session.scalar(
+        select(CopilotPairing).where(
+            CopilotPairing.token_hash == hash_token(token), CopilotPairing.revoked_at.is_(None)
+        )
+    )
+    if pairing is not None:
+        pairing.last_used_at = datetime.now(UTC)
+    return pairing
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").lower().rstrip(".")
+
+
+def _on(host: str, domain: str) -> bool:
+    return host == domain or host.endswith("." + domain)
+
+
+def _linkedin(path: str, params: dict[str, list[str]]) -> str | None:
+    if match := _LINKEDIN_VIEW.search(path):
+        return match.group(1)
+    # Search results and collections show the selected job beside the list.
+    return next((v for v in params.get("currentJobId", []) if _DIGITS.match(v)), None)
+
+
+def _handshake(path: str) -> str | None:
+    match = _HANDSHAKE_JOB.search(path)
+    return match.group(1) if match else None
+
+
+def _indeed(params: dict[str, list[str]]) -> str | None:
+    values = [v.lower() for name in ("jk", "vjk") for v in params.get(name, [])]
+    return next((v for v in values if _INDEED_KEY.match(v)), None)
+
+
+def listing_key(url: str) -> ListingKey | None:
+    """The board and job id a listing or application page URL points at."""
+    parts = urlsplit(url)
+    host = _host(url)
+    params = parse_qs(parts.query)
+    found: tuple[JobSource, str | None]
+    if _on(host, "linkedin.com"):
+        found = JobSource.LINKEDIN, _linkedin(parts.path, params)
+    elif _on(host, "joinhandshake.com"):
+        found = JobSource.HANDSHAKE, _handshake(parts.path)
+    # Indeed runs a site per country: indeed.com, ca.indeed.com, indeed.co.uk, ...
+    elif "indeed" in host.split("."):
+        found = JobSource.INDEED, _indeed(params)
+    else:
+        return None
+    source, job_id = found
+    return (source, job_id) if job_id else None
+
+
+@dataclass(frozen=True, slots=True)
+class Queued:
+    app: Application
+    approved_at: datetime
+    pdf_path: str | None
+
+    @property
+    def job(self) -> Job:
+        return self.app.job
+
+    @property
+    def platform(self) -> JobSource | None:
+        platforms = self.job.platforms
+        return next((p for p in platforms if p in BOARDS), platforms[0] if platforms else None)
+
+    @property
+    def listing_url(self) -> str:
+        platform = self.platform
+        url = next((s.url for s in self.job.sources if s.source is platform), None)
+        return url or self.job.apply_url
+
+    @property
+    def keys(self) -> set[ListingKey]:
+        keys = {(s.source, s.external_id.lower()) for s in self.job.sources if s.source in BOARDS}
+        for url in [self.job.apply_url, *(s.url for s in self.job.sources)]:
+            if (key := listing_key(url)) is not None:
+                keys.add(key)
+        return keys
+
+
+def _ready(app: Application) -> bool:
+    return app.channel is ApplicationChannel.COPILOT and app.status is ApplicationStatus.APPROVED
+
+
+async def queued_applications(
+    session: AsyncSession, application_id: uuid.UUID | None = None
+) -> list[Queued]:
+    """Approved copilot applications waiting for the user, oldest approval first."""
+    approved_at = (
+        select(func.max(ReviewItem.resolved_at))
+        .where(ReviewItem.subject_id == Application.id, ReviewItem.status == ReviewStatus.APPROVED)
+        .correlate(Application)
+        .scalar_subquery()
+    )
+    stmt = (
+        select(Application, approved_at, ResumeVersion.pdf_path)
+        .outerjoin(ResumeVersion, ResumeVersion.id == Application.resume_version_id)
+        .where(
+            Application.channel == ApplicationChannel.COPILOT,
+            Application.status == ApplicationStatus.APPROVED,
+        )
+        .options(
+            selectinload(Application.job).selectinload(Job.company),
+            selectinload(Application.job).selectinload(Job.sources),
+        )
+        .order_by(func.coalesce(approved_at, Application.updated_at), Application.id)
+    )
+    if application_id is not None:
+        stmt = stmt.where(Application.id == application_id)
+    rows = await session.execute(stmt)
+    return [Queued(app, when or app.updated_at, pdf) for app, when, pdf in rows]
+
+
+async def queued_application(session: AsyncSession, application_id: uuid.UUID) -> Queued:
+    found = await queued_applications(session, application_id)
+    if not found:
+        raise NotQueued(f"application {application_id} isn't an approved copilot application")
+    return found[0]
+
+
+def _closeness(queued: Queued, title: str, company: str) -> float:
+    title_score = fuzz.token_sort_ratio(normalize_text(title), normalize_text(queued.job.title))
+    company_score = fuzz.ratio(
+        normalize_company_name(company), normalize_company_name(queued.job.company.name)
+    )
+    return min(title_score, company_score) / 100
+
+
+def match_listing(
+    queued: Sequence[Queued], url: str, title: str | None, company: str | None
+) -> tuple[Queued, float] | None:
+    if (key := listing_key(url)) is not None:
+        # A page with a job id that isn't queued is another posting, however alike it reads.
+        return next(((item, 1.0) for item in queued if key in item.keys), None)
+    if not title or not company or not queued:
+        return None
+    score, best = max(
+        ((_closeness(item, title, company), item) for item in queued), key=lambda pair: pair[0]
+    )
+    if score < FUZZY_MIN:
+        return None
+    return best, round(min(score, FUZZY_MAX_CONFIDENCE), 2)
+
+
+async def answer_fields(
+    session: AsyncSession,
+    queued: Queued,
+    fields: Sequence[FormField],
+    *,
+    settings: Settings,
+    llm: LLM | None,
+    pairing_id: uuid.UUID,
+) -> AnswerSheet:
+    profile = load_profile(settings.profile_path)
+    master = load_master(settings.resume_path) if settings.resume_path.is_file() else None
+    job = queued.job
+    context = JobContext(
+        title=job.title, company=job.company.name, description=job.description or ""
+    )
+    documents = Documents(resume=Path(queued.pdf_path) if queued.pdf_path else None)
+
+    async def answer(with_llm: LLM | None) -> AnswerSheet:
+        return await map_answers(
+            fields,
+            profile,
+            master=master,
+            documents=documents,
+            job=context,
+            llm=with_llm,
+            model=settings.llm_model_smart,
+        )
+
+    try:
+        sheet = await answer(llm)
+    except LLMError:
+        # The user is looking at the form right now; the profile's answers still help.
+        log.exception("copilot.llm_failed", application_id=str(queued.app.id))
+        sheet = await answer(None)
+    record_event(
+        session,
+        EntityType.APPLICATION,
+        queued.app.id,
+        "copilot_answers",
+        {
+            "fields": len(fields),
+            "answered": len(sheet.answers),
+            "unanswered": len(sheet.unanswered),
+            "pairing_id": str(pairing_id),
+        },
+    )
+    return sheet
+
+
+async def confirm_submitted(
+    session: AsyncSession, app: Application, *, pairing_id: uuid.UUID | None
+) -> Application:
+    """The user clicked submit themself; asking again changes nothing. Without a pairing, they
+    said so on the dashboard instead of in the extension."""
+    await session.refresh(app, with_for_update=True)
+    if app.channel is ApplicationChannel.COPILOT and app.status is ApplicationStatus.SUBMITTED:
+        return app
+    if not _ready(app):
+        raise NotQueued(f"application {app.id} is {app.status}, not an approved copilot one")
+    app.applied_at = datetime.now(UTC)
+    record_event(
+        session,
+        EntityType.APPLICATION,
+        app.id,
+        "copilot_submitted",
+        {"pairing_id": str(pairing_id) if pairing_id else None},
+    )
+    reason = "submitted by the user through the copilot"
+    await transition_application(
+        session, app, ApplicationStatus.SUBMITTING, reason=reason, actor="human"
+    )
+    await transition_application(
+        session, app, ApplicationStatus.SUBMITTED, reason=reason, actor="human"
+    )
+    return app
+
+
+async def linkedin_drafts(
+    session: AsyncSession, draft_id: uuid.UUID | None = None
+) -> list[OutreachDraft]:
+    stmt = (
+        select(OutreachDraft)
+        .where(
+            OutreachDraft.channel == OutreachChannel.LINKEDIN,
+            OutreachDraft.status == OutreachStatus.APPROVED,
+        )
+        .options(selectinload(OutreachDraft.contact).selectinload(Contact.company))
+        .order_by(OutreachDraft.updated_at, OutreachDraft.id)
+    )
+    if draft_id is not None:
+        stmt = stmt.where(OutreachDraft.id == draft_id)
+    return list(await session.scalars(stmt))
+
+
+async def linkedin_draft(session: AsyncSession, draft_id: uuid.UUID) -> OutreachDraft:
+    found = await linkedin_drafts(session, draft_id)
+    if not found:
+        raise NotQueued(f"outreach draft {draft_id} isn't an approved LinkedIn draft")
+    return found[0]
+
+
+async def confirm_sent(
+    session: AsyncSession, draft: OutreachDraft, *, pairing_id: uuid.UUID
+) -> OutreachDraft:
+    """The user clicked send themself; asking again changes nothing."""
+    await session.refresh(draft, with_for_update=True)
+    linkedin = draft.channel is OutreachChannel.LINKEDIN
+    if linkedin and draft.status is OutreachStatus.SENT:
+        return draft
+    if not linkedin or draft.status is not OutreachStatus.APPROVED:
+        raise NotQueued(
+            f"outreach draft {draft.id} is {draft.status}, not an approved LinkedIn one"
+        )
+    record_event(
+        session, EntityType.OUTREACH, draft.id, "copilot_sent", {"pairing_id": str(pairing_id)}
+    )
+    return await transition_outreach(
+        session,
+        draft,
+        OutreachStatus.SENT,
+        reason="sent by the user through the copilot",
+        actor="human",
+    )

@@ -60,6 +60,7 @@ class EntityType(StrEnum):
     OUTREACH = "outreach"
     REVIEW_ITEM = "review_item"
     INGEST_RUN = "ingest_run"
+    COPILOT_PAIRING = "copilot_pairing"
 
 
 class NotificationKind(StrEnum):

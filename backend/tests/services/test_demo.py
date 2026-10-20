@@ -17,7 +17,7 @@ from teky.db.models import (
     ReviewItem,
 )
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ReviewKind, ReviewStatus
+from teky.domain.enums import ApplicationChannel, ReviewKind, ReviewStatus
 from teky.domain.outreach import OutreachStatus
 from teky.resume.models import TailoredSnapshot, load_master
 from teky.resume.pdf import page_count
@@ -73,9 +73,12 @@ async def test_seeds_a_dashboards_worth_of_data(db: AsyncSession, demo_settings:
         ApplicationStatus.PENDING_REVIEW,
         ApplicationStatus.NEEDS_HUMAN,
         ApplicationStatus.SUBMITTED,
-        ApplicationStatus.MATCHED,
+        ApplicationStatus.APPROVED,
         ApplicationStatus.REJECTED,
     }
+    copilot = apps[ApplicationStatus.APPROVED]
+    assert copilot.channel is ApplicationChannel.COPILOT
+    assert copilot.resume_version_id is not None
     assert apps[ApplicationStatus.NEEDS_HUMAN].failure_reason
 
     in_review = apps[ApplicationStatus.PENDING_REVIEW]
@@ -100,7 +103,7 @@ async def test_seeds_a_dashboards_worth_of_data(db: AsyncSession, demo_settings:
     approved = await db.scalar(
         select(func.count()).where(ReviewItem.status == ReviewStatus.APPROVED)
     )
-    assert approved == 1
+    assert approved == 2
 
     submitted = apps[ApplicationStatus.SUBMITTED]
     moves = [

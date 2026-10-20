@@ -14,6 +14,8 @@ async def client_with(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
     app = create_app(settings, queue=FakeQueue())
     async with (
         LifespanManager(app) as manager,
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=manager.app), base_url="http://t") as c,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=manager.app), base_url="http://localhost"
+        ) as c,
     ):
         yield c
