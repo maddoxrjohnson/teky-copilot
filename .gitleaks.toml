@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "synthetic alert emails carry fake tracking tokens"
+paths = ['''backend/tests/fixtures/emails/.*\.synthetic\.eml$''']
