@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.adapters.base import SubmitResult
 from teky.apply.answers import FileRef
+from teky.apply.browser import artifacts_for
 from teky.apply.form import FormField
 from teky.apply.profile import load_profile
 from teky.config import Settings
@@ -146,7 +147,12 @@ async def test_prepare_fills_the_form_and_puts_it_up_for_review(harness: Harness
     assert review.kind is ReviewKind.APPLICATION
     assert harness.adapter.opened == [FORM_URL]
     assert harness.adapter.submits == 0
-    assert harness.adapter.files[0].resume == harness.resume
+    # Uploaded under the applicant's name, not the stored file's hash.
+    uploaded = (
+        artifacts_for(harness.settings.artifacts_dir, app.id) / f"{profile.full_name} Resume.pdf"
+    )
+    assert harness.adapter.files[0].resume == uploaded
+    assert uploaded.read_bytes() == harness.resume.read_bytes()
 
     stored = await harness.form(app)
     assert stored.adapter == "fake"
@@ -157,7 +163,7 @@ async def test_prepare_fills_the_form_and_puts_it_up_for_review(harness: Harness
     assert answers["#first_name"].value == profile.legal_name.first
     assert answers["#email"].value == profile.email
     assert answers["#authorized"].value == "Yes"
-    assert answers["#resume"].value == FileRef(kind="resume", path=harness.resume)
+    assert answers["#resume"].value == FileRef(kind="resume", path=uploaded)
     # An optional question nothing answers stays blank rather than holding up review.
     assert [u.field_key for u in sheet.unanswered] == ["#heard"]
     assert stored.blockers == []

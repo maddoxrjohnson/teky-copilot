@@ -6,6 +6,7 @@ submit once the page reads back the same.
 """
 
 import asyncio
+import shutil
 import uuid
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
@@ -23,9 +24,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.adapters.base import Adapter, FieldFill, FillReport
 from teky.apply.answers import Answer, AnswerSheet, Documents, JobContext, Unanswered, map_answers
+from teky.apply.browser import artifacts_for
 from teky.apply.escalation import decide
 from teky.apply.form import FormField
-from teky.apply.profile import Schema, load_profile
+from teky.apply.profile import ProfileError, Schema, load_profile
 from teky.config import Settings
 from teky.db.locks import Lock
 from teky.db.models import Application, Company, Job, PreparedForm, ResumeVersion, ReviewItem
@@ -141,13 +143,14 @@ async def get_prepared(session: AsyncSession, application_id: uuid.UUID) -> Prep
     return form
 
 
-async def _target(session: AsyncSession, app: Application) -> _Target:
+async def _target(session: AsyncSession, app: Application, settings: Settings) -> _Target:
     job = await session.get_one(Job, app.job_id)
     company = await session.get_one(Company, job.company_id)
     resume = None
     if app.resume_version_id is not None:
         version = await session.get_one(ResumeVersion, app.resume_version_id)
-        resume = Path(version.pdf_path) if version.pdf_path else None
+        if version.pdf_path:
+            resume = _named_resume(Path(version.pdf_path), app.id, settings)
     return _Target(
         url=job.apply_url,
         job=JobContext(title=job.title, company=company.name, description=job.description or ""),
@@ -155,6 +158,20 @@ async def _target(session: AsyncSession, app: Application) -> _Target:
         status=app.status,
         resume_version_id=app.resume_version_id,
     )
+
+
+def _named_resume(pdf: Path, application_id: uuid.UUID, settings: Settings) -> Path:
+    # Stored resumes are named by hash, and the upload's file name is what a recruiter sees.
+    try:
+        name = f"{load_profile(settings.profile_path).full_name} Resume.pdf"
+    except ProfileError:
+        return pdf
+    if not pdf.is_file():
+        return pdf
+    named = artifacts_for(settings.artifacts_dir, application_id) / name
+    named.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(pdf, named)
+    return named
 
 
 async def _settle(
@@ -196,7 +213,7 @@ async def prepare_application(
             raise WrongChannel(app)
         if app.status not in PREPARABLE:
             raise InvalidTransition(app.status, ApplicationStatus.PENDING_REVIEW)
-        target = await _target(session, app)
+        target = await _target(session, app, settings)
 
     try:
         async with asyncio.timeout(settings.apply_deadline):
@@ -525,7 +542,7 @@ async def submit_application(
             return SubmitOutcome.NEEDS_HUMAN
         fields = form_fields(form)
         sheet = form_sheet(form)
-        target = await _target(session, app)
+        target = await _target(session, app, settings)
 
     try:
         async with asyncio.timeout(settings.apply_deadline):
