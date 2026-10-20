@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -112,10 +113,13 @@ async def transition_application(
     await _sync_review(session, app.id, APPLICATION_REVIEWS.get(to), reason, actor)
     if to is ApplicationStatus.NEEDS_HUMAN:
         # In the same transaction as the move, so the notification exists exactly when it happened.
+        # Getting stuck again on the same thing, say after preparing it once more, isn't news.
+        digest = hashlib.sha256((reason or "").encode()).hexdigest()[:16]
         await notify(
             session,
             NotificationKind.NEEDS_HUMAN,
             {"application_id": str(app.id), "reason": reason, "from": src},
+            dedupe_key=f"needs-human:{app.id}:{digest}",
         )
     await session.flush()
     return app

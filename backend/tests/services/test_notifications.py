@@ -79,6 +79,18 @@ async def test_needs_human_is_queued_in_the_same_transaction(db: AsyncSession) -
     assert note.payload == {"application_id": str(app.id), "reason": "captcha", "from": "tailored"}
 
 
+async def test_stuck_again_for_the_same_reason_sends_no_second_alert(db: AsyncSession) -> None:
+    app = await make_application(db, status=ApplicationStatus.TAILORED)
+
+    await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN, reason="captcha")
+    await transition_application(db, app, ApplicationStatus.TAILORED)
+    await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN, reason="captcha")
+    await transition_application(db, app, ApplicationStatus.TAILORED)
+    await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN, reason="login wall")
+
+    assert [n.payload["reason"] for n in await pending(db)] == ["captcha", "login wall"]
+
+
 async def test_other_moves_queue_nothing(db: AsyncSession) -> None:
     app = await make_application(db, status=ApplicationStatus.TAILORED)
     await transition_application(db, app, ApplicationStatus.PENDING_REVIEW)
