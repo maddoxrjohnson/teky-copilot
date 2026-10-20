@@ -1,3 +1,4 @@
+import re
 import uuid
 from collections import Counter
 from collections.abc import Iterator
@@ -7,6 +8,13 @@ from typing import Self
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+# `like this` marks a code span: monospace on the page, plain text everywhere else.
+CODE_SPAN = re.compile(r"`([^`]+)`")
+
+
+def plain_text(text: str) -> str:
+    return CODE_SPAN.sub(r"\1", text)
 
 
 class Schema(BaseModel):
@@ -52,6 +60,9 @@ class Experience(Schema):
     bullets: list[Fact] = Field(min_length=1)
 
 
+PROJECTS = "Projects"
+
+
 class Project(Schema):
     id: str
     name: str
@@ -60,7 +71,7 @@ class Project(Schema):
     start: str | None = None
     end: str | None = None
     # The heading it goes under, so course projects can sit apart from the rest.
-    section: str = "Projects"
+    section: str = PROJECTS
     bullets: list[Fact] = Field(min_length=1)
 
 
@@ -107,6 +118,10 @@ class MasterResume(Schema):
     def entries_by_id(self) -> dict[str, Entry]:
         return {entry.id: entry for entry in self.entries}
 
+    @cached_property
+    def extra_sections(self) -> dict[str, str]:
+        return {fact.id: title for title, facts in self.extras.items() for fact in facts}
+
 
 def load_master(path: Path) -> MasterResume:
     return MasterResume.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
@@ -128,6 +143,11 @@ class TailoredResume(Schema):
     job_id: uuid.UUID | None = None
     entries: list[TailoredEntry]
     skills: dict[str, list[str]]
+    # Ids of the extras facts to show, most relevant first; None shows every one in the master.
+    extras: list[str] | None = None
+    # How much each entry and extras fact matters to the job, 0 to 10. The one-page fit cuts
+    # the least relevant first, and falls back to a fixed order without scores.
+    relevance: dict[str, int] = {}
 
     @classmethod
     def from_master(cls, master: MasterResume, job_id: uuid.UUID | None = None) -> Self:
@@ -141,7 +161,11 @@ class TailoredResume(Schema):
                 for entry in master.entries
             ],
             skills=master.skills,
+            extras=list(master.extra_sections),
         )
+
+    def shown_extras(self, master: MasterResume) -> list[str]:
+        return list(master.extra_sections) if self.extras is None else self.extras
 
     @property
     def bullets(self) -> list[TailoredBullet]:
@@ -169,3 +193,5 @@ class TailoredSnapshot(Schema):
     bullets: list[BulletOutcome]
     dropped_fact_ids: list[str]
     dropped_entry_ids: list[str]
+    # Headings the fit emptied out entirely, such as Course Projects or Leadership.
+    dropped_sections: list[str] = []

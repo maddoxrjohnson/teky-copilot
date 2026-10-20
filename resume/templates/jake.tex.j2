@@ -84,6 +84,10 @@
 
 \renewcommand\labelitemii{$\vcenter{\hbox{\tiny$\bullet$}}$}
 
+((= List spacing can stretch but never shrink, so a page too full to fit doesn't squeeze onto one. =))
+\setlist[itemize,1]{topsep=9pt plus 3pt, partopsep=3pt plus 1pt, parsep=4.5pt plus 2pt, itemsep=4.5pt plus 2pt}
+\setlist[itemize,2]{topsep=4.5pt plus 2pt, partopsep=3pt plus 1pt, parsep=2pt plus 1pt, itemsep=2pt plus 1pt}
+
 \newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=0.15in, label={}]}
 \newcommand{\resumeSubHeadingListEnd}{\end{itemize}}
 \newcommand{\resumeItemListStart}{\begin{itemize}}

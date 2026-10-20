@@ -13,6 +13,7 @@ from teky.resume.models import (
     Schema,
     TailoredBullet,
     TailoredResume,
+    plain_text,
 )
 from teky.resume.structure import Placed, Violation, ViolationKind, lay_out
 
@@ -396,7 +397,7 @@ class Guard:
         terms.update(skill for skills in master.skills.values() for skill in skills)
         terms.update(tech for project in master.projects for tech in project.tech)
         for fact in master.facts.values():
-            terms.update(technical_tokens(fact.text))
+            terms.update(technical_tokens(plain_text(fact.text)))
         self.patterns = [(term, _term_pattern(term)) for term in sorted(terms)]
         self.content = {
             fact.id: content_words(fact.text) for entry in master.entries for fact in entry.bullets
@@ -445,32 +446,33 @@ def _tech(entry: Entry) -> list[str]:
 
 
 def is_rewritten(fact: Fact, text: str) -> bool:
-    return squash_spaces(fact.text) != squash_spaces(text)
+    return squash_spaces(plain_text(fact.text)) != squash_spaces(plain_text(text))
 
 
 def rewrite_violations(guard: Guard, entry: Entry, fact: Fact, text: str) -> list[Violation]:
     if not is_rewritten(fact, text):
         return []
     found: list[Violation] = []
+    source, text = plain_text(fact.text), plain_text(text)
 
     def flag(kind: ViolationKind, detail: str) -> None:
         found.append(Violation(fact.id, kind, detail))
 
-    numbers = [str(q) for q in new_quantities(fact.text, text)]
-    numbers += _added(_MAGNITUDES, fact.text, text)
+    numbers = [str(q) for q in new_quantities(source, text)]
+    numbers += _added(_MAGNITUDES, source, text)
     if numbers:
         flag(ViolationKind.NEW_NUMBER, f"numbers not in the fact: {', '.join(numbers)}")
-    if terms := guard.unsupported_terms(entry, fact.text, text):
+    if terms := guard.unsupported_terms(entry, source, text):
         flag(ViolationKind.NEW_TERM, f"terms not in the fact: {', '.join(terms)}")
-    if words := _added(_INFLATIONS, fact.text, text):
+    if words := _added(_INFLATIONS, source, text):
         flag(ViolationKind.SCOPE, f"scope or ownership not in the fact: {', '.join(words)}")
-    if words := _added(_NEGATIONS, fact.text, text):
+    if words := _added(_NEGATIONS, source, text):
         flag(ViolationKind.NEGATION, f"negation not in the fact: {', '.join(words)}")
     if problem := guard.foreign_content(fact, text):
         flag(ViolationKind.FOREIGN_CONTENT, problem)
-    longest = max(len(fact.text) * MAX_GROWTH, len(fact.text) + MAX_EXTRA_CHARS)
-    if not min(MIN_CHARS, len(fact.text)) <= len(text) <= longest:
-        flag(ViolationKind.LENGTH, f"{len(text)} characters against {len(fact.text)} in the fact")
+    longest = max(len(source) * MAX_GROWTH, len(source) + MAX_EXTRA_CHARS)
+    if not min(MIN_CHARS, len(source)) <= len(text) <= longest:
+        flag(ViolationKind.LENGTH, f"{len(text)} characters against {len(source)} in the fact")
     return found
 
 
@@ -541,7 +543,11 @@ async def judge_rewrites(
     if not pairs:
         return []
     items = [
-        {"fact_id": fact.id, "source_fact": fact.text, "rewrite": bullet.text}
+        {
+            "fact_id": fact.id,
+            "source_fact": plain_text(fact.text),
+            "rewrite": plain_text(bullet.text),
+        }
         for fact, bullet in pairs
     ]
     report = await llm.structured(

@@ -47,6 +47,35 @@ def small_master(**overrides: object) -> MasterResume:
     return MasterResume.model_validate(data)
 
 
+def _project(id: str, name: str, bullets: int, section: str = "Projects") -> dict[str, object]:
+    return {
+        "id": id,
+        "name": name,
+        "section": section,
+        "bullets": [{"id": f"proj.{id}.{i}", "text": f"{name} bullet {i}"} for i in range(bullets)],
+    }
+
+
+def full_master() -> MasterResume:
+    """small_master with every optional section the fit can cut from."""
+    return small_master(
+        education=[{"school": "Babbage College", "degree": "B.S. Mathematics", "end": "2022"}],
+        projects=[
+            _project("engine", "Analytical Engine", 1),
+            _project("loom", "Jacquard Loom", 2),
+            _project("compiler", "Toy Compiler", 2, "Course Projects"),
+            _project("shell", "Unix Shell", 1, "Course Projects"),
+        ],
+        extras={
+            "Leadership": [{"id": "lead.1", "text": "President, Chess Club"}],
+            "Additional Experience": [
+                {"id": "add.1", "text": "Barista, Corner Cafe"},
+                {"id": "add.2", "text": "Lifeguard, City Pool"},
+            ],
+        },
+    )
+
+
 def blank_pdf(path: Path, pages: int) -> Path:
     writer = PdfWriter()
     for _ in range(pages):

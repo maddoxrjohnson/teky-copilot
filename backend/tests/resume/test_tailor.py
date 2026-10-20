@@ -13,20 +13,25 @@ from teky.resume.tailor import (
     TailorDraft,
     TailorError,
     TailorResult,
+    master_prompt,
     tailor_resume,
     tailor_system,
+    to_tailored,
 )
 from teky.resume.verify import RewriteVerdicts, find_violations
 from tests.resume.canned import (
     COMPANY,
+    EXTRAS,
     JOB_DESCRIPTION,
     JOB_TITLE,
+    RELEVANCE,
     REQUIREMENTS,
     REWRITES,
     draft,
     fake_llm,
     judged,
 )
+from tests.resume.samples import full_master, small_master
 
 JOB_ID = uuid.UUID("6f1c2a0e-0000-4000-8000-000000000001")
 
@@ -151,7 +156,13 @@ async def test_untraceable_structure_is_dropped_after_the_retries(master: Master
     data["entries"][1]["bullets"].append(
         {"fact_id": "exp.meridian.2", "text": master.facts["exp.meridian.2"].text}
     )
-    data["entries"].append({"entry_id": "google", "bullets": [{"fact_id": "x", "text": "Led"}]})
+    data["entries"].append(
+        {"entry_id": "google", "relevance": 10, "bullets": [{"fact_id": "x", "text": "Led"}]}
+    )
+    data["extras"] += [
+        {"fact_id": "extra.nope", "relevance": 9},
+        {"fact_id": "exp.cobalt.4", "relevance": 9},
+    ]
     data["skills"].append({"category": "Languages", "items": ["Haskell"]})
     bad = TailorDraft.model_validate(data)
     llm = fake_llm(bad, bad, bad)
@@ -163,7 +174,16 @@ async def test_untraceable_structure_is_dropped_after_the_retries(master: Master
         ViolationKind.FOREIGN_FACT,
         ViolationKind.DUPLICATE_FACT,
         ViolationKind.UNKNOWN_ENTRY,
+        ViolationKind.UNKNOWN_FACT,
         ViolationKind.UNKNOWN_SKILL,
+    }
+    assert result.tailored.extras == ["extra.acm.1"]
+    assert set(result.tailored.relevance) == {
+        "cobalt",
+        "meridian",
+        "tinykv",
+        "nsu-lab",
+        "extra.acm.1",
     }
     assert [e.entry_id for e in result.tailored.entries] == [
         "cobalt",
@@ -219,7 +239,10 @@ async def test_a_missing_verdict_counts_as_unsupported(master: MasterResume) -> 
 async def test_nothing_traceable_is_an_error(master: MasterResume) -> None:
     empty = TailorDraft.model_validate(
         {
-            "entries": [{"entry_id": "google", "bullets": [{"fact_id": "x", "text": "y"}]}],
+            "entries": [
+                {"entry_id": "google", "relevance": 1, "bullets": [{"fact_id": "x", "text": "y"}]}
+            ],
+            "extras": [],
             "skills": [],
         }
     )
@@ -260,3 +283,70 @@ async def test_tailored_tex_puts_rewrites_under_the_masters_headers(
     assert positions == sorted(positions)
     assert "LedgerLite" not in tex
     assert "CourseQ" not in tex
+
+
+async def test_relevance_and_extras_carry_through(master: MasterResume) -> None:
+    result = await tailor(fake_llm(draft(master)), master)
+
+    assert result.tailored.relevance == RELEVANCE | EXTRAS
+    assert result.tailored.extras == list(EXTRAS)
+
+
+def test_scores_are_clamped_and_unlisted_extras_are_left_off() -> None:
+    master = full_master()
+    data = {
+        "entries": [
+            {
+                "entry_id": "acme",
+                "relevance": 42,
+                "bullets": [{"fact_id": "exp.acme.1", "text": ""}],
+            },
+            {
+                "entry_id": "loom",
+                "relevance": -3,
+                "bullets": [{"fact_id": "proj.loom.0", "text": ""}],
+            },
+        ],
+        "extras": [{"fact_id": "add.1", "relevance": 7}],
+        "skills": [],
+    }
+
+    tailored = to_tailored(master, TailorDraft.model_validate(data), None)
+
+    assert tailored.relevance == {"acme": 10, "loom": 0, "add.1": 7}
+    assert tailored.extras == ["add.1"]
+    assert tailored.shown_extras(master) == ["add.1"]
+
+
+def test_the_prompt_lists_sections_and_extras() -> None:
+    prompt = master_prompt(full_master())
+
+    assert "## Course Projects\n[compiler] Toy Compiler" in prompt
+    assert "## Extras\nLeadership\n  - lead.1: President, Chess Club" in prompt
+
+
+def test_a_copy_that_only_lost_its_backticks_gets_them_back() -> None:
+    master = small_master(
+        projects=[
+            {
+                "id": "shell",
+                "name": "Shell",
+                "bullets": [{"id": "proj.shell.1", "text": "Spawned jobs with `posix_spawn`"}],
+            }
+        ]
+    )
+    data = {
+        "entries": [
+            {
+                "entry_id": "shell",
+                "relevance": 5,
+                "bullets": [{"fact_id": "proj.shell.1", "text": "Spawned jobs with posix_spawn"}],
+            }
+        ],
+        "extras": [],
+        "skills": [],
+    }
+
+    tailored = to_tailored(master, TailorDraft.model_validate(data), None)
+
+    assert tailored.bullets[0].text == "Spawned jobs with `posix_spawn`"

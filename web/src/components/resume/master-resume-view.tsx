@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { createContext, useContext, useId, useState, type ReactNode } from "react";
 
 import { ErrorState } from "@/components/error-state";
+import { FactText } from "@/components/resume/fact-text";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Fact, MasterResume } from "@/lib/api/types";
 import { formatDate } from "@/lib/format";
@@ -245,7 +246,7 @@ function FactList({ facts }: { facts: Fact[] }) {
             )}
           >
             {isUsed && <span className="sr-only">Used in this version: </span>}
-            {fact.text}
+            <FactText text={fact.text} />
             <FactId
               id={fact.id}
               tags={fact.tags}

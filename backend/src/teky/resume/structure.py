@@ -58,6 +58,8 @@ class Placed:
 class Layout:
     entries: list[list[Placed]] = field(default_factory=list)
     skills: dict[str, list[str]] = field(default_factory=dict)
+    extras: list[str] | None = None
+    relevance: dict[str, int] = field(default_factory=dict)
     violations: list[Violation] = field(default_factory=list)
 
     @property
@@ -69,7 +71,14 @@ class Layout:
             TailoredEntry(entry_id=bullets[0].entry.id, bullets=[p.bullet for p in bullets])
             for bullets in self.entries
         ]
-        return tailored.model_copy(update={"entries": entries, "skills": self.skills})
+        return tailored.model_copy(
+            update={
+                "entries": entries,
+                "skills": self.skills,
+                "extras": self.extras,
+                "relevance": self.relevance,
+            }
+        )
 
 
 def lay_out(master: MasterResume, tailored: TailoredResume) -> Layout:
@@ -124,7 +133,32 @@ def lay_out(master: MasterResume, tailored: TailoredResume) -> Layout:
             detail = f"duplicate skills in {category!r}"
             layout.violations.append(Violation(None, ViolationKind.DUPLICATE_SKILL, detail))
         layout.skills[category] = list(dict.fromkeys(item for item in items if item in known))
+
+    _lay_out_extras(master, tailored, layout)
     return layout
+
+
+def _lay_out_extras(master: MasterResume, tailored: TailoredResume, layout: Layout) -> None:
+    if tailored.extras is not None:
+        layout.extras = []
+        for fact_id in tailored.extras:
+            if fact_id in layout.extras:
+                detail = f"fact {fact_id!r} is used twice"
+                layout.violations.append(Violation(fact_id, ViolationKind.DUPLICATE_FACT, detail))
+            elif fact_id in master.extra_sections:
+                layout.extras.append(fact_id)
+            else:
+                kind = (
+                    ViolationKind.FOREIGN_FACT
+                    if fact_id in master.facts
+                    else ViolationKind.UNKNOWN_FACT
+                )
+                detail = f"fact {fact_id!r} is not an extras item"
+                layout.violations.append(Violation(fact_id, kind, detail))
+
+    shown = {placed[0].entry.id for placed in layout.entries}
+    shown.update(tailored.shown_extras(master) if layout.extras is None else layout.extras)
+    layout.relevance = {unit: score for unit, score in tailored.relevance.items() if unit in shown}
 
 
 class TailoringError(ValueError):

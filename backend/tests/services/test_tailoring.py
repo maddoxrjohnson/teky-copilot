@@ -169,7 +169,8 @@ async def test_a_tailored_copilot_application_goes_straight_to_review(
 
 @pytest.mark.usefixtures("readable")
 async def test_the_snapshot_records_fallbacks_and_cuts(harness: Harness, tmp_path: Path) -> None:
-    # Two pages on the first compile, one after that, so the fit cuts the lowest ranked bullet.
+    # Two pages on the first compile, one after that, so the fit cuts the least relevant thing on
+    # the page: the leadership extra, and with it the whole section.
     one, two = blank_pdf(tmp_path / "one.pdf", 1), blank_pdf(tmp_path / "two.pdf", 2)
     marker = tmp_path / "compiled-once"
     tectonic, _ = fake_tectonic(
@@ -186,10 +187,11 @@ async def test_the_snapshot_records_fallbacks_and_cuts(harness: Harness, tmp_pat
     assert version is not None
     assert version.tailored is not None
     snapshot = TailoredSnapshot.model_validate(version.tailored)
-    assert (snapshot.dropped_fact_ids, snapshot.dropped_entry_ids) == (["proj.tinykv.1"], [])
+    assert (snapshot.dropped_fact_ids, snapshot.dropped_entry_ids) == (["extra.acm.1"], [])
+    assert snapshot.dropped_sections == ["Leadership"]
+    assert snapshot.resume.extras == []
     bullets = {b.fact_id: b for b in snapshot.bullets}
-    assert "proj.tinykv.1" not in bullets
-    assert "proj.tinykv.1" not in snapshot.resume.source_fact_ids
+    assert "proj.tinykv.1" in bullets
     reverted = bullets["exp.cobalt.2"]
     assert reverted.text == reverted.fact_text == harness.master.facts["exp.cobalt.2"].text
     assert not reverted.rewritten

@@ -52,6 +52,8 @@ REWRITES = {
         "queries with composite indexes and query rewrites"
     ),
 }
+RELEVANCE = {"cobalt": 10, "meridian": 8, "tinykv": 7, "nsu-lab": 4}
+EXTRAS = {"extra.acm.1": 3}
 SKILLS = {
     "Languages": ["Go", "Python", "SQL", "Rust"],
     "Infrastructure": ["Kafka", "PostgreSQL", "Redis", "Kubernetes", "Docker", "Helm"],
@@ -67,6 +69,7 @@ def draft(master: MasterResume, **texts: str | None) -> TailorDraft:
             "entries": [
                 {
                     "entry_id": entry_id,
+                    "relevance": RELEVANCE[entry_id],
                     "bullets": [
                         {"fact_id": fact_id, "text": text}
                         for fact_id in fact_ids
@@ -75,6 +78,7 @@ def draft(master: MasterResume, **texts: str | None) -> TailorDraft:
                 }
                 for entry_id, fact_ids in LAYOUT.items()
             ],
+            "extras": [{"fact_id": f, "relevance": score} for f, score in EXTRAS.items()],
             "skills": [{"category": c, "items": items} for c, items in SKILLS.items()],
         }
     )

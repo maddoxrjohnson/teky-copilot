@@ -341,10 +341,12 @@ export function makeTailoredSnapshot(overrides: Partial<TailoredSnapshot> = {}):
         { entry_id: "exp-acme", bullets: bullets.map(({ fact_id, text }) => ({ fact_id, text })) },
       ],
       skills: {},
+      relevance: {},
     },
     bullets,
     dropped_fact_ids: [],
     dropped_entry_ids: [],
+    dropped_sections: [],
     ...overrides,
   };
 }

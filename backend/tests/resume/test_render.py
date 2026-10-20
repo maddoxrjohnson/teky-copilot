@@ -9,7 +9,7 @@ from teky.resume.pdf import extract_text, missing_bullets
 from teky.resume.render import render
 from teky.resume.structure import TailoringError
 from tests.resume.conftest import JAKE_TEMPLATE
-from tests.resume.samples import small_master
+from tests.resume.samples import full_master, small_master
 
 
 def bullets(entry_id: str, *pairs: tuple[str, str]) -> TailoredEntry:
@@ -123,6 +123,42 @@ def test_projects_go_under_their_own_sections_with_dates(template: Path) -> None
         assert "1843" in tex
 
 
+@pytest.mark.parametrize("name", ["default.tex.j2", "jake.tex.j2"])
+def test_only_the_chosen_extras_show_in_master_order(template: Path, name: str) -> None:
+    master = full_master()
+    tailored = TailoredResume.from_master(master).model_copy(update={"extras": ["add.2", "add.1"]})
+
+    tex = render(master, tailored, template.with_name(name))
+
+    assert "Leadership" not in tex
+    assert "Chess Club" not in tex
+    assert tex.index("Barista") < tex.index("Lifeguard")
+
+
+def test_unknown_extras_are_refused(template: Path) -> None:
+    master = full_master()
+    tailored = TailoredResume.from_master(master).model_copy(update={"extras": ["exp.acme.1"]})
+
+    with pytest.raises(TailoringError, match="not an extras item"):
+        render(master, tailored, template)
+
+
+def test_code_spans_render_monospace(template: Path) -> None:
+    master = small_master(
+        projects=[
+            {
+                "id": "shell",
+                "name": "Shell",
+                "bullets": [{"id": "proj.shell.1", "text": "Reaped jobs with `posix_spawn`"}],
+            }
+        ]
+    )
+
+    tex = render(master, None, template)
+
+    assert "Reaped jobs with \\texttt{posix\\_spawn}" in tex
+
+
 def test_the_jake_template_bolds_each_extra_up_to_its_first_comma(master: MasterResume) -> None:
     tex = render(master, None, JAKE_TEMPLATE)
 
@@ -142,6 +178,7 @@ async def test_special_characters_survive_a_real_compile(
     nasty = [
         "R&D at 100% of $5 for C# and snake_case {braces}",
         "Paths like ~/bin and C:\\Users, x^2, a<b>c, a|b and `backticks`",
+        "Code spans like `posix_spawn`, `a&b%c` and a lone ` backtick",
         "\u201cQuoted\u201d \u2018text\u2019 \u2014 2020\u20132024\u2026 caf\u00e9 na\u00efve",
         "\\textbf{not bold} \\input{/etc/passwd} %not a comment",
     ]

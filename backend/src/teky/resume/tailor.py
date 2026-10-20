@@ -46,7 +46,13 @@ class DraftBullet(Schema):
 
 class DraftEntry(Schema):
     entry_id: str
+    relevance: int
     bullets: list[DraftBullet]
+
+
+class DraftExtra(Schema):
+    fact_id: str
+    relevance: int
 
 
 class SkillGroup(Schema):
@@ -56,6 +62,7 @@ class SkillGroup(Schema):
 
 class TailorDraft(Schema):
     entries: list[DraftEntry]
+    extras: list[DraftExtra]
     skills: list[SkillGroup]
 
 
@@ -88,12 +95,16 @@ You tailor a candidate's resume to one job posting by choosing, ordering and lig
 facts from their master resume, which is below. Every bullet must stay true to its fact.
 
 Choosing and ordering:
-- Return the experience and project entries worth showing for this job, most relevant first, \
-and within each entry its bullets most relevant first. Leave out entries and bullets that \
-don't help. The resume is trimmed to one page by cutting from the bottom of your ranking, so \
-rank carefully.
+- Return every experience entry and the project entries worth showing for this job, most \
+relevant first, and within each entry its bullets most relevant first. Leave out projects and \
+bullets that don't help. The resume must fit on one page: whole projects and extras are cut \
+lowest relevance first, then bullets from the bottom of each entry, so rank carefully.
 - Each bullet cites the fact_id of one fact listed under that same entry, and each fact is \
 used at most once.
+- relevance: score each entry and each extra you return from 0 (no use for this job) to 10 \
+(exactly what it screens for), whatever section it sits in.
+- extras: the leadership and other extra items worth showing, by fact_id, most relevant first. \
+They go on the page as written.
 - skills: for each category worth showing, its skills most relevant first. Use only the \
 category names and skills listed in the master resume.
 
@@ -106,7 +117,9 @@ project, also its listed tech); a skill listed elsewhere in the resume doesn't c
 inflate scope or impact ("company-wide", "team of"), don't upgrade ownership ("built" or \
 "contributed" never becomes "led", "owned" or "architected"), and don't add outcomes.
 - Keep each bullet about as long as its fact or shorter. When a fact already fits, copy its \
-text exactly."""
+text exactly.
+- Backticks mark code, such as a command or function name. Keep them around the same words \
+when you reuse those words."""
 
 
 def _fact_line(fact: Fact) -> str:
@@ -118,11 +131,18 @@ def master_prompt(master: MasterResume) -> str:
     for job in master.experience:
         lines.append(f"[{job.id}] {job.role}, {job.org} ({job.start} to {job.end})")
         lines.extend(_fact_line(fact) for fact in job.bullets)
-    lines += ["", "## Projects"]
-    for project in master.projects:
-        tech = f" ({', '.join(project.tech)})" if project.tech else ""
-        lines.append(f"[{project.id}] {project.name}{tech}")
-        lines.extend(_fact_line(fact) for fact in project.bullets)
+    for section in dict.fromkeys(project.section for project in master.projects):
+        lines += ["", f"## {section}"]
+        for project in master.projects:
+            if project.section == section:
+                tech = f" ({', '.join(project.tech)})" if project.tech else ""
+                lines.append(f"[{project.id}] {project.name}{tech}")
+                lines.extend(_fact_line(fact) for fact in project.bullets)
+    if master.extras:
+        lines += ["", "## Extras"]
+        for title, facts in master.extras.items():
+            lines.append(title)
+            lines.extend(_fact_line(fact) for fact in facts)
     lines += ["", "## Skills"]
     lines.extend(f"{category}: {', '.join(items)}" for category, items in master.skills.items())
     return "\n".join(lines)
@@ -167,20 +187,36 @@ def to_tailored(
     master: MasterResume, draft: TailorDraft, job_id: uuid.UUID | None
 ) -> TailoredResume:
     entries: list[TailoredEntry] = []
+    relevance: dict[str, int] = {}
     for entry in draft.entries:
         bullets: list[TailoredBullet] = []
         for bullet in entry.bullets:
             text = squash_spaces(bullet.text)
-            if not text and bullet.fact_id in master.facts:
-                text = squash_spaces(master.facts[bullet.fact_id].text)
+            fact = master.facts.get(bullet.fact_id)
+            # A copy that only lost its backticks or spacing goes back to the fact's own text.
+            if fact is not None and (not text or not is_rewritten(fact, text)):
+                text = squash_spaces(fact.text)
             if text:
                 bullets.append(TailoredBullet(fact_id=bullet.fact_id, text=text))
         if bullets:
             entries.append(TailoredEntry(entry_id=entry.entry_id, bullets=bullets))
+            relevance.setdefault(entry.entry_id, _score(entry.relevance))
+    for extra in draft.extras:
+        relevance.setdefault(extra.fact_id, _score(extra.relevance))
     skills: dict[str, list[str]] = {}
     for group in draft.skills:
         skills.setdefault(group.category, []).extend(group.items)
-    return TailoredResume(job_id=job_id, entries=entries, skills=skills)
+    return TailoredResume(
+        job_id=job_id,
+        entries=entries,
+        skills=skills,
+        extras=[extra.fact_id for extra in draft.extras],
+        relevance=relevance,
+    )
+
+
+def _score(relevance: int) -> int:
+    return min(max(relevance, 0), 10)
 
 
 async def tailor_resume(

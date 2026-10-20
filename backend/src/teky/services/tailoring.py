@@ -189,6 +189,7 @@ def _report(
         ],
         "dropped_fact_ids": fit.dropped_fact_ids,
         "dropped_entry_ids": fit.dropped_entry_ids,
+        "dropped_sections": fit.dropped_sections,
         "missing_from_pdf": [bullet.fact_id for bullet in missing],
     }
 
@@ -225,6 +226,7 @@ def tailored_snapshot(
         bullets=bullets,
         dropped_fact_ids=fit.dropped_fact_ids,
         dropped_entry_ids=fit.dropped_entry_ids,
+        dropped_sections=fit.dropped_sections,
     )
 
 

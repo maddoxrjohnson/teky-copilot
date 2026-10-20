@@ -2592,6 +2592,15 @@ export interface components {
       skills: {
         [key: string]: string[];
       };
+      /** Extras */
+      extras?: string[] | null;
+      /**
+       * Relevance
+       * @default {}
+       */
+      relevance: {
+        [key: string]: number;
+      };
     };
     /**
      * TailoredSnapshot
@@ -2605,6 +2614,11 @@ export interface components {
       dropped_fact_ids: string[];
       /** Dropped Entry Ids */
       dropped_entry_ids: string[];
+      /**
+       * Dropped Sections
+       * @default []
+       */
+      dropped_sections: string[];
     };
     /** ThreadStatusOut */
     ThreadStatusOut: {

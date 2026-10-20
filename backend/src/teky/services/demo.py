@@ -519,6 +519,7 @@ async def _tailor(
         pages=1,
         dropped_fact_ids=[*dropped_facts, *_facts_of(ranked, dropped_entries)],
         dropped_entry_ids=dropped_entries,
+        dropped_sections=[],
     )
     # A placeholder PDF holds none of the bullets, so that resume can't count as verified.
     missing = (

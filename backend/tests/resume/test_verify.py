@@ -8,6 +8,7 @@ from teky.resume.verify import (
     Quantity,
     enforce,
     find_violations,
+    is_rewritten,
     judge_rewrites,
     new_quantities,
     rewrite_violations,
@@ -648,3 +649,49 @@ async def test_llm_verifier_is_skipped_without_rewrites() -> None:
     llm = FakeLLM()
     assert await judge_rewrites(llm, [], model="smart") == []
     assert llm.calls == []
+
+
+def test_backticks_are_markup_not_wording() -> None:
+    master = small_master(
+        projects=[
+            {
+                "id": "shell",
+                "name": "Shell",
+                "bullets": [
+                    {"id": "proj.shell.1", "text": "Captured output via `memfd` to avoid deadlocks"}
+                ],
+            }
+        ]
+    )
+    fact = master.facts["proj.shell.1"]
+    entry = master.entries_by_id["shell"]
+    guard = Guard(master)
+
+    assert not is_rewritten(fact, "Captured output via memfd to avoid deadlocks")
+    assert (
+        rewrite_violations(guard, entry, fact, "Captured output via memfd to avoid deadlocks") == []
+    )
+    short = "Used `memfd` to `capture` output, avoiding deadlocks"
+    assert ViolationKind.LENGTH not in [
+        v.kind for v in rewrite_violations(guard, entry, fact, short)
+    ]
+
+
+async def test_the_llm_verifier_sees_no_backticks() -> None:
+    master = small_master(
+        projects=[
+            {
+                "id": "shell",
+                "name": "Shell",
+                "bullets": [{"id": "proj.shell.1", "text": "Spawned jobs with `posix_spawn`"}],
+            }
+        ]
+    )
+    fact = master.facts["proj.shell.1"]
+    rewrite = TailoredBullet(fact_id=fact.id, text="Spawned each job with `posix_spawn`")
+    llm = FakeLLM()
+    verdict = {"fact_id": fact.id, "supported": True, "problem": "none", "explanation": "ok"}
+    llm.add("RewriteVerdicts", {"verdicts": [verdict]})
+
+    assert await judge_rewrites(llm, [(fact, rewrite)], model="smart") == []
+    assert "`" not in llm.calls[0].messages[0]["content"]

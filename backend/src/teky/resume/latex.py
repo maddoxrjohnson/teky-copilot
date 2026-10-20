@@ -5,6 +5,8 @@ from urllib.parse import quote
 
 import jinja2
 
+from teky.resume.models import CODE_SPAN
+
 _SPECIALS = {
     "\\": r"\textbackslash{}",
     "&": r"\&",
@@ -52,13 +54,24 @@ class Tex(str):
     __slots__ = ()
 
 
+def _escape(text: str) -> str:
+    return "".join(_SPECIALS.get(char, char) for char in text if _printable(char))
+
+
 def latex_escape(value: object) -> Tex:
     if isinstance(value, Tex):
         return value
     if value is None:
         return Tex()
     text = _WHITESPACE.sub(" ", str(value))
-    return Tex("".join(_SPECIALS.get(char, char) for char in text if _printable(char)))
+    pieces = CODE_SPAN.split(text)
+    # split() leaves the code spans at the odd indexes.
+    return Tex(
+        "".join(
+            rf"\texttt{{{_escape(piece)}}}" if i % 2 else _escape(piece)
+            for i, piece in enumerate(pieces)
+        )
+    )
 
 
 def latex_url(url: str) -> Tex:

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { FactText } from "@/components/resume/fact-text";
 import { Badge } from "@/components/ui/badge";
 import {
   countChanges,
@@ -8,6 +9,7 @@ import {
   type DroppedEntry,
   type ResumeDiff as Diff,
 } from "@/lib/resume-diff";
+import { plainText } from "@/lib/code-spans";
 import { cn } from "@/lib/utils";
 import { diffWords } from "@/lib/word-diff";
 
@@ -60,6 +62,11 @@ export function ResumeDiff({ diff }: { diff: Diff }) {
               Tailoring picked these, but they didn’t fit. They are shown as the master resume words
               them.
             </p>
+            {diff.droppedSections.length > 0 && (
+              <p className="mt-1 text-xs">
+                Whole sections left off: {diff.droppedSections.join(", ")}
+              </p>
+            )}
           </div>
           {diff.dropped.map((entry) => (
             <DroppedDiff key={entry.id} entry={entry} />
@@ -105,11 +112,11 @@ function BulletDiff({ bullet }: { bullet: DiffBullet }) {
       )}
     >
       {bullet.change === "rewritten" ? (
-        <SideBySide before={bullet.original} after={bullet.text} />
+        <SideBySide before={plainText(bullet.original)} after={plainText(bullet.text)} />
       ) : (
         <p className="leading-relaxed">
           {bullet.change === "kept" && <span className="sr-only">Kept as written: </span>}
-          {bullet.text}
+          <FactText text={bullet.text} />
         </p>
       )}
       <div className="mt-1 flex flex-wrap items-center gap-1 empty:hidden">
@@ -181,7 +188,7 @@ function DroppedDiff({ entry }: { entry: DroppedEntry }) {
       <EntryHeading id={`dropped-${entry.id}`} entry={entry} level="h4">
         {entry.whole && (
           <Badge variant="destructive" className="ml-auto">
-            Whole entry cut
+            {entry.kind === "section" ? "Whole section cut" : "Whole entry cut"}
           </Badge>
         )}
       </EntryHeading>
@@ -193,7 +200,7 @@ function DroppedDiff({ entry }: { entry: DroppedEntry }) {
             className="border-destructive/60 text-muted-foreground decoration-destructive/60 rounded-r border-l-2 py-1.5 pr-2 pl-3 text-sm line-through"
           >
             <span className="sr-only">Cut: </span>
-            {fact.text}
+            <FactText text={fact.text} />
           </li>
         ))}
       </ul>

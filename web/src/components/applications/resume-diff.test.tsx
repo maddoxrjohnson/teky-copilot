@@ -16,7 +16,7 @@ const master = makeMasterResume({
       start: "May 2025",
       end: "Aug 2025",
       bullets: [
-        { id: "acme-latency", text: "Cut p99 latency by 40%", tags: [] },
+        { id: "acme-latency", text: "Cut p99 latency by 40% with `EXPLAIN`", tags: [] },
         { id: "acme-oncall", text: "Ran the on-call rotation", tags: [] },
         { id: "acme-docs", text: "Wrote the onboarding docs", tags: [] },
       ],
@@ -42,14 +42,18 @@ const master = makeMasterResume({
       section: "Projects",
       bullets: [
         { id: "teky-agent", text: "Built a job search agent", tags: [] },
-        { id: "teky-pdf", text: "Compiled resumes with LaTeX", tags: [] },
+        { id: "teky-pdf", text: "Compiled resumes with `tectonic`", tags: [] },
       ],
     },
   ],
+  extras: {
+    Leadership: [{ id: "lead-chess", text: "President, Chess Club", tags: [] }],
+  },
 });
 
 // Tailoring ranked the project above the internship, rewrote one bullet, had one rewrite
-// rejected, and the one-page fit cut a project bullet and the whole cafe job.
+// rejected, and the one-page fit cut a project bullet, the whole cafe job and the leadership
+// section.
 const bullets = [
   {
     entry_id: "proj-teky",
@@ -70,8 +74,8 @@ const bullets = [
   {
     entry_id: "exp-acme",
     fact_id: "acme-latency",
-    text: "Cut p99 latency by 40%",
-    fact_text: "Cut p99 latency by 40%",
+    text: "Cut p99 latency by 40% with `EXPLAIN`",
+    fact_text: "Cut p99 latency by 40% with `EXPLAIN`",
     rewritten: false,
     fallback_reason: null,
   },
@@ -80,14 +84,16 @@ const snapshot = makeTailoredSnapshot({
   resume: {
     job_id: null,
     skills: {},
+    relevance: {},
     entries: [
       { entry_id: "proj-teky", bullets: [bullets[0]] },
       { entry_id: "exp-acme", bullets: [bullets[1], bullets[2]] },
     ],
   },
   bullets,
-  dropped_fact_ids: ["teky-pdf", "cafe-latte"],
+  dropped_fact_ids: ["teky-pdf", "cafe-latte", "lead-chess"],
   dropped_entry_ids: ["exp-cafe"],
+  dropped_sections: ["Leadership"],
 });
 
 describe("diffResume", () => {
@@ -109,6 +115,7 @@ describe("diffResume", () => {
         id: "exp-cafe",
         title: "Barista, Corner Cafe",
         subtitle: "2022 – 2023",
+        kind: "entry",
         whole: true,
         facts: [{ id: "cafe-latte", text: "Made 200 lattes a day" }],
       },
@@ -116,10 +123,20 @@ describe("diffResume", () => {
         id: "proj-teky",
         title: "Teky",
         subtitle: "Python, Next.js",
+        kind: "entry",
         whole: false,
-        facts: [{ id: "teky-pdf", text: "Compiled resumes with LaTeX" }],
+        facts: [{ id: "teky-pdf", text: "Compiled resumes with `tectonic`" }],
+      },
+      {
+        id: "extras:Leadership",
+        title: "Leadership",
+        subtitle: "",
+        kind: "section",
+        whole: true,
+        facts: [{ id: "lead-chess", text: "President, Chess Club" }],
       },
     ]);
+    expect(diff.droppedSections).toEqual(["Leadership"]);
   });
 
   it("falls back to ids for entries the master no longer has", () => {
@@ -178,21 +195,45 @@ describe("ResumeDiff", () => {
     expect(within(oncall).getByText("Fallback")).toBeInTheDocument();
     expect(within(oncall).getByText(/ownership: the fact doesn't say they led it/)).toBeVisible();
 
-    const latency = screen.getByText("Cut p99 latency by 40%").closest("li")!;
+    const latency = screen.getByText("EXPLAIN").closest("li")!;
+    expect(latency).toHaveTextContent("Cut p99 latency by 40% with EXPLAIN");
+    expect(screen.getByText("EXPLAIN").tagName).toBe("CODE");
     expect(within(latency).getByText("Not readable in PDF")).toBeInTheDocument();
 
     const cut = screen.getByRole("region", { name: "Cut to fit one page" });
-    expect(within(cut).getByText("Compiled resumes with LaTeX").closest("li")).toHaveAttribute(
+    expect(within(cut).getByText("tectonic").closest("li")).toHaveAttribute("data-change", "cut");
+    expect(within(cut).getByText("Whole entry cut")).toBeInTheDocument();
+    expect(within(cut).getByText("Whole section cut")).toBeInTheDocument();
+    expect(within(cut).getByText("Whole sections left off: Leadership")).toBeInTheDocument();
+    expect(within(cut).getByText("President, Chess Club").closest("li")).toHaveAttribute(
       "data-change",
       "cut",
     );
-    expect(within(cut).getByText("Whole entry cut")).toBeInTheDocument();
 
     const summary = screen.getByRole("list", { name: "Summary of changes" });
     expect(summary).toHaveTextContent("1 kept as written");
     expect(summary).toHaveTextContent("1 rewritten");
     expect(summary).toHaveTextContent("1 fell back to the original");
-    expect(summary).toHaveTextContent("2 cut to fit one page");
+    expect(summary).toHaveTextContent("3 cut to fit one page");
+  });
+
+  it("diffs rewrites without the backticks", () => {
+    const rewrite = {
+      entry_id: "exp-acme",
+      fact_id: "acme-latency",
+      text: "Cut p99 latency 40% using `EXPLAIN`",
+      fact_text: "Cut p99 latency by 40% with `EXPLAIN`",
+      rewritten: true,
+      fallback_reason: null,
+    };
+    const diff = diffResume(master, makeTailoredSnapshot({ bullets: [rewrite] }));
+    render(<ResumeDiff diff={diff} />);
+
+    const item = screen.getByText("Rewritten").closest("li")!;
+    expect(item).not.toHaveTextContent("`");
+    expect([...item.querySelectorAll("ins")].map((node) => node.textContent?.trim())).toEqual([
+      "using",
+    ]);
   });
 
   it("leaves out the cut section when nothing was cut", () => {

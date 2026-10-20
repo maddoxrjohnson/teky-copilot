@@ -8028,6 +8028,28 @@
             },
             "type": "object",
             "title": "Skills"
+          },
+          "extras": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extras"
+          },
+          "relevance": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Relevance",
+            "default": {}
           }
         },
         "additionalProperties": false,
@@ -8061,6 +8083,14 @@
             },
             "type": "array",
             "title": "Dropped Entry Ids"
+          },
+          "dropped_sections": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dropped Sections",
+            "default": []
           }
         },
         "additionalProperties": false,

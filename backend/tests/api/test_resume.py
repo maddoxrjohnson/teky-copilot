@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import Job, ResumeVersion
-from teky.resume.models import MasterResume, load_master
+from teky.resume.models import MasterResume, TailoredSnapshot, load_master
 from tests.clients import client_with
 from tests.factories import make_application, make_job
 from tests.resume.samples import blank_pdf
@@ -77,7 +77,10 @@ async def test_resume_version_includes_the_tailored_snapshot(
     version.tailored = SNAPSHOT
     await db.flush()
     resp = await client.get(f"/api/resume-versions/{version.id}")
-    assert resp.json()["tailored"] == SNAPSHOT
+    # Snapshots stored before the fit could cut extras or sections read back with nothing cut.
+    expected = TailoredSnapshot.model_validate(SNAPSHOT).model_dump(mode="json")
+    assert expected["dropped_sections"] == []
+    assert resp.json()["tailored"] == expected
 
 
 @pytest.mark.db

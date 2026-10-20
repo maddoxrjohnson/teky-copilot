@@ -18,10 +18,24 @@ type Heading = { id: string; title: string; subtitle: string };
 
 export type DiffEntry = Heading & { bullets: DiffBullet[] };
 
-/** An entry the one-page fit cut from, whole or just some of its bullets. */
-export type DroppedEntry = Heading & { whole: boolean; facts: { id: string; text: string }[] };
+/**
+ * An entry the one-page fit cut from, whole or just some of its bullets. Extras have no entries,
+ * so their section stands in for one.
+ */
+export type DroppedEntry = Heading & {
+  kind: "entry" | "section";
+  whole: boolean;
+  facts: { id: string; text: string }[];
+};
 
-export type ResumeDiff = { entries: DiffEntry[]; dropped: DroppedEntry[] };
+export type ResumeDiff = {
+  entries: DiffEntry[];
+  dropped: DroppedEntry[];
+  /** Headings the fit left off the page entirely, such as Course Projects. */
+  droppedSections: string[];
+};
+
+const extrasId = (title: string) => `extras:${title}`;
 
 /**
  * Lines a tailored version up against the master resume: the entries on the page in the order
@@ -52,6 +66,13 @@ export function diffResume(
     for (const fact of project.bullets)
       facts.set(fact.id, { entryId: project.id, text: fact.text });
   }
+  const sections = new Map<string, string>();
+  for (const [title, extras] of Object.entries(master.extras)) {
+    const id = extrasId(title);
+    headings.set(id, { id, title, subtitle: "" });
+    sections.set(id, title);
+    for (const fact of extras) facts.set(fact.id, { entryId: id, text: fact.text });
+  }
   const heading = (id: string) => headings.get(id) ?? { id, title: id, subtitle: "" };
 
   const entries = snapshot.resume.entries.map((entry): DiffEntry => ({
@@ -72,7 +93,16 @@ export function diffResume(
   const droppedEntry = (id: string) => {
     let entry = dropped.get(id);
     if (!entry) {
-      entry = { ...heading(id), whole: snapshot.dropped_entry_ids.includes(id), facts: [] };
+      const section = sections.get(id);
+      entry = {
+        ...heading(id),
+        kind: section === undefined ? "entry" : "section",
+        whole:
+          section === undefined
+            ? snapshot.dropped_entry_ids.includes(id)
+            : snapshot.dropped_sections.includes(section),
+        facts: [],
+      };
       dropped.set(id, entry);
     }
     return entry;
@@ -83,7 +113,11 @@ export function diffResume(
     droppedEntry(fact?.entryId ?? "unknown").facts.push({ id, text: fact?.text ?? id });
   }
 
-  return { entries, dropped: [...dropped.values()] };
+  return {
+    entries,
+    dropped: [...dropped.values()],
+    droppedSections: snapshot.dropped_sections,
+  };
 }
 
 export function countChanges({ entries, dropped }: ResumeDiff) {

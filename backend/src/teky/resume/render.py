@@ -21,6 +21,12 @@ def render(master: MasterResume, tailored: TailoredResume | None, template: Path
         (project, bullets[project.id]) for project in master.projects if project.id in bullets
     ]
     skills = [(category, items) for category, items in tailored.skills.items() if items]
+    shown = set(tailored.shown_extras(master))
+    extras = {
+        title: kept
+        for title, facts in master.extras.items()
+        if (kept := [fact for fact in facts if fact.id in shown])
+    }
 
     env = make_environment(template.parent)
     return env.get_template(template.name).render(
@@ -29,5 +35,5 @@ def render(master: MasterResume, tailored: TailoredResume | None, template: Path
         experience=experience,
         projects=projects,
         skills=skills,
-        extras=master.extras,
+        extras=extras,
     )
