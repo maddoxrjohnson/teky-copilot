@@ -9,6 +9,7 @@ from teky.config import Settings
 from teky.db.models import Application, Company, Job, ResumeVersion
 from teky.domain.applications import TAILORABLE, ApplicationStatus, application_machine
 from teky.domain.enums import ApplicationChannel, EntityType
+from teky.domain.jobs import usable_description
 from teky.domain.state import InvalidTransition
 from teky.llm.base import LLM, LLMError
 from teky.resume.compiler import CompileError, Compiler
@@ -16,6 +17,7 @@ from teky.resume.fit import FitError, FitResult, ensure_fits_one_page
 from teky.resume.models import BulletOutcome, MasterResume, TailoredBullet, TailoredSnapshot
 from teky.resume.pdf import extract_text, missing_bullets
 from teky.resume.tailor import TailorError, TailorResult, tailor_resume
+from teky.services.descriptions import shelve
 from teky.services.events import record_event
 from teky.services.workflow import transition_application
 from teky.worker.queue import JobQueue, enqueue_prepare
@@ -59,9 +61,12 @@ async def tailor_application(
             raise InvalidTransition(app.status, ApplicationStatus.TAILORED)
         job = await session.get_one(Job, app.job_id)
         company = await session.get_one(Company, job.company_id)
-        if not job.description:
-            await _give_up(session, app, "the job has no description to tailor against")
+        if not usable_description(job.description):
+            # Ingestion only applies to described jobs, so this is one made by hand or from
+            # before that. It isn't the user's problem to solve: it waits for a description.
+            await _no_description(session, app, job)
             return None
+        assert job.description is not None
         posting = _Posting(job.id, job.title, company.name, job.description)
 
     try:
@@ -228,6 +233,21 @@ def tailored_snapshot(
         dropped_entry_ids=fit.dropped_entry_ids,
         dropped_sections=fit.dropped_sections,
     )
+
+
+async def _no_description(session: AsyncSession, app: Application, job: Job) -> None:
+    log.warning("tailoring.no_description", application_id=str(app.id), job_id=str(job.id))
+    if application_machine.can(app.status, ApplicationStatus.WITHDRAWN):
+        reason = "withdrawn: the job has no description to tailor against yet"
+        await shelve(session, app, job, reason, actor="tailor")
+    else:
+        record_event(
+            session,
+            EntityType.APPLICATION,
+            app.id,
+            "tailoring_skipped",
+            {"reason": "no description"},
+        )
 
 
 async def _give_up(

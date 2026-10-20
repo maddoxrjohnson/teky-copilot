@@ -23,7 +23,7 @@ from teky.api.schemas.applications import (
 )
 from teky.api.schemas.common import Page
 from teky.apply.adapters.base import FieldFill
-from teky.db.models import Application, Job, PreparedForm
+from teky.db.models import Application, Job, PreparedForm, holds_job
 from teky.domain.applications import TAILORABLE, ApplicationStatus
 from teky.domain.enums import ApplicationChannel
 from teky.services.applying import (
@@ -35,6 +35,7 @@ from teky.services.applying import (
     get_prepared,
     missing_required,
 )
+from teky.services.descriptions import NeedsDescription
 from teky.services.workflow import channel_for, create_application, record_outcome
 from teky.worker.queue import enqueue_prepare, enqueue_tailor
 
@@ -72,9 +73,13 @@ async def get_application(session: SessionDep, application_id: uuid.UUID) -> App
 )
 async def post_application(session: SessionDep, body: ApplicationCreate) -> ApplicationOut:
     job = await get_or_404(session, Job, body.job_id)
+    if not job.has_description:
+        raise NeedsDescription(job)
     app = await create_application(session, job, channel_for(job))
     if app is None:
-        existing = await session.scalar(select(Application.id).where(Application.job_id == job.id))
+        existing = await session.scalar(
+            select(Application.id).where(Application.job_id == job.id, holds_job())
+        )
         raise Conflict(f"job {job.id} already has an application", application_id=existing)
     return await _out(session, app.id)
 

@@ -1,6 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -18,7 +19,13 @@ from teky.db.models import (
     ResumeVersion,
 )
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, JobSource, OutreachChannel, ReviewStatus
+from teky.domain.enums import (
+    ApplicationChannel,
+    DescriptionSource,
+    JobSource,
+    OutreachChannel,
+    ReviewStatus,
+)
 from teky.domain.outreach import OutreachStatus
 from teky.llm.base import LLMUnavailable
 from teky.llm.fake import FakeLLM
@@ -27,7 +34,8 @@ from teky.services.applying import SubmitOutcome, due_for_submit, submit_applica
 from teky.services.jobs import upsert_company, upsert_job_from_source
 from teky.services.workflow import resolve_review, transition_application
 from tests.clients import client_with
-from tests.factories import events_for, make_application, posting, reviews_for
+from tests.factories import DESCRIPTION, events_for, make_application, posting, reviews_for
+from tests.fakes import FakeQueue
 from tests.resume.canned import FIXTURES, MASTER
 
 pytestmark = pytest.mark.db
@@ -205,6 +213,163 @@ def canonical(source: JobSource, external_id: str) -> str:
         JobSource.HANDSHAKE: f"https://app.joinhandshake.com/jobs/{external_id}",
         JobSource.INDEED: f"https://www.indeed.com/viewjob?jk={external_id}",
     }[source]
+
+
+class TestSendingAJob:
+    """The popup's "Send this job to Teky": the description off the listing the user has open."""
+
+    async def waiting(self, db: AsyncSession, **kwargs: Any) -> Job:
+        job = await board_job(db, **kwargs)
+        job.fit_score, job.fit_provisional = 0.8, True
+        await db.flush()
+        return job
+
+    @pytest.mark.parametrize(
+        ("source", "external_id", "url", "page"),
+        [
+            (
+                JobSource.LINKEDIN,
+                LINKEDIN_ID,
+                canonical(JobSource.LINKEDIN, LINKEDIN_ID),
+                f"https://www.linkedin.com/jobs/search/?currentJobId={LINKEDIN_ID}",
+            ),
+            (
+                JobSource.HIRINGCAFE,
+                "Ab12Cd34Ef",
+                "https://hiring.cafe/viewjob/Ab12Cd34Ef",
+                "https://hiring.cafe/viewjob/Ab12Cd34Ef?ref=alert",
+            ),
+        ],
+    )
+    async def test_the_listing_matches_its_job_by_the_id_in_its_url(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        source: JobSource,
+        external_id: str,
+        url: str,
+        page: str,
+    ) -> None:
+        job = await self.waiting(db, source=source, external_id=external_id, url=url)
+        decoy = "https://www.linkedin.com/jobs/view/4099999999/"
+        await self.waiting(db, external_id="4099999999", url=decoy, title="QA Engineer")
+
+        resp = await client.post(
+            "/api/copilot/jobs/match",
+            headers=auth(token),
+            json={"url": page, "title": "Something Else", "company": "Nobody"},
+        )
+
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "job_id": str(job.id),
+            "title": "Platform Engineer",
+            "company": "Lumen Freight",
+            "fit_score": 0.8,
+            "confidence": 1.0,
+        }
+
+    async def test_without_an_id_a_close_title_and_company_match(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        job = await self.waiting(db)
+
+        resp = await client.post(
+            "/api/copilot/jobs/match",
+            headers=auth(token),
+            json={
+                "url": "http://localhost:8301/job.html",
+                "title": "Platform engineer",
+                "company": "Lumen Freight Inc",
+            },
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["job_id"] == str(job.id)
+        assert resp.json()["confidence"] < 1.0
+
+    async def test_jobs_with_a_description_or_an_application_are_not_offered(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        described = await self.waiting(db)
+        described.description = DESCRIPTION
+        applied = await self.waiting(db, external_id="4099999999", title="Data Engineer")
+        await make_application(db, applied)
+
+        for page in (
+            canonical(JobSource.LINKEDIN, LINKEDIN_ID),
+            canonical(JobSource.LINKEDIN, "4099999999"),
+        ):
+            resp = await client.post(
+                "/api/copilot/jobs/match", headers=auth(token), json={"url": page}
+            )
+            assert resp.status_code == 404
+
+    async def test_the_description_is_stored_and_the_job_rescored(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str, queue: FakeQueue
+    ) -> None:
+        job = await self.waiting(db)
+        page = canonical(JobSource.LINKEDIN, LINKEDIN_ID)
+
+        resp = await client.put(
+            f"/api/copilot/jobs/{job.id}/description",
+            headers=auth(token),
+            json={"text": DESCRIPTION, "page_url": page},
+        )
+
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "job_id": str(job.id),
+            "chars": len(DESCRIPTION),
+            "rescore_queued": True,
+        }
+        await db.refresh(job)
+        assert (job.description, job.description_source) == (
+            DESCRIPTION,
+            DescriptionSource.EXTENSION,
+        )
+        assert queue.jobs == {f"rescore:{job.id}": ("rescore_job", (str(job.id),))}
+        [event] = [e for e in await events_for(db, job.id) if e.kind == "description_added"]
+        pairing = await db.scalar(select(CopilotPairing.id))
+        assert event.payload == {
+            "source": "extension",
+            "chars": len(DESCRIPTION),
+            "replaced": "alert",
+            "pairing_id": str(pairing),
+            "page_url": page,
+        }
+
+    async def test_it_only_fills_a_gap(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str, queue: FakeQueue
+    ) -> None:
+        job = await self.waiting(db)
+        job.description = DESCRIPTION
+        body = {"text": DESCRIPTION.upper(), "page_url": "https://www.linkedin.com/jobs/"}
+
+        resp = await client.put(
+            f"/api/copilot/jobs/{job.id}/description", headers=auth(token), json=body
+        )
+        assert resp.status_code == 409
+        short = await client.put(
+            f"/api/copilot/jobs/{job.id}/description",
+            headers=auth(token),
+            json={"text": "Apply now", "page_url": "https://www.linkedin.com/jobs/"},
+        )
+        assert short.status_code == 422
+        assert queue.jobs == {}
+
+    async def test_it_needs_the_pairing_token(
+        self, client: httpx.AsyncClient, db: AsyncSession
+    ) -> None:
+        job = await self.waiting(db)
+        body = {"text": DESCRIPTION, "page_url": "https://www.linkedin.com/jobs/"}
+        assert (
+            await client.put(f"/api/copilot/jobs/{job.id}/description", json=body)
+        ).status_code == 401
+        match = await client.post("/api/copilot/jobs/match", json={"url": body["page_url"]})
+        assert match.status_code == 401
 
 
 class TestMatch:

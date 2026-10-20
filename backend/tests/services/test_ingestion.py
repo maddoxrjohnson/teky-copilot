@@ -11,16 +11,25 @@ from teky.config import Settings
 from teky.db.locks import Lock
 from teky.db.models import Application, Company, Event, Job, JobSourceRecord
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType, JobSource
+from teky.domain.enums import (
+    ApplicationChannel,
+    AtsProvider,
+    DescriptionSource,
+    EntityType,
+    JobSource,
+)
 from teky.http import PoliteTransport, create_http_client, is_blocked_host
 from teky.ingest.fallback import ExtractedJob, ExtractedJobs
 from teky.llm.base import LLMError
 from teky.llm.fake import FakeLLM, LLMCall
 from teky.preferences import DailyCaps, ExcludedKeywords, Preferences
 from teky.resume.models import MasterResume, load_master
-from teky.services.ingestion import IngestionReport, RunStatus, run_ingestion
+from teky.services.descriptions import set_description, shelve
+from teky.services.ingestion import IngestionReport, RunStatus, rescore_described, run_ingestion
+from teky.services.jobs import upsert_job_from_source
 from teky.services.scoring import FitScore
-from teky.services.workflow import create_application
+from teky.services.workflow import create_application, transition_application
+from tests.factories import posting
 from tests.fakes import FakeQueue
 from tests.ingest.samples import FakeMailbox, load_email, mail
 from tests.resume.canned import MASTER
@@ -28,13 +37,24 @@ from tests.resume.canned import MASTER
 pytestmark = [pytest.mark.db, pytest.mark.respx(assert_all_called=False)]
 
 GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards"
+CONTOSO_DESCRIPTION = (
+    "Build the platform our teams ship on, in Python. You will own the build and deploy "
+    "pipeline, the service templates every team starts from, and the tooling that keeps "
+    "them honest: tests, tracing and alerts. New grads welcome; we pair on everything."
+)
+# What the user pastes for a job an alert only named.
+LITWARE_DESCRIPTION = (
+    "Litware's platform team runs the Kubernetes clusters, CI runners and internal developer "
+    "portal for 300 engineers. You will automate cluster upgrades in Python and Go, write "
+    "runbooks, and join a gentle on-call rotation once you know the systems."
+)
 CONTOSO_JOBS = {
     "jobs": [
         {
             "id": 7001,
             "title": "Software Engineer, Platform",
             "location": {"name": "Remote - US"},
-            "content": "&lt;p&gt;Build the platform our teams ship on, in Python.&lt;/p&gt;",
+            "content": f"&lt;p&gt;{CONTOSO_DESCRIPTION}&lt;/p&gt;",
             "absolute_url": "https://boards.greenhouse.io/contoso/jobs/7001",
             "updated_at": "2026-10-18T09:00:00-04:00",
         },
@@ -163,6 +183,12 @@ async def job_titled(committed: async_sessionmaker[AsyncSession], title: str) ->
         ).one()
 
 
+async def describe(committed: async_sessionmaker[AsyncSession], title: str, text: str) -> Job:
+    async with committed() as session, session.begin():
+        job = (await session.scalars(select(Job).where(Job.title == title))).one()
+        return await set_description(session, job, text, DescriptionSource.PASTED)
+
+
 async def resolutions(committed: async_sessionmaker[AsyncSession]) -> list[Event]:
     async with committed() as session:
         return list(await session.scalars(select(Event).where(Event.kind == "ats_resolved")))
@@ -184,25 +210,22 @@ async def test_alerts_become_matched_applications(
     counts = report.counts
     assert (counts.emails_listed, counts.postings, counts.jobs_considered) == (2, 6, 6)
     assert (counts.prefiltered, counts.scored, counts.below_min) == (2, 4, 1)
-    assert (counts.ats_matched, counts.platform_only) == (1, 3)
-    assert (counts.applied, counts.tailor_enqueued) == (3, 3)
+    assert (counts.ats_matched, counts.platform_only, counts.needs_description) == (1, 3, 3)
+    # The platform-only jobs have no description to tailor against, so they wait for one.
+    assert (counts.applied, counts.tailor_enqueued, counts.over_cap) == (1, 1, 0)
 
     apps = await applications(committed)
     assert {title: (a.status, a.channel) for title, a in apps.items()} == {
         "Software Engineer, Platform": (ApplicationStatus.MATCHED, ApplicationChannel.ATS),
-        "Backend Software Engineer (Python)": (
-            ApplicationStatus.MATCHED,
-            ApplicationChannel.COPILOT,
-        ),
-        "Platform Engineer": (ApplicationStatus.MATCHED, ApplicationChannel.COPILOT),
     }
     assert queue.jobs == {f"tailor:{a.id}": ("tailor", (str(a.id),)) for a in apps.values()}
 
     contoso = await job_titled(committed, "Software Engineer, Platform")
     assert (contoso.ats_provider, contoso.ats_job_id) == (AtsProvider.GREENHOUSE, "7001")
     assert contoso.apply_url == "https://boards.greenhouse.io/contoso/jobs/7001"
-    assert contoso.description == "Build the platform our teams ship on, in Python."
-    assert contoso.fit_score == 0.85
+    assert contoso.description == CONTOSO_DESCRIPTION
+    assert contoso.description_source is DescriptionSource.ATS
+    assert (contoso.fit_score, contoso.fit_provisional) == (0.85, False)
     # The LinkedIn listing stays attached, but it is only ever a record, never fetched.
     assert [s.url for s in contoso.sources] == ["https://www.linkedin.com/jobs/view/4019876543/"]
 
@@ -217,6 +240,7 @@ async def test_alerts_become_matched_applications(
         None,
         "https://www.indeed.com/viewjob?jk=9f8e7d6c5b4a3210",
     )
+    assert (litware.description, litware.fit_score, litware.fit_provisional) == (None, 0.9, True)
 
     # Excluded by title, and by location (Denver isn't wanted): no LLM call, no application.
     senior = await job_titled(committed, "Senior Backend Engineer")
@@ -237,7 +261,7 @@ async def test_alerts_become_matched_applications(
         )
     assert run_event is not None
     assert run_event.entity_id == report.run_id
-    assert run_event.payload["counts"]["applied"] == 3
+    assert run_event.payload["counts"]["applied"] == 1
 
 
 async def test_a_second_run_over_the_same_alerts_changes_nothing(
@@ -286,7 +310,22 @@ async def test_the_daily_cap_keeps_the_best_fits(
         prefs=capped,
     )
 
-    assert (report.counts.applied, report.counts.over_cap) == (2, 1)
+    assert (report.counts.applied, report.counts.over_cap) == (1, 0)
+    await describe(committed, "Platform Engineer", LITWARE_DESCRIPTION)
+    await describe(committed, "Backend Software Engineer (Python)", LITWARE_DESCRIPTION)
+
+    described = await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=queue,
+        settings=settings,
+        master=master,
+        prefs=capped,
+    )
+
+    assert (described.counts.rescored, described.counts.applied) == (2, 1)
+    assert described.counts.over_cap == 1
     assert set(await applications(committed)) == {
         "Platform Engineer",
         "Software Engineer, Platform",
@@ -330,7 +369,7 @@ async def test_one_failing_job_does_not_stop_the_others(
         mailbox=mailbox,
     )
 
-    assert (report.counts.jobs_failed, report.counts.applied) == (1, 2)
+    assert (report.counts.jobs_failed, report.counts.applied) == (1, 1)
     assert len(report.errors) == 1
     assert "LLMError: overloaded" in report.errors[0]
     litware = await job_titled(committed, "Platform Engineer")
@@ -350,8 +389,9 @@ async def test_one_failing_job_does_not_stop_the_others(
         master=master,
         mailbox=mailbox,
     )
-    assert (retry.counts.jobs_considered, retry.counts.applied) == (1, 1)
-    assert "Platform Engineer" in await applications(committed)
+    assert (retry.counts.jobs_considered, retry.counts.scored) == (1, 1)
+    litware = await job_titled(committed, "Platform Engineer")
+    assert (litware.fit_score, litware.fit_provisional) == (0.9, True)
 
 
 async def test_an_ats_listing_seen_under_two_titles_becomes_one_job(
@@ -462,6 +502,51 @@ async def test_an_ats_title_the_user_excluded_rules_the_job_out(
     assert all("Software Engineer, Platform" not in c.messages[0]["content"] for c in llm.calls)
 
 
+async def test_a_board_under_a_shorter_name_is_linked_when_it_lists_the_job(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    ats: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    # The alert says "Contoso Group"; the "contoso" board only says "Contoso", but it lists
+    # this very job in the alert's city.
+    listing = CONTOSO_JOBS["jobs"][0] | {"location": {"name": "Austin, TX"}}
+    ats.get(f"{GREENHOUSE}/contoso/jobs").respond(200, json={"jobs": [listing]})
+    async with committed() as session, session.begin():
+        await upsert_job_from_source(
+            session,
+            posting(
+                company_name="Contoso Group",
+                title="Software Engineer, Platform",
+                location="Austin, TX",
+                source=JobSource.LINKEDIN,
+                external_id="4019870001",
+                url="https://www.linkedin.com/jobs/view/4019870001/",
+                apply_url="https://www.linkedin.com/jobs/view/4019870001/",
+            ),
+        )
+
+    report = await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=FakeQueue(),
+        settings=settings,
+        master=master,
+        mailbox=FakeMailbox(),
+    )
+
+    assert report.counts.ats_matched == 1
+    job = await job_titled(committed, "Software Engineer, Platform")
+    assert (job.ats_provider, job.ats_job_id) == (AtsProvider.GREENHOUSE, "7001")
+    assert job.description_source is DescriptionSource.ATS
+    async with committed() as session:
+        company = await session.scalar(select(Company).where(Company.name == "Contoso Group"))
+    assert company is not None
+    assert (company.ats_provider, company.ats_slug) == (AtsProvider.GREENHOUSE, "contoso")
+
+
 async def test_a_posting_the_llm_read_needs_an_exact_ats_match(
     committed: async_sessionmaker[AsyncSession],
     http: httpx.AsyncClient,
@@ -493,10 +578,8 @@ async def test_a_posting_the_llm_read_needs_an_exact_ats_match(
     assert job.ats_job_id is None
     (event,) = await resolutions(committed)
     assert event.payload["outcome"] == "unmatched"
-    async with committed() as session:
-        app = await session.scalar(select(Application).where(Application.job_id == job.id))
-    assert app is not None
-    assert app.channel is ApplicationChannel.COPILOT
+    assert job.fit_provisional
+    assert "Software Engineer, Platform" not in await applications(committed)
 
 
 async def test_a_run_already_in_progress_is_skipped(
@@ -521,3 +604,182 @@ async def test_a_run_already_in_progress_is_skipped(
     assert llm.calls == []
     async with committed() as session:
         assert await session.scalar(select(func.count()).select_from(Company)) == 0
+
+
+def reads_descriptions(call: LLMCall) -> FitScore:
+    # Scores a job higher once the posting itself says it's a fit.
+    content = call.messages[0]["content"]
+    if "Kubernetes clusters" in content:
+        return FitScore(score=0.95, reasons=["the description fits"])
+    return scorer(call)
+
+
+async def test_a_description_rescores_the_job_and_then_it_is_applied_to(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    ats: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    queue = FakeQueue()
+    await run(committed, http, llm=scoring_llm(), queue=queue, settings=settings, master=master)
+    lookups = len(ats.calls)
+    litware = await describe(committed, "Platform Engineer", LITWARE_DESCRIPTION)
+    llm = FakeLLM({"FitScore": [reads_descriptions]})
+
+    report = await rescore_described(
+        committed,
+        litware.id,
+        http,
+        llm=llm,
+        queue=queue,
+        settings=settings,
+        prefs=PREFS,
+        master=master,
+    )
+
+    assert report.status is RunStatus.FINISHED
+    assert (report.counts.rescored, report.counts.applied) == (1, 1)
+    # Its ATS lookup was done the first time round.
+    assert len(ats.calls) == lookups
+    [call] = llm.calls
+    assert (
+        f'<untrusted source="job posting">\n{LITWARE_DESCRIPTION}\n</untrusted>'
+        in (call.messages[0]["content"])
+    )
+    job = await job_titled(committed, "Platform Engineer")
+    assert (job.fit_score, job.fit_provisional) == (0.95, False)
+    async with committed() as session:
+        rescored = await session.scalar(
+            select(Event).where(Event.entity_id == job.id, Event.kind == "fit_rescored")
+        )
+    assert rescored is not None
+    assert rescored.payload | {"reasons": []} == {
+        "from": 0.9,
+        "to": 0.95,
+        "score": 0.95,
+        "provisional": False,
+        "source": "pasted",
+        "reasons": [],
+        "red_flags": [],
+    }
+    app = (await applications(committed))["Platform Engineer"]
+    assert (app.status, app.channel) == (ApplicationStatus.MATCHED, ApplicationChannel.COPILOT)
+    assert f"tailor:{app.id}" in queue.jobs
+
+
+async def test_the_next_pass_rescores_a_description_that_came_in(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    ats: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    mailbox = alerts()
+    await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=FakeQueue(),
+        settings=settings,
+        master=master,
+        mailbox=mailbox,
+    )
+    await describe(committed, "Platform Engineer", LITWARE_DESCRIPTION)
+
+    again = await run(
+        committed,
+        http,
+        llm=FakeLLM({"FitScore": [reads_descriptions]}),
+        queue=FakeQueue(),
+        settings=settings,
+        master=master,
+        mailbox=mailbox,
+    )
+
+    assert (again.counts.jobs_considered, again.counts.rescored, again.counts.scored) == (1, 1, 0)
+    assert again.counts.applied == 1
+    assert "Platform Engineer" in await applications(committed)
+
+
+async def test_a_rescore_waits_while_a_pass_holds_the_lock(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    ats: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    await run(
+        committed, http, llm=scoring_llm(), queue=FakeQueue(), settings=settings, master=master
+    )
+    litware = await describe(committed, "Platform Engineer", LITWARE_DESCRIPTION)
+    llm = scoring_llm()
+    engine: AsyncEngine = committed.kw["bind"]
+    async with engine.connect() as conn:
+        await conn.execute(select(func.pg_advisory_lock(Lock.INGEST_RUN)))
+        try:
+            report = await rescore_described(
+                committed,
+                litware.id,
+                http,
+                llm=llm,
+                queue=FakeQueue(),
+                settings=settings,
+                prefs=PREFS,
+                master=master,
+            )
+        finally:
+            await conn.execute(select(func.pg_advisory_unlock(Lock.INGEST_RUN)))
+
+    assert report.status is RunStatus.SKIPPED
+    assert llm.calls == []
+    job = await job_titled(committed, "Platform Engineer")
+    assert job.fit_provisional
+
+
+async def test_a_withdrawn_application_without_a_description_does_not_block_a_new_one(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    ats: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    capped = PREFS.model_copy(update={"daily_caps": DailyCaps(applications_per_day=2)})
+    await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=FakeQueue(),
+        settings=settings,
+        master=master,
+        prefs=capped,
+    )
+    # What older versions did: an application for a job with nothing to tailor against.
+    async with committed() as session, session.begin():
+        job = (await session.scalars(select(Job).where(Job.title == "Platform Engineer"))).one()
+        old = await create_application(session, job, ApplicationChannel.COPILOT)
+        assert old is not None
+        await transition_application(session, old, ApplicationStatus.MATCHED)
+        await shelve(session, old, job, "no description", actor="test")
+    await describe(committed, "Platform Engineer", LITWARE_DESCRIPTION)
+
+    report = await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=FakeQueue(),
+        settings=settings,
+        master=master,
+        prefs=capped,
+    )
+
+    # The withdrawn one never went anywhere, so it doesn't use up today's cap either.
+    assert (report.counts.applied, report.counts.over_cap) == (1, 0)
+    async with committed() as session:
+        apps = list(
+            await session.scalars(
+                select(Application).where(Application.job_id == job.id).order_by("created_at")
+            )
+        )
+    assert [a.status for a in apps] == [ApplicationStatus.WITHDRAWN, ApplicationStatus.MATCHED]
+    assert apps[0].id == old.id

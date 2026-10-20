@@ -3,14 +3,18 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from teky.api.deps import SessionDep
-from teky.api.errors import NotFound
+from teky.api.deps import QueueDep, SessionDep
+from teky.api.errors import NotFound, get_or_404
 from teky.api.pagination import Limit, Offset, paginate
 from teky.api.schemas.common import Page
-from teky.api.schemas.jobs import JobDetail, JobOut
+from teky.api.schemas.jobs import DescriptionIn, JobDetail, JobOut
 from teky.db.models import Job
+from teky.domain.enums import DescriptionSource
+from teky.services.descriptions import set_description, waiting_for_description
+from teky.worker.queue import enqueue_rescore
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -22,6 +26,7 @@ async def list_jobs(
     status: Literal["open", "closed"] | None = None,
     company_id: uuid.UUID | None = None,
     min_fit_score: float | None = None,
+    needs_description: bool | None = None,
     q: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     limit: Limit = 50,
     offset: Offset = 0,
@@ -39,6 +44,9 @@ async def list_jobs(
         stmt = stmt.where(Job.company_id == company_id)
     if min_fit_score is not None:
         stmt = stmt.where(Job.fit_score >= min_fit_score)
+    if needs_description is not None:
+        waiting = waiting_for_description()
+        stmt = stmt.where(waiting if needs_description else ~waiting)
     if q:
         stmt = stmt.where(Job.title.icontains(q, autoescape=True))
     return await paginate(session, stmt, JobOut, limit, offset)
@@ -46,10 +54,30 @@ async def list_jobs(
 
 @router.get("/{job_id}")
 async def get_job(session: SessionDep, job_id: uuid.UUID) -> JobDetail:
+    return await _detail(session, job_id)
+
+
+@router.put("/{job_id}/description")
+async def put_description(
+    session: SessionDep, queue: QueueDep, job_id: uuid.UUID, body: DescriptionIn
+) -> JobDetail:
+    """Add the description an alert left out, pasted from the listing. The job is rescored with
+    it and, if it clears the bar and the daily cap allows, becomes an application."""
+    job = await get_or_404(session, Job, job_id)
+    await set_description(session, job, body.text, DescriptionSource(body.source))
+    detail = await _detail(session, job_id)
+    # The rescore must find the description, so it's committed before queueing.
+    await session.commit()
+    await enqueue_rescore(queue, job_id)
+    return detail
+
+
+async def _detail(session: AsyncSession, job_id: uuid.UUID) -> JobDetail:
     job = await session.scalar(
         select(Job)
         .where(Job.id == job_id)
         .options(selectinload(Job.company), selectinload(Job.sources))
+        .execution_options(populate_existing=True)
     )
     if job is None:
         raise NotFound("Job", job_id)

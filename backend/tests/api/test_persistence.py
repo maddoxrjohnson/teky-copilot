@@ -8,7 +8,7 @@ from teky.api.app import create_app
 from teky.config import Settings
 from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
-from tests.factories import make_job
+from tests.factories import DESCRIPTION, make_job
 from tests.fakes import FakeQueue
 
 pytestmark = pytest.mark.db
@@ -18,7 +18,7 @@ async def test_a_request_commits_through_the_real_session(
     settings: Settings, committed: async_sessionmaker[AsyncSession]
 ) -> None:
     async with committed() as session, session.begin():
-        job_id = (await make_job(session)).id
+        job_id = (await make_job(session, description=DESCRIPTION)).id
 
     app = create_app(settings, queue=FakeQueue())
     async with (

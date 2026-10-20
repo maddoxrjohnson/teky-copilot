@@ -456,6 +456,22 @@
             }
           },
           {
+            "name": "needs_description",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Needs Description"
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -558,6 +574,78 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/jobs/{job_id}/description": {
+      "put": {
+        "tags": ["jobs"],
+        "summary": "Put Description",
+        "description": "Add the description an alert left out, pasted from the listing. The job is rescored with\nit and, if it clears the bar and the daily cap allows, becomes an application.",
+        "operationId": "put_description_api_jobs__job_id__description_put",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DescriptionIn"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3143,6 +3231,168 @@
         ]
       }
     },
+    "/api/copilot/jobs/match": {
+      "post": {
+        "tags": ["copilot"],
+        "summary": "Match Job",
+        "description": "The job still waiting for a description that this page is the listing for: by the job id\nin its URL, or else by a close title and company.",
+        "operationId": "match_job_api_copilot_jobs_match_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobMatchOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/copilot/jobs/{job_id}/description": {
+      "put": {
+        "tags": ["copilot"],
+        "summary": "Job Description",
+        "description": "The description the user sent from the listing they have open, with one click.",
+        "operationId": "job_description_api_copilot_jobs__job_id__description_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListingDescription"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DescriptionSaved"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
     "/api/copilot/applications/{application_id}/answers": {
       "post": {
         "tags": ["copilot"],
@@ -4714,6 +4964,50 @@
         "type": "object",
         "title": "DailyCaps"
       },
+      "DescriptionIn": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 30000,
+            "minLength": 200,
+            "title": "Text"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["pasted", "extension"],
+            "title": "Source",
+            "default": "pasted"
+          }
+        },
+        "type": "object",
+        "required": ["text"],
+        "title": "DescriptionIn"
+      },
+      "DescriptionSaved": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "chars": {
+            "type": "integer",
+            "title": "Chars"
+          },
+          "rescore_queued": {
+            "type": "boolean",
+            "title": "Rescore Queued"
+          }
+        },
+        "type": "object",
+        "required": ["job_id", "chars", "rescore_queued"],
+        "title": "DescriptionSaved"
+      },
+      "DescriptionSource": {
+        "type": "string",
+        "enum": ["ats", "alert", "pasted", "extension"],
+        "title": "DescriptionSource"
+      },
       "DiscoverQueued": {
         "properties": {
           "company_id": {
@@ -5440,9 +5734,19 @@
             "title": "Scored",
             "default": 0
           },
+          "rescored": {
+            "type": "integer",
+            "title": "Rescored",
+            "default": 0
+          },
           "below_min": {
             "type": "integer",
             "title": "Below Min",
+            "default": 0
+          },
+          "needs_description": {
+            "type": "integer",
+            "title": "Needs Description",
             "default": 0
           },
           "jobs_failed": {
@@ -5559,6 +5863,24 @@
             ],
             "title": "Fit Score"
           },
+          "fit_provisional": {
+            "type": "boolean",
+            "title": "Fit Provisional"
+          },
+          "has_description": {
+            "type": "boolean",
+            "title": "Has Description"
+          },
+          "description_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DescriptionSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -5606,6 +5928,9 @@
           "posted_at",
           "closed_at",
           "fit_score",
+          "fit_provisional",
+          "has_description",
+          "description_source",
           "created_at",
           "platforms",
           "description",
@@ -5613,6 +5938,41 @@
           "sources"
         ],
         "title": "JobDetail"
+      },
+      "JobMatchOut": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "company": {
+            "type": "string",
+            "title": "Company"
+          },
+          "fit_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit Score"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          }
+        },
+        "type": "object",
+        "required": ["job_id", "title", "company", "fit_score", "confidence"],
+        "title": "JobMatchOut"
       },
       "JobOut": {
         "properties": {
@@ -5704,6 +6064,24 @@
             ],
             "title": "Fit Score"
           },
+          "fit_provisional": {
+            "type": "boolean",
+            "title": "Fit Provisional"
+          },
+          "has_description": {
+            "type": "boolean",
+            "title": "Has Description"
+          },
+          "description_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DescriptionSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -5730,6 +6108,9 @@
           "posted_at",
           "closed_at",
           "fit_score",
+          "fit_provisional",
+          "has_description",
+          "description_source",
           "created_at",
           "platforms"
         ],
@@ -5929,6 +6310,25 @@
         "type": "object",
         "required": ["draft_id", "contact", "body", "note_fits"],
         "title": "LinkedInDraft"
+      },
+      "ListingDescription": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 30000,
+            "minLength": 200,
+            "title": "Text"
+          },
+          "page_url": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Page Url"
+          }
+        },
+        "type": "object",
+        "required": ["text", "page_url"],
+        "title": "ListingDescription",
+        "description": "The description text the extension read off the listing the user has open."
       },
       "MasterResume": {
         "properties": {

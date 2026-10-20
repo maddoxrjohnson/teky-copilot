@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import (
     ARRAY,
     BigInteger,
+    ColumnElement,
     DateTime,
     Enum,
     Float,
@@ -19,6 +20,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    or_,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -31,6 +33,7 @@ from teky.domain.enums import (
     ApplicationChannel,
     AtsProvider,
     ContactKind,
+    DescriptionSource,
     EmailStatus,
     JobSource,
     NotificationKind,
@@ -40,6 +43,7 @@ from teky.domain.enums import (
     ReviewStatus,
     Workplace,
 )
+from teky.domain.jobs import usable_description
 from teky.domain.outreach import OutreachKind, OutreachStatus
 
 
@@ -79,12 +83,18 @@ class Job(UUIDPrimaryKey, TimestampMixin, Base):
         pg_enum(Workplace, "workplace"), default=Workplace.UNKNOWN, server_default="unknown"
     )
     description: Mapped[str | None] = mapped_column(Text)
+    description_source: Mapped[DescriptionSource | None] = mapped_column(
+        pg_enum(DescriptionSource, "description_source")
+    )
     apply_url: Mapped[str] = mapped_column(Text)
     ats_provider: Mapped[AtsProvider | None] = mapped_column(ats_provider_enum)
     ats_job_id: Mapped[str | None] = mapped_column(String(255))
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     fit_score: Mapped[float | None] = mapped_column(Float)
+    # The score was given without the description it has now (or without one at all), so it
+    # can't make an application; the next pass rescores it once a description is there.
+    fit_provisional: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     dedupe_key: Mapped[str] = mapped_column(String(64), unique=True)
 
     # Lazy loads can't run under asyncio, so these are only ever loaded explicitly.
@@ -97,6 +107,10 @@ class Job(UUIDPrimaryKey, TimestampMixin, Base):
     def platforms(self) -> list[JobSource]:
         """Where the job was seen, most recent first, once each. Needs `sources` loaded."""
         return list(dict.fromkeys(s.source for s in self.sources))
+
+    @property
+    def has_description(self) -> bool:
+        return usable_description(self.description)
 
 
 class JobSourceRecord(UUIDPrimaryKey, TimestampMixin, Base):
@@ -130,7 +144,7 @@ class ResumeVersion(UUIDPrimaryKey, TimestampMixin, Base):
 class Application(UUIDPrimaryKey, TimestampMixin, Base):
     __tablename__ = "applications"
 
-    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("jobs.id"), unique=True)
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("jobs.id"), index=True)
     status: Mapped[ApplicationStatus] = mapped_column(
         pg_enum(ApplicationStatus, "application_status"),
         default=ApplicationStatus.DISCOVERED,
@@ -156,6 +170,19 @@ class Application(UUIDPrimaryKey, TimestampMixin, Base):
     outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     job: Mapped[Job] = relationship(lazy="raise")
+
+
+def holds_job() -> ColumnElement[bool]:
+    # An application withdrawn before anything reached the company (one made for a job with no
+    # description) leaves its job free for a new one.
+    return or_(
+        Application.status != ApplicationStatus.WITHDRAWN,
+        Application.applied_at.is_not(None),
+        Application.submitted_at.is_not(None),
+    )
+
+
+Index("uq_applications_job_id", Application.job_id, unique=True, postgresql_where=holds_job())
 
 
 class PreparedForm(UUIDPrimaryKey, TimestampMixin, Base):

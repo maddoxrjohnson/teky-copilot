@@ -11,6 +11,14 @@ _NON_WORD = re.compile(r"[\W_]+")
 _ACCENTS = re.compile("[\u0300-\u036f]")
 _COMPANY_SUFFIXES = frozenset({"inc", "llc", "ltd", "corp", "corporation", "co", "plc", "gmbh"})
 
+# Anything shorter is an alert's teaser line, too little to score or tailor a resume against.
+DESCRIPTION_MIN_CHARS = 200
+DESCRIPTION_MAX_CHARS = 30_000
+
+
+def usable_description(text: str | None) -> bool:
+    return text is not None and len(text.strip()) >= DESCRIPTION_MIN_CHARS
+
 
 def normalize_text(value: str | None) -> str:
     if not value:

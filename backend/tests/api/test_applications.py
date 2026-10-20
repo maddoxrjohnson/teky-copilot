@@ -9,13 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from teky.db.models import Application, Job
 from teky.domain.applications import ApplicationStatus
 from teky.services.workflow import transition_application
-from tests.factories import make_application, make_job
+from tests.factories import DESCRIPTION, make_application, make_job
 
 pytestmark = pytest.mark.db
 
 
 async def test_create_application(client: httpx.AsyncClient, db: AsyncSession) -> None:
-    job = await make_job(db)
+    job = await make_job(db, description=DESCRIPTION)
     job.ats_job_id = "4012345"
     await db.flush()
     resp = await client.post("/api/applications", json={"job_id": str(job.id)})
@@ -34,10 +34,22 @@ async def test_create_application(client: httpx.AsyncClient, db: AsyncSession) -
 async def test_a_job_with_no_ats_posting_goes_to_the_copilot(
     client: httpx.AsyncClient, db: AsyncSession
 ) -> None:
-    job = await make_job(db)
+    job = await make_job(db, description=DESCRIPTION)
     assert job.ats_job_id is None
     resp = await client.post("/api/applications", json={"job_id": str(job.id)})
     assert resp.json()["channel"] == "copilot"
+
+
+async def test_a_job_without_a_description_cannot_be_applied_to(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    job = await make_job(db, description="Apply now!")
+    resp = await client.post("/api/applications", json={"job_id": str(job.id)})
+    assert resp.status_code == 422
+    assert resp.json() == {
+        "detail": f"job {job.id} has no description yet; add one first",
+        "code": "needs_description",
+    }
 
 
 async def test_the_client_cannot_pick_the_channel(
@@ -52,7 +64,7 @@ async def test_the_client_cannot_pick_the_channel(
 async def test_create_application_twice_conflicts(
     client: httpx.AsyncClient, db: AsyncSession
 ) -> None:
-    job = await make_job(db)
+    job = await make_job(db, description=DESCRIPTION)
     first = await client.post("/api/applications", json={"job_id": str(job.id)})
     assert first.status_code == 201
     again = await client.post("/api/applications", json={"job_id": str(job.id)})
@@ -125,7 +137,9 @@ async def test_list_applications_rejects_unknown_status(client: httpx.AsyncClien
 
 
 async def test_applications_embed_their_job(client: httpx.AsyncClient, db: AsyncSession) -> None:
-    job = await make_job(db, "Platform Engineer", company="Globex", fit_score=0.75)
+    job = await make_job(
+        db, "Platform Engineer", company="Globex", fit_score=0.75, description=DESCRIPTION
+    )
     created = (await client.post("/api/applications", json={"job_id": str(job.id)})).json()
     summary = {
         "id": str(job.id),

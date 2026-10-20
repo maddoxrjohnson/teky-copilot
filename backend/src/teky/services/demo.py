@@ -87,6 +87,8 @@ class _Listing:
     days_ago: int = 1
     closed: bool = False
     also_seen_on: list[JobSource] = field(default_factory=list)
+    # False for a job known only from an alert email, which waits for the user's description.
+    described: bool = True
 
 
 _DESCRIPTION = """\
@@ -173,6 +175,15 @@ LISTINGS = [
         days_ago=12,
         closed=True,
     ),
+    _Listing(
+        "Fernhollow Robotics",
+        "Software Engineer, New Grad",
+        JobSource.LINKEDIN,
+        0.74,
+        "Pittsburgh, PA",
+        Workplace.HYBRID,
+        described=False,
+    ),
 ]
 
 _REQUIREMENTS = JobRequirements(
@@ -240,7 +251,7 @@ async def seed_demo(session: AsyncSession, settings: Settings) -> bool:
 
     master = _demo_master(settings)
     jobs = [await _job(session, listing) for listing in LISTINGS]
-    halcyon, brightwater, pinecrest, copperleaf, _, northgate, _ = jobs
+    halcyon, brightwater, pinecrest, copperleaf, _, northgate, *_ = jobs
 
     in_review = await _apply(session, halcyon)
     await _tailor(session, in_review, master, settings, tailored=True)
@@ -435,7 +446,11 @@ async def _job(session: AsyncSession, listing: _Listing) -> Job:
                 url=f"https://{source}.example.com/jobs/{external_id}",
                 location=listing.location,
                 workplace=listing.workplace,
-                description=_DESCRIPTION.format(title=listing.title, company=listing.company),
+                description=(
+                    _DESCRIPTION.format(title=listing.title, company=listing.company)
+                    if listing.described
+                    else None
+                ),
                 ats_provider=listing.ats_provider,
                 ats_job_id=ats_job_id,
                 posted_at=posted_at,
@@ -444,6 +459,7 @@ async def _job(session: AsyncSession, listing: _Listing) -> Job:
         )
     assert job is not None
     job.fit_score = listing.fit_score
+    job.fit_provisional = not listing.described
     if listing.closed:
         job.closed_at = datetime.now(UTC)
     return job

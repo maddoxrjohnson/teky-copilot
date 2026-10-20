@@ -5,8 +5,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Company, Job, JobSourceRecord
-from teky.domain.enums import AtsProvider, EntityType
-from teky.domain.jobs import JobPosting, normalize_company_name
+from teky.domain.enums import AtsProvider, DescriptionSource, EntityType
+from teky.domain.jobs import JobPosting, normalize_company_name, usable_description
 from teky.services.events import record_event
 
 
@@ -58,7 +58,12 @@ async def upsert_job_from_source(session: AsyncSession, posting: JobPosting) -> 
     if job is None:
         job = await _insert_job(session, company, posting)
     else:
-        job.description = job.description or posting.description
+        # A teaser from one alert gives way to the full text another source carries. A job left
+        # provisional is rescored once it has it; any other score is a final rejection.
+        better = job.description is None or usable_description(posting.description)
+        if posting.description and better and not usable_description(job.description):
+            job.description = posting.description
+            job.description_source = _source_of(posting)
         job.posted_at = job.posted_at or posting.posted_at
         job.location = job.location or posting.location
         if job.ats_job_id is None and posting.ats_job_id is not None:
@@ -86,6 +91,10 @@ async def upsert_job_from_source(session: AsyncSession, posting: JobPosting) -> 
         )
     )
     return job
+
+
+def _source_of(posting: JobPosting) -> DescriptionSource:
+    return DescriptionSource.ATS if posting.ats_job_id else DescriptionSource.ALERT
 
 
 async def _company_named(session: AsyncSession, normalized: str) -> Company | None:
@@ -125,6 +134,7 @@ async def _insert_job(session: AsyncSession, company: Company, posting: JobPosti
             location=posting.location,
             workplace=posting.workplace,
             description=posting.description,
+            description_source=_source_of(posting) if posting.description else None,
             apply_url=posting.apply_url,
             ats_provider=posting.ats_provider,
             ats_job_id=posting.ats_job_id,

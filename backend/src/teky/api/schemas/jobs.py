@@ -1,10 +1,13 @@
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
 
 from teky.api.schemas.common import ORMModel
 from teky.api.schemas.companies import CompanyOut
-from teky.domain.enums import AtsProvider, JobSource, Workplace
+from teky.domain.enums import AtsProvider, DescriptionSource, JobSource, Workplace
+from teky.domain.jobs import DESCRIPTION_MAX_CHARS, DESCRIPTION_MIN_CHARS
 
 
 class JobOut(ORMModel):
@@ -19,6 +22,10 @@ class JobOut(ORMModel):
     posted_at: datetime | None
     closed_at: datetime | None
     fit_score: float | None
+    # Scored from the title, company and location alone; it can't make an application yet.
+    fit_provisional: bool
+    has_description: bool
+    description_source: DescriptionSource | None
     created_at: datetime
     platforms: list[JobSource]
 
@@ -35,3 +42,9 @@ class JobDetail(JobOut):
     description: str | None
     company: CompanyOut
     sources: list[JobSourceOut]
+
+
+class DescriptionIn(BaseModel):
+    # Untrusted text from a job board; it only ever reaches a model fenced as untrusted.
+    text: str = Field(min_length=DESCRIPTION_MIN_CHARS, max_length=DESCRIPTION_MAX_CHARS)
+    source: Literal["pasted", "extension"] = "pasted"

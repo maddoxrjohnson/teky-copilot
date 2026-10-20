@@ -3,11 +3,11 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, assert_never
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.db.models import Application, Job, OutreachDraft, ReviewItem
+from teky.db.models import Application, Job, OutreachDraft, ReviewItem, holds_job
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus, application_machine
 from teky.domain.enums import (
     ApplicationChannel,
@@ -56,6 +56,10 @@ def channel_for(job: Job) -> ApplicationChannel:
     return ApplicationChannel.ATS if job.ats_job_id else ApplicationChannel.COPILOT
 
 
+# ON CONFLICT names the unique index by its predicate, which can't take bound parameters.
+_HOLDS_JOB = text(str(holds_job().compile(compile_kwargs={"literal_binds": True})))
+
+
 async def create_application(
     session: AsyncSession, job: Job, channel: ApplicationChannel
 ) -> Application | None:
@@ -63,7 +67,7 @@ async def create_application(
     stmt = (
         insert(Application)
         .values(job_id=job.id, status=ApplicationStatus.DISCOVERED, channel=channel)
-        .on_conflict_do_nothing(index_elements=[Application.job_id])
+        .on_conflict_do_nothing(index_elements=[Application.job_id], index_where=_HOLDS_JOB)
         .returning(Application)
     )
     app = await session.scalar(stmt)

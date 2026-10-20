@@ -18,6 +18,7 @@ from teky.db.models import (
     JobSourceRecord,
     OutreachDraft,
     ResumeVersion,
+    holds_job,
 )
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus
 from teky.domain.enums import EntityType
@@ -188,7 +189,8 @@ async def _applications(session: AsyncSession, since: datetime, until: datetime)
         select(Application, first_source.c.source, ResumeVersion.tailored)
         .outerjoin(first_source, first_source.c.job_id == Application.job_id)
         .outerjoin(ResumeVersion, ResumeVersion.id == Application.resume_version_id)
-        .where(Application.created_at >= since, Application.created_at < until)
+        # One withdrawn for want of a description never got near the company.
+        .where(Application.created_at >= since, Application.created_at < until, holds_job())
     )
     apps = {
         app.id: _App(

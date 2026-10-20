@@ -53,3 +53,9 @@ async def enqueue_suggest_outreach(queue: JobQueue, application_id: uuid.UUID) -
         "suggest_outreach", str(application_id), _job_id=f"suggest:{application_id}"
     )
     return job is not None
+
+
+async def enqueue_rescore(queue: JobQueue, job_id: uuid.UUID) -> bool:
+    """Return False when a rescore of this job is already queued or running."""
+    job = await queue.enqueue_job("rescore_job", str(job_id), _job_id=f"rescore:{job_id}")
+    return job is not None

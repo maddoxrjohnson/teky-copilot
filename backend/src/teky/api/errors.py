@@ -16,6 +16,7 @@ from teky.domain.state import InvalidTransition
 from teky.preferences import PreferencesError, PreferencesMissing
 from teky.services.applying import AnswersLocked, InvalidAnswer
 from teky.services.copilot import NotQueued
+from teky.services.descriptions import DescriptionRefused, DescriptionTooShort, NeedsDescription
 from teky.services.outreach import (
     CannotDraft,
     DraftLocked,
@@ -53,6 +54,9 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     PreferencesMissing: (status.HTTP_404_NOT_FOUND, "preferences_missing"),
     PreferencesError: (status.HTTP_500_INTERNAL_SERVER_ERROR, "preferences_invalid"),
     NotQueued: (status.HTTP_409_CONFLICT, "not_queued"),
+    DescriptionRefused: (status.HTTP_409_CONFLICT, "description_refused"),
+    DescriptionTooShort: (status.HTTP_422_UNPROCESSABLE_CONTENT, "description_too_short"),
+    NeedsDescription: (status.HTTP_422_UNPROCESSABLE_CONTENT, "needs_description"),
     ProfileMissing: (status.HTTP_404_NOT_FOUND, "profile_missing"),
     ProfileError: (status.HTTP_500_INTERNAL_SERVER_ERROR, "profile_invalid"),
     GmailSendBlocked: (status.HTTP_409_CONFLICT, "gmail_send_blocked"),

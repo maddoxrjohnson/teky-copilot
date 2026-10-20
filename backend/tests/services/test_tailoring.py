@@ -4,10 +4,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
-from teky.db.models import Application, ResumeVersion
+from teky.db.models import Application, Notification, ResumeVersion
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, ReviewKind, ReviewStatus
 from teky.domain.state import InvalidTransition
@@ -358,13 +359,23 @@ async def test_a_decision_made_while_tailoring_wins(
     assert failed["reason"] == "the application moved to rejected while tailoring"
 
 
-async def test_a_job_without_a_description_needs_a_human(harness: Harness) -> None:
-    app = await make_application(harness.db, status=ApplicationStatus.MATCHED)
+async def test_a_job_without_a_description_goes_back_to_waiting_for_one(
+    harness: Harness,
+) -> None:
+    job = await make_job(harness.db, fit_score=0.8)
+    app = await make_application(harness.db, job, ApplicationStatus.MATCHED)
     llm = FakeLLM()
 
     assert await harness.run(app, llm) is None
-    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    # Not the user's problem to solve now, so no needs_human, no review and no email.
+    assert app.status is ApplicationStatus.WITHDRAWN
     assert llm.calls == []
+    assert await reviews_for(harness.db, app.id) == []
+    assert await harness.db.scalar(select(func.count()).select_from(Notification)) == 0
+    await harness.db.refresh(job)
+    assert job.fit_provisional
+    [event] = [e for e in await events_for(harness.db, job.id) if e.kind == "needs_description"]
+    assert event.payload["application_id"] == str(app.id)
 
 
 @pytest.mark.parametrize(

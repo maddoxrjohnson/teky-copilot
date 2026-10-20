@@ -29,8 +29,15 @@ APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] =
     ApplicationStatus.DISCOVERED: frozenset(
         {ApplicationStatus.MATCHED, ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.REJECTED}
     ),
+    # Withdrawn before submitting only when the job turns out to have no description; the job
+    # goes back to waiting for one and can get a new application later.
     ApplicationStatus.MATCHED: frozenset(
-        {ApplicationStatus.TAILORED, ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.REJECTED}
+        {
+            ApplicationStatus.TAILORED,
+            ApplicationStatus.NEEDS_HUMAN,
+            ApplicationStatus.REJECTED,
+            ApplicationStatus.WITHDRAWN,
+        }
     ),
     ApplicationStatus.TAILORED: frozenset(
         {
@@ -55,6 +62,7 @@ APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] =
             ApplicationStatus.APPROVED,
             ApplicationStatus.REJECTED,
             ApplicationStatus.FAILED,
+            ApplicationStatus.WITHDRAWN,
         }
     ),
     ApplicationStatus.FAILED: frozenset(

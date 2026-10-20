@@ -31,8 +31,14 @@ from teky.resume.models import load_master
 from teky.services import applying, contacts, notifications, outreach, suggestions
 from teky.services.applying import OpenWorkspace, WrongChannel
 from teky.services.gmail_access import queue_expiry_reminder
-from teky.services.ingestion import IngestionReport, RunStatus, record_run, run_ingestion
-from teky.services.notifications import has_due, open_notifier, schedule_digest
+from teky.services.ingestion import (
+    IngestionReport,
+    RunStatus,
+    record_run,
+    rescore_described,
+    run_ingestion,
+)
+from teky.services.notifications import batch_window, has_due, open_notifier, schedule_digest
 from teky.services.tailoring import tailor_application
 from teky.worker.queue import enqueue_prepare, enqueue_submit, enqueue_suggest_outreach
 
@@ -193,7 +199,7 @@ async def dispatch_notifications(ctx: dict[str, Any]) -> dict[str, int]:
     sessionmaker = ctx["sessionmaker"]
     settings = ctx["settings"]
     async with sessionmaker() as session:
-        if not await has_due(session):
+        if not await has_due(session, window=batch_window(settings)):
             return {}
     async with open_notifier(sessionmaker, settings) as notifier:
         if notifier is None:
@@ -247,6 +253,26 @@ async def ingest_now(ctx: dict[str, Any]) -> dict[str, Any]:
         report = IngestionReport(status=RunStatus.FAILED)
         report.add_error("setup", exc)
         await record_run(sessionmaker, report)
+    return report.payload()
+
+
+async def rescore_job(ctx: dict[str, Any], job_id: str) -> dict[str, Any]:
+    settings = ctx["settings"]
+    try:
+        prefs = load_preferences(settings.preferences_path)
+    except PreferencesError as exc:
+        log.error("worker.rescore_not_configured", error=str(exc))
+        return {}
+    report = await rescore_described(
+        ctx["sessionmaker"],
+        uuid.UUID(job_id),
+        ctx["http"],
+        llm=ctx["llm"],
+        queue=ctx["redis"],
+        settings=settings,
+        prefs=prefs,
+        master=ctx["master"],
+    )
     return report.payload()
 
 
@@ -338,6 +364,7 @@ class WorkerSettings:
         [
             func(tailor, keep_result=0, timeout=_settings.tailor_deadline + 60),
             func(ingest_now, keep_result=0, timeout=_INGEST_TIMEOUT),
+            func(rescore_job, keep_result=0, timeout=600),
             func(prepare_application, keep_result=0, timeout=_APPLY_TIMEOUT),
             # One try: a rerun after a lost worker must not get near the submit button again.
             func(submit_application, keep_result=0, timeout=_APPLY_TIMEOUT, max_tries=1),

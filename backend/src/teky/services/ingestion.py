@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 import structlog
-from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
@@ -25,11 +25,11 @@ from teky.ats import (
 )
 from teky.config import Settings
 from teky.db.locks import Lock
-from teky.db.models import Application, Job, JobSourceRecord
+from teky.db.models import Application, Job, JobSourceRecord, holds_job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
-from teky.domain.enums import AtsProvider, EntityType, JobSource
-from teky.domain.jobs import JobPosting
+from teky.domain.enums import AtsProvider, DescriptionSource, EntityType, JobSource
+from teky.domain.jobs import JobPosting, usable_description
 from teky.http import RefusedHost
 from teky.ingest.gmail import Mailbox
 from teky.ingest.service import ingest_alerts
@@ -37,9 +37,14 @@ from teky.llm.base import LLM
 from teky.observability.metrics import INGEST_ITEMS, INGEST_RUNS
 from teky.preferences import Preferences
 from teky.resume.models import MasterResume
+from teky.services.descriptions import described, unapplied
 from teky.services.events import record_event
 from teky.services.scoring import describe_candidate, excluded_title, prefilter, score_fit
-from teky.services.workflow import channel_for, create_application, transition_application
+from teky.services.workflow import (
+    channel_for,
+    create_application,
+    transition_application,
+)
 from teky.worker.queue import JobQueue, enqueue_tailor
 
 log = structlog.get_logger()
@@ -90,7 +95,11 @@ class IngestionCounts:
     platform_only: int = 0
     prefiltered: int = 0
     scored: int = 0
+    # Scored again once a description came in for a job first scored without one.
+    rescored: int = 0
     below_min: int = 0
+    # Scored from the title, company and location alone; no application until a description.
+    needs_description: int = 0
     jobs_failed: int = 0
     applied: int = 0
     over_cap: int = 0
@@ -165,6 +174,52 @@ async def run_ingestion(
     return report
 
 
+async def rescore_described(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    job_id: uuid.UUID,
+    http: httpx.AsyncClient,
+    *,
+    llm: LLM,
+    queue: JobQueue,
+    settings: Settings,
+    prefs: Preferences,
+    master: MasterResume,
+) -> IngestionReport:
+    """Rescore a job whose description just came in and apply the way a pass would, without
+    waiting for the next one. Skipped while a pass runs; that pass or the next takes the job."""
+    report = IngestionReport()
+    async with _exclusive(sessionmaker) as acquired:
+        if not acquired:
+            report.status = RunStatus.SKIPPED
+            return report
+        run = _Run(
+            sessionmaker,
+            http=http,
+            llm=llm,
+            queue=queue,
+            settings=settings,
+            prefs=prefs,
+            master=master,
+            report=report,
+        )
+        async with sessionmaker() as session:
+            due = await session.scalar(select(Job.id).where(Job.id == job_id, _unfinished()))
+        if due is not None:
+            await run.job(job_id)
+        await run.apply()
+    report.finished_at = datetime.now(UTC)
+    log.info("ingest.rescored", job_id=str(job_id), **asdict(report.counts))
+    return report
+
+
+def _unfinished() -> ColumnElement[bool]:
+    # Unscored, or scored without the description it has now.
+    return and_(
+        Job.closed_at.is_(None),
+        or_(Job.fit_score.is_(None), and_(Job.fit_provisional.is_(True), described())),
+    )
+
+
 @asynccontextmanager
 async def _exclusive(sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIterator[bool]:
     # A session-level lock lives on its connection, so it gets a connection of its own, held for
@@ -206,6 +261,8 @@ class _Run:
         self.report = report
         self.counts = report.counts
         self.boards: dict[BoardKey, list[AtsJob]] = {}
+        # Per company, so its other jobs this run don't each search the web for its board.
+        self.discovered: dict[uuid.UUID, Found | None] = {}
 
     async def emails(self, gmail: Mailbox) -> None:
         try:
@@ -224,40 +281,48 @@ class _Run:
         self.counts.postings = summary.jobs
 
     async def jobs(self) -> None:
-        # An unscored job is one this pipeline hasn't finished with, whichever run brought it in.
+        # Whichever run brought a job in, this pipeline isn't finished with it until it has a
+        # score that took its description into account.
         async with self.sessionmaker() as session:
             pending = list(
                 await session.scalars(
-                    select(Job.id)
-                    .where(Job.fit_score.is_(None), Job.closed_at.is_(None))
-                    .order_by(Job.created_at, Job.id)
+                    select(Job.id).where(_unfinished()).order_by(Job.created_at, Job.id)
                 )
             )
         for job_id in pending:
-            self.counts.jobs_considered += 1
-            try:
-                await self._process(job_id)
-            except Exception as exc:
-                log.exception("ingest.job_failed", job_id=str(job_id))
-                self.counts.jobs_failed += 1
-                self.report.add_error(f"job {job_id}", exc)
-                async with self.sessionmaker() as session, session.begin():
-                    record_event(
-                        session,
-                        EntityType.JOB,
-                        job_id,
-                        "ingest_failed",
-                        {"error": f"{type(exc).__name__}: {exc}"},
-                    )
+            await self.job(job_id)
+
+    async def job(self, job_id: uuid.UUID) -> None:
+        self.counts.jobs_considered += 1
+        try:
+            await self._process(job_id)
+        except Exception as exc:
+            log.exception("ingest.job_failed", job_id=str(job_id))
+            self.counts.jobs_failed += 1
+            self.report.add_error(f"job {job_id}", exc)
+            async with self.sessionmaker() as session, session.begin():
+                record_event(
+                    session,
+                    EntityType.JOB,
+                    job_id,
+                    "ingest_failed",
+                    {"error": f"{type(exc).__name__}: {exc}"},
+                )
 
     async def _process(self, job_id: uuid.UUID) -> None:
         async with self.sessionmaker() as session:
             job = await session.get_one(Job, job_id, options=_JOB_WITH_SOURCES)
+        # A job scored before is back only because a description came in; its lookup is done.
+        previous = job.fit_score
         # Checked before the ATS lookup as well, so a role ruled out by its title costs no
         # requests; the description the ATS adds can still rule it out afterwards.
         rejection = prefilter(self.prefs, job)
         # The lookup is rate-limited and retried, so it runs with no transaction open.
-        lookup = await self._lookup(job) if rejection is None and job.ats_job_id is None else None
+        lookup = (
+            await self._lookup(job)
+            if rejection is None and job.ats_job_id is None and previous is None
+            else None
+        )
 
         async with self.sessionmaker() as session, session.begin():
             job = await session.get_one(
@@ -274,6 +339,7 @@ class _Run:
                     rejection = f"ATS {ats}"
             if rejection is not None:
                 job.fit_score = 0.0
+                job.fit_provisional = False
                 record_event(
                     session,
                     EntityType.JOB,
@@ -283,11 +349,16 @@ class _Run:
                 )
                 self.counts.prefiltered += 1
                 return
-            if job.ats_job_id is None:
+            if previous is None and job.ats_job_id is None:
                 self.counts.platform_only += 1
-            else:
+            elif previous is None:
                 self.counts.ats_matched += 1
+        await self._score(job, previous)
 
+    async def _score(self, job: Job, previous: float | None) -> None:
+        # Alert emails carry no description, and Teky never opens the boards they link to, so
+        # those jobs are scored on title, company and location until the user brings one.
+        provisional = not usable_description(job.description)
         # The LLM call runs with no transaction open too; a failure leaves the job unscored for
         # the next run, while the ATS match above is already kept.
         fit = await score_fit(
@@ -299,9 +370,27 @@ class _Run:
             company=job.company.name,
         )
         async with self.sessionmaker() as session, session.begin():
-            await session.execute(update(Job).where(Job.id == job.id).values(fit_score=fit.score))
-            record_event(session, EntityType.JOB, job.id, "fit_scored", fit.model_dump())
-        self.counts.scored += 1
+            # A description that came in while the LLM was busy waits for the next pass.
+            stored = await session.scalar(
+                update(Job)
+                .where(Job.id == job.id, Job.description.is_not_distinct_from(job.description))
+                .values(fit_score=fit.score, fit_provisional=provisional)
+                .returning(Job.id)
+            )
+            if stored is None:
+                return
+            scored = fit.model_dump() | {"provisional": provisional}
+            if previous is None:
+                record_event(session, EntityType.JOB, job.id, "fit_scored", scored)
+            else:
+                change = {"from": previous, "to": fit.score, "source": job.description_source}
+                record_event(session, EntityType.JOB, job.id, "fit_rescored", scored | change)
+        if previous is None:
+            self.counts.scored += 1
+        else:
+            self.counts.rescored += 1
+        if provisional:
+            self.counts.needs_description += 1
         if fit.score < self.prefs.min_fit_score:
             self.counts.below_min += 1
 
@@ -311,9 +400,18 @@ class _Run:
         company = job.company
         if discovery_due(company, settings=self.settings, now=now):
             lookup.checked_at = now
-            found = lookup.found = await discover_ats(
-                self.http, company.name, company.careers_url, prefer=company.ats_provider
-            )
+            if company.id not in self.discovered:
+                self.discovered[company.id] = await discover_ats(
+                    self.http,
+                    company.name,
+                    company.careers_url,
+                    prefer=company.ats_provider,
+                    domain=company.domain,
+                    postings=await self._postings(job),
+                    threshold=self.settings.ats_match_threshold,
+                    fetched=self.boards,
+                )
+            found = lookup.found = self.discovered[company.id]
         else:
             found = known_ats(company)
         if found is None or found[0] is AtsProvider.OTHER:
@@ -325,8 +423,7 @@ class _Run:
 
         # A company or title the LLM read out of an alert may be made up, so only an exact
         # id or URL may tie it to a listing.
-        guessed = bool(job.sources) and all(s.raw.get("confidence") == "low" for s in job.sources)
-        threshold = 1.0 if guessed else self.settings.ats_match_threshold
+        threshold = 1.0 if _guessed(job) else self.settings.ats_match_threshold
         resolution = resolve(_as_posting(job), candidates, threshold=threshold)
         lookup.payload = {
             "provider": provider,
@@ -338,6 +435,25 @@ class _Run:
         if resolution.job is not None:
             lookup.match = await self._described(resolution.job)
         return lookup
+
+    async def _postings(self, job: Job) -> list[JobPosting]:
+        # What a board has to list to show it's this company's: its jobs not yet tied to one,
+        # this one first. Guessed ones are left out, since they'd vouch for a stranger's board.
+        async with self.sessionmaker() as session:
+            others = await session.scalars(
+                select(Job)
+                .where(
+                    Job.company_id == job.company_id,
+                    Job.id != job.id,
+                    Job.ats_job_id.is_(None),
+                    Job.closed_at.is_(None),
+                )
+                .options(*_JOB_WITH_SOURCES)
+                .order_by(Job.created_at.desc(), Job.id)
+                .limit(10)
+            )
+            jobs = [job, *others]
+        return [_as_posting(j) for j in jobs if not _guessed(j)]
 
     async def _link(
         self, session: AsyncSession, job: Job, lookup: _Lookup
@@ -364,7 +480,9 @@ class _Run:
             job.ats_provider = match.provider
             job.ats_job_id = match.job_id
             job.apply_url = match.apply_url
-            job.description = match.description_text or job.description
+            if match.description_text:
+                job.description = match.description_text
+                job.description_source = DescriptionSource.ATS
             job.posted_at = job.posted_at or match.posted_at
             await session.flush()
         elif await _merge(session, job, twin):
@@ -406,20 +524,23 @@ class _Run:
 
     async def _create_applications(self) -> None:
         start_of_day = day_start(datetime.now(UTC), self.prefs.zone)
-        unapplied = ~exists().where(Application.job_id == Job.id)
         async with self.sessionmaker() as session:
+            # One withdrawn for want of a description never went anywhere, so it isn't counted.
             used = await session.scalar(
                 select(func.count())
                 .select_from(Application)
-                .where(Application.created_at >= start_of_day)
+                .where(Application.created_at >= start_of_day, holds_job())
             )
+            # Only a job with a description, and a score that read it, can be tailored for.
             eligible = list(
                 await session.scalars(
                     select(Job.id)
                     .where(
                         Job.fit_score >= self.prefs.min_fit_score,
+                        Job.fit_provisional.is_(False),
+                        described(),
                         Job.closed_at.is_(None),
-                        unapplied,
+                        unapplied(),
                     )
                     .order_by(Job.fit_score.desc(), Job.created_at, Job.id)
                 )
@@ -460,6 +581,10 @@ class _Run:
         for app_id in matched:
             if await enqueue_tailor(self.queue, app_id):
                 self.counts.tailor_enqueued += 1
+
+
+def _guessed(job: Job) -> bool:
+    return bool(job.sources) and all(s.raw.get("confidence") == "low" for s in job.sources)
 
 
 def _as_posting(job: Job) -> JobPosting:

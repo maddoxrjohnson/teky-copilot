@@ -21,6 +21,13 @@ from teky.domain.jobs import JobPosting
 from teky.domain.outreach import OutreachStatus
 from teky.services.jobs import upsert_company, upsert_job_from_source
 
+# Long enough to score and tailor against, which an alert's teaser line never is.
+DESCRIPTION = (
+    "You will build and run the backend services behind our product, in Python on PostgreSQL. "
+    "We care about tests, observability and small, frequent releases, and we pair a lot. New "
+    "grads welcome: you need some SQL, a little Docker and the will to learn the rest."
+)
+
 
 def posting(**overrides: Any) -> JobPosting:
     fields: dict[str, Any] = {
@@ -43,6 +50,7 @@ async def make_job(
     fit_score: float | None = None,
     posted_at: datetime | None = None,
     closed: bool = False,
+    description: str | None = None,
 ) -> Job:
     unique = str(uuid.uuid4())
     job = await upsert_job_from_source(
@@ -53,6 +61,7 @@ async def make_job(
             location=f"Remote {unique}",
             external_id=unique,
             posted_at=posted_at,
+            description=description,
         ),
     )
     job.fit_score = fit_score

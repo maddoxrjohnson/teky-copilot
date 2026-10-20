@@ -10,8 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.cli import demo_database_url, main
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import Application
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ApplicationChannel
 from teky.ingest.gmail import SCOPES, load_credentials
 from teky.ingest.tokens import TokenCipher, load_token, save_token
+from teky.services.descriptions import LEGACY_NO_DESCRIPTION
+from teky.services.workflow import transition_application
+from tests.factories import make_application, make_job
 
 
 def test_render_resume_prints_latex(
@@ -138,3 +143,33 @@ async def test_rotate_reencrypts_stored_tokens(
     only_new = new.model_copy(update={"previous_secret_key": None})
     async with committed() as session:
         assert await load_token(session, TokenCipher(only_new), "gmail") == "refresh"
+
+
+@pytest.mark.db
+async def test_repair_withdraws_platform_applications_once(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        job = await make_job(session, fit_score=0.8)
+        app = await make_application(
+            session, job, ApplicationStatus.MATCHED, channel=ApplicationChannel.COPILOT
+        )
+        await transition_application(
+            session, app, ApplicationStatus.NEEDS_HUMAN, reason=LEGACY_NO_DESCRIPTION
+        )
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "repair", "platform-applications"])
+
+    await asyncio.to_thread(main)
+    await asyncio.to_thread(main)
+
+    assert capsys.readouterr().out == (
+        "Withdrew 1 application that had no job description; their jobs now wait for one on the "
+        "Jobs page.\nNothing to repair.\n"
+    )
+    async with committed() as session:
+        status = await session.scalar(select(Application.status).where(Application.id == app.id))
+    assert status is ApplicationStatus.WITHDRAWN

@@ -17,6 +17,7 @@ from teky.ingest.tokens import TokenCipher, TokenStoreError, rotate_tokens
 from teky.resume.models import load_master
 from teky.resume.render import render
 from teky.services.demo import DemoRefused, seed_demo
+from teky.services.descriptions import repair_platform_applications
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 
@@ -45,6 +46,13 @@ def main() -> None:
         help="re-encrypt stored tokens with TEKY_SECRET_KEY; the old key goes in "
         "TEKY_PREVIOUS_SECRET_KEY",
     )
+    repair = sub.add_parser("repair", help="fix data left behind by older versions of teky")
+    repair.add_argument(
+        "what",
+        choices=["platform-applications"],
+        help="withdraw copilot applications that failed only for want of a job description, "
+        "so their jobs wait for one and can be applied to again",
+    )
 
     args = parser.parse_args()
     if args.command == "serve":
@@ -59,6 +67,8 @@ def main() -> None:
         _demo(settings, args.port)
     elif args.command == "secrets":
         asyncio.run(_rotate_secrets(settings))
+    elif args.command == "repair":
+        asyncio.run(_repair_platform_applications(settings))
 
 
 def _serve(host: str, port: int, *, reload: bool = False) -> None:
@@ -156,4 +166,21 @@ async def _rotate_secrets(settings: Settings) -> None:
     plural = "" if rotated == 1 else "s"
     sys.stdout.write(
         f"Re-encrypted {rotated} stored token{plural}. TEKY_PREVIOUS_SECRET_KEY can go now.\n"
+    )
+
+
+async def _repair_platform_applications(settings: Settings) -> None:
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session, session.begin():
+            shelved = await repair_platform_applications(session)
+    finally:
+        await engine.dispose()
+    if not shelved:
+        sys.stdout.write("Nothing to repair.\n")
+        return
+    plural = "" if len(shelved) == 1 else "s"
+    sys.stdout.write(
+        f"Withdrew {len(shelved)} application{plural} that had no job description; their jobs "
+        "now wait for one on the Jobs page.\n"
     )

@@ -114,6 +114,9 @@ class Settings(BaseSettings):
     notify_email: str | None = None
     # Local hour (in the preferences timezone) the daily digest goes out.
     digest_hour: int = Field(8, ge=0, le=23)
+    # Alerts (needs you, replies) queued within this many minutes of the first one go out
+    # together, as one email.
+    notify_batch_minutes: int = Field(10, ge=0, le=120)
 
     @field_validator("ingest_interval_minutes")
     @classmethod

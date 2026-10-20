@@ -14,6 +14,14 @@ class JobSource(StrEnum):
     MANUAL = "manual"
 
 
+class DescriptionSource(StrEnum):
+    ATS = "ats"
+    ALERT = "alert"
+    # Both come from the user: typed into the dashboard, or read off the listing they had open.
+    PASTED = "pasted"
+    EXTENSION = "extension"
+
+
 class AtsProvider(StrEnum):
     GREENHOUSE = "greenhouse"
     LEVER = "lever"

@@ -6,10 +6,11 @@ import pytest
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.db.models import JobSourceRecord
+from teky.db.models import Job, JobSourceRecord
 from teky.domain.enums import JobSource
 from teky.services.jobs import upsert_company, upsert_job_from_source
-from tests.factories import make_job, posting
+from tests.factories import DESCRIPTION, make_application, make_job, posting
+from tests.fakes import FakeQueue
 
 pytestmark = pytest.mark.db
 
@@ -116,3 +117,85 @@ async def test_jobs_list_platforms_it_was_seen_on(
 
     [item] = (await client.get("/api/jobs")).json()["items"]
     assert sorted(item["platforms"]) == ["hiringcafe", "linkedin"]
+
+
+async def waiting_job(
+    db: AsyncSession, title: str = "Platform Engineer", score: float = 0.8
+) -> Job:
+    """Scored from an alert alone, so it waits for a description."""
+    job = await make_job(db, title, fit_score=score)
+    job.fit_provisional = True
+    await db.flush()
+    return job
+
+
+async def test_jobs_waiting_for_a_description_are_listed_by_provisional_score(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    low = await waiting_job(db, "Low", 0.5)
+    high = await waiting_job(db, "High", 0.9)
+    await make_job(db, "Described", fit_score=0.95, description=DESCRIPTION)
+    applied = await waiting_job(db, "Applied", 0.99)
+    await make_application(db, applied)
+
+    body = (await client.get("/api/jobs", params={"needs_description": "true"})).json()
+
+    assert [item["id"] for item in body["items"]] == [str(high.id), str(low.id)]
+    first = body["items"][0]
+    assert (first["fit_provisional"], first["has_description"]) == (True, False)
+    assert first["description_source"] is None
+    others = (await client.get("/api/jobs", params={"needs_description": "false"})).json()
+    assert {item["title"] for item in others["items"]} == {"Described", "Applied"}
+
+
+async def test_a_pasted_description_is_stored_and_queues_a_rescore(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue
+) -> None:
+    job = await waiting_job(db)
+
+    resp = await client.put(
+        f"/api/jobs/{job.id}/description", json={"text": f"  {DESCRIPTION}\n\n\n"}
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert (body["description"], body["description_source"]) == (DESCRIPTION, "pasted")
+    assert (body["has_description"], body["fit_provisional"]) == (True, True)
+    assert queue.jobs == {f"rescore:{job.id}": ("rescore_job", (str(job.id),))}
+    events = (await client.get("/api/events", params={"entity_id": str(job.id)})).json()
+    assert "description_added" in [e["kind"] for e in events["items"]]
+    listed = (await client.get("/api/jobs", params={"needs_description": "true"})).json()
+    assert listed["total"] == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("Apply now!", "validation_error"),
+        ("x" * 30_001, "validation_error"),
+        (" " * 250, "description_too_short"),
+    ],
+)
+async def test_a_description_has_to_be_a_real_one(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue, text: str, code: str
+) -> None:
+    job = await waiting_job(db)
+    resp = await client.put(f"/api/jobs/{job.id}/description", json={"text": text})
+    assert resp.status_code == 422
+    assert resp.json()["code"] == code
+    assert queue.jobs == {}
+
+
+async def test_a_job_already_applied_to_keeps_its_description(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    job = await waiting_job(db)
+    await make_application(db, job)
+    closed = await make_job(db, "Closed", closed=True)
+
+    for target in (job, closed):
+        resp = await client.put(f"/api/jobs/{target.id}/description", json={"text": DESCRIPTION})
+        assert resp.status_code == 409
+        assert resp.json()["code"] == "description_refused"
+    missing = await client.put(f"/api/jobs/{uuid.uuid4()}/description", json={"text": DESCRIPTION})
+    assert missing.status_code == 404

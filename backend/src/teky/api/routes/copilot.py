@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 
-from teky.api.deps import LLMDep, SessionDep, SettingsDep
+from teky.api.deps import LLMDep, QueueDep, SessionDep, SettingsDep
 from teky.api.errors import get_or_404
 from teky.api.files import artifact_file
 from teky.api.schemas.common import ErrorBody
@@ -20,8 +20,11 @@ from teky.api.schemas.copilot import (
     AnswersOut,
     AnswersRequest,
     CopilotMe,
+    DescriptionSaved,
     FilledReport,
+    JobMatchOut,
     LinkedInDraft,
+    ListingDescription,
     MatchOut,
     MatchRequest,
     OutreachContact,
@@ -34,10 +37,12 @@ from teky.api.schemas.copilot import (
     SubmittedOut,
 )
 from teky.apply.profile import ProfileError, load_profile
-from teky.db.models import Application, CopilotPairing, OutreachDraft
-from teky.domain.enums import EntityType
+from teky.db.models import Application, CopilotPairing, Job, OutreachDraft
+from teky.domain.enums import DescriptionSource, EntityType
 from teky.services import copilot
+from teky.services.descriptions import set_description
 from teky.services.events import record_event
+from teky.worker.queue import enqueue_rescore
 
 router = APIRouter(prefix="/copilot", tags=["copilot"])
 
@@ -150,6 +155,44 @@ async def match(session: SessionDep, _: PairingDep, body: MatchRequest) -> Match
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no approved application matches this page")
     item, confidence = found
     return MatchOut(application_id=item.app.id, confidence=confidence)
+
+
+@extension.post("/jobs/match")
+async def match_job(session: SessionDep, _: PairingDep, body: MatchRequest) -> JobMatchOut:
+    """The job still waiting for a description that this page is the listing for: by the job id
+    in its URL, or else by a close title and company."""
+    found = await copilot.match_job(session, body.url, body.title, body.company)
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no job waiting for a description matches")
+    job, confidence = found
+    return JobMatchOut(
+        job_id=job.id,
+        title=job.title,
+        company=job.company.name,
+        fit_score=job.fit_score,
+        confidence=confidence,
+    )
+
+
+@extension.put("/jobs/{job_id}/description")
+async def job_description(
+    session: SessionDep,
+    queue: QueueDep,
+    pairing: PairingDep,
+    job_id: uuid.UUID,
+    body: ListingDescription,
+) -> DescriptionSaved:
+    """The description the user sent from the listing they have open, with one click."""
+    job = await get_or_404(session, Job, job_id)
+    extra = {"pairing_id": str(pairing.id), "page_url": body.page_url}
+    # Only fills a gap; replacing a description is the dashboard's call.
+    job = await set_description(
+        session, job, body.text, DescriptionSource.EXTENSION, extra=extra, only_if_missing=True
+    )
+    chars = len(job.description or "")
+    await session.commit()
+    queued = await enqueue_rescore(queue, job_id)
+    return DescriptionSaved(job_id=job_id, chars=chars, rescore_queued=queued)
 
 
 @extension.post("/applications/{application_id}/answers")

@@ -9,6 +9,7 @@ from teky.apply.answers import Answer, Unanswered
 from teky.apply.form import FormField
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import JobSource
+from teky.domain.jobs import DESCRIPTION_MAX_CHARS, DESCRIPTION_MIN_CHARS
 from teky.domain.outreach import OutreachStatus
 
 
@@ -62,6 +63,27 @@ class MatchRequest(BaseModel):
 class MatchOut(BaseModel):
     application_id: uuid.UUID
     confidence: float
+
+
+class JobMatchOut(BaseModel):
+    job_id: uuid.UUID
+    title: str
+    company: str
+    fit_score: float | None
+    confidence: float
+
+
+class ListingDescription(BaseModel):
+    """The description text the extension read off the listing the user has open."""
+
+    text: str = Field(min_length=DESCRIPTION_MIN_CHARS, max_length=DESCRIPTION_MAX_CHARS)
+    page_url: str = Field(max_length=4000)
+
+
+class DescriptionSaved(BaseModel):
+    job_id: uuid.UUID
+    chars: int
+    rescore_queued: bool
 
 
 class PageField(FormField):

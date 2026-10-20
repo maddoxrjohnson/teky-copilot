@@ -9,7 +9,7 @@ import hashlib
 import re
 import secrets
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,8 +44,10 @@ from teky.domain.enums import (
 )
 from teky.domain.jobs import normalize_company_name, normalize_text
 from teky.domain.outreach import OutreachStatus
+from teky.ingest.parsers import hiringcafe
 from teky.llm.base import LLM, LLMError
 from teky.resume.models import load_master
+from teky.services.descriptions import waiting_for_description
 from teky.services.events import record_event
 from teky.services.workflow import transition_application, transition_outreach
 
@@ -141,6 +143,9 @@ def listing_key(url: str) -> ListingKey | None:
     # Indeed runs a site per country: indeed.com, ca.indeed.com, indeed.co.uk, ...
     elif "indeed" in host.split("."):
         found = JobSource.INDEED, _indeed(params)
+    elif _on(host, "hiring.cafe"):
+        hiring = hiringcafe.job_id(url)
+        found = JobSource.HIRINGCAFE, hiring.lower() if hiring else None
     else:
         return None
     source, job_id = found
@@ -170,11 +175,16 @@ class Queued:
 
     @property
     def keys(self) -> set[ListingKey]:
-        keys = {(s.source, s.external_id.lower()) for s in self.job.sources if s.source in BOARDS}
-        for url in [self.job.apply_url, *(s.url for s in self.job.sources)]:
-            if (key := listing_key(url)) is not None:
-                keys.add(key)
-        return keys
+        return job_keys(self.job)
+
+
+def job_keys(job: Job) -> set[ListingKey]:
+    """The board listings a job is known by. Needs `sources` loaded."""
+    keys = {(s.source, s.external_id.lower()) for s in job.sources if s.source in BOARDS}
+    for url in [job.apply_url, *(s.url for s in job.sources)]:
+        if (key := listing_key(url)) is not None:
+            keys.add(key)
+    return keys
 
 
 def _ready(app: Application) -> bool:
@@ -217,10 +227,10 @@ async def queued_application(session: AsyncSession, application_id: uuid.UUID) -
     return found[0]
 
 
-def _closeness(queued: Queued, title: str, company: str) -> float:
-    title_score = fuzz.token_sort_ratio(normalize_text(title), normalize_text(queued.job.title))
+def _closeness(job: Job, title: str, company: str) -> float:
+    title_score = fuzz.token_sort_ratio(normalize_text(title), normalize_text(job.title))
     company_score = fuzz.ratio(
-        normalize_company_name(company), normalize_company_name(queued.job.company.name)
+        normalize_company_name(company), normalize_company_name(job.company.name)
     )
     return min(title_score, company_score) / 100
 
@@ -231,14 +241,42 @@ def match_listing(
     if (key := listing_key(url)) is not None:
         # A page with a job id that isn't queued is another posting, however alike it reads.
         return next(((item, 1.0) for item in queued if key in item.keys), None)
-    if not title or not company or not queued:
+    return _closest(queued, lambda item: item.job, title, company)
+
+
+def _closest[T](
+    items: Sequence[T], job_of: Callable[[T], Job], title: str | None, company: str | None
+) -> tuple[T, float] | None:
+    if not title or not company or not items:
         return None
     score, best = max(
-        ((_closeness(item, title, company), item) for item in queued), key=lambda pair: pair[0]
+        ((_closeness(job_of(item), title, company), item) for item in items),
+        key=lambda pair: pair[0],
     )
     if score < FUZZY_MIN:
         return None
     return best, round(min(score, FUZZY_MAX_CONFIDENCE), 2)
+
+
+async def jobs_needing_description(session: AsyncSession) -> list[Job]:
+    # The same jobs the dashboard lists as waiting, so a job its title ruled out isn't offered.
+    return list(
+        await session.scalars(
+            select(Job)
+            .where(waiting_for_description())
+            .options(selectinload(Job.company), selectinload(Job.sources))
+            .order_by(Job.fit_score.desc().nulls_last(), Job.created_at, Job.id)
+        )
+    )
+
+
+async def match_job(
+    session: AsyncSession, url: str, title: str | None, company: str | None
+) -> tuple[Job, float] | None:
+    jobs = await jobs_needing_description(session)
+    if (key := listing_key(url)) is not None:
+        return next(((job, 1.0) for job in jobs if key in job_keys(job)), None)
+    return _closest(jobs, lambda job: job, title, company)
 
 
 async def answer_fields(

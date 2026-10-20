@@ -5,9 +5,9 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Company, Event, Job, JobSourceRecord
-from teky.domain.enums import AtsProvider, JobSource
+from teky.domain.enums import AtsProvider, DescriptionSource, JobSource
 from teky.services.jobs import upsert_company, upsert_job_from_source
-from tests.factories import events_for, posting
+from tests.factories import DESCRIPTION, events_for, posting
 
 pytestmark = pytest.mark.db
 
@@ -211,3 +211,13 @@ async def test_resighting_refreshes_the_source_record(db: AsyncSession) -> None:
     assert row.url == "https://acme.example/jobs/1"
     assert row.raw == {"v": 2}
     assert row.seen_at > LONG_AGO
+
+
+async def test_a_full_description_replaces_an_earlier_teaser(db: AsyncSession) -> None:
+    job = await upsert_job_from_source(db, posting(description="Apply now."))
+    again = await upsert_job_from_source(db, posting(description=DESCRIPTION))
+    assert again.id == job.id
+    assert (again.description, again.description_source) == (DESCRIPTION, DescriptionSource.ALERT)
+    # Never the other way round.
+    await upsert_job_from_source(db, posting(description="Apply now."))
+    assert again.description == DESCRIPTION
