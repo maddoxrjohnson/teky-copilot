@@ -171,3 +171,26 @@ async def test_llm_failures_reach_the_caller(profile: Profile, master: MasterRes
     llm = FakeLLM({"DraftAnswers": [LLMUnavailable("overloaded")]})
     with pytest.raises(LLMUnavailable):
         await map_answers([WHY], profile, master=master, llm=llm, model="smart")
+
+
+async def test_code_spans_reach_neither_the_model_nor_the_form(
+    profile: Profile, master: MasterResume
+) -> None:
+    job = master.experience[0]
+    bullet = job.bullets[0].model_copy(update={"text": "Deployed on `git push` with Docker"})
+    spanned = master.model_copy(
+        update={
+            "experience": [
+                job.model_copy(update={"bullets": [bullet, *job.bullets[1:]]}),
+                *master.experience[1:],
+            ]
+        }
+    )
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(WHY.key, "I like `git push`.")])]})
+
+    sheet = await map_answers([WHY], profile, master=spanned, llm=llm, model="smart", job=JOB)
+
+    [call] = llm.calls
+    assert "Deployed on git push with Docker" in call.system
+    assert "`" not in call.system
+    assert sheet.answers[0].value == "I like git push."

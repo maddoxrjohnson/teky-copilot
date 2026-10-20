@@ -13,7 +13,7 @@ from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer, Profile, ProfileEducation, Schema, resolve_education
 from teky.llm.base import LLM
 from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
-from teky.resume.models import MasterResume
+from teky.resume.models import MasterResume, plain_text
 from teky.resume.tailor import master_prompt
 
 Source = Literal["profile", "resume", "answer_bank", "llm", "default", "human"]
@@ -520,7 +520,8 @@ def answer_system(profile: Profile, master: MasterResume | None) -> str:
         _profile_prompt(profile, resolve_education(profile, master)),
     ]
     if master:
-        parts.append(master_prompt(master))
+        # Code spans are resume markup; a form box would show the backticks.
+        parts.append(plain_text(master_prompt(master)))
     return "\n\n".join(parts)
 
 
@@ -563,6 +564,8 @@ def _check_draft(field: FormField, draft: DraftAnswer) -> Answer | Unanswered:
         value = chosen if field.kind == "checkbox" else chosen[0]
     elif not isinstance(value, str) or not value.strip():
         return unanswered(f"expected text, got {value!r}")
+    else:
+        value = plain_text(value)
     confidence = min(max(draft.confidence, 0.0), 1.0)
     if is_essay(field):
         confidence = min(confidence, ESSAY_MAX_CONFIDENCE)
