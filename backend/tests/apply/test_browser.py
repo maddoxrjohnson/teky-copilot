@@ -1,0 +1,244 @@
+import pytest
+from playwright.async_api import Browser, FilePayload, Page
+from playwright.async_api import Error as PlaywrightError
+
+from teky.apply.answers import Documents, DraftAnswer, DraftAnswers, JobContext, map_answers
+from teky.apply.browser import new_context, resolver_rules
+from teky.apply.escalation import PageSignals, Reason, decide, read_signals
+from teky.apply.form import extract_fields
+from teky.apply.profile import Profile
+from teky.http import BLOCKED_DOMAINS, BLOCKED_IN_ANY_COUNTRY
+from teky.llm.fake import FakeLLM
+from teky.resume.models import MasterResume
+from tests.apply.mock_ats import MockATS
+
+pytestmark = pytest.mark.browser
+
+PDF = FilePayload(name="resume.pdf", mimeType="application/pdf", buffer=b"%PDF-1.4 mock resume")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.linkedin.com/jobs/view/123",
+        "https://app.joinhandshake.com/jobs/1",
+        "https://hiring.cafe/",
+        "https://www.indeed.com/viewjob?jk=abc",
+        "https://uk.indeed.co.uk/",
+    ],
+)
+async def test_the_browser_refuses_blocked_platforms(page: Page, url: str) -> None:
+    with pytest.raises(PlaywrightError, match="ERR_BLOCKED_BY_CLIENT"):
+        await page.goto(url)
+
+
+@pytest.mark.parametrize(
+    "target", ["http://www.linkedin.com:65534/", "http://ca.indeed.com:65534/"]
+)
+async def test_redirects_to_blocked_platforms_dead_end(
+    browser: Browser, ats: MockATS, target: str
+) -> None:
+    # Routes never see a redirect hop, so the host resolver rules have to stop it. Every other
+    # host goes to a closed local port, so without the rule this fails differently, DNS or not.
+    rules = f"{resolver_rules()}, MAP * 127.0.0.1"
+    ruled = await browser.browser_type.launch(args=[f"--host-resolver-rules={rules}"])
+    try:
+        page = await (await new_context(ruled)).new_page()
+        with pytest.raises(PlaywrightError, match="ERR_CONNECTION_REFUSED"):
+            await page.goto(ats.url("redirect?to=http://unblocked.example:65534/"))
+        await page.wait_for_url(lambda u: u.startswith("chrome-error:"))
+        with pytest.raises(PlaywrightError, match="ERR_NAME_NOT_RESOLVED"):
+            await page.goto(ats.url(f"redirect?to={target}"))
+    finally:
+        await ruled.close()
+
+
+async def test_subresources_on_blocked_platforms_are_dropped(page: Page, ats: MockATS) -> None:
+    failed: list[str] = []
+    page.on("requestfailed", lambda request: failed.append(request.url))
+    await page.goto(ats.url("confirmation"))
+    await page.evaluate(
+        """() => new Promise((resolve) => {
+            const img = new Image();
+            img.onerror = img.onload = resolve;
+            img.src = "https://px.ads.linkedin.com/collect?pid=1";
+        })"""
+    )
+    assert failed == ["https://px.ads.linkedin.com/collect?pid=1"]
+
+
+def test_resolver_rules_cover_every_blocked_domain() -> None:
+    rules = resolver_rules().split(", ")
+    for domain in BLOCKED_DOMAINS:
+        assert f"MAP {domain} ~NOTFOUND" in rules
+        assert f"MAP *.{domain} ~NOTFOUND" in rules
+    for brand in BLOCKED_IN_ANY_COUNTRY:
+        assert f"MAP {brand}.* ~NOTFOUND" in rules
+        assert f"MAP *.{brand}.* ~NOTFOUND" in rules
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("greenhouse", PageSignals()),
+        ("lever", PageSignals()),
+        ("greenhouse_captcha", PageSignals(captcha="recaptcha")),
+        ("login_wall", PageSignals(login_wall=True)),
+        ("confirmation", PageSignals(confirmation=True)),
+    ],
+)
+async def test_page_signals(page: Page, ats: MockATS, name: str, expected: PageSignals) -> None:
+    await page.goto(ats.url(name))
+    assert await read_signals(page) == expected
+
+
+@pytest.mark.parametrize(
+    ("html", "captcha"),
+    [
+        (
+            '<div class="h-captcha" data-sitekey="x"><iframe src="/hcaptcha"></iframe></div>',
+            "hcaptcha",
+        ),
+        ('<div class="cf-turnstile" data-sitekey="x"></div>', "turnstile"),
+        (
+            '<iframe title="reCAPTCHA" src="/recaptcha/api2/anchor?k=x&size=invisible"></iframe>',
+            None,
+        ),
+        ('<div class="g-recaptcha" data-size="invisible"></div>', None),
+        ('<div class="g-recaptcha" style="display: none"></div>', None),
+    ],
+)
+async def test_only_solvable_captchas_count(page: Page, html: str, captcha: str | None) -> None:
+    await page.set_content(f"<form><input name=q><textarea></textarea>{html}</form>")
+    assert (await read_signals(page)).captcha == captcha
+
+
+async def test_greenhouse_posts_what_was_filled(page: Page, ats: MockATS) -> None:
+    await page.goto(ats.url("greenhouse"))
+    await page.fill("#first_name", "Jordan")
+    await page.fill("#email", "jordan.rivera@example.com")
+    await page.click("#question_32541503")
+    await page.click("[role=option]:text-is('Yes')")
+    await page.fill("#candidate-location", "Colum")
+    await page.click("[role=option]:text-is('Columbus, Ohio, United States')")
+    await page.check("#question_32541508_1")
+    await page.check("#question_32541508_3")
+    await page.set_input_files("#resume", files=[PDF])
+    await page.click("button[type=submit]")
+    await page.wait_for_url("**/confirmation?board=greenhouse")
+
+    assert await read_signals(page) == PageSignals(confirmation=True)
+    posted = ats.last("greenhouse")
+    assert posted.value("first_name") == "Jordan"
+    assert posted.value("email") == "jordan.rivera@example.com"
+    assert posted.value("question_32541503") == "Yes"
+    assert posted.value("candidate-location") == "Columbus, Ohio, United States"
+    assert posted.fields["question_32541508[]"] == ["1101", "1103"]
+    assert posted.value("gender") == ""
+    assert posted.files["resume"].filename == "resume.pdf"
+    assert posted.files["resume"].data == PDF["buffer"]
+    assert "cover_letter" not in posted.files
+
+
+async def test_lever_posts_what_was_filled(page: Page, ats: MockATS) -> None:
+    card = "cards[8f1e2d3c-0000-4000-8000-00000000c4d5]"
+    await page.goto(ats.url("lever"))
+    await page.fill('input[name="name"]', "Jordan Rivera")
+    await page.fill('input[name="urls[GitHub]"]', "https://github.com/jrivera-dev")
+    await page.check(f'input[name="{card}[field0]"][value="Yes"]')
+    await page.check(f'input[name="{card}[field1]"][value="Python"]')
+    await page.select_option('select[name="eeo[gender]"]', "Decline to self-identify")
+    await page.set_input_files("#resume-upload-input", files=[PDF])
+    await page.click("#btn-submit")
+    await page.wait_for_url("**/confirmation?board=lever")
+
+    posted = ats.last("lever")
+    assert posted.value("name") == "Jordan Rivera"
+    assert posted.value("urls[GitHub]") == "https://github.com/jrivera-dev"
+    assert posted.value(f"{card}[field0]") == "Yes"
+    assert posted.fields[f"{card}[field1]"] == ["Python"]
+    assert posted.value("eeo[gender]") == "Decline to self-identify"
+    assert posted.value("eeo[race]") == ""
+    assert posted.files["resume"].content_type == "application/pdf"
+
+
+async def test_ashby_posts_what_was_filled(page: Page, ats: MockATS) -> None:
+    await page.goto(ats.url("ashby"))
+    await page.fill("#_systemfield_name", "Jordan Rivera")
+    await page.click("._yesno_hkyf8_143 >> nth=0 >> text=Yes")
+    await page.click("._yesno_hkyf8_143 >> nth=1 >> text=No")
+    await page.check("text=Developer Experience")
+    await page.check("#privacy-consent")
+    await page.set_input_files("#_systemfield_resume", files=[PDF])
+    await page.click("text=Submit Application")
+    await page.wait_for_url("**/confirmation?board=ashby")
+
+    posted = ats.last("ashby")
+    assert posted.value("_systemfield_name") == "Jordan Rivera"
+    assert posted.value("2b3c4d5e-2222-4c2e-9e8f-5d6a7b8c9d03") == "Yes"
+    assert posted.value("3c4d5e6f-3333-4c2e-9e8f-5d6a7b8c9d04") == "No"
+    assert posted.value("5e6f7081-5555-4c2e-9e8f-5d6a7b8c9d06") == "Developer Experience"
+    assert posted.value("privacy_consent") == "yes"
+    assert posted.files["_systemfield_resume"].filename == "resume.pdf"
+
+
+async def test_greenhouse_from_page_to_verdict(
+    page: Page, ats: MockATS, profile: Profile, master: MasterResume
+) -> None:
+    await page.goto(ats.url("greenhouse"))
+    fields = await extract_fields(page)
+    keys = {f.label: f.key for f in fields}
+    llm = FakeLLM()
+    llm.add(
+        DraftAnswers,
+        lambda call: DraftAnswers(
+            answers=[
+                DraftAnswer(
+                    field_key=keys[
+                        "How many years of professional experience do you have with Kubernetes?"
+                    ],
+                    value="needs_human",
+                    confidence=0.0,
+                    rationale="the resume shows a Helm migration, not years of Kubernetes",
+                ),
+                DraftAnswer(
+                    field_key=keys["Why do you want to work at Acme Robotics?"],
+                    value="I want to build the platform robots ship on.",
+                    confidence=0.9,
+                    rationale="drafted from the posting",
+                ),
+                DraftAnswer(
+                    field_key=keys["Which offices could you work from?"],
+                    value=["Remote (US)"],
+                    confidence=0.8,
+                    rationale="the profile is in Ohio and open to relocating",
+                ),
+            ]
+        ),
+    )
+
+    sheet = await map_answers(
+        fields,
+        profile,
+        master=master,
+        documents=Documents(resume=ats.root / "confirmation.html"),
+        job=JobContext(
+            title="Software Engineer, Platform", company="Acme Robotics", description=""
+        ),
+        llm=llm,
+        model="smart",
+    )
+    verdict = decide(fields, sheet, min_confidence=0.75)
+
+    answered = {a.field_key: a.value for a in sheet.answers}
+    assert answered["#country"] == "United States +1"
+    assert answered["#candidate-location"] == "Columbus, OH"
+    assert answered["#question_32541504"] == "No"
+    assert answered["#gender"] == "Decline To Self Identify"
+    assert answered["#veteran_status"] == "I am not a protected veteran"
+    assert answered["#question_32541505"] == "Company careers page"
+    assert "#cover_letter" not in answered
+    assert [(r.reason, r.field_key) for r in verdict.reasons] == [
+        (Reason.REQUIRED_UNANSWERED, "#question_32541506"),
+        (Reason.LOW_CONFIDENCE, "#question_32541507"),
+    ]

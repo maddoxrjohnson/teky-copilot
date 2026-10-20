@@ -1,0 +1,171 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from teky.apply.answers import (
+    NEEDS_HUMAN,
+    Documents,
+    DraftAnswer,
+    DraftAnswers,
+    FileRef,
+    JobContext,
+    map_answers,
+)
+from teky.apply.form import FormField
+from teky.apply.profile import Profile
+from teky.llm.base import LLMUnavailable
+from teky.llm.fake import FakeLLM
+from teky.resume.models import MasterResume
+from tests.resume.canned import COMPANY, JOB_DESCRIPTION, JOB_TITLE
+
+JOB = JobContext(title=JOB_TITLE, company=COMPANY, description=JOB_DESCRIPTION)
+RESUME = Path("/tmp/resume.pdf")
+
+FIRST = FormField(key="#first_name", label="First Name", kind="text", required=True)
+RESUME_FIELD = FormField(key="#resume", label="Resume/CV", kind="file", required=True)
+HEARD = FormField(
+    key="#heard",
+    label="How did you hear about this job?",
+    kind="select",
+    options=["Company careers page", "Referral"],
+)
+WHY = FormField(key="#why", label="Why do you want to work at Lumen Freight?", kind="textarea")
+KUBERNETES = FormField(
+    key="#k8s",
+    label="How many years of professional Kubernetes experience do you have?",
+    kind="text",
+    required=True,
+)
+TEAM = FormField(
+    key="#team",
+    label="Which team interests you most?",
+    kind="radio",
+    options=["Infrastructure", "Data Platform"],
+    required=True,
+)
+LANGUAGES = FormField(
+    key="#langs",
+    label="Which languages have you used in production?",
+    kind="checkbox",
+    options=["Go", "Python", "Rust"],
+)
+CONSENT = FormField(
+    key="#consent",
+    label="I agree to the privacy notice.",
+    kind="checkbox",
+    options=["I agree to the privacy notice."],
+    required=True,
+)
+
+
+def draft(key: str, value: str | list[str], confidence: float = 0.9) -> DraftAnswer:
+    return DraftAnswer(field_key=key, value=value, confidence=confidence, rationale="because")
+
+
+async def test_only_what_the_profile_and_bank_cant_answer_goes_to_the_llm(
+    profile: Profile, master: MasterResume
+) -> None:
+    llm = FakeLLM()
+    llm.add(
+        DraftAnswers,
+        DraftAnswers(
+            answers=[
+                draft(WHY.key, "I like freight.", 0.95),
+                draft(KUBERNETES.key, NEEDS_HUMAN, 0.0),
+                draft(TEAM.key, "Infrastructure", 0.8),
+                draft(LANGUAGES.key, ["Go", "Python"], 0.9),
+            ]
+        ),
+    )
+    fields = [FIRST, RESUME_FIELD, HEARD, WHY, KUBERNETES, TEAM, LANGUAGES]
+
+    sheet = await map_answers(
+        fields,
+        profile,
+        master=master,
+        documents=Documents(resume=RESUME),
+        job=JOB,
+        llm=llm,
+        model="smart",
+    )
+
+    call = llm.calls_for(DraftAnswers)[0]
+    assert call.model == "smart"
+    asked = json.loads(call.messages[0]["content"].split("Questions:\n", 1)[1])
+    assert [q["key"] for q in asked] == [WHY.key, KUBERNETES.key, TEAM.key, LANGUAGES.key]
+    assert JOB_TITLE in call.messages[0]["content"]
+    assert "exp.cobalt.1" in call.system
+    assert "jordan.rivera@example.com" in call.system
+    assert "eeo" not in call.system
+
+    by_key = {a.field_key: a for a in sheet.answers}
+    assert by_key[FIRST.key].source == "profile"
+    assert by_key[RESUME_FIELD.key].value == FileRef(kind="resume", path=RESUME)
+    assert by_key[HEARD.key].source == "answer_bank"
+    assert by_key[TEAM.key].value == "Infrastructure"
+    assert by_key[LANGUAGES.key].value == ["Go", "Python"]
+    # Essays always get a human read, however sure the model is.
+    assert (by_key[WHY.key].source, by_key[WHY.key].confidence) == ("llm", 0.6)
+    assert [(u.field_key, u.reason) for u in sheet.unanswered] == [
+        (KUBERNETES.key, "needs a human: because")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [
+        (TEAM, "Infra", "'Infra' is not one of the options"),
+        (TEAM, ["Infrastructure", "Data Platform"], "expected one option"),
+        (LANGUAGES, ["Go", "Java"], "is not one of the options"),
+        (CONSENT, ["I agree to the privacy notice.", NEEDS_HUMAN], "needs a human"),
+        (KUBERNETES, ["3"], "expected text"),
+        (KUBERNETES, "  ", "expected text"),
+    ],
+)
+async def test_llm_answers_are_checked(
+    profile: Profile,
+    master: MasterResume,
+    field: FormField,
+    value: str | list[str],
+    reason: str,
+) -> None:
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(field.key, value)])]})
+    sheet = await map_answers([field], profile, master=master, llm=llm, model="smart")
+    assert sheet.answers == []
+    assert reason in sheet.unanswered[0].reason
+
+
+async def test_keys_the_model_skips_or_invents(profile: Profile, master: MasterResume) -> None:
+    llm = FakeLLM(
+        {"DraftAnswers": [DraftAnswers(answers=[draft("#made-up", "x"), draft(TEAM.key, "x")])]}
+    )
+    sheet = await map_answers([KUBERNETES], profile, master=master, llm=llm, model="smart")
+    assert sheet.answers == []
+    assert sheet.unanswered[0].reason == "the model gave no answer"
+
+
+async def test_confidence_is_clamped(profile: Profile, master: MasterResume) -> None:
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(TEAM.key, "Infrastructure", 7)])]})
+    sheet = await map_answers([TEAM], profile, master=master, llm=llm, model="smart")
+    assert sheet.answers[0].confidence == 1.0
+
+
+async def test_no_llm_call_when_nothing_is_left(profile: Profile, master: MasterResume) -> None:
+    llm = FakeLLM()
+    sheet = await map_answers([FIRST, HEARD], profile, master=master, llm=llm, model="smart")
+    assert llm.calls == []
+    assert len(sheet.answers) == 2
+
+
+async def test_without_an_llm_the_rest_is_unanswered(
+    profile: Profile, master: MasterResume
+) -> None:
+    sheet = await map_answers([FIRST, WHY], profile, master=master)
+    assert [u.field_key for u in sheet.unanswered] == [WHY.key]
+
+
+async def test_llm_failures_reach_the_caller(profile: Profile, master: MasterResume) -> None:
+    llm = FakeLLM({"DraftAnswers": [LLMUnavailable("overloaded")]})
+    with pytest.raises(LLMUnavailable):
+        await map_answers([WHY], profile, master=master, llm=llm, model="smart")

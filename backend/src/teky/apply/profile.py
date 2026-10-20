@@ -1,0 +1,175 @@
+import re
+from datetime import date
+from pathlib import Path
+from typing import Literal, Self
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from teky.resume.models import MasterResume
+
+
+class ProfileError(Exception):
+    pass
+
+
+class ProfileMissing(ProfileError):
+    pass
+
+
+class Schema(BaseModel):
+    # Responses carry every field, defaults included, so client types mark none optional.
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, json_schema_serialization_defaults_required=True
+    )
+
+
+class LegalName(Schema):
+    first: str = Field(min_length=1)
+    middle: str | None = None
+    last: str = Field(min_length=1)
+
+
+class Address(Schema):
+    street: str | None = None
+    city: str
+    state: str
+    zip: str | None = None
+    country: str = "United States"
+
+
+class Links(Schema):
+    linkedin: str | None = None
+    github: str | None = None
+    portfolio: str | None = None
+
+
+class WorkAuthorization(Schema):
+    authorized_us: bool
+    needs_sponsorship_now: bool
+    needs_sponsorship_future: bool
+
+
+class SalaryRange(Schema):
+    min: int = Field(ge=0)
+    max: int = Field(ge=0)
+    currency: str = "USD"
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.min > self.max:
+            raise ValueError("salary min is above max")
+        return self
+
+
+class ProfileEducation(Schema):
+    school: str
+    degree: str
+    major: str | None = None
+    gpa: str | None = None
+    graduation: date | None = None
+
+
+Gender = Literal["male", "female", "non_binary", "decline"]
+Race = Literal[
+    "american_indian",
+    "asian",
+    "black",
+    "hispanic",
+    "pacific_islander",
+    "white",
+    "two_or_more",
+    "decline",
+]
+Hispanic = Literal["yes", "no", "decline"]
+Veteran = Literal["not_veteran", "protected_veteran", "decline"]
+Disability = Literal["yes", "no", "decline"]
+
+
+class EEO(Schema):
+    gender: Gender = "decline"
+    race: Race = "decline"
+    hispanic_latino: Hispanic = "decline"
+    veteran: Veteran = "decline"
+    disability: Disability = "decline"
+
+
+AnswerKind = Literal["text", "yes_no", "choice", "number"]
+
+
+class BankAnswer(Schema):
+    patterns: list[str] = Field(min_length=1)
+    answer: str = Field(min_length=1)
+    kind: AnswerKind = "text"
+
+
+class Profile(Schema):
+    legal_name: LegalName
+    preferred_name: str | None = None
+    email: str
+    phone: str
+    address: Address
+    links: Links = Links()
+    work_authorization: WorkAuthorization
+    earliest_start: date | None = None
+    willing_to_relocate: bool = False
+    salary_expectation: SalaryRange | None = None
+    # Left out, it comes from the first school in the master resume.
+    education: ProfileEducation | None = None
+    eeo: EEO = EEO()
+    answer_bank: list[BankAnswer] = []
+
+    @property
+    def full_name(self) -> str:
+        return f"{self.legal_name.first} {self.legal_name.last}"
+
+
+_MONTHS = {
+    name: number
+    for number, names in enumerate(
+        [
+            ("jan", "january"),
+            ("feb", "february"),
+            ("mar", "march"),
+            ("apr", "april"),
+            ("may",),
+            ("jun", "june"),
+            ("jul", "july"),
+            ("aug", "august"),
+            ("sep", "sept", "september"),
+            ("oct", "october"),
+            ("nov", "november"),
+            ("dec", "december"),
+        ],
+        start=1,
+    )
+    for name in names
+}
+
+
+def _month_year(text: str) -> date | None:
+    match = re.fullmatch(r"\s*([A-Za-z]+)\.?\s+(\d{4})\s*", text)
+    if not match or match[1].lower() not in _MONTHS:
+        return None
+    return date(int(match[2]), _MONTHS[match[1].lower()], 1)
+
+
+def resolve_education(profile: Profile, master: MasterResume | None) -> ProfileEducation | None:
+    if profile.education or not master or not master.education:
+        return profile.education
+    school = master.education[0]
+    return ProfileEducation(
+        school=school.school,
+        degree=school.degree,
+        gpa=school.gpa,
+        graduation=_month_year(school.end),
+    )
+
+
+def load_profile(path: Path) -> Profile:
+    if not path.is_file():
+        raise ProfileMissing(f"no profile at {path}; copy profile.example.yaml there and edit it")
+    try:
+        return Profile.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    except (yaml.YAMLError, ValidationError) as exc:
+        raise ProfileError(f"{path} is invalid: {exc}") from exc

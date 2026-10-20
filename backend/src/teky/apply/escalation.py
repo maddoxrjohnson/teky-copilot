@@ -1,0 +1,121 @@
+import re
+from collections.abc import Mapping, Sequence
+from enum import StrEnum
+
+from playwright.async_api import Page
+
+from teky.apply.answers import AnswerSheet
+from teky.apply.form import FormField
+from teky.apply.profile import Schema
+
+
+class Reason(StrEnum):
+    REQUIRED_UNANSWERED = "required_unanswered"
+    LOW_CONFIDENCE = "low_confidence"
+    UPLOAD_FAILED = "upload_failed"
+
+
+class Escalation(Schema):
+    reason: Reason
+    detail: str
+    field_key: str | None = None
+
+
+class Verdict(Schema):
+    reasons: list[Escalation]
+
+    @property
+    def needs_human(self) -> bool:
+        return bool(self.reasons)
+
+
+class PageSignals(Schema):
+    captcha: str | None = None
+    login_wall: bool = False
+    confirmation: bool = False
+
+
+# Invisible reCAPTCHA (v3, or v2 with size=invisible) sits on plenty of forms that submit fine,
+# so only a widget someone would have to click or solve counts.
+_SIGNALS_JS = """() => {
+  const shown = (el) => el.checkVisibility({ visibilityProperty: true });
+  const solvable = (el) =>
+    shown(el) &&
+    el.getAttribute("data-size") !== "invisible" &&
+    !/[?&]size=invisible/.test(el.getAttribute("src") || "");
+  const kinds = [
+    ["recaptcha", ".g-recaptcha, iframe[src*='recaptcha'], iframe[title*='reCAPTCHA']"],
+    ["hcaptcha", ".h-captcha, iframe[src*='hcaptcha']"],
+    ["turnstile", ".cf-turnstile, iframe[src*='challenges.cloudflare.com']"],
+  ];
+  const captcha =
+    kinds.find(([, selector]) => [...document.querySelectorAll(selector)].some(solvable))?.[0] ??
+    null;
+
+  const visible = (selector) => [...document.querySelectorAll(selector)].filter(shown);
+  const words = visible("button, a, h1, h2, h3, [role=button], input[type=submit]")
+    .map((el) => (el.innerText || el.value || "").toLowerCase())
+    .join(" | ");
+  const applicationish = visible("input[type=file], textarea").length > 0;
+  const loginWall =
+    visible("input[type=password]").length > 0 ||
+    (!applicationish && /\\b(sign in|log in|create (an )?account)\\b/.test(words));
+
+  const text = (document.body.innerText || "").slice(0, 5000);
+  return { captcha, login_wall: loginWall, form: applicationish, text };
+}"""
+
+
+CONFIRMATION = re.compile(
+    r"thank(s| you) for (applying|your application|your interest)"
+    r"|application (has been |was )?(submitted|received)"
+    r"|we('ve| have) received your application",
+    re.IGNORECASE,
+)
+
+
+async def read_signals(page: Page) -> PageSignals:
+    seen = await page.evaluate(_SIGNALS_JS)
+    return PageSignals(
+        captcha=seen["captcha"],
+        login_wall=seen["login_wall"],
+        confirmation=not seen["form"] and bool(CONFIRMATION.search(seen["text"])),
+    )
+
+
+def decide(
+    fields: Sequence[FormField],
+    sheet: AnswerSheet,
+    *,
+    min_confidence: float,
+    failed_uploads: Mapping[str, str] | None = None,
+) -> Verdict:
+    """Whether a person has to look at the answers before this application can be submitted,
+    and why. What the page itself puts in the way is the adapter's detect_blockers.
+
+    `failed_uploads` maps a file field's key to what went wrong attaching it.
+    """
+    reasons: list[Escalation] = []
+    why_unanswered = {u.field_key: u.reason for u in sheet.unanswered}
+    for field in fields:
+        answer = sheet.answer_for(field.key)
+        if answer is None:
+            if field.required:
+                reasons.append(
+                    Escalation(
+                        reason=Reason.REQUIRED_UNANSWERED,
+                        detail=f"{field.label}: {why_unanswered.get(field.key, 'no answer')}",
+                        field_key=field.key,
+                    )
+                )
+        elif answer.confidence < min_confidence:
+            reasons.append(
+                Escalation(
+                    reason=Reason.LOW_CONFIDENCE,
+                    detail=f"{field.label}: {answer.confidence:.2f} from {answer.source}",
+                    field_key=field.key,
+                )
+            )
+    for key, error in (failed_uploads or {}).items():
+        reasons.append(Escalation(reason=Reason.UPLOAD_FAILED, detail=error, field_key=key))
+    return Verdict(reasons=reasons)

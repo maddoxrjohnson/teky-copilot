@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- Submits over fetch and thanks the candidate in place, the way the big boards do. -->
+<html lang="en">
+  <head><meta charset="utf-8"><title>Platform Engineer - Acme Robotics</title></head>
+  <body>
+    <h1>Platform Engineer</h1>
+    <main id="app">
+      <form id="application">
+        <label for="name">Name</label>
+        <input id="name" name="name" required>
+        <label for="resume">Resume</label>
+        <input id="resume" name="resume" type="file">
+        <button type="submit">Submit application</button>
+      </form>
+    </main>
+    <script>
+      document.getElementById("application").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const body = new FormData(event.target);
+        const response = await fetch("/submit/fetch", { method: "POST", body });
+        // A beat, like a real round trip, so the page is read while the form is still up.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        if (response.ok) {
+          document.getElementById("app").innerHTML =
+            "<h2>Thanks for applying to Acme Robotics!</h2><p>We'll be in touch.</p>";
+        }
+      });
+    </script>
+  </body>
+</html>

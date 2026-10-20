@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- Mirrors the markup of a job-boards.greenhouse.io application form (2025 board design). -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Job Application for Software Engineer, Platform at Acme Robotics</title>
+    <style>
+      .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+      .select__menu { border: 1px solid #ccc; background: #fff; }
+      .select__option { padding: 4px 8px; cursor: pointer; }
+      .input-wrapper, .select__container, .file-upload, fieldset { margin: 12px 0; }
+      .label { display: block; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <div class="job__header"><h1 class="section-header section-header--large">Software Engineer, Platform</h1><div class="job__location">New York, NY</div></div>
+    <div class="application--container">
+      <form id="application-form" class="application--form" action="/submit/greenhouse" method="post" enctype="multipart/form-data" novalidate>
+        <div class="application--questions">
+          <div class="application--header"><h2 class="section-header section-header--large">Apply for this job</h2></div>
+          <div class="text-input-wrapper">
+            <div class="input-wrapper">
+              <label id="first_name-label" for="first_name" class="label">First Name<span aria-hidden="true">*</span></label>
+              <input id="first_name" name="first_name" class="input input__single-line" aria-label="First Name" aria-describedby="first_name-description first_name-error" aria-invalid="false" aria-errormessage="first_name-error" aria-required="true" type="text" maxlength="255" autocomplete="given-name" value="">
+            </div>
+          </div>
+          <div class="text-input-wrapper">
+            <div class="input-wrapper">
+              <label id="last_name-label" for="last_name" class="label">Last Name<span aria-hidden="true">*</span></label>
+              <input id="last_name" name="last_name" class="input input__single-line" aria-label="Last Name" aria-describedby="last_name-description last_name-error" aria-invalid="false" aria-errormessage="last_name-error" aria-required="true" type="text" maxlength="255" autocomplete="family-name" value="">
+            </div>
+          </div>
+          <div class="text-input-wrapper">
+            <div class="input-wrapper">
+              <label id="email-label" for="email" class="label">Email<span aria-hidden="true">*</span></label>
+              <input id="email" name="email" class="input input__single-line" aria-label="Email" aria-describedby="email-description email-error" aria-invalid="false" aria-errormessage="email-error" aria-required="true" type="email" maxlength="255" autocomplete="email" value="">
+            </div>
+          </div>
+          <div class="file-upload" role="group" aria-labelledby="upload-label-resume" aria-describedby="resume-allowable-file-types">
+            <div id="upload-label-resume" class="label upload-label">Resume/CV<span aria-hidden="true">*</span></div>
+            <div class="file-upload__wrapper">
+              <div class="secondary-button">
+                <button type="button" class="btn btn--pill" onclick="document.getElementById('resume').click()">Attach</button>
+                <input id="resume" name="resume" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf">
+              </div>
+              <button type="button" class="btn btn--pill">Dropbox</button>
+              <button type="button" class="btn btn--pill">Google Drive</button>
+              <button type="button" class="btn btn--pill">Enter manually</button>
+            </div>
+            <p class="file-upload__filetypes" id="resume-allowable-file-types">Accepted file types: pdf, doc, docx, txt, rtf</p>
+          </div>
+          <div class="g-recaptcha" data-sitekey="6LcTestKeyForTekyMockPagesOnly00000000000">
+            <div style="width: 304px; height: 78px;">
+              <iframe title="reCAPTCHA" width="304" height="78" role="presentation" name="a-mock" frameborder="0" scrolling="no" src="/recaptcha_anchor.html?ar=1&amp;k=6LcTestKey&amp;size=normal"></iframe>
+            </div>
+            <textarea id="g-recaptcha-response" name="g-recaptcha-response" class="g-recaptcha-response" style="display: none;"></textarea>
+          </div>
+        </div>
+        <div class="application--submit">
+          <button type="submit" class="btn btn--pill">Submit application</button>
+        </div>
+      </form>
+    </div>
+    <script src="/select.js"></script>
+  </body>
+</html>

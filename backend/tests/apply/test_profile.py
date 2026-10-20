@@ -1,0 +1,73 @@
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from teky.apply.profile import Profile, ProfileError, load_profile, resolve_education
+from teky.config import REPO_ROOT
+from teky.resume.models import MasterResume
+
+MINIMAL = """\
+legal_name: {first: Sam, last: Lee}
+email: sam@example.com
+phone: "555-0100"
+address: {city: Austin, state: TX}
+work_authorization:
+  authorized_us: true
+  needs_sponsorship_now: false
+  needs_sponsorship_future: true
+"""
+
+
+def test_the_example_file_loads() -> None:
+    profile = load_profile(REPO_ROOT / "profile.example.yaml")
+    assert profile.full_name == "Jordan Rivera"
+    assert profile.eeo.veteran == "not_veteran"
+    assert profile.eeo.gender == "decline"
+    assert profile.answer_bank
+
+
+def test_eeo_answers_default_to_declining(tmp_path: Path) -> None:
+    path = tmp_path / "profile.yaml"
+    path.write_text(MINIMAL)
+    eeo = load_profile(path).eeo
+    assert {eeo.gender, eeo.race, eeo.hispanic_latino, eeo.veteran, eeo.disability} == {"decline"}
+    assert not eeo.model_fields_set
+
+
+def test_education_comes_from_the_resume_when_left_out(
+    tmp_path: Path, master: MasterResume
+) -> None:
+    path = tmp_path / "profile.yaml"
+    path.write_text(MINIMAL)
+    education = resolve_education(load_profile(path), master)
+    assert education is not None
+    assert education.school == "Northfield State University"
+    assert education.gpa == "3.78/4.00"
+    assert education.graduation == date(2026, 5, 1)
+
+
+def test_the_profiles_own_education_wins(profile: Profile, master: MasterResume) -> None:
+    assert resolve_education(profile, master) == profile.education
+
+
+def test_a_missing_file_says_where_to_start(tmp_path: Path) -> None:
+    with pytest.raises(ProfileError, match=r"copy profile\.example\.yaml"):
+        load_profile(tmp_path / "profile.yaml")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "salary_expectation: {min: 150000, max: 100000}\n",
+        "eeo: {gender: robot}\n",
+        "eeo: {disability: yes}\n",
+        "answer_bank: [{patterns: [], answer: x}]\n",
+        "nickname: Sammy\n",
+    ],
+)
+def test_invalid_files_are_rejected(tmp_path: Path, extra: str) -> None:
+    path = tmp_path / "profile.yaml"
+    path.write_text(MINIMAL + extra)
+    with pytest.raises(ProfileError, match="is invalid"):
+        load_profile(path)

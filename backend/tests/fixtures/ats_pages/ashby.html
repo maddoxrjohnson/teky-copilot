@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- Mirrors the markup of a jobs.ashbyhq.com/<company>/<posting>/application form: yes/no
+     questions drawn as button pairs, a hidden file input behind an "Upload File" button, and
+     required markers carried by a class on the label. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Platform Engineer @ Acme Robotics</title>
+    <style>
+      .ashby-application-form-field-entry { display: block; margin: 12px 0; border: 0; padding: 0; }
+      .ashby-application-form-question-title { display: block; font-weight: 600; }
+      ._required_4hf1k_44::after { content: "*"; color: #c00; }
+      ._active_y2cw4_62 { background: #333; color: #fff; }
+    </style>
+  </head>
+  <body>
+    <div class="ashby-job-posting-header"><h1 class="ashby-job-posting-heading">Platform Engineer</h1></div>
+    <div class="ashby-application-form-container _container_ud4nd_29">
+      <form id="ashby-form" action="/submit/ashby" method="post" enctype="multipart/form-data" novalidate>
+        <div class="_section_101oc_37">
+          <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
+            <label class="ashby-application-form-question-title _heading_101oc_53 _required_4hf1k_44" for="_systemfield_name">Name</label>
+            <input id="_systemfield_name" name="_systemfield_name" type="text" placeholder="Type here..." class="_input_1wkz4_28" required>
+          </div>
+          <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
+            <label class="ashby-application-form-question-title _heading_101oc_53 _required_4hf1k_44" for="_systemfield_email">Email</label>
+            <input id="_systemfield_email" name="_systemfield_email" type="email" placeholder="hello@example.com..." class="_input_1wkz4_28" required>
+          </div>
+          <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
+            <label class="ashby-application-form-question-title _heading_101oc_53" for="0c3d9f51-7a1b-4c2e-9e8f-5d6a7b8c9d01">Phone Number</label>
+            <input id="0c3d9f51-7a1b-4c2e-9e8f-5d6a7b8c9d01" name="0c3d9f51-7a1b-4c2e-9e8f-5d6a7b8c9d01" type="tel" placeholder="Type here..." class="_input_1wkz4_28">
+          </div>
+          <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
+            <label class="ashby-application-form-question-title _heading_101oc_53 _required_4hf1k_44" for="_systemfield_resume">Resume</label>
+            <div class="_container_6k3nb_71">
+              <div class="_instructions_6k3nb_93"><p>Upload File</p><p>or drag and drop here</p></div>
+              <button type="button" class="_button_8wvgw_29 _secondary_8wvgw_105" onclick="document.getElementById('_systemfield_resume').click()">Upload File</button>
+              <input id="_systemfield_resume" name="_systemfield_resume" type="file" style="display: none;">
+            </div>
+          </div>
+          <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
+            <label class="ashby-application-form-question-title _heading_101oc_53" for="1a2b3c4d-1111-4c2e-9e8f-5d6a7b8c9d02">LinkedIn Profile</label>
+            <input id="1a2b3c4d-1111-4c2e-9e8f-5d6a7b8c9d02" name="1a2b3c4d-1111-4c2e-9e8f-5d6a7b8c9d02" type="url" placeholder="Type here..." class="_input_1wkz4_28">
+          </div>
+          <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
+            <label class="ashby-application-form-question-title _heading_101oc_53 _required_4hf1k_44" for="2b3c4d5e-2222-4c2e-9e8f-5d6a7b8c9d03">Are you legally authorized to work in the United States?</label>
+            <div class="_yesno_hkyf8_143">
+              <button class="_option_y2cw4_33 _container_y2cw4_29" type="button">Yes</button>
+              <button class="_option_y2cw4_33 _container_y2cw4_29" type="button">No</button>
+            </div>
+            <input type="hidden" id="2b3c4d5e-2222-4c2e-9e8f-5d6a7b8c9d03" name="2b3c4d5e-2222-4c2e-9e8f-5d6a7b8c9d03">
+          </div>
+          <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
+            <label class="ashby-application-form-question-title _heading_101oc_53 _required_4hf1k_44" for="3c4d5e6f-3333-4c2e-9e8f-5d6a7b8c9d04">Will you now or in the future require visa sponsorship to work in the United States?</label>
+            <div class="_yesno_hkyf8_143">
+              <button class="_option_y2cw4_33 _container_y2cw4_29" type="button">Yes</button>
+              <button class="_option_y2cw4_33 _container_y2cw4_29" type="button">No</button>
+            </div>
+            <input type="hidden" id="3c4d5e6f-3333-4c2e-9e8f-5d6a7b8c9d04" name="3c4d5e6f-3333-4c2e-9e8f-5d6a7b8c9d04">
+          </div>
+          <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
+            <label class="ashby-application-form-question-title _heading_101oc_53" for="4d5e6f70-4444-4c2e-9e8f-5d6a7b8c9d05">GPA</label>
+            <p class="_description_101oc_70">As it appears on your transcript.</p>
+            <input id="4d5e6f70-4444-4c2e-9e8f-5d6a7b8c9d05" name="4d5e6f70-4444-4c2e-9e8f-5d6a7b8c9d05" type="text" placeholder="Type here..." class="_input_1wkz4_28">
+          </div>
+          <fieldset class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
+            <label class="ashby-application-form-question-title _heading_101oc_53 _required_4hf1k_44">Which team are you most interested in?</label>
+            <div class="_option_1v5e2_35"><input type="radio" id="5e6f7081-a" name="5e6f7081-5555-4c2e-9e8f-5d6a7b8c9d06" value="Infrastructure"><label for="5e6f7081-a">Infrastructure</label></div>
+            <div class="_option_1v5e2_35"><input type="radio" id="5e6f7081-b" name="5e6f7081-5555-4c2e-9e8f-5d6a7b8c9d06" value="Developer Experience"><label for="5e6f7081-b">Developer Experience</label></div>
+            <div class="_option_1v5e2_35"><input type="radio" id="5e6f7081-c" name="5e6f7081-5555-4c2e-9e8f-5d6a7b8c9d06" value="Data Platform"><label for="5e6f7081-c">Data Platform</label></div>
+          </fieldset>
+          <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
+            <label class="ashby-application-form-question-title _heading_101oc_53" for="6f708192-6666-4c2e-9e8f-5d6a7b8c9d07">Is there anything else you'd like us to know?</label>
+            <textarea id="6f708192-6666-4c2e-9e8f-5d6a7b8c9d07" name="6f708192-6666-4c2e-9e8f-5d6a7b8c9d07" placeholder="Type here..." class="_input_1wkz4_28 _textarea_1wkz4_57"></textarea>
+          </div>
+        </div>
+        <div class="_section_101oc_37">
+          <h2 class="_title_101oc_45">U.S. Equal Employment Opportunity Commission (EEOC) Survey</h2>
+          <fieldset class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
+            <legend class="ashby-application-form-question-title _heading_101oc_53">Gender</legend>
+            <div class="_option_1v5e2_35"><input type="radio" id="eeo-gender-1" name="eeo_gender" value="Male"><label for="eeo-gender-1">Male</label></div>
+            <div class="_option_1v5e2_35"><input type="radio" id="eeo-gender-2" name="eeo_gender" value="Female"><label for="eeo-gender-2">Female</label></div>
+            <div class="_option_1v5e2_35"><input type="radio" id="eeo-gender-3" name="eeo_gender" value="Decline to self-identify"><label for="eeo-gender-3">Decline to self-identify</label></div>
+          </fieldset>
+          <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
+            <label class="ashby-application-form-question-title _heading_101oc_53" for="eeo_veteran">Veteran Status</label>
+            <select id="eeo_veteran" name="eeo_veteran">
+              <option value="">Select...</option>
+              <option>I am not a protected veteran</option>
+              <option>I identify as one or more of the classifications of protected veteran</option>
+              <option>I don't wish to answer</option>
+            </select>
+          </div>
+          <div class="ashby-application-form-field-entry _fieldEntry_hkyf8_29">
+            <input type="checkbox" id="privacy-consent" name="privacy_consent" value="yes" required>
+            <label for="privacy-consent">I agree to Acme Robotics processing my personal data as described in the privacy notice.</label>
+          </div>
+        </div>
+        <button type="submit" class="ashby-application-form-submit-button _button_8wvgw_29 _primary_8wvgw_96">Submit Application</button>
+      </form>
+    </div>
+    <script>
+      for (const group of document.querySelectorAll("._yesno_hkyf8_143")) {
+        const store = group.parentElement.querySelector("input[type=hidden]");
+        for (const button of group.querySelectorAll("button")) {
+          button.addEventListener("click", () => {
+            group.querySelectorAll("button").forEach((b) => b.classList.remove("_active_y2cw4_62"));
+            button.classList.add("_active_y2cw4_62");
+            store.value = button.textContent.trim();
+          });
+        }
+      }
+    </script>
+  </body>
+</html>

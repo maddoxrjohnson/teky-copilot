@@ -28,7 +28,7 @@ BLOCKED_DOMAINS = frozenset(
     }
 )
 # Indeed runs a site under most country codes (indeed.es, indeed.co.jp, indeed.com.br, ...).
-_BLOCKED_IN_ANY_COUNTRY = frozenset({"indeed"})
+BLOCKED_IN_ANY_COUNTRY = frozenset({"indeed"})
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 MAX_RETRY_AFTER = 60.0
 
@@ -47,7 +47,7 @@ def is_blocked_host(host: str) -> bool:
         return True
     labels = host.split(".")
     return any(
-        label in _BLOCKED_IN_ANY_COUNTRY and _is_country_suffix(labels[i + 1 :])
+        label in BLOCKED_IN_ANY_COUNTRY and _is_country_suffix(labels[i + 1 :])
         for i, label in enumerate(labels)
     )
 

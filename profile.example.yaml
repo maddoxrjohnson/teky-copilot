@@ -1,0 +1,80 @@
+# A fictional applicant. Copy to profile.yaml (gitignored) and replace with your own details.
+# Teky fills application forms from this file and the master resume, and only asks the LLM
+# about questions neither of them answers.
+
+legal_name:
+  first: Jordan
+  middle: Alexis
+  last: Rivera
+# Leave out if you go by your legal first name.
+preferred_name: Jordy
+email: jordan.rivera@example.com
+phone: (555) 014-2290
+
+address:
+  street: 1200 Example Ave, Apt 4
+  city: Columbus
+  state: OH
+  zip: "43210"
+  country: United States
+
+links:
+  linkedin: https://www.linkedin.com/in/jordan-rivera-example
+  github: https://github.com/jrivera-dev
+  portfolio: https://jrivera.example.com
+
+work_authorization:
+  authorized_us: true
+  needs_sponsorship_now: false
+  needs_sponsorship_future: false
+
+earliest_start: 2026-06-01
+willing_to_relocate: true
+# Leave out to have Teky ask you whenever a form wants a number.
+salary_expectation:
+  min: 110000
+  max: 135000
+  currency: USD
+
+# Leave out to use the first school in the master resume.
+education:
+  school: Northfield State University
+  degree: B.S. in Computer Science
+  major: Computer Science
+  gpa: "3.78"
+  graduation: 2026-05-15
+
+# Voluntary self-identification. Every answer defaults to declining; set only the ones you want
+# to share. Quote "yes" and "no", or YAML reads them as true and false.
+#   gender: male | female | non_binary | decline
+#   race: american_indian | asian | black | hispanic | pacific_islander | white | two_or_more
+#         | decline
+#   hispanic_latino: "yes" | "no" | decline
+#   veteran: not_veteran | protected_veteran | decline
+#   disability: "yes" | "no" | decline
+eeo:
+  veteran: not_veteran
+
+# Answers to questions that keep coming up. A form question matches when it reads like one of
+# the patterns; for choice questions the answer must be one of the form's options.
+#   kind: text | yes_no | choice | number
+answer_bank:
+  - patterns:
+      - How did you hear about this job?
+      - How did you hear about us?
+      - Where did you find this posting?
+    answer: Company careers page
+    kind: choice
+  - patterns:
+      - Have you previously worked for this company?
+      - Have you ever been employed by us before?
+    answer: "No"
+    kind: yes_no
+  - patterns:
+      - Are you at least 18 years of age?
+      - Are you 18 or older?
+    answer: "Yes"
+    kind: yes_no
+  - patterns:
+      - What are your pronouns?
+    answer: they/them

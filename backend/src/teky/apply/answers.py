@@ -1,0 +1,626 @@
+import json
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+from rapidfuzz import fuzz
+
+from teky.apply.form import FormField
+from teky.apply.profile import BankAnswer, Profile, ProfileEducation, Schema, resolve_education
+from teky.llm.base import LLM
+from teky.resume.models import MasterResume
+from teky.resume.tailor import master_prompt
+
+Source = Literal["profile", "resume", "answer_bank", "llm", "default", "human"]
+NEEDS_HUMAN = "needs_human"
+
+DETERMINISTIC_CONFIDENCE = 0.95
+ESSAY_MAX_CONFIDENCE = 0.6
+BANK_MIN_SCORE = 86
+
+
+class FileRef(Schema):
+    kind: Literal["resume", "cover_letter"]
+    path: Path
+
+
+class Answer(Schema):
+    field_key: str
+    value: str | list[str] | FileRef
+    source: Source
+    confidence: float = Field(ge=0.0, le=1.0)
+    rationale: str = ""
+
+
+class Unanswered(Schema):
+    field_key: str
+    reason: str
+
+
+class AnswerSheet(Schema):
+    answers: list[Answer]
+    unanswered: list[Unanswered]
+
+    def answer_for(self, key: str) -> Answer | None:
+        return next((a for a in self.answers if a.field_key == key), None)
+
+
+@dataclass(frozen=True, slots=True)
+class Documents:
+    resume: Path | None = None
+    cover_letter: Path | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class JobContext:
+    title: str
+    company: str
+    description: str
+
+
+def norm(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
+
+
+def _has(text: str, phrases: Sequence[str]) -> bool:
+    padded = f" {text} "
+    return any(f" {phrase} " in padded for phrase in phrases)
+
+
+def pick_option(options: Sequence[str], candidates: Sequence[str]) -> str | None:
+    """The option that says what one of the candidates says: equal, then word prefix, then
+    close spelling. Candidates come first in preference order."""
+    normed = [(option, norm(option)) for option in options]
+    for candidate in map(norm, candidates):
+        if hit := next((o for o, n in normed if n == candidate), None):
+            return hit
+    for candidate in map(norm, candidates):
+        words = candidate.split()
+        hits = [o for o, n in normed if n.split()[: len(words)] == words]
+        # "No" starts both "No, I won't need sponsorship" and "No, but I will later".
+        if len(hits) == 1:
+            return hits[0]
+    for candidate in map(norm, candidates):
+        scored = [(fuzz.ratio(candidate, n), o) for o, n in normed]
+        if scored and (best := max(scored))[0] >= 90:
+            return best[1]
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class _Context:
+    profile: Profile
+    education: ProfileEducation | None
+    master: MasterResume | None
+    documents: Documents
+
+
+@dataclass(frozen=True, slots=True)
+class _Fact:
+    value: str | bool | date | FileRef | None
+    source: Source = "profile"
+    missing: str = ""
+    # Extra spellings tried against a dropdown's options, after the value itself.
+    aliases: tuple[str, ...] = ()
+
+
+_US = ("United States", "United States of America", "USA", "US")
+
+
+def _country(ctx: _Context, _: FormField) -> _Fact:
+    country = ctx.profile.address.country
+    return _Fact(country, aliases=_US if country in _US else ())
+
+
+def _sponsorship(ctx: _Context, field: FormField) -> _Fact:
+    auth = ctx.profile.work_authorization
+    label = norm(field.label)
+    now = _has(label, ("now", "currently", "today", "at this time"))
+    future = _has(label, ("future", "later", "eventually"))
+    if future and not now:
+        return _Fact(auth.needs_sponsorship_future)
+    if now and not future:
+        return _Fact(auth.needs_sponsorship_now)
+    return _Fact(auth.needs_sponsorship_now or auth.needs_sponsorship_future)
+
+
+def _salary(ctx: _Context, _: FormField) -> _Fact:
+    pay = ctx.profile.salary_expectation
+    if pay is None:
+        return _Fact(None, missing="the profile has no salary expectation")
+    symbol = "$" if pay.currency == "USD" else f"{pay.currency} "
+    return _Fact(f"{symbol}{pay.min:,} - {symbol}{pay.max:,}")
+
+
+def _education(attr: str) -> Callable[[_Context, FormField], _Fact]:
+    def resolve(ctx: _Context, field: FormField) -> _Fact:
+        source: Source = "profile" if ctx.profile.education else "resume"
+        value = getattr(ctx.education, attr, None) if ctx.education else None
+        if value is None:
+            return _Fact(None, missing=f"neither the profile nor the resume gives a {attr}")
+        if attr == "graduation" and field.kind != "date":
+            value = str(value.year) if _has(norm(field.label), ("year",)) else f"{value:%B %Y}"
+        return _Fact(value, source)
+
+    return resolve
+
+
+def _current_job(attr: Literal["org", "role"]) -> Callable[[_Context, FormField], _Fact]:
+    def resolve(ctx: _Context, _: FormField) -> _Fact:
+        jobs = ctx.master.experience if ctx.master else []
+        if not jobs:
+            return _Fact(None, missing="the resume lists no experience")
+        current = next((job for job in jobs if job.end.lower() == "present"), jobs[0])
+        return _Fact(getattr(current, attr), "resume")
+
+    return resolve
+
+
+def _file(kind: Literal["resume", "cover_letter"]) -> Callable[[_Context, FormField], _Fact]:
+    def resolve(ctx: _Context, _: FormField) -> _Fact:
+        path = ctx.documents.resume if kind == "resume" else ctx.documents.cover_letter
+        if path is None:
+            return _Fact(None, missing=f"no {kind.replace('_', ' ')} for this application")
+        return _Fact(FileRef(kind=kind, path=path))
+
+    return resolve
+
+
+def _link(attr: str) -> Callable[[_Context, FormField], _Fact]:
+    def resolve(ctx: _Context, _: FormField) -> _Fact:
+        url = getattr(ctx.profile.links, attr)
+        return _Fact(url, missing=f"the profile has no {attr} link")
+
+    return resolve
+
+
+def _profile(
+    get: Callable[[Profile], str | bool | date | None], what: str
+) -> Callable[[_Context, FormField], _Fact]:
+    def resolve(ctx: _Context, _: FormField) -> _Fact:
+        return _Fact(get(ctx.profile), missing=f"the profile has no {what}")
+
+    return resolve
+
+
+@dataclass(frozen=True, slots=True)
+class _Rule:
+    phrases: tuple[str, ...]
+    resolve: Callable[[_Context, FormField], _Fact]
+    # Text facts would never match a dropdown's options, and "Email me about new jobs" style
+    # checkboxes would otherwise be read as the email question.
+    choices: bool = False
+    # Whole label only, for words like "state" that turn up inside unrelated questions.
+    exact: bool = False
+    kinds: frozenset[str] = frozenset()
+
+
+# First match wins, so the more specific phrasings come before the ones they contain.
+RULES: tuple[_Rule, ...] = (
+    _Rule(("cover letter",), _file("cover_letter"), kinds=frozenset({"file"})),
+    _Rule(("resume", "cv", "curriculum vitae"), _file("resume"), kinds=frozenset({"file"})),
+    _Rule(
+        ("preferred name", "preferred first name", "nickname", "name you go by"),
+        _profile(lambda p: p.preferred_name or p.legal_name.first, "preferred name"),
+    ),
+    _Rule(("middle name",), _profile(lambda p: p.legal_name.middle, "middle name")),
+    _Rule(("first name", "given name", "forename"), _profile(lambda p: p.legal_name.first, "name")),
+    _Rule(("last name", "surname", "family name"), _profile(lambda p: p.legal_name.last, "name")),
+    _Rule(
+        ("name", "full name", "legal name", "full legal name", "your name"),
+        _profile(lambda p: p.full_name, "name"),
+        exact=True,
+    ),
+    _Rule(("email", "e mail", "email address"), _profile(lambda p: p.email, "email")),
+    _Rule(
+        ("phone", "phone number", "mobile", "cell", "telephone"),
+        _profile(lambda p: p.phone, "phone"),
+    ),
+    _Rule(("linkedin",), _link("linkedin")),
+    _Rule(("github",), _link("github")),
+    _Rule(("portfolio", "website", "personal site", "blog"), _link("portfolio")),
+    _Rule(
+        ("sponsorship", "sponsor", "require a visa", "h 1b", "h1b"),
+        _sponsorship,
+        choices=True,
+    ),
+    _Rule(
+        (
+            "authorized to work",
+            "authorised to work",
+            "eligible to work",
+            "legally authorized",
+            "legally permitted to work",
+            "work authorization",
+            "right to work",
+        ),
+        _profile(lambda p: p.work_authorization.authorized_us, "work authorization"),
+        choices=True,
+    ),
+    _Rule(("relocate", "relocation"), _profile(lambda p: p.willing_to_relocate, ""), choices=True),
+    _Rule(
+        ("start date", "earliest start", "when can you start", "available to start"),
+        _profile(lambda p: p.earliest_start, "earliest start date"),
+    ),
+    _Rule(("salary", "compensation", "pay expectation", "desired pay"), _salary),
+    _Rule(
+        ("location", "current location", "where are you located", "city and state"),
+        _profile(lambda p: f"{p.address.city}, {p.address.state}", "location"),
+    ),
+    _Rule(
+        ("street address", "address line 1", "mailing address", "home address"),
+        _profile(lambda p: p.address.street, "street address"),
+    ),
+    _Rule(("address",), _profile(lambda p: p.address.street, "street address"), exact=True),
+    _Rule(("city", "town"), _profile(lambda p: p.address.city, "city"), exact=True),
+    _Rule(
+        ("state", "province", "state province", "state or province", "region"),
+        _profile(lambda p: p.address.state, "state"),
+        choices=True,
+        exact=True,
+    ),
+    _Rule(
+        ("zip", "zip code", "postal code", "postcode"),
+        _profile(lambda p: p.address.zip, "zip code"),
+    ),
+    _Rule(("country", "country of residence"), _country, choices=True),
+    _Rule(
+        ("graduation", "grad date", "graduation date", "expected graduation"),
+        _education("graduation"),
+    ),
+    _Rule(("gpa", "grade point average"), _education("gpa")),
+    _Rule(("major", "field of study", "discipline", "area of study"), _education("major")),
+    _Rule(("degree",), _education("degree"), choices=True),
+    _Rule(("school", "university", "college", "institution"), _education("school"), choices=True),
+    _Rule(
+        ("current company", "current employer", "most recent employer"),
+        _current_job("org"),
+    ),
+    _Rule(("current title", "current role", "current job title"), _current_job("role")),
+)
+
+_DECLINE = (
+    "decline",
+    "don t wish",
+    "do not wish",
+    "prefer not",
+    "not to answer",
+    "do not want to answer",
+    "choose not",
+    "not to disclose",
+    "rather not",
+)
+# Per answer: phrases that pick the option, and words that rule it out ("I am not a protected
+# veteran" contains "protected veteran").
+_EEO_OPTIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
+    "gender": {
+        "male": (("male", "man"), ()),
+        "female": (("female", "woman"), ()),
+        "non_binary": (("non binary", "nonbinary", "genderqueer"), ()),
+    },
+    "hispanic_latino": {"yes": (("yes",), ()), "no": (("no",), ())},
+    "race": {
+        "american_indian": (("american indian", "alaska native"), ()),
+        "asian": (("asian",), ()),
+        "black": (("black", "african american"), ()),
+        # OFCCP lists say "Asian (Not Hispanic or Latino)" and so on for every other race.
+        "hispanic": (("hispanic or latino", "hispanic", "latino"), ("not",)),
+        "pacific_islander": (("pacific islander", "native hawaiian"), ()),
+        "white": (("white",), ()),
+        "two_or_more": (("two or more",), ()),
+    },
+    "veteran": {
+        "not_veteran": (("not a protected veteran", "not a veteran", "i am not"), ()),
+        "protected_veteran": (("protected veteran", "identify as one or more"), ("not",)),
+    },
+    "disability": {"yes": (("yes",), ()), "no": (("no",), ())},
+}
+_EEO_QUESTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("gender", ("gender", "sex", "gender identity")),
+    ("hispanic_latino", ("hispanic", "latino", "latinx")),
+    ("race", ("race", "ethnicity", "racial")),
+    ("veteran", ("veteran", "military")),
+    ("disability", ("disability", "disabled")),
+)
+
+
+def _eeo_answer(field: FormField, profile: Profile) -> Answer | Unanswered | None:
+    label = norm(field.label)
+    attr = next((a for a, phrases in _EEO_QUESTIONS if _has(label, phrases)), None)
+    if attr is None or not field.is_choice:
+        return None
+    choice: str = getattr(profile.eeo, attr)
+    phrases, excluded = (_DECLINE, ()) if choice == "decline" else _EEO_OPTIONS[attr][choice]
+    fitting = [o for o in field.options if _has(norm(o), phrases) and not _has(norm(o), excluded)]
+    option = next((o for o in fitting if norm(o) in phrases), fitting[0] if fitting else None)
+    if option is None:
+        return Unanswered(field_key=field.key, reason=f"no option matches eeo.{attr}={choice}")
+    return Answer(
+        field_key=field.key,
+        value=[option] if field.kind == "checkbox" and len(field.options) > 1 else option,
+        source="profile" if attr in profile.eeo.model_fields_set else "default",
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale=f"eeo.{attr} is {choice}",
+    )
+
+
+def _as_text(value: str | bool | date, field: FormField) -> str:
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, date):
+        return (
+            value.isoformat() if field.kind == "date" else f"{value:%B} {value.day}, {value.year}"
+        )
+    return value
+
+
+def _applies(rule: _Rule, field: FormField) -> bool:
+    if field.kind == "file" or rule.kinds:
+        return field.kind in rule.kinds
+    return rule.choices or not field.is_choice
+
+
+def _rule_for(field: FormField) -> _Rule | None:
+    label = norm(field.label)
+    for rule in RULES:
+        if not _applies(rule, field):
+            continue
+        if (label in rule.phrases) if rule.exact else _has(label, rule.phrases):
+            return rule
+    return None
+
+
+def deterministic_answer(
+    field: FormField,
+    profile: Profile,
+    *,
+    master: MasterResume | None = None,
+    documents: Documents | None = None,
+) -> Answer | Unanswered | None:
+    """None when no rule knows the question; Unanswered when one does but has nothing to say."""
+    if eeo := _eeo_answer(field, profile):
+        return eeo
+    rule = _rule_for(field)
+    if rule is None:
+        return None
+    ctx = _Context(profile, resolve_education(profile, master), master, documents or Documents())
+    fact = rule.resolve(ctx, field)
+    if fact.value is None:
+        return Unanswered(field_key=field.key, reason=fact.missing or "no value in the profile")
+    if isinstance(fact.value, FileRef):
+        return Answer(
+            field_key=field.key,
+            value=fact.value,
+            source=fact.source,
+            confidence=1.0,
+            rationale=f"the application's {fact.value.kind.replace('_', ' ')}",
+        )
+    return _fact_answer(field, rule, fact.value, fact)
+
+
+def _fact_answer(
+    field: FormField, rule: _Rule, value: str | bool | date, fact: _Fact
+) -> Answer | Unanswered:
+    text = _as_text(value, field)
+    chosen: str | list[str] = text
+    if field.is_choice:
+        # A yes/no fact only answers a plain Yes or No. "No, but I will need sponsorship later"
+        # says something else, and which one fits is the person's call.
+        option = (
+            next((o for o in field.options if norm(o) == norm(text)), None)
+            if isinstance(value, bool)
+            else pick_option(field.options, [text, *fact.aliases])
+        )
+        if option is None:
+            return Unanswered(field_key=field.key, reason=f"{text!r} is not one of the options")
+        chosen = [option] if field.kind == "checkbox" else option
+    return Answer(
+        field_key=field.key,
+        value=chosen,
+        source=fact.source,
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale=f"matched {rule.phrases[0]!r}",
+    )
+
+
+def bank_answer(field: FormField, bank: Sequence[BankAnswer]) -> Answer | None:
+    label = norm(field.label)
+    scored = [
+        (fuzz.token_set_ratio(norm(pattern), label), entry)
+        for entry in bank
+        for pattern in entry.patterns
+    ]
+    scored = [(score, entry) for score, entry in scored if score >= BANK_MIN_SCORE]
+    if not scored or field.kind == "file":
+        return None
+    score, entry = max(scored, key=lambda pair: pair[0])
+    value: str | list[str] = entry.answer
+    if field.is_choice:
+        option = pick_option(field.options, [entry.answer])
+        if option is None:
+            return None
+        value = [option] if field.kind == "checkbox" else option
+    return Answer(
+        field_key=field.key,
+        value=value,
+        source="answer_bank",
+        confidence=min(score / 100, DETERMINISTIC_CONFIDENCE),
+        rationale=f"saved answer for {entry.patterns[0]!r}",
+    )
+
+
+_ESSAY = (
+    "why",
+    "tell us",
+    "describe",
+    "explain",
+    "what excites",
+    "what interests",
+    "cover letter",
+    "anything else",
+    "additional information",
+)
+
+
+def is_essay(field: FormField) -> bool:
+    return field.kind == "textarea" or (field.kind == "text" and _has(norm(field.label), _ESSAY))
+
+
+class DraftAnswer(Schema):
+    field_key: str
+    value: str | list[str]
+    confidence: float
+    rationale: str
+
+
+class DraftAnswers(Schema):
+    answers: list[DraftAnswer]
+
+
+ANSWER_RULES = f"""\
+You fill in job application questions for the candidate below, using only their profile, \
+their master resume and the job posting.
+
+- Answer each question in the request by its key.
+- When a question lists options, copy the value exactly from them. For a checkbox question \
+the value is a list of the options to tick.
+- Use only facts the profile or resume states, or that follow directly from them. If an \
+answer would need a fact they don't give (years with a tool the resume doesn't show, a \
+certification, a referral, a past salary, a security clearance), set value to \
+"{NEEDS_HUMAN}". Never guess at those.
+- Agreements, attestations and consent checkboxes are the candidate's to make: answer \
+"{NEEDS_HUMAN}".
+- Open questions (why this company, tell us about a project): draft a short answer in the \
+candidate's own voice, first person and plain, at most four sentences, built from resume \
+facts and what the posting says. No cliches and no claims the resume doesn't support.
+- confidence: from 0 to 1, how sure you are that this is correct and what the candidate \
+would say. 1 means the profile or resume states it outright.
+- rationale: one short sentence saying where the answer came from."""
+
+
+def _profile_prompt(profile: Profile, education: ProfileEducation | None) -> str:
+    facts = profile.model_dump(mode="json", exclude={"eeo", "answer_bank", "education"})
+    if education:
+        facts["education"] = education.model_dump(mode="json")
+    return f"# Candidate profile\n\n{json.dumps(facts, indent=2)}"
+
+
+def answer_system(profile: Profile, master: MasterResume | None) -> str:
+    parts = [ANSWER_RULES, _profile_prompt(profile, resolve_education(profile, master))]
+    if master:
+        parts.append(master_prompt(master))
+    return "\n\n".join(parts)
+
+
+def answer_request(fields: Sequence[FormField], job: JobContext | None) -> str:
+    questions = [
+        field.model_dump(
+            include={"key", "label", "kind", "required", "options", "help_text", "section"},
+            exclude_none=True,
+        )
+        for field in fields
+    ]
+    posting = (
+        json.dumps({"title": job.title, "company": job.company, "description": job.description})
+        if job
+        else "(no posting text)"
+    )
+    return f"Job posting:\n{posting}\n\nQuestions:\n{json.dumps(questions, indent=2)}"
+
+
+def _check_draft(field: FormField, draft: DraftAnswer) -> Answer | Unanswered:
+    def unanswered(reason: str) -> Unanswered:
+        return Unanswered(field_key=field.key, reason=reason)
+
+    value = draft.value
+    if value == NEEDS_HUMAN or (isinstance(value, list) and NEEDS_HUMAN in value):
+        return unanswered(f"needs a human: {draft.rationale}")
+    if field.is_choice:
+        chosen = value if isinstance(value, list) else [value]
+        if field.kind != "checkbox" and len(chosen) != 1:
+            return unanswered(f"expected one option, got {chosen!r}")
+        if not chosen or any(choice not in field.options for choice in chosen):
+            return unanswered(f"{value!r} is not one of the options")
+        value = chosen if field.kind == "checkbox" else chosen[0]
+    elif not isinstance(value, str) or not value.strip():
+        return unanswered(f"expected text, got {value!r}")
+    confidence = min(max(draft.confidence, 0.0), 1.0)
+    if is_essay(field):
+        confidence = min(confidence, ESSAY_MAX_CONFIDENCE)
+    return Answer(
+        field_key=field.key,
+        value=value,
+        source="llm",
+        confidence=confidence,
+        rationale=draft.rationale,
+    )
+
+
+async def llm_answers(
+    llm: LLM,
+    fields: Sequence[FormField],
+    *,
+    profile: Profile,
+    master: MasterResume | None,
+    job: JobContext | None,
+    model: str,
+) -> list[Answer | Unanswered]:
+    drafts = await llm.structured(
+        system=answer_system(profile, master),
+        messages=[{"role": "user", "content": answer_request(fields, job)}],
+        schema=DraftAnswers,
+        model=model,
+        cache_system=True,
+    )
+    by_key = {draft.field_key: draft for draft in drafts.answers}
+    return [
+        _check_draft(field, by_key[field.key])
+        if field.key in by_key
+        else Unanswered(field_key=field.key, reason="the model gave no answer")
+        for field in fields
+    ]
+
+
+async def map_answers(
+    fields: Sequence[FormField],
+    profile: Profile,
+    *,
+    master: MasterResume | None = None,
+    documents: Documents | None = None,
+    job: JobContext | None = None,
+    llm: LLM | None = None,
+    model: str = "",
+) -> AnswerSheet:
+    """Profile and resume facts first, then saved answers, and the LLM only for what's left."""
+    results: dict[str, Answer | Unanswered] = {}
+    leftover: list[FormField] = []
+    for field in fields:
+        result = deterministic_answer(field, profile, master=master, documents=documents)
+        if result is None:
+            result = bank_answer(field, profile.answer_bank)
+        if result is not None:
+            results[field.key] = result
+        elif field.kind == "file":
+            results[field.key] = Unanswered(field_key=field.key, reason="no document for it")
+        else:
+            leftover.append(field)
+
+    if leftover and llm is not None:
+        drafted = await llm_answers(
+            llm, leftover, profile=profile, master=master, job=job, model=model
+        )
+        results.update((field.key, r) for field, r in zip(leftover, drafted, strict=True))
+    for field in leftover:
+        results.setdefault(
+            field.key, Unanswered(field_key=field.key, reason="no rule or saved answer fits")
+        )
+
+    ordered = [results[field.key] for field in fields]
+    return AnswerSheet(
+        answers=[r for r in ordered if isinstance(r, Answer)],
+        unanswered=[r for r in ordered if isinstance(r, Unanswered)],
+    )

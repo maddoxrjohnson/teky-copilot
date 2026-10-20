@@ -1,0 +1,139 @@
+import re
+from functools import cache
+from pathlib import Path
+from typing import Any, Literal
+
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Page
+from pydantic import Field
+
+from teky.apply.profile import Schema
+
+FieldKind = Literal[
+    "text",
+    "textarea",
+    "email",
+    "tel",
+    "url",
+    "select",
+    "radio",
+    "checkbox",
+    "file",
+    "date",
+    "combobox",
+]
+CHOICE_KINDS = frozenset({"select", "radio", "checkbox", "combobox"})
+
+_REQUIRED_MARK = re.compile(r"\s*(?:[*✱]+|\(required\))\s*$", re.IGNORECASE)
+_SCRIPT = Path(__file__).with_name("extract_fields.js")
+
+
+class FormField(Schema):
+    # A CSS selector that finds the control (or the group's inputs) again on the same page.
+    key: str
+    label: str
+    kind: FieldKind
+    required: bool = False
+    options: list[str] = Field(default_factory=list)
+    # For a group of boxes or buttons, the selector of the one that picks each option. Only
+    # good on the page it was read from, so it's never stored or sent out.
+    option_keys: list[str] = Field(default_factory=list, exclude=True)
+    current_value: str | list[str] | None = None
+    section: str | None = None
+    help_text: str | None = None
+
+    @property
+    def is_choice(self) -> bool:
+        # A combobox with nothing to pick from is a type-ahead search, so it gets typed into.
+        return self.kind in CHOICE_KINDS and bool(self.options)
+
+
+@cache
+def _script() -> str:
+    return _SCRIPT.read_text(encoding="utf-8")
+
+
+def clean(text: Any) -> str:
+    return " ".join(str(text or "").split())
+
+
+def _help(text: Any) -> str | None:
+    # react-select points aria-describedby at its "Select..." placeholder.
+    text = clean(text)
+    return None if not text or re.fullmatch(r"select\W*", text, re.IGNORECASE) else text
+
+
+def normalize_fields(raw: list[dict[str, Any]]) -> list[FormField]:
+    fields: list[FormField] = []
+    seen: set[str] = set()
+    for item in raw:
+        key = item["key"]
+        if key in seen:
+            continue
+        seen.add(key)
+        label = clean(item.get("label"))
+        required = bool(item.get("required"))
+        if _REQUIRED_MARK.search(label):
+            label = _REQUIRED_MARK.sub("", label)
+            required = True
+        # Blank and repeated labels are dropped, and each option kept holds on to its selector.
+        labels = [clean(o) for o in item.get("options") or []]
+        selectors = item.get("option_keys") or [""] * len(labels)
+        picks: dict[str, str] = {}
+        for option, selector in zip(labels, selectors, strict=True):
+            if option:
+                picks.setdefault(option, selector)
+        options = list(picks)
+        option_keys = [k for k in picks.values() if k]
+        value = item.get("current_value")
+        if isinstance(value, list):
+            value = [clean(v) for v in value if clean(v)]
+        elif value is not None:
+            value = clean(value) or None
+        fields.append(
+            FormField(
+                key=key,
+                label=label or key,
+                kind=item["kind"],
+                required=required,
+                options=options,
+                option_keys=option_keys,
+                current_value=value,
+                section=clean(item.get("section")) or None,
+                help_text=_help(item.get("help_text")),
+            )
+        )
+    return fields
+
+
+async def _probe_options(page: Page, key: str, timeout_ms: float) -> list[str]:
+    """Open a react-select style dropdown, which only renders its options while open."""
+    control = page.locator(key)
+    try:
+        await control.click(timeout=timeout_ms)
+        await page.locator("[role=listbox] [role=option]").first.wait_for(timeout=timeout_ms)
+        options: list[str] = await control.evaluate(
+            """el => {
+                const id = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
+                const box = (id && document.getElementById(id)) ||
+                    document.querySelector("[role=listbox]");
+                return [...box.querySelectorAll("[role=option]")].map(o => o.textContent);
+            }"""
+        )
+    except PlaywrightError:
+        options = []
+    finally:
+        await page.keyboard.press("Escape")
+    return [o for o in map(clean, options) if o]
+
+
+async def extract_fields(
+    page: Page, *, probe: bool = True, probe_timeout_ms: float = 1000
+) -> list[FormField]:
+    """The form's fields as they stand. `probe=False` skips opening closed dropdowns, for when
+    only the current values matter."""
+    raw: list[dict[str, Any]] = await page.evaluate(_script())
+    for item in raw:
+        if probe and item["kind"] == "combobox" and not item["options"]:
+            item["options"] = await _probe_options(page, item["key"], probe_timeout_ms)
+    return normalize_fields(raw)

@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- A Workday-style tenant that wants an account before it shows the application. -->
+<html lang="en">
+  <head><meta charset="utf-8"><title>Sign In - Acme Robotics Careers</title></head>
+  <body>
+    <div data-automation-id="signInContent">
+      <h2 data-automation-id="signInHeader">Sign In</h2>
+      <form action="/submit/login" method="post">
+        <label for="signin-email">Email Address</label>
+        <input id="signin-email" name="email" type="text" data-automation-id="email" autocomplete="email">
+        <label for="signin-password">Password</label>
+        <input id="signin-password" name="password" type="password" data-automation-id="password">
+        <button type="submit" data-automation-id="signInSubmitButton">Sign In</button>
+      </form>
+      <p>Don't have an account yet? <a href="#" data-automation-id="createAccountLink">Create Account</a></p>
+      <a href="#" data-automation-id="forgotPasswordLink">Forgot your password?</a>
+    </div>
+  </body>
+</html>

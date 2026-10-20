@@ -1,0 +1,337 @@
+from pathlib import Path
+
+import pytest
+
+from teky.apply.answers import (
+    Answer,
+    Documents,
+    FileRef,
+    Unanswered,
+    bank_answer,
+    deterministic_answer,
+    pick_option,
+)
+from teky.apply.form import FieldKind, FormField
+from teky.apply.profile import EEO, Profile
+from teky.resume.models import MasterResume
+
+RESUME = Path("/tmp/resume.pdf")
+YES_NO = ["Yes", "No"]
+
+
+def field(label: str, kind: FieldKind = "text", options: list[str] | None = None) -> FormField:
+    return FormField(key=f"#{label[:20]}", label=label, kind=kind, options=options or [])
+
+
+def answer(
+    f: FormField, profile: Profile, master: MasterResume, documents: Documents | None = None
+) -> Answer:
+    result = deterministic_answer(f, profile, master=master, documents=documents)
+    assert isinstance(result, Answer), result
+    return result
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("First Name", "text", None, "Jordan"),
+        ("Legal first name", "text", None, "Jordan"),
+        ("Last Name", "text", None, "Rivera"),
+        ("Surname", "text", None, "Rivera"),
+        ("Preferred First Name", "text", None, "Jordy"),
+        ("Middle name", "text", None, "Alexis"),
+        ("Name", "text", None, "Jordan Rivera"),
+        ("Full name", "text", None, "Jordan Rivera"),
+        ("Email", "email", None, "jordan.rivera@example.com"),
+        ("E-mail address", "text", None, "jordan.rivera@example.com"),
+        ("Phone", "tel", None, "(555) 014-2290"),
+        ("Mobile number", "text", None, "(555) 014-2290"),
+        ("LinkedIn Profile", "url", None, "https://www.linkedin.com/in/jordan-rivera-example"),
+        ("GitHub URL", "text", None, "https://github.com/jrivera-dev"),
+        ("Website", "text", None, "https://jrivera.example.com"),
+        ("Portfolio URL", "url", None, "https://jrivera.example.com"),
+        ("Location (City)", "combobox", None, "Columbus, OH"),
+        ("Current location", "text", None, "Columbus, OH"),
+        ("City", "text", None, "Columbus"),
+        ("State", "text", None, "OH"),
+        ("Zip code", "text", None, "43210"),
+        ("Address", "text", None, "1200 Example Ave, Apt 4"),
+        ("Country", "combobox", ["Canada +1", "United States +1"], "United States +1"),
+        ("Country", "select", ["Canada", "USA"], "USA"),
+        (
+            "Are you legally authorized to work in the United States?",
+            "combobox",
+            YES_NO,
+            "Yes",
+        ),
+        ("Are you authorized to work lawfully in the US?", "radio", YES_NO, "Yes"),
+        ("Will you now or in the future require visa sponsorship?", "radio", YES_NO, "No"),
+        ("Do you require H-1B sponsorship?", "text", None, "No"),
+        ("Are you willing to relocate?", "select", ["yes", "no"], "yes"),
+        ("Earliest start date", "date", None, "2026-06-01"),
+        ("When can you start?", "text", None, "June 1, 2026"),
+        ("Desired salary", "text", None, "$110,000 - $135,000"),
+        ("What is your expected graduation date?", "text", None, "May 2026"),
+        ("Graduation year", "text", None, "2026"),
+        ("Graduation date", "date", None, "2026-05-15"),
+        ("GPA", "text", None, "3.78"),
+        ("School", "text", None, "Northfield State University"),
+        (
+            "Degree",
+            "select",
+            ["Associate's", "B.S. in Computer Science"],
+            "B.S. in Computer Science",
+        ),
+        ("Field of study", "text", None, "Computer Science"),
+        ("Current company", "text", None, "Cobalt Labs"),
+        ("Current title", "text", None, "Software Engineering Intern, Platform"),
+    ],
+)
+def test_profile_and_resume_facts(
+    profile: Profile,
+    master: MasterResume,
+    case: tuple[str, FieldKind, list[str] | None, str],
+) -> None:
+    label, kind, options, expected = case
+    result = answer(field(label, kind, options), profile, master)
+    assert result.value == expected
+    assert result.confidence >= 0.9
+
+
+def test_facts_from_the_resume_say_so(profile: Profile, master: MasterResume) -> None:
+    assert answer(field("Current company"), profile, master).source == "resume"
+    no_education = profile.model_copy(update={"education": None})
+    gpa = answer(field("GPA"), no_education, master)
+    assert (gpa.value, gpa.source) == ("3.78/4.00", "resume")
+
+
+@pytest.mark.parametrize(
+    ("needs", "label", "expected"),
+    [
+        ((False, True), "Will you now or in the future require sponsorship?", "Yes"),
+        ((False, True), "Do you currently require sponsorship?", "No"),
+        ((False, True), "Will you in the future require sponsorship?", "Yes"),
+        ((True, False), "Will you require visa sponsorship?", "Yes"),
+    ],
+)
+def test_sponsorship_reads_the_tense_of_the_question(
+    profile: Profile, master: MasterResume, needs: tuple[bool, bool], label: str, expected: str
+) -> None:
+    now, future = needs
+    auth = profile.work_authorization.model_copy(
+        update={"needs_sponsorship_now": now, "needs_sponsorship_future": future}
+    )
+    sponsored = profile.model_copy(update={"work_authorization": auth})
+    assert answer(field(label, "radio", YES_NO), sponsored, master).value == expected
+
+
+@pytest.mark.parametrize(
+    ("label", "options"),
+    [
+        (
+            "Will you require visa sponsorship?",
+            [
+                "No, but I will require sponsorship in the future",
+                "No, I will not require sponsorship",
+                "Yes",
+            ],
+        ),
+        ("Will you require visa sponsorship?", ["Yes", "No, but I will in the future"]),
+        ("Are you willing to relocate?", ["Yes, I am", "No"]),
+    ],
+)
+def test_a_yes_or_no_fact_never_picks_a_qualified_option(
+    profile: Profile, master: MasterResume, label: str, options: list[str]
+) -> None:
+    result = deterministic_answer(field(label, "radio", options), profile, master=master)
+    assert isinstance(result, Unanswered), result
+
+
+GREENHOUSE_EEO = {
+    "Gender": ["Male", "Female", "Decline To Self Identify"],
+    "Are you Hispanic/Latino?": ["Yes", "No", "Decline To Self Identify"],
+    "Veteran Status": [
+        "I am not a protected veteran",
+        "I identify as one or more of the classifications of protected veteran",
+        "I don't wish to answer",
+    ],
+    "Disability Status": [
+        "Yes, I have a disability, or have had one in the past",
+        "No, I do not have a disability and have not had one in the past",
+        "I do not want to answer",
+    ],
+    "Race": [
+        "American Indian or Alaskan Native",
+        "Asian",
+        "Black or African American",
+        "White",
+        "Two or More Races",
+        "Decline to self-identify",
+    ],
+}
+
+
+def test_eeo_questions_decline_by_default(profile: Profile, master: MasterResume) -> None:
+    declining = profile.model_copy(update={"eeo": EEO()})
+    for label, options in GREENHOUSE_EEO.items():
+        result = answer(field(label, "combobox", options), declining, master)
+        assert result.value == options[-1], label
+        assert result.source == "default"
+
+
+@pytest.mark.parametrize(
+    ("eeo", "label", "expected"),
+    [
+        (EEO(gender="female"), "Gender", "Female"),
+        (EEO(gender="male"), "Gender", "Male"),
+        (EEO(hispanic_latino="no"), "Are you Hispanic/Latino?", "No"),
+        (EEO(veteran="not_veteran"), "Veteran Status", "I am not a protected veteran"),
+        (
+            EEO(veteran="protected_veteran"),
+            "Veteran Status",
+            "I identify as one or more of the classifications of protected veteran",
+        ),
+        (
+            EEO(disability="no"),
+            "Disability Status",
+            "No, I do not have a disability and have not had one in the past",
+        ),
+        (EEO(race="black"), "Race", "Black or African American"),
+        (EEO(race="two_or_more"), "Race", "Two or More Races"),
+    ],
+)
+def test_eeo_answers_given_in_the_profile(
+    profile: Profile, master: MasterResume, eeo: EEO, label: str, expected: str
+) -> None:
+    sharing = profile.model_copy(update={"eeo": eeo})
+    result = answer(field(label, "select", GREENHOUSE_EEO[label]), sharing, master)
+    assert (result.value, result.source) == (expected, "profile")
+
+
+OFCCP_RACE = [
+    "American Indian or Alaska Native (Not Hispanic or Latino)",
+    "Asian (Not Hispanic or Latino)",
+    "Black or African American (Not Hispanic or Latino)",
+    "Hispanic or Latino",
+    "Native Hawaiian or Other Pacific Islander (Not Hispanic or Latino)",
+    "Two or More Races (Not Hispanic or Latino)",
+    "White (Not Hispanic or Latino)",
+    "Decline to self-identify",
+]
+
+
+@pytest.mark.parametrize(
+    ("race", "expected"),
+    [
+        ("hispanic", "Hispanic or Latino"),
+        ("asian", "Asian (Not Hispanic or Latino)"),
+        ("american_indian", "American Indian or Alaska Native (Not Hispanic or Latino)"),
+    ],
+)
+def test_race_on_an_ofccp_list(
+    profile: Profile, master: MasterResume, race: str, expected: str
+) -> None:
+    sharing = profile.model_copy(update={"eeo": EEO(race=race)})  # type: ignore[arg-type]
+    result = answer(field("Race", "select", OFCCP_RACE), sharing, master)
+    assert result.value == expected
+
+
+def test_files_come_from_the_applications_documents(profile: Profile, master: MasterResume) -> None:
+    documents = Documents(resume=RESUME)
+    result = answer(field("Resume/CV", "file"), profile, master, documents)
+    assert result.value == FileRef(kind="resume", path=RESUME)
+    assert result.confidence == 1.0
+    cover = deterministic_answer(
+        field("Cover Letter", "file"), profile, master=master, documents=documents
+    )
+    assert isinstance(cover, Unanswered)
+    assert "cover letter" in cover.reason
+
+
+@pytest.mark.parametrize(
+    "f",
+    [
+        field("Email me about future openings", "checkbox", ["Email me about future openings"]),
+        field("Please state why you are interested in this role", "textarea"),
+        field("How many years of Kubernetes experience do you have?"),
+        field("Transcript", "file"),
+    ],
+)
+def test_unrelated_questions_are_left_alone(
+    profile: Profile, master: MasterResume, f: FormField
+) -> None:
+    assert deterministic_answer(f, profile, master=master) is None
+
+
+def test_a_known_question_without_data_is_not_guessed(
+    profile: Profile, master: MasterResume
+) -> None:
+    unpaid = profile.model_copy(update={"salary_expectation": None})
+    result = deterministic_answer(field("Salary expectations"), unpaid, master=master)
+    assert result == Unanswered(
+        field_key="#Salary expectations", reason="the profile has no salary expectation"
+    )
+
+
+def test_a_fact_missing_from_the_options_is_unanswered(
+    profile: Profile, master: MasterResume
+) -> None:
+    result = deterministic_answer(
+        field("Country", "select", ["Canada", "Mexico"]), profile, master=master
+    )
+    assert isinstance(result, Unanswered)
+    assert "not one of the options" in result.reason
+
+
+@pytest.mark.parametrize(
+    ("label", "kind", "options", "expected"),
+    [
+        (
+            "How did you hear about this job?",
+            "combobox",
+            ["LinkedIn", "Company careers page"],
+            "Company careers page",
+        ),
+        ("How did you hear about us?", "text", None, "Company careers page"),
+        ("Have you ever been employed by Acme before?", "radio", YES_NO, "No"),
+        ("Are you 18 years of age or older?", "select", YES_NO, "Yes"),
+        ("Pronouns", "text", None, "they/them"),
+    ],
+)
+def test_answer_bank(
+    profile: Profile, label: str, kind: FieldKind, options: list[str] | None, expected: str
+) -> None:
+    result = bank_answer(field(label, kind, options), profile.answer_bank)
+    assert result is not None
+    assert (result.value, result.source) == (expected, "answer_bank")
+    assert result.confidence >= 0.86
+
+
+@pytest.mark.parametrize(
+    ("label", "kind", "options"),
+    [
+        ("Why do you want to work here?", "textarea", None),
+        ("Are you a veteran?", "radio", YES_NO),
+        ("How did you hear about this job?", "select", ["LinkedIn", "Referral"]),
+    ],
+)
+def test_answer_bank_misses(
+    profile: Profile, label: str, kind: FieldKind, options: list[str] | None
+) -> None:
+    assert bank_answer(field(label, kind, options), profile.answer_bank) is None
+
+
+@pytest.mark.parametrize(
+    ("options", "candidates", "expected"),
+    [
+        (["Yes", "No"], ["No"], "No"),
+        (["Not sure", "No"], ["No"], "No"),
+        (["No, I don't", "Yes, I do"], ["Yes"], "Yes, I do"),
+        (["No, but later", "No, never", "Yes"], ["No"], None),
+        (["United States of America", "Canada"], ["United States"], "United States of America"),
+        (["Unted States", "Canada"], ["United States"], "Unted States"),
+        (["Canada"], ["United States"], None),
+    ],
+)
+def test_pick_option(options: list[str], candidates: list[str], expected: str | None) -> None:
+    assert pick_option(options, candidates) == expected

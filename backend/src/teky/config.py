@@ -68,6 +68,21 @@ class Settings(BaseSettings):
     # Each scheduled run starts up to this late, so Gmail and the ATS APIs don't see a fixed beat.
     ingest_jitter_seconds: float = 120.0
 
+    profile_path: Path = REPO_ROOT / "profile.yaml"
+    # Any answer less certain than this sends the application to a human before submitting.
+    apply_min_confidence: float = Field(0.75, ge=0.0, le=1.0)
+    apply_headless: bool = True
+    # While on, a submit refills and checks the form, then stops short of clicking the button.
+    apply_dry_run: bool = True
+    # Caps one prepare or submit run (browser, LLM answers, confirmation wait) below the worker's
+    # job timeout, so a hung page is recorded as a failure instead of being cancelled.
+    apply_deadline: float = 300.0
+
+    # Where notifications go; unset means the email in profile.yaml.
+    notify_email: str | None = None
+    # Local hour (in the preferences timezone) the daily digest goes out.
+    digest_hour: int = Field(8, ge=0, le=23)
+
     @field_validator("ingest_interval_minutes")
     @classmethod
     def _divides_the_hour(cls, minutes: int) -> int:
@@ -81,6 +96,7 @@ class Settings(BaseSettings):
         "artifacts_dir",
         "google_client_secrets",
         "preferences_path",
+        "profile_path",
     )
     @classmethod
     def _from_repo_root(cls, path: Path) -> Path:

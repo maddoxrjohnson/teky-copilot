@@ -1,0 +1,59 @@
+import os
+from collections.abc import AsyncIterator, Iterator
+
+import pytest
+from playwright.async_api import Browser, Page, async_playwright
+from playwright.async_api import Error as PlaywrightError
+
+from teky.apply.browser import launch_browser, new_context
+from teky.apply.profile import Profile, load_profile
+from teky.resume.models import MasterResume, load_master
+from tests.apply.mock_ats import MockATS
+from tests.resume.canned import FIXTURES, MASTER
+
+
+@pytest.fixture(scope="session")
+def profile() -> Profile:
+    return load_profile(FIXTURES / "profile.yaml")
+
+
+@pytest.fixture(scope="session")
+def master() -> MasterResume:
+    return load_master(MASTER)
+
+
+@pytest.fixture(scope="session")
+def ats_server() -> Iterator[MockATS]:
+    server = MockATS()
+    server.start()
+    yield server
+    server.stop()
+
+
+@pytest.fixture
+def ats(ats_server: MockATS) -> MockATS:
+    ats_server.submissions.clear()
+    return ats_server
+
+
+@pytest.fixture(scope="session")
+async def browser() -> AsyncIterator[Browser]:
+    async with async_playwright() as playwright:
+        try:
+            browser = await launch_browser(playwright)
+        except PlaywrightError as exc:
+            # CI sets this so a broken browser install fails loudly instead of skipping.
+            if os.environ.get("TEKY_REQUIRE_BROWSER"):
+                raise
+            pytest.skip(f"chromium can't launch here: {str(exc).splitlines()[0]}")
+        yield browser
+        await browser.close()
+
+
+@pytest.fixture
+async def page(browser: Browser) -> AsyncIterator[Page]:
+    context = await new_context(browser)
+    page = await context.new_page()
+    page.set_default_timeout(5000)
+    yield page
+    await context.close()

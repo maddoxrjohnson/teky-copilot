@@ -1,0 +1,274 @@
+<!doctype html>
+<!-- Mirrors the markup of a job-boards.greenhouse.io application form (2025 board design). -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Job Application for Software Engineer, Platform at Acme Robotics</title>
+    <style>
+      .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+      .select__menu { border: 1px solid #ccc; background: #fff; }
+      .select__option { padding: 4px 8px; cursor: pointer; }
+      .input-wrapper, .select__container, .file-upload, fieldset { margin: 12px 0; }
+      .label { display: block; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <div class="job__header"><h1 class="section-header section-header--large">Software Engineer, Platform</h1><div class="job__location">New York, NY</div></div>
+    <div class="application--container">
+      <form id="application-form" class="application--form" action="/submit/greenhouse" method="post" enctype="multipart/form-data" novalidate>
+        <div class="application--questions">
+          <div class="application--header"><h2 class="section-header section-header--large">Apply for this job</h2><p class="helper-text">* indicates a required field</p></div>
+          <div class="text-input-wrapper">
+            <div class="input-wrapper">
+              <label id="first_name-label" for="first_name" class="label">First Name<span aria-hidden="true">*</span></label>
+              <input id="first_name" name="first_name" class="input input__single-line" aria-label="First Name" aria-describedby="first_name-description first_name-error" aria-invalid="false" aria-errormessage="first_name-error" aria-required="true" type="text" maxlength="255" autocomplete="given-name" value="">
+            </div>
+          </div>
+          <div class="text-input-wrapper">
+            <div class="input-wrapper">
+              <label id="last_name-label" for="last_name" class="label">Last Name<span aria-hidden="true">*</span></label>
+              <input id="last_name" name="last_name" class="input input__single-line" aria-label="Last Name" aria-describedby="last_name-description last_name-error" aria-invalid="false" aria-errormessage="last_name-error" aria-required="true" type="text" maxlength="255" autocomplete="family-name" value="">
+            </div>
+          </div>
+          <div class="text-input-wrapper">
+            <div class="input-wrapper">
+              <label id="preferred_name-label" for="preferred_name" class="label">Preferred First Name</label>
+              <input id="preferred_name" name="preferred_name" class="input input__single-line" aria-label="Preferred First Name" aria-describedby="preferred_name-description preferred_name-error" aria-invalid="false" aria-errormessage="preferred_name-error" aria-required="false" type="text" maxlength="255" value="">
+            </div>
+          </div>
+          <div class="text-input-wrapper">
+            <div class="input-wrapper">
+              <label id="email-label" for="email" class="label">Email<span aria-hidden="true">*</span></label>
+              <input id="email" name="email" class="input input__single-line" aria-label="Email" aria-describedby="email-description email-error" aria-invalid="false" aria-errormessage="email-error" aria-required="true" type="email" maxlength="255" autocomplete="email" value="">
+            </div>
+          </div>
+          <div class="phone-input">
+          <div class="select__container">
+            <label id="country-label" for="country" class="label select__label">Country<span aria-hidden="true">*</span></label>
+            <div class="select-shell remix-css-b62m3t-container" data-name="country" data-options="[&quot;United States +1&quot;, &quot;Canada +1&quot;, &quot;United Kingdom +44&quot;, &quot;India +91&quot;]">
+              <span id="react-select-country-live-region" class="remix-css-7pg0cj-a11yText"></span>
+              <div class="select__control remix-css-13cymwt-control">
+                <div class="select__value-container remix-css-hlgwow">
+                  <div class="select__placeholder remix-css-1jqq78o-placeholder" id="react-select-country-placeholder">Select...</div>
+                  <div class="select__input-container remix-css-19bb58m" data-value="">
+                    <input class="select__input" autocapitalize="none" autocomplete="off" autocorrect="off" id="country" spellcheck="false" tabindex="0" type="text" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-errormessage="country-error" aria-invalid="false" aria-labelledby="country-label" aria-required="true" role="combobox" aria-describedby="react-select-country-placeholder" value="">
+                  </div>
+                </div>
+                <div class="select__indicators remix-css-1wy0on6">
+                  <button type="button" class="icon-button icon-button--sm" aria-label="Toggle flyout" tabindex="-1"><svg class="svg-icon" aria-hidden="true"></svg></button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="text-input-wrapper">
+            <div class="input-wrapper">
+              <label id="phone-label" for="phone" class="label">Phone<span aria-hidden="true">*</span></label>
+              <input id="phone" name="phone" class="input input__single-line" aria-label="Phone" aria-describedby="phone-description phone-error" aria-invalid="false" aria-errormessage="phone-error" aria-required="true" type="tel" maxlength="255" autocomplete="tel" value="">
+            </div>
+          </div>
+          </div>
+          <div class="select__container">
+            <label id="candidate-location-label" for="candidate-location" class="label select__label">Location (City)<span aria-hidden="true">*</span></label>
+            <div class="select-shell remix-css-b62m3t-container" data-name="candidate-location" data-options="[&quot;Columbus, Ohio, United States&quot;, &quot;Columbia, Missouri, United States&quot;, &quot;New York, New York, United States&quot;]" data-async>
+              <span id="react-select-candidate-location-live-region" class="remix-css-7pg0cj-a11yText"></span>
+              <div class="select__control remix-css-13cymwt-control">
+                <div class="select__value-container remix-css-hlgwow">
+                  <div class="select__placeholder remix-css-1jqq78o-placeholder" id="react-select-candidate-location-placeholder">Select...</div>
+                  <div class="select__input-container remix-css-19bb58m" data-value="">
+                    <input class="select__input" autocapitalize="none" autocomplete="off" autocorrect="off" id="candidate-location" spellcheck="false" tabindex="0" type="text" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-errormessage="candidate-location-error" aria-invalid="false" aria-labelledby="candidate-location-label" aria-required="true" role="combobox" aria-describedby="react-select-candidate-location-placeholder" value="">
+                  </div>
+                </div>
+                <div class="select__indicators remix-css-1wy0on6">
+                  <button type="button" class="icon-button icon-button--sm" aria-label="Toggle flyout" tabindex="-1"><svg class="svg-icon" aria-hidden="true"></svg></button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="file-upload" role="group" aria-labelledby="upload-label-resume" aria-describedby="resume-allowable-file-types">
+            <div id="upload-label-resume" class="label upload-label">Resume/CV<span aria-hidden="true">*</span></div>
+            <div class="file-upload__wrapper">
+              <div class="secondary-button">
+                <button type="button" class="btn btn--pill" onclick="document.getElementById('resume').click()">Attach</button>
+                <input id="resume" name="resume" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf">
+              </div>
+              <button type="button" class="btn btn--pill">Dropbox</button>
+              <button type="button" class="btn btn--pill">Google Drive</button>
+              <button type="button" class="btn btn--pill">Enter manually</button>
+            </div>
+            <p class="file-upload__filetypes" id="resume-allowable-file-types">Accepted file types: pdf, doc, docx, txt, rtf</p>
+          </div>
+          <div class="file-upload" role="group" aria-labelledby="upload-label-cover_letter" aria-describedby="cover_letter-allowable-file-types">
+            <div id="upload-label-cover_letter" class="label upload-label">Cover Letter</div>
+            <div class="file-upload__wrapper">
+              <div class="secondary-button">
+                <button type="button" class="btn btn--pill" onclick="document.getElementById('cover_letter').click()">Attach</button>
+                <input id="cover_letter" name="cover_letter" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf">
+              </div>
+              <button type="button" class="btn btn--pill">Dropbox</button>
+              <button type="button" class="btn btn--pill">Google Drive</button>
+              <button type="button" class="btn btn--pill">Enter manually</button>
+            </div>
+            <p class="file-upload__filetypes" id="cover_letter-allowable-file-types">Accepted file types: pdf, doc, docx, txt, rtf</p>
+          </div>
+          <div class="text-input-wrapper">
+            <div class="input-wrapper">
+              <label id="question_32541501-label" for="question_32541501" class="label">LinkedIn Profile</label>
+              <input id="question_32541501" name="question_32541501" class="input input__single-line" aria-label="LinkedIn Profile" aria-describedby="question_32541501-description question_32541501-error" aria-invalid="false" aria-errormessage="question_32541501-error" aria-required="false" type="text" maxlength="255" value="">
+            </div>
+          </div>
+          <div class="text-input-wrapper">
+            <div class="input-wrapper">
+              <label id="question_32541502-label" for="question_32541502" class="label">Website</label>
+              <input id="question_32541502" name="question_32541502" class="input input__single-line" aria-label="Website" aria-describedby="question_32541502-description question_32541502-error" aria-invalid="false" aria-errormessage="question_32541502-error" aria-required="false" type="text" maxlength="255" value="">
+            </div>
+          </div>
+          <div class="select__container">
+            <label id="question_32541503-label" for="question_32541503" class="label select__label">Are you legally authorized to work in the United States?<span aria-hidden="true">*</span></label>
+            <div class="select-shell remix-css-b62m3t-container" data-name="question_32541503" data-options="[&quot;Yes&quot;, &quot;No&quot;]">
+              <span id="react-select-question_32541503-live-region" class="remix-css-7pg0cj-a11yText"></span>
+              <div class="select__control remix-css-13cymwt-control">
+                <div class="select__value-container remix-css-hlgwow">
+                  <div class="select__placeholder remix-css-1jqq78o-placeholder" id="react-select-question_32541503-placeholder">Select...</div>
+                  <div class="select__input-container remix-css-19bb58m" data-value="">
+                    <input class="select__input" autocapitalize="none" autocomplete="off" autocorrect="off" id="question_32541503" spellcheck="false" tabindex="0" type="text" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-errormessage="question_32541503-error" aria-invalid="false" aria-labelledby="question_32541503-label" aria-required="true" role="combobox" aria-describedby="react-select-question_32541503-placeholder" value="">
+                  </div>
+                </div>
+                <div class="select__indicators remix-css-1wy0on6">
+                  <button type="button" class="icon-button icon-button--sm" aria-label="Toggle flyout" tabindex="-1"><svg class="svg-icon" aria-hidden="true"></svg></button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="select__container">
+            <label id="question_32541504-label" for="question_32541504" class="label select__label">Will you now or in the future require sponsorship for employment visa status (e.g. H-1B visa status)?<span aria-hidden="true">*</span></label>
+            <div class="select-shell remix-css-b62m3t-container" data-name="question_32541504" data-options="[&quot;Yes&quot;, &quot;No&quot;]">
+              <span id="react-select-question_32541504-live-region" class="remix-css-7pg0cj-a11yText"></span>
+              <div class="select__control remix-css-13cymwt-control">
+                <div class="select__value-container remix-css-hlgwow">
+                  <div class="select__placeholder remix-css-1jqq78o-placeholder" id="react-select-question_32541504-placeholder">Select...</div>
+                  <div class="select__input-container remix-css-19bb58m" data-value="">
+                    <input class="select__input" autocapitalize="none" autocomplete="off" autocorrect="off" id="question_32541504" spellcheck="false" tabindex="0" type="text" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-errormessage="question_32541504-error" aria-invalid="false" aria-labelledby="question_32541504-label" aria-required="true" role="combobox" aria-describedby="react-select-question_32541504-placeholder" value="">
+                  </div>
+                </div>
+                <div class="select__indicators remix-css-1wy0on6">
+                  <button type="button" class="icon-button icon-button--sm" aria-label="Toggle flyout" tabindex="-1"><svg class="svg-icon" aria-hidden="true"></svg></button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="select__container">
+            <label id="question_32541505-label" for="question_32541505" class="label select__label">How did you hear about this job?</label>
+            <div class="select-shell remix-css-b62m3t-container" data-name="question_32541505" data-options="[&quot;Company careers page&quot;, &quot;LinkedIn&quot;, &quot;Referral&quot;, &quot;Job fair&quot;, &quot;Other&quot;]">
+              <span id="react-select-question_32541505-live-region" class="remix-css-7pg0cj-a11yText"></span>
+              <div class="select__control remix-css-13cymwt-control">
+                <div class="select__value-container remix-css-hlgwow">
+                  <div class="select__placeholder remix-css-1jqq78o-placeholder" id="react-select-question_32541505-placeholder">Select...</div>
+                  <div class="select__input-container remix-css-19bb58m" data-value="">
+                    <input class="select__input" autocapitalize="none" autocomplete="off" autocorrect="off" id="question_32541505" spellcheck="false" tabindex="0" type="text" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-errormessage="question_32541505-error" aria-invalid="false" aria-labelledby="question_32541505-label" aria-required="false" role="combobox" aria-describedby="react-select-question_32541505-placeholder" value="">
+                  </div>
+                </div>
+                <div class="select__indicators remix-css-1wy0on6">
+                  <button type="button" class="icon-button icon-button--sm" aria-label="Toggle flyout" tabindex="-1"><svg class="svg-icon" aria-hidden="true"></svg></button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="text-input-wrapper">
+            <div class="input-wrapper">
+              <label id="question_32541506-label" for="question_32541506" class="label">How many years of professional experience do you have with Kubernetes?<span aria-hidden="true">*</span></label>
+              <input id="question_32541506" name="question_32541506" class="input input__single-line" aria-label="How many years of professional experience do you have with Kubernetes?" aria-describedby="question_32541506-description question_32541506-error" aria-invalid="false" aria-errormessage="question_32541506-error" aria-required="true" type="text" maxlength="255" value="">
+            </div>
+          </div>
+          <div class="text-input-wrapper">
+            <div class="input-wrapper">
+              <label id="question_32541507-label" for="question_32541507" class="label">Why do you want to work at Acme Robotics?<span aria-hidden="true">*</span></label>
+              <textarea id="question_32541507" name="question_32541507" class="input input__multi-line" aria-describedby="question_32541507-description question_32541507-error" aria-invalid="false" aria-required="true" maxlength="10000"></textarea>
+            </div>
+          </div>
+          <fieldset class="checkbox">
+            <legend class="label checkbox__description">Which offices could you work from?<span aria-hidden="true">*</span></legend>
+            <div class="checkbox__wrapper"><div class="checkbox__input"><input type="checkbox" id="question_32541508_1" name="question_32541508[]" value="1101" aria-required="true"></div><label for="question_32541508_1">New York</label></div>
+            <div class="checkbox__wrapper"><div class="checkbox__input"><input type="checkbox" id="question_32541508_2" name="question_32541508[]" value="1102" aria-required="true"></div><label for="question_32541508_2">Boston</label></div>
+            <div class="checkbox__wrapper"><div class="checkbox__input"><input type="checkbox" id="question_32541508_3" name="question_32541508[]" value="1103" aria-required="true"></div><label for="question_32541508_3">Remote (US)</label></div>
+          </fieldset>
+        </div>
+        <div class="eeoc__container">
+          <h3 class="section-header section-header--large">Voluntary Self-Identification</h3>
+          <div class="eeoc__description"><p>For government reporting purposes, we ask candidates to respond to the below self-identification survey. Completion of the form is entirely voluntary.</p></div>
+          <div class="select__container">
+            <label id="gender-label" for="gender" class="label select__label">Gender</label>
+            <div class="select-shell remix-css-b62m3t-container" data-name="gender" data-options="[&quot;Male&quot;, &quot;Female&quot;, &quot;Decline To Self Identify&quot;]">
+              <span id="react-select-gender-live-region" class="remix-css-7pg0cj-a11yText"></span>
+              <div class="select__control remix-css-13cymwt-control">
+                <div class="select__value-container remix-css-hlgwow">
+                  <div class="select__placeholder remix-css-1jqq78o-placeholder" id="react-select-gender-placeholder">Select...</div>
+                  <div class="select__input-container remix-css-19bb58m" data-value="">
+                    <input class="select__input" autocapitalize="none" autocomplete="off" autocorrect="off" id="gender" spellcheck="false" tabindex="0" type="text" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-errormessage="gender-error" aria-invalid="false" aria-labelledby="gender-label" aria-required="false" role="combobox" aria-describedby="react-select-gender-placeholder" value="">
+                  </div>
+                </div>
+                <div class="select__indicators remix-css-1wy0on6">
+                  <button type="button" class="icon-button icon-button--sm" aria-label="Toggle flyout" tabindex="-1"><svg class="svg-icon" aria-hidden="true"></svg></button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="select__container">
+            <label id="hispanic_ethnicity-label" for="hispanic_ethnicity" class="label select__label">Are you Hispanic/Latino?</label>
+            <div class="select-shell remix-css-b62m3t-container" data-name="hispanic_ethnicity" data-options="[&quot;Yes&quot;, &quot;No&quot;, &quot;Decline To Self Identify&quot;]">
+              <span id="react-select-hispanic_ethnicity-live-region" class="remix-css-7pg0cj-a11yText"></span>
+              <div class="select__control remix-css-13cymwt-control">
+                <div class="select__value-container remix-css-hlgwow">
+                  <div class="select__placeholder remix-css-1jqq78o-placeholder" id="react-select-hispanic_ethnicity-placeholder">Select...</div>
+                  <div class="select__input-container remix-css-19bb58m" data-value="">
+                    <input class="select__input" autocapitalize="none" autocomplete="off" autocorrect="off" id="hispanic_ethnicity" spellcheck="false" tabindex="0" type="text" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-errormessage="hispanic_ethnicity-error" aria-invalid="false" aria-labelledby="hispanic_ethnicity-label" aria-required="false" role="combobox" aria-describedby="react-select-hispanic_ethnicity-placeholder" value="">
+                  </div>
+                </div>
+                <div class="select__indicators remix-css-1wy0on6">
+                  <button type="button" class="icon-button icon-button--sm" aria-label="Toggle flyout" tabindex="-1"><svg class="svg-icon" aria-hidden="true"></svg></button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="select__container">
+            <label id="veteran_status-label" for="veteran_status" class="label select__label">Veteran Status</label>
+            <div class="select-shell remix-css-b62m3t-container" data-name="veteran_status" data-options="[&quot;I am not a protected veteran&quot;, &quot;I identify as one or more of the classifications of protected veteran&quot;, &quot;I don&#x27;t wish to answer&quot;]">
+              <span id="react-select-veteran_status-live-region" class="remix-css-7pg0cj-a11yText"></span>
+              <div class="select__control remix-css-13cymwt-control">
+                <div class="select__value-container remix-css-hlgwow">
+                  <div class="select__placeholder remix-css-1jqq78o-placeholder" id="react-select-veteran_status-placeholder">Select...</div>
+                  <div class="select__input-container remix-css-19bb58m" data-value="">
+                    <input class="select__input" autocapitalize="none" autocomplete="off" autocorrect="off" id="veteran_status" spellcheck="false" tabindex="0" type="text" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-errormessage="veteran_status-error" aria-invalid="false" aria-labelledby="veteran_status-label" aria-required="false" role="combobox" aria-describedby="react-select-veteran_status-placeholder" value="">
+                  </div>
+                </div>
+                <div class="select__indicators remix-css-1wy0on6">
+                  <button type="button" class="icon-button icon-button--sm" aria-label="Toggle flyout" tabindex="-1"><svg class="svg-icon" aria-hidden="true"></svg></button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="select__container">
+            <label id="disability_status-label" for="disability_status" class="label select__label">Disability Status</label>
+            <div class="select-shell remix-css-b62m3t-container" data-name="disability_status" data-options="[&quot;Yes, I have a disability, or have had one in the past&quot;, &quot;No, I do not have a disability and have not had one in the past&quot;, &quot;I do not want to answer&quot;]">
+              <span id="react-select-disability_status-live-region" class="remix-css-7pg0cj-a11yText"></span>
+              <div class="select__control remix-css-13cymwt-control">
+                <div class="select__value-container remix-css-hlgwow">
+                  <div class="select__placeholder remix-css-1jqq78o-placeholder" id="react-select-disability_status-placeholder">Select...</div>
+                  <div class="select__input-container remix-css-19bb58m" data-value="">
+                    <input class="select__input" autocapitalize="none" autocomplete="off" autocorrect="off" id="disability_status" spellcheck="false" tabindex="0" type="text" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-errormessage="disability_status-error" aria-invalid="false" aria-labelledby="disability_status-label" aria-required="false" role="combobox" aria-describedby="react-select-disability_status-placeholder" value="">
+                  </div>
+                </div>
+                <div class="select__indicators remix-css-1wy0on6">
+                  <button type="button" class="icon-button icon-button--sm" aria-label="Toggle flyout" tabindex="-1"><svg class="svg-icon" aria-hidden="true"></svg></button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="application--submit">
+          <button type="submit" class="btn btn--pill">Submit application</button>
+        </div>
+      </form>
+    </div>
+    <script src="/select.js"></script>
+  </body>
+</html>

@@ -54,9 +54,11 @@ docker compose up -d postgres redis
 
 scripts/install-tectonic.sh
 cp resume/example.yaml resume/master.yaml   # then make it yours; it stays out of git
+cp profile.example.yaml profile.yaml        # what application forms are filled from; also out of git
 
 cd backend
 uv sync
+uv run playwright install chromium          # browser tests skip without it
 uv run alembic upgrade head
 uv run teky serve --reload
 uv run arq teky.worker.main.WorkerSettings

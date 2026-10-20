@@ -41,6 +41,8 @@ jobs:
           --health-cmd "pg_isready -U teky" --health-interval 2s --health-retries 20
     env:
       TEKY_TEST_DB: "1"
+      # Browser tests skip when Chromium can't launch; here that has to be a failure.
+      TEKY_REQUIRE_BROWSER: "1"
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
@@ -54,6 +56,7 @@ jobs:
           path: ~/.cache/tectonic
           key: tectonic-0.17.0-${{ hashFiles('resume/templates/**') }}
           restore-keys: tectonic-0.17.0-
+      - run: uv run playwright install --with-deps chromium
       - run: uv run ruff format --check .
       - run: uv run ruff check .
       - run: uv run mypy
