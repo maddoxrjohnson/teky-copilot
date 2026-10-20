@@ -10,6 +10,13 @@ from teky.domain.enums import ApplicationChannel, OutreachChannel, ReviewKind, R
 from teky.domain.outreach import OutreachStatus
 
 
+class FormSummary(BaseModel):
+    prepared_at: datetime
+    # Problems found when the form was filled, which edits since then may have settled.
+    blockers: int
+    missing_required: int
+
+
 class ApplicationSubject(BaseModel):
     type: Literal["application"]
     application_id: uuid.UUID
@@ -20,6 +27,8 @@ class ApplicationSubject(BaseModel):
     fit_score: float | None
     status: ApplicationStatus
     resume_version_id: uuid.UUID | None
+    # Null until the form has been prepared in a browser.
+    form: FormSummary | None
 
 
 class OutreachSubject(BaseModel):

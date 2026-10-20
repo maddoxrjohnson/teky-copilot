@@ -1,0 +1,121 @@
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+from playwright.async_api import Browser
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.apply.adapters import GreenhouseAdapter
+from teky.apply.browser import application_session, no_pause
+from teky.config import Settings
+from teky.db.models import Application, Job
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ReviewStatus
+from teky.preferences import Preferences
+from teky.resume.models import MasterResume
+from teky.services import applying
+from teky.services.applying import AnswerEdit, SubmitOutcome, Workspace, edit_answers, get_prepared
+from teky.services.workflow import resolve_review
+from tests.apply.mock_ats import MockATS
+from tests.factories import reviews_for
+from tests.resume.canned import FIXTURES
+from tests.services.form_fakes import seed
+
+pytestmark = [pytest.mark.browser, pytest.mark.db]
+
+
+async def test_prepare_review_and_submit_on_a_real_page(
+    db: AsyncSession,
+    *,
+    settings: Settings,
+    browser: Browser,
+    ats: MockATS,
+    master: MasterResume,
+    tmp_path: Path,
+) -> None:
+    sessions = async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+    tuned = settings.model_copy(
+        update={
+            "artifacts_dir": tmp_path / "artifacts",
+            "profile_path": FIXTURES / "profile.yaml",
+            "apply_dry_run": False,
+        }
+    )
+    resume = tmp_path / "Jordan_Rivera_Resume.pdf"
+    resume.write_bytes(b"%PDF-1.4 tailored resume")
+    app = await seed(db, resume)
+    job = await db.get_one(Job, app.job_id)
+    job.apply_url = ats.url("greenhouse")
+    await db.flush()
+
+    @asynccontextmanager
+    async def workspace(app_id: uuid.UUID) -> AsyncIterator[Workspace]:
+        async with application_session(browser, tuned.artifacts_dir, app_id, trace=False) as s:
+            yield s
+
+    def adapter_for(url: str) -> GreenhouseAdapter:
+        return GreenhouseAdapter(pace=no_pause)
+
+    await applying.prepare_application(
+        sessions,
+        app.id,
+        settings=tuned,
+        master=master,
+        llm=None,
+        open_workspace=workspace,
+        adapter_for=adapter_for,
+    )
+    await db.refresh(app)
+    # Without an LLM the open questions are left for the person, the rest is filled.
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    form = await get_prepared(db, app.id)
+    assert form is not None
+    fields = {f.label: f for f in applying.form_fields(form)}
+    assert set(applying.missing_required(list(fields.values()), applying.form_sheet(form))) == {
+        fields["How many years of professional experience do you have with Kubernetes?"].key,
+        fields["Why do you want to work at Acme Robotics?"].key,
+        fields["Which offices could you work from?"].key,
+    }
+    offices = fields["Which offices could you work from?"]
+
+    await edit_answers(
+        db,
+        app,
+        [
+            AnswerEdit(field_key=fields[label].key, value=value)
+            for label, value in [
+                ("How many years of professional experience do you have with Kubernetes?", "2"),
+                ("Why do you want to work at Acme Robotics?", "I like robots that ship."),
+                ("Which offices could you work from?", [offices.options[0]]),
+            ]
+        ],
+    )
+    [item] = await reviews_for(db, app.id, ReviewStatus.PENDING)
+    await resolve_review(db, item, ReviewStatus.APPROVED)
+
+    outcome = await applying.submit_application(
+        sessions,
+        app.id,
+        settings=tuned,
+        prefs=Preferences(titles=["Engineer"]),
+        open_workspace=workspace,
+        adapter_for=adapter_for,
+    )
+
+    submitted = await db.get_one(Application, app.id)
+    await db.refresh(submitted)
+    assert outcome is SubmitOutcome.SUBMITTED, submitted.failure_reason
+    assert submitted.status is ApplicationStatus.SUBMITTED
+    posted = ats.last("greenhouse")
+    assert posted.value("first_name") == "Jordan"
+    assert posted.files["resume"].filename == resume.name
+    assert posted.value("question_32541507") == "I like robots that ship."
+    assert posted.value("question_32541506") == "2"
+    assert posted.fields["question_32541508[]"] == ["1101"]
+    await db.refresh(form)
+    assert form.confirmation_text
+    assert form.final_screenshot_path is not None

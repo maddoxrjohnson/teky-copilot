@@ -1,0 +1,777 @@
+"""Filling in and submitting ATS application forms, in two stages with a person in between.
+
+prepare_application fills the form without submitting it, so the reviewer sees exactly what
+will be sent. submit_application fills it again from the reviewed answers and only clicks
+submit once the page reads back the same.
+"""
+
+import asyncio
+import uuid
+from collections.abc import Callable, Sequence
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from pathlib import Path
+from typing import Any, Protocol
+from zoneinfo import ZoneInfo
+
+import structlog
+from playwright.async_api import Page
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.apply.adapters.base import Adapter, FieldFill, FillReport
+from teky.apply.answers import Answer, AnswerSheet, Documents, JobContext, Unanswered, map_answers
+from teky.apply.escalation import decide
+from teky.apply.form import FormField
+from teky.apply.profile import Schema, load_profile
+from teky.config import Settings
+from teky.db.models import Application, Company, Job, PreparedForm, ResumeVersion, ReviewItem
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ApplicationChannel, EntityType, ReviewKind, ReviewStatus
+from teky.domain.state import InvalidTransition
+from teky.llm.base import LLM
+from teky.preferences import Preferences
+from teky.resume.models import MasterResume
+from teky.services.events import record_event
+from teky.services.workflow import transition_application
+
+log = structlog.get_logger()
+
+# A form can be (re)prepared from these; the stale form of one in review is replaced.
+PREPARABLE = frozenset(
+    {ApplicationStatus.TAILORED, ApplicationStatus.PENDING_REVIEW, ApplicationStatus.NEEDS_HUMAN}
+)
+# Answers can be edited while a person still has to approve them.
+EDITABLE = frozenset({ApplicationStatus.PENDING_REVIEW, ApplicationStatus.NEEDS_HUMAN})
+DRY_RUN_REASON = "dry run: ready to submit"
+# Any constant works; it only has to be the same for every worker taking a submit slot.
+_DAILY_CAP_LOCK = 0x7E4B_0001
+_REASON_LIMIT = 1000
+# Beyond the apply deadline, how long a submit may sit in flight before it's taken as dead.
+_STUCK_AFTER = timedelta(minutes=10)
+
+
+class Workspace(Protocol):
+    """One application's browser page, as apply.browser.ApplySession gives it."""
+
+    @property
+    def page(self) -> Page: ...
+
+    async def screenshot(self, name: str) -> Path: ...
+
+
+OpenWorkspace = Callable[[uuid.UUID], AbstractAsyncContextManager[Workspace]]
+AdapterFor = Callable[[str], Adapter]
+
+
+class WrongChannel(Exception):
+    def __init__(self, app: Application) -> None:
+        super().__init__(f"application {app.id} goes through the {app.channel} channel")
+        self.app = app
+
+
+class InvalidAnswer(ValueError):
+    pass
+
+
+class AnswersLocked(Exception):
+    pass
+
+
+class Blocker(Schema):
+    # An escalation.Reason, "page" for what the adapter saw, or "fill_mismatch".
+    reason: str
+    detail: str
+    field_key: str | None = None
+
+
+class AnswerEdit(Schema):
+    field_key: str
+    # None clears the answer.
+    value: str | list[str] | None
+
+
+class SubmitOutcome(StrEnum):
+    SUBMITTED = "submitted"
+    DRY_RUN = "dry_run"
+    NEEDS_HUMAN = "needs_human"
+    # Today's cap is used up; the application stays approved for tomorrow.
+    CAPPED = "capped"
+    # Not approved (any more), already submitted, or not an ATS application.
+    SKIPPED = "skipped"
+
+
+@dataclass(frozen=True, slots=True)
+class _Target:
+    url: str
+    job: JobContext
+    documents: Documents
+    status: ApplicationStatus
+    resume_version_id: uuid.UUID | None
+
+
+def form_fields(form: PreparedForm) -> list[FormField]:
+    return [FormField.model_validate(f) for f in form.fields]
+
+
+def form_sheet(form: PreparedForm) -> AnswerSheet:
+    return AnswerSheet(
+        answers=[Answer.model_validate(a) for a in form.answers],
+        unanswered=[Unanswered.model_validate(u) for u in form.unanswered],
+    )
+
+
+def missing_required(fields: Sequence[FormField], sheet: AnswerSheet) -> list[str]:
+    return [f.key for f in fields if f.required and sheet.answer_for(f.key) is None]
+
+
+def _dump(items: Sequence[Schema]) -> list[dict[str, Any]]:
+    return [item.model_dump(mode="json") for item in items]
+
+
+def _summary(blockers: Sequence[Blocker]) -> str:
+    text = "; ".join(b.detail for b in blockers)
+    return text if len(text) <= _REASON_LIMIT else text[: _REASON_LIMIT - 3] + "..."
+
+
+async def get_prepared(session: AsyncSession, application_id: uuid.UUID) -> PreparedForm | None:
+    form: PreparedForm | None = await session.scalar(
+        select(PreparedForm).where(PreparedForm.application_id == application_id)
+    )
+    return form
+
+
+async def _target(session: AsyncSession, app: Application) -> _Target:
+    job = await session.get_one(Job, app.job_id)
+    company = await session.get_one(Company, job.company_id)
+    resume = None
+    if app.resume_version_id is not None:
+        version = await session.get_one(ResumeVersion, app.resume_version_id)
+        resume = Path(version.pdf_path) if version.pdf_path else None
+    return _Target(
+        url=job.apply_url,
+        job=JobContext(title=job.title, company=company.name, description=job.description or ""),
+        documents=Documents(resume=resume),
+        status=app.status,
+        resume_version_id=app.resume_version_id,
+    )
+
+
+async def _settle(
+    session: AsyncSession, app: Application, to: ApplicationStatus, reason: str | None = None
+) -> None:
+    """Move a preparable application to `to` by way of tailored, so its review is a new one."""
+    if app.status is not ApplicationStatus.TAILORED:
+        await transition_application(session, app, ApplicationStatus.TAILORED)
+    await transition_application(session, app, to, reason=reason)
+
+
+@dataclass(frozen=True, slots=True)
+class _Prepared:
+    adapter: str
+    fields: list[FormField]
+    sheet: AnswerSheet
+    report: FillReport | None
+    blockers: list[Blocker]
+    screenshot: Path | None
+
+
+async def prepare_application(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    *,
+    settings: Settings,
+    master: MasterResume | None,
+    llm: LLM | None,
+    open_workspace: OpenWorkspace,
+    adapter_for: AdapterFor,
+) -> PreparedForm | None:
+    """Fill the form without submitting it; None when it went to a person instead of review.
+
+    Like tailoring, the slow part (browser and LLM) runs with no transaction open.
+    """
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id)
+        if app.channel is not ApplicationChannel.ATS:
+            raise WrongChannel(app)
+        if app.status not in PREPARABLE:
+            raise InvalidTransition(app.status, ApplicationStatus.PENDING_REVIEW)
+        target = await _target(session, app)
+
+    try:
+        async with asyncio.timeout(settings.apply_deadline):
+            prepared = await _fill_form(
+                application_id,
+                target,
+                settings=settings,
+                master=master,
+                llm=llm,
+                open_workspace=open_workspace,
+                adapter_for=adapter_for,
+            )
+    except Exception as exc:
+        log.exception("apply.prepare_crashed", application_id=str(application_id))
+        reason = (
+            f"preparing the form took longer than {settings.apply_deadline:g}s"
+            if isinstance(exc, TimeoutError)
+            else f"preparing the form failed: {type(exc).__name__}: {exc}"
+        )
+        async with sessionmaker() as session, session.begin():
+            app = await session.get_one(Application, application_id, with_for_update=True)
+            if await _moved_on(session, app, target):
+                return None
+            # A stale form must not be what a later approval submits.
+            if (form := await get_prepared(session, app.id)) is not None:
+                await session.delete(form)
+            record_event(
+                session, EntityType.APPLICATION, app.id, "prepare_failed", {"reason": reason}
+            )
+            await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, reason[:_REASON_LIMIT])
+        return None
+
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id, with_for_update=True)
+        if await _moved_on(session, app, target):
+            return None
+        form = await _store(session, app, target, prepared)
+        record_event(
+            session,
+            EntityType.APPLICATION,
+            app.id,
+            "form_prepared",
+            {
+                "adapter": prepared.adapter,
+                "fields": len(prepared.fields),
+                "answered": len(prepared.sheet.answers),
+                "blockers": _dump(prepared.blockers),
+            },
+        )
+        if prepared.blockers:
+            await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, _summary(prepared.blockers))
+            return None
+        await _settle(session, app, ApplicationStatus.PENDING_REVIEW)
+        log.info("apply.prepared", application_id=str(app.id), adapter=prepared.adapter)
+        return form
+
+
+async def _moved_on(session: AsyncSession, app: Application, target: _Target) -> bool:
+    if app.status is target.status and app.resume_version_id == target.resume_version_id:
+        return False
+    log.warning("apply.prepare_discarded", application_id=str(app.id), status=app.status)
+    record_event(
+        session,
+        EntityType.APPLICATION,
+        app.id,
+        "prepare_discarded",
+        {"reason": f"the application changed (now {app.status}) while its form was filled"},
+    )
+    return True
+
+
+async def _fill_form(
+    application_id: uuid.UUID,
+    target: _Target,
+    *,
+    settings: Settings,
+    master: MasterResume | None,
+    llm: LLM | None,
+    open_workspace: OpenWorkspace,
+    adapter_for: AdapterFor,
+) -> _Prepared:
+    profile = load_profile(settings.profile_path)
+    adapter = adapter_for(target.url)
+    async with open_workspace(application_id) as workspace:
+        page = workspace.page
+        await adapter.open(page, target.url)
+        blockers = [
+            Blocker(reason="page", detail=text) for text in await adapter.detect_blockers(page)
+        ]
+        fields: list[FormField] = []
+        sheet = AnswerSheet(answers=[], unanswered=[])
+        report = None
+        # Past a login wall or a CAPTCHA the form isn't the real one yet, if there is one at all.
+        if not blockers:
+            fields = await adapter.fields(page)
+            sheet = await map_answers(
+                fields,
+                profile,
+                master=master,
+                documents=target.documents,
+                job=target.job,
+                llm=llm,
+                model=settings.llm_model_smart,
+            )
+            report = await adapter.fill(page, sheet.answers, target.documents, fields=fields)
+            verdict = decide(
+                fields,
+                sheet,
+                min_confidence=settings.apply_min_confidence,
+                failed_uploads=report.failed_uploads,
+            )
+            blockers += [
+                Blocker(reason=e.reason, detail=e.detail, field_key=e.field_key)
+                for e in verdict.reasons
+            ]
+            blockers += [_mismatch(f) for f in report.mismatches if f.kind != "file"]
+            # Filling can bring up a CAPTCHA or a sign-in prompt that wasn't there before.
+            blockers += [
+                Blocker(reason="page", detail=text) for text in await adapter.detect_blockers(page)
+            ]
+            if not fields:
+                blockers.append(Blocker(reason="page", detail="found no form to fill in"))
+        screenshot = await workspace.screenshot("prepared")
+    return _Prepared(adapter.name, fields, sheet, report, blockers, screenshot)
+
+
+def _mismatch(fill: FieldFill) -> Blocker:
+    # This text goes into failure reasons, events and emails, so it names the field and not
+    # the answer; the fill report keeps what the page showed.
+    detail = "couldn't be filled in" if fill.error else "the page shows a different value"
+    return Blocker(
+        reason="fill_mismatch", detail=f"{fill.label}: {detail}", field_key=fill.field_key
+    )
+
+
+async def _store(
+    session: AsyncSession, app: Application, target: _Target, prepared: _Prepared
+) -> PreparedForm:
+    form = await get_prepared(session, app.id)
+    if form is None:
+        form = PreparedForm(application_id=app.id)
+        session.add(form)
+    form.resume_version_id = target.resume_version_id
+    form.adapter = prepared.adapter
+    form.form_url = target.url
+    form.fields = _dump(prepared.fields)
+    form.answers = _dump(prepared.sheet.answers)
+    form.unanswered = _dump(prepared.sheet.unanswered)
+    form.blockers = _dump(prepared.blockers)
+    form.fill_report = _dump(prepared.report.fields) if prepared.report else []
+    form.screenshot_path = str(prepared.screenshot) if prepared.screenshot else None
+    form.final_screenshot_path = None
+    form.confirmation_text = None
+    form.prepared_at = datetime.now(UTC)
+    form.edited_at = None
+    await session.flush()
+    return form
+
+
+def _check_edit(field: FormField, value: str | list[str]) -> str | list[str]:
+    if field.kind == "file":
+        raise InvalidAnswer(f"{field.label}: documents are attached from the resume, not edited")
+    if not field.is_choice:
+        if not isinstance(value, str):
+            raise InvalidAnswer(f"{field.label}: takes text, not a list")
+        return value
+    if field.kind == "checkbox":
+        picked = [value] if isinstance(value, str) else value
+        if unknown := [v for v in picked if v not in field.options]:
+            raise InvalidAnswer(f"{field.label}: {unknown} aren't among {field.options}")
+        return picked
+    if not isinstance(value, str) or value not in field.options:
+        raise InvalidAnswer(f"{field.label}: {value!r} isn't one of {field.options}")
+    return value
+
+
+async def edit_answers(
+    session: AsyncSession, app: Application, edits: Sequence[AnswerEdit], *, actor: str = "human"
+) -> PreparedForm:
+    """Replace answers on the prepared form before it's approved; choices must be exact options."""
+    await session.refresh(app, with_for_update=True)
+    if app.status not in EDITABLE:
+        raise AnswersLocked(
+            f"application {app.id} is {app.status}; answers are fixed once approved"
+        )
+    form = await get_prepared(session, app.id)
+    if form is None:
+        raise AnswersLocked(f"application {app.id} has no prepared form")
+    fields = {f.key: f for f in form_fields(form)}
+    sheet = form_sheet(form)
+    answers = {a.field_key: a for a in sheet.answers}
+    unanswered = {u.field_key: u for u in sheet.unanswered}
+    for edit in edits:
+        field = fields.get(edit.field_key)
+        if field is None:
+            raise InvalidAnswer(f"the form has no field {edit.field_key!r}")
+        if edit.value is None:
+            answers.pop(field.key, None)
+            unanswered[field.key] = Unanswered(field_key=field.key, reason="cleared by a person")
+            continue
+        answers[field.key] = Answer(
+            field_key=field.key,
+            value=_check_edit(field, edit.value),
+            source="human",
+            confidence=1.0,
+            rationale="set by a person in review",
+        )
+        unanswered.pop(field.key, None)
+    order = list(fields)
+    kept: list[Answer] = sorted(answers.values(), key=lambda a: order.index(a.field_key))
+    left: list[Unanswered] = sorted(unanswered.values(), key=lambda u: order.index(u.field_key))
+    form.answers = _dump(kept)
+    form.unanswered = _dump(left)
+    form.edited_at = datetime.now(UTC)
+    record_event(
+        session,
+        EntityType.APPLICATION,
+        app.id,
+        "answers_edited",
+        {"fields": [e.field_key for e in edits], "actor": actor},
+    )
+    await session.flush()
+    return form
+
+
+def day_start(now: datetime, zone: ZoneInfo) -> datetime:
+    local = now.astimezone(zone)
+    return local.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+async def submitted_today(session: AsyncSession, zone: ZoneInfo, now: datetime) -> int:
+    """Submit clicks since local midnight, confirmed or not, plus today's submits in flight,
+    which may yet click."""
+    start = day_start(now, zone)
+    count = await session.scalar(
+        select(func.count())
+        .select_from(Application)
+        .where(
+            or_(
+                Application.submitted_at >= start,
+                Application.applied_at >= start,
+                and_(
+                    Application.status == ApplicationStatus.SUBMITTING,
+                    Application.updated_at >= start,
+                ),
+            )
+        )
+    )
+    return count or 0
+
+
+async def _approved_in_review(session: AsyncSession, app: Application, form: PreparedForm) -> bool:
+    item = await session.scalar(
+        select(ReviewItem.id)
+        .where(
+            ReviewItem.subject_id == app.id,
+            ReviewItem.status == ReviewStatus.APPROVED,
+            ReviewItem.kind.in_([ReviewKind.APPLICATION, ReviewKind.NEEDS_HUMAN]),
+            ReviewItem.resolved_at >= form.prepared_at,
+        )
+        .limit(1)
+    )
+    return item is not None
+
+
+async def _not_ready(
+    session: AsyncSession, app: Application, form: PreparedForm, settings: Settings
+) -> str | None:
+    if app.applied_at is not None:
+        return (
+            f"submit was already clicked at {app.applied_at.isoformat()}; check the company's "
+            "portal before applying again by hand"
+        )
+    if form.resume_version_id != app.resume_version_id:
+        return "the resume changed after the form was prepared; prepare it again"
+    if not form.fields or not form.answers or any(b["reason"] == "page" for b in form.blockers):
+        # What was approved then wasn't a filled-in form, so there's nothing reviewed to send.
+        return (
+            "the form wasn't filled in when it was prepared, so nothing reviewed would be sent; "
+            "prepare it again"
+        )
+    if settings.review_mode_apply == "all" and not await _approved_in_review(session, app, form):
+        return "the prepared form was never approved in review"
+    return None
+
+
+async def _start_submit(
+    session: AsyncSession,
+    app: Application,
+    *,
+    settings: Settings,
+    prefs: Preferences,
+    now: datetime,
+) -> PreparedForm | SubmitOutcome | str:
+    """Take a submit slot for the application and return its form, or the outcome when there's
+    nothing to do, or why a person has to look first."""
+    # Serializes every submit's count-then-claim, so two workers can't both take the last slot.
+    await session.execute(select(func.pg_advisory_xact_lock(_DAILY_CAP_LOCK)))
+    await session.refresh(app, with_for_update=True)
+    if app.channel is not ApplicationChannel.ATS or app.status is not ApplicationStatus.APPROVED:
+        return SubmitOutcome.SKIPPED
+    form = await get_prepared(session, app.id)
+    if form is None or (problem := await _not_ready(session, app, form, settings)):
+        return problem or "there is no prepared form to submit"
+    if await submitted_today(session, prefs.zone, now) >= prefs.daily_caps.applications_per_day:
+        return SubmitOutcome.CAPPED
+    await transition_application(session, app, ApplicationStatus.SUBMITTING)
+    return form
+
+
+async def submit_application(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    *,
+    settings: Settings,
+    prefs: Preferences,
+    open_workspace: OpenWorkspace,
+    adapter_for: AdapterFor,
+    now: datetime | None = None,
+) -> SubmitOutcome:
+    now = now or datetime.now(UTC)
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id)
+        form = await _start_submit(session, app, settings=settings, prefs=prefs, now=now)
+        if isinstance(form, SubmitOutcome):
+            log.info("apply.submit_skipped", application_id=str(app.id), outcome=form)
+            return form
+        if isinstance(form, str):
+            await transition_application(session, app, ApplicationStatus.SUBMITTING)
+            await transition_application(session, app, ApplicationStatus.NEEDS_HUMAN, reason=form)
+            return SubmitOutcome.NEEDS_HUMAN
+        fields = form_fields(form)
+        sheet = form_sheet(form)
+        target = await _target(session, app)
+
+    try:
+        async with asyncio.timeout(settings.apply_deadline):
+            return await _refill_and_submit(
+                sessionmaker,
+                application_id,
+                target,
+                fields,
+                sheet,
+                settings=settings,
+                open_workspace=open_workspace,
+                adapter_for=adapter_for,
+            )
+    except asyncio.CancelledError:
+        # The worker cancels a job past its timeout or on shutdown. Left in submitting, the
+        # application would hold a slot of the daily cap and never reach a person.
+        log.warning("apply.submit_cancelled", application_id=str(application_id))
+        await asyncio.shield(_interrupted(sessionmaker, application_id, "it was cancelled"))
+        raise
+    except Exception as exc:
+        log.exception("apply.submit_crashed", application_id=str(application_id))
+        error = (
+            f"took longer than {settings.apply_deadline:g}s"
+            if isinstance(exc, TimeoutError)
+            else f"{type(exc).__name__}: {exc}"
+        )
+        moved = await _interrupted(sessionmaker, application_id, error)
+        return SubmitOutcome.NEEDS_HUMAN if moved else SubmitOutcome.SKIPPED
+
+
+async def _interrupted(
+    sessionmaker: async_sessionmaker[AsyncSession], application_id: uuid.UUID, error: str
+) -> bool:
+    """Hand a submit that stopped partway to a person; False if it had already moved on."""
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id, with_for_update=True)
+        if app.status is not ApplicationStatus.SUBMITTING:
+            return False
+        await _hand_over(session, app, f"submitting failed: {error}")
+    return True
+
+
+async def _hand_over(session: AsyncSession, app: Application, reason: str) -> None:
+    if app.applied_at is not None:
+        reason += "; it failed after clicking submit, so check whether it went through"
+    await transition_application(
+        session, app, ApplicationStatus.NEEDS_HUMAN, reason=reason[:_REASON_LIMIT]
+    )
+
+
+async def recover_stuck_submits(
+    session: AsyncSession, *, settings: Settings, now: datetime | None = None
+) -> list[uuid.UUID]:
+    """Submits still in flight well past their deadline, from a worker that died mid-run,
+    handed to a person."""
+    cutoff = (now or datetime.now(UTC)) - timedelta(seconds=settings.apply_deadline) - _STUCK_AFTER
+    stuck = await session.scalars(
+        select(Application)
+        .where(
+            Application.status == ApplicationStatus.SUBMITTING,
+            Application.updated_at < cutoff,
+        )
+        .with_for_update(skip_locked=True)
+    )
+    moved = []
+    for app in stuck:
+        await _hand_over(session, app, "submitting failed: the worker stopped partway")
+        moved.append(app.id)
+    return moved
+
+
+def _same_question(a: FormField, b: FormField) -> bool:
+    return (a.label, a.kind, a.options) == (b.label, b.kind, b.options)
+
+
+def _refill_problems(
+    stored: Sequence[FormField],
+    current: Sequence[FormField],
+    sheet: AnswerSheet,
+    report: FillReport,
+) -> list[str]:
+    """What keeps the refilled form from being the one that was reviewed.
+
+    Keys can come from a field's position on the page, so the same key holding a different
+    question means the answers no longer line up.
+    """
+    known = {f.key: f for f in stored}
+    problems = [
+        f"{f.label}: a new field since the form was prepared" for f in current if f.key not in known
+    ]
+    problems += [
+        f"{f.label}: the question changed since the form was reviewed"
+        for f in current
+        if f.key in known and not _same_question(known[f.key], f)
+    ]
+    problems += [f"{known[k].label}: still has no answer" for k in missing_required(stored, sheet)]
+    problems += [_mismatch(f).detail for f in report.mismatches]
+    return problems
+
+
+async def _refill_and_submit(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    target: _Target,
+    fields: list[FormField],
+    sheet: AnswerSheet,
+    *,
+    settings: Settings,
+    open_workspace: OpenWorkspace,
+    adapter_for: AdapterFor,
+) -> SubmitOutcome:
+    adapter = adapter_for(target.url)
+    async with open_workspace(application_id) as workspace:
+        page = workspace.page
+        await adapter.open(page, target.url)
+        problems = await adapter.detect_blockers(page)
+        if not problems:
+            current = await adapter.fields(page)
+            report = await adapter.fill(
+                page, sheet.answers, target.documents, fields=current, exact=True
+            )
+            problems = _refill_problems(fields, current, sheet, report)
+            problems += await adapter.detect_blockers(page)
+        if problems or settings.apply_dry_run:
+            shot = await workspace.screenshot("dry-run" if not problems else "refill")
+            reason = "; ".join(problems) if problems else DRY_RUN_REASON
+            await _finish(
+                sessionmaker,
+                application_id,
+                screenshot=shot,
+                event=("refill_mismatch", {"problems": problems}) if problems else ("dry_run", {}),
+                reason=reason,
+            )
+            return SubmitOutcome.NEEDS_HUMAN if problems else SubmitOutcome.DRY_RUN
+
+        if not await _claim_click(sessionmaker, application_id):
+            return SubmitOutcome.SKIPPED
+        result = await adapter.submit(page)
+        shot = await workspace.screenshot("submitted" if result.confirmed else "after-submit")
+
+    payload = result.model_dump(mode="json")
+    if result.confirmed:
+        await _finish(
+            sessionmaker,
+            application_id,
+            screenshot=shot,
+            event=("submitted", payload),
+            confirmation=result.confirmation_text,
+        )
+        return SubmitOutcome.SUBMITTED
+    if not result.clicked:
+        reason = f"couldn't submit: {result.blocker or 'no submit button'}"
+    else:
+        reason = "no confirmation after clicking submit; check whether it went through"
+    await _finish(
+        sessionmaker,
+        application_id,
+        screenshot=shot,
+        event=("submit_unconfirmed", payload),
+        reason=reason,
+        clicked=result.clicked,
+    )
+    return SubmitOutcome.NEEDS_HUMAN
+
+
+async def _claim_click(
+    sessionmaker: async_sessionmaker[AsyncSession], application_id: uuid.UUID
+) -> bool:
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id, with_for_update=True)
+        if app.status is not ApplicationStatus.SUBMITTING or app.applied_at is not None:
+            log.warning("apply.click_refused", application_id=str(app.id), status=app.status)
+            return False
+        app.applied_at = datetime.now(UTC)
+        return True
+
+
+async def _finish(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    *,
+    screenshot: Path | None,
+    event: tuple[str, dict[str, Any]],
+    reason: str | None = None,
+    confirmation: str | None = None,
+    clicked: bool = True,
+) -> None:
+    """Record how a submit ended: submitted when there's no reason, else with a person."""
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id, with_for_update=True)
+        form = await get_prepared(session, app.id)
+        if form is not None:
+            form.final_screenshot_path = str(screenshot) if screenshot else None
+            form.confirmation_text = confirmation
+        if not clicked:
+            # Nothing was clicked, so a later approval may try again.
+            app.applied_at = None
+        kind, payload = event
+        record_event(
+            session,
+            EntityType.APPLICATION,
+            app.id,
+            kind,
+            payload | {"screenshot": str(screenshot) if screenshot else None},
+        )
+        to = ApplicationStatus.SUBMITTED if reason is None else ApplicationStatus.NEEDS_HUMAN
+        await transition_application(session, app, to, reason=reason and reason[:_REASON_LIMIT])
+
+
+async def due_for_submit(
+    session: AsyncSession, *, prefs: Preferences, now: datetime | None = None
+) -> list[uuid.UUID]:
+    """Approved ATS applications that today's cap still has room for, oldest approval first."""
+    room = prefs.daily_caps.applications_per_day - await submitted_today(
+        session, prefs.zone, now or datetime.now(UTC)
+    )
+    if room <= 0:
+        return []
+    rows = await session.scalars(
+        select(Application.id)
+        .where(
+            Application.status == ApplicationStatus.APPROVED,
+            Application.channel == ApplicationChannel.ATS,
+        )
+        .order_by(Application.updated_at)
+        .limit(room)
+    )
+    return list(rows)
+
+
+async def due_for_prepare(
+    session: AsyncSession, *, settled_for: timedelta = timedelta(minutes=5)
+) -> list[uuid.UUID]:
+    """Tailored ATS applications whose prepare was never queued (or was lost)."""
+    rows = await session.scalars(
+        select(Application.id).where(
+            Application.status == ApplicationStatus.TAILORED,
+            Application.channel == ApplicationChannel.ATS,
+            Application.updated_at < datetime.now(UTC) - settled_for,
+        )
+    )
+    return list(rows)

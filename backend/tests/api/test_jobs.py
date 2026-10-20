@@ -106,3 +106,13 @@ async def test_job_detail_not_found(client: httpx.AsyncClient) -> None:
     resp = await client.get(f"/api/jobs/{uuid.uuid4()}")
     assert resp.status_code == 404
     assert resp.json()["code"] == "not_found"
+
+
+async def test_jobs_list_platforms_it_was_seen_on(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    for source in (JobSource.LINKEDIN, JobSource.HIRINGCAFE, JobSource.LINKEDIN):
+        await upsert_job_from_source(db, posting(source=source))
+
+    [item] = (await client.get("/api/jobs")).json()["items"]
+    assert sorted(item["platforms"]) == ["hiringcafe", "linkedin"]

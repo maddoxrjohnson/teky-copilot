@@ -60,3 +60,14 @@ class EntityType(StrEnum):
     OUTREACH = "outreach"
     REVIEW_ITEM = "review_item"
     INGEST_RUN = "ingest_run"
+
+
+class NotificationKind(StrEnum):
+    NEEDS_HUMAN = "needs_human"
+    DIGEST = "digest"
+
+
+class NotificationStatus(StrEnum):
+    PENDING = "pending"
+    SENT = "sent"
+    FAILED = "failed"

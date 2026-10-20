@@ -1,0 +1,253 @@
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from teky.apply.answers import Answer, FileRef, Unanswered
+from teky.db.models import Application, PreparedForm
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ApplicationChannel
+from teky.services.workflow import transition_application
+from tests.factories import make_application
+from tests.fakes import FakeQueue
+from tests.services.form_fakes import FORM_URL, form
+
+pytestmark = pytest.mark.db
+
+
+async def prepared(
+    db: AsyncSession,
+    tmp_path: Path,
+    status: ApplicationStatus = ApplicationStatus.PENDING_REVIEW,
+    channel: ApplicationChannel = ApplicationChannel.ATS,
+) -> Application:
+    app = await make_application(db, status=ApplicationStatus.TAILORED, channel=channel)
+    if status is not ApplicationStatus.TAILORED:
+        await transition_application(db, app, status)
+    shot = tmp_path / "prepared.png"
+    shot.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    answers = [
+        Answer(field_key="#first_name", value="Jordan", source="profile", confidence=0.95),
+        Answer(field_key="#email", value="j@example.com", source="profile", confidence=0.95),
+        Answer(
+            field_key="#resume",
+            value=FileRef(kind="resume", path=tmp_path / "resume.pdf"),
+            source="resume",
+            confidence=0.95,
+        ),
+    ]
+    db.add(
+        PreparedForm(
+            application_id=app.id,
+            resume_version_id=app.resume_version_id,
+            adapter="greenhouse",
+            form_url=FORM_URL,
+            fields=[f.model_dump(mode="json") for f in form()],
+            answers=[a.model_dump(mode="json") for a in answers],
+            unanswered=[
+                Unanswered(field_key=k, reason="no rule or saved answer fits").model_dump()
+                for k in ("#authorized", "#heard")
+            ],
+            blockers=[],
+            fill_report=[],
+            screenshot_path=str(shot),
+            prepared_at=datetime.now(UTC),
+        )
+    )
+    await db.flush()
+    return app
+
+
+async def test_the_prepared_form_shows_fields_answers_and_gaps(
+    client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+) -> None:
+    app = await prepared(db, tmp_path)
+
+    resp = await client.get(f"/api/applications/{app.id}/prepared")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["adapter"] == "greenhouse"
+    assert body["form_url"] == FORM_URL
+    assert [f["key"] for f in body["fields"]] == [f.key for f in form()]
+    assert body["fields"][3]["options"] == ["Yes", "No"]
+    assert body["answers"][0] == {
+        "field_key": "#first_name",
+        "value": "Jordan",
+        "source": "profile",
+        "confidence": 0.95,
+        "rationale": "",
+    }
+    assert body["answers"][2]["value"] == {"kind": "resume", "path": str(tmp_path / "resume.pdf")}
+    assert body["missing_required"] == ["#authorized"]
+    assert body["has_screenshot"] is True
+    assert body["has_final_screenshot"] is False
+
+
+async def test_no_prepared_form_is_a_404(client: httpx.AsyncClient, db: AsyncSession) -> None:
+    app = await make_application(db, status=ApplicationStatus.TAILORED)
+    resp = await client.get(f"/api/applications/{app.id}/prepared")
+    assert resp.status_code == 404
+
+
+async def test_answers_are_edited_before_approval(
+    client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+) -> None:
+    app = await prepared(db, tmp_path)
+
+    resp = await client.patch(
+        f"/api/applications/{app.id}/answers",
+        json={"answers": [{"field_key": "#authorized", "value": "Yes"}]},
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["missing_required"] == []
+    edited = next(a for a in body["answers"] if a["field_key"] == "#authorized")
+    assert (edited["value"], edited["source"]) == ("Yes", "human")
+    assert body["edited_at"] is not None
+    assert [u["field_key"] for u in body["unanswered"]] == ["#heard"]
+
+
+async def test_an_option_the_field_doesnt_have_is_refused(
+    client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+) -> None:
+    app = await prepared(db, tmp_path)
+
+    resp = await client.patch(
+        f"/api/applications/{app.id}/answers",
+        json={"answers": [{"field_key": "#authorized", "value": "Maybe"}]},
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "invalid_answer"
+    again = await client.get(f"/api/applications/{app.id}/prepared")
+    assert again.json()["missing_required"] == ["#authorized"]
+
+
+async def test_approved_answers_are_locked(
+    client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+) -> None:
+    app = await prepared(db, tmp_path)
+    await transition_application(db, app, ApplicationStatus.APPROVED)
+
+    resp = await client.patch(
+        f"/api/applications/{app.id}/answers",
+        json={"answers": [{"field_key": "#heard", "value": "Other"}]},
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "answers_locked"
+
+
+async def test_screenshots_are_served_as_png(
+    client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+) -> None:
+    app = await prepared(db, tmp_path)
+
+    shot = await client.get(f"/api/applications/{app.id}/screenshots/prepared")
+    final = await client.get(f"/api/applications/{app.id}/screenshots/final")
+    bogus = await client.get(f"/api/applications/{app.id}/screenshots/other")
+
+    assert shot.status_code == 200
+    assert shot.headers["content-type"] == "image/png"
+    assert shot.content.startswith(b"\x89PNG")
+    assert final.status_code == 404
+    assert bogus.status_code == 422
+
+
+async def test_prepare_is_queued_for_an_ats_application(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue
+) -> None:
+    app = await make_application(db, status=ApplicationStatus.TAILORED)
+
+    resp = await client.post(f"/api/applications/{app.id}/prepare")
+
+    assert resp.status_code == 202
+    assert resp.json() == {"application_id": str(app.id), "queued": True}
+    assert queue.jobs == {f"prepare:{app.id}": ("prepare_application", (str(app.id),))}
+    again = await client.post(f"/api/applications/{app.id}/prepare")
+    assert again.json()["queued"] is False
+
+
+@pytest.mark.parametrize(
+    ("status", "channel"),
+    [
+        (ApplicationStatus.APPROVED, ApplicationChannel.ATS),
+        (ApplicationStatus.TAILORED, ApplicationChannel.COPILOT),
+    ],
+)
+async def test_prepare_is_refused_when_there_is_no_form_to_fill(
+    client: httpx.AsyncClient,
+    db: AsyncSession,
+    queue: FakeQueue,
+    status: ApplicationStatus,
+    channel: ApplicationChannel,
+) -> None:
+    app = await make_application(db, status=status, channel=channel)
+
+    resp = await client.post(f"/api/applications/{app.id}/prepare")
+
+    assert resp.status_code == 409
+    assert queue.jobs == {}
+
+
+async def _approve(client: httpx.AsyncClient, app: Application) -> httpx.Response:
+    items = await client.get("/api/review-items", params={"subject_id": str(app.id)})
+    [item] = items.json()["items"]
+    return await client.post(f"/api/review-items/{item['id']}/approve")
+
+
+async def test_approving_an_ats_application_queues_its_submit(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue, tmp_path: Path
+) -> None:
+    app = await prepared(db, tmp_path)
+
+    resp = await _approve(client, app)
+
+    assert resp.status_code == 200
+    assert queue.jobs == {f"submit:{app.id}": ("submit_application", (str(app.id),))}
+    fetched = await client.get(f"/api/applications/{app.id}")
+    assert fetched.json()["status"] == "approved"
+    assert fetched.json()["applied_at"] is None
+
+
+async def test_approving_a_copilot_application_queues_nothing(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue, tmp_path: Path
+) -> None:
+    app = await prepared(db, tmp_path, channel=ApplicationChannel.COPILOT)
+
+    resp = await _approve(client, app)
+
+    assert resp.status_code == 200
+    assert queue.jobs == {}
+
+
+async def test_review_items_summarize_the_prepared_form(
+    client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+) -> None:
+    app = await prepared(db, tmp_path)
+    missing = (await client.get(f"/api/applications/{app.id}/prepared")).json()["missing_required"]
+
+    [item] = (await client.get("/api/review-items", params={"subject_id": str(app.id)})).json()[
+        "items"
+    ]
+
+    form_summary = item["subject"]["form"]
+    assert form_summary["blockers"] == 0
+    assert form_summary["missing_required"] == len(missing) > 0
+
+
+async def test_review_items_have_no_form_before_it_is_prepared(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await make_application(db, status=ApplicationStatus.TAILORED)
+    await transition_application(db, app, ApplicationStatus.PENDING_REVIEW)
+
+    [item] = (await client.get("/api/review-items", params={"subject_id": str(app.id)})).json()[
+        "items"
+    ]
+
+    assert item["subject"]["form"] is None

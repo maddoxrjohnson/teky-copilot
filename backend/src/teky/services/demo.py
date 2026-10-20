@@ -2,6 +2,8 @@
 
 import asyncio
 import shutil
+import struct
+import zlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -10,8 +12,21 @@ from pypdf import PdfWriter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teky.apply.adapters.base import FieldFill
+from teky.apply.answers import Answer, FileRef, Unanswered
+from teky.apply.escalation import Reason
+from teky.apply.form import FormField
 from teky.config import Settings
-from teky.db.models import Application, Company, Contact, Job, OutreachDraft, ReviewItem
+from teky.db.models import (
+    Application,
+    Company,
+    Contact,
+    Job,
+    OutreachDraft,
+    PreparedForm,
+    ResumeVersion,
+    ReviewItem,
+)
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import (
     ApplicationChannel,
@@ -37,6 +52,7 @@ from teky.resume.pdf import extract_text, missing_bullets
 from teky.resume.render import render
 from teky.resume.structure import Violation, ViolationKind
 from teky.resume.tailor import JobRequirements, TailorResult
+from teky.services.applying import Blocker
 from teky.services.events import record_event
 from teky.services.ingestion import IngestionCounts, IngestionReport, RunStatus
 from teky.services.jobs import upsert_company, upsert_job_from_source
@@ -223,10 +239,12 @@ async def seed_demo(session: AsyncSession, settings: Settings) -> bool:
     in_review = await _apply(session, halcyon)
     await _tailor(session, in_review, master, settings, tailored=True)
     await transition_application(session, in_review, ApplicationStatus.PENDING_REVIEW)
+    await _prepare_halcyon(session, in_review, settings)
 
     stuck = await _apply(session, brightwater)
     reason = "Lever asks whether you need visa sponsorship, and preferences.yaml doesn't say"
     await transition_application(session, stuck, ApplicationStatus.NEEDS_HUMAN, reason=reason)
+    await _prepare_brightwater(session, stuck, settings)
 
     submitted = await _apply(session, pinecrest)
     await _tailor(session, submitted, master, settings, tailored=False)
@@ -474,6 +492,241 @@ async def _draft(
     await session.flush()
     record_event(session, EntityType.OUTREACH, draft.id, "created", {"contact_id": str(contact.id)})
     return await transition_outreach(session, draft, OutreachStatus.PENDING_REVIEW)
+
+
+def _field(key: str, label: str, kind: str, *, required: bool = True, **extra: object) -> FormField:
+    return FormField.model_validate(
+        {"key": key, "label": label, "kind": kind, "required": required, **extra}
+    )
+
+
+def _contact_fields(prefix: str) -> list[FormField]:
+    return [
+        _field(f"#{prefix}first_name", "First Name", "text"),
+        _field(f"#{prefix}last_name", "Last Name", "text"),
+        _field(f"#{prefix}email", "Email", "email"),
+        _field(f"#{prefix}phone", "Phone", "tel"),
+    ]
+
+
+def _contact_answers(prefix: str) -> list[Answer]:
+    values = ["Jordan", "Example", "jordan@example.com", "+1 412 555 0134"]
+    keys = ["first_name", "last_name", "email", "phone"]
+    return [
+        Answer(field_key=f"#{prefix}{key}", value=value, source="profile", confidence=0.98)
+        for key, value in zip(keys, values, strict=True)
+    ]
+
+
+async def _prepare_halcyon(session: AsyncSession, app: Application, settings: Settings) -> None:
+    version = await session.get_one(ResumeVersion, app.resume_version_id)
+    fields = [
+        *_contact_fields(""),
+        _field("#resume", "Resume/CV", "file"),
+        _field(
+            "#question_authorized",
+            "Are you legally authorized to work in the United States?",
+            "select",
+            options=["Yes", "No"],
+        ),
+        _field(
+            "#question_sponsorship",
+            "Will you now or in the future require visa sponsorship?",
+            "select",
+            options=["Yes", "No"],
+        ),
+        _field(
+            "#question_why",
+            "Why do you want to work at Halcyon Robotics?",
+            "textarea",
+            required=False,
+        ),
+        _field(
+            "#question_heard",
+            "How did you hear about this job?",
+            "combobox",
+            required=False,
+            options=["LinkedIn", "Company website", "Referral", "University career fair", "Other"],
+        ),
+    ]
+    answers = [
+        *_contact_answers(""),
+        Answer(
+            field_key="#resume",
+            value=FileRef(kind="resume", path=Path(version.pdf_path or "resume.pdf")),
+            source="resume",
+            confidence=1.0,
+            rationale="the resume tailored for this job",
+        ),
+        Answer(
+            field_key="#question_authorized",
+            value="Yes",
+            source="profile",
+            confidence=0.97,
+            rationale="work_authorization.authorized_us in profile.yaml",
+        ),
+        Answer(
+            field_key="#question_sponsorship",
+            value="No",
+            source="profile",
+            confidence=0.95,
+            rationale="work_authorization.needs_sponsorship_future in profile.yaml",
+        ),
+        Answer(
+            field_key="#question_why",
+            value="Halcyon's fleet software runs on the same Go and PostgreSQL stack I used for "
+            "a rate limiter at Cobalt Labs, and I'd like to work on systems that move real robots.",
+            source="llm",
+            confidence=0.6,
+            rationale="drafted from the job description and the Cobalt Labs experience; essays "
+            "are capped at 60% so a person reads them",
+        ),
+    ]
+    unanswered = [
+        Unanswered(field_key="#question_heard", reason="no rule or saved answer fits"),
+    ]
+    fills = [
+        FieldFill(
+            field_key=a.field_key,
+            label=next(f.label for f in fields if f.key == a.field_key),
+            expected=a.value if not isinstance(a.value, FileRef) else a.value.path.name,
+            actual=a.value if not isinstance(a.value, FileRef) else a.value.path.name,
+            ok=True,
+        )
+        for a in answers
+    ]
+    _add_form(
+        session,
+        app,
+        settings,
+        adapter="greenhouse",
+        fields=fields,
+        answers=answers,
+        unanswered=unanswered,
+        blockers=[],
+        fills=fills,
+    )
+
+
+async def _prepare_brightwater(session: AsyncSession, app: Application, settings: Settings) -> None:
+    sponsorship = "#cards[sponsorship]"
+    fields = [
+        *_contact_fields("lever_"),
+        _field("#lever_urls_linkedin", "LinkedIn URL", "url", required=False),
+        _field(
+            sponsorship,
+            "Will you require visa sponsorship to work for Brightwater Analytics?",
+            "radio",
+            options=["Yes", "No"],
+        ),
+        _field(
+            "#cards[start]",
+            "When can you start?",
+            "select",
+            options=["Immediately", "Within a month", "Summer 2026", "Later"],
+        ),
+    ]
+    answers = [
+        *_contact_answers("lever_"),
+        Answer(
+            field_key="#lever_urls_linkedin",
+            value="https://www.linkedin.com/in/jordan-example",
+            source="profile",
+            confidence=0.98,
+        ),
+        Answer(
+            field_key="#cards[start]",
+            value="Summer 2026",
+            source="llm",
+            confidence=0.55,
+            rationale="earliest_start in profile.yaml is 2026-06-01; the closest option",
+        ),
+    ]
+    unanswered = [
+        Unanswered(field_key=sponsorship, reason="profile.yaml doesn't say"),
+    ]
+    blockers = [
+        Blocker(
+            reason=Reason.REQUIRED_UNANSWERED,
+            detail="Will you require visa sponsorship?: profile.yaml doesn't say",
+            field_key=sponsorship,
+        ),
+        Blocker(
+            reason=Reason.LOW_CONFIDENCE,
+            detail="When can you start?: 55% sure of 'Summer 2026'",
+            field_key="#cards[start]",
+        ),
+    ]
+    _add_form(
+        session,
+        app,
+        settings,
+        adapter="lever",
+        fields=fields,
+        answers=answers,
+        unanswered=unanswered,
+        blockers=blockers,
+        fills=[],
+    )
+
+
+def _add_form(
+    session: AsyncSession,
+    app: Application,
+    settings: Settings,
+    *,
+    adapter: str,
+    fields: list[FormField],
+    answers: list[Answer],
+    unanswered: list[Unanswered],
+    blockers: list[Blocker],
+    fills: list[FieldFill],
+) -> None:
+    screenshot = settings.artifacts_dir / "demo" / f"{adapter}-prepared.png"
+    screenshot.parent.mkdir(parents=True, exist_ok=True)
+    screenshot.write_bytes(_placeholder_png(640, 860))
+    session.add(
+        PreparedForm(
+            application_id=app.id,
+            resume_version_id=app.resume_version_id,
+            adapter=adapter,
+            form_url=f"https://jobs.example.com/{adapter}/apply",
+            fields=[f.model_dump(mode="json") for f in fields],
+            answers=[a.model_dump(mode="json") for a in answers],
+            unanswered=[u.model_dump(mode="json") for u in unanswered],
+            blockers=[b.model_dump(mode="json") for b in blockers],
+            fill_report=[f.model_dump(mode="json") for f in fills],
+            screenshot_path=str(screenshot),
+            prepared_at=datetime.now(UTC) - timedelta(minutes=20),
+        )
+    )
+
+
+def _placeholder_png(width: int, height: int) -> bytes:
+    """A grey page with a darker header band and form-ish rows, standing in for a screenshot."""
+    page, margin = bytes([0xF6]), 40
+    field_row = page * margin + bytes([0xDD]) * (width - 2 * margin) + page * margin
+    rows = []
+    for y in range(height):
+        if y < 72:
+            line = bytes([0x3A]) * width
+        elif 30 <= y % 90 < 66 and 120 <= y < height - 60:
+            line = field_row
+        else:
+            line = page * width
+        rows.append(b"\x00" + line)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(b"".join(rows)))
+        + chunk(b"IEND", b"")
+    )
 
 
 def _record_ingest_run(session: AsyncSession) -> None:

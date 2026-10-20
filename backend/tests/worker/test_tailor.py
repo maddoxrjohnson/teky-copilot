@@ -15,6 +15,7 @@ def worker_ctx(settings: Settings) -> dict[str, Any]:
         "sessionmaker": object(),
         "llm": object(),
         "master": small_master(),
+        "redis": object(),
     }
 
 
@@ -37,7 +38,12 @@ async def test_tailor_hands_the_job_to_the_service(
         (
             ctx["sessionmaker"],
             application_id,
-            {"llm": ctx["llm"], "master": ctx["master"], "settings": settings},
+            {
+                "llm": ctx["llm"],
+                "master": ctx["master"],
+                "settings": settings,
+                "queue": ctx["redis"],
+            },
         )
     ]
 

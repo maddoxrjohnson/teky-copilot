@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.config import Settings
 from teky.db.models import Application, Company, Job, ResumeVersion
 from teky.domain.applications import TAILORABLE, ApplicationStatus, application_machine
-from teky.domain.enums import EntityType
+from teky.domain.enums import ApplicationChannel, EntityType
 from teky.domain.state import InvalidTransition
 from teky.llm.base import LLM, LLMError
 from teky.resume.compiler import CompileError, Compiler
@@ -18,6 +18,7 @@ from teky.resume.pdf import extract_text, missing_bullets
 from teky.resume.tailor import TailorError, TailorResult, tailor_resume
 from teky.services.events import record_event
 from teky.services.workflow import transition_application
+from teky.worker.queue import JobQueue, enqueue_prepare
 
 log = structlog.get_logger()
 
@@ -44,9 +45,12 @@ async def tailor_application(
     llm: LLM,
     master: MasterResume,
     settings: Settings,
+    queue: JobQueue | None = None,
 ) -> ResumeVersion | None:
-    """Return the new resume once the application is in review with it, else None.
+    """Return the new resume once the application has it, else None.
 
+    A copilot application goes straight to review. An ATS one stops at tailored, and its form
+    is prepared next (queued here when there's a queue), so review sees the filled-in form.
     The LLM calls and compiles take minutes, so they run with no transaction open.
     """
     async with sessionmaker() as session, session.begin():
@@ -77,7 +81,12 @@ async def tailor_application(
         version = await store_resume(
             session, app, master=master, result=result, fit=fit, missing=missing
         )
-        return await _advance(session, app, version, missing)
+        advanced = await _advance(session, app, version, missing)
+        prepare = app.status is ApplicationStatus.TAILORED
+    # Queued only once committed, so the prepare job finds the application tailored.
+    if advanced is not None and prepare and queue is not None:
+        await enqueue_prepare(queue, application_id)
+    return advanced
 
 
 async def store_resume(
@@ -160,7 +169,8 @@ async def _advance(
 
     app.resume_version_id = version.id
     await transition_application(session, app, ApplicationStatus.TAILORED)
-    await transition_application(session, app, ApplicationStatus.PENDING_REVIEW)
+    if app.channel is ApplicationChannel.COPILOT:
+        await transition_application(session, app, ApplicationStatus.PENDING_REVIEW)
     log.info("tailoring.done", application_id=str(app.id), resume_version_id=str(version.id))
     return version
 

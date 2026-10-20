@@ -5,8 +5,12 @@ from typing import Any
 from pydantic import AliasPath, BaseModel, Field
 
 from teky.api.schemas.common import ErrorBody, ORMModel
+from teky.apply.adapters.base import FieldFill
+from teky.apply.answers import Answer, Unanswered
+from teky.apply.form import FormField
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel
+from teky.services.applying import AnswerEdit, Blocker
 
 
 class JobSummary(ORMModel):
@@ -26,6 +30,8 @@ class ApplicationOut(ORMModel):
     answers: dict[str, Any]
     failure_reason: str | None
     submitted_at: datetime | None
+    # When the submit button was clicked; set even if no confirmation followed.
+    applied_at: datetime | None
     created_at: datetime
     updated_at: datetime
     job: JobSummary
@@ -45,3 +51,34 @@ class TailorQueued(BaseModel):
 class ApplicationExists(ErrorBody):
     # Absent if the application was deleted between the insert and the lookup of its id.
     application_id: uuid.UUID | None = None
+
+
+class PrepareQueued(BaseModel):
+    application_id: uuid.UUID
+    # False when a prepare job for the application was already queued or running.
+    queued: bool
+
+
+class PreparedFormOut(BaseModel):
+    application_id: uuid.UUID
+    adapter: str
+    form_url: str
+    prepared_at: datetime
+    edited_at: datetime | None
+    fields: list[FormField]
+    answers: list[Answer]
+    unanswered: list[Unanswered]
+    # Why the form went to a person when it was prepared; empty when it went to review.
+    blockers: list[Blocker]
+    # What the page showed for each answer, read back after filling.
+    fill_report: list[FieldFill]
+    # Keys of required fields that still have no answer, edits included.
+    missing_required: list[str]
+    has_screenshot: bool
+    # A screenshot from the end of the last submit or dry run.
+    has_final_screenshot: bool
+    confirmation_text: str | None
+
+
+class AnswersPatch(BaseModel):
+    answers: list[AnswerEdit] = Field(min_length=1)

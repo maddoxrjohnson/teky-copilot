@@ -1,12 +1,21 @@
 from pathlib import Path
 
+import anyio
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.config import REPO_ROOT, Settings
 from teky.db.base import Base
-from teky.db.models import Application, Event, Job, OutreachDraft, ResumeVersion, ReviewItem
+from teky.db.models import (
+    Application,
+    Event,
+    Job,
+    OutreachDraft,
+    PreparedForm,
+    ResumeVersion,
+    ReviewItem,
+)
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ReviewKind, ReviewStatus
 from teky.domain.outreach import OutreachStatus
@@ -108,6 +117,14 @@ async def test_seeds_a_dashboards_worth_of_data(db: AsyncSession, demo_settings:
         ("submitting", "submitted"),
     ]
     assert await db.scalar(select(func.count()).where(Event.entity_type == "ingest_run")) == 1
+
+    forms = {f.application_id: f for f in await db.scalars(select(PreparedForm))}
+    assert set(forms) == {in_review.id, apps[ApplicationStatus.NEEDS_HUMAN].id}
+    assert not forms[in_review.id].blockers
+    assert forms[apps[ApplicationStatus.NEEDS_HUMAN].id].blockers
+    for form in forms.values():
+        assert form.screenshot_path is not None
+        assert (await anyio.Path(form.screenshot_path).read_bytes()).startswith(b"\x89PNG")
 
 
 async def test_seeding_twice_changes_nothing(db: AsyncSession, demo_settings: Settings) -> None:

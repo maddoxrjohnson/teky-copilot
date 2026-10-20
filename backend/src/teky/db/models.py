@@ -31,6 +31,8 @@ from teky.domain.enums import (
     ApplicationChannel,
     AtsProvider,
     JobSource,
+    NotificationKind,
+    NotificationStatus,
     OutreachChannel,
     ReviewKind,
     ReviewStatus,
@@ -92,6 +94,11 @@ class Job(UUIDPrimaryKey, TimestampMixin, Base):
         lazy="raise", order_by="JobSourceRecord.seen_at.desc()"
     )
 
+    @property
+    def platforms(self) -> list[JobSource]:
+        """Where the job was seen, most recent first, once each. Needs `sources` loaded."""
+        return list(dict.fromkeys(s.source for s in self.sources))
+
 
 class JobSourceRecord(UUIDPrimaryKey, TimestampMixin, Base):
     __tablename__ = "job_sources"
@@ -138,8 +145,42 @@ class Application(UUIDPrimaryKey, TimestampMixin, Base):
     answers: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     failure_reason: Mapped[str | None] = mapped_column(Text)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Committed just before the submit button is clicked, so a crash mid-submit can never lead to
+    # a second click, even if the application is approved again.
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     job: Mapped[Job] = relationship(lazy="raise")
+
+
+class PreparedForm(UUIDPrimaryKey, TimestampMixin, Base):
+    """The filled-in (unsubmitted) form an application is reviewed on, replaced on each prepare."""
+
+    __tablename__ = "prepared_forms"
+
+    application_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), unique=True
+    )
+    resume_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("resume_versions.id", ondelete="SET NULL")
+    )
+    adapter: Mapped[str] = mapped_column(String(50))
+    form_url: Mapped[str] = mapped_column(Text)
+    # FormField, Answer, Unanswered, Blocker and FilledField dumps, in page order.
+    fields: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default="[]")
+    answers: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default="[]")
+    unanswered: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default="[]"
+    )
+    blockers: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default="[]")
+    fill_report: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default="[]"
+    )
+    screenshot_path: Mapped[str | None] = mapped_column(Text)
+    # Taken at the end of a submit or dry run.
+    final_screenshot_path: Mapped[str | None] = mapped_column(Text)
+    confirmation_text: Mapped[str | None] = mapped_column(Text)
+    prepared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Contact(UUIDPrimaryKey, TimestampMixin, Base):
@@ -236,3 +277,28 @@ class IngestedEmail(UUIDPrimaryKey, TimestampMixin, Base):
     received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     parsed_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     error: Mapped[str | None] = mapped_column(Text)
+
+
+class Notification(UUIDPrimaryKey, TimestampMixin, Base):
+    """An outbox row, written in the transaction that calls for it and sent by the worker."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        Index("ix_notifications_due", "available_at", postgresql_where=text("status = 'pending'")),
+    )
+
+    kind: Mapped[NotificationKind] = mapped_column(pg_enum(NotificationKind, "notification_kind"))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    status: Mapped[NotificationStatus] = mapped_column(
+        pg_enum(NotificationStatus, "notification_status"),
+        default=NotificationStatus.PENDING,
+        server_default="pending",
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    # Keeps a scheduled notification (one digest a day) from being written twice.
+    dedupe_key: Mapped[str | None] = mapped_column(String(200), unique=True)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

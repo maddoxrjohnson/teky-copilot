@@ -26,8 +26,10 @@ async def list_jobs(
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> Page[JobOut]:
-    stmt = select(Job).order_by(
-        Job.fit_score.desc().nulls_last(), Job.posted_at.desc().nulls_last(), Job.id
+    stmt = (
+        select(Job)
+        .options(selectinload(Job.sources))
+        .order_by(Job.fit_score.desc().nulls_last(), Job.posted_at.desc().nulls_last(), Job.id)
     )
     if status == "open":
         stmt = stmt.where(Job.closed_at.is_(None))

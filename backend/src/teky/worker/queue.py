@@ -15,6 +15,20 @@ async def enqueue_tailor(queue: JobQueue, application_id: uuid.UUID) -> bool:
     return job is not None
 
 
+async def enqueue_prepare(queue: JobQueue, application_id: uuid.UUID) -> bool:
+    job = await queue.enqueue_job(
+        "prepare_application", str(application_id), _job_id=f"prepare:{application_id}"
+    )
+    return job is not None
+
+
+async def enqueue_submit(queue: JobQueue, application_id: uuid.UUID) -> bool:
+    job = await queue.enqueue_job(
+        "submit_application", str(application_id), _job_id=f"submit:{application_id}"
+    )
+    return job is not None
+
+
 async def enqueue_ingest_now(queue: JobQueue) -> bool:
     """Return False when a manual run is already queued or running."""
     job = await queue.enqueue_job("ingest_now", _job_id="ingest_now")

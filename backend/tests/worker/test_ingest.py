@@ -14,7 +14,7 @@ from tests.resume.samples import small_master
 
 
 def test_ingest_runs_on_the_configured_interval() -> None:
-    (job,) = main.WorkerSettings.cron_jobs
+    job = next(j for j in main.WorkerSettings.cron_jobs if j.name == "cron:ingest")
     assert job.name == "cron:ingest"
     assert job.minute == set(range(0, 60, main._settings.ingest_interval_minutes))
     assert "ingest_now" in {

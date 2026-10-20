@@ -5,20 +5,32 @@ from fastapi import APIRouter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.api.deps import SessionDep
+from teky.api.deps import QueueDep, SessionDep
 from teky.api.errors import get_or_404
 from teky.api.pagination import Limit, Offset, paginate
 from teky.api.schemas.common import Page
 from teky.api.schemas.reviews import (
     ApplicationSubject,
+    FormSummary,
     OutreachSubject,
     ReviewDecision,
     ReviewItemOut,
     ReviewSubject,
 )
-from teky.db.models import Application, Company, Contact, Job, OutreachDraft, ReviewItem
-from teky.domain.enums import ReviewKind, ReviewStatus
+from teky.db.models import (
+    Application,
+    Company,
+    Contact,
+    Job,
+    OutreachDraft,
+    PreparedForm,
+    ReviewItem,
+)
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ApplicationChannel, ReviewKind, ReviewStatus
+from teky.services.applying import form_fields, form_sheet, missing_required
 from teky.services.workflow import resolve_review
+from teky.worker.queue import enqueue_submit
 
 router = APIRouter(prefix="/review-items", tags=["review-items"])
 
@@ -63,9 +75,17 @@ async def _decide(
 
 @router.post("/{item_id}/approve")
 async def approve(
-    session: SessionDep, item_id: uuid.UUID, body: ReviewDecision | None = None
+    session: SessionDep, queue: QueueDep, item_id: uuid.UUID, body: ReviewDecision | None = None
 ) -> ReviewItemOut:
-    return await _decide(session, item_id, ReviewStatus.APPROVED, body)
+    """Approving an ATS application also queues its submit."""
+    out = await _decide(session, item_id, ReviewStatus.APPROVED, body)
+    if out.kind is not ReviewKind.OUTREACH:
+        app = await session.get_one(Application, out.subject_id)
+        if app.channel is ApplicationChannel.ATS and app.status is ApplicationStatus.APPROVED:
+            # The submit job must find the approval, so it's committed before queueing.
+            await session.commit()
+            await enqueue_submit(queue, app.id)
+    return out
 
 
 @router.post("/{item_id}/reject")
@@ -88,12 +108,13 @@ async def _attach_subjects(session: AsyncSession, items: Sequence[ReviewItemOut]
     subjects: dict[uuid.UUID, ReviewSubject] = {}
     if app_ids:
         rows = await session.execute(
-            select(Application, Job.title, Job.fit_score, Company.name)
+            select(Application, Job.title, Job.fit_score, Company.name, PreparedForm)
             .join(Job, Application.job_id == Job.id)
             .join(Company, Job.company_id == Company.id)
+            .outerjoin(PreparedForm, PreparedForm.application_id == Application.id)
             .where(Application.id.in_(app_ids))
         )
-        for app, title, fit_score, company in rows:
+        for app, title, fit_score, company, form in rows:
             subjects[app.id] = ApplicationSubject(
                 type="application",
                 application_id=app.id,
@@ -104,6 +125,7 @@ async def _attach_subjects(session: AsyncSession, items: Sequence[ReviewItemOut]
                 fit_score=fit_score,
                 status=app.status,
                 resume_version_id=app.resume_version_id,
+                form=_form_summary(form),
             )
     if draft_ids:
         draft_rows = await session.execute(
@@ -125,3 +147,13 @@ async def _attach_subjects(session: AsyncSession, items: Sequence[ReviewItemOut]
             )
     for item in items:
         item.subject = subjects.get(item.subject_id)
+
+
+def _form_summary(form: PreparedForm | None) -> FormSummary | None:
+    if form is None:
+        return None
+    return FormSummary(
+        prepared_at=form.prepared_at,
+        blockers=len(form.blockers),
+        missing_required=len(missing_required(form_fields(form), form_sheet(form))),
+    )

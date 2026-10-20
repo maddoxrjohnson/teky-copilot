@@ -68,10 +68,11 @@ async def make_application(
     status: ApplicationStatus = ApplicationStatus.DISCOVERED,
     *,
     resume: bool | None = None,
+    channel: ApplicationChannel = ApplicationChannel.ATS,
 ) -> Application:
     """By default an application past matched gets a resume, as tailoring would have made one."""
     job = job or await make_job(db)
-    app = Application(job_id=job.id, status=status, channel=ApplicationChannel.ATS)
+    app = Application(job_id=job.id, status=status, channel=channel)
     if resume is None:
         resume = status not in (ApplicationStatus.DISCOVERED, ApplicationStatus.MATCHED)
     if resume:

@@ -1,6 +1,9 @@
 import uuid
+from typing import Literal
 
-from fastapi import APIRouter, status
+import anyio
+from fastapi import APIRouter, HTTPException, status
+from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -9,16 +12,30 @@ from teky.api.deps import QueueDep, SessionDep
 from teky.api.errors import Conflict, NotFound, get_or_404
 from teky.api.pagination import Limit, Offset, paginate
 from teky.api.schemas.applications import (
+    AnswersPatch,
     ApplicationCreate,
     ApplicationExists,
     ApplicationOut,
+    PreparedFormOut,
+    PrepareQueued,
     TailorQueued,
 )
 from teky.api.schemas.common import Page
-from teky.db.models import Application, Job
+from teky.apply.adapters.base import FieldFill
+from teky.db.models import Application, Job, PreparedForm
 from teky.domain.applications import TAILORABLE, ApplicationStatus
+from teky.domain.enums import ApplicationChannel
+from teky.services.applying import (
+    PREPARABLE,
+    Blocker,
+    edit_answers,
+    form_fields,
+    form_sheet,
+    get_prepared,
+    missing_required,
+)
 from teky.services.workflow import create_application
-from teky.worker.queue import enqueue_tailor
+from teky.worker.queue import enqueue_prepare, enqueue_tailor
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -70,6 +87,78 @@ async def post_tailor(
         raise Conflict(f"application {app.id} is {app.status}, which can't be tailored")
     queued = await enqueue_tailor(queue, app.id)
     return TailorQueued(application_id=app.id, queued=queued)
+
+
+@router.post("/{application_id}/prepare", status_code=status.HTTP_202_ACCEPTED)
+async def post_prepare(
+    session: SessionDep, queue: QueueDep, application_id: uuid.UUID
+) -> PrepareQueued:
+    """Fill the form again, e.g. after editing profile.yaml; it isn't submitted."""
+    app = await get_or_404(session, Application, application_id)
+    if app.channel is not ApplicationChannel.ATS:
+        raise Conflict(f"application {app.id} is a {app.channel} application, with no form here")
+    if app.status not in PREPARABLE:
+        raise Conflict(f"application {app.id} is {app.status}, which can't be prepared")
+    queued = await enqueue_prepare(queue, app.id)
+    return PrepareQueued(application_id=app.id, queued=queued)
+
+
+@router.get("/{application_id}/prepared")
+async def get_prepared_form(session: SessionDep, application_id: uuid.UUID) -> PreparedFormOut:
+    return _prepared_out(await _prepared(session, application_id))
+
+
+@router.patch("/{application_id}/answers")
+async def patch_answers(
+    session: SessionDep, application_id: uuid.UUID, body: AnswersPatch
+) -> PreparedFormOut:
+    """Change answers before approval. A choice must be one of the field's options exactly, and
+    a null value clears the answer."""
+    app = await get_or_404(session, Application, application_id)
+    return _prepared_out(await edit_answers(session, app, body.answers))
+
+
+@router.get(
+    "/{application_id}/screenshots/{which}",
+    response_class=FileResponse,
+    responses={200: {"content": {"image/png": {}}}},
+)
+async def get_screenshot(
+    session: SessionDep, application_id: uuid.UUID, which: Literal["prepared", "final"]
+) -> FileResponse:
+    form = await _prepared(session, application_id)
+    path = form.screenshot_path if which == "prepared" else form.final_screenshot_path
+    if path is None or not await anyio.Path(path).is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"no {which} screenshot")
+    return FileResponse(path, media_type="image/png", content_disposition_type="inline")
+
+
+async def _prepared(session: AsyncSession, application_id: uuid.UUID) -> PreparedForm:
+    form = await get_prepared(session, application_id)
+    if form is None:
+        raise NotFound("PreparedForm", application_id)
+    return form
+
+
+def _prepared_out(form: PreparedForm) -> PreparedFormOut:
+    fields = form_fields(form)
+    sheet = form_sheet(form)
+    return PreparedFormOut(
+        application_id=form.application_id,
+        adapter=form.adapter,
+        form_url=form.form_url,
+        prepared_at=form.prepared_at,
+        edited_at=form.edited_at,
+        fields=fields,
+        answers=sheet.answers,
+        unanswered=sheet.unanswered,
+        blockers=[Blocker.model_validate(b) for b in form.blockers],
+        fill_report=[FieldFill.model_validate(f) for f in form.fill_report],
+        missing_required=missing_required(fields, sheet),
+        has_screenshot=form.screenshot_path is not None,
+        has_final_screenshot=form.final_screenshot_path is not None,
+        confirmation_text=form.confirmation_text,
+    )
 
 
 async def _out(session: AsyncSession, application_id: uuid.UUID) -> ApplicationOut:

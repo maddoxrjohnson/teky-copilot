@@ -9,9 +9,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Application, Job, OutreachDraft, ReviewItem
 from teky.domain.applications import ApplicationStatus, application_machine
-from teky.domain.enums import ApplicationChannel, EntityType, ReviewKind, ReviewStatus
+from teky.domain.enums import (
+    ApplicationChannel,
+    EntityType,
+    NotificationKind,
+    ReviewKind,
+    ReviewStatus,
+)
 from teky.domain.outreach import OutreachStatus, outreach_machine
 from teky.services.events import record_event
+from teky.services.notifications import notify
 
 APPLICATION_REVIEWS = {
     ApplicationStatus.PENDING_REVIEW: ReviewKind.APPLICATION,
@@ -70,6 +77,13 @@ async def transition_application(
         session, EntityType.APPLICATION, app.id, "status_changed", _moved(src, to, reason, actor)
     )
     await _sync_review(session, app.id, APPLICATION_REVIEWS.get(to), reason, actor)
+    if to is ApplicationStatus.NEEDS_HUMAN:
+        # In the same transaction as the move, so the notification exists exactly when it happened.
+        await notify(
+            session,
+            NotificationKind.NEEDS_HUMAN,
+            {"application_id": str(app.id), "reason": reason, "from": src},
+        )
     await session.flush()
     return app
 

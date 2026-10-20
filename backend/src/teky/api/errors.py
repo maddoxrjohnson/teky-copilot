@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 from teky.db.base import Base
 from teky.domain.state import InvalidTransition
 from teky.preferences import PreferencesError, PreferencesMissing
+from teky.services.applying import AnswersLocked, InvalidAnswer
 from teky.services.workflow import MissingResume, ReviewAlreadyResolved
 
 _UNIQUE_VIOLATION = "23505"
@@ -37,6 +38,8 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     InvalidTransition: (status.HTTP_409_CONFLICT, "invalid_transition"),
     ReviewAlreadyResolved: (status.HTTP_409_CONFLICT, "already_resolved"),
     MissingResume: (status.HTTP_409_CONFLICT, "missing_resume"),
+    InvalidAnswer: (status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_answer"),
+    AnswersLocked: (status.HTTP_409_CONFLICT, "answers_locked"),
     PreferencesMissing: (status.HTTP_404_NOT_FOUND, "preferences_missing"),
     PreferencesError: (status.HTTP_500_INTERNAL_SERVER_ERROR, "preferences_invalid"),
 }

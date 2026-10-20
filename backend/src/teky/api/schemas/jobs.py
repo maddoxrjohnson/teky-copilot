@@ -20,6 +20,7 @@ class JobOut(ORMModel):
     closed_at: datetime | None
     fit_score: float | None
     created_at: datetime
+    platforms: list[JobSource]
 
 
 class JobSourceOut(ORMModel):

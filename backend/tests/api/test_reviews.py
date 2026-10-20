@@ -218,6 +218,7 @@ async def test_review_items_embed_their_subjects(
         "fit_score": 0.87,
         "status": "pending_review",
         "resume_version_id": str(app.resume_version_id),
+        "form": None,
     }
     assert items[str(draft.id)]["subject"] == {
         "type": "outreach",

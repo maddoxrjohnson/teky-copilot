@@ -11,6 +11,11 @@ class SettingsOut(BaseModel):
     review_mode_apply: ReviewMode
     review_mode_email: ReviewMode
     review_mode_linkedin: ReviewMode
+    # While true, an approved application is filled and checked but never actually submitted.
+    apply_dry_run: bool
+    # Answers below this go to a person before the form can be submitted.
+    apply_min_confidence: float
+    digest_hour: int
     # From preferences.yaml; null when it is missing or invalid.
     daily_caps: DailyCaps | None
     gmail_alert_label: str
