@@ -11,6 +11,7 @@ from teky.ingest.gmail import GmailAuthError, run_consent_flow, save_credentials
 from teky.ingest.tokens import TokenCipher, TokenStoreError
 from teky.resume.models import load_master
 from teky.resume.render import render
+from teky.services.demo import DemoRefused, seed_demo
 
 
 def main() -> None:
@@ -26,6 +27,7 @@ def main() -> None:
     render_resume.add_argument("--template", type=Path, default=settings.resume_template)
     auth = sub.add_parser("auth", help="connect an account teky reads from")
     auth.add_argument("provider", choices=["gmail"])
+    sub.add_parser("seed-demo", help="fill the database with fictional demo data")
 
     args = parser.parse_args()
     if args.command == "serve":
@@ -40,6 +42,8 @@ def main() -> None:
         sys.stdout.write(render(load_master(args.master), None, args.template))
     elif args.command == "auth":
         asyncio.run(_auth_gmail(settings))
+    elif args.command == "seed-demo":
+        asyncio.run(_seed_demo(settings))
 
 
 async def _auth_gmail(settings: Settings) -> None:
@@ -56,3 +60,15 @@ async def _auth_gmail(settings: Settings) -> None:
     finally:
         await engine.dispose()
     sys.stdout.write("Gmail connected.\n")
+
+
+async def _seed_demo(settings: Settings) -> None:
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session, session.begin():
+            seeded = await seed_demo(session, settings)
+    except DemoRefused as exc:
+        sys.exit(f"teky: {exc}")
+    finally:
+        await engine.dispose()
+    sys.stdout.write("Demo data seeded.\n" if seeded else "Demo data is already there.\n")

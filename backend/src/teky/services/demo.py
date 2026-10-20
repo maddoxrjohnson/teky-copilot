@@ -1,0 +1,498 @@
+"""Fictional data for trying the dashboard without a mailbox, an LLM or a real job search."""
+
+import asyncio
+import shutil
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from pypdf import PdfWriter
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from teky.config import Settings
+from teky.db.models import Application, Company, Contact, Job, OutreachDraft, ReviewItem
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import (
+    ApplicationChannel,
+    AtsProvider,
+    EntityType,
+    JobSource,
+    OutreachChannel,
+    ReviewStatus,
+    Workplace,
+)
+from teky.domain.jobs import JobPosting, normalize_company_name
+from teky.domain.outreach import OutreachStatus
+from teky.resume.compiler import CompileError, Compiler
+from teky.resume.fit import FitResult
+from teky.resume.models import (
+    MasterResume,
+    TailoredBullet,
+    TailoredEntry,
+    TailoredResume,
+    load_master,
+)
+from teky.resume.pdf import extract_text, missing_bullets
+from teky.resume.render import render
+from teky.resume.structure import Violation, ViolationKind
+from teky.resume.tailor import JobRequirements, TailorResult
+from teky.services.events import record_event
+from teky.services.ingestion import IngestionCounts, IngestionReport, RunStatus
+from teky.services.jobs import upsert_company, upsert_job_from_source
+from teky.services.tailoring import store_resume
+from teky.services.workflow import (
+    create_application,
+    resolve_review,
+    transition_application,
+    transition_outreach,
+)
+
+# Seeding is skipped once this company exists, so running it again changes nothing.
+MARKER_COMPANY = "Halcyon Robotics"
+
+
+class DemoRefused(Exception):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class _Listing:
+    company: str
+    title: str
+    source: JobSource
+    fit_score: float
+    location: str
+    workplace: Workplace = Workplace.UNKNOWN
+    ats_provider: AtsProvider | None = None
+    days_ago: int = 1
+    closed: bool = False
+    also_seen_on: list[JobSource] = field(default_factory=list)
+
+
+_DESCRIPTION = """\
+{title} at {company}
+
+You'll build and run the backend services behind our product: Python and Go services on \
+PostgreSQL, Redis and Kafka, shipped through Kubernetes. We care about tests, observability \
+and small, frequent releases.
+
+What you'll need:
+- A CS degree or equivalent experience, graduating by summer 2026
+- Experience with Python or Go and SQL
+- Some exposure to distributed systems, Docker and CI
+
+Nice to have: OpenTelemetry, Grafana, k6, Rust.
+"""
+
+LISTINGS = [
+    _Listing(
+        MARKER_COMPANY,
+        "Backend Engineer, New Grad",
+        JobSource.GREENHOUSE,
+        0.91,
+        "Pittsburgh, PA",
+        Workplace.HYBRID,
+        AtsProvider.GREENHOUSE,
+        also_seen_on=[JobSource.LINKEDIN],
+    ),
+    _Listing(
+        "Brightwater Analytics",
+        "Software Engineer I, Data Platform",
+        JobSource.LEVER,
+        0.84,
+        "Remote, US",
+        Workplace.REMOTE,
+        AtsProvider.LEVER,
+        days_ago=2,
+    ),
+    _Listing(
+        "Pinecrest Logistics",
+        "Platform Engineer (Entry Level)",
+        JobSource.ASHBY,
+        0.78,
+        "Columbus, OH",
+        Workplace.ONSITE,
+        AtsProvider.ASHBY,
+        days_ago=6,
+        also_seen_on=[JobSource.INDEED],
+    ),
+    _Listing(
+        "Copperleaf Health",
+        "Junior Python Developer",
+        JobSource.HANDSHAKE,
+        0.72,
+        "Cleveland, OH",
+        Workplace.HYBRID,
+        days_ago=3,
+    ),
+    _Listing(
+        "Lumenfield Energy",
+        "Site Reliability Engineer I",
+        JobSource.INDEED,
+        0.66,
+        "Denver, CO",
+        Workplace.ONSITE,
+        days_ago=4,
+    ),
+    _Listing(
+        "Northgate Fintech",
+        "Associate Software Engineer",
+        JobSource.HIRINGCAFE,
+        0.58,
+        "New York, NY",
+        Workplace.HYBRID,
+        days_ago=9,
+    ),
+    _Listing(
+        "Orchard Labs",
+        "Senior Staff Engineer, Infrastructure",
+        JobSource.LINKEDIN,
+        0.21,
+        "San Francisco, CA",
+        Workplace.ONSITE,
+        days_ago=12,
+        closed=True,
+    ),
+]
+
+_REQUIREMENTS = JobRequirements(
+    must_have=["Python", "Go", "SQL", "PostgreSQL", "distributed systems", "Docker"],
+    nice_to_have=["OpenTelemetry", "Grafana", "k6", "Rust"],
+    responsibilities=["Build and run backend services", "Improve observability"],
+    seniority="new_grad",
+    keywords=["Python", "Go", "PostgreSQL", "Kafka", "Kubernetes"],
+)
+
+# Entries and bullets by rank, as the tailoring LLM would return them for the Halcyon job.
+_LAYOUT = {
+    "cobalt": ["exp.cobalt.1", "exp.cobalt.2", "exp.cobalt.5", "exp.cobalt.3"],
+    "meridian": ["exp.meridian.2", "exp.meridian.1", "exp.meridian.3"],
+    "tinykv": ["proj.tinykv.2", "proj.tinykv.1"],
+    "courseq": ["proj.courseq.1"],
+}
+_REWRITES = {
+    "exp.cobalt.1": (
+        "Built a Go rate-limiting service backed by Redis that enforces per-tenant quotas "
+        "across 40+ internal APIs, cutting noisy-neighbor incidents by 70%"
+    ),
+    "exp.meridian.2": (
+        "Cut patient search page load time from 4.1 s to 0.6 s by tuning slow PostgreSQL "
+        "queries with composite indexes and query rewrites"
+    ),
+}
+# The rewrite the verifier turned down; the fact's own text went on the page instead.
+_REVERTED_FACT = "exp.cobalt.2"
+_REVERTED = Violation(
+    fact_id=_REVERTED_FACT,
+    kind=ViolationKind.UNSUPPORTED,
+    detail="ownership: the rewrite says the candidate led the migration, the fact only that "
+    "they replaced the cron job",
+)
+# Cut from the bottom of the ranking by the one-page fit.
+_DROPPED_FACTS = ["exp.meridian.3", "exp.cobalt.3"]
+_DROPPED_ENTRIES = ["courseq"]
+
+
+def _demo_master(settings: Settings) -> MasterResume:
+    # The dashboard diffs versions against the served master, so seed against that same file.
+    if not settings.resume_path.is_file():
+        raise DemoRefused(f"no master resume at {settings.resume_path}")
+    master = load_master(settings.resume_path)
+    wanted = {fact_id for fact_ids in _LAYOUT.values() for fact_id in fact_ids}
+    if not wanted <= master.facts.keys():
+        raise DemoRefused(
+            "the demo data is written for resume/example.yaml; "
+            "set TEKY_RESUME_PATH to it before seeding"
+        )
+    return master
+
+
+async def seed_demo(session: AsyncSession, settings: Settings) -> bool:
+    """Return False when the demo data is already there."""
+    if settings.env == "prod":
+        raise DemoRefused("refusing to seed demo data into a prod database")
+    marker = normalize_company_name(MARKER_COMPANY)
+    if await session.scalar(select(Company.id).where(Company.normalized_name == marker)):
+        return False
+
+    master = _demo_master(settings)
+    jobs = [await _job(session, listing) for listing in LISTINGS]
+    halcyon, brightwater, pinecrest, copperleaf, _, northgate, _ = jobs
+
+    in_review = await _apply(session, halcyon)
+    await _tailor(session, in_review, master, settings, tailored=True)
+    await transition_application(session, in_review, ApplicationStatus.PENDING_REVIEW)
+
+    stuck = await _apply(session, brightwater)
+    reason = "Lever asks whether you need visa sponsorship, and preferences.yaml doesn't say"
+    await transition_application(session, stuck, ApplicationStatus.NEEDS_HUMAN, reason=reason)
+
+    submitted = await _apply(session, pinecrest)
+    await _tailor(session, submitted, master, settings, tailored=False)
+    await transition_application(session, submitted, ApplicationStatus.PENDING_REVIEW)
+    review = await session.scalar(
+        select(ReviewItem).where(
+            ReviewItem.subject_id == submitted.id, ReviewItem.status == ReviewStatus.PENDING
+        )
+    )
+    assert review is not None
+    await resolve_review(session, review, ReviewStatus.APPROVED, notes="Looks good, send it")
+    await transition_application(session, submitted, ApplicationStatus.SUBMITTING)
+    await transition_application(session, submitted, ApplicationStatus.SUBMITTED)
+
+    await _apply(session, copperleaf, ApplicationChannel.COPILOT)
+    passed = await _apply(session, northgate, matched=False)
+    await transition_application(
+        session,
+        passed,
+        ApplicationStatus.REJECTED,
+        reason="not interested in fintech",
+        actor="human",
+    )
+
+    recruiter = await _contact(
+        session, halcyon, "Priya Natarajan", "Technical Recruiter", email="priya@example.com"
+    )
+    manager = await _contact(
+        session,
+        pinecrest,
+        "Marcus Bell",
+        "Engineering Manager, Platform",
+        linkedin_url="https://www.linkedin.com/in/marcus-bell-example",
+    )
+    await _draft(
+        session,
+        recruiter,
+        in_review,
+        channel=OutreachChannel.EMAIL,
+        subject="Backend Engineer, New Grad application",
+        body="Hi Priya,\n\nI just applied for the Backend Engineer, New Grad role. Last summer I "
+        "built a Go rate limiter for 40+ internal APIs at Cobalt Labs, and Halcyon's platform "
+        "work looks like a close match. Would you have 15 minutes to talk about the team?\n\n"
+        "Thanks,\nJordan",
+    )
+    await _draft(
+        session,
+        manager,
+        submitted,
+        channel=OutreachChannel.LINKEDIN,
+        subject=None,
+        body="Hi Marcus, I applied to the Platform Engineer role on your team. I moved 12 services "
+        "onto a shared Helm chart at Cobalt Labs and would love to hear how Pinecrest ships.",
+    )
+
+    _record_ingest_run(session)
+    await session.flush()
+    return True
+
+
+async def _job(session: AsyncSession, listing: _Listing) -> Job:
+    slug = normalize_company_name(listing.company).replace(" ", "")
+    external_id = f"demo-{slug}"
+    ats_job_id = f"{slug}-1001" if listing.ats_provider else None
+    apply_url = (
+        f"https://jobs.example.com/{slug}/{ats_job_id}"
+        if ats_job_id
+        else f"https://{listing.source}.example.com/jobs/{external_id}"
+    )
+    if listing.ats_provider:
+        await upsert_company(
+            session, listing.company, ats_provider=listing.ats_provider, ats_slug=slug
+        )
+    posted_at = datetime.now(UTC) - timedelta(days=listing.days_ago)
+    job: Job | None = None
+    for source in [listing.source, *listing.also_seen_on]:
+        job = await upsert_job_from_source(
+            session,
+            JobPosting(
+                company_name=listing.company,
+                title=listing.title,
+                apply_url=apply_url,
+                source=source,
+                external_id=f"{external_id}-{source}",
+                url=f"https://{source}.example.com/jobs/{external_id}",
+                location=listing.location,
+                workplace=listing.workplace,
+                description=_DESCRIPTION.format(title=listing.title, company=listing.company),
+                ats_provider=listing.ats_provider,
+                ats_job_id=ats_job_id,
+                posted_at=posted_at,
+                raw={"demo": True},
+            ),
+        )
+    assert job is not None
+    job.fit_score = listing.fit_score
+    if listing.closed:
+        job.closed_at = datetime.now(UTC)
+    return job
+
+
+async def _apply(
+    session: AsyncSession,
+    job: Job,
+    channel: ApplicationChannel = ApplicationChannel.ATS,
+    *,
+    matched: bool = True,
+) -> Application:
+    app = await create_application(session, job, channel)
+    assert app is not None
+    if matched:
+        await transition_application(session, app, ApplicationStatus.MATCHED)
+    return app
+
+
+async def _tailor(
+    session: AsyncSession,
+    app: Application,
+    master: MasterResume,
+    settings: Settings,
+    *,
+    tailored: bool,
+) -> None:
+    """Without tailored, the facts go on the page as written, with nothing cut."""
+    rewrites = _REWRITES if tailored else {}
+    ranked = TailoredResume(
+        job_id=app.job_id,
+        entries=[
+            TailoredEntry(
+                entry_id=entry_id,
+                bullets=[
+                    TailoredBullet(
+                        fact_id=fact_id, text=rewrites.get(fact_id, master.facts[fact_id].text)
+                    )
+                    for fact_id in fact_ids
+                ],
+            )
+            for entry_id, fact_ids in _LAYOUT.items()
+        ],
+        skills=master.skills,
+    )
+    dropped_facts = _DROPPED_FACTS if tailored else []
+    dropped_entries = _DROPPED_ENTRIES if tailored else []
+    fitted = ranked.model_copy(
+        update={
+            "entries": [
+                entry.model_copy(
+                    update={"bullets": [b for b in entry.bullets if b.fact_id not in dropped_facts]}
+                )
+                for entry in ranked.entries
+                if entry.entry_id not in dropped_entries
+            ]
+        }
+    )
+    result = TailorResult(
+        tailored=ranked,
+        requirements=_REQUIREMENTS,
+        rewritten=list(rewrites),
+        reverted=[_REVERTED_FACT] if tailored else [],
+        attempts=3 if tailored else 1,
+        violations=[_REVERTED] if tailored else [],
+    )
+    tex = render(master, fitted, settings.resume_template)
+    pdf_path, compiled = await _compile(tex, settings)
+    fit = FitResult(
+        tailored=fitted,
+        tex=tex,
+        pdf_path=pdf_path,
+        pages=1,
+        dropped_fact_ids=[*dropped_facts, *_facts_of(ranked, dropped_entries)],
+        dropped_entry_ids=dropped_entries,
+    )
+    # A placeholder PDF holds none of the bullets, so that resume can't count as verified.
+    missing = (
+        missing_bullets(await asyncio.to_thread(extract_text, pdf_path), fitted.bullets)
+        if compiled
+        else fitted.bullets
+    )
+    version = await store_resume(
+        session, app, master=master, result=result, fit=fit, missing=missing
+    )
+    app.resume_version_id = version.id
+    await transition_application(session, app, ApplicationStatus.TAILORED)
+
+
+def _facts_of(resume: TailoredResume, entry_ids: list[str]) -> list[str]:
+    return [b.fact_id for e in resume.entries if e.entry_id in entry_ids for b in e.bullets]
+
+
+async def _compile(tex: str, settings: Settings) -> tuple[Path, bool]:
+    if shutil.which(settings.tectonic_bin):
+        try:
+            return await Compiler.from_settings(settings)(tex), True
+        except CompileError:
+            pass
+    placeholder = settings.artifacts_dir / "demo" / "placeholder.pdf"
+    placeholder.parent.mkdir(parents=True, exist_ok=True)
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    writer.write(placeholder)
+    return placeholder, False
+
+
+async def _contact(
+    session: AsyncSession,
+    job: Job,
+    full_name: str,
+    title: str,
+    *,
+    email: str | None = None,
+    linkedin_url: str | None = None,
+) -> Contact:
+    contact = Contact(
+        company_id=job.company_id,
+        full_name=full_name,
+        title=title,
+        email=email,
+        linkedin_url=linkedin_url,
+        source="demo",
+        confidence=0.9,
+    )
+    session.add(contact)
+    await session.flush()
+    return contact
+
+
+async def _draft(
+    session: AsyncSession,
+    contact: Contact,
+    app: Application,
+    *,
+    channel: OutreachChannel,
+    subject: str | None,
+    body: str,
+) -> OutreachDraft:
+    draft = OutreachDraft(
+        contact_id=contact.id,
+        application_id=app.id,
+        channel=channel,
+        status=OutreachStatus.DRAFT,
+        subject=subject,
+        body=body,
+    )
+    session.add(draft)
+    await session.flush()
+    record_event(session, EntityType.OUTREACH, draft.id, "created", {"contact_id": str(contact.id)})
+    return await transition_outreach(session, draft, OutreachStatus.PENDING_REVIEW)
+
+
+def _record_ingest_run(session: AsyncSession) -> None:
+    started = datetime.now(UTC) - timedelta(minutes=30)
+    report = IngestionReport(
+        status=RunStatus.FINISHED,
+        started_at=started,
+        finished_at=started + timedelta(seconds=48),
+        counts=IngestionCounts(
+            emails_listed=6,
+            postings=len(LISTINGS) + 2,
+            jobs_considered=len(LISTINGS),
+            ats_matched=3,
+            duplicates_merged=2,
+            platform_only=1,
+            scored=len(LISTINGS),
+            below_min=2,
+            applied=3,
+            tailor_enqueued=2,
+        ),
+    )
+    record_event(session, EntityType.INGEST_RUN, report.run_id, "run", report.payload())
