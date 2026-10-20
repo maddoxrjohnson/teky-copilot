@@ -16,11 +16,12 @@ from teky.apply.adapters import (
     adapter_for,
 )
 from teky.apply.answers import Answer, Documents, FileRef, JobContext, map_answers
-from teky.apply.browser import application_session, no_pause
+from teky.apply.browser import application_session
 from teky.apply.form import FormField
 from teky.apply.profile import Profile
 from teky.resume.models import MasterResume
-from tests.apply.mock_ats import PAGES, MockATS
+from tests.apply.mock_ats import LOCAL, PAGES, MockATS
+from tests.fakes import no_pause
 
 LEVER_CARD = "cards[8f1e2d3c-0000-4000-8000-00000000c4d5]"
 PDF_BYTES = b"%PDF-1.4 tailored resume"
@@ -241,7 +242,7 @@ async def test_lever_fills_reads_back_and_submits(
         answer("#resume-upload-input", resume_ref(documents)),
         answer('input[name="name"]', "Jordan Rivera"),
         answer('input[name="email"]', "jordan.rivera@example.com"),
-        answer('input[name="urls[GitHub]"]', "https://github.com/jrivera-dev"),
+        answer('input[name="urls[GitHub]"]', "https://github.com/jordan-rivera-example"),
         answer(f'input[type=radio][name="{LEVER_CARD}[field0]"]', "Yes"),
         answer(f'input[type=checkbox][name="{LEVER_CARD}[field1]"]', ["Go", "Python"]),
         answer(f'select[name="{LEVER_CARD}[field4]"]', "Company careers page"),
@@ -254,7 +255,7 @@ async def test_lever_fills_reads_back_and_submits(
         "#resume-upload-input": "Jordan_Rivera_Resume.pdf",
         'input[name="name"]': "Jordan Rivera",
         'input[name="email"]': "jordan.rivera@example.com",
-        'input[name="urls[GitHub]"]': "https://github.com/jrivera-dev",
+        'input[name="urls[GitHub]"]': "https://github.com/jordan-rivera-example",
         f'input[type=radio][name="{LEVER_CARD}[field0]"]': "Yes",
         f'input[type=checkbox][name="{LEVER_CARD}[field1]"]': ["Go", "Python"],
         f'select[name="{LEVER_CARD}[field4]"]': "Company careers page",
@@ -269,7 +270,7 @@ async def test_lever_fills_reads_back_and_submits(
     posted = ats.last("lever")
     assert posted.value("name") == "Jordan Rivera"
     assert posted.value("email") == "jordan.rivera@example.com"
-    assert posted.value("urls[GitHub]") == "https://github.com/jrivera-dev"
+    assert posted.value("urls[GitHub]") == "https://github.com/jordan-rivera-example"
     assert posted.value(f"{LEVER_CARD}[field0]") == "Yes"
     assert posted.fields[f"{LEVER_CARD}[field1]"] == ["Go", "Python"]
     assert posted.value(f"{LEVER_CARD}[field4]") == "Company careers page"
@@ -517,7 +518,7 @@ async def test_lever_opens_the_apply_page(page: Page) -> None:
 async def test_a_session_refuses_blocked_platforms_and_keeps_evidence(
     browser: Browser, ats: MockATS, tmp_path: Path
 ) -> None:
-    async with application_session(browser, tmp_path, "app-1") as session:
+    async with application_session(browser, tmp_path, "app-1", allowed_hosts=LOCAL) as session:
         session.page.set_default_timeout(5000)
         # The route stops a direct visit; only the resolver rules see a redirect hop.
         for url, error in (

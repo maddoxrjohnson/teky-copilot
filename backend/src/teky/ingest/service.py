@@ -11,7 +11,14 @@ from teky.config import Settings
 from teky.db.models import IngestedEmail
 from teky.domain.jobs import JobPosting
 from teky.ingest.fallback import extract_with_llm
-from teky.ingest.gmail import GmailClient, Mailbox, alert_query, load_credentials, save_credentials
+from teky.ingest.gmail import (
+    GmailAuthError,
+    GmailClient,
+    Mailbox,
+    alert_query,
+    load_credentials,
+    save_credentials,
+)
 from teky.ingest.message import MailMessage
 from teky.ingest.parsers import AlertParser, parser_for
 from teky.ingest.tokens import TokenCipher
@@ -96,9 +103,16 @@ async def ingest_alerts(
         except Exception as exc:
             log.exception("ingest.store_failed", gmail_id=gmail_id)
             error = f"{type(exc).__name__}: {exc}"
-            async with sessionmaker() as session, session.begin():
-                await _record(session, message, parser, 0, error)
             postings = []
+            try:
+                async with sessionmaker() as session, session.begin():
+                    await _record(session, message, parser, 0, error)
+            except Exception:
+                # Most likely the database itself; the email stays unrecorded and is retried
+                # next run, like one that couldn't be fetched.
+                log.exception("ingest.record_failed", gmail_id=gmail_id)
+                summary.failed += 1
+                continue
 
         if error and parser is not None:
             summary.failed += 1
@@ -117,6 +131,10 @@ async def ingest_alerts(
 async def open_gmail(
     sessionmaker: async_sessionmaker[AsyncSession], settings: Settings
 ) -> AsyncIterator[GmailClient]:
+    if settings.demo:
+        # Every send and read in Teky goes through here, so this one check keeps a demo
+        # from ever touching a real mailbox.
+        raise GmailAuthError("demo mode never connects to Gmail")
     cipher = TokenCipher(settings)
     async with sessionmaker() as session:
         credentials = await load_credentials(session, cipher)

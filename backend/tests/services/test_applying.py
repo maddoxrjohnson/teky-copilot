@@ -32,7 +32,7 @@ from teky.services.applying import (
     get_prepared,
     submit_application,
 )
-from teky.services.workflow import resolve_review, transition_application
+from teky.services.workflow import resolve_review
 from tests.factories import events_for, reviews_for
 from tests.resume.canned import FIXTURES, MASTER
 from tests.services.form_fakes import FORM_URL, FakeAdapter, FakeBrowser, form, seed
@@ -580,7 +580,7 @@ async def test_a_cancelled_submit_is_handed_to_a_person(harness: Harness) -> Non
     assert app.failure_reason == "submitting failed: it was cancelled"
 
 
-async def test_review_mode_all_requires_an_approval_of_the_prepared_form(
+async def test_submit_requires_an_approval_of_the_prepared_form(
     harness: Harness,
 ) -> None:
     app = await harness.application()
@@ -594,14 +594,6 @@ async def test_review_mode_all_requires_an_approval_of_the_prepared_form(
     assert await harness.submit(app) is SubmitOutcome.NEEDS_HUMAN
     assert app.failure_reason == "the prepared form was never approved in review"
     assert len(harness.adapter.fills) == 1
-
-
-async def test_other_review_modes_skip_the_review_check(harness: Harness) -> None:
-    app = await harness.application()
-    await harness.prepare(app)
-    await transition_application(harness.db, app, ApplicationStatus.APPROVED, actor="auto")
-
-    assert await harness.submit(app, review_mode_apply="none") is SubmitOutcome.DRY_RUN
 
 
 async def test_an_application_not_approved_is_left_alone(harness: Harness) -> None:

@@ -34,5 +34,6 @@ asyncio.run(reset())
 PY
 
 uv run --frozen alembic upgrade head
-uv run --frozen teky seed-demo
+# Seeding needs demo mode, which also swaps in the example profile and resume for it.
+TEKY_DEMO=1 uv run --frozen teky seed-demo
 exec uv run --frozen teky serve --port "${E2E_API_PORT:-8100}"

@@ -2,7 +2,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
@@ -12,28 +12,54 @@ from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
-from teky.ats import AtsJob, discover_company_ats, fetch_jobs, resolve, with_description
+from teky.ats import (
+    AtsJob,
+    Found,
+    discover_ats,
+    discovery_due,
+    fetch_jobs,
+    known_ats,
+    record_discovery,
+    resolve,
+    with_description,
+)
 from teky.config import Settings
+from teky.db.locks import Lock
 from teky.db.models import Application, Job, JobSourceRecord
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType, JobSource
+from teky.domain.clock import day_start
+from teky.domain.enums import AtsProvider, EntityType, JobSource
 from teky.domain.jobs import JobPosting
-from teky.http import BlockedHostError
+from teky.http import RefusedHost
 from teky.ingest.gmail import Mailbox
 from teky.ingest.service import ingest_alerts
 from teky.llm.base import LLM
+from teky.observability.metrics import INGEST_ITEMS, INGEST_RUNS
 from teky.preferences import Preferences
 from teky.resume.models import MasterResume
 from teky.services.events import record_event
 from teky.services.scoring import describe_candidate, excluded_title, prefilter, score_fit
-from teky.services.workflow import create_application, transition_application
+from teky.services.workflow import channel_for, create_application, transition_application
 from teky.worker.queue import JobQueue, enqueue_tailor
 
 log = structlog.get_logger()
 
-# Any constant works, as long as nothing else in the database takes the same advisory lock.
-RUN_LOCK = 0x7E4B_0001
 MAX_ERRORS = 50
+
+
+_JOB_WITH_SOURCES = [selectinload(Job.company), selectinload(Job.sources)]
+
+
+@dataclass(slots=True)
+class _Lookup:
+    """What the network said about a job's ATS listing, to be recorded in one transaction."""
+
+    # Set when the company's careers page and boards were probed this run.
+    checked_at: datetime | None = None
+    found: Found | None = None
+    # Set once a board was searched; match is the listing it resolved to, if any.
+    payload: dict[str, Any] | None = None
+    match: AtsJob | None = None
 
 
 class Linked(StrEnum):
@@ -100,6 +126,9 @@ async def record_run(
     report.finished_at = report.finished_at or datetime.now(UTC)
     async with sessionmaker() as session, session.begin():
         record_event(session, EntityType.INGEST_RUN, report.run_id, "run", report.payload())
+    INGEST_RUNS.labels(report.status).inc()
+    for stage, count in asdict(report.counts).items():
+        INGEST_ITEMS.labels(stage).inc(count)
     log.info("ingest.run", run_id=str(report.run_id), status=report.status, **asdict(report.counts))
 
 
@@ -143,12 +172,12 @@ async def _exclusive(sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIte
     engine: AsyncEngine = sessionmaker.kw["bind"]
     async with engine.connect() as conn:
         await conn.execution_options(isolation_level="AUTOCOMMIT")
-        acquired = bool(await conn.scalar(select(func.pg_try_advisory_lock(RUN_LOCK))))
+        acquired = bool(await conn.scalar(select(func.pg_try_advisory_lock(Lock.INGEST_RUN))))
         try:
             yield acquired
         finally:
             if acquired:
-                await conn.scalar(select(func.pg_advisory_unlock(RUN_LOCK)))
+                await conn.scalar(select(func.pg_advisory_unlock(Lock.INGEST_RUN)))
 
 
 type BoardKey = tuple[AtsProvider, str, str | None]
@@ -222,15 +251,20 @@ class _Run:
                     )
 
     async def _process(self, job_id: uuid.UUID) -> None:
+        async with self.sessionmaker() as session:
+            job = await session.get_one(Job, job_id, options=_JOB_WITH_SOURCES)
+        # Checked before the ATS lookup as well, so a role ruled out by its title costs no
+        # requests; the description the ATS adds can still rule it out afterwards.
+        rejection = prefilter(self.prefs, job)
+        # The lookup is rate-limited and retried, so it runs with no transaction open.
+        lookup = await self._lookup(job) if rejection is None and job.ats_job_id is None else None
+
         async with self.sessionmaker() as session, session.begin():
             job = await session.get_one(
-                Job, job_id, options=[selectinload(Job.company), selectinload(Job.sources)]
+                Job, job_id, options=_JOB_WITH_SOURCES, with_for_update=True
             )
-            # Checked before the ATS lookup as well, so a role ruled out by its title costs no
-            # requests; the description the ATS adds can still rule it out afterwards.
-            rejection = prefilter(self.prefs, job)
-            if rejection is None and job.ats_job_id is None:
-                outcome, match = await self._resolve(session, job)
+            if lookup is not None:
+                outcome, match = await self._link(session, job, lookup)
                 if outcome is Linked.MERGED:
                     self.counts.duplicates_merged += 1
                     return
@@ -254,8 +288,8 @@ class _Run:
             else:
                 self.counts.ats_matched += 1
 
-        # The LLM call runs with no transaction open; a failure leaves the job unscored for the
-        # next run, while the ATS match above is already kept.
+        # The LLM call runs with no transaction open too; a failure leaves the job unscored for
+        # the next run, while the ATS match above is already kept.
         fit = await score_fit(
             self.llm,
             self.settings.llm_model_fast,
@@ -271,33 +305,54 @@ class _Run:
         if fit.score < self.prefs.min_fit_score:
             self.counts.below_min += 1
 
-    async def _resolve(self, session: AsyncSession, job: Job) -> tuple[Linked, AtsJob | None]:
-        found = await discover_company_ats(session, self.http, job.company, settings=self.settings)
+    async def _lookup(self, job: Job) -> _Lookup:
+        lookup = _Lookup()
+        now = datetime.now(UTC)
+        company = job.company
+        if discovery_due(company, settings=self.settings, now=now):
+            lookup.checked_at = now
+            found = lookup.found = await discover_ats(
+                self.http, company.name, company.careers_url, prefer=company.ats_provider
+            )
+        else:
+            found = known_ats(company)
         if found is None or found[0] is AtsProvider.OTHER:
-            return Linked.UNMATCHED, None
+            return lookup
         provider, slug = found
         candidates = await self._board(provider, slug, job.title)
         if not candidates:
-            return Linked.UNMATCHED, None
+            return lookup
 
         # A company or title the LLM read out of an alert may be made up, so only an exact
         # id or URL may tie it to a listing.
         guessed = bool(job.sources) and all(s.raw.get("confidence") == "low" for s in job.sources)
         threshold = 1.0 if guessed else self.settings.ats_match_threshold
         resolution = resolve(_as_posting(job), candidates, threshold=threshold)
-        payload: dict[str, Any] = {
+        lookup.payload = {
             "provider": provider,
             "slug": slug,
             "ats_job_id": resolution.job.job_id if resolution.job else None,
             "confidence": resolution.confidence,
             "reasons": list(resolution.reasons),
         }
-        if resolution.job is None:
+        if resolution.job is not None:
+            lookup.match = await self._described(resolution.job)
+        return lookup
+
+    async def _link(
+        self, session: AsyncSession, job: Job, lookup: _Lookup
+    ) -> tuple[Linked, AtsJob | None]:
+        if lookup.checked_at is not None:
+            record_discovery(job.company, lookup.found, lookup.checked_at)
+        # Linked by someone else while the lookup ran, so what it found is already moot.
+        if lookup.payload is None or job.ats_job_id is not None:
+            return Linked.UNMATCHED, None
+        payload, match = lookup.payload, lookup.match
+        if match is None:
             record_event(
                 session, EntityType.JOB, job.id, "ats_resolved", payload | {"outcome": "unmatched"}
             )
             return Linked.UNMATCHED, None
-        match = await self._described(resolution.job)
 
         twin = await session.scalar(
             select(Job).where(
@@ -337,7 +392,7 @@ class _Run:
     async def _described(self, match: AtsJob) -> AtsJob:
         try:
             return await with_description(self.http, match)
-        except (httpx.HTTPError, BlockedHostError) as exc:
+        except (httpx.HTTPError, RefusedHost) as exc:
             log.warning("ingest.description_failed", ats_job_id=match.job_id, error=str(exc))
             return match
 
@@ -350,9 +405,7 @@ class _Run:
             self.report.add_error("apply", exc)
 
     async def _create_applications(self) -> None:
-        start_of_day = datetime.combine(
-            datetime.now(self.prefs.zone).date(), time.min, tzinfo=self.prefs.zone
-        )
+        start_of_day = day_start(datetime.now(UTC), self.prefs.zone)
         unapplied = ~exists().where(Application.job_id == Job.id)
         async with self.sessionmaker() as session:
             used = await session.scalar(
@@ -384,10 +437,7 @@ class _Run:
 
     async def _apply_to(self, session: AsyncSession, job_id: uuid.UUID) -> None:
         job = await session.get_one(Job, job_id)
-        # Only a confident ATS match sets ats_job_id; everything else is applied to on the
-        # platform it was found on, with the user driving.
-        channel = ApplicationChannel.ATS if job.ats_job_id else ApplicationChannel.COPILOT
-        app = await create_application(session, job, channel)
+        app = await create_application(session, job, channel_for(job))
         if app is None:
             return
         reason = f"fit score {job.fit_score:.2f}"

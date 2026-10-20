@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Local agent notes are fine, but they never belong in history.
+# Local notes and personal files are fine on disk, but they never belong in history, even
+# through `git add -f` past .gitignore.
 set -euo pipefail
 
-pattern='(^|/)(AGENTS\.md|CLAUDE(\.local)?\.md|PROGRESS\.md|progress\.md|NOTES\.md|\.claude/)'
+notes='(^|/)(AGENTS\.md|CLAUDE(\.local)?\.md|PROGRESS\.md|progress\.md|NOTES\.md|\.claude/|\.notes/)'
+personal='^(resume/master\.yaml|profile\.yaml|preferences\.yaml|secrets/)|(^|/)\.env(\..+)?$'
 
 if [[ "${1:-}" == "--all" ]]; then
   files=$(git ls-files)
@@ -10,8 +12,8 @@ else
   files=$(git diff --cached --name-only --diff-filter=ACMR)
 fi
 
-if bad=$(grep -E "$pattern" <<<"$files"); then
-  echo "refusing to commit local-only files:" >&2
+if bad=$(grep -E "$notes|$personal" <<<"$files" | grep -vE '(^|/)\.env\.example$'); then
+  echo "refusing to commit local-only or personal files:" >&2
   echo "$bad" >&2
   exit 1
 fi

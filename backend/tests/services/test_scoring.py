@@ -3,6 +3,7 @@ import pytest
 from teky.db.models import Job
 from teky.domain.enums import Workplace
 from teky.llm.fake import FakeLLM
+from teky.llm.untrusted import UNTRUSTED_NOTE
 from teky.preferences import ExcludedKeywords, Preferences
 from teky.resume.models import load_master
 from teky.services.scoring import FitScore, describe_candidate, prefilter, score_fit
@@ -87,3 +88,9 @@ async def test_score_fit_sends_preferences_candidate_and_posting() -> None:
     assert "Software Engineering Intern, Platform at Cobalt Labs" in call.system
     assert call.messages[0]["content"].startswith("Title: Software Engineer\nCompany: Initech\n")
     assert "We use Python." in call.messages[0]["content"]
+    # The description is the part a stranger wrote, so it is fenced off and flagged as data.
+    assert (
+        '<untrusted source="job posting">\nWe use Python.\n</untrusted>'
+        in (call.messages[0]["content"])
+    )
+    assert UNTRUSTED_NOTE in call.system

@@ -3,8 +3,10 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 
+from teky.api.schemas.settings import SettingsOut
 from teky.config import REPO_ROOT, Settings
 from teky.preferences import load_preferences
+from teky.redaction import is_secret_key
 from tests.clients import client_with
 
 EXAMPLE = REPO_ROOT / "preferences.example.yaml"
@@ -44,7 +46,7 @@ async def test_settings_show_no_secrets(settings: Settings) -> None:
             "brave_api_key": SecretStr("brave-secret"),
             "hunter_api_key": SecretStr(""),
             "secret_key": SecretStr("fernet-secret"),
-            "review_mode_email": "low_confidence",
+            "previous_secret_key": SecretStr("old-fernet-secret"),
         }
     )
     async with client_with(keyed) as c:
@@ -53,9 +55,7 @@ async def test_settings_show_no_secrets(settings: Settings) -> None:
     body = resp.json()
     assert body == {
         "env": "test",
-        "review_mode_apply": "all",
-        "review_mode_email": "low_confidence",
-        "review_mode_linkedin": "all",
+        "demo": False,
         "apply_dry_run": True,
         "apply_min_confidence": 0.75,
         "digest_hour": keyed.digest_hour,
@@ -87,3 +87,8 @@ async def test_settings_without_preferences(settings: Settings, tmp_path: Path) 
     assert body["daily_caps"] is None
     assert body["outreach"] is None
     assert body["llm_configured"] is (settings.anthropic_api_key is not None)
+
+
+def test_no_settings_field_is_named_like_a_secret() -> None:
+    # A new field holding a key would have to be named for it, and this catches that name.
+    assert [name for name in SettingsOut.model_fields if is_secret_key(name)] == []

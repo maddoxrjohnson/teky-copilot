@@ -1,3 +1,7 @@
 allowBuilds:
   sharp: false
   unrs-resolver: false
+auditConfig:
+  ignoreGhsas:
+    # braces, reached only through the shadcn CLI's file globbing at dev time; no fixed release.
+    - GHSA-vfj7-8cjw-p6xm

@@ -17,6 +17,7 @@ import {
 import type { Application } from "@/lib/api/types";
 import { humanize } from "@/lib/format";
 import { TAILORABLE, useTailorApplication } from "@/lib/queries/applications";
+import { useAppSettings } from "@/lib/queries/settings";
 import {
   useApproveReviewItem,
   usePendingReviewItemFor,
@@ -28,6 +29,7 @@ export function ReviewActions({ application, title }: { application: Application
   const approve = useApproveReviewItem();
   const reject = useRejectReviewItem();
   const tailor = useTailorApplication();
+  const settings = useAppSettings();
   const [confirming, setConfirming] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const container = useRef<HTMLDivElement>(null);
@@ -88,9 +90,11 @@ export function ReviewActions({ application, title }: { application: Application
           <DialogHeader>
             <DialogTitle>Approve this application?</DialogTitle>
             <DialogDescription>
-              This clears {title} to be submitted via{" "}
-              {application.channel === "ats" ? "the employer’s ATS" : application.channel}, with the
-              tailored resume and answers shown here.
+              {application.channel === "copilot"
+                ? `This moves ${title} to the copilot queue. You fill it in with the extension and submit it yourself.`
+                : settings.data?.apply_dry_run === false
+                  ? `This clears ${title} to be submitted through the employer’s ATS, with the tailored resume and answers shown here.`
+                  : `Teky fills in ${title} on the employer’s ATS with the tailored resume and answers shown here, then stops before submitting (dry run).`}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

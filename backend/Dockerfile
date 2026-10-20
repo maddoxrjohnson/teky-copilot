@@ -36,10 +36,18 @@ COPY --chown=teky:teky migrations ./migrations
 # Only the shareable files: the personal master.yaml must never end up in an image layer.
 COPY --from=resume --chown=teky:teky example.yaml ./resume/
 COPY --from=resume --chown=teky:teky templates ./resume/templates
+# The source tree sits at /app/src, so paths the settings would take from the repo root are
+# spelled out; compose mounts the personal files at these places.
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/playwright \
     TEKY_RESUME_PATH=/app/resume/master.yaml \
     TEKY_RESUME_TEMPLATE=/app/resume/templates/default.tex.j2 \
+    TEKY_PROFILE_PATH=/app/profile.yaml \
+    TEKY_PREFERENCES_PATH=/app/preferences.yaml \
+    TEKY_GOOGLE_CLIENT_SECRETS=/app/secrets/google_client.json \
     TEKY_ARTIFACTS_DIR=/app/var/artifacts
+# The worker fills forms in Chromium; the API never starts it.
+RUN playwright install --with-deps chromium
 USER teky
 # Compiling once fills the TeX bundle cache, so compiles at runtime never need the network.
 RUN mkdir /tmp/prewarm \

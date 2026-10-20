@@ -80,7 +80,7 @@ def mock_search(respx_mock: respx.MockRouter) -> respx.Route:
                     {
                         "title": "Kim Nguyen - Software Engineer - Acme Robotics | LinkedIn",
                         "url": "https://www.linkedin.com/in/kim-nguyen-example",
-                        "description": "Acme Robotics · Northfield State · Pittsburgh",
+                        "description": "Acme Robotics · Northfield State University · Pittsburgh",
                     }
                 ]
             }
@@ -141,7 +141,7 @@ async def test_discovers_ranks_and_stores_contacts(
         http=http,
         llm=llm,
         settings=keyed,
-        school="Northfield State",
+        school="Northfield State University",
         mx_check=mx,
     )
 
@@ -178,7 +178,7 @@ async def test_discovers_ranks_and_stores_contacts(
 
     queries = [c.request.url.params["q"] for c in search.calls]
     assert '"Acme Robotics" Perception engineering manager' in queries
-    assert '"Acme Robotics" "Northfield State"' in queries
+    assert '"Acme Robotics" "Northfield State University"' in queries
     assert len(verifier.calls) == keyed.contacts_hunter_verify_limit
     hosts = {c.request.url.host for c in respx_mock.calls}
     assert not any("linkedin" in host for host in hosts)

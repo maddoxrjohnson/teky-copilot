@@ -16,10 +16,8 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.execute("create extension if not exists vector")
     op.execute("create extension if not exists pg_trgm")
 
 
 def downgrade() -> None:
     op.execute("drop extension if exists pg_trgm")
-    op.execute("drop extension if exists vector")

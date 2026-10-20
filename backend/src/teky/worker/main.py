@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import random
 import uuid
 from collections.abc import AsyncIterator
@@ -9,6 +10,9 @@ from zoneinfo import ZoneInfo
 import structlog
 from arq import cron, func
 from arq.connections import RedisSettings
+from arq.cron import CronJob
+from arq.worker import Function
+from prometheus_client import start_http_server
 
 from teky.apply.adapters import adapter_for
 from teky.apply.browser import application_session, open_browser
@@ -19,8 +23,9 @@ from teky.http import create_http_client
 from teky.ingest.gmail import GmailAuthError
 from teky.ingest.service import open_gmail
 from teky.ingest.tokens import TokenStoreError
-from teky.llm import AnthropicLLM
+from teky.llm.factory import create_llm
 from teky.logging import configure_logging
+from teky.observability.tracing import configure_tracing, instrument_engine, traced_task
 from teky.preferences import PreferencesError, load_preferences
 from teky.resume.models import load_master
 from teky.services import applying, contacts, notifications, outreach, suggestions
@@ -31,10 +36,6 @@ from teky.services.tailoring import tailor_application
 from teky.worker.queue import enqueue_prepare, enqueue_submit, enqueue_suggest_outreach
 
 log = structlog.get_logger()
-
-
-async def ping(ctx: dict[str, Any]) -> str:
-    return "pong"
 
 
 async def tailor(ctx: dict[str, Any], application_id: str) -> str | None:
@@ -57,11 +58,17 @@ async def tailor(ctx: dict[str, Any], application_id: str) -> str | None:
 async def _browsing(settings: Settings) -> AsyncIterator[OpenWorkspace]:
     # A browser per task, with a context of its own per application inside it.
     async with open_browser(settings) as browser:
-        yield lambda app_id: application_session(browser, settings.artifacts_dir, app_id)
+        allowed = frozenset(h.lower() for h in settings.http_allowed_private_hosts)
+        yield lambda app_id: application_session(
+            browser, settings.artifacts_dir, app_id, allowed_hosts=allowed
+        )
 
 
 async def prepare_application(ctx: dict[str, Any], application_id: str) -> str | None:
     settings = ctx["settings"]
+    if settings.demo:
+        log.info("worker.demo_skips_browser", application_id=application_id)
+        return None
     try:
         async with _browsing(settings) as open_workspace:
             form = await applying.prepare_application(
@@ -81,6 +88,9 @@ async def prepare_application(ctx: dict[str, Any], application_id: str) -> str |
 
 async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
     settings = ctx["settings"]
+    if settings.demo:
+        log.info("worker.demo_skips_browser", application_id=application_id)
+        return "demo"
     try:
         # Reread every run, like ingest, so a changed daily cap applies right away.
         prefs = load_preferences(settings.preferences_path)
@@ -269,15 +279,36 @@ async def suggest_outreach(ctx: dict[str, Any], application_id: str) -> int:
 async def startup(ctx: dict[str, Any]) -> None:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_json)
+    tracing = configure_tracing(settings, "teky-worker")
+    _serve_metrics(settings)
     engine = create_engine(str(settings.database_url))
+    instrument_engine(engine, tracing)
     ctx["settings"] = settings
     ctx["engine"] = engine
     ctx["sessionmaker"] = create_sessionmaker(engine)
-    ctx["llm"] = AnthropicLLM(settings)
+    ctx["llm"] = create_llm(settings)
     ctx["master"] = load_master(settings.resume_path)
     # One client for the worker, so its per-host rate limits hold across every task.
     ctx["http"] = create_http_client(settings)
     log.info("worker.started", resume=str(settings.resume_path))
+
+
+def _serve_metrics(settings: Settings) -> None:
+    if not settings.worker_metrics_port:
+        return
+    try:
+        start_http_server(settings.worker_metrics_port, settings.worker_metrics_host)
+    except OSError as exc:
+        # Most likely a second worker on the same machine; it runs fine without its own metrics.
+        log.warning("worker.metrics_unavailable", port=settings.worker_metrics_port, error=str(exc))
+    else:
+        log.info("worker.metrics", port=settings.worker_metrics_port)
+
+
+def _instrumented(jobs: list[Function | CronJob]) -> list[Any]:
+    return [
+        dataclasses.replace(job, coroutine=traced_task(job.name, job.coroutine)) for job in jobs
+    ]
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
@@ -295,31 +326,34 @@ _DISCOVER_TIMEOUT = 900
 
 class WorkerSettings:
     # The margin past the deadline leaves time to record the failure before arq cancels the job.
-    functions: ClassVar = [
-        ping,
-        func(tailor, keep_result=0, timeout=_settings.tailor_deadline + 60),
-        func(ingest_now, keep_result=0, timeout=_INGEST_TIMEOUT),
-        func(prepare_application, keep_result=0, timeout=_APPLY_TIMEOUT),
-        # One try: a rerun after a lost worker must not get near the submit button again.
-        func(submit_application, keep_result=0, timeout=_APPLY_TIMEOUT, max_tries=1),
-        func(discover_contacts, keep_result=0, timeout=_DISCOVER_TIMEOUT),
-        # Discovery, then two drafts from the smart model.
-        func(suggest_outreach, keep_result=0, timeout=_DISCOVER_TIMEOUT + 300),
-    ]
-    cron_jobs: ClassVar = [
-        cron(
-            ingest,
-            minute=set(range(0, 60, _settings.ingest_interval_minutes)),
-            timeout=_INGEST_TIMEOUT + _settings.ingest_jitter_seconds,
-        ),
-        cron(sweep_applications, minute=set(range(0, 60, 10)), timeout=60),
-        cron(dispatch_notifications, minute=None, timeout=300, max_tries=1),
-        # One try, like submit: a rerun shouldn't get near Gmail's send button again.
-        cron(send_outreach, minute=set(range(2, 60, 5)), timeout=300, max_tries=1),
-        cron(track_outreach, minute=set(range(7, 60, 15)), timeout=900, max_tries=1),
-        # Hourly, and the job itself checks for the digest hour in the preferences timezone.
-        cron(daily_digest, minute=0, timeout=120),
-    ]
+    functions: ClassVar = _instrumented(
+        [
+            func(tailor, keep_result=0, timeout=_settings.tailor_deadline + 60),
+            func(ingest_now, keep_result=0, timeout=_INGEST_TIMEOUT),
+            func(prepare_application, keep_result=0, timeout=_APPLY_TIMEOUT),
+            # One try: a rerun after a lost worker must not get near the submit button again.
+            func(submit_application, keep_result=0, timeout=_APPLY_TIMEOUT, max_tries=1),
+            func(discover_contacts, keep_result=0, timeout=_DISCOVER_TIMEOUT),
+            # Discovery, then two drafts from the smart model.
+            func(suggest_outreach, keep_result=0, timeout=_DISCOVER_TIMEOUT + 300),
+        ]
+    )
+    cron_jobs: ClassVar = _instrumented(
+        [
+            cron(
+                ingest,
+                minute=set(range(0, 60, _settings.ingest_interval_minutes)),
+                timeout=_INGEST_TIMEOUT + _settings.ingest_jitter_seconds,
+            ),
+            cron(sweep_applications, minute=set(range(0, 60, 10)), timeout=60),
+            cron(dispatch_notifications, minute=None, timeout=300, max_tries=1),
+            # One try, like submit: a rerun shouldn't get near Gmail's send button again.
+            cron(send_outreach, minute=set(range(2, 60, 5)), timeout=300, max_tries=1),
+            cron(track_outreach, minute=set(range(7, 60, 15)), timeout=900, max_tries=1),
+            # Hourly, and the job itself checks for the digest hour in the preferences timezone.
+            cron(daily_digest, minute=0, timeout=120),
+        ]
+    )
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(str(_settings.redis_url))

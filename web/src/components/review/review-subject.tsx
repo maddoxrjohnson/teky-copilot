@@ -1,6 +1,7 @@
 import { ChannelBadge, headline } from "@/components/outreach/badges";
 import { Badge } from "@/components/ui/badge";
 import type { ApplicationSubject, ReviewItem } from "@/lib/api/types";
+import { plural } from "@/lib/format";
 
 /** The thing under review: a job application or an outreach draft. */
 export function ReviewSubject({ item }: { item: ReviewItem }) {
@@ -57,7 +58,7 @@ function FormStatus({ form }: { form: ApplicationSubject["form"] }) {
     );
   }
   const counts = [
-    form.blockers && `${form.blockers} blocker${form.blockers === 1 ? "" : "s"}`,
+    form.blockers && plural(form.blockers, "blocker"),
     form.missing_required && `${form.missing_required} unanswered`,
   ].filter(Boolean);
   return (

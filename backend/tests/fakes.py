@@ -14,3 +14,7 @@ class FakeQueue:
             return None
         self.jobs[job_id] = (function, args)
         return job_id
+
+
+async def no_pause() -> None:
+    """An adapter pace that doesn't wait, for tests."""

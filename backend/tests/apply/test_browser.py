@@ -10,7 +10,7 @@ from teky.apply.profile import Profile
 from teky.http import BLOCKED_DOMAINS, BLOCKED_IN_ANY_COUNTRY
 from teky.llm.fake import FakeLLM
 from teky.resume.models import MasterResume
-from tests.apply.mock_ats import MockATS
+from tests.apply.mock_ats import LOCAL, MockATS
 
 pytestmark = pytest.mark.browser
 
@@ -43,7 +43,7 @@ async def test_redirects_to_blocked_platforms_dead_end(
     rules = f"{resolver_rules()}, MAP * 127.0.0.1"
     ruled = await browser.browser_type.launch(args=[f"--host-resolver-rules={rules}"])
     try:
-        page = await (await new_context(ruled)).new_page()
+        page = await (await new_context(ruled, allowed_hosts=LOCAL)).new_page()
         with pytest.raises(PlaywrightError, match="ERR_CONNECTION_REFUSED"):
             await page.goto(ats.url("redirect?to=http://unblocked.example:65534/"))
         await page.wait_for_url(lambda u: u.startswith("chrome-error:"))
@@ -65,6 +65,34 @@ async def test_subresources_on_blocked_platforms_are_dropped(page: Page, ats: Mo
         })"""
     )
     assert failed == ["https://px.ads.linkedin.com/collect?pid=1"]
+
+
+async def test_a_context_refuses_private_addresses_it_was_not_told_about(
+    browser: Browser, ats: MockATS
+) -> None:
+    context = await new_context(browser)
+    try:
+        with pytest.raises(PlaywrightError, match="ERR_ADDRESS_UNREACHABLE"):
+            await (await context.new_page()).goto(ats.url("confirmation"))
+    finally:
+        await context.close()
+
+
+async def test_a_page_cannot_reach_other_private_hosts(page: Page, ats: MockATS) -> None:
+    # The dashboard API, a router, cloud metadata: all private, none on the allowlist.
+    failed: list[str] = []
+    page.on("requestfailed", lambda request: failed.append(request.url))
+    await page.goto(ats.url("confirmation"))
+    await page.evaluate(
+        """() => Promise.allSettled(
+            ["http://127.0.0.2:8000/api/ingest/run", "http://169.254.169.254/latest/"]
+                .map((url) => fetch(url, { method: "POST", mode: "no-cors" })),
+        )"""
+    )
+    assert sorted(failed) == [
+        "http://127.0.0.2:8000/api/ingest/run",
+        "http://169.254.169.254/latest/",
+    ]
 
 
 def test_resolver_rules_cover_every_blocked_domain() -> None:
@@ -144,7 +172,7 @@ async def test_lever_posts_what_was_filled(page: Page, ats: MockATS) -> None:
     card = "cards[8f1e2d3c-0000-4000-8000-00000000c4d5]"
     await page.goto(ats.url("lever"))
     await page.fill('input[name="name"]', "Jordan Rivera")
-    await page.fill('input[name="urls[GitHub]"]', "https://github.com/jrivera-dev")
+    await page.fill('input[name="urls[GitHub]"]', "https://github.com/jordan-rivera-example")
     await page.check(f'input[name="{card}[field0]"][value="Yes"]')
     await page.check(f'input[name="{card}[field1]"][value="Python"]')
     await page.select_option('select[name="eeo[gender]"]', "Decline to self-identify")
@@ -154,7 +182,7 @@ async def test_lever_posts_what_was_filled(page: Page, ats: MockATS) -> None:
 
     posted = ats.last("lever")
     assert posted.value("name") == "Jordan Rivera"
-    assert posted.value("urls[GitHub]") == "https://github.com/jrivera-dev"
+    assert posted.value("urls[GitHub]") == "https://github.com/jordan-rivera-example"
     assert posted.value(f"{card}[field0]") == "Yes"
     assert posted.fields[f"{card}[field1]"] == ["Python"]
     assert posted.value("eeo[gender]") == "Decline to self-identify"

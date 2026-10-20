@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
 from teky.config import Settings
+from teky.db.locks import Lock
 from teky.db.models import (
     Application,
     Company,
@@ -29,6 +30,7 @@ from teky.db.models import (
     ResumeVersion,
     ReviewItem,
 )
+from teky.domain.clock import day_start
 from teky.domain.enums import (
     ContactKind,
     EmailStatus,
@@ -53,16 +55,14 @@ from teky.network.drafting import (
 from teky.network.schedule import NoSlot, add_business_days, in_hours, next_slot
 from teky.preferences import Preferences
 from teky.resume.models import MasterResume
+from teky.resume.verify import squash_spaces
 from teky.services.contacts import candidate_school
 from teky.services.events import record_event
 from teky.services.notifications import notify
-from teky.services.workflow import transition_outreach
+from teky.services.workflow import clip, transition_outreach
 
 log = structlog.get_logger()
 
-# Any constant works; it only has to be the same for everyone booking or taking a send slot.
-_SEND_CAP_LOCK = 0x7E4B_0002
-_REASON_LIMIT = 1000
 EDITABLE = frozenset({OutreachStatus.DRAFT, OutreachStatus.PENDING_REVIEW})
 # Sends already planned or made; each holds a slot of its day's cap.
 _BOOKED = (
@@ -105,9 +105,7 @@ class CannotDraft(OutreachError):
 
 class UnacknowledgedWarnings(OutreachError):
     def __init__(self, warnings: Sequence[str]) -> None:
-        super().__init__(
-            f"confirm these in the draft before approving: {'; '.join(warnings)}"[:_REASON_LIMIT]
-        )
+        super().__init__(f"confirm these in the draft before approving: {'; '.join(warnings)}")
         self.extra = {"warnings": list(warnings)}
 
 
@@ -186,7 +184,8 @@ def _check_reachable(contact: Contact, kind: OutreachKind) -> None:
 
 
 def _summary(violations: Sequence[str]) -> str:
-    return f"check before sending: {'; '.join(violations)}"[:_REASON_LIMIT]
+    # Also a review item's reason, which isn't set through a transition.
+    return clip(f"check before sending: {'; '.join(violations)}")
 
 
 async def _check_draftable(
@@ -217,16 +216,12 @@ async def draft_for_application(
     llm: LLM,
     master: MasterResume,
     settings: Settings,
-    prefs: Preferences,
+    note_chars: int,
 ) -> OutreachDraft:
     await _check_draftable(session, app, contact, kind)
     brief = await _brief(session, contact, kind, app=app, master=master, settings=settings)
     result = await write_outreach(
-        llm,
-        master,
-        brief,
-        model=settings.llm_model_smart,
-        note_chars=prefs.outreach.connection_note_chars,
+        llm, master, brief, model=settings.llm_model_smart, note_chars=note_chars
     )
     return await _store(session, _new_draft(app, contact, kind), result)
 
@@ -304,7 +299,7 @@ async def edit_draft(
     body: str | None,
     master: MasterResume,
     settings: Settings,
-    prefs: Preferences,
+    note_chars: int,
     actor: str = "human",
 ) -> OutreachDraft:
     await session.refresh(draft, with_for_update=True)
@@ -315,7 +310,7 @@ async def edit_draft(
     # A follow-up keeps the thread's subject; Gmail starts a new thread when it differs.
     follow_up = draft.kind is OutreachKind.FOLLOW_UP_EMAIL
     if subject is not None and subject != draft.subject and not follow_up:
-        draft.subject = subject.strip() or None
+        draft.subject = squash_spaces(subject) or None
         changed.append("subject")
     if body is not None and body != draft.body:
         draft.body = body.strip()
@@ -340,9 +335,7 @@ async def edit_draft(
         session, contact, kind, app=app, master=master, settings=settings, earlier=earlier
     )
     writing = Writing(subject=draft.subject, body=draft.body, fact_ids=list(draft.fact_ids))
-    draft.violations = check_draft(
-        master, brief, writing, note_chars=prefs.outreach.connection_note_chars
-    )
+    draft.violations = check_draft(master, brief, writing, note_chars=note_chars)
     record_event(
         session,
         EntityType.OUTREACH,
@@ -375,11 +368,6 @@ def _local_day(moment: datetime, zone: ZoneInfo) -> date:
     return moment.astimezone(zone).date()
 
 
-def day_start(now: datetime, zone: ZoneInfo) -> datetime:
-    local = now.astimezone(zone)
-    return local.replace(hour=0, minute=0, second=0, microsecond=0)
-
-
 async def _booked(
     session: AsyncSession, zone: ZoneInfo, now: datetime, *, excluding: uuid.UUID | None = None
 ) -> dict[date, list[datetime]]:
@@ -399,7 +387,7 @@ async def _booked(
 
 async def _lock_slots(session: AsyncSession) -> None:
     # Serializes every count-then-book, so two approvals can't both take a day's last slot.
-    await session.execute(select(func.pg_advisory_xact_lock(_SEND_CAP_LOCK)))
+    await session.execute(select(func.pg_advisory_xact_lock(Lock.SEND_CAP)))
 
 
 async def _slot(
@@ -501,8 +489,9 @@ def build_email(draft: OutreachDraft, *, in_reply_to: str | None) -> EmailMessag
     assert draft.to_email is not None
     message = EmailMessage()
     # Gmail fills in From with the connected account, the user's own address.
-    message["To"] = formataddr((draft.to_name or "", draft.to_email))
-    message["Subject"] = draft.subject or ""
+    # A header can't hold a line break; a name scraped off a page sometimes does.
+    message["To"] = formataddr((squash_spaces(draft.to_name or ""), draft.to_email))
+    message["Subject"] = squash_spaces(draft.subject or "")
     if in_reply_to:
         message["In-Reply-To"] = in_reply_to
         message["References"] = in_reply_to
@@ -627,13 +616,20 @@ async def _claim(
         if isinstance(held, SendOutcome):
             return held
         in_reply_to = held
-    if reason := _off_slot(draft, prefs, now):
+    reason = _off_slot(draft, prefs, now)
+    if reason is None and await claimed_today(session, prefs.zone, now) >= (
+        prefs.daily_caps.outreach_per_day
+    ):
+        reason = "daily cap"
+    if reason is not None:
         return await _reslot(session, draft, prefs=prefs, now=now, rng=rng, reason=reason)
-    if await claimed_today(session, prefs.zone, now) >= prefs.daily_caps.outreach_per_day:
-        return await _reslot(session, draft, prefs=prefs, now=now, rng=rng, reason="daily cap")
+    try:
+        message = build_email(draft, in_reply_to=in_reply_to)
+    except ValueError as exc:
+        # Cancelled rather than raised, or this draft would stay due and block every one after.
+        return await _cancel_and_tell(session, draft, f"the email can't be built: {exc}", "bad")
     draft.send_claimed_at = now
     await transition_outreach(session, draft, OutreachStatus.SENDING)
-    message = build_email(draft, in_reply_to=in_reply_to)
     return _Outgoing(draft.id, message, draft.gmail_thread_id)
 
 
@@ -892,9 +888,9 @@ async def _store_message_id(
 async def _failed(
     sessionmaker: async_sessionmaker[AsyncSession], draft_id: uuid.UUID, error: str
 ) -> None:
-    reason = (
+    reason = clip(
         f"sending failed partway ({error}); check Gmail's Sent folder before sending it by hand"
-    )[:_REASON_LIMIT]
+    )
     async with sessionmaker() as session, session.begin():
         draft = await session.get_one(OutreachDraft, draft_id, with_for_update=True)
         if draft.status is not OutreachStatus.SENDING:

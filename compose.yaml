@@ -8,11 +8,21 @@ x-backend: &backend
   env_file:
     - path: .env
       required: false
+  # These win over .env, whose relative paths only make sense outside the container.
   environment:
     TEKY_DATABASE_URL: postgresql+asyncpg://teky:teky@postgres:5432/teky
     TEKY_REDIS_URL: redis://redis:6379/0
+    TEKY_RESUME_PATH: /app/resume/master.yaml
+    TEKY_PROFILE_PATH: /app/profile.yaml
+    TEKY_PREFERENCES_PATH: /app/preferences.yaml
+    TEKY_GOOGLE_CLIENT_SECRETS: /app/secrets/google_client.json
+    TEKY_ARTIFACTS_DIR: /app/var/artifacts
   volumes:
     - ./resume:/app/resume:ro
+    # Copy the .example files first; a missing one fails here instead of becoming a directory.
+    - { type: bind, source: ./profile.yaml, target: /app/profile.yaml, read_only: true, bind: { create_host_path: false } }
+    - { type: bind, source: ./preferences.yaml, target: /app/preferences.yaml, read_only: true, bind: { create_host_path: false } }
+    - ./secrets:/app/secrets:ro
     - artifacts:/app/var/artifacts
   depends_on:
     postgres: { condition: service_healthy }
@@ -20,12 +30,12 @@ x-backend: &backend
 
 services:
   postgres:
-    image: pgvector/pgvector:pg17
+    image: postgres:17
     environment:
       POSTGRES_USER: teky
       POSTGRES_PASSWORD: teky
       POSTGRES_DB: teky
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U teky"]
@@ -34,7 +44,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    ports: ["6379:6379"]
+    ports: ["127.0.0.1:6379:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
@@ -47,7 +57,7 @@ services:
 
   api:
     <<: *backend
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:8000:8000"]
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck:
@@ -62,12 +72,23 @@ services:
       migrate: { condition: service_completed_successfully }
 
   web:
-    build: ./web
-    environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000
-    ports: ["3000:3000"]
+    build:
+      context: ./web
+      # Inlined into the bundle at build time, so it's a build argument, not a runtime variable.
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports: ["127.0.0.1:3000:3000"]
     depends_on:
       api: { condition: service_healthy }
+
+  # `docker compose --profile observability up`, with TEKY_OTEL_ENDPOINT=http://jaeger:4318 in
+  # .env, sends API and worker traces here; the UI is on http://localhost:16686.
+  jaeger:
+    image: jaegertracing/jaeger:2.21.0
+    profiles: [observability]
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4318:4318"
 
 volumes:
   pgdata:

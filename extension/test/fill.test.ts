@@ -5,7 +5,7 @@ import { currentMarks, summaryText } from "../src/page/highlight";
 import type { Answer, AnswerSheet, Unanswered } from "../src/types";
 import { load, scan } from "./load";
 
-const RESUME = { name: "Maddox Johnson Resume.pdf", base64: btoa("%PDF-1.7 synthetic") };
+const RESUME = { name: "Jordan Rivera Resume.pdf", base64: btoa("%PDF-1.7 synthetic") };
 
 const answer = (
   field_key: string,
@@ -76,7 +76,7 @@ describe("fill", () => {
       found.fields,
       sheet(
         [
-          answer("#first-name", "Maddox"),
+          answer("#first-name", "Jordan"),
           answer("#phone-country", "United States (+1)"),
           answer("#phone", "540-555-0134"),
           answer("#resume-upload", { kind: "resume", path: "/var/resume.pdf" }, "resume"),
@@ -94,7 +94,7 @@ describe("fill", () => {
     expect(summaryText()).toBe(
       "Teky filled 5 fields, 2 need a look — review then submit yourself.",
     );
-    expect($<HTMLInputElement>("#first-name").value).toBe("Maddox");
+    expect($<HTMLInputElement>("#first-name").value).toBe("Jordan");
     expect($<HTMLSelectElement>("#phone-country").value).toBe("us");
     expect(phone.value).toBe("540-555-0134");
     expect(tracked).toBeUndefined();
@@ -151,7 +151,7 @@ describe("fill", () => {
     const summary = fill(
       found.fields,
       sheet([
-        answer("#q-city", "Northfield, OH"),
+        answer("#q-city", "Columbus, OH"),
         answer('input[type=radio][name="degree"]', "Bachelor's"),
         answer("#q-sql", "2", "answer_bank", 0.9),
         answer("#q-why", "Built a job-search tool.", "llm", 0.6),
@@ -161,7 +161,7 @@ describe("fill", () => {
       found,
     );
 
-    expect($<HTMLInputElement>("#q-city").value).toBe("Northfield, OH");
+    expect($<HTMLInputElement>("#q-city").value).toBe("Columbus, OH");
     // Left focused, so the suggestions stay open and the typeahead doesn't wipe the text.
     expect(document.activeElement).toBe($("#q-city"));
     expect(toneOf($("#q-city"))).toBe("warn");

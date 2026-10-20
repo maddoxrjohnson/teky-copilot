@@ -1,8 +1,7 @@
 import { Badge } from "@/components/ui/badge";
-import type { components } from "@/lib/api/schema";
-import type { Job } from "@/lib/api/types";
+import type { AtsProvider, Job, JobSource } from "@/lib/api/types";
 
-type Platform = components["schemas"]["JobSource"] | components["schemas"]["AtsProvider"];
+type Platform = JobSource | AtsProvider;
 
 const labels: Record<Platform, string> = {
   linkedin: "LinkedIn",
@@ -20,6 +19,10 @@ const labels: Record<Platform, string> = {
 
 export function platformLabel(platform: Platform) {
   return labels[platform];
+}
+
+export function isPlatform(key: string): key is Platform {
+  return Object.hasOwn(labels, key);
 }
 
 export function PlatformBadge({ platform }: { platform: Platform }) {

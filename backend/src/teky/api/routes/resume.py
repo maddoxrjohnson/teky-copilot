@@ -1,26 +1,24 @@
 import uuid
 
-import anyio
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 
-from teky.api.deps import SessionDep, SettingsDep
+from teky.api.deps import MasterDep, SessionDep, SettingsDep
 from teky.api.errors import get_or_404
+from teky.api.files import artifact_file
 from teky.api.pagination import Limit, Offset, paginate
 from teky.api.schemas.common import Page
 from teky.api.schemas.resume import ResumeVersionOut
 from teky.db.models import Application, ResumeVersion
-from teky.resume.models import MasterResume, load_master
+from teky.resume.models import MasterResume
 
 router = APIRouter(tags=["resume"])
 
 
 @router.get("/resume/master")
-def get_master_resume(settings: SettingsDep) -> MasterResume:
-    if not settings.resume_path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "no master resume; see resume/example.yaml")
-    return load_master(settings.resume_path)
+def get_master_resume(master: MasterDep) -> MasterResume:
+    return master
 
 
 @router.get("/resume-versions")
@@ -52,12 +50,14 @@ async def get_resume_version(session: SessionDep, version_id: uuid.UUID) -> Resu
     response_class=FileResponse,
     responses={200: {"content": {"application/pdf": {}}}},
 )
-async def get_resume_pdf(session: SessionDep, version_id: uuid.UUID) -> FileResponse:
+async def get_resume_pdf(
+    session: SessionDep, settings: SettingsDep, version_id: uuid.UUID
+) -> FileResponse:
     version = await get_or_404(session, ResumeVersion, version_id)
-    if version.pdf_path is None or not await anyio.Path(version.pdf_path).is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"resume version {version_id} has no PDF")
+    missing = f"resume version {version_id} has no PDF"
+    path = await artifact_file(settings, version.pdf_path, missing)
     return FileResponse(
-        version.pdf_path,
+        path,
         media_type="application/pdf",
         filename=f"resume-{version_id}.pdf",
         content_disposition_type="inline",

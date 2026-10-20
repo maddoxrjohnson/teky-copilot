@@ -22,11 +22,17 @@ from tests.fakes import FakeQueue
 
 
 @pytest.fixture(scope="session")
-def settings() -> Settings:
+def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
     base = Settings(env="test", _env_file=None)  # type: ignore[call-arg]
     url = make_url(str(base.database_url))
     test_url = url.set(database=f"{url.database}_test")
-    return base.model_copy(update={"database_url": test_url.render_as_string(hide_password=False)})
+    return base.model_copy(
+        update={
+            "database_url": test_url.render_as_string(hide_password=False),
+            # The API only serves files from here, and every test's tmp_path is inside it.
+            "artifacts_dir": tmp_path_factory.getbasetemp(),
+        }
+    )
 
 
 @pytest.fixture(scope="session")
@@ -106,6 +112,15 @@ async def committed(engine: AsyncEngine) -> AsyncIterator[async_sessionmaker[Asy
     tables = ", ".join(table.name for table in Base.metadata.sorted_tables)
     async with engine.begin() as conn:
         await conn.execute(text(f"truncate {tables} cascade"))
+
+
+@pytest.fixture(autouse=True)
+def public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Mocked hosts like boards.greenhouse.io must not hit real DNS before respx answers them.
+    async def resolve(host: str, port: int) -> list[str]:
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr("teky.http.resolve", resolve)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

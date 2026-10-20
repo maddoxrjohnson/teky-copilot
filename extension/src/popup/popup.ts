@@ -36,6 +36,8 @@ let tab: chrome.tabs.Tab | null = null;
 let queue: QueuedApplication[] = [];
 let drafts: OutreachDraft[] = [];
 let match: Match | null = null;
+// Chosen by refresh() when the page is a sure match; render() selects it once the options exist.
+let preselect: string | null = null;
 
 const say = (text: string, error = false) => {
   message.textContent = text;
@@ -92,7 +94,8 @@ function render() {
   status.textContent = connected ? "Connected" : "Not connected";
   status.className = connected ? "status on" : "status";
 
-  const chosen = queueSelect.value;
+  const chosen = preselect ?? queueSelect.value;
+  preselect = null;
   queueSelect.replaceChildren(
     new Option(queue.length ? "Pick an application…" : "Nothing approved is waiting", ""),
     ...queue.map((app) => {
@@ -145,8 +148,7 @@ async function refresh() {
   queue = queued;
   drafts = linkedin;
   match = found;
-  render();
-  if (sure(match) && match) queueSelect.value = match.application_id;
+  if (sure(match) && match) preselect = match.application_id;
   render();
 }
 

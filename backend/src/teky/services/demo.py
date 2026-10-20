@@ -27,7 +27,7 @@ from teky.db.models import (
     ResumeVersion,
     ReviewItem,
 )
-from teky.domain.applications import ApplicationStatus
+from teky.domain.applications import ApplicationOutcome, ApplicationStatus
 from teky.domain.enums import (
     ApplicationChannel,
     AtsProvider,
@@ -61,6 +61,7 @@ from teky.services.jobs import upsert_company, upsert_job_from_source
 from teky.services.tailoring import store_resume
 from teky.services.workflow import (
     create_application,
+    record_outcome,
     resolve_review,
     transition_application,
     transition_outreach,
@@ -230,6 +231,9 @@ async def seed_demo(session: AsyncSession, settings: Settings) -> bool:
     """Return False when the demo data is already there."""
     if settings.env == "prod":
         raise DemoRefused("refusing to seed demo data into a prod database")
+    # The seed holds an approved, scheduled email; next to a connected Gmail it would go out.
+    if not settings.demo:
+        raise DemoRefused("seed-demo only runs with TEKY_DEMO=1; `teky demo` sets that up")
     marker = normalize_company_name(MARKER_COMPANY)
     if await session.scalar(select(Company.id).where(Company.normalized_name == marker)):
         return False
@@ -244,7 +248,7 @@ async def seed_demo(session: AsyncSession, settings: Settings) -> bool:
     await _prepare_halcyon(session, in_review, settings)
 
     stuck = await _apply(session, brightwater)
-    reason = "Lever asks whether you need visa sponsorship, and preferences.yaml doesn't say"
+    reason = "Lever asks whether you need visa sponsorship, and profile.yaml doesn't say"
     await transition_application(session, stuck, ApplicationStatus.NEEDS_HUMAN, reason=reason)
     await _prepare_brightwater(session, stuck, settings)
 
@@ -284,10 +288,124 @@ async def seed_demo(session: AsyncSession, settings: Settings) -> bool:
     # The worker would otherwise find people and draft for these on its next sweep.
     submitted.outreach_suggested_at = copilot.outreach_suggested_at = datetime.now(UTC)
     await _seed_outreach(session, halcyon, in_review, pinecrest, submitted)
+    await _seed_history(session, master, settings)
 
     _record_ingest_run(session)
     await session.flush()
     return True
+
+
+# A couple of months of applications that already went in, so the analytics page has a story:
+# most found through alerts and sent through the company's own ATS, tailored ones doing better.
+# (company, title, found on, applied through, days ago, tailored, outcome, days to hear back)
+# fmt: off
+HISTORY = [
+    ("Saltmarsh Software", "Software Engineer, New Grad", "linkedin", "greenhouse", 54, True,
+     "interview", 6),
+    ("Kestrel Mapping", "Backend Engineer I", "linkedin", "lever", 50, False, "rejected", 12),
+    ("Bramble Health", "Associate Software Engineer", "handshake", "greenhouse", 46, True,
+     "none", 0),
+    ("Tidewater Systems", "Platform Engineer, Early Career", "linkedin", "ashby", 41, True,
+     "rejected", 3),
+    ("Foxglove Data", "Data Engineer I", "indeed", "greenhouse", 37, False, "none", 0),
+    ("Ironwood Games", "Software Engineer, Tools", "greenhouse", "greenhouse", 33, True,
+     "interview", 9),
+    ("Marlow Freight", "Backend Developer", "linkedin", "lever", 28, False, "none", 0),
+    ("Quarry Labs", "Software Engineer I, Infrastructure", "handshake", "ashby", 24, True,
+     "offer", 15),
+    ("Wrenfield Bank", "Junior Software Engineer", "indeed", "greenhouse", 19, False,
+     "rejected", 20),
+    ("Sablecrest Media", "Backend Engineer, New Grad", "linkedin", "lever", 15, True, "none", 0),
+    ("Lanternfish AI", "Software Engineer, ML Platform", "lever", "lever", 11, True,
+     "interview", 4),
+    ("Juniper Civic", "Software Engineer I", "linkedin", "greenhouse", 6, False, "none", 0),
+]
+# (company, contact, title, kind, days after applying it went out, days to a reply)
+HISTORY_OUTREACH = [
+    ("Saltmarsh Software", "Grace Liu", "University Recruiter", "recruiter_email", 1, 2),
+    ("Tidewater Systems", "Owen Pratt", "Engineering Manager", "hiring_manager_email", 2, None),
+    ("Ironwood Games", "Maya Chen", "Software Engineer", "alumni_email", 1, 1),
+    ("Quarry Labs", "Theo Brandt", "Technical Recruiter", "recruiter_email", 2, 5),
+    ("Sablecrest Media", "Ines Moreau", "Engineering Manager", "hiring_manager_email", 1, None),
+]
+# fmt: on
+
+
+async def _seed_history(session: AsyncSession, master: MasterResume, settings: Settings) -> None:
+    now = datetime.now(UTC)
+    applied: dict[str, tuple[Job, Application]] = {}
+    for company, title, source, ats, days_ago, tailored, outcome, heard_after in HISTORY:
+        listing = _Listing(
+            company,
+            title,
+            JobSource(source),
+            0.8,
+            "Remote, US",
+            Workplace.REMOTE,
+            AtsProvider(ats),
+            days_ago,
+            closed=True,
+        )
+        job = await _job(session, listing)
+        app = await _apply(session, job)
+        # Same LaTeX as the Halcyon or Pinecrest resume, so the compile cache answers it.
+        await _tailor(session, app, master, settings, tailored=tailored)
+        await transition_application(session, app, ApplicationStatus.PENDING_REVIEW)
+        review = await session.scalar(
+            select(ReviewItem).where(
+                ReviewItem.subject_id == app.id, ReviewItem.status == ReviewStatus.PENDING
+            )
+        )
+        assert review is not None
+        await resolve_review(session, review, ReviewStatus.APPROVED)
+        await transition_application(session, app, ApplicationStatus.SUBMITTING)
+        await transition_application(session, app, ApplicationStatus.SUBMITTED)
+        submitted_at = now - timedelta(days=days_ago - 1, hours=3)
+        if outcome != ApplicationOutcome.NONE:
+            await record_outcome(session, app, ApplicationOutcome(outcome), note="demo history")
+            app.outcome_at = submitted_at + timedelta(days=heard_after)
+        job.created_at = now - timedelta(days=days_ago)
+        app.created_at = app.applied_at = app.submitted_at = submitted_at
+        app.outreach_suggested_at = submitted_at
+        applied[company] = (job, app)
+
+    for company, name, title, kind_name, after, reply_days in HISTORY_OUTREACH:
+        kind = OutreachKind(kind_name)
+        job, app = applied[company]
+        assert app.submitted_at is not None
+        domain = normalize_company_name(company).replace(" ", "")
+        contact = await _contact(
+            session,
+            job,
+            name,
+            title,
+            kind=_CONTACT_KIND[kind],
+            email=f"{name.split()[0].lower()}@{domain}.example",
+            email_status=EmailStatus.VERIFIED,
+            email_confidence=0.9,
+            source="team_page",
+        )
+        draft = await _draft(
+            session,
+            contact,
+            app,
+            kind=kind,
+            subject=f"{job.title} application",
+            body=f"Hi {name.split()[0]},\n\nI applied for the {job.title} role and would love "
+            "to hear how the team works. Would you have 15 minutes this week?\n\nThanks,\nJordan",
+        )
+        sent_at = app.submitted_at + timedelta(days=after)
+        await _sent(session, draft, sent_at, f"demo-thread-{domain}")
+        if reply_days is not None:
+            draft.replied_at = contact.replied_at = sent_at + timedelta(days=reply_days)
+            await transition_outreach(session, draft, OutreachStatus.REPLIED)
+
+
+_CONTACT_KIND = {
+    OutreachKind.RECRUITER_EMAIL: ContactKind.RECRUITER,
+    OutreachKind.HIRING_MANAGER_EMAIL: ContactKind.HIRING_MANAGER,
+    OutreachKind.ALUMNI_EMAIL: ContactKind.ALUMNI,
+}
 
 
 async def _job(session: AsyncSession, listing: _Listing) -> Job:

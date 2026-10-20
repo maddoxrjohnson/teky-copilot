@@ -29,7 +29,7 @@ describe("JobDetailView", () => {
     expect(screen.getByText("You will own the deploy pipeline.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Initech" })).toHaveAttribute(
       "href",
-      "https://acme.com/careers",
+      "https://acme.example/careers",
     );
     expect(screen.getByRole("link", { name: /View on LinkedIn/ })).toHaveAttribute(
       "href",
@@ -55,11 +55,35 @@ describe("JobDetailView", () => {
     await user.click(await screen.findByRole("button", { name: "Create application" }));
 
     expect(await screen.findByText("Application created (discovered).")).toBeInTheDocument();
-    expect(sent).toEqual({ job_id: job.id, channel: "ats" });
+    expect(sent).toEqual({ job_id: job.id });
     expect(screen.queryByRole("button", { name: "Create application" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View application" })).toHaveAttribute(
       "href",
       "/applications/app-1",
+    );
+  });
+
+  it("says a board-only job goes to the copilot", async () => {
+    const job = serveJob();
+    server.use(
+      mockApi.post(
+        "/api/applications",
+        () =>
+          makeApplication({
+            id: "app-2",
+            job_id: job.id,
+            status: "discovered",
+            channel: "copilot",
+          }),
+        201,
+      ),
+    );
+    const { user } = renderWithProviders(<JobDetailView id={job.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Create application" }));
+
+    expect(await screen.findByText(/created for the copilot/)).toHaveTextContent(
+      "submit it yourself",
     );
   });
 

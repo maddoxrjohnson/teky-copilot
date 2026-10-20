@@ -19,8 +19,9 @@ address:
   country: United States
 
 links:
+  # Jordan Rivera is fictional; these are placeholders, not anyone's real profiles.
   linkedin: https://www.linkedin.com/in/jordan-rivera-example
-  github: https://github.com/jrivera-dev
+  github: https://github.com/jordan-rivera-example
   portfolio: https://jrivera.example.com
 
 work_authorization:

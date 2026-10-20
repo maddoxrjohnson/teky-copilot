@@ -2,22 +2,38 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, RedisDsn, SecretStr, field_validator
+from pydantic import Field, PostgresDsn, RedisDsn, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-ReviewMode = Literal["all", "low_confidence", "none"]
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
+_DEMO_FILES = {
+    "resume_path": "example.yaml",
+    "profile_path": "profile.example.yaml",
+    "preferences_path": "preferences.example.yaml",
+}
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="TEKY_", env_file=".env", env_nested_delimiter="__", extra="ignore"
+        env_prefix="TEKY_",
+        # The repo root's .env wherever a command runs from; one in the cwd overrides it.
+        env_file=(REPO_ROOT / ".env", ".env"),
+        env_nested_delimiter="__",
+        extra="ignore",
     )
 
     env: Literal["dev", "test", "prod"] = "dev"
-    log_level: str = "INFO"
+    # A click-through on fictional data: no Gmail, no model, no network, nothing submitted.
+    demo: bool = False
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     log_json: bool = False
+    # OTLP/HTTP collector base URL, e.g. http://localhost:4318; tracing is off while unset.
+    otel_endpoint: str | None = None
+    # The worker serves Prometheus metrics here; 0 turns that off.
+    worker_metrics_port: int = Field(9101, ge=0, le=65535)
+    worker_metrics_host: str = "127.0.0.1"
 
     database_url: PostgresDsn = Field(
         default=PostgresDsn("postgresql+asyncpg://teky:teky@localhost:5432/teky")
@@ -28,11 +44,6 @@ class Settings(BaseSettings):
     # Chrome extension ids allowed to call the copilot API; empty allows any extension, which
     # still needs a pairing token from the dashboard.
     copilot_extension_ids: list[str] = []
-
-    # Everything goes through a human until there is enough history to trust it.
-    review_mode_apply: ReviewMode = "all"
-    review_mode_email: ReviewMode = "all"
-    review_mode_linkedin: ReviewMode = "all"
 
     resume_path: Path = REPO_ROOT / "resume/master.yaml"
     resume_template: Path = REPO_ROOT / "resume/templates/default.tex.j2"
@@ -49,8 +60,10 @@ class Settings(BaseSettings):
     llm_model_fast: str = "claude-haiku-5-5"
     llm_max_retries: int = 3
 
-    # Encrypts stored OAuth tokens. Changing it orphans them, so `teky auth gmail` must be rerun.
+    # Encrypts stored OAuth tokens. To change it, move the old one to previous_secret_key and run
+    # `teky secrets rotate`; without that the stored tokens are lost and `teky auth gmail` reruns.
     secret_key: SecretStr | None = None
+    previous_secret_key: SecretStr | None = None
     google_client_secrets: Path = REPO_ROOT / "secrets/google_client.json"
     gmail_alert_label: str = "teky-alerts"
     gmail_lookback_days: int = 14
@@ -61,6 +74,9 @@ class Settings(BaseSettings):
     http_requests_per_second: float = 1.0
     http_burst: int = 2
     http_user_agent: str = "Teky/0.1 (personal job search assistant; low volume, rate limited)"
+    # Outbound fetches only reach public addresses; these hosts are let through anyway, for a
+    # service you run yourself on a private network.
+    http_allowed_private_hosts: list[str] = []
 
     ats_match_threshold: float = 0.82
     ats_recheck_after_days: int = 7
@@ -103,6 +119,26 @@ class Settings(BaseSettings):
             raise ValueError("ingest_interval_minutes must divide 60")
         return minutes
 
+    @model_validator(mode="after")
+    def _demo_is_harmless(self) -> "Settings":
+        if not self.demo:
+            return self
+        if self.env == "prod":
+            raise ValueError("TEKY_DEMO can't run against a prod environment")
+        # After validation, so no environment variable or .env can turn these back on.
+        self.apply_dry_run = True
+        self.notify_email = None
+        # The fictional example beside each personal file, so a demo never shows real details.
+        for name, example in _DEMO_FILES.items():
+            path: Path = getattr(self, name)
+            setattr(self, name, path.with_name(example))
+        return self
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _upper(cls, level: object) -> object:
+        return level.upper() if isinstance(level, str) else level
+
     @field_validator(
         "resume_path",
         "resume_template",
@@ -114,6 +150,11 @@ class Settings(BaseSettings):
     @classmethod
     def _from_repo_root(cls, path: Path) -> Path:
         return path if path.is_absolute() else REPO_ROOT / path
+
+
+def secret_value(secret: SecretStr | None) -> str | None:
+    """The key itself, or None when it is unset or blank."""
+    return (secret.get_secret_value() or None) if secret is not None else None
 
 
 @lru_cache

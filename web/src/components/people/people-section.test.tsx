@@ -51,7 +51,7 @@ describe("PeopleSection", () => {
     expect(first).toHaveTextContent("university recruiter");
     expect(within(first).getByRole("link", { name: /Source/ })).toHaveAttribute(
       "href",
-      "https://acme.com/team",
+      "https://acme.example/team",
     );
     expect(within(second).getByText("Hiring manager")).toBeInTheDocument();
     expect(within(second).getByText("Unverified")).toBeInTheDocument();

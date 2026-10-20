@@ -1,17 +1,24 @@
 import argparse
 import asyncio
+import os
 import sys
 from pathlib import Path
 
 import uvicorn
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
 
 from teky.config import Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
 from teky.ingest.gmail import GmailAuthError, run_consent_flow, save_credentials
-from teky.ingest.tokens import TokenCipher, TokenStoreError
+from teky.ingest.tokens import TokenCipher, TokenStoreError, rotate_tokens
 from teky.resume.models import load_master
 from teky.resume.render import render
 from teky.services.demo import DemoRefused, seed_demo
+
+MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 
 
 def main() -> None:
@@ -19,6 +26,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="teky")
     sub = parser.add_subparsers(dest="command", required=True)
     serve = sub.add_parser("serve", help="run the API server")
+    # Loopback only: the API has no login, so it must not be reachable from the network.
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--reload", action="store_true")
@@ -28,25 +36,38 @@ def main() -> None:
     auth = sub.add_parser("auth", help="connect the Gmail account teky reads and sends from")
     auth.add_argument("provider", choices=["gmail"])
     sub.add_parser("seed-demo", help="fill the database with fictional demo data")
+    demo = sub.add_parser("demo", help="serve the API on fictional data, in a database of its own")
+    demo.add_argument("--port", type=int, default=8000)
+    secrets = sub.add_parser("secrets", help="manage the key that encrypts stored tokens")
+    secrets.add_argument(
+        "action",
+        choices=["rotate"],
+        help="re-encrypt stored tokens with TEKY_SECRET_KEY; the old key goes in "
+        "TEKY_PREVIOUS_SECRET_KEY",
+    )
 
     args = parser.parse_args()
     if args.command == "serve":
-        uvicorn.run(
-            "teky.api.app:create_app",
-            factory=True,
-            host=args.host,
-            port=args.port,
-            reload=args.reload,
-        )
+        _serve(args.host, args.port, reload=args.reload)
     elif args.command == "render-resume":
         sys.stdout.write(render(load_master(args.master), None, args.template))
     elif args.command == "auth":
         asyncio.run(_auth_gmail(settings))
     elif args.command == "seed-demo":
         asyncio.run(_seed_demo(settings))
+    elif args.command == "demo":
+        _demo(settings, args.port)
+    elif args.command == "secrets":
+        asyncio.run(_rotate_secrets(settings))
+
+
+def _serve(host: str, port: int, *, reload: bool = False) -> None:
+    uvicorn.run("teky.api.app:create_app", factory=True, host=host, port=port, reload=reload)
 
 
 async def _auth_gmail(settings: Settings) -> None:
+    if settings.demo:
+        sys.exit("teky: demo mode never connects to Gmail")
     try:
         # Checked before the browser round trip so a missing key doesn't waste the consent.
         cipher = TokenCipher(settings)
@@ -72,3 +93,67 @@ async def _seed_demo(settings: Settings) -> None:
     finally:
         await engine.dispose()
     sys.stdout.write("Demo data seeded.\n" if seeded else "Demo data is already there.\n")
+
+
+def demo_database_url(settings: Settings) -> str:
+    url = make_url(str(settings.database_url))
+    name = url.database or "teky"
+    # A database of its own, so fictional jobs never end up next to a real search.
+    demo = url.set(database=name if name.endswith("_demo") else f"{name}_demo")
+    return demo.render_as_string(hide_password=False)
+
+
+def _demo(settings: Settings, port: int) -> None:
+    database_url = demo_database_url(settings)
+    # uvicorn builds the app from get_settings(), which reads the environment.
+    os.environ["TEKY_DEMO"] = "1"
+    os.environ["TEKY_DATABASE_URL"] = database_url
+    get_settings.cache_clear()
+    asyncio.run(_create_database(database_url))
+    config = Config()
+    config.set_main_option("script_location", str(MIGRATIONS))
+    config.set_main_option("sqlalchemy.url", database_url)
+    command.upgrade(config, "head")
+    asyncio.run(_seed_demo(get_settings()))
+    sys.stdout.write(f"Demo API on http://127.0.0.1:{port}; start the dashboard from web/.\n")
+    _serve("127.0.0.1", port)
+
+
+async def _create_database(database_url: str) -> None:
+    url = make_url(database_url)
+    admin = create_engine(url.set(database="postgres").render_as_string(hide_password=False))
+    try:
+        async with admin.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
+            exists = await conn.scalar(
+                text("select 1 from pg_database where datname = :name"), {"name": url.database}
+            )
+            if not exists:
+                # A name can't be a bound parameter; this one comes from settings, not a request.
+                quoted = (url.database or "").replace('"', '""')
+                await conn.execute(text(f'create database "{quoted}"'))
+    finally:
+        await admin.dispose()
+
+
+async def _rotate_secrets(settings: Settings) -> None:
+    if settings.previous_secret_key is None:
+        sys.exit(
+            "teky: set TEKY_PREVIOUS_SECRET_KEY to the old key and TEKY_SECRET_KEY to the new "
+            "one, then run this again"
+        )
+    try:
+        cipher = TokenCipher(settings)
+    except TokenStoreError as exc:
+        sys.exit(f"teky: {exc}")
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session, session.begin():
+            rotated = await rotate_tokens(session, cipher)
+    except TokenStoreError as exc:
+        sys.exit(f"teky: {exc}; nothing was changed")
+    finally:
+        await engine.dispose()
+    plural = "" if rotated == 1 else "s"
+    sys.stdout.write(
+        f"Re-encrypted {rotated} stored token{plural}. TEKY_PREVIOUS_SECRET_KEY can go now.\n"
+    )

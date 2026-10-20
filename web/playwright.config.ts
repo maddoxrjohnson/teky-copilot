@@ -37,6 +37,9 @@ export default defineConfig({
         TEKY_WEB_ORIGIN: WEB_URL,
         TEKY_RESUME_PATH: "resume/example.yaml",
         TEKY_PREFERENCES_PATH: "preferences.example.yaml",
+        TEKY_PROFILE_PATH: "profile.example.yaml",
+        // Overrides any key in the repo's .env, so the suite never calls the real model.
+        TEKY_ANTHROPIC_API_KEY: "",
         TEKY_ARTIFACTS_DIR: "var/e2e",
       },
       // Every run needs the database it seeds, so never attach to a server already running.

@@ -1,6 +1,6 @@
-import re
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, MutableMapping, Sequence
 from contextlib import asynccontextmanager
+from typing import Any
 
 from arq import create_pool
 from arq.connections import RedisSettings
@@ -11,11 +11,15 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from teky import __version__
 from teky.api.errors import register_error_handlers
-from teky.api.routes import api_router, health
+from teky.api.routes import api_router, health, metrics
+from teky.api.security import DASHBOARD_ONLY, SameOrigin, SecurityHeaders, extension_origins
 from teky.config import Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
-from teky.llm import LLM, AnthropicLLM
+from teky.llm import LLM
+from teky.llm.factory import create_llm
 from teky.logging import configure_logging
+from teky.observability.metrics import MetricsMiddleware
+from teky.observability.tracing import configure_tracing, instrument_engine
 from teky.worker.queue import JobQueue
 
 # Teky only ever listens on this machine; any other Host is a DNS-rebinding page.
@@ -29,38 +33,39 @@ def _cors(
         app,
         allow_origins=[origin],
         allow_origin_regex=origin_regex,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        # Nothing authenticates with cookies: the dashboard is local and the extension sends a
+        # bearer token, so credentialed requests stay off.
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
         expose_headers=expose,
     )
-
-
-_DASHBOARD_ONLY = ("/api/copilot/pairings", "/api/copilot/waiting")
 
 
 class SplitCORS:
     """Dashboard CORS everywhere, and extension origins too on the extension's own endpoints.
 
-    CORS only stops browsers reading responses; the routes on _DASHBOARD_ONLY also check the
-    Origin themselves (see routes/copilot.py), since an extension with localhost host
-    permissions isn't bound by CORS.
+    CORS only stops browsers reading responses; SameOrigin refuses the requests themselves,
+    since an extension with localhost host permissions isn't bound by CORS.
     """
 
     def __init__(self, app: ASGIApp, settings: Settings) -> None:
-        ids = "|".join(map(re.escape, settings.copilot_extension_ids)) or "[a-p]{32}"
         self.dashboard = _cors(app, settings.web_origin)
         self.extension = _cors(
             app,
             settings.web_origin,
-            f"chrome-extension://(?:{ids})",
+            extension_origins(settings.copilot_extension_ids),
             expose=["Content-Disposition"],
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path: str = scope.get("path", "")
-        for_extension = path.startswith("/api/copilot/") and not path.startswith(_DASHBOARD_ONLY)
+        for_extension = path.startswith("/api/copilot/") and not path.startswith(DASHBOARD_ONLY)
         await (self.extension if for_extension else self.dashboard)(scope, receive, send)
+
+
+def _untraced(scope: MutableMapping[str, Any]) -> bool:
+    return scope.get("path") in ("/health", "/metrics")
 
 
 def create_app(
@@ -68,10 +73,12 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level, settings.log_json)
+    tracing = configure_tracing(settings, "teky-api")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_engine(str(settings.database_url))
+        instrument_engine(engine, tracing)
         app.state.sessionmaker = create_sessionmaker(engine)
         if queue is not None:
             app.state.queue = queue
@@ -83,12 +90,32 @@ def create_app(
             await pool.aclose()
         await engine.dispose()
 
-    app = FastAPI(title="Teky", version=__version__, lifespan=lifespan)
+    app = FastAPI(
+        title="Teky",
+        version=__version__,
+        lifespan=lifespan,
+        # FastAPI's own spans. Its error logs are off since they would carry request bodies.
+        telemetry={
+            "tracing": tracing is not None,
+            "tracer_provider": tracing,
+            "metrics": False,
+            "logs": False,
+            "exclude": _untraced,
+        },
+    )
     app.state.settings = settings
-    app.state.llm = llm or AnthropicLLM(settings)
+    app.state.llm = llm or create_llm(settings)
+    app.add_middleware(
+        SameOrigin,
+        web_origin=settings.web_origin,
+        extension_ids=settings.copilot_extension_ids,
+    )
     app.add_middleware(SplitCORS, settings=settings)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)
+    app.add_middleware(SecurityHeaders, web_origin=settings.web_origin)
+    app.add_middleware(MetricsMiddleware)
     register_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(metrics.router)
     app.include_router(api_router)
     return app

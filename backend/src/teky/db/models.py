@@ -3,7 +3,6 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     ARRAY,
     BigInteger,
@@ -26,7 +25,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from teky.db.base import Base, TimestampMixin, UUIDPrimaryKey
-from teky.domain.applications import ApplicationStatus
+from teky.domain.applications import ApplicationOutcome, ApplicationStatus
 from teky.domain.contacts import contact_key
 from teky.domain.enums import (
     ApplicationChannel,
@@ -42,8 +41,6 @@ from teky.domain.enums import (
     Workplace,
 )
 from teky.domain.outreach import OutreachKind, OutreachStatus
-
-EMBEDDING_DIM = 1024
 
 
 def pg_enum(enum: type[StrEnum], name: str) -> Enum:
@@ -89,7 +86,6 @@ class Job(UUIDPrimaryKey, TimestampMixin, Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     fit_score: Mapped[float | None] = mapped_column(Float)
     dedupe_key: Mapped[str] = mapped_column(String(64), unique=True)
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
 
     # Lazy loads can't run under asyncio, so these are only ever loaded explicitly.
     company: Mapped[Company] = relationship(lazy="raise")
@@ -145,7 +141,6 @@ class Application(UUIDPrimaryKey, TimestampMixin, Base):
         pg_enum(ApplicationChannel, "application_channel")
     )
     resume_version_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("resume_versions.id"))
-    answers: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     failure_reason: Mapped[str | None] = mapped_column(Text)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Committed just before the submit button is clicked, so a crash mid-submit can never lead to
@@ -153,6 +148,12 @@ class Application(UUIDPrimaryKey, TimestampMixin, Base):
     applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Set once the sweep has queued contact discovery and suggested drafts, so it happens once.
     outreach_suggested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[ApplicationOutcome] = mapped_column(
+        pg_enum(ApplicationOutcome, "application_outcome"),
+        default=ApplicationOutcome.NONE,
+        server_default="none",
+    )
+    outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     job: Mapped[Job] = relationship(lazy="raise")
 

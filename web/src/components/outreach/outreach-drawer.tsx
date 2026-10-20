@@ -202,9 +202,8 @@ function DraftDecision({ draft, onDecided }: { draft: OutreachDraft; onDecided: 
     );
   }
 
-  const channel = draft.channel === "email" ? "an email" : "a LinkedIn message";
   const { recipient } = draft;
-  const address = draft.channel === "email" ? draft.to_email : recipient.linkedin_url;
+  const who = `${recipient.full_name}${recipient.title ? `, ${recipient.title}` : ""} at ${recipient.company_name}`;
   // The backend refuses to approve these without an explicit acknowledgement.
   const warnings =
     draft.channel === "email" &&
@@ -231,10 +230,18 @@ function DraftDecision({ draft, onDecided }: { draft: OutreachDraft; onDecided: 
           <DialogHeader>
             <DialogTitle>Approve this outreach?</DialogTitle>
             <DialogDescription>
-              Teky will send “{headline(draft)}” as {channel} to {recipient.full_name}
-              {recipient.title ? `, ${recipient.title}` : ""} at {recipient.company_name}
-              {address ? ` (${address})` : ""}
-              {draft.scheduled_for ? ` on ${formatDateTime(draft.scheduled_for)}` : ""}.
+              {draft.channel === "email" ? (
+                <>
+                  Teky will send “{headline(draft)}” from your Gmail to {who}
+                  {draft.to_email ? ` (${draft.to_email})` : ""}
+                  {draft.scheduled_for ? ` on ${formatDateTime(draft.scheduled_for)}` : ""}.
+                </>
+              ) : (
+                <>
+                  This marks the note to {who} ready for the extension. You insert it on LinkedIn
+                  and press Send yourself.
+                </>
+              )}
             </DialogDescription>
           </DialogHeader>
           {warnings && (
@@ -298,17 +305,26 @@ function DraftDecision({ draft, onDecided }: { draft: OutreachDraft; onDecided: 
   );
 }
 
+/** The contact's address changed since the draft took it, so saving would pick up the new one. */
+function addressMoved(draft: OutreachDraft) {
+  // A follow-up stays on the thread's address, so saving it changes nothing.
+  if (draft.channel !== "email" || draft.kind === "follow_up_email") return false;
+  return (draft.to_email ?? "").toLowerCase() !== (draft.recipient.email ?? "").toLowerCase();
+}
+
 function SendsTo({ draft }: { draft: OutreachDraft }) {
   if (draft.channel !== "email") return null;
   const current = draft.recipient.email;
-  const moved = Boolean(draft.to_email && current && draft.to_email !== current.toLowerCase());
+  const moved = addressMoved(draft);
   return (
     <p className="mt-1 text-sm">
       <span className="text-muted-foreground">Sends to </span>
       {draft.to_email ?? <span className="text-muted-foreground">no address</span>}
       {moved && EDITABLE.includes(draft.status) && (
         <span className="block text-xs text-amber-800 dark:text-amber-300">
-          The contact’s address is now {current}. Save the draft to send there instead.
+          {current
+            ? `The contact’s address is now ${current}. Save the draft to send there instead.`
+            : "The contact no longer has an address, so this can’t be sent."}
         </span>
       )}
     </p>
@@ -321,10 +337,7 @@ function DraftEditor({ draft }: { draft: OutreachDraft }) {
   const edit = useEditOutreachDraft(draft.id);
   // A follow-up keeps the thread's subject, or Gmail would start a new thread.
   const fixedSubject = draft.kind === "follow_up_email";
-  const moved =
-    draft.channel === "email" &&
-    (draft.to_email ?? "") !== (draft.recipient.email ?? "").toLowerCase() &&
-    !fixedSubject;
+  const moved = addressMoved(draft);
   const changed = subject !== (draft.subject ?? "") || body !== draft.body || moved;
 
   return (

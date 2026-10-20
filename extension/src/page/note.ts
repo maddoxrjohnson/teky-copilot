@@ -1,8 +1,7 @@
 import { NOTE_LIMIT, type NoteResult } from "../types";
-import { clean, shown } from "./extract";
+import { DIALOGS, clean, shown } from "./extract";
 import { clearHighlights, mark, summarize } from "./highlight";
 
-const DIALOGS = "dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]";
 // LinkedIn's message composer, in the overlay bubble or on the messaging page.
 const MESSAGING =
   ".msg-overlay-conversation-bubble, .msg-convo-wrapper, .msg-form, [class*=msg-form]";

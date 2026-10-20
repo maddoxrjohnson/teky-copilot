@@ -16,10 +16,10 @@ import { useApplication } from "@/lib/queries/applications";
 import { useEvents } from "@/lib/queries/events";
 import { useJob } from "@/lib/queries/jobs";
 
-import { AnswersTable } from "./answers-table";
 import { ApplicationStatusBadge } from "./application-status-badge";
 import { FormPanel } from "./form-panel";
 import { JobSummary } from "./job-summary";
+import { OutcomeSelect } from "./outcome-select";
 import { ResumePanel } from "./resume-panel";
 import { ReviewActions } from "./review-actions";
 import { StatusTimeline } from "./status-timeline";
@@ -100,11 +100,6 @@ function Workspace({ application }: { application: Application }) {
                 events={events.data?.items ?? []}
               />
             </Section>
-            {Object.keys(application.answers).length > 0 && (
-              <Section title="Form answers">
-                <AnswersTable answers={application.answers} />
-              </Section>
-            )}
           </TabsContent>
           <TabsContent value="form">
             <Section title="Application form">
@@ -116,6 +111,11 @@ function Workspace({ application }: { application: Application }) {
           </Section>
         </Tabs>
         <div className="min-w-0 space-y-6">
+          {application.status === "submitted" && (
+            <Section title="Response">
+              <OutcomeSelect application={application} />
+            </Section>
+          )}
           <Section title="Job">
             {job.isPending ? (
               <Skeleton className="h-32 w-full" />

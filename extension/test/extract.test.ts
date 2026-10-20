@@ -18,7 +18,7 @@ describe("extractFields", () => {
       key: "#first-name",
       kind: "text",
       required: true,
-      current_value: "Maddox",
+      current_value: "Jordan",
       section: "Contact info",
     });
     expect(f["Phone country code"]).toMatchObject({

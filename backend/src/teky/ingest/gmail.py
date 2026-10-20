@@ -36,6 +36,9 @@ THREAD_HEADERS = (
 )
 
 
+READ_RETRIES = 3
+
+
 class GmailAuthError(Exception):
     pass
 
@@ -164,7 +167,8 @@ class GmailClient:
         if thread_id:
             body["threadId"] = thread_id
         request = self._service.users().messages().send(userId="me", body=body)
-        response = await self._execute(request)
+        # Never retried: a 500 after Gmail already delivered it would send it twice.
+        response = await self._execute(request, retries=0)
         return SentMessage(id=str(response["id"]), thread_id=str(response.get("threadId", "")))
 
     async def get_thread(self, thread_id: str) -> list[ThreadMessage]:
@@ -176,9 +180,10 @@ class GmailClient:
         response = await self._execute(request)
         return [_thread_message(item) for item in response.get("messages", [])]
 
-    async def _execute(self, request: Any) -> dict[str, Any]:
+    async def _execute(self, request: Any, *, retries: int = READ_RETRIES) -> dict[str, Any]:
+        # googleapiclient backs off and retries 429s and 5xxs itself, given num_retries.
         async with self._lock:
-            response: dict[str, Any] = await asyncio.to_thread(request.execute)
+            response: dict[str, Any] = await asyncio.to_thread(request.execute, num_retries=retries)
         return response
 
 

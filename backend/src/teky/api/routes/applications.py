@@ -1,21 +1,22 @@
 import uuid
 from typing import Literal
 
-import anyio
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from teky.api.deps import QueueDep, SessionDep
+from teky.api.deps import QueueDep, SessionDep, SettingsDep
 from teky.api.errors import Conflict, NotFound, get_or_404
+from teky.api.files import artifact_file
 from teky.api.pagination import Limit, Offset, paginate
 from teky.api.schemas.applications import (
     AnswersPatch,
     ApplicationCreate,
     ApplicationExists,
     ApplicationOut,
+    OutcomePatch,
     PreparedFormOut,
     PrepareQueued,
     TailorQueued,
@@ -34,7 +35,7 @@ from teky.services.applying import (
     get_prepared,
     missing_required,
 )
-from teky.services.workflow import create_application
+from teky.services.workflow import channel_for, create_application, record_outcome
 from teky.worker.queue import enqueue_prepare, enqueue_tailor
 
 router = APIRouter(prefix="/applications", tags=["applications"])
@@ -71,7 +72,7 @@ async def get_application(session: SessionDep, application_id: uuid.UUID) -> App
 )
 async def post_application(session: SessionDep, body: ApplicationCreate) -> ApplicationOut:
     job = await get_or_404(session, Job, body.job_id)
-    app = await create_application(session, job, body.channel)
+    app = await create_application(session, job, channel_for(job))
     if app is None:
         existing = await session.scalar(select(Application.id).where(Application.job_id == job.id))
         raise Conflict(f"job {job.id} already has an application", application_id=existing)
@@ -103,6 +104,16 @@ async def post_prepare(
     return PrepareQueued(application_id=app.id, queued=queued)
 
 
+@router.patch("/{application_id}/outcome")
+async def patch_outcome(
+    session: SessionDep, application_id: uuid.UUID, body: OutcomePatch
+) -> ApplicationOut:
+    """Record what the company came back with; only a submitted application has one."""
+    app = await get_or_404(session, Application, application_id)
+    await record_outcome(session, app, body.outcome, note=body.note)
+    return await _out(session, app.id)
+
+
 @router.get("/{application_id}/prepared")
 async def get_prepared_form(session: SessionDep, application_id: uuid.UUID) -> PreparedFormOut:
     return _prepared_out(await _prepared(session, application_id))
@@ -124,12 +135,14 @@ async def patch_answers(
     responses={200: {"content": {"image/png": {}}}},
 )
 async def get_screenshot(
-    session: SessionDep, application_id: uuid.UUID, which: Literal["prepared", "final"]
+    session: SessionDep,
+    settings: SettingsDep,
+    application_id: uuid.UUID,
+    which: Literal["prepared", "final"],
 ) -> FileResponse:
     form = await _prepared(session, application_id)
-    path = form.screenshot_path if which == "prepared" else form.final_screenshot_path
-    if path is None or not await anyio.Path(path).is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"no {which} screenshot")
+    stored = form.screenshot_path if which == "prepared" else form.final_screenshot_path
+    path = await artifact_file(settings, stored, f"no {which} screenshot")
     return FileResponse(path, media_type="image/png", content_disposition_type="inline")
 
 

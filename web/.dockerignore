@@ -1,2 +1,4 @@
 node_modules
 .next
+# A local .env.local would otherwise bake its NEXT_PUBLIC_ values into the image.
+.env*

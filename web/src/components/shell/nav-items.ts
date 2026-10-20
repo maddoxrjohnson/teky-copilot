@@ -1,5 +1,6 @@
 import {
   BriefcaseIcon,
+  ChartNoAxesColumnIcon,
   FileUserIcon,
   InboxIcon,
   MailIcon,
@@ -16,6 +17,7 @@ export const navItems: NavItem[] = [
   { href: "/jobs", label: "Jobs", icon: BriefcaseIcon, shortcut: "j" },
   { href: "/outreach", label: "Outreach", icon: MailIcon, shortcut: "o" },
   { href: "/resume", label: "Resume", icon: FileUserIcon, shortcut: "c" },
+  { href: "/analytics", label: "Analytics", icon: ChartNoAxesColumnIcon, shortcut: "n" },
   { href: "/settings", label: "Settings", icon: SettingsIcon, shortcut: "s" },
 ];
 

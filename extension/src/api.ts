@@ -131,7 +131,7 @@ export class Api {
   }
 
   submitted(applicationId: string) {
-    return this.json<unknown>(`/api/copilot/applications/${applicationId}/submitted`, {});
+    return this.report(`/api/copilot/applications/${applicationId}/submitted`);
   }
 
   linkedinDrafts() {
@@ -143,7 +143,7 @@ export class Api {
   }
 
   sent(draftId: string) {
-    return this.json<unknown>(`/api/copilot/outreach/${draftId}/sent`, {});
+    return this.report(`/api/copilot/outreach/${draftId}/sent`);
   }
 }
 

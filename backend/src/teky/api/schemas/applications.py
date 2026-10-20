@@ -1,14 +1,13 @@
 import uuid
 from datetime import datetime
-from typing import Any
 
-from pydantic import AliasPath, BaseModel, Field
+from pydantic import AliasPath, BaseModel, ConfigDict, Field
 
 from teky.api.schemas.common import ErrorBody, ORMModel
 from teky.apply.adapters.base import FieldFill
 from teky.apply.answers import Answer, Unanswered
 from teky.apply.form import FormField
-from teky.domain.applications import ApplicationStatus
+from teky.domain.applications import ApplicationOutcome, ApplicationStatus
 from teky.domain.enums import ApplicationChannel
 from teky.services.applying import AnswerEdit, Blocker
 
@@ -28,19 +27,23 @@ class ApplicationOut(ORMModel):
     status: ApplicationStatus
     channel: ApplicationChannel
     resume_version_id: uuid.UUID | None
-    answers: dict[str, Any]
     failure_reason: str | None
     submitted_at: datetime | None
     # When the submit button was clicked; set even if no confirmation followed.
     applied_at: datetime | None
+    outcome: ApplicationOutcome
+    outcome_at: datetime | None
     created_at: datetime
     updated_at: datetime
     job: JobSummary
 
 
 class ApplicationCreate(BaseModel):
+    """The channel comes from the job, so no client can send a board-only job down the ATS path."""
+
+    model_config = ConfigDict(extra="forbid")
+
     job_id: uuid.UUID
-    channel: ApplicationChannel = ApplicationChannel.ATS
 
 
 class TailorQueued(BaseModel):
@@ -83,3 +86,8 @@ class PreparedFormOut(BaseModel):
 
 class AnswersPatch(BaseModel):
     answers: list[AnswerEdit] = Field(min_length=1)
+
+
+class OutcomePatch(BaseModel):
+    outcome: ApplicationOutcome
+    note: str | None = Field(None, max_length=500)

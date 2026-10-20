@@ -1,15 +1,19 @@
 import asyncio
+import ipaddress
 import random
+import socket
 import time
 from collections import defaultdict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
+import httpcore
 import httpx
 import structlog
 
 from teky.config import Settings, get_settings
+from teky.observability.metrics import BLOCKED_HOSTS
 
 log = structlog.get_logger()
 
@@ -35,10 +39,31 @@ MAX_RETRY_AFTER = 60.0
 Sleep = Callable[[float], Awaitable[None]]
 
 
-class BlockedHostError(Exception):
-    def __init__(self, host: str) -> None:
-        super().__init__(f"refusing to contact {host}: Teky never talks to that platform")
+class RefusedHost(Exception):
+    def __init__(self, host: str, why: str) -> None:
+        super().__init__(f"refusing to contact {host}: {why}")
         self.host = host
+
+
+class BlockedHostError(RefusedHost):
+    def __init__(self, host: str) -> None:
+        super().__init__(host, "Teky never talks to that platform")
+
+
+class PrivateAddressError(RefusedHost):
+    def __init__(self, host: str, address: str) -> None:
+        super().__init__(host, f"{address} is not a public address")
+        self.address = address
+
+
+class OfflineError(RefusedHost):
+    def __init__(self, host: str) -> None:
+        super().__init__(host, "demo mode makes no requests")
+
+
+class OfflineTransport(httpx.AsyncBaseTransport):
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        raise OfflineError(request.url.host)
 
 
 def is_blocked_host(host: str) -> bool:
@@ -100,6 +125,106 @@ def retry_after_seconds(response: httpx.Response) -> float | None:
     return min(max(seconds, 0.0), MAX_RETRY_AFTER)
 
 
+Resolve = Callable[[str, int], Awaitable[list[str]]]
+
+
+async def resolve(host: str, port: int) -> list[str]:
+    infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    return [str(info[4][0]) for info in infos]
+
+
+def is_public_address(address: str) -> bool:
+    ip = ipaddress.ip_address(address.split("%", 1)[0])
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_global and not ip.is_multicast
+
+
+class PublicOnlyBackend(httpcore.AsyncNetworkBackend):
+    """Refuses connections that would reach this machine or its network instead of the internet.
+
+    Teky fetches URLs it scraped from emails and web pages, and a hostile page could point it at
+    the local Postgres, a router or a cloud metadata endpoint. The name is resolved here, at
+    connect time, and the socket goes to the very address that was checked, so a name that
+    answers with a public address for a check and a private one a moment later gets nowhere.
+    TLS still verifies the certificate against the name, since httpcore sends it as the SNI.
+    """
+
+    def __init__(
+        self,
+        *,
+        allowed_hosts: frozenset[str] = frozenset(),
+        resolver: Resolve | None = None,
+        inner: httpcore.AsyncNetworkBackend | None = None,
+    ) -> None:
+        self.allowed_hosts = allowed_hosts
+        self._resolver = resolver
+        self.inner = inner or httpcore.AnyIOBackend()
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,  # noqa: ASYNC109 (httpcore names it)
+        local_address: str | None = None,
+        socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        name = host.lower().rstrip(".")
+        addresses = [host] if name in self.allowed_hosts else await self._public(name, port)
+        error: OSError | httpcore.ConnectError | httpcore.ConnectTimeout | None = None
+        for address in addresses:
+            try:
+                return await self.inner.connect_tcp(
+                    address,
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (OSError, httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                error = exc
+        assert error is not None
+        raise error
+
+    async def _public(self, host: str, port: int) -> list[str]:
+        try:
+            addresses = [str(ipaddress.ip_address(host.strip("[]")))]
+        except ValueError:
+            try:
+                addresses = await (self._resolver or resolve)(host, port)
+            except OSError as exc:
+                raise httpcore.ConnectError(f"can't resolve {host}: {exc}") from exc
+        for address in addresses:
+            if not is_public_address(address):
+                raise PrivateAddressError(host, address)
+        return addresses
+
+    async def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,  # noqa: ASYNC109 (httpcore names it)
+        socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        raise PrivateAddressError(path, "a unix socket")
+
+    async def sleep(self, seconds: float) -> None:
+        await self.inner.sleep(seconds)
+
+
+class PublicOnlyTransport(httpx.AsyncHTTPTransport):
+    def __init__(self, backend: PublicOnlyBackend) -> None:
+        super().__init__()
+        # httpx has no public hook for the network backend, so the pool is rebuilt with httpx's
+        # own defaults around it.
+        self._pool = httpcore.AsyncConnectionPool(
+            ssl_context=httpx.create_ssl_context(),
+            max_connections=100,
+            max_keepalive_connections=20,
+            keepalive_expiry=5.0,
+            network_backend=backend,
+        )
+
+
 class PoliteTransport(httpx.AsyncBaseTransport):
     def __init__(
         self,
@@ -120,6 +245,7 @@ class PoliteTransport(httpx.AsyncBaseTransport):
         # Checked here rather than on the client so redirects are caught too.
         host = request.url.host
         if is_blocked_host(host):
+            BLOCKED_HOSTS.labels("http").inc()
             raise BlockedHostError(host)
 
         for attempt in range(self.max_retries + 1):
@@ -163,8 +289,16 @@ def create_http_client(
     limiter = limiter or HostRateLimiter(
         settings.http_requests_per_second, settings.http_burst, sleep=sleep
     )
+    if settings.demo:
+        transport = OfflineTransport()
+    # A test's mock transport never opens a socket, so only the real one needs the check.
+    network = transport or PublicOnlyTransport(
+        PublicOnlyBackend(
+            allowed_hosts=frozenset(h.lower() for h in settings.http_allowed_private_hosts)
+        )
+    )
     polite = PoliteTransport(
-        transport or httpx.AsyncHTTPTransport(),
+        network,
         limiter,
         max_retries=settings.http_max_retries,
         sleep=sleep,

@@ -5,6 +5,7 @@ import { api, unwrap } from "@/lib/api/client";
 import type { QueryOf } from "@/lib/api/types";
 
 import { queryKeys } from "./keys";
+import { plural } from "@/lib/format";
 
 export function useOutreachDrafts(query: QueryOf<"/api/outreach-drafts"> = {}) {
   return useQuery({
@@ -57,7 +58,7 @@ export function useEditOutreachDraft(id: string) {
       queryClient.setQueryData(queryKeys.outreachDrafts.detail(id), draft);
       toast.success("Draft saved", {
         description: draft.violations.length
-          ? `The check found ${draft.violations.length} thing${draft.violations.length === 1 ? "" : "s"} to fix.`
+          ? `The check found ${plural(draft.violations.length, "thing")} to fix.`
           : "It passed the check.",
       });
     },

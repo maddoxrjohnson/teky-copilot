@@ -933,6 +933,78 @@
         }
       }
     },
+    "/api/applications/{application_id}/outcome": {
+      "patch": {
+        "tags": ["applications"],
+        "summary": "Patch Outcome",
+        "description": "Record what the company came back with; only a submitted application has one.",
+        "operationId": "patch_outcome_api_applications__application_id__outcome_patch",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutcomePatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
     "/api/applications/{application_id}/prepared": {
       "get": {
         "tags": ["applications"],
@@ -3598,10 +3670,164 @@
           }
         }
       }
+    },
+    "/api/analytics": {
+      "get": {
+        "tags": ["analytics"],
+        "summary": "Get Analytics",
+        "description": "The funnel, response rates and weekly activity from `start` through `end` (UTC days, both\nincluded). Defaults to the last 90 days.",
+        "operationId": "get_analytics_api_analytics_get",
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Analytics"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "Analytics": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "title": "End"
+          },
+          "kpis": {
+            "$ref": "#/components/schemas/Kpis"
+          },
+          "funnel": {
+            "items": {
+              "$ref": "#/components/schemas/FunnelStage"
+            },
+            "type": "array",
+            "title": "Funnel"
+          },
+          "by_platform": {
+            "items": {
+              "$ref": "#/components/schemas/RateRow"
+            },
+            "type": "array",
+            "title": "By Platform"
+          },
+          "by_resume": {
+            "items": {
+              "$ref": "#/components/schemas/RateRow"
+            },
+            "type": "array",
+            "title": "By Resume"
+          },
+          "by_outreach_kind": {
+            "items": {
+              "$ref": "#/components/schemas/RateRow"
+            },
+            "type": "array",
+            "title": "By Outreach Kind"
+          },
+          "time_to_response": {
+            "$ref": "#/components/schemas/TimeToResponse"
+          },
+          "weekly": {
+            "items": {
+              "$ref": "#/components/schemas/WeekActivity"
+            },
+            "type": "array",
+            "title": "Weekly"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "kpis",
+          "funnel",
+          "by_platform",
+          "by_resume",
+          "by_outreach_kind",
+          "time_to_response",
+          "weekly"
+        ],
+        "title": "Analytics"
+      },
       "Answer": {
         "properties": {
           "field_key": {
@@ -3738,15 +3964,13 @@
             "type": "string",
             "format": "uuid",
             "title": "Job Id"
-          },
-          "channel": {
-            "$ref": "#/components/schemas/ApplicationChannel",
-            "default": "ats"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": ["job_id"],
-        "title": "ApplicationCreate"
+        "title": "ApplicationCreate",
+        "description": "The channel comes from the job, so no client can send a board-only job down the ATS path."
       },
       "ApplicationExists": {
         "properties": {
@@ -3805,11 +4029,6 @@
             ],
             "title": "Resume Version Id"
           },
-          "answers": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Answers"
-          },
           "failure_reason": {
             "anyOf": [
               {
@@ -3845,6 +4064,21 @@
             ],
             "title": "Applied At"
           },
+          "outcome": {
+            "$ref": "#/components/schemas/ApplicationOutcome"
+          },
+          "outcome_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome At"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -3866,15 +4100,21 @@
           "status",
           "channel",
           "resume_version_id",
-          "answers",
           "failure_reason",
           "submitted_at",
           "applied_at",
+          "outcome",
+          "outcome_at",
           "created_at",
           "updated_at",
           "job"
         ],
         "title": "ApplicationOut"
+      },
+      "ApplicationOutcome": {
+        "type": "string",
+        "enum": ["none", "rejected", "interview", "offer"],
+        "title": "ApplicationOutcome"
       },
       "ApplicationStatus": {
         "type": "string",
@@ -5012,6 +5252,21 @@
         "required": ["prepared_at", "blockers", "missing_required"],
         "title": "FormSummary"
       },
+      "FunnelStage": {
+        "properties": {
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": ["stage", "count"],
+        "title": "FunnelStage"
+      },
       "Health": {
         "properties": {
           "status": {
@@ -5521,6 +5776,78 @@
         "required": ["id", "title", "company_id", "company_name", "apply_url", "fit_score"],
         "title": "JobSummary"
       },
+      "Kpis": {
+        "properties": {
+          "jobs_discovered": {
+            "type": "integer",
+            "title": "Jobs Discovered"
+          },
+          "applications": {
+            "type": "integer",
+            "title": "Applications"
+          },
+          "submitted": {
+            "type": "integer",
+            "title": "Submitted"
+          },
+          "responses": {
+            "type": "integer",
+            "title": "Responses"
+          },
+          "interviews": {
+            "type": "integer",
+            "title": "Interviews"
+          },
+          "offers": {
+            "type": "integer",
+            "title": "Offers"
+          },
+          "response_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Rate"
+          },
+          "outreach_sent": {
+            "type": "integer",
+            "title": "Outreach Sent"
+          },
+          "outreach_replied": {
+            "type": "integer",
+            "title": "Outreach Replied"
+          },
+          "outreach_reply_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outreach Reply Rate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "jobs_discovered",
+          "applications",
+          "submitted",
+          "responses",
+          "interviews",
+          "offers",
+          "response_rate",
+          "outreach_sent",
+          "outreach_replied",
+          "outreach_reply_rate"
+        ],
+        "title": "Kpis"
+      },
       "Link": {
         "properties": {
           "label": {
@@ -5668,6 +5995,28 @@
         "type": "object",
         "required": ["url"],
         "title": "MatchRequest"
+      },
+      "OutcomePatch": {
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/ApplicationOutcome"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": ["outcome"],
+        "title": "OutcomePatch"
       },
       "Outreach": {
         "properties": {
@@ -5974,7 +6323,8 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 500
+                "maxLength": 500,
+                "pattern": "^[^\\r\\n]*$"
               },
               {
                 "type": "null"
@@ -6080,6 +6430,17 @@
           },
           "status": {
             "$ref": "#/components/schemas/OutreachStatus"
+          },
+          "approval_blocker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Blocker"
           }
         },
         "type": "object",
@@ -6092,7 +6453,8 @@
           "channel",
           "subject",
           "to_email",
-          "status"
+          "status",
+          "approval_blocker"
         ],
         "title": "OutreachSubject"
       },
@@ -7006,6 +7368,36 @@
         ],
         "title": "RankedContact"
       },
+      "RateRow": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "responded": {
+            "type": "integer",
+            "title": "Responded"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
+          }
+        },
+        "type": "object",
+        "required": ["key", "total", "responded", "rate"],
+        "title": "RateRow"
+      },
       "RecipientOut": {
         "properties": {
           "contact_id": {
@@ -7069,6 +7461,25 @@
           "company_name"
         ],
         "title": "RecipientOut"
+      },
+      "ResponseBucket": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "applications": {
+            "type": "integer",
+            "title": "Applications"
+          },
+          "outreach": {
+            "type": "integer",
+            "title": "Outreach"
+          }
+        },
+        "type": "object",
+        "required": ["label", "applications", "outreach"],
+        "title": "ResponseBucket"
       },
       "ResumeVersionOut": {
         "properties": {
@@ -7302,20 +7713,9 @@
             "type": "string",
             "title": "Env"
           },
-          "review_mode_apply": {
-            "type": "string",
-            "enum": ["all", "low_confidence", "none"],
-            "title": "Review Mode Apply"
-          },
-          "review_mode_email": {
-            "type": "string",
-            "enum": ["all", "low_confidence", "none"],
-            "title": "Review Mode Email"
-          },
-          "review_mode_linkedin": {
-            "type": "string",
-            "enum": ["all", "low_confidence", "none"],
-            "title": "Review Mode Linkedin"
+          "demo": {
+            "type": "boolean",
+            "title": "Demo"
           },
           "apply_dry_run": {
             "type": "boolean",
@@ -7411,9 +7811,7 @@
         "type": "object",
         "required": [
           "env",
-          "review_mode_apply",
-          "review_mode_email",
-          "review_mode_linkedin",
+          "demo",
           "apply_dry_run",
           "apply_min_confidence",
           "digest_hour",
@@ -7702,6 +8100,42 @@
         ],
         "title": "ThreadStatusOut"
       },
+      "TimeToResponse": {
+        "properties": {
+          "application_median_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Application Median Days"
+          },
+          "outreach_median_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outreach Median Days"
+          },
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/ResponseBucket"
+            },
+            "type": "array",
+            "title": "Buckets"
+          }
+        },
+        "type": "object",
+        "required": ["application_median_days", "outreach_median_days", "buckets"],
+        "title": "TimeToResponse"
+      },
       "Unanswered": {
         "properties": {
           "field_key": {
@@ -7717,6 +8151,45 @@
         "type": "object",
         "required": ["field_key", "reason"],
         "title": "Unanswered"
+      },
+      "WeekActivity": {
+        "properties": {
+          "week_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Week Start"
+          },
+          "discovered": {
+            "type": "integer",
+            "title": "Discovered"
+          },
+          "submitted": {
+            "type": "integer",
+            "title": "Submitted"
+          },
+          "responses": {
+            "type": "integer",
+            "title": "Responses"
+          },
+          "outreach_sent": {
+            "type": "integer",
+            "title": "Outreach Sent"
+          },
+          "replies": {
+            "type": "integer",
+            "title": "Replies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "week_start",
+          "discovered",
+          "submitted",
+          "responses",
+          "outreach_sent",
+          "replies"
+        ],
+        "title": "WeekActivity"
       },
       "Workplace": {
         "type": "string",

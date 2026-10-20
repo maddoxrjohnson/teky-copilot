@@ -56,8 +56,6 @@ class Placed:
 
 @dataclass(slots=True)
 class Layout:
-    # A fact counts where it first appears under its own entry; any later copy is a violation.
-
     entries: list[list[Placed]] = field(default_factory=list)
     skills: dict[str, list[str]] = field(default_factory=dict)
     violations: list[Violation] = field(default_factory=list)
@@ -103,6 +101,7 @@ def lay_out(master: MasterResume, tailored: TailoredResume) -> Layout:
                 )
                 detail = f"fact {bullet.fact_id!r} is not a bullet of {entry_id!r}"
                 layout.violations.append(Violation(bullet.fact_id, kind, detail))
+            # A fact counts where it first appears under its own entry; a later copy is a violation.
             elif fact.id in used:
                 detail = f"fact {fact.id!r} is used twice"
                 layout.violations.append(Violation(fact.id, ViolationKind.DUPLICATE_FACT, detail))

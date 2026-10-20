@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { API_URL, ApiError, api, unwrap } from "@/lib/api/client";
+import { ApiError, api, apiUrl, unwrap } from "@/lib/api/client";
 import type {
   AnswerEdit,
   ApplicationCreate,
+  ApplicationOutcome,
   ApplicationExists,
   ApplicationStatus,
   PreparedForm,
@@ -121,7 +122,7 @@ export function usePreparedForm(id: string) {
 
 export function screenshotUrl(id: string, which: "prepared" | "final", version: string) {
   // The version busts the browser cache when the form is prepared again.
-  return `${API_URL}/api/applications/${id}/screenshots/${which}?v=${encodeURIComponent(version)}`;
+  return apiUrl(`/api/applications/${id}/screenshots/${which}?v=${encodeURIComponent(version)}`);
 }
 
 export function useEditAnswers(id: string) {
@@ -164,6 +165,30 @@ export function usePrepareApplication() {
       Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.applications.detail(id) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.events.all }),
+      ]),
+  });
+}
+
+export function useRecordOutcome(id: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (outcome: ApplicationOutcome) =>
+      unwrap(
+        api.PATCH("/api/applications/{application_id}/outcome", {
+          params: { path: { application_id: id } },
+          body: { outcome },
+        }),
+      ),
+    onSuccess: (application) => {
+      queryClient.setQueryData(queryKeys.applications.detail(id), application);
+      toast.success("Outcome saved");
+    },
+    onError: (error) => toast.error("Could not save the outcome", { description: error.message }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.events.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.analytics.all }),
       ]),
   });
 }

@@ -7,24 +7,11 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/client";
+import { plural } from "@/lib/format";
 import type { AppSettings, Preferences } from "@/lib/api/types";
 import { useAppSettings, usePreferences } from "@/lib/queries/settings";
 
 import { CopilotCard } from "./copilot-card";
-
-type ReviewMode = AppSettings["review_mode_apply"];
-
-const REVIEW_MODES = [
-  { name: "Applications", key: "review_mode_apply" },
-  { name: "Email outreach", key: "review_mode_email" },
-  { name: "LinkedIn outreach", key: "review_mode_linkedin" },
-] as const;
-
-const MODE_DESCRIPTIONS: Record<ReviewMode, string> = {
-  all: "Everything waits for your approval.",
-  low_confidence: "Only items Teky is unsure about wait for you.",
-  none: "Nothing waits; items go out on their own.",
-};
 
 export function SettingsView() {
   return (
@@ -129,26 +116,30 @@ function AppSettingsCards() {
       <Card>
         <CardHeader>
           <CardTitle>
-            <h2>Review modes</h2>
+            <h2>Applying</h2>
           </CardTitle>
           <CardDescription>
-            How much goes through the review queue before leaving the machine.
+            Every application and email waits in the review queue for your approval.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <ul className="divide-y rounded-lg border">
-            {REVIEW_MODES.map((mode) => (
-              <li key={mode.key} className="flex items-center justify-between gap-4 px-3 py-2">
-                <div>
-                  <p className="font-medium">{mode.name}</p>
-                  <p className="text-muted-foreground text-xs">{MODE_DESCRIPTIONS[s[mode.key]]}</p>
-                </div>
-                <Badge variant="secondary">
-                  <code>{s[mode.key]}</code>
-                </Badge>
-              </li>
-            ))}
-          </ul>
+          <Fields>
+            <Field label="Submitting">
+              {s.apply_dry_run ? (
+                "Dry run: Teky fills the form and stops before submit"
+              ) : (
+                <span className="text-amber-800 dark:text-amber-300">
+                  Live: approved ATS applications are submitted
+                </span>
+              )}
+            </Field>
+            <Field label="Answers flagged below">
+              {Math.round(s.apply_min_confidence * 100)}% confidence
+            </Field>
+            <Field label="Board-only jobs">
+              LinkedIn, Handshake and Indeed jobs go to the copilot queue; you submit those
+            </Field>
+          </Fields>
         </CardContent>
       </Card>
 
@@ -170,11 +161,6 @@ function AppSettingsCards() {
             </Field>
             <Field label="Looks back">{plural(s.gmail_lookback_days, "day")}</Field>
             <Field label="Checks every">{plural(s.ingest_interval_minutes, "minute")}</Field>
-            <Field label="Daily caps">
-              {s.daily_caps
-                ? `${s.daily_caps.applications_per_day} applications, ${s.daily_caps.outreach_per_day} outreach messages`
-                : "Unknown until preferences.yaml loads"}
-            </Field>
             <Field label="Smart model">
               <code>{s.llm_model_smart}</code>
             </Field>
@@ -288,10 +274,6 @@ function OutreachCard({ settings: s }: { settings: AppSettings }) {
       </CardContent>
     </Card>
   );
-}
-
-function plural(count: number, unit: string) {
-  return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
 function Fields({ children }: { children: ReactNode }) {

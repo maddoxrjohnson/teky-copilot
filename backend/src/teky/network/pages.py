@@ -10,6 +10,7 @@ from selectolax.lexbor import LexborHTMLParser, LexborNode
 from teky.domain.jobs import normalize_text
 from teky.ingest.parsers.common import clean, text_lines
 from teky.llm.base import LLM, LLMError
+from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 from teky.network.candidates import ContactCandidate, Source, looks_like_name
 from teky.network.fetch import PageFetcher
 from teky.network.links import email_from_mailto, github_login_from_url, linkedin_profile_url
@@ -30,12 +31,13 @@ _NOT_TITLES = re.compile(
 )
 MAX_LLM_CHARS = 12_000
 
-SYSTEM = """\
+SYSTEM = f"""\
 You read the text of a company web page and list the people it introduces as working there,
 with the job title the page gives each one. Copy names and titles exactly as written. Leave the
 title null when the page gives none. Never guess or add anyone the page doesn't name; customers,
 quoted authors and investors aren't employees.
-"""
+
+{UNTRUSTED_NOTE}"""
 
 
 class PagePerson(BaseModel):
@@ -159,7 +161,9 @@ async def extract_with_llm(llm: LLM, model: str, html: str, url: str) -> list[Co
         return []
     result = await llm.structured(
         system=SYSTEM,
-        messages=[{"role": "user", "content": f"URL: {url}\n\n{text}"}],
+        messages=[
+            {"role": "user", "content": f"URL: {url}\n\n{untrusted(text, source='web page')}"}
+        ],
         schema=PagePeople,
         model=model,
         cache_system=True,
@@ -194,7 +198,13 @@ async def from_team_pages(
     home = f"https://{domain}/"
     urls: list[str] = []
     for start in (home, careers_url):
-        if not start or not on_site(httpx.URL(start).host, domain):
+        try:
+            host = httpx.URL(start).host if start else None
+        except httpx.InvalidURL:
+            # A careers URL stored from an earlier lookup can be malformed; the home page still
+            # gets searched.
+            continue
+        if not start or not host or not on_site(host, domain):
             continue
         response = await fetcher.get(start)
         if response is not None:

@@ -4,10 +4,13 @@ from collections.abc import Sequence
 import anthropic
 import structlog
 from anthropic.types.beta import BetaMessage, BetaTextBlockParam
+from opentelemetry import trace
 from pydantic import BaseModel, ValidationError
 
 from teky.config import Settings
 from teky.llm.base import LLMError, LLMUnavailable, Message
+from teky.observability.metrics import LLM_CALLS, LLM_COST, LLM_TOKENS
+from teky.observability.tracing import tracer
 
 log = structlog.get_logger()
 
@@ -66,6 +69,31 @@ class AnthropicLLM:
         client = self.client
         if client.api_key is None and client.auth_token is None and client.custom_auth is None:
             raise LLMUnavailable("no Anthropic API key or login is set up")
+        with tracer.start_as_current_span(
+            f"llm {schema.__name__}",
+            kind=trace.SpanKind.CLIENT,
+            attributes={"gen_ai.provider.name": "anthropic", "gen_ai.request.model": model},
+        ) as span:
+            response = await self._create(model, system_block, messages, schema)
+            _record(span, response, schema)
+        if response.stop_reason == "refusal":
+            category = response.stop_details.category if response.stop_details else None
+            raise LLMError(f"{response.model} declined the {schema.__name__} request ({category})")
+        if response.stop_reason == "max_tokens":
+            raise LLMError(f"{schema.__name__} output hit max_tokens={self.max_tokens}")
+        text = "".join(block.text for block in response.content if block.type == "text")
+        try:
+            return schema.model_validate_json(text)
+        except ValidationError as exc:
+            raise LLMError(f"{schema.__name__} output failed validation: {exc}") from exc
+
+    async def _create(
+        self,
+        model: str,
+        system_block: BetaTextBlockParam,
+        messages: Sequence[Message],
+        schema: type[BaseModel],
+    ) -> BetaMessage:
         started = time.monotonic()
         try:
             response = await self.client.beta.messages.create(
@@ -80,6 +108,7 @@ class AnthropicLLM:
                 fallbacks="default",
             )
         except anthropic.APIError as exc:
+            LLM_CALLS.labels(model, "unavailable").inc()
             raise LLMUnavailable(f"{model} request failed: {exc}") from exc
 
         usage = response.usage
@@ -97,14 +126,34 @@ class AnthropicLLM:
             seconds=round(time.monotonic() - started, 2),
             request_id=response._request_id,
         )
+        return response
 
-        if response.stop_reason == "refusal":
-            category = response.stop_details.category if response.stop_details else None
-            raise LLMError(f"{response.model} declined the {schema.__name__} request ({category})")
-        if response.stop_reason == "max_tokens":
-            raise LLMError(f"{schema.__name__} output hit max_tokens={self.max_tokens}")
-        text = "".join(block.text for block in response.content if block.type == "text")
-        try:
-            return schema.model_validate_json(text)
-        except ValidationError as exc:
-            raise LLMError(f"{schema.__name__} output failed validation: {exc}") from exc
+
+def _record(span: trace.Span, response: BetaMessage, schema: type[BaseModel]) -> None:
+    usage = response.usage
+    model = response.model
+    tokens = {
+        "input": usage.input_tokens,
+        "output": usage.output_tokens,
+        "cache_read": usage.cache_read_input_tokens or 0,
+        "cache_write": usage.cache_creation_input_tokens or 0,
+    }
+    LLM_CALLS.labels(model, response.stop_reason or "unknown").inc()
+    for kind, count in tokens.items():
+        LLM_TOKENS.labels(model, kind).inc(count)
+    span.set_attributes(
+        {
+            "gen_ai.response.model": model,
+            "gen_ai.response.finish_reasons": [response.stop_reason or "unknown"],
+            "gen_ai.usage.input_tokens": tokens["input"],
+            "gen_ai.usage.output_tokens": tokens["output"],
+            "teky.llm.schema": schema.__name__,
+            "teky.llm.cache_read_tokens": tokens["cache_read"],
+            "teky.llm.cache_write_tokens": tokens["cache_write"],
+            "teky.llm.cache_hit": tokens["cache_read"] > 0,
+        }
+    )
+    cost = cost_usd(response)
+    if cost is not None:
+        LLM_COST.labels(model).inc(cost)
+        span.set_attribute("teky.llm.cost_usd", cost)

@@ -28,6 +28,8 @@ export function approvalBlocker(item: ReviewItem) {
   if (item.subject.type === "application" && !item.subject.resume_version_id) {
     return "Needs a tailored resume before approval.";
   }
+  // The server refuses these without an acknowledgement, which only the drawer asks for.
+  if (item.subject.type === "outreach") return item.subject.approval_blocker;
   return null;
 }
 

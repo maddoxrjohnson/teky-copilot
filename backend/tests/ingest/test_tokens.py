@@ -5,7 +5,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.config import Settings
 from teky.db.models import OAuthCredential
-from teky.ingest.tokens import TokenCipher, TokenStoreError, load_token, save_token
+from teky.ingest.tokens import (
+    TokenCipher,
+    TokenStoreError,
+    load_token,
+    rotate_tokens,
+    save_token,
+)
 
 
 def keyed(settings: Settings, key: str = "correct horse battery staple") -> Settings:
@@ -17,6 +23,8 @@ def test_cipher_needs_a_secret_key(settings: Settings) -> None:
         TokenCipher(settings.model_copy(update={"secret_key": None}))
     with pytest.raises(TokenStoreError, match="TEKY_SECRET_KEY"):
         TokenCipher(keyed(settings, ""))
+    with pytest.raises(TokenStoreError, match="at least 16 characters"):
+        TokenCipher(keyed(settings, "hunter2"))
 
 
 def test_cipher_round_trips_and_rejects_another_key(settings: Settings) -> None:
@@ -24,7 +32,7 @@ def test_cipher_round_trips_and_rejects_another_key(settings: Settings) -> None:
     assert b"abc" not in blob
     assert TokenCipher(keyed(settings)).decrypt(blob) == '{"token": "abc"}'
     with pytest.raises(TokenStoreError, match="rerun `teky auth gmail`"):
-        TokenCipher(keyed(settings, "other")).decrypt(blob)
+        TokenCipher(keyed(settings, "some other long passphrase")).decrypt(blob)
 
 
 @pytest.mark.db
@@ -39,3 +47,40 @@ async def test_saving_again_replaces_the_stored_token(db: AsyncSession, settings
     row = (await db.scalars(select(OAuthCredential))).one()
     assert row.scopes == ["a", "b"]
     assert b"second" not in row.encrypted_token
+
+
+def test_the_previous_key_still_decrypts_until_rotated(settings: Settings) -> None:
+    old = TokenCipher(keyed(settings, "the key we started out with"))
+    blob = old.encrypt("refresh-me")
+    both = TokenCipher(
+        keyed(settings, "a brand new secret key").model_copy(
+            update={"previous_secret_key": SecretStr("the key we started out with")}
+        )
+    )
+    assert both.decrypt(blob) == "refresh-me"
+
+    rotated = both.rotate(blob)
+    assert TokenCipher(keyed(settings, "a brand new secret key")).decrypt(rotated) == "refresh-me"
+    with pytest.raises(TokenStoreError):
+        old.decrypt(rotated)
+
+
+def test_a_bad_previous_key_is_reported_by_name(settings: Settings) -> None:
+    short = keyed(settings).model_copy(update={"previous_secret_key": SecretStr("old")})
+    with pytest.raises(TokenStoreError, match="TEKY_PREVIOUS_SECRET_KEY"):
+        TokenCipher(short)
+
+
+@pytest.mark.db
+async def test_rotating_reencrypts_every_stored_token(db: AsyncSession, settings: Settings) -> None:
+    await save_token(db, TokenCipher(keyed(settings)), "gmail", "secret", ["a"])
+    new = keyed(settings, "the replacement passphrase").model_copy(
+        update={"previous_secret_key": SecretStr("correct horse battery staple")}
+    )
+
+    assert await rotate_tokens(db, TokenCipher(new)) == 1
+
+    only_new = TokenCipher(keyed(settings, "the replacement passphrase"))
+    assert await load_token(db, only_new, "gmail") == "secret"
+    with pytest.raises(TokenStoreError):
+        await load_token(db, TokenCipher(keyed(settings)), "gmail")

@@ -224,7 +224,7 @@ class TestMatch:
             (
                 JobSource.HANDSHAKE,
                 "9876543",
-                "https://northfield.joinhandshake.com/stu/jobs/9876543?searchId=abc",
+                "https://nsu.joinhandshake.com/stu/jobs/9876543?searchId=abc",
             ),
             (JobSource.HANDSHAKE, "9876543", "https://app.joinhandshake.com/jobs/9876543/apply"),
             (

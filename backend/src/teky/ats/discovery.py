@@ -14,7 +14,7 @@ from teky.config import Settings
 from teky.db.models import Company
 from teky.domain.enums import AtsProvider
 from teky.domain.jobs import normalize_company_name
-from teky.http import BlockedHostError, is_blocked_host
+from teky.http import RefusedHost, is_blocked_host
 
 log = structlog.get_logger()
 
@@ -113,20 +113,33 @@ async def discover_company_ats(
     settings: Settings,
     now: datetime | None = None,
 ) -> Found | None:
+    now = now or datetime.now(UTC)
+    if not discovery_due(company, settings=settings, now=now):
+        return known_ats(company)
+    found = await discover_ats(http, company.name, company.careers_url, prefer=company.ats_provider)
+    record_discovery(company, found, now)
+    await session.flush()
+    return found
+
+
+def known_ats(company: Company) -> Found | None:
     if company.ats_provider not in (None, AtsProvider.OTHER) and company.ats_slug:
         return company.ats_provider, company.ats_slug
-    now = now or datetime.now(UTC)
-    recheck = timedelta(days=settings.ats_recheck_after_days)
-    if company.ats_checked_at is not None and now - company.ats_checked_at < recheck:
-        return None
+    return None
 
-    found = await discover_ats(http, company.name, company.careers_url, prefer=company.ats_provider)
+
+def discovery_due(company: Company, *, settings: Settings, now: datetime) -> bool:
+    if known_ats(company) is not None:
+        return False
+    recheck = timedelta(days=settings.ats_recheck_after_days)
+    return company.ats_checked_at is None or now - company.ats_checked_at >= recheck
+
+
+def record_discovery(company: Company, found: Found | None, now: datetime) -> None:
     company.ats_checked_at = now
     if found is not None:
         company.ats_provider, company.ats_slug = found
-    await session.flush()
     log.info("ats.discovered", company=company.name, found=found)
-    return found
 
 
 async def _from_careers_page(http: httpx.AsyncClient, url: str) -> Found | None:
@@ -136,7 +149,7 @@ async def _from_careers_page(http: httpx.AsyncClient, url: str) -> Found | None:
             return None
         response = await http.get(parsed)
         response.raise_for_status()
-    except (httpx.HTTPError, httpx.InvalidURL, BlockedHostError) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, RefusedHost) as exc:
         log.info("ats.careers_page_failed", url=url, error=str(exc))
         return None
     found = detect_embedded_ats(f"{response.url}\n{response.text}")

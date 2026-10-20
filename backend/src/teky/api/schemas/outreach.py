@@ -50,7 +50,7 @@ class OutreachDraftCreate(BaseModel):
 
 
 class OutreachDraftPatch(BaseModel):
-    subject: str | None = Field(None, max_length=500)
+    subject: str | None = Field(None, max_length=500, pattern=r"^[^\r\n]*$")
     body: str | None = Field(None, min_length=1, max_length=10_000)
 
 

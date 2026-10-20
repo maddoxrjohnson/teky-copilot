@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from teky.domain.enums import ContactKind
 from teky.domain.jobs import normalize_company_name, normalize_text
 from teky.llm.base import LLM, LLMError
+from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 from teky.network.candidates import ContactCandidate
 
 log = structlog.get_logger()
@@ -50,12 +51,13 @@ _GENERIC = frozenset(
     }
 )  # fmt: skip
 
-SYSTEM = """\
+SYSTEM = f"""\
 You sort people at a company by their job title into: recruiter (recruiting, talent acquisition,
 university relations), hiring_manager (manages or leads engineers: engineering managers, heads of
 engineering, CTOs, founders of small companies), engineer (builds software or does technical
 work) or other (everyone else). Answer for every title given, copying each title exactly.
-"""
+
+{UNTRUSTED_NOTE}"""
 
 
 class TitleKind(BaseModel):
@@ -132,7 +134,9 @@ async def _ask(llm: LLM, model: str, titles: list[str]) -> dict[str, ContactKind
     try:
         result = await llm.structured(
             system=SYSTEM,
-            messages=[{"role": "user", "content": "\n".join(titles)}],
+            messages=[
+                {"role": "user", "content": untrusted("\n".join(titles), source="job titles")}
+            ],
             schema=TitleKinds,
             model=model,
             cache_system=True,

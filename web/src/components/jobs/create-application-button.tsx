@@ -22,7 +22,9 @@ export function CreateApplicationButton({ jobId }: { jobId: string }) {
       <p role="status" className="flex items-center gap-2 text-sm">
         <CheckIcon aria-hidden className="size-4 text-emerald-600 dark:text-emerald-400" />
         {create.isSuccess
-          ? `Application created (${humanize(create.data.status)}).`
+          ? create.data.channel === "copilot"
+            ? "Application created for the copilot. You fill it in and submit it yourself."
+            : `Application created (${humanize(create.data.status)}).`
           : "Already has an application."}
         <Link href={href} className="font-medium underline underline-offset-3">
           {create.isSuccess || conflict?.existingId ? "View application" : "View applications"}
@@ -36,7 +38,7 @@ export function CreateApplicationButton({ jobId }: { jobId: string }) {
       disabled={create.isPending}
       onClick={() =>
         create.mutate(
-          { job_id: jobId, channel: "ats" },
+          { job_id: jobId },
           {
             onSuccess: () => toast.success("Application created"),
             onError: (error) => {

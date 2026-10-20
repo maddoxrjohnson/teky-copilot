@@ -266,7 +266,7 @@ async def test_without_gmail_notifications_are_logged(
     configured = settings.model_copy(update={"notify_email": "me@x.dev", "secret_key": None})
     async with open_notifier(sessions, configured) as notifier:
         assert isinstance(notifier, LogNotifier)
-    keyed = configured.model_copy(update={"secret_key": SecretStr("k")})
+    keyed = configured.model_copy(update={"secret_key": SecretStr("a long enough test key")})
     async with open_notifier(sessions, keyed) as notifier:
         assert isinstance(notifier, LogNotifier)
 
@@ -275,10 +275,10 @@ async def test_a_broken_gmail_connection_holds_notifications_back(
     db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
 ) -> None:
     # Saved under another key, so loading it fails the way a rotated secret would.
-    other = settings.model_copy(update={"secret_key": SecretStr("old key")})
+    other = settings.model_copy(update={"secret_key": SecretStr("the old secret key, retired")})
     await save_token(db, TokenCipher(other), PROVIDER, "{}", ["scope"])
     configured = settings.model_copy(
-        update={"notify_email": "me@x.dev", "secret_key": SecretStr("new key")}
+        update={"notify_email": "me@x.dev", "secret_key": SecretStr("the new secret key, current")}
     )
     async with open_notifier(sessions, configured) as notifier:
         assert notifier is None

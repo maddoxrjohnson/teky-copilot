@@ -78,20 +78,25 @@ const test = base.extend<
     { scope: "worker" },
   ],
   pages: async ({ chrome: context, extension }, use) => {
+    // Closed after each test, so a later popup's active-tab lookup only sees that test's tabs.
+    const opened: Page[] = [];
     await use({
       open: async (path) => {
         const page = await context.newPage();
+        opened.push(page);
         await page.goto(`${PAGES_URL}/${path}`);
         return page;
       },
       // The popup works on the active tab, so the board page has to be in front when it opens.
       popup: async (tab) => {
         const popup = await context.newPage();
+        opened.push(popup);
         await tab.bringToFront();
         await popup.goto(`chrome-extension://${extensionId(extension)}/popup.html`);
         return popup;
       },
     });
+    await Promise.all(opened.map((page) => page.close()));
   },
 });
 
@@ -125,7 +130,7 @@ async function api<T>(request: APIRequestContext, path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-test("an unpaired popup asks for a token", async ({ chrome, pages }) => {
+test("an unpaired popup asks for a token", async ({ pages }) => {
   const tab = await pages.open("handshake-apply.html");
   const popup = await pages.popup(tab);
 
@@ -140,7 +145,6 @@ test("an unpaired popup asks for a token", async ({ chrome, pages }) => {
   await popup.getByRole("button", { name: "Save" }).click();
   await expect(popup.locator("#message")).toContainText("rejected the pairing token");
   await expect(popup.locator("#status")).toHaveText("Not connected");
-  await Promise.all(chrome.pages().map((p) => p.close()));
 });
 
 test("fills the open application from the approved packet and leaves submitting to the user", async ({

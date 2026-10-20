@@ -254,6 +254,7 @@ async def test_review_items_embed_their_subjects(
         "subject": "Hello",
         "to_email": None,
         "status": "pending_review",
+        "approval_blocker": "Can't send yet: the draft to Ada has no address. Open it to fix that.",
     }
 
 

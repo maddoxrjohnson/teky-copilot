@@ -143,7 +143,7 @@ describe("ReviewQueue", () => {
       // Hold the post-error refetch back so only the rollback can restore the row.
       mockApi.get("/api/review-items", async () => {
         loads += 1;
-        if (loads > 1) await delay(5_000);
+        if (loads > 1) await new Promise(() => {});
         return page(items);
       }),
     );
@@ -267,6 +267,25 @@ describe("ReviewQueue", () => {
 
     await user.keyboard("o");
     expect(navigation.push).toHaveBeenCalledWith(`/applications/${stuck.subject_id}`);
+  });
+
+  it("sends an email with warnings to the drawer instead of approving it in one key", async () => {
+    const { outreach } = seed();
+    const blocker = "Has warnings to acknowledge. Open it to approve.";
+    if (outreach.subject?.type === "outreach") outreach.subject.approval_blocker = blocker;
+    let approvals = 0;
+    server.use(
+      mockApi.post("/api/review-items/{item_id}/approve", () => {
+        approvals += 1;
+        return makeReviewItem({ status: "approved" });
+      }),
+    );
+    await renderQueue();
+
+    const row = screen.getByText("Coffee chat?").closest("article")!;
+    expect(within(row).getByText(blocker)).toBeVisible();
+    expect(within(row).getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(approvals).toBe(0);
   });
 
   it("leaves g-chords to the shell and opens the selected item with o", async () => {

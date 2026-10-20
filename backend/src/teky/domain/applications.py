@@ -17,6 +17,14 @@ class ApplicationStatus(StrEnum):
     WITHDRAWN = "withdrawn"
 
 
+# What came back from the company, recorded by hand once an application is in.
+class ApplicationOutcome(StrEnum):
+    NONE = "none"
+    REJECTED = "rejected"
+    INTERVIEW = "interview"
+    OFFER = "offer"
+
+
 APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] = {
     ApplicationStatus.DISCOVERED: frozenset(
         {ApplicationStatus.MATCHED, ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.REJECTED}

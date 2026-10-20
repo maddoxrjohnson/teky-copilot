@@ -17,7 +17,8 @@ import {
 } from "@/components/ui/dialog";
 import type { CopilotQueued } from "@/lib/api/types";
 import { timeAgo } from "@/lib/format";
-import { apiHref, useCopilotWaiting, useMarkSubmitted } from "@/lib/queries/copilot";
+import { apiUrl } from "@/lib/api/client";
+import { useCopilotWaiting, useMarkSubmitted } from "@/lib/queries/copilot";
 
 /** Approved applications on boards Teky never visits, waiting for the user and the extension. */
 export function CopilotQueue() {
@@ -87,7 +88,7 @@ function QueuedRow({ item }: { item: CopilotQueued }) {
         </Button>
         {item.resume_pdf_url && (
           <Button asChild size="sm" variant="outline">
-            <a href={apiHref(item.resume_pdf_url)} target="_blank" rel="noreferrer">
+            <a href={apiUrl(item.resume_pdf_url)} target="_blank" rel="noreferrer">
               <FileTextIcon aria-hidden />
               Resume PDF
             </a>

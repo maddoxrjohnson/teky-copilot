@@ -11,6 +11,7 @@ from teky.domain.state import InvalidTransition
 from teky.services.workflow import (
     APPLICATION_REVIEWS,
     OUTREACH_REVIEWS,
+    REASON_LIMIT,
     transition_application,
     transition_outreach,
 )
@@ -195,3 +196,16 @@ async def test_outreach_review_opens_on_pending_review_only(db: AsyncSession) ->
     await transition_outreach(db, draft, OutreachStatus.PENDING_REVIEW)
     [item] = await reviews_for(db, draft.id)
     assert item.kind is OUTREACH_REVIEWS[OutreachStatus.PENDING_REVIEW]
+
+
+async def test_a_long_reason_is_clipped_everywhere_it_lands(db: AsyncSession) -> None:
+    app = await make_application(db, status=ApplicationStatus.TAILORED)
+    reason = "the form said: " + "x" * 5000
+
+    await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN, reason=reason)
+
+    assert app.failure_reason is not None
+    assert len(app.failure_reason) == REASON_LIMIT
+    assert app.failure_reason.endswith("...")
+    [item] = await reviews_for(db, app.id)
+    assert item.reason == app.failure_reason

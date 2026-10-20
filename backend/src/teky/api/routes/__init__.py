@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from teky.api.routes import (
+    analytics,
     applications,
     companies,
     contacts,
@@ -30,5 +31,6 @@ for module in (
     ingest,
     settings,
     copilot,
+    analytics,
 ):
     api_router.include_router(module.router)

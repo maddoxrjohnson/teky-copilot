@@ -7,11 +7,11 @@ from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.cli import main
+from teky.cli import demo_database_url, main
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import Application
 from teky.ingest.gmail import SCOPES, load_credentials
-from teky.ingest.tokens import TokenCipher
+from teky.ingest.tokens import TokenCipher, load_token, save_token
 
 
 def test_render_resume_prints_latex(
@@ -45,7 +45,7 @@ async def test_auth_gmail_stores_the_token_encrypted(
     committed: async_sessionmaker[AsyncSession],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    keyed = settings.model_copy(update={"secret_key": SecretStr("k")})
+    keyed = settings.model_copy(update={"secret_key": SecretStr("a long enough test key")})
     granted = Credentials(  # type: ignore[no-untyped-call]
         token="access", refresh_token="refresh", client_id="c", client_secret="s", scopes=SCOPES
     )
@@ -75,6 +75,7 @@ async def test_seed_demo_seeds_once(
             "artifacts_dir": tmp_path,
             "tectonic_bin": str(tmp_path / "no-tectonic"),
             "resume_path": REPO_ROOT / "resume/example.yaml",
+            "demo": True,
         }
     )
     monkeypatch.setattr("teky.cli.get_settings", lambda: no_tex)
@@ -85,7 +86,7 @@ async def test_seed_demo_seeds_once(
 
     assert capsys.readouterr().out == "Demo data seeded.\nDemo data is already there.\n"
     async with committed() as session:
-        assert await session.scalar(select(func.count()).select_from(Application)) == 5
+        assert await session.scalar(select(func.count()).select_from(Application)) == 17
 
 
 def test_seed_demo_refuses_prod(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> None:
@@ -94,3 +95,44 @@ def test_seed_demo_refuses_prod(monkeypatch: pytest.MonkeyPatch, settings: Setti
     monkeypatch.setattr("sys.argv", ["teky", "seed-demo"])
     with pytest.raises(SystemExit, match="prod"):
         main()
+
+
+def test_the_demo_gets_a_database_of_its_own(settings: Settings) -> None:
+    real = settings.model_copy(update={"database_url": "postgresql+asyncpg://u:p@db:5432/teky"})
+    assert demo_database_url(real) == "postgresql+asyncpg://u:p@db:5432/teky_demo"
+    already = real.model_copy(update={"database_url": "postgresql+asyncpg://u:p@db/teky_demo"})
+    assert demo_database_url(already).endswith("/teky_demo")
+
+
+def test_rotate_needs_the_previous_key(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> None:
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "secrets", "rotate"])
+    with pytest.raises(SystemExit, match="TEKY_PREVIOUS_SECRET_KEY"):
+        main()
+
+
+@pytest.mark.db
+async def test_rotate_reencrypts_stored_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    old = settings.model_copy(update={"secret_key": SecretStr("the key from last year")})
+    async with committed() as session, session.begin():
+        await save_token(session, TokenCipher(old), "gmail", "refresh", ["scope"])
+    new = settings.model_copy(
+        update={
+            "secret_key": SecretStr("the key for this year"),
+            "previous_secret_key": SecretStr("the key from last year"),
+        }
+    )
+    monkeypatch.setattr("teky.cli.get_settings", lambda: new)
+    monkeypatch.setattr("sys.argv", ["teky", "secrets", "rotate"])
+
+    await asyncio.to_thread(main)
+
+    assert capsys.readouterr().out.startswith("Re-encrypted 1 stored token.")
+    only_new = new.model_copy(update={"previous_secret_key": None})
+    async with committed() as session:
+        assert await load_token(session, TokenCipher(only_new), "gmail") == "refresh"

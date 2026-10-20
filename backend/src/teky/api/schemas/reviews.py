@@ -42,6 +42,9 @@ class OutreachSubject(BaseModel):
     # Where an approved email goes: the address as it was when drafted or last saved.
     to_email: str | None
     status: OutreachStatus
+    # Why an email can't be approved straight from the queue: the check flagged something or
+    # the address moved, and the drawer is where those get acknowledged or fixed.
+    approval_blocker: str | None
 
 
 type ReviewSubject = Annotated[ApplicationSubject | OutreachSubject, Field(discriminator="type")]

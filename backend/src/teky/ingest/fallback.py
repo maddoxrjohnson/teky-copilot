@@ -15,15 +15,17 @@ from teky.ingest.parsers.common import (
     text_lines,
 )
 from teky.llm.base import LLM
+from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 
 MAX_EMAIL_CHARS = 40_000
 
-SYSTEM = """\
+SYSTEM = f"""\
 You read job alert emails and list the job postings they contain.
 Only report postings actually present in the email; never invent or complete missing details.
 Skip ads for courses, premium upgrades, career events and anything that is not a single job.
 For url, copy the link given for that posting from the LINKS section exactly, or leave it null.
-"""
+
+{UNTRUSTED_NOTE}"""
 
 
 class ExtractedJob(BaseModel):
@@ -49,7 +51,7 @@ async def extract_with_llm(
     )[:MAX_EMAIL_CHARS]
     result = await llm.structured(
         system=SYSTEM,
-        messages=[{"role": "user", "content": prompt}],
+        messages=[{"role": "user", "content": untrusted(prompt, source="email")}],
         schema=ExtractedJobs,
         model=model,
         cache_system=True,

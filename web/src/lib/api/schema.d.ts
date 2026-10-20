@@ -199,6 +199,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/applications/{application_id}/outcome": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Patch Outcome
+     * @description Record what the company came back with; only a submitted application has one.
+     */
+    patch: operations["patch_outcome_api_applications__application_id__outcome_patch"];
+    trace?: never;
+  };
   "/api/applications/{application_id}/prepared": {
     parameters: {
       query?: never;
@@ -810,10 +830,56 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/analytics": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Analytics
+     * @description The funnel, response rates and weekly activity from `start` through `end` (UTC days, both
+     *     included). Defaults to the last 90 days.
+     */
+    get: operations["get_analytics_api_analytics_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** Analytics */
+    Analytics: {
+      /**
+       * Start
+       * Format: date
+       */
+      start: string;
+      /**
+       * End
+       * Format: date
+       */
+      end: string;
+      kpis: components["schemas"]["Kpis"];
+      /** Funnel */
+      funnel: components["schemas"]["FunnelStage"][];
+      /** By Platform */
+      by_platform: components["schemas"]["RateRow"][];
+      /** By Resume */
+      by_resume: components["schemas"]["RateRow"][];
+      /** By Outreach Kind */
+      by_outreach_kind: components["schemas"]["RateRow"][];
+      time_to_response: components["schemas"]["TimeToResponse"];
+      /** Weekly */
+      weekly: components["schemas"]["WeekActivity"][];
+    };
     /** Answer */
     Answer: {
       /** Field Key */
@@ -862,15 +928,16 @@ export interface components {
      * @enum {string}
      */
     ApplicationChannel: "ats" | "copilot";
-    /** ApplicationCreate */
+    /**
+     * ApplicationCreate
+     * @description The channel comes from the job, so no client can send a board-only job down the ATS path.
+     */
     ApplicationCreate: {
       /**
        * Job Id
        * Format: uuid
        */
       job_id: string;
-      /** @default ats */
-      channel: components["schemas"]["ApplicationChannel"];
     };
     /** ApplicationExists */
     ApplicationExists: {
@@ -897,16 +964,15 @@ export interface components {
       channel: components["schemas"]["ApplicationChannel"];
       /** Resume Version Id */
       resume_version_id: string | null;
-      /** Answers */
-      answers: {
-        [key: string]: unknown;
-      };
       /** Failure Reason */
       failure_reason: string | null;
       /** Submitted At */
       submitted_at: string | null;
       /** Applied At */
       applied_at: string | null;
+      outcome: components["schemas"]["ApplicationOutcome"];
+      /** Outcome At */
+      outcome_at: string | null;
       /**
        * Created At
        * Format: date-time
@@ -919,6 +985,11 @@ export interface components {
       updated_at: string;
       job: components["schemas"]["JobSummary"];
     };
+    /**
+     * ApplicationOutcome
+     * @enum {string}
+     */
+    ApplicationOutcome: "none" | "rejected" | "interview" | "offer";
     /**
      * ApplicationStatus
      * @enum {string}
@@ -1378,6 +1449,13 @@ export interface components {
       /** Missing Required */
       missing_required: number;
     };
+    /** FunnelStage */
+    FunnelStage: {
+      /** Stage */
+      stage: string;
+      /** Count */
+      count: number;
+    };
     /** Health */
     Health: {
       /**
@@ -1627,6 +1705,29 @@ export interface components {
       /** Fit Score */
       fit_score: number | null;
     };
+    /** Kpis */
+    Kpis: {
+      /** Jobs Discovered */
+      jobs_discovered: number;
+      /** Applications */
+      applications: number;
+      /** Submitted */
+      submitted: number;
+      /** Responses */
+      responses: number;
+      /** Interviews */
+      interviews: number;
+      /** Offers */
+      offers: number;
+      /** Response Rate */
+      response_rate: number | null;
+      /** Outreach Sent */
+      outreach_sent: number;
+      /** Outreach Replied */
+      outreach_replied: number;
+      /** Outreach Reply Rate */
+      outreach_reply_rate: number | null;
+    };
     /** Link */
     Link: {
       /** Label */
@@ -1698,6 +1799,12 @@ export interface components {
       title?: string | null;
       /** Company */
       company?: string | null;
+    };
+    /** OutcomePatch */
+    OutcomePatch: {
+      outcome: components["schemas"]["ApplicationOutcome"];
+      /** Note */
+      note?: string | null;
     };
     /** Outreach */
     Outreach: {
@@ -1866,6 +1973,8 @@ export interface components {
       /** To Email */
       to_email: string | null;
       status: components["schemas"]["OutreachStatus"];
+      /** Approval Blocker */
+      approval_blocker: string | null;
     };
     /**
      * PageField
@@ -2241,6 +2350,17 @@ export interface components {
       /** Rank Reason */
       rank_reason: string;
     };
+    /** RateRow */
+    RateRow: {
+      /** Key */
+      key: string;
+      /** Total */
+      total: number;
+      /** Responded */
+      responded: number;
+      /** Rate */
+      rate: number | null;
+    };
     /** RecipientOut */
     RecipientOut: {
       /**
@@ -2259,6 +2379,15 @@ export interface components {
       linkedin_url: string | null;
       /** Company Name */
       company_name: string;
+    };
+    /** ResponseBucket */
+    ResponseBucket: {
+      /** Label */
+      label: string;
+      /** Applications */
+      applications: number;
+      /** Outreach */
+      outreach: number;
     };
     /** ResumeVersionOut */
     ResumeVersionOut: {
@@ -2357,21 +2486,8 @@ export interface components {
     SettingsOut: {
       /** Env */
       env: string;
-      /**
-       * Review Mode Apply
-       * @enum {string}
-       */
-      review_mode_apply: "all" | "low_confidence" | "none";
-      /**
-       * Review Mode Email
-       * @enum {string}
-       */
-      review_mode_email: "all" | "low_confidence" | "none";
-      /**
-       * Review Mode Linkedin
-       * @enum {string}
-       */
-      review_mode_linkedin: "all" | "low_confidence" | "none";
+      /** Demo */
+      demo: boolean;
       /** Apply Dry Run */
       apply_dry_run: boolean;
       /** Apply Min Confidence */
@@ -2489,12 +2605,39 @@ export interface components {
       /** Send Blocker */
       send_blocker: string | null;
     };
+    /** TimeToResponse */
+    TimeToResponse: {
+      /** Application Median Days */
+      application_median_days: number | null;
+      /** Outreach Median Days */
+      outreach_median_days: number | null;
+      /** Buckets */
+      buckets: components["schemas"]["ResponseBucket"][];
+    };
     /** Unanswered */
     Unanswered: {
       /** Field Key */
       field_key: string;
       /** Reason */
       reason: string;
+    };
+    /** WeekActivity */
+    WeekActivity: {
+      /**
+       * Week Start
+       * Format: date
+       */
+      week_start: string;
+      /** Discovered */
+      discovered: number;
+      /** Submitted */
+      submitted: number;
+      /** Responses */
+      responses: number;
+      /** Outreach Sent */
+      outreach_sent: number;
+      /** Replies */
+      replies: number;
     };
     /**
      * Workplace
@@ -3116,6 +3259,59 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PrepareQueued"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  patch_outcome_api_applications__application_id__outcome_patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        application_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OutcomePatch"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApplicationOut"];
         };
       };
       /** @description Not Found */
@@ -5094,6 +5290,56 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_analytics_api_analytics_get: {
+    parameters: {
+      query?: {
+        start?: string | null;
+        end?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Analytics"];
         };
       };
       /** @description Not Found */

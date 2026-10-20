@@ -16,6 +16,8 @@ pytestmark = pytest.mark.db
 
 async def test_create_application(client: httpx.AsyncClient, db: AsyncSession) -> None:
     job = await make_job(db)
+    job.ats_job_id = "4012345"
+    await db.flush()
     resp = await client.post("/api/applications", json={"job_id": str(job.id)})
     assert resp.status_code == 201
     body = resp.json()
@@ -29,19 +31,20 @@ async def test_create_application(client: httpx.AsyncClient, db: AsyncSession) -
     assert [(e["kind"], e["payload"]) for e in events] == [("created", {"job_id": str(job.id)})]
 
 
-async def test_create_application_with_channel(client: httpx.AsyncClient, db: AsyncSession) -> None:
-    job = await make_job(db)
-    resp = await client.post(
-        "/api/applications", json={"job_id": str(job.id), "channel": "copilot"}
-    )
-    assert resp.json()["channel"] == "copilot"
-
-
-async def test_create_application_rejects_unknown_channel(
+async def test_a_job_with_no_ats_posting_goes_to_the_copilot(
     client: httpx.AsyncClient, db: AsyncSession
 ) -> None:
     job = await make_job(db)
-    resp = await client.post("/api/applications", json={"job_id": str(job.id), "channel": "fax"})
+    assert job.ats_job_id is None
+    resp = await client.post("/api/applications", json={"job_id": str(job.id)})
+    assert resp.json()["channel"] == "copilot"
+
+
+async def test_the_client_cannot_pick_the_channel(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    job = await make_job(db)
+    resp = await client.post("/api/applications", json={"job_id": str(job.id), "channel": "ats"})
     assert resp.status_code == 422
     assert resp.json()["code"] == "validation_error"
 

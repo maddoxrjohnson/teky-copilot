@@ -153,7 +153,7 @@ def test_non_alerts_are_not_detected(sender: str, subject: str) -> None:
         (linkedin.job_id, "https://notlinkedin.com/jobs/view/4012345678/", None),
         (indeed.job_id, "https://www.indeed.com/rc/clk?jk=ABCDEF0123456789&from=ja", "abcdef0123456789"),  # noqa: E501
         (indeed.job_id, "https://www.indeed.com/viewjob?jk=nothex", None),
-        (handshake.job_id, "https://northfield.joinhandshake.com/jobs/123?ref=email", "123"),
+        (handshake.job_id, "https://nsu.joinhandshake.com/jobs/123?ref=email", "123"),
         (handshake.job_id, "https://app.joinhandshake.com/stu/employers/55120", None),
         (hiringcafe.job_id, "https://hiring.cafe/viewjob/k3x9q2m7p1?utm_source=x", "k3x9q2m7p1"),
         (hiringcafe.job_id, "https://hiring.cafe/?searchState=%7B%7D", None),

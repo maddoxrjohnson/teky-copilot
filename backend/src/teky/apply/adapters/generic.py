@@ -3,6 +3,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
+from urllib.parse import urlsplit
 
 import structlog
 from playwright.async_api import Error as PlaywrightError
@@ -98,7 +99,11 @@ class GenericAdapter:
         return url
 
     async def open(self, page: Page, url: str) -> None:
-        await page.goto(self.application_url(url), wait_until="domcontentloaded")
+        target = self.application_url(url)
+        # The URL came from an email or a scraped page; file: or javascript: must never load.
+        if urlsplit(target).scheme not in ("http", "https"):
+            raise ValueError(f"refusing to open {target!r}: not an http(s) URL")
+        await page.goto(target, wait_until="domcontentloaded")
         if self.form_selector:
             await page.locator(self.form_selector).first.wait_for(state="attached")
             return

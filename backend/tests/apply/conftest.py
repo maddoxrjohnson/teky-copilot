@@ -8,7 +8,7 @@ from playwright.async_api import Error as PlaywrightError
 from teky.apply.browser import launch_browser, new_context
 from teky.apply.profile import Profile, load_profile
 from teky.resume.models import MasterResume, load_master
-from tests.apply.mock_ats import MockATS
+from tests.apply.mock_ats import LOCAL, MockATS
 from tests.resume.canned import FIXTURES, MASTER
 
 
@@ -52,7 +52,7 @@ async def browser() -> AsyncIterator[Browser]:
 
 @pytest.fixture
 async def page(browser: Browser) -> AsyncIterator[Page]:
-    context = await new_context(browser)
+    context = await new_context(browser, allowed_hosts=LOCAL)
     page = await context.new_page()
     page.set_default_timeout(5000)
     yield page

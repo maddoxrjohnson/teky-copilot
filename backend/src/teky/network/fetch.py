@@ -3,7 +3,7 @@ from urllib.robotparser import RobotFileParser
 import httpx
 import structlog
 
-from teky.http import BlockedHostError, is_blocked_host
+from teky.http import RefusedHost, is_blocked_host
 
 log = structlog.get_logger()
 
@@ -34,7 +34,7 @@ class PageFetcher:
         robots = RobotFileParser(f"{origin}/robots.txt")
         try:
             response = await self.http.get(f"{origin}/robots.txt")
-        except (httpx.HTTPError, BlockedHostError) as exc:
+        except (httpx.HTTPError, RefusedHost) as exc:
             # Unreachable robots.txt means the site may be struggling; stay away, as crawlers do.
             log.info("contacts.robots_failed", origin=origin, error=str(exc))
             robots.parse(_DISALLOW_ALL)
@@ -50,7 +50,7 @@ class PageFetcher:
     async def get(self, url: str | httpx.URL) -> httpx.Response | None:
         try:
             response = await self._follow(httpx.URL(url))
-        except (httpx.HTTPError, httpx.InvalidURL, BlockedHostError) as exc:
+        except (httpx.HTTPError, httpx.InvalidURL, RefusedHost) as exc:
             log.info("contacts.fetch_failed", url=str(url), error=str(exc))
             return None
         if response is None:

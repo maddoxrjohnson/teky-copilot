@@ -104,7 +104,8 @@ async def test_failed_compiles_are_not_cached(tmp_path: Path) -> None:
 async def test_timeout_kills_tectonic(tmp_path: Path) -> None:
     pid_file = tmp_path / "pid"
     binary, _ = fake_tectonic(tmp_path, f"echo $$ > {pid_file}\nexec sleep 30\n")
-    compiler = Compiler(tmp_path / "artifacts", tectonic_bin=binary, timeout=0.5)
+    # Room for a loaded machine to start the shell and write its pid before the timeout.
+    compiler = Compiler(tmp_path / "artifacts", tectonic_bin=binary, timeout=3)
 
     with pytest.raises(CompileError, match="timed out"):
         await compiler("x")

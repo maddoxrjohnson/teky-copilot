@@ -8,8 +8,8 @@ contact:
   phone: (555) 014-2290
   location: Columbus, OH
   links:
-    - label: github.com/jrivera-dev
-      url: https://github.com/jrivera-dev
+    - label: github.com/jordan-rivera-example
+      url: https://github.com/jordan-rivera-example
     - label: linkedin.com/in/jordan-rivera-example
       url: https://www.linkedin.com/in/jordan-rivera-example
 
@@ -124,8 +124,8 @@ projects:
     name: LedgerLite
     tech: [TypeScript, React, Node.js, PostgreSQL]
     link:
-      label: github.com/jrivera-dev/ledgerlite
-      url: https://github.com/jrivera-dev/ledgerlite
+      label: github.com/jordan-rivera-example/ledgerlite
+      url: https://github.com/jordan-rivera-example/ledgerlite
     bullets:
       - id: proj.ledgerlite.1
         text: >-
@@ -142,8 +142,8 @@ projects:
     name: TinyKV
     tech: [Rust, gRPC]
     link:
-      label: github.com/jrivera-dev/tinykv
-      url: https://github.com/jrivera-dev/tinykv
+      label: github.com/jordan-rivera-example/tinykv
+      url: https://github.com/jordan-rivera-example/tinykv
     bullets:
       - id: proj.tinykv.1
         text: >-

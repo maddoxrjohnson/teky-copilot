@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import anyio
@@ -9,6 +10,7 @@ from teky.config import REPO_ROOT, Settings
 from teky.db.base import Base
 from teky.db.models import (
     Application,
+    Company,
     Contact,
     Event,
     Job,
@@ -23,6 +25,7 @@ from teky.domain.outreach import OutreachKind, OutreachStatus
 from teky.resume.models import TailoredSnapshot, load_master
 from teky.resume.pdf import page_count
 from teky.services import demo
+from teky.services.analytics import build_analytics
 from teky.services.demo import DemoRefused, seed_demo
 from tests.resume.samples import blank_pdf, tectonic_copying
 
@@ -39,6 +42,7 @@ def demo_settings(settings: Settings, tmp_path: Path) -> Settings:
             "artifacts_dir": tmp_path / "artifacts",
             "tectonic_bin": tectonic,
             "resume_path": EXAMPLE,
+            "demo": True,
         }
     )
 
@@ -59,7 +63,12 @@ async def _counts(db: AsyncSession) -> dict[str, int]:
 
 
 async def _by_status(db: AsyncSession) -> dict[ApplicationStatus, Application]:
-    return {app.status: app for app in await db.scalars(select(Application))}
+    """The applications seeded for the queues, one per status; the history is left out."""
+    history = {company for company, *_ in demo.HISTORY}
+    apps = await db.scalars(
+        select(Application).join(Job).join(Company).where(Company.name.not_in(history))
+    )
+    return {app.status: app for app in apps}
 
 
 @pytest.mark.usefixtures("readable")
@@ -67,7 +76,7 @@ async def test_seeds_a_dashboards_worth_of_data(db: AsyncSession, demo_settings:
     assert await seed_demo(db, demo_settings)
 
     jobs = list(await db.scalars(select(Job)))
-    assert len(jobs) == 7
+    assert len(jobs) == len(demo.LISTINGS) + len(demo.HISTORY)
     assert all(job.fit_score is not None for job in jobs)
     apps = await _by_status(db)
     assert set(apps) == {
@@ -104,8 +113,8 @@ async def test_seeds_a_dashboards_worth_of_data(db: AsyncSession, demo_settings:
         [
             *[OutreachStatus.PENDING_REVIEW] * 3,
             OutreachStatus.SCHEDULED,
-            OutreachStatus.SENT,
-            OutreachStatus.REPLIED,
+            *[OutreachStatus.SENT] * 3,
+            *[OutreachStatus.REPLIED] * 4,
             OutreachStatus.BOUNCED,
         ]
     )
@@ -115,8 +124,8 @@ async def test_seeds_a_dashboards_worth_of_data(db: AsyncSession, demo_settings:
     approved = await db.scalar(
         select(func.count()).where(ReviewItem.status == ReviewStatus.APPROVED)
     )
-    # Two applications, and the four emails that got past review.
-    assert approved == 6
+    # Two applications and four emails, then the history's applications and emails.
+    assert approved == 6 + len(demo.HISTORY) + len(demo.HISTORY_OUTREACH)
     assert {c.kind for c in await db.scalars(select(Contact))} == set(ContactKind) - {
         ContactKind.OTHER
     }
@@ -144,6 +153,32 @@ async def test_seeds_a_dashboards_worth_of_data(db: AsyncSession, demo_settings:
     for form in forms.values():
         assert form.screenshot_path is not None
         assert (await anyio.Path(form.screenshot_path).read_bytes()).startswith(b"\x89PNG")
+
+
+@pytest.mark.usefixtures("readable")
+async def test_the_history_gives_analytics_something_to_show(
+    db: AsyncSession, demo_settings: Settings
+) -> None:
+    assert await seed_demo(db, demo_settings)
+
+    today = datetime.now(UTC).date()
+    report = await build_analytics(db, today - timedelta(days=90), today)
+    kpis = report.kpis
+    assert kpis.submitted == len(demo.HISTORY) + 1
+    assert (kpis.interviews, kpis.offers) == (3, 1)
+    assert kpis.responses == 7
+    assert kpis.outreach_replied == 4
+    assert {row.key for row in report.by_platform} >= {"linkedin", "handshake", "indeed"}
+    # The story the page tells: reworded resumes against ones that kept the master's wording.
+    by_resume = {row.key: row for row in report.by_resume}
+    tailored = sum(1 for *_, rewrote, _, _ in demo.HISTORY if rewrote)
+    assert by_resume["tailored"].total == tailored
+    assert by_resume["master"].total == kpis.submitted - tailored
+    assert sum(week.submitted for week in report.weekly) == kpis.submitted
+    assert report.time_to_response.application_median_days is not None
+    # Every history job is closed, so the open job list stays the queue's seven.
+    open_jobs = await db.scalar(select(func.count()).where(Job.closed_at.is_(None)))
+    assert open_jobs == len(demo.LISTINGS) - 1
 
 
 async def test_seeding_twice_changes_nothing(db: AsyncSession, demo_settings: Settings) -> None:
@@ -187,6 +222,12 @@ async def test_without_tectonic_the_resume_is_a_placeholder(
     assert page_count(Path(version.pdf_path)) == 1
     assert not version.verified
     assert version.tailored is not None
+
+
+async def test_refuses_to_seed_outside_demo_mode(db: AsyncSession, demo_settings: Settings) -> None:
+    with pytest.raises(DemoRefused, match="TEKY_DEMO"):
+        await seed_demo(db, demo_settings.model_copy(update={"demo": False}))
+    assert await db.scalar(select(func.count()).select_from(Job)) == 0
 
 
 async def test_refuses_to_seed_prod(db: AsyncSession, demo_settings: Settings) -> None:

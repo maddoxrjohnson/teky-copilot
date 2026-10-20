@@ -1,6 +1,6 @@
 // A port of backend/src/teky/apply/extract_fields.js, limited to the one form or dialog the user
 // has open, plus the clean-up normalize_fields does on the Python side.
-import type { FieldKind, FieldValue, FormField } from "../types";
+import type { FieldKind, FieldValue, FormField, PageContext } from "../types";
 
 export const CONTROLS = "input, select, textarea";
 const SKIPPED_TYPES = new Set(["hidden", "submit", "button", "reset", "image", "password"]);
@@ -14,7 +14,7 @@ const KINDS: Record<string, FieldKind> = {
   radio: "radio",
   checkbox: "checkbox",
 };
-const DIALOGS = "dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]";
+export const DIALOGS = "dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]";
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
@@ -431,7 +431,7 @@ const COMPANY =
   "[class*=company-name], [class*=companyName], [data-testid*=company], [class*=employer]";
 
 // Just enough of the page to pick the right packet: its address, the posting title and company.
-export function pageContext(): { url: string; title: string | null; company: string | null } {
+export function pageContext(): PageContext {
   const heading = [...document.querySelectorAll("h1")].find((h) => shown(h) && textOf(h));
   const company = [...document.querySelectorAll(COMPANY)].find((n) => shown(n) && textOf(n));
   return {

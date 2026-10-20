@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { NativeSelect } from "@/components/ui/native-select";
 import type { OutreachDraft, OutreachKind, RankedContact } from "@/lib/api/types";
 import { useCompanyContacts, useDiscoverContacts, useDraftOutreach } from "@/lib/queries/contacts";
 import { useOutreachDrafts } from "@/lib/queries/outreach-drafts";
@@ -215,11 +216,10 @@ function DraftButton({
           </DialogHeader>
           <div className="space-y-1.5">
             <Label htmlFor={selectId}>Kind of message</Label>
-            <select
+            <NativeSelect
               id={selectId}
               value={kind}
               onChange={(event) => setKind(event.target.value as OutreachKind)}
-              className="border-input focus-visible:border-ring focus-visible:ring-ring/50 dark:bg-input/30 h-8 w-full rounded-lg border bg-transparent px-2 text-sm outline-none focus-visible:ring-3"
             >
               {DRAFTABLE.map((option) => {
                 const why = unavailable(contact, option);
@@ -230,7 +230,7 @@ function DraftButton({
                   </option>
                 );
               })}
-            </select>
+            </NativeSelect>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>

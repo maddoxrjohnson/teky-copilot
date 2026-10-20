@@ -5,17 +5,16 @@ are the dashboard's, and only answer requests from it.
 """
 
 import uuid
-from pathlib import Path
 from typing import Annotated
 
-import anyio
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 
 from teky.api.deps import LLMDep, SessionDep, SettingsDep
 from teky.api.errors import get_or_404
+from teky.api.files import artifact_file
 from teky.api.schemas.common import ErrorBody
 from teky.api.schemas.copilot import (
     AnswersOut,
@@ -62,20 +61,8 @@ async def current_pairing(
 PairingDep = Annotated[CopilotPairing, Depends(current_pairing)]
 
 
-def from_dashboard(request: Request, settings: SettingsDep) -> None:
-    # Browsers always send Origin on cross-site and extension requests, so another site or
-    # extension can't mint a token or mark things submitted. Requiring JSON on writes forces a
-    # CORS preflight, so a plain cross-site form post never reaches the handler either.
-    origin = request.headers.get("origin")
-    if origin is not None and origin != settings.web_origin:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "only the Teky dashboard can do this")
-    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if request.method == "POST" and content_type != "application/json":
-        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "send application/json")
-
-
+# Only the dashboard's origin gets through to these; api.security.SameOrigin enforces it.
 dashboard = APIRouter(
-    dependencies=[Depends(from_dashboard)],
     responses={
         status.HTTP_403_FORBIDDEN: {"model": ErrorBody},
         status.HTTP_415_UNSUPPORTED_MEDIA_TYPE: {"model": ErrorBody},
@@ -191,13 +178,13 @@ async def resume_pdf(
     session: SessionDep, settings: SettingsDep, _: PairingDep, application_id: uuid.UUID
 ) -> FileResponse:
     item = await copilot.queued_application(session, application_id)
-    if item.pdf_path is None or not await anyio.Path(item.pdf_path).is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"application {application_id} has no PDF")
+    missing = f"application {application_id} has no PDF"
+    path = await artifact_file(settings, item.pdf_path, missing)
     try:
         filename = f"{load_profile(settings.profile_path).full_name} Resume.pdf"
     except ProfileError:
-        filename = Path(item.pdf_path).name
-    return FileResponse(item.pdf_path, media_type="application/pdf", filename=filename)
+        filename = path.name
+    return FileResponse(path, media_type="application/pdf", filename=filename)
 
 
 @extension.post("/applications/{application_id}/filled", status_code=status.HTTP_204_NO_CONTENT)

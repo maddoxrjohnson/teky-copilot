@@ -27,8 +27,10 @@ from teky.apply.escalation import decide
 from teky.apply.form import FormField
 from teky.apply.profile import Schema, load_profile
 from teky.config import Settings
+from teky.db.locks import Lock
 from teky.db.models import Application, Company, Job, PreparedForm, ResumeVersion, ReviewItem
 from teky.domain.applications import ApplicationStatus
+from teky.domain.clock import day_start
 from teky.domain.enums import ApplicationChannel, EntityType, ReviewKind, ReviewStatus
 from teky.domain.state import InvalidTransition
 from teky.llm.base import LLM
@@ -46,9 +48,6 @@ PREPARABLE = frozenset(
 # Answers can be edited while a person still has to approve them.
 EDITABLE = frozenset({ApplicationStatus.PENDING_REVIEW, ApplicationStatus.NEEDS_HUMAN})
 DRY_RUN_REASON = "dry run: ready to submit"
-# Any constant works; it only has to be the same for every worker taking a submit slot.
-_DAILY_CAP_LOCK = 0x7E4B_0001
-_REASON_LIMIT = 1000
 # Beyond the apply deadline, how long a submit may sit in flight before it's taken as dead.
 _STUCK_AFTER = timedelta(minutes=10)
 
@@ -132,8 +131,7 @@ def _dump(items: Sequence[Schema]) -> list[dict[str, Any]]:
 
 
 def _summary(blockers: Sequence[Blocker]) -> str:
-    text = "; ".join(b.detail for b in blockers)
-    return text if len(text) <= _REASON_LIMIT else text[: _REASON_LIMIT - 3] + "..."
+    return "; ".join(b.detail for b in blockers)
 
 
 async def get_prepared(session: AsyncSession, application_id: uuid.UUID) -> PreparedForm | None:
@@ -228,7 +226,7 @@ async def prepare_application(
             record_event(
                 session, EntityType.APPLICATION, app.id, "prepare_failed", {"reason": reason}
             )
-            await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, reason[:_REASON_LIMIT])
+            await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, reason)
         return None
 
     async with sessionmaker() as session, session.begin():
@@ -424,11 +422,6 @@ async def edit_answers(
     return form
 
 
-def day_start(now: datetime, zone: ZoneInfo) -> datetime:
-    local = now.astimezone(zone)
-    return local.replace(hour=0, minute=0, second=0, microsecond=0)
-
-
 async def submitted_today(session: AsyncSession, zone: ZoneInfo, now: datetime) -> int:
     """Submit clicks since local midnight, confirmed or not, plus today's submits in flight,
     which may yet click."""
@@ -480,7 +473,7 @@ async def _not_ready(
             "the form wasn't filled in when it was prepared, so nothing reviewed would be sent; "
             "prepare it again"
         )
-    if settings.review_mode_apply == "all" and not await _approved_in_review(session, app, form):
+    if not await _approved_in_review(session, app, form):
         return "the prepared form was never approved in review"
     return None
 
@@ -496,7 +489,7 @@ async def _start_submit(
     """Take a submit slot for the application and return its form, or the outcome when there's
     nothing to do, or why a person has to look first."""
     # Serializes every submit's count-then-claim, so two workers can't both take the last slot.
-    await session.execute(select(func.pg_advisory_xact_lock(_DAILY_CAP_LOCK)))
+    await session.execute(select(func.pg_advisory_xact_lock(Lock.APPLY_DAILY_CAP)))
     await session.refresh(app, with_for_update=True)
     if app.channel is not ApplicationChannel.ATS or app.status is not ApplicationStatus.APPROVED:
         return SubmitOutcome.SKIPPED
@@ -578,9 +571,7 @@ async def _interrupted(
 async def _hand_over(session: AsyncSession, app: Application, reason: str) -> None:
     if app.applied_at is not None:
         reason += "; it failed after clicking submit, so check whether it went through"
-    await transition_application(
-        session, app, ApplicationStatus.NEEDS_HUMAN, reason=reason[:_REASON_LIMIT]
-    )
+    await transition_application(session, app, ApplicationStatus.NEEDS_HUMAN, reason=reason)
 
 
 async def recover_stuck_submits(
@@ -656,7 +647,7 @@ async def _refill_and_submit(
             )
             problems = _refill_problems(fields, current, sheet, report)
             problems += await adapter.detect_blockers(page)
-        if problems or settings.apply_dry_run:
+        if problems or settings.apply_dry_run or settings.demo:
             shot = await workspace.screenshot("dry-run" if not problems else "refill")
             reason = "; ".join(problems) if problems else DRY_RUN_REASON
             await _finish(
@@ -739,7 +730,7 @@ async def _finish(
             payload | {"screenshot": str(screenshot) if screenshot else None},
         )
         to = ApplicationStatus.SUBMITTED if reason is None else ApplicationStatus.NEEDS_HUMAN
-        await transition_application(session, app, to, reason=reason and reason[:_REASON_LIMIT])
+        await transition_application(session, app, to, reason=reason)
 
 
 async def due_for_submit(

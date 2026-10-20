@@ -193,6 +193,18 @@ async def test_approving_an_email_schedules_it(
     assert patch.json()["code"] == "draft_locked"
 
 
+async def test_a_subject_with_a_line_break_is_refused(
+    client: httpx.AsyncClient, llm: FakeLLM, db: AsyncSession
+) -> None:
+    out = await draft(client, llm, db)
+
+    resp = await client.patch(
+        f"/api/outreach-drafts/{out['id']}", json={"subject": "Hi\r\nBcc: eve@example.test"}
+    )
+
+    assert resp.status_code == 422
+
+
 async def test_an_email_with_warnings_needs_them_acknowledged(
     client: httpx.AsyncClient, llm: FakeLLM, db: AsyncSession
 ) -> None:

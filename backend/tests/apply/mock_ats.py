@@ -10,6 +10,8 @@ from urllib.parse import parse_qs, urlsplit
 PAGES = Path(__file__).parents[1] / "fixtures" / "ats_pages"
 
 _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
+# The browser refuses private addresses unless they are allowed, and the mock serves on loopback.
+LOCAL = frozenset({"127.0.0.1"})
 
 
 @dataclass(frozen=True, slots=True)

@@ -63,6 +63,8 @@ BODY = (
 )
 FOLLOW_UP = "Hi Ada,\n\nFollowing up on my note about the role. Is a short call possible?\n\nJordan"
 
+NOTE_CHARS = Outreach().connection_note_chars
+
 
 def prefs(cap: int = 5, follow_up_days: int = 5) -> Preferences:
     return Preferences(
@@ -149,7 +151,7 @@ class Harness:
             llm=llm,
             master=self.master,
             settings=self.settings,
-            prefs=prefs(),
+            note_chars=NOTE_CHARS,
         )
 
     async def approve(self, draft: OutreachDraft, *, cap: int = 5) -> OutreachDraft:
@@ -261,7 +263,7 @@ class TestEditing:
             body=draft.body.replace("Cobalt Labs", "Google"),
             master=h.master,
             settings=h.settings,
-            prefs=prefs(),
+            note_chars=NOTE_CHARS,
         )
 
         assert draft.violations == ["names not in the resume: Google"]
@@ -281,7 +283,7 @@ class TestEditing:
                 body=None,
                 master=h.master,
                 settings=h.settings,
-                prefs=prefs(),
+                note_chars=NOTE_CHARS,
             )
 
 
@@ -405,6 +407,25 @@ class TestSending:
 
         assert (await h.send()).outcomes == {draft.id: SendOutcome.CANCELLED}
         assert h.gmail.sent == []
+
+    async def test_a_draft_that_cannot_become_an_email_does_not_hold_up_the_rest(
+        self, h: Harness
+    ) -> None:
+        broken = await setup(h.db)
+        bad = await h.scheduled(broken)
+        good = await h.scheduled()
+        bad.to_email = broken.contact.email = "ada@acme.dev\nBcc: eve@example.test"
+        good.subject = "Backend Engineer\napplication"
+        await h.db.execute(update(OutreachDraft).values(scheduled_for=LATER))
+        await h.db.flush()
+
+        report = await h.send(at=LATER + timedelta(minutes=1))
+
+        assert report.outcomes == {bad.id: SendOutcome.CANCELLED, good.id: SendOutcome.SENT}
+        [(sent, _)] = h.gmail.sent
+        assert sent["Subject"] == "Backend Engineer application"
+        [note] = await h.notes(NotificationKind.OUTREACH_ATTENTION)
+        assert "can't be built" in note.payload["reason"]
 
 
 async def test_two_workers_sending_at_once_send_each_email_once_within_the_cap(
@@ -710,7 +731,7 @@ class TestFollowUps:
             body=FOLLOW_UP,
             master=h.master,
             settings=h.settings,
-            prefs=prefs(),
+            note_chars=NOTE_CHARS,
         )
 
         assert follow_up.subject == "Re: Backend Engineer application"

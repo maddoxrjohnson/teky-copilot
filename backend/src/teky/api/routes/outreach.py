@@ -1,11 +1,11 @@
 import uuid
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from teky.api.deps import LLMDep, SessionDep, SettingsDep
+from teky.api.deps import LLMDep, MasterDep, SessionDep, SettingsDep
 from teky.api.errors import NotFound, get_or_404
 from teky.api.pagination import Limit, Offset, paginate
 from teky.api.schemas.common import Page
@@ -20,8 +20,7 @@ from teky.config import Settings
 from teky.db.models import Application, Contact, OutreachDraft
 from teky.domain.enums import OutreachChannel
 from teky.domain.outreach import OutreachStatus
-from teky.preferences import Preferences, PreferencesMissing, load_preferences
-from teky.resume.models import MasterResume, load_master
+from teky.preferences import Outreach, PreferencesMissing, load_preferences
 from teky.services.outreach import draft_for_application, edit_draft, send_blocker
 
 router = APIRouter(tags=["outreach"])
@@ -29,18 +28,12 @@ router = APIRouter(tags=["outreach"])
 _WITH_RECIPIENT = selectinload(OutreachDraft.contact).selectinload(Contact.company)
 
 
-def _master(settings: Settings) -> MasterResume:
-    if not settings.resume_path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "no master resume; see resume/example.yaml")
-    return load_master(settings.resume_path)
-
-
-def _prefs(settings: Settings) -> Preferences:
-    # Drafting only needs the note length, which has a sensible default.
+def _note_chars(settings: Settings) -> int:
     try:
-        return load_preferences(settings.preferences_path)
+        outreach = load_preferences(settings.preferences_path).outreach
     except PreferencesMissing:
-        return Preferences(titles=["any"])
+        outreach = Outreach()
+    return outreach.connection_note_chars
 
 
 async def _out(session: AsyncSession, draft_id: uuid.UUID) -> OutreachDraftOut:
@@ -60,6 +53,8 @@ async def draft_outreach(
     session: SessionDep,
     settings: SettingsDep,
     llm: LLMDep,
+    *,
+    master: MasterDep,
     application_id: uuid.UUID,
     body: OutreachDraftCreate,
 ) -> OutreachDraftOut:
@@ -73,9 +68,9 @@ async def draft_outreach(
         contact,
         body.kind,
         llm=llm,
-        master=_master(settings),
+        master=master,
         settings=settings,
-        prefs=_prefs(settings),
+        note_chars=_note_chars(settings),
     )
     return await _out(session, draft.id)
 
@@ -107,7 +102,11 @@ async def get_outreach_draft(session: SessionDep, draft_id: uuid.UUID) -> Outrea
 
 @router.patch("/outreach-drafts/{draft_id}")
 async def patch_outreach_draft(
-    session: SessionDep, settings: SettingsDep, draft_id: uuid.UUID, body: OutreachDraftPatch
+    session: SessionDep,
+    settings: SettingsDep,
+    master: MasterDep,
+    draft_id: uuid.UUID,
+    body: OutreachDraftPatch,
 ) -> OutreachDraftOut:
     """Edit the subject or body while the draft waits for review; the check runs again."""
     draft = await get_or_404(session, OutreachDraft, draft_id)
@@ -116,9 +115,9 @@ async def patch_outreach_draft(
         draft,
         subject=body.subject,
         body=body.body,
-        master=_master(settings),
+        master=master,
         settings=settings,
-        prefs=_prefs(settings),
+        note_chars=_note_chars(settings),
     )
     return await _out(session, draft.id)
 

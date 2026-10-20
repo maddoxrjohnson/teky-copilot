@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { makeReviewItem, page } from "@/test/fixtures";
+import { makeAppSettings, makeReviewItem, page } from "@/test/fixtures";
 import { mockApi } from "@/test/msw";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
@@ -34,6 +34,18 @@ describe("AppShell", () => {
       "href",
       "/review",
     );
+  });
+
+  it("says so when running the demo", async () => {
+    server.use(mockApi.get("/api/settings", () => makeAppSettings({ demo: true })));
+    renderWithProviders(<AppShell>content</AppShell>);
+    expect(await screen.findByText(/Demo mode/)).toBeVisible();
+  });
+
+  it("shows no demo banner on a real install", async () => {
+    renderWithProviders(<AppShell>content</AppShell>);
+    expect(await screen.findByRole("link", { name: /pending review/ })).toBeVisible();
+    expect(screen.queryByText(/Demo mode/)).not.toBeInTheDocument();
   });
 
   it("navigates with g-prefixed shortcuts but not while typing", async () => {

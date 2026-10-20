@@ -25,6 +25,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { NativeSelect } from "@/components/ui/native-select";
 import { ApiError } from "@/lib/api/client";
 import type {
   AnswerSource,
@@ -35,7 +36,7 @@ import type {
   FormField,
   PreparedForm,
 } from "@/lib/api/types";
-import { formatDateTime, humanize, timeAgo } from "@/lib/format";
+import { formatDateTime, humanize, plural, timeAgo } from "@/lib/format";
 import {
   ANSWERS_EDITABLE,
   PREPARABLE,
@@ -318,10 +319,6 @@ function FormBlockers({ form, rows }: { form: PreparedForm; rows: Row[] }) {
   );
 }
 
-function plural(count: number, noun: string) {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
-
 function AnswerRow({
   row,
   applicationId,
@@ -573,11 +570,10 @@ function AnswerEditor({
           })}
         </fieldset>
       ) : isChoice ? (
-        <select
+        <NativeSelect
           {...common}
           value={typeof draft === "string" ? draft : ""}
           onChange={(event) => setDraft(event.target.value)}
-          className="border-input focus-visible:border-ring focus-visible:ring-ring/50 dark:bg-input/30 h-8 w-full rounded-lg border bg-transparent px-2 text-sm outline-none focus-visible:ring-3"
         >
           <option value="">Choose…</option>
           {field.options.map((option) => (
@@ -585,7 +581,7 @@ function AnswerEditor({
               {option}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       ) : field.kind === "textarea" ? (
         <Textarea
           {...common}

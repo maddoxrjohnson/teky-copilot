@@ -92,7 +92,9 @@ async def test_only_what_the_profile_and_bank_cant_answer_goes_to_the_llm(
 
     call = llm.calls_for(DraftAnswers)[0]
     assert call.model == "smart"
-    asked = json.loads(call.messages[0]["content"].split("Questions:\n", 1)[1])
+    form = call.messages[0]["content"].split("Questions:\n", 1)[1]
+    assert form.startswith('<untrusted source="application form">')
+    asked = json.loads(form.split("\n", 1)[1].removesuffix("\n</untrusted>"))
     assert [q["key"] for q in asked] == [WHY.key, KUBERNETES.key, TEAM.key, LANGUAGES.key]
     assert JOB_TITLE in call.messages[0]["content"]
     assert "exp.cobalt.1" in call.system

@@ -25,8 +25,7 @@ describe("SettingsView", () => {
     expect(field("Minimum fit")).toHaveTextContent("65%");
     expect(field("Time zone")).toHaveTextContent("America/New_York");
 
-    const linkedin = (await screen.findByText("LinkedIn outreach")).closest("li")!;
-    expect(within(linkedin).getByText("low_confidence")).toBeInTheDocument();
+    expect(await screen.findByText(/Dry run: Teky fills the form/)).toBeInTheDocument();
     expect(field("Checks every")).toHaveTextContent("30 minutes");
     expect(field("LLM key")).toHaveTextContent(/Not set/);
     // The extension's pairing label is the one thing to type into.
@@ -38,12 +37,13 @@ describe("SettingsView", () => {
       mockApi.get("/api/preferences", () =>
         apiError(404, "preferences_missing", "preferences.yaml not found"),
       ),
-      mockApi.get("/api/settings", () => makeAppSettings({ daily_caps: null })),
+      mockApi.get("/api/settings", () => makeAppSettings({ daily_caps: null, outreach: null })),
     );
     renderWithProviders(<SettingsView />);
 
     expect(await screen.findByText(/There is no/)).toHaveTextContent("preferences.yaml");
     expect(await screen.findByText("Unknown until preferences.yaml loads")).toBeInTheDocument();
+    expect(field("Email cap")).toHaveTextContent("Unknown");
   });
 
   it("reports an invalid preferences file", async () => {

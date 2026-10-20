@@ -1,5 +1,5 @@
 import type { Event } from "@/lib/api/types";
-import { formatDateTime, humanize, timeAgo } from "@/lib/format";
+import { formatDateTime, humanize, plural, timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type Line = { title: string; detail?: string; tone?: "bad" | "good"; log?: string };
@@ -28,7 +28,15 @@ function describe(event: Event): Line {
       const rewritten = Array.isArray(p.rewritten) ? p.rewritten.length : 0;
       return {
         title: "Resume tailored",
-        detail: `${rewritten} bullet${rewritten === 1 ? "" : "s"} reworded · ${p.verified ? "verified" : "not verified"}`,
+        detail: `${plural(rewritten, "bullet")} reworded · ${p.verified ? "verified" : "not verified"}`,
+      };
+    }
+    case "outcome_recorded": {
+      const to = text(p.to) ?? "none";
+      return {
+        title: to === "none" ? "Outcome cleared" : `Outcome: ${humanize(to)}`,
+        detail: text(p.note),
+        tone: to === "interview" || to === "offer" ? "good" : undefined,
       };
     }
     case "tailoring_failed":

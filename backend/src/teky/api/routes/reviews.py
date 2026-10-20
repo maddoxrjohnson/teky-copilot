@@ -118,6 +118,16 @@ async def approve(
     return out
 
 
+def _email_blocker(draft: OutreachDraft, contact: Contact) -> str | None:
+    if draft.channel is not OutreachChannel.EMAIL:
+        return None
+    if problem := address_problem(draft, contact):
+        return f"Can't send yet: {problem}. Open it to fix that."
+    if approval_warnings(draft, contact):
+        return "Has warnings to acknowledge. Open it to approve."
+    return None
+
+
 async def _check_email(
     session: AsyncSession, draft: OutreachDraft, body: ReviewDecision | None
 ) -> None:
@@ -171,22 +181,23 @@ async def _attach_subjects(session: AsyncSession, items: Sequence[ReviewItemOut]
             )
     if draft_ids:
         draft_rows = await session.execute(
-            select(OutreachDraft, Contact.full_name, Company.name)
+            select(OutreachDraft, Contact, Company.name)
             .join(Contact, OutreachDraft.contact_id == Contact.id)
             .join(Company, Contact.company_id == Company.id)
             .where(OutreachDraft.id.in_(draft_ids))
         )
-        for draft, contact_name, company in draft_rows:
+        for draft, contact, company in draft_rows:
             subjects[draft.id] = OutreachSubject(
                 type="outreach",
                 draft_id=draft.id,
                 contact_id=draft.contact_id,
-                contact_name=contact_name,
+                contact_name=contact.full_name,
                 company_name=company,
                 channel=draft.channel,
                 subject=draft.subject,
                 to_email=draft.to_email,
                 status=draft.status,
+                approval_blocker=_email_blocker(draft, contact),
             )
     for item in items:
         item.subject = subjects.get(item.subject_id)

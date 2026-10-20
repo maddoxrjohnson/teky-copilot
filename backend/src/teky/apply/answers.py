@@ -12,6 +12,7 @@ from rapidfuzz import fuzz
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer, Profile, ProfileEducation, Schema, resolve_education
 from teky.llm.base import LLM
+from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 from teky.resume.models import MasterResume
 from teky.resume.tailor import master_prompt
 
@@ -154,7 +155,10 @@ def _current_job(attr: Literal["org", "role"]) -> Callable[[_Context, FormField]
         jobs = ctx.master.experience if ctx.master else []
         if not jobs:
             return _Fact(None, missing="the resume lists no experience")
-        current = next((job for job in jobs if job.end.lower() == "present"), jobs[0])
+        current = next((job for job in jobs if job.end.strip().lower() == "present"), None)
+        if current is None:
+            # The latest job ended, so naming it as current would be false.
+            return _Fact(None, missing="the resume lists no current job")
         return _Fact(getattr(current, attr), "resume")
 
     return resolve
@@ -510,7 +514,11 @@ def _profile_prompt(profile: Profile, education: ProfileEducation | None) -> str
 
 
 def answer_system(profile: Profile, master: MasterResume | None) -> str:
-    parts = [ANSWER_RULES, _profile_prompt(profile, resolve_education(profile, master))]
+    parts = [
+        ANSWER_RULES,
+        UNTRUSTED_NOTE,
+        _profile_prompt(profile, resolve_education(profile, master)),
+    ]
     if master:
         parts.append(master_prompt(master))
     return "\n\n".join(parts)
@@ -525,11 +533,18 @@ def answer_request(fields: Sequence[FormField], job: JobContext | None) -> str:
         for field in fields
     ]
     posting = (
-        json.dumps({"title": job.title, "company": job.company, "description": job.description})
+        untrusted(
+            json.dumps(
+                {"title": job.title, "company": job.company, "description": job.description}
+            ),
+            source="job posting",
+        )
         if job
         else "(no posting text)"
     )
-    return f"Job posting:\n{posting}\n\nQuestions:\n{json.dumps(questions, indent=2)}"
+    # Labels, help text and options come off the company's page, as untrusted as the posting.
+    form = untrusted(json.dumps(questions, indent=2), source="application form")
+    return f"Job posting:\n{posting}\n\nQuestions:\n{form}"
 
 
 def _check_draft(field: FormField, draft: DraftAnswer) -> Answer | Unanswered:

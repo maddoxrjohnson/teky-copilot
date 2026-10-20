@@ -1,0 +1,30 @@
+from pathlib import Path
+
+import pytest
+
+from teky.config import REPO_ROOT, Settings
+
+
+def test_the_repo_root_env_file_loads_from_any_directory() -> None:
+    env_file = Settings.model_config["env_file"]
+    assert isinstance(env_file, tuple)
+    assert env_file[0] == REPO_ROOT / ".env"
+
+
+def test_an_env_file_in_the_cwd_overrides_the_root_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "root.env"
+    root.write_text("TEKY_DIGEST_HOUR=7\nTEKY_GMAIL_LOOKBACK_DAYS=3\n")
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend/.env").write_text("TEKY_DIGEST_HOUR=9\n")
+    monkeypatch.chdir(tmp_path / "backend")
+
+    settings = Settings(_env_file=(root, ".env"))  # type: ignore[call-arg]
+
+    assert (settings.digest_hour, settings.gmail_lookback_days) == (9, 3)
+
+
+def test_the_log_level_ignores_case() -> None:
+    settings = Settings(_env_file=None, log_level="debug")  # type: ignore[call-arg]
+    assert settings.log_level == "DEBUG"

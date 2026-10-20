@@ -74,7 +74,7 @@ describe("OutreachBrowser", () => {
     await user.click(await screen.findByRole("button", { name: "Approve" }));
     const confirm = await screen.findByRole("dialog", { name: "Approve this outreach?" });
     expect(confirm).toHaveTextContent(
-      "Teky will send “Referral for the platform role” as an email to Sam Rivera, Recruiter at Acme (sam@acme.example).",
+      "Teky will send “Referral for the platform role” from your Gmail to Sam Rivera, Recruiter at Acme (sam@acme.example).",
     );
     expect(approved).toBeUndefined();
     await user.click(within(confirm).getByRole("button", { name: "Approve" }));

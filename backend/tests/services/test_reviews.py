@@ -94,7 +94,7 @@ async def test_application_decision_drives_the_application(
     await transition_application(db, app, state)
     [item] = await reviews_for(db, app.id, PENDING)
 
-    resolved = await resolve_review(db, item, decision, notes="checked", actor="maddox")
+    resolved = await resolve_review(db, item, decision, notes="checked", actor="reviewer")
 
     assert resolved is item
     assert (item.status, item.notes) == (decision, "checked")
@@ -103,9 +103,14 @@ async def test_application_decision_drives_the_application(
     assert await reviews_for(db, app.id, PENDING) == []
 
     *_, moved = await events_for(db, app.id)
-    assert moved.payload == {"from": state, "to": expected, "reason": "checked", "actor": "maddox"}
+    assert moved.payload == {
+        "from": state,
+        "to": expected,
+        "reason": "checked",
+        "actor": "reviewer",
+    }
     [_, closed] = await events_for(db, item.id)
-    assert closed.payload == {"status": decision, "actor": "maddox"}
+    assert closed.payload == {"status": decision, "actor": "reviewer"}
 
 
 @pytest.mark.parametrize(

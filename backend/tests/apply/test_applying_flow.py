@@ -8,7 +8,7 @@ from playwright.async_api import Browser
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.adapters import GreenhouseAdapter
-from teky.apply.browser import application_session, no_pause
+from teky.apply.browser import application_session
 from teky.config import Settings
 from teky.db.models import Application, Job
 from teky.domain.applications import ApplicationStatus
@@ -18,8 +18,9 @@ from teky.resume.models import MasterResume
 from teky.services import applying
 from teky.services.applying import AnswerEdit, SubmitOutcome, Workspace, edit_answers, get_prepared
 from teky.services.workflow import resolve_review
-from tests.apply.mock_ats import MockATS
+from tests.apply.mock_ats import LOCAL, MockATS
 from tests.factories import reviews_for
+from tests.fakes import no_pause
 from tests.resume.canned import FIXTURES
 from tests.services.form_fakes import seed
 
@@ -54,7 +55,9 @@ async def test_prepare_review_and_submit_on_a_real_page(
 
     @asynccontextmanager
     async def workspace(app_id: uuid.UUID) -> AsyncIterator[Workspace]:
-        async with application_session(browser, tuned.artifacts_dir, app_id, trace=False) as s:
+        async with application_session(
+            browser, tuned.artifacts_dir, app_id, trace=False, allowed_hosts=LOCAL
+        ) as s:
             yield s
 
     def adapter_for(url: str) -> GreenhouseAdapter:

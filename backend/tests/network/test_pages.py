@@ -137,6 +137,25 @@ async def test_robots_disallow_is_honored(
     assert not about.called
 
 
+async def test_a_malformed_careers_url_still_searches_the_site(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    home = respx_mock.get(f"{SITE}/").respond(200, text="<html></html>")
+    respx_mock.route(host="acme.example").respond(404)
+
+    people = await from_team_pages(
+        PageFetcher(http),
+        "acme.example",
+        careers_url="http://[::1",
+        llm=FakeLLM({}),
+        model="fast",
+        max_pages=8,
+    )
+
+    assert people == []
+    assert home.called
+
+
 async def test_robots_rules_for_teky_apply(
     http: httpx.AsyncClient, respx_mock: respx.MockRouter
 ) -> None:

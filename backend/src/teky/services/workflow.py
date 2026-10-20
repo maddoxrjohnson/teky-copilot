@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Application, Job, OutreachDraft, ReviewItem
-from teky.domain.applications import ApplicationStatus, application_machine
+from teky.domain.applications import ApplicationOutcome, ApplicationStatus, application_machine
 from teky.domain.enums import (
     ApplicationChannel,
     EntityType,
@@ -17,6 +17,11 @@ from teky.domain.enums import (
     ReviewStatus,
 )
 from teky.domain.outreach import OutreachStatus, outreach_machine
+from teky.observability.metrics import (
+    APPLICATION_OUTCOMES,
+    APPLICATION_TRANSITIONS,
+    OUTREACH_TRANSITIONS,
+)
 from teky.services.events import record_event
 from teky.services.notifications import notify
 
@@ -33,10 +38,22 @@ class MissingResume(Exception):
         self.app = app
 
 
+class NotSubmitted(Exception):
+    def __init__(self, app: Application) -> None:
+        super().__init__(f"application {app.id} is {app.status}; only submitted ones have outcomes")
+        self.app = app
+
+
 class ReviewAlreadyResolved(Exception):
     def __init__(self, item: ReviewItem) -> None:
         super().__init__(f"review {item.id} is already {item.status}")
         self.item = item
+
+
+def channel_for(job: Job) -> ApplicationChannel:
+    # Only a confident ATS match sets ats_job_id. Everything else is applied to on the board it
+    # was found on, with the user driving, since Teky never automates those boards.
+    return ApplicationChannel.ATS if job.ats_job_id else ApplicationChannel.COPILOT
 
 
 async def create_application(
@@ -55,6 +72,16 @@ async def create_application(
     return app
 
 
+# Reasons are shown in the dashboard and in notifications; a full traceback or form dump isn't.
+REASON_LIMIT = 1000
+
+
+def clip(reason: str) -> str:
+    if len(reason) <= REASON_LIMIT:
+        return reason
+    return reason[: REASON_LIMIT - 3] + "..."
+
+
 async def transition_application(
     session: AsyncSession,
     app: Application,
@@ -63,6 +90,7 @@ async def transition_application(
     reason: str | None = None,
     actor: str = "system",
 ) -> Application:
+    reason = reason and clip(reason)
     await _lock(session, app)
     src = app.status
     _check_application(app, to)
@@ -76,6 +104,7 @@ async def transition_application(
     record_event(
         session, EntityType.APPLICATION, app.id, "status_changed", _moved(src, to, reason, actor)
     )
+    APPLICATION_TRANSITIONS.labels(src, to).inc()
     await _sync_review(session, app.id, APPLICATION_REVIEWS.get(to), reason, actor)
     if to is ApplicationStatus.NEEDS_HUMAN:
         # In the same transaction as the move, so the notification exists exactly when it happened.
@@ -96,6 +125,7 @@ async def transition_outreach(
     reason: str | None = None,
     actor: str = "system",
 ) -> OutreachDraft:
+    reason = reason and clip(reason)
     await _lock(session, draft)
     src = draft.status
     outreach_machine.check(src, to)
@@ -107,9 +137,38 @@ async def transition_outreach(
     record_event(
         session, EntityType.OUTREACH, draft.id, "status_changed", _moved(src, to, reason, actor)
     )
+    OUTREACH_TRANSITIONS.labels(to).inc()
     await _sync_review(session, draft.id, OUTREACH_REVIEWS.get(to), reason, actor)
     await session.flush()
     return draft
+
+
+async def record_outcome(
+    session: AsyncSession,
+    app: Application,
+    outcome: ApplicationOutcome,
+    *,
+    note: str | None = None,
+    actor: str = "human",
+) -> Application:
+    await _lock(session, app)
+    if app.status is not ApplicationStatus.SUBMITTED:
+        raise NotSubmitted(app)
+    src = app.outcome
+    if src is outcome:
+        return app
+    app.outcome = outcome
+    app.outcome_at = None if outcome is ApplicationOutcome.NONE else datetime.now(UTC)
+    record_event(
+        session,
+        EntityType.APPLICATION,
+        app.id,
+        "outcome_recorded",
+        {"from": src, "to": outcome, "note": note, "actor": actor},
+    )
+    APPLICATION_OUTCOMES.labels(outcome).inc()
+    await session.flush()
+    return app
 
 
 async def resolve_review(

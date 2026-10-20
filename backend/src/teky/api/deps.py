@@ -1,12 +1,13 @@
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.config import Settings
 from teky.db.session import session_scope
 from teky.llm.base import LLM
+from teky.resume.models import MasterResume, load_master
 from teky.worker.queue import JobQueue
 
 
@@ -30,7 +31,14 @@ def get_llm(request: Request) -> LLM:
     return llm
 
 
+def get_master(settings: Annotated[Settings, Depends(get_settings)]) -> MasterResume:
+    if not settings.resume_path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no master resume; see resume/example.yaml")
+    return load_master(settings.resume_path)
+
+
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 QueueDep = Annotated[JobQueue, Depends(get_queue)]
 LLMDep = Annotated[LLM, Depends(get_llm)]
+MasterDep = Annotated[MasterResume, Depends(get_master)]

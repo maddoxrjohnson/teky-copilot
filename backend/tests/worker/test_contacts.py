@@ -18,7 +18,9 @@ async def test_discovery_gets_the_sessionmaker_and_the_users_school(
     committed: async_sessionmaker[AsyncSession],
     settings: Settings,
 ) -> None:
-    school = Education(school="Northfield State", degree="B.S. Computer Science", end="2027")
+    school = Education(
+        school="Northfield State University", degree="B.S. Computer Science", end="2027"
+    )
     master = small_master().model_copy(update={"education": [school]})
     calls: list[dict[str, Any]] = []
 
@@ -48,5 +50,5 @@ async def test_discovery_gets_the_sessionmaker_and_the_users_school(
     [call] = calls
     assert call["company_id"] == company_id
     assert call["application_id"] is None
-    assert call["school"] == "Northfield State"
+    assert call["school"] == "Northfield State University"
     assert (call["http"], call["llm"]) == ("h", "l")

@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import random
 import re
 import uuid
@@ -19,8 +20,10 @@ from playwright.async_api import (
     async_playwright,
 )
 
+from teky import http
 from teky.config import Settings
-from teky.http import BLOCKED_DOMAINS, BLOCKED_IN_ANY_COUNTRY, is_blocked_host
+from teky.http import BLOCKED_DOMAINS, BLOCKED_IN_ANY_COUNTRY, is_blocked_host, is_public_address
+from teky.observability.metrics import BLOCKED_HOSTS
 
 log = structlog.get_logger()
 
@@ -49,20 +52,58 @@ async def launch_browser(playwright: Playwright, *, headless: bool = True) -> Br
     )
 
 
-async def _refuse_blocked(route: Route) -> None:
-    host = urlsplit(route.request.url).hostname or ""
-    if is_blocked_host(host):
-        log.warning("apply.blocked_request", host=host, url=_without_query(route.request.url))
-        await route.abort("blockedbyclient")
-    else:
-        await route.fallback()
+class _Guard:
+    """Aborts requests to the blocked platforms and to anything that isn't on the internet.
+
+    A careers page from an email is untrusted. Without the address check it could point this
+    browser at the dashboard API on localhost or a box on the LAN, the same way http.py's
+    PublicOnlyBackend stops the HTTP client. Chromium resolves the name again itself, so this
+    narrows what a hostile page can reach rather than pinning the address.
+    """
+
+    def __init__(self, allowed_hosts: frozenset[str]) -> None:
+        self.allowed_hosts = allowed_hosts
+        self._public: dict[str, bool] = {}
+
+    async def __call__(self, route: Route) -> None:
+        url = route.request.url
+        host = (urlsplit(url).hostname or "").lower().rstrip(".")
+        if is_blocked_host(host):
+            BLOCKED_HOSTS.labels("browser").inc()
+            log.warning("apply.blocked_request", host=host, url=_without_query(url))
+            await route.abort("blockedbyclient")
+        elif host and not await self._is_public(host, urlsplit(url).port or 443):
+            log.warning("apply.private_request", host=host, url=_without_query(url))
+            await route.abort("addressunreachable")
+        else:
+            await route.fallback()
+
+    async def _is_public(self, host: str, port: int) -> bool:
+        if host in self.allowed_hosts:
+            return True
+        if host not in self._public:
+            try:
+                addresses = [str(ipaddress.ip_address(host.strip("[]")))]
+            except ValueError:
+                try:
+                    addresses = await http.resolve(host, port)
+                except OSError:
+                    # Chromium won't resolve it either, so the request fails on its own.
+                    return True
+            self._public[host] = all(is_public_address(a) for a in addresses)
+        return self._public[host]
 
 
-async def new_context(browser: Browser, *, blocked: list[str] | None = None) -> BrowserContext:
-    """A fresh context that won't talk to the blocked platforms.
+async def new_context(
+    browser: Browser,
+    *,
+    blocked: list[str] | None = None,
+    allowed_hosts: frozenset[str] = frozenset(),
+) -> BrowserContext:
+    """A fresh context that won't talk to the blocked platforms or to private addresses.
 
-    Every request to one of them, whether the route or the resolver rules stopped it, is
-    appended to `blocked` when that's given.
+    Every request to a blocked platform, whether the route or the resolver rules stopped it, is
+    appended to `blocked` when that's given. `allowed_hosts` are private hosts let through.
     """
     # Service workers can fetch past context routes, so they're switched off.
     context = await browser.new_context(
@@ -70,7 +111,7 @@ async def new_context(browser: Browser, *, blocked: list[str] | None = None) -> 
     )
     context.set_default_timeout(ACTION_TIMEOUT_MS)
     context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
-    await context.route("**/*", _refuse_blocked)
+    await context.route("**/*", _Guard(allowed_hosts))
     if blocked is not None:
 
         def record(request: Request) -> None:
@@ -124,6 +165,7 @@ async def application_session(
     application_id: uuid.UUID | str,
     *,
     trace: bool = True,
+    allowed_hosts: frozenset[str] = frozenset(),
 ) -> AsyncIterator[ApplySession]:
     """A context of its own for one application, closed with its trace saved on the way out.
 
@@ -133,7 +175,7 @@ async def application_session(
     artifacts = artifacts_for(artifacts_dir, application_id)
     artifacts.mkdir(parents=True, exist_ok=True)
     blocked: list[str] = []
-    context = await new_context(browser, blocked=blocked)
+    context = await new_context(browser, blocked=blocked, allowed_hosts=allowed_hosts)
     try:
         if trace:
             await context.tracing.start(screenshots=True, snapshots=True)
@@ -152,7 +194,3 @@ async def application_session(
 async def pause(low: float = 0.2, high: float = 0.7) -> None:
     """A short, uneven gap between actions, the way a person moves from field to field."""
     await asyncio.sleep(random.uniform(low, high))
-
-
-async def no_pause() -> None:
-    pass

@@ -55,6 +55,17 @@ export function useDiscoverContacts(companyId: string, applicationId?: string) {
     void queryClient.invalidateQueries({ queryKey: queryKeys.contacts.all });
   }, [done, created, queryClient]);
 
+  // A worker that never picks the job up shouldn't leave the button stuck. Cleared on unmount
+  // or when the run finishes, so it never fires into a page that has moved on.
+  useEffect(() => {
+    if (!waiting || done) return;
+    const timer = setTimeout(
+      () => setWaiting((current) => (current === waiting ? null : current)),
+      GIVE_UP_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [waiting, done]);
+
   const start = useMutation({
     mutationFn: () =>
       unwrap(
@@ -64,10 +75,7 @@ export function useDiscoverContacts(companyId: string, applicationId?: string) {
         }),
       ),
     onSuccess: ({ queued }) => {
-      const run = { runs: finished };
-      setWaiting(run);
-      // A worker that never picks the job up shouldn't leave the button stuck.
-      setTimeout(() => setWaiting((current) => (current === run ? null : current)), GIVE_UP_MS);
+      setWaiting({ runs: finished });
       if (!queued) toast.info("Already looking", { description: "A search is running." });
     },
     onError: (error) => toast.error("Could not start the search", { description: error.message }),

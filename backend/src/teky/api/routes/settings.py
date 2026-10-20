@@ -4,6 +4,7 @@ from pydantic import SecretStr
 from teky.api.deps import SessionDep, SettingsDep
 from teky.api.schemas.common import ErrorBody
 from teky.api.schemas.settings import SettingsOut
+from teky.config import secret_value
 from teky.preferences import Preferences, PreferencesError, load_preferences
 from teky.services.outreach import send_blocker
 
@@ -41,4 +42,4 @@ async def get_app_settings(session: SessionDep, settings: SettingsDep) -> Settin
 
 
 def _has(key: SecretStr | None) -> bool:
-    return key is not None and bool(key.get_secret_value())
+    return secret_value(key) is not None

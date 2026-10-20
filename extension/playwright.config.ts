@@ -31,6 +31,8 @@ export default defineConfig({
         TEKY_RESUME_PATH: "resume/example.yaml",
         TEKY_PREFERENCES_PATH: "preferences.example.yaml",
         TEKY_PROFILE_PATH: "profile.example.yaml",
+        // Overrides any key in the repo's .env, so the suite never calls the real model.
+        TEKY_ANTHROPIC_API_KEY: "",
         TEKY_ARTIFACTS_DIR: "var/extension-e2e",
         // No LLM in the suite: every call fails fast, so the copilot answers from the profile
         // and flags the rest, as it does when the API is down.

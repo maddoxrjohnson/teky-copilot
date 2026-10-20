@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from teky.llm.base import LLM
+from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 from teky.resume.models import (
     Fact,
     MasterResume,
@@ -19,7 +20,7 @@ from teky.resume.verify import (
     find_violations,
     is_rewritten,
     judge_rewrites,
-    normalize_text,
+    squash_spaces,
 )
 
 
@@ -68,7 +69,7 @@ class TailorResult:
     violations: list[Violation]
 
 
-REQUIREMENTS_SYSTEM = """\
+REQUIREMENTS_SYSTEM = f"""\
 You read job postings and pull out what the employer is screening for.
 
 - must_have: skills, technologies and qualifications the posting requires.
@@ -78,7 +79,9 @@ You read job postings and pull out what the employer is screening for.
 - keywords: the exact words and phrases a resume screen would look for, spelled as the posting \
 spells them.
 
-Use the posting's own wording and leave out boilerplate about benefits and the company."""
+Use the posting's own wording and leave out boilerplate about benefits and the company.
+
+{UNTRUSTED_NOTE}"""
 
 TAILOR_RULES = """\
 You tailor a candidate's resume to one job posting by choosing, ordering and lightly rewording \
@@ -107,7 +110,7 @@ text exactly."""
 
 
 def _fact_line(fact: Fact) -> str:
-    return f"  - {fact.id}: {normalize_text(fact.text)}"
+    return f"  - {fact.id}: {squash_spaces(fact.text)}"
 
 
 def master_prompt(master: MasterResume) -> str:
@@ -126,13 +129,14 @@ def master_prompt(master: MasterResume) -> str:
 
 
 def tailor_system(master: MasterResume) -> str:
-    return f"{TAILOR_RULES}\n\n{master_prompt(master)}"
+    return f"{TAILOR_RULES}\n\n{UNTRUSTED_NOTE}\n\n{master_prompt(master)}"
 
 
 def tailor_request(title: str, company: str, requirements: JobRequirements) -> str:
     return (
         f"Job: {title} at {company}\n\n"
-        f"What the posting asks for:\n{requirements.model_dump_json(indent=2)}\n\n"
+        "What the posting asks for:\n"
+        f"{untrusted(requirements.model_dump_json(indent=2), source='job posting')}\n\n"
         "Tailor the resume to this job."
     )
 
@@ -153,7 +157,7 @@ async def extract_requirements(
     posting = json.dumps({"title": title, "company": company, "description": description})
     return await llm.structured(
         system=REQUIREMENTS_SYSTEM,
-        messages=[{"role": "user", "content": posting}],
+        messages=[{"role": "user", "content": untrusted(posting, source="job posting")}],
         schema=JobRequirements,
         model=model,
     )
@@ -166,9 +170,9 @@ def to_tailored(
     for entry in draft.entries:
         bullets: list[TailoredBullet] = []
         for bullet in entry.bullets:
-            text = normalize_text(bullet.text)
+            text = squash_spaces(bullet.text)
             if not text and bullet.fact_id in master.facts:
-                text = normalize_text(master.facts[bullet.fact_id].text)
+                text = squash_spaces(master.facts[bullet.fact_id].text)
             if text:
                 bullets.append(TailoredBullet(fact_id=bullet.fact_id, text=text))
         if bullets:

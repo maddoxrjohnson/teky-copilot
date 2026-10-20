@@ -9,7 +9,6 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
-from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0002"
@@ -121,7 +120,6 @@ def upgrade() -> None:
         sa.Column("closed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("fit_score", sa.Float(), nullable=True),
         sa.Column("dedupe_key", sa.String(length=64), nullable=False),
-        sa.Column("embedding", Vector(1024), nullable=True),
         *timestamps(),
         sa.ForeignKeyConstraint(
             ["company_id"], ["companies.id"], name=op.f("fk_jobs_company_id_companies")

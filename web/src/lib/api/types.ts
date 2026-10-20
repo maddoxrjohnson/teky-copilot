@@ -7,11 +7,14 @@ export type ErrorBody = Schemas["ErrorBody"];
 
 export type Company = Schemas["CompanyOut"];
 export type Job = Schemas["JobOut"];
+export type JobSource = Schemas["JobSource"];
+export type AtsProvider = Schemas["AtsProvider"];
 export type JobDetail = Schemas["JobDetail"];
 export type Application = Schemas["ApplicationOut"];
 export type ApplicationExists = Schemas["ApplicationExists"];
 export type ApplicationCreate = Schemas["ApplicationCreate"];
 export type ApplicationStatus = Schemas["ApplicationStatus"];
+export type ApplicationOutcome = Schemas["ApplicationOutcome"];
 export type PreparedForm = Schemas["PreparedFormOut"];
 export type FormField = Schemas["FormField"];
 export type FormAnswer = Schemas["Answer"];
@@ -44,6 +47,10 @@ export type AppSettings = Schemas["SettingsOut"];
 export type CopilotPairing = Schemas["PairingOut"];
 export type CopilotPairingCreated = Schemas["PairingCreated"];
 export type CopilotQueued = Schemas["QueuedApplication"];
+
+export type Analytics = Schemas["Analytics"];
+export type RateRow = Schemas["RateRow"];
+export type WeekActivity = Schemas["WeekActivity"];
 
 export type Page<T> = { items: T[]; total: number; limit: number; offset: number };
 

@@ -23,7 +23,7 @@ from teky.services.outreach import (
     OutreachError,
     UnacknowledgedWarnings,
 )
-from teky.services.workflow import MissingResume, ReviewAlreadyResolved
+from teky.services.workflow import MissingResume, NotSubmitted, ReviewAlreadyResolved
 
 _UNIQUE_VIOLATION = "23505"
 _FOREIGN_KEY_VIOLATION = "23503"
@@ -47,6 +47,7 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     InvalidTransition: (status.HTTP_409_CONFLICT, "invalid_transition"),
     ReviewAlreadyResolved: (status.HTTP_409_CONFLICT, "already_resolved"),
     MissingResume: (status.HTTP_409_CONFLICT, "missing_resume"),
+    NotSubmitted: (status.HTTP_409_CONFLICT, "not_submitted"),
     InvalidAnswer: (status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_answer"),
     AnswersLocked: (status.HTTP_409_CONFLICT, "answers_locked"),
     PreferencesMissing: (status.HTTP_404_NOT_FOUND, "preferences_missing"),

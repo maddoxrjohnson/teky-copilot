@@ -4,6 +4,11 @@ import type { paths } from "./schema";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
+/** A full URL for links, iframes and images, which can't go through the fetch client. */
+export function apiUrl(path: string) {
+  return `${API_URL}${path}`;
+}
+
 export const api = createClient<paths>({
   baseUrl: API_URL,
   // Resolve fetch per call so test interceptors (MSW) patched after import still apply.

@@ -8,6 +8,7 @@ from playwright.async_api import Page
 from pydantic import Field
 
 from teky.apply.profile import Schema
+from teky.resume.verify import squash_spaces
 
 FieldKind = Literal[
     "text",
@@ -54,7 +55,7 @@ def _script() -> str:
 
 
 def clean(text: Any) -> str:
-    return " ".join(str(text or "").split())
+    return squash_spaces(str(text or ""))
 
 
 def _help(text: Any) -> str | None:

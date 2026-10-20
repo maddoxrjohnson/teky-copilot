@@ -85,8 +85,10 @@ async def test_rules_first_then_the_fast_model() -> None:
     [call] = llm.calls
     assert call.model == "fast"
     assert call.messages[0]["content"].splitlines() == [
+        '<untrusted source="job titles">',
         "Member of Technical Staff",
         "People Partner",
+        "</untrusted>",
     ]
 
 

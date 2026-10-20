@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { API_URL, api, unwrap } from "@/lib/api/client";
+import { api, unwrap } from "@/lib/api/client";
 
 import { queryKeys } from "./keys";
 
@@ -30,12 +30,10 @@ export function useRevokePairing() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { error, response } = await api.DELETE("/api/copilot/pairings/{pairing_id}", {
-        params: { path: { pairing_id: id } },
-      });
-      if (error !== undefined || !response.ok) await unwrap({ error, response });
-    },
+    mutationFn: (id: string) =>
+      unwrap(
+        api.DELETE("/api/copilot/pairings/{pairing_id}", { params: { path: { pairing_id: id } } }),
+      ),
     onSuccess: () => toast.success("Pairing revoked"),
     onError: (error) => toast.error("Could not revoke", { description: error.message }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.copilot.pairings }),
@@ -70,9 +68,4 @@ export function useMarkSubmitted() {
         queryClient.invalidateQueries({ queryKey: queryKeys.events.all }),
       ]),
   });
-}
-
-/** The queue's links are relative to the API. */
-export function apiHref(path: string) {
-  return `${API_URL}${path}`;
 }

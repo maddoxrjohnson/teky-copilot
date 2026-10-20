@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { API_URL } from "@/lib/api/client";
+import { apiUrl } from "@/lib/api/client";
 import type { Event } from "@/lib/api/types";
 import { useMasterResume, useResumeVersion } from "@/lib/queries/resume";
 import { diffResume, unreadableFacts } from "@/lib/resume-diff";
@@ -26,7 +26,7 @@ export function ResumePanel({ versionId, events }: { versionId: string | null; e
     );
   }
 
-  const pdfUrl = `${API_URL}/api/resume-versions/${versionId}/pdf`;
+  const pdfUrl = apiUrl(`/api/resume-versions/${versionId}/pdf`);
 
   return (
     <Tabs defaultValue="changes">

@@ -6,6 +6,7 @@ from teky.ats.resolver import location_agreement
 from teky.db.models import Job
 from teky.domain.enums import Workplace
 from teky.llm.base import LLM
+from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 from teky.preferences import Preferences
 from teky.resume.models import MasterResume
 
@@ -32,6 +33,8 @@ PREFERENCES
 
 CANDIDATE
 {candidate}
+
+{untrusted_note}
 """
 
 
@@ -114,10 +117,15 @@ async def score_fit(
     description = (job.description or "(the alert gave no description)")[:MAX_DESCRIPTION_CHARS]
     posting = (
         f"Title: {job.title}\nCompany: {company}\n"
-        f"Location: {job.location or 'unknown'} ({job.workplace})\n\n{description}"
+        f"Location: {job.location or 'unknown'} ({job.workplace})\n\n"
+        + untrusted(description, source="job posting")
     )
     return await llm.structured(
-        system=SYSTEM.format(preferences=describe_preferences(prefs), candidate=candidate),
+        system=SYSTEM.format(
+            preferences=describe_preferences(prefs),
+            candidate=candidate,
+            untrusted_note=UNTRUSTED_NOTE,
+        ),
         messages=[{"role": "user", "content": posting}],
         schema=FitScore,
         model=model,

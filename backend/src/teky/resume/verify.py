@@ -204,7 +204,7 @@ class Quantity(NamedTuple):
         return f"{shown} {self.noun}" if self.noun else shown
 
 
-def normalize_text(text: str) -> str:
+def squash_spaces(text: str) -> str:
     return " ".join(text.split())
 
 
@@ -445,7 +445,7 @@ def _tech(entry: Entry) -> list[str]:
 
 
 def is_rewritten(fact: Fact, text: str) -> bool:
-    return normalize_text(fact.text) != normalize_text(text)
+    return squash_spaces(fact.text) != squash_spaces(text)
 
 
 def rewrite_violations(guard: Guard, entry: Entry, fact: Fact, text: str) -> list[Violation]:

@@ -47,7 +47,7 @@ def answer(
         ("Phone", "tel", None, "(555) 014-2290"),
         ("Mobile number", "text", None, "(555) 014-2290"),
         ("LinkedIn Profile", "url", None, "https://www.linkedin.com/in/jordan-rivera-example"),
-        ("GitHub URL", "text", None, "https://github.com/jrivera-dev"),
+        ("GitHub URL", "text", None, "https://github.com/jordan-rivera-example"),
         ("Website", "text", None, "https://jrivera.example.com"),
         ("Portfolio URL", "url", None, "https://jrivera.example.com"),
         ("Location (City)", "combobox", None, "Columbus, OH"),
@@ -83,8 +83,6 @@ def answer(
             "B.S. in Computer Science",
         ),
         ("Field of study", "text", None, "Computer Science"),
-        ("Current company", "text", None, "Cobalt Labs"),
-        ("Current title", "text", None, "Software Engineering Intern, Platform"),
     ],
 )
 def test_profile_and_resume_facts(
@@ -98,8 +96,33 @@ def test_profile_and_resume_facts(
     assert result.confidence >= 0.9
 
 
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("Current company", "Cobalt Labs"),
+        ("Current title", "Software Engineering Intern, Platform"),
+    ],
+)
+def test_the_current_job_is_the_one_still_going(
+    profile: Profile, master: MasterResume, label: str, expected: str
+) -> None:
+    jobs = list(master.experience)
+    jobs[0] = jobs[0].model_copy(update={"end": "Present"})
+    working = master.model_copy(update={"experience": jobs})
+    result = answer(field(label), profile, working)
+    assert (result.value, result.source) == (expected, "resume")
+
+
+@pytest.mark.parametrize("label", ["Current company", "Current title"])
+def test_a_past_job_is_never_given_as_the_current_one(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    result = deterministic_answer(field(label), profile, master=master)
+    assert isinstance(result, Unanswered), result
+    assert "no current job" in result.reason
+
+
 def test_facts_from_the_resume_say_so(profile: Profile, master: MasterResume) -> None:
-    assert answer(field("Current company"), profile, master).source == "resume"
     no_education = profile.model_copy(update={"education": None})
     gpa = answer(field("GPA"), no_education, master)
     assert (gpa.value, gpa.source) == ("3.78/4.00", "resume")

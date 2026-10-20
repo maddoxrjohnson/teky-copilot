@@ -9,11 +9,11 @@ def result(title: str, url: str, description: str = "") -> dict[str, str]:
 
 
 def test_queries_cover_recruiters_the_team_and_alumni() -> None:
-    assert search_queries("Acme", team="Perception", school="Northfield State") == [
+    assert search_queries("Acme", team="Perception", school="Northfield State University") == [
         '"Acme" recruiter',
         '"Acme" university recruiter',
         '"Acme" Perception engineering manager',
-        '"Acme" "Northfield State"',
+        '"Acme" "Northfield State University"',
     ]
     assert len(search_queries("Acme")) == 2
 
@@ -23,10 +23,11 @@ def test_linkedin_results_are_data_only() -> None:
         result(
             "Marcus O'Neil - University Recruiter - Acme Robotics | LinkedIn",
             "https://www.linkedin.com/in/marcusoneil-example?trk=x",
-            "Experience: Acme Robotics · Education: Northfield State · Location: Pittsburgh",
+            "Experience: Acme Robotics · Education: Northfield State University · "
+            "Location: Pittsburgh",
         ),
         "Acme Robotics",
-        "Northfield State",
+        "Northfield State University",
     )
     assert cand is not None
     assert cand.full_name == "Marcus O'Neil"

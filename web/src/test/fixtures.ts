@@ -1,4 +1,5 @@
 import type {
+  Analytics,
   AppSettings,
   Application,
   ApplicationSubject,
@@ -90,6 +91,7 @@ export function makeOutreachSubject(overrides: Partial<OutreachSubject> = {}): O
     subject: "Hello",
     to_email: "sam@acme.example",
     status: "pending_review",
+    approval_blocker: null,
     ...overrides,
   };
 }
@@ -129,10 +131,11 @@ export function makeApplication(overrides: Partial<Application> = {}): Applicati
     status: "pending_review",
     channel: "ats",
     resume_version_id: null,
-    answers: {},
     failure_reason: null,
     submitted_at: null,
     applied_at: null,
+    outcome: "none",
+    outcome_at: null,
     created_at: NOW,
     updated_at: NOW,
     ...overrides,
@@ -203,7 +206,7 @@ export function makeContact(overrides: Partial<RankedContact> = {}): RankedConta
     linkedin_url: null,
     github_login: null,
     source: "team_page",
-    source_url: "https://acme.com/team",
+    source_url: "https://acme.example/team",
     confidence: 0.8,
     notes: null,
     discovered_at: NOW,
@@ -221,10 +224,10 @@ export function makeCompany(overrides: Partial<Company> = {}): Company {
   return {
     id: uuid(),
     name: "Acme",
-    domain: "acme.com",
+    domain: "acme.example",
     ats_provider: "greenhouse",
     ats_slug: "acme",
-    careers_url: "https://acme.com/careers",
+    careers_url: "https://acme.example/careers",
     created_at: NOW,
     ...overrides,
   };
@@ -252,8 +255,8 @@ export function makeJobDetail(overrides: Partial<JobDetail> = {}): JobDetail {
 export function makeMasterResume(overrides: Partial<MasterResume> = {}): MasterResume {
   return {
     contact: {
-      name: "Maddox",
-      email: "maddox@example.com",
+      name: "Jordan",
+      email: "jordan.rivera@example.com",
       phone: null,
       location: null,
       links: [],
@@ -370,9 +373,7 @@ export function makePreferences(overrides: Partial<Preferences> = {}): Preferenc
 export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettings {
   return {
     env: "dev",
-    review_mode_apply: "all",
-    review_mode_email: "all",
-    review_mode_linkedin: "low_confidence",
+    demo: false,
     apply_dry_run: true,
     apply_min_confidence: 0.75,
     digest_hour: 8,
@@ -482,4 +483,120 @@ export function makePreparedForm(overrides: Partial<PreparedForm> = {}): Prepare
     confirmation_text: null,
     ...overrides,
   };
+}
+
+const EMPTY_BUCKETS = ["≤ 3 days", "4-7 days", "1-2 weeks", "2-4 weeks", "4+ weeks"].map(
+  (label) => ({ label, applications: 0, outreach: 0 }),
+);
+
+/** An empty range unless overridden; see makeBusyAnalytics for one with history in it. */
+export function makeAnalytics(overrides: Partial<Analytics> = {}): Analytics {
+  return {
+    start: "2026-07-23",
+    end: "2026-10-20",
+    kpis: {
+      jobs_discovered: 0,
+      applications: 0,
+      submitted: 0,
+      responses: 0,
+      interviews: 0,
+      offers: 0,
+      response_rate: null,
+      outreach_sent: 0,
+      outreach_replied: 0,
+      outreach_reply_rate: null,
+    },
+    funnel: ["discovered", "matched", "tailored", "approved", "submitted", "response"].map(
+      (stage) => ({ stage, count: 0 }),
+    ),
+    by_platform: [],
+    by_resume: [],
+    by_outreach_kind: [],
+    time_to_response: {
+      application_median_days: null,
+      outreach_median_days: null,
+      buckets: EMPTY_BUCKETS,
+    },
+    weekly: [
+      {
+        week_start: "2026-10-05",
+        discovered: 0,
+        submitted: 0,
+        responses: 0,
+        outreach_sent: 0,
+        replies: 0,
+      },
+      {
+        week_start: "2026-10-12",
+        discovered: 0,
+        submitted: 0,
+        responses: 0,
+        outreach_sent: 0,
+        replies: 0,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+export function makeBusyAnalytics(): Analytics {
+  const counts = {
+    discovered: 40,
+    matched: 22,
+    tailored: 18,
+    approved: 12,
+    submitted: 10,
+    response: 4,
+  };
+  return makeAnalytics({
+    kpis: {
+      jobs_discovered: 40,
+      applications: 22,
+      submitted: 10,
+      responses: 4,
+      interviews: 2,
+      offers: 1,
+      response_rate: 0.4,
+      outreach_sent: 8,
+      outreach_replied: 3,
+      outreach_reply_rate: 0.375,
+    },
+    funnel: Object.entries(counts).map(([stage, count]) => ({ stage, count })),
+    by_platform: [
+      { key: "linkedin", total: 6, responded: 3, rate: 0.5 },
+      { key: "greenhouse", total: 4, responded: 1, rate: 0.25 },
+    ],
+    by_resume: [
+      { key: "tailored", total: 9, responded: 4, rate: 0.4444 },
+      { key: "master", total: 1, responded: 0, rate: 0 },
+    ],
+    by_outreach_kind: [{ key: "recruiter_email", total: 8, responded: 3, rate: 0.375 }],
+    time_to_response: {
+      application_median_days: 9.5,
+      outreach_median_days: 2,
+      buckets: EMPTY_BUCKETS.map((b, i) => ({
+        ...b,
+        applications: i % 2,
+        outreach: i === 0 ? 3 : 0,
+      })),
+    },
+    weekly: [
+      {
+        week_start: "2026-10-05",
+        discovered: 25,
+        submitted: 6,
+        responses: 1,
+        outreach_sent: 5,
+        replies: 1,
+      },
+      {
+        week_start: "2026-10-12",
+        discovered: 15,
+        submitted: 4,
+        responses: 3,
+        outreach_sent: 3,
+        replies: 2,
+      },
+    ],
+  });
 }

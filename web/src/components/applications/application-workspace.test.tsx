@@ -24,7 +24,10 @@ import { ApplicationWorkspace } from "./application-workspace";
 vi.mock("next/navigation", () => import("@/test/navigation").then((m) => m.nextNavigationMock));
 
 function seed(overrides: Partial<Application> = {}, { tailored = true } = {}) {
-  const job = makeJobDetail({ title: "Backend Engineer", apply_url: "https://acme.com/jobs/42" });
+  const job = makeJobDetail({
+    title: "Backend Engineer",
+    apply_url: "https://acme.example/jobs/42",
+  });
   const version = makeResumeVersion({
     job_id: job.id,
     source_fact_ids: ["acme-latency", "acme-oncall"],
@@ -41,11 +44,6 @@ function seed(overrides: Partial<Application> = {}, { tailored = true } = {}) {
       fit_score: job.fit_score,
     },
     resume_version_id: version.id,
-    answers: {
-      sponsorship: { question: "Will you need visa sponsorship?", value: false, confidence: 0.95 },
-      salary: { question: "Expected salary", value: "$120k", confidence: 0.4 },
-      linkedin: "https://linkedin.com/in/example-candidate",
-    },
     ...overrides,
   });
   const item = makeReviewItem({ subject_id: application.id });
@@ -86,7 +84,7 @@ function seed(overrides: Partial<Application> = {}, { tailored = true } = {}) {
 }
 
 describe("ApplicationWorkspace", () => {
-  it("lays out the job, resume changes, answers and timeline", async () => {
+  it("lays out the job, resume changes and timeline", async () => {
     const { application, reviewQueries } = seed();
     renderWithProviders(<ApplicationWorkspace id={application.id} />);
 
@@ -95,7 +93,7 @@ describe("ApplicationWorkspace", () => {
     ).toBeVisible();
     expect(await screen.findByRole("link", { name: /View posting/ })).toHaveAttribute(
       "href",
-      "https://acme.com/jobs/42",
+      "https://acme.example/jobs/42",
     );
 
     const latency = (await screen.findByText("Cut p99 latency by 40%")).closest("li")!;
@@ -108,16 +106,37 @@ describe("ApplicationWorkspace", () => {
       subject_id: application.id,
     });
 
-    const salary = screen.getByText("Expected salary").closest("tr")!;
-    expect(salary).toHaveAttribute("data-low-confidence");
-    expect(within(salary).getByText(/low confidence/)).toBeInTheDocument();
-    expect(screen.getByText("Will you need visa sponsorship?").closest("tr")).not.toHaveAttribute(
-      "data-low-confidence",
-    );
-    expect(screen.getByText("No")).toBeInTheDocument();
-
     expect(screen.getByText("Application created")).toBeInTheDocument();
     expect(screen.getByText("tailored → pending review")).toBeInTheDocument();
+  });
+
+  it("records the company's response on a submitted application", async () => {
+    const { application } = seed({ status: "submitted", submitted_at: "2026-10-19T12:00:00Z" });
+    const sent: unknown[] = [];
+    server.use(
+      mockApi.patch("/api/applications/{application_id}/outcome", async ({ request }) => {
+        const body = (await request.json()) as { outcome: Application["outcome"] };
+        sent.push(body);
+        return { ...application, outcome: body.outcome, outcome_at: "2026-10-20T12:00:00Z" };
+      }),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    const select = await screen.findByRole("combobox", { name: "Outcome" });
+    expect(select).toHaveTextContent("No response yet");
+    await user.click(select);
+    await user.click(screen.getByRole("option", { name: "Interview" }));
+
+    await waitFor(() => expect(select).toHaveTextContent("Interview"));
+    expect(sent).toEqual([{ outcome: "interview" }]);
+    expect(await screen.findByText(/Recorded/)).toBeInTheDocument();
+  });
+
+  it("has no outcome before the application is submitted", async () => {
+    const { application } = seed();
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+    await screen.findByRole("heading", { level: 1, name: "Backend Engineer" });
+    expect(screen.queryByRole("combobox", { name: "Outcome" })).not.toBeInTheDocument();
   });
 
   it("lists people at the job's company", async () => {

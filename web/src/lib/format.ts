@@ -24,6 +24,11 @@ export function formatDateTime(iso: string) {
   return dateTimeFormat.format(new Date(iso));
 }
 
+/** "1 day", "3 days" */
+export function plural(count: number, noun: string) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 /** "pending_review" -> "pending review" */
 export function humanize(value: string) {
   return value.replaceAll("_", " ");

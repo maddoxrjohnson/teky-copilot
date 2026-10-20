@@ -2,7 +2,6 @@ import asyncio
 import uuid
 from collections.abc import Awaitable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
 
 import httpx
 import structlog
@@ -10,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.profile import ProfileError, load_profile, resolve_education
-from teky.config import Settings
+from teky.config import Settings, secret_value
 from teky.db.models import Application, Company, Contact, Event, Job
 from teky.domain.enums import ContactKind, EmailStatus, EntityType
 from teky.http import is_blocked_host
@@ -55,10 +54,6 @@ _STATUS_ORDER = (
     EmailStatus.LIKELY,
     EmailStatus.VERIFIED,
 )
-
-
-def _secret(value: Any) -> str | None:
-    return (value.get_secret_value() or None) if value is not None else None
 
 
 def candidate_school(settings: Settings, master: MasterResume) -> str | None:
@@ -132,7 +127,7 @@ async def _gather(
             http,
             company.name,
             domain,
-            token=_secret(settings.github_token),
+            token=secret_value(settings.github_token),
             max_users=settings.contacts_github_max_users,
         )
         domain = domain or (site if site and not is_blocked_host(site) else None)
@@ -151,7 +146,7 @@ async def _gather(
             model=settings.llm_model_fast,
             max_pages=settings.contacts_max_pages,
         )
-    brave_key = _secret(settings.brave_api_key)
+    brave_key = secret_value(settings.brave_api_key)
     if brave_key:
         team = team_from_title(job.title, company.name) if job else None
         queries = search_queries(company.name, team=team, school=school)
@@ -341,7 +336,7 @@ async def discover_contacts(
         cand.team = cand.team or team_from_title(cand.title, company.name)
     report.found = len(merged)
     kinds = await classify(merged, llm, settings.llm_model_fast)
-    hunter_key = _secret(settings.hunter_api_key)
+    hunter_key = secret_value(settings.hunter_api_key)
     hunter = Hunter(http, hunter_key) if hunter_key else None
     addresses = await _Addresses.learn(domain, merged, stored, hunter, mx_check)
     guesses = {cand.key: await addresses.guess(cand) for cand in merged}

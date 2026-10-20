@@ -1,6 +1,5 @@
 from pydantic import BaseModel
 
-from teky.config import ReviewMode
 from teky.preferences import DailyCaps, Outreach
 
 
@@ -8,9 +7,8 @@ class SettingsOut(BaseModel):
     """An allowlist of settings safe to show; keys and secrets are never added here."""
 
     env: str
-    review_mode_apply: ReviewMode
-    review_mode_email: ReviewMode
-    review_mode_linkedin: ReviewMode
+    # Fictional data with every outside service switched off; the dashboard shows a banner.
+    demo: bool
     # While true, an approved application is filled and checked but never actually submitted.
     apply_dry_run: bool
     # Answers below this go to a person before the form can be submitted.

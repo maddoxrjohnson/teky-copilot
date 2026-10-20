@@ -2,7 +2,7 @@ import base64
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from google.oauth2.credentials import Credentials
@@ -15,6 +15,7 @@ from teky.config import Settings
 from teky.db.models import OAuthCredential
 from teky.ingest.gmail import (
     PROVIDER,
+    READ_RETRIES,
     SCOPES,
     GmailAuthError,
     GmailClient,
@@ -30,10 +31,13 @@ from tests.ingest.samples import EMAILS
 
 
 class FakeRequest:
+    executed: ClassVar[list[int]] = []
+
     def __init__(self, response: dict[str, Any]) -> None:
         self.response = response
 
-    def execute(self) -> dict[str, Any]:
+    def execute(self, num_retries: int = 0) -> dict[str, Any]:
+        FakeRequest.executed.append(num_retries)
         return self.response
 
 
@@ -158,7 +162,9 @@ def test_consent_is_forced_so_google_sends_a_refresh_token(
 async def test_a_stored_token_without_a_refresh_token_asks_for_consent(
     db: AsyncSession, settings: Settings
 ) -> None:
-    cipher = TokenCipher(settings.model_copy(update={"secret_key": SecretStr("k")}))
+    cipher = TokenCipher(
+        settings.model_copy(update={"secret_key": SecretStr("a long enough test key")})
+    )
     await save_token(db, cipher, PROVIDER, '{"token": "access"}', SCOPES)
 
     with pytest.raises(GmailAuthError, match="run `teky auth gmail`"):
@@ -171,7 +177,7 @@ async def test_a_refreshed_token_is_saved_for_the_next_run(
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    keyed = settings.model_copy(update={"secret_key": SecretStr("k")})
+    keyed = settings.model_copy(update={"secret_key": SecretStr("a long enough test key")})
     cipher = TokenCipher(keyed)
     async with committed() as session, session.begin():
         await save_credentials(session, cipher, credentials("stale"))
@@ -193,7 +199,9 @@ async def test_a_refreshed_token_is_saved_for_the_next_run(
 async def test_only_the_granted_scopes_are_stored_and_kept_across_a_refresh(
     db: AsyncSession, settings: Settings
 ) -> None:
-    cipher = TokenCipher(settings.model_copy(update={"secret_key": SecretStr("k")}))
+    cipher = TokenCipher(
+        settings.model_copy(update={"secret_key": SecretStr("a long enough test key")})
+    )
     readonly = SCOPES[0]
     granted = Credentials(  # type: ignore[no-untyped-call]
         token="access",
@@ -274,10 +282,14 @@ async def test_a_reply_is_sent_into_its_thread() -> None:
     email["To"] = "ada@acme.dev"
     email.set_content("hi")
 
+    FakeRequest.executed.clear()
     sent = await client.send(email, thread_id="t1")
     fresh = await client.send(email)
+    await client.get_thread("t1")
 
     assert (sent.id, sent.thread_id) == ("m2", "t1")
     assert fresh.thread_id == "t-new"
     assert service.fake.sent[0]["threadId"] == "t1"
     assert "threadId" not in service.fake.sent[1]
+    # Reads ride out a passing 429 or 5xx; a send never repeats, so it can't go out twice.
+    assert FakeRequest.executed == [0, 0, READ_RETRIES]

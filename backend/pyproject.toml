@@ -3,7 +3,7 @@ name = "teky"
 version = "0.1.0"
 description = "Job search automation with a human in the loop"
 authors = [
-    { name = "maddoxrjohnson", email = "276825191+maddoxrjohnson@users.noreply.github.com" }
+    { name = "Maddox Johnson", email = "276825191+maddoxrjohnson@users.noreply.github.com" }
 ]
 requires-python = ">=3.13"
 dependencies = [
@@ -16,10 +16,16 @@ dependencies = [
     "fastapi>=0.150.0",
     "google-api-python-client>=2.201.0",
     "google-auth-oauthlib>=1.5.0",
+    "httpcore>=1.0.9",
     "httpx>=0.28.1",
     "jinja2>=3.1.6",
-    "pgvector>=0.5.1",
+    "opentelemetry-api>=1.45.1",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.1",
+    "opentelemetry-instrumentation-httpx>=0.66b1",
+    "opentelemetry-instrumentation-sqlalchemy>=0.66b1",
+    "opentelemetry-sdk>=1.45.1",
     "playwright>=1.64.0",
+    "prometheus-client>=0.26.0",
     "pydantic-settings>=2.16.0",
     "pypdf>=6.21.1",
     "pyyaml>=6.0.3",
@@ -63,7 +69,7 @@ plugins = ["pydantic.mypy"]
 packages = ["teky"]
 
 [[tool.mypy.overrides]]
-module = ["arq.*", "pgvector.*", "googleapiclient.*", "google_auth_oauthlib.*"]
+module = ["arq.*", "googleapiclient.*", "google_auth_oauthlib.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

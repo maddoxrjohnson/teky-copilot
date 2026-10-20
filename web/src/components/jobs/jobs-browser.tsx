@@ -76,7 +76,15 @@ export function JobsBrowser() {
   const router = useRouter();
 
   const [search, setSearch] = useState(filters.q);
+  const [urlQ, setUrlQ] = useState(filters.q);
   const searchId = useId();
+
+  // ?q= changed under the page (a link, back/forward): show it rather than debounce the old
+  // input back over it. A change this input made already matches what's typed.
+  if (filters.q !== urlQ) {
+    setUrlQ(filters.q);
+    if (filters.q !== search.trim()) setSearch(filters.q);
+  }
 
   useEffect(() => {
     const q = search.trim();

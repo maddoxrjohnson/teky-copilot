@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from teky.config import Settings
+from teky.db.locks import Lock
 from teky.db.models import Application, Company, Event, Job, JobSourceRecord
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType, JobSource
@@ -17,7 +18,7 @@ from teky.llm.base import LLMError
 from teky.llm.fake import FakeLLM, LLMCall
 from teky.preferences import DailyCaps, ExcludedKeywords, Preferences
 from teky.resume.models import MasterResume, load_master
-from teky.services.ingestion import RUN_LOCK, IngestionReport, RunStatus, run_ingestion
+from teky.services.ingestion import IngestionReport, RunStatus, run_ingestion
 from teky.services.scoring import FitScore
 from teky.services.workflow import create_application
 from tests.fakes import FakeQueue
@@ -508,13 +509,13 @@ async def test_a_run_already_in_progress_is_skipped(
     llm = scoring_llm()
     engine: AsyncEngine = committed.kw["bind"]
     async with engine.connect() as conn:
-        await conn.execute(select(func.pg_advisory_lock(RUN_LOCK)))
+        await conn.execute(select(func.pg_advisory_lock(Lock.INGEST_RUN)))
         try:
             report = await run(
                 committed, http, llm=llm, queue=FakeQueue(), settings=settings, master=master
             )
         finally:
-            await conn.execute(select(func.pg_advisory_unlock(RUN_LOCK)))
+            await conn.execute(select(func.pg_advisory_unlock(Lock.INGEST_RUN)))
 
     assert report.status is RunStatus.SKIPPED
     assert llm.calls == []

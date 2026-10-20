@@ -181,10 +181,12 @@ test("the jobs list filters through the URL", async ({ page }) => {
   await page.getByRole("button", { name: "Clear filters" }).click();
   await page.getByRole("combobox", { name: "Status" }).click();
   await page.getByRole("option", { name: "Closed" }).click();
-  await expect(rows).toHaveCount(1);
-  await expect(rows).toContainText("Senior Staff Engineer, Infrastructure");
+  // The seeded history: twelve applications from past weeks whose postings have since closed.
+  await expect(rows).toHaveCount(13);
+  const closed = rows.filter({ hasText: "Senior Staff Engineer, Infrastructure" });
+  await expect(closed).toContainText("Orchard Labs");
 
-  await rows.getByRole("link").click();
+  await closed.getByRole("link").click();
   await expect(
     page.getByRole("heading", { level: 1, name: "Senior Staff Engineer, Infrastructure" }),
   ).toBeVisible();
@@ -209,15 +211,14 @@ test("settings show the preferences file and running config", async ({ page }) =
   await expect(page.getByRole("heading", { name: "Outreach" })).toBeVisible();
   await expect(page.getByText("Weekdays 09:00–17:00 America/New_York")).toBeVisible();
   await expect(
-    page
-      .getByRole("listitem")
-      .filter({ hasText: "LinkedIn outreach" })
-      .getByText("all", { exact: true }),
+    page.getByText("Dry run: Teky fills the form and stops before submit"),
   ).toBeVisible();
 });
 
 test("pairing the extension shows its token once", async ({ page }) => {
   await page.goto("/settings");
+  // The pairings load on the client, so once they show the form is hydrated and keeps its input.
+  await expect(page.getByText("No browser is paired yet.")).toBeVisible();
   await page.getByLabel("Label").fill("e2e browser");
   await page.getByRole("button", { name: "Pair the extension" }).click();
 

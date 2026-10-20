@@ -17,6 +17,7 @@ from teky.apply.profile import ProfileError, load_profile
 from teky.config import Settings
 from teky.db.models import Application, Company, Job, Notification, ReviewItem
 from teky.domain.applications import ApplicationStatus
+from teky.domain.clock import day_start
 from teky.domain.enums import NotificationKind, NotificationStatus, ReviewKind, ReviewStatus
 from teky.ingest.gmail import PROVIDER, GmailAuthError, GmailClient
 from teky.ingest.service import open_gmail
@@ -79,6 +80,9 @@ async def open_notifier(
 ) -> AsyncIterator[Notifier | None]:
     """How to send notifications right now. None means not now: Gmail is connected but
     unusable, or there's no one to send to, and what's due stays pending until that's fixed."""
+    if settings.demo:
+        yield LogNotifier()
+        return
     async with sessionmaker() as session:
         connected = settings.secret_key is not None and await has_token(session, PROVIDER)
     if not connected:
@@ -332,9 +336,8 @@ async def schedule_digest(
     local = now.astimezone(zone)
     if local.hour != settings.digest_hour:
         return False
-    day_start = local.replace(hour=0, minute=0, second=0, microsecond=0)
     async with sessionmaker() as session, session.begin():
-        payload = await build_digest(session, day_start=day_start, now=now)
+        payload = await build_digest(session, day_start=day_start(now, zone), now=now)
         return await notify(
             session, NotificationKind.DIGEST, payload, dedupe_key=f"digest:{local.date()}"
         )

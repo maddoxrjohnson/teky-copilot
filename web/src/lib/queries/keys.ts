@@ -51,6 +51,10 @@ export const queryKeys = {
     pairings: ["copilot", "pairings"] as const,
     waiting: ["copilot", "waiting"] as const,
   },
+  analytics: {
+    all: ["analytics"] as const,
+    range: (query: QueryOf<"/api/analytics"> = {}) => ["analytics", query] as const,
+  },
   preferences: ["preferences"] as const,
   settings: ["settings"] as const,
 };

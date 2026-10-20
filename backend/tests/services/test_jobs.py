@@ -46,16 +46,16 @@ async def test_filling_a_gap_bumps_updated_at(db: AsyncSession) -> None:
     await db.refresh(company)
 
     assert (await upsert_company(db, "Acme")).updated_at == LONG_AGO
-    assert (await upsert_company(db, "Acme", domain="acme.com")).updated_at > LONG_AGO
+    assert (await upsert_company(db, "Acme", domain="acme.example")).updated_at > LONG_AGO
 
 
 async def test_upsert_company_fills_gaps_without_overwriting(db: AsyncSession) -> None:
-    await upsert_company(db, "Acme", domain="acme.com")
+    await upsert_company(db, "Acme", domain="acme.example")
     company = await upsert_company(
         db, "Acme", domain="evil.example", ats_provider=AtsProvider.LEVER, ats_slug="acme"
     )
     assert (company.domain, company.ats_provider, company.ats_slug) == (
-        "acme.com",
+        "acme.example",
         AtsProvider.LEVER,
         "acme",
     )

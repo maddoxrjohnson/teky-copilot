@@ -2,7 +2,8 @@ import base64
 import hashlib
 from collections.abc import Sequence
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,16 +16,31 @@ class TokenStoreError(Exception):
     pass
 
 
+MIN_KEY_CHARS = 16
+_GENERATE = "Generate one with `python -c 'import secrets; print(secrets.token_urlsafe(32))'`"
+
+
+def _fernet(name: str, key: SecretStr | None) -> Fernet:
+    passphrase = key.get_secret_value() if key else ""
+    if not passphrase.strip():
+        raise TokenStoreError(
+            f"{name} is not set; it encrypts OAuth tokens at rest. {_GENERATE} and put it in .env"
+        )
+    if len(passphrase.strip()) < MIN_KEY_CHARS:
+        # Short passphrases fall to a brute force against a copy of the database.
+        raise TokenStoreError(f"{name} must be at least {MIN_KEY_CHARS} characters. {_GENERATE}")
+    # Hashing lets any passphrase work, where Fernet itself wants exactly 32 base64 bytes.
+    digest = hashlib.sha256(passphrase.encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
 class TokenCipher:
     def __init__(self, settings: Settings) -> None:
-        if settings.secret_key is None or not settings.secret_key.get_secret_value():
-            raise TokenStoreError(
-                "TEKY_SECRET_KEY is not set; it encrypts OAuth tokens at rest. Generate one with "
-                "`python -c 'import secrets; print(secrets.token_urlsafe(32))'` and put it in .env"
-            )
-        # Hashing lets any passphrase work, where Fernet itself wants exactly 32 base64 bytes.
-        digest = hashlib.sha256(settings.secret_key.get_secret_value().encode()).digest()
-        self._fernet = Fernet(base64.urlsafe_b64encode(digest))
+        keys = [_fernet("TEKY_SECRET_KEY", settings.secret_key)]
+        if settings.previous_secret_key is not None:
+            keys.append(_fernet("TEKY_PREVIOUS_SECRET_KEY", settings.previous_secret_key))
+        # Encrypts with the first key; decrypts with any, so tokens survive until rotated.
+        self._fernet = MultiFernet(keys)
 
     def encrypt(self, token: str) -> bytes:
         return self._fernet.encrypt(token.encode())
@@ -34,8 +50,22 @@ class TokenCipher:
             return self._fernet.decrypt(blob).decode()
         except InvalidToken as exc:
             raise TokenStoreError(
-                "stored token can't be decrypted; TEKY_SECRET_KEY changed? rerun `teky auth gmail`"
+                "stored token can't be decrypted; TEKY_SECRET_KEY changed? set the old one as "
+                "TEKY_PREVIOUS_SECRET_KEY and run `teky secrets rotate`, or rerun `teky auth gmail`"
             ) from exc
+
+    def rotate(self, blob: bytes) -> bytes:
+        try:
+            return self._fernet.rotate(blob)
+        except InvalidToken as exc:
+            raise TokenStoreError("stored token matches neither key") from exc
+
+
+async def rotate_tokens(session: AsyncSession, cipher: TokenCipher) -> int:
+    rows = (await session.scalars(select(OAuthCredential).with_for_update())).all()
+    for row in rows:
+        row.encrypted_token = cipher.rotate(row.encrypted_token)
+    return len(rows)
 
 
 async def save_token(

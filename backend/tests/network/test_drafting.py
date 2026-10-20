@@ -1,10 +1,12 @@
 import json
+from typing import Any
 
 import pytest
 
 from teky.domain.enums import ContactKind
 from teky.domain.outreach import OutreachKind
 from teky.llm.fake import FakeLLM
+from teky.llm.untrusted import UNTRUSTED_NOTE
 from teky.network.drafting import (
     Brief,
     Earlier,
@@ -153,6 +155,16 @@ def test_connection_notes_are_held_to_the_preferred_length(master: MasterResume)
     assert check(master, note, note_brief, note_chars=300) == []
 
 
+def sections(content: str) -> dict[str, Any]:
+    """Our own part of a drafting request, and each block of outside text by its source."""
+    ours, *blocks = content.split("\n\n<untrusted ")
+    parsed: dict[str, Any] = {"ours": json.loads(ours)}
+    for block in blocks:
+        head, body = block.split("\n", 1)
+        parsed[head.split('"')[1]] = json.loads(body.removesuffix("\n</untrusted>"))
+    return parsed
+
+
 async def test_a_clean_draft_takes_one_call(master: MasterResume) -> None:
     llm = FakeLLM({"Writing": [writing().model_dump()]})
 
@@ -163,9 +175,11 @@ async def test_a_clean_draft_takes_one_call(master: MasterResume) -> None:
     assert call.cache_system
     assert call.model == "smart"
     assert "exp.cobalt.1: Built a rate-limiting service" in call.system
-    request = json.loads(call.messages[0]["content"])
-    assert request["facts_on_the_tailored_resume"] == ["exp.cobalt.1", "exp.cobalt.2"]
+    request = sections(call.messages[0]["content"])
+    assert request["ours"]["facts_on_the_tailored_resume"] == ["exp.cobalt.1", "exp.cobalt.2"]
     assert request["recipient"]["role"] == "recruiter"
+    assert request["job posting"]["title"] == "Backend Engineer"
+    assert UNTRUSTED_NOTE in call.system
 
 
 async def test_a_fabrication_is_sent_back_once_with_the_violations(master: MasterResume) -> None:
@@ -219,14 +233,14 @@ async def test_a_follow_up_stays_in_the_thread_subject(master: MasterResume) -> 
 
     assert result.subject == "Re: Backend Engineer application"
     assert result.violations == []
-    assert json.loads(llm.calls[0].messages[0]["content"])["earlier_email"]["body"] == CLEAN
+    assert sections(llm.calls[0].messages[0]["content"])["earlier email"]["body"] == CLEAN
 
 
 def test_the_alumni_angle_names_the_school(master: MasterResume) -> None:
-    alumni = brief(OutreachKind.ALUMNI_EMAIL, shared_school="Northfield State")
+    alumni = brief(OutreachKind.ALUMNI_EMAIL, shared_school="Northfield State University")
     body = (
-        "Hi Ada,\n\nHello from a fellow Northfield State grad. I applied for Backend Engineer at "
-        "Acme.\n\nWould you have time for a short chat?\n\nJordan"
+        "Hi Ada,\n\nFellow Northfield State University grad here. I applied for Backend "
+        "Engineer at Acme.\n\nWould you have time for a short chat?\n\nJordan"
     )
     assert check(master, writing(body, fact_ids=[]), alumni) == []
 
