@@ -6,10 +6,12 @@ from teky.apply.answers import (
     Answer,
     Documents,
     FileRef,
+    JobContext,
     Unanswered,
     bank_answer,
     deterministic_answer,
     pick_option,
+    posted_pay_range,
 )
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import EEO, Profile
@@ -294,6 +296,35 @@ def test_a_known_question_without_data_is_not_guessed(
     assert result == Unanswered(
         field_key="#Salary expectations", reason="the profile has no salary expectation"
     )
+
+
+def test_a_blank_salary_notes_the_range_the_posting_lists(
+    profile: Profile, master: MasterResume
+) -> None:
+    unpaid = profile.model_copy(update={"salary_expectation": None})
+    job = JobContext(
+        title="Engineer",
+        company="Acme",
+        description="Base pay ranges from ($130,000 - $200,000), depending on level.",
+    )
+    result = deterministic_answer(field("Salary expectations"), unpaid, master=master, job=job)
+    assert result == Unanswered(
+        field_key="#Salary expectations",
+        reason="the profile has no salary expectation; the posting lists $130,000 - $200,000",
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "posted"),
+    [
+        ("pays $130k\u2013$200k a year", "$130k - $200k a year"),
+        ("$45 to 55 per hour", "$45 - $55 per hour"),
+        ("Pay: $60/hr", None),
+        ("Competitive pay and equity.", None),
+    ],
+)
+def test_posted_pay_ranges(text: str, posted: str | None) -> None:
+    assert posted_pay_range(text) == posted
 
 
 def test_a_fact_missing_from_the_options_is_unanswered(

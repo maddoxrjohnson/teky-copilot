@@ -98,6 +98,7 @@ class _Context:
     education: ProfileEducation | None
     master: MasterResume | None
     documents: Documents
+    job: JobContext | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,10 +130,31 @@ def _sponsorship(ctx: _Context, field: FormField) -> _Fact:
     return _Fact(auth.needs_sponsorship_now or auth.needs_sponsorship_future)
 
 
+_AMOUNT = r"\$\s?\d[\d,]*(?:\.\d+)?\s?[kK]?"
+_PAY_RANGE = re.compile(
+    rf"(?P<low>{_AMOUNT})\s*(?:-|\u2013|\u2014|to)\s*(?P<high>{_AMOUNT}|\d[\d,]*(?:\.\d+)?\s?[kK]?)"
+    r"(?P<per>\s*(?:/|per|an|a)\s*(?:hour|hr|year|yr))?",
+    re.IGNORECASE,
+)
+
+
+def posted_pay_range(description: str) -> str | None:
+    match = _PAY_RANGE.search(description)
+    if match is None:
+        return None
+    low, high = match["low"].strip(), match["high"].strip()
+    high = high if high.startswith("$") else f"${high}"
+    per = (match["per"] or "").strip()
+    return f"{low} - {high}{'' if not per or per.startswith('/') else ' '}{per}"
+
+
 def _salary(ctx: _Context, _: FormField) -> _Fact:
     pay = ctx.profile.salary_expectation
     if pay is None:
-        return _Fact(None, missing="the profile has no salary expectation")
+        # Left for the person, but with the posting's own range beside it to decide from.
+        posted = ctx.job and posted_pay_range(ctx.job.description)
+        note = f"; the posting lists {posted}" if posted else ""
+        return _Fact(None, missing=f"the profile has no salary expectation{note}")
     symbol = "$" if pay.currency == "USD" else f"{pay.currency} "
     return _Fact(f"{symbol}{pay.min:,} - {symbol}{pay.max:,}")
 
@@ -384,6 +406,7 @@ def deterministic_answer(
     *,
     master: MasterResume | None = None,
     documents: Documents | None = None,
+    job: JobContext | None = None,
 ) -> Answer | Unanswered | None:
     """None when no rule knows the question; Unanswered when one does but has nothing to say."""
     if eeo := _eeo_answer(field, profile):
@@ -391,7 +414,9 @@ def deterministic_answer(
     rule = _rule_for(field)
     if rule is None:
         return None
-    ctx = _Context(profile, resolve_education(profile, master), master, documents or Documents())
+    ctx = _Context(
+        profile, resolve_education(profile, master), master, documents or Documents(), job
+    )
     fact = rule.resolve(ctx, field)
     if fact.value is None:
         return Unanswered(field_key=field.key, reason=fact.missing or "no value in the profile")
@@ -617,7 +642,7 @@ async def map_answers(
     results: dict[str, Answer | Unanswered] = {}
     leftover: list[FormField] = []
     for field in fields:
-        result = deterministic_answer(field, profile, master=master, documents=documents)
+        result = deterministic_answer(field, profile, master=master, documents=documents, job=job)
         if result is None:
             result = bank_answer(field, profile.answer_bank)
         if result is not None:
