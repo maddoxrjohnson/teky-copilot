@@ -149,8 +149,8 @@ test("the jobs list filters through the URL", async ({ page }) => {
   await page.goto("/jobs");
   const rows = page.getByRole("row").filter({ has: page.getByRole("link") });
 
-  // Six open jobs; the closed one only shows when asked for.
-  await expect(rows).toHaveCount(6);
+  // Seven open jobs; the closed one only shows when asked for.
+  await expect(rows).toHaveCount(7);
   const halcyon = rows.filter({ hasText: IN_REVIEW });
   await expect(halcyon).toContainText("LinkedIn");
   await expect(halcyon).toContainText("Greenhouse");
@@ -167,7 +167,7 @@ test("the jobs list filters through the URL", async ({ page }) => {
   );
 
   await page.getByRole("button", { name: "Clear filters" }).click();
-  await expect(rows).toHaveCount(6);
+  await expect(rows).toHaveCount(7);
 
   await page.getByRole("combobox", { name: "Minimum fit" }).click();
   await page.getByRole("option", { name: "80%+" }).click();
