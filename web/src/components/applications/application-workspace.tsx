@@ -32,6 +32,7 @@ import { JobSummary } from "./job-summary";
 import { OutcomeSelect } from "./outcome-select";
 import { ResumePanel } from "./resume-panel";
 import { ReviewActions } from "./review-actions";
+import { WithdrawButton, canWithdraw } from "./withdraw-button";
 import { StatusTimeline } from "./status-timeline";
 
 // A stuck ATS form the user can finish by hand, say past a CAPTCHA Teky won't solve.
@@ -202,6 +203,7 @@ function Workspace({ application }: { application: Application }) {
               <OutcomeSelect application={application} />
             </Section>
           )}
+          {canWithdraw(application) && <WithdrawButton application={application} />}
           <Section title="Job">
             {job.isPending ? (
               <Skeleton className="h-32 w-full" />

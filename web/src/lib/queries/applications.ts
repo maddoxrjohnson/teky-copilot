@@ -216,3 +216,28 @@ export function useHandoffApplication() {
       queryClient.invalidateQueries({ queryKey: queryKeys.applications.detail(id) }),
   });
 }
+
+/** Take an application back; Teky never counts a withdrawn one against applying again. */
+export function useWithdrawApplication(id: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.POST("/api/applications/{application_id}/withdraw", {
+          params: { path: { application_id: id } },
+        }),
+      ),
+    onSuccess: (application) => {
+      queryClient.setQueryData(queryKeys.applications.detail(id), application);
+      toast.success("Application withdrawn");
+    },
+    onError: (error) => toast.error("Could not withdraw it", { description: error.message }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.applications.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.events.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.analytics.all }),
+      ]),
+  });
+}

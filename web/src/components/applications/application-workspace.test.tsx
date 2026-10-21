@@ -240,6 +240,26 @@ describe("ApplicationWorkspace", () => {
     );
   });
 
+  it("withdraws a submitted application after confirming", async () => {
+    const { application } = seed({ status: "submitted" });
+    let withdrawn: string | undefined;
+    server.use(
+      mockApi.post("/api/applications/{application_id}/withdraw", ({ params }) => {
+        withdrawn = String(params.application_id);
+        return { ...application, status: "withdrawn" as const };
+      }),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Withdraw" }));
+    const dialog = await screen.findByRole("dialog", { name: "Withdraw this application?" });
+    expect(dialog).toHaveTextContent("never holds back applying to this role again");
+    expect(withdrawn).toBeUndefined();
+    await user.click(within(dialog).getByRole("button", { name: "Withdraw" }));
+
+    await waitFor(() => expect(withdrawn).toBe(application.id));
+  });
+
   it("rejects with a note", async () => {
     const { application, item } = seed();
     let rejected: { id: string; body: unknown } | undefined;
