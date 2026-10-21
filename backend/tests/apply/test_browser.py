@@ -3,7 +3,7 @@ from playwright.async_api import Browser, FilePayload, Page
 from playwright.async_api import Error as PlaywrightError
 
 from teky.apply.answers import Documents, DraftAnswer, DraftAnswers, JobContext, map_answers
-from teky.apply.browser import new_context, resolver_rules
+from teky.apply.browser import new_context, resolver_rules, show_window
 from teky.apply.escalation import PageSignals, Reason, decide, read_signals
 from teky.apply.form import extract_fields
 from teky.apply.profile import Profile
@@ -270,3 +270,17 @@ async def test_greenhouse_from_page_to_verdict(
         (Reason.REQUIRED_UNANSWERED, "#question_32541506"),
         (Reason.LOW_CONFIDENCE, "#question_32541507"),
     ]
+
+
+@pytest.mark.browser
+async def test_a_window_is_given_a_real_size(browser: Browser) -> None:
+    context = await new_context(browser)
+    page = await context.new_page()
+    try:
+        await show_window(page)
+        cdp = await context.new_cdp_session(page)
+        window = await cdp.send("Browser.getWindowForTarget")
+        assert window["bounds"]["width"] >= 1000
+        assert window["bounds"]["height"] >= 800
+    finally:
+        await context.close()

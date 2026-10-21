@@ -47,10 +47,35 @@ def _without_query(url: str) -> str:
     return urlsplit(url)._replace(query="", fragment="").geturl()
 
 
+_WINDOW = {"left": 40, "top": 40, "width": 1300, "height": 1000}
+
+
 async def launch_browser(playwright: Playwright, *, headless: bool = True) -> Browser:
-    return await playwright.chromium.launch(
-        headless=headless, args=[f"--host-resolver-rules={resolver_rules()}"]
-    )
+    args = [f"--host-resolver-rules={resolver_rules()}"]
+    if not headless:
+        args += [
+            f"--window-position={_WINDOW['left']},{_WINDOW['top']}",
+            f"--window-size={_WINDOW['width']},{_WINDOW['height']}",
+        ]
+    return await playwright.chromium.launch(headless=headless, args=args)
+
+
+async def show_window(page: Page) -> None:
+    """Size and raise a visible window. Under WSLg one can open as a 32px square off the screen,
+    which the user can see in the taskbar but never switch to."""
+    cdp = await page.context.new_cdp_session(page)
+    try:
+        window = await cdp.send("Browser.getWindowForTarget")
+        await cdp.send(
+            "Browser.setWindowBounds",
+            {"windowId": window["windowId"], "bounds": {"windowState": "normal"}},
+        )
+        await cdp.send(
+            "Browser.setWindowBounds", {"windowId": window["windowId"], "bounds": _WINDOW}
+        )
+    finally:
+        await cdp.detach()
+    await page.bring_to_front()
 
 
 class _Guard:

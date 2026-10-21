@@ -16,7 +16,13 @@ from arq.worker import Function
 from prometheus_client import start_http_server
 
 from teky.apply.adapters import adapter_for
-from teky.apply.browser import ApplySession, application_session, has_display, open_browser
+from teky.apply.browser import (
+    ApplySession,
+    application_session,
+    has_display,
+    open_browser,
+    show_window,
+)
 from teky.config import Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
 from teky.domain.state import InvalidTransition
@@ -138,6 +144,7 @@ async def handoff_application(ctx: dict[str, Any], application_id: str) -> str:
             open_browser(settings, headless=False) as browser,
             application_session(browser, settings.artifacts_dir, app_id, trace=False) as session,
         ):
+            await show_window(session.page)
             yield session
 
     try:
