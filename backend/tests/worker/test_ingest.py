@@ -80,3 +80,9 @@ def test_report_payload_is_json_ready() -> None:
     assert payload["status"] == "finished"
     assert isinstance(payload["started_at"], str)
     assert payload["counts"]["applied"] == 0
+
+
+def test_no_job_keeps_a_result_that_would_block_its_next_run() -> None:
+    # A result under a job id stops the same id being queued again, failed runs included.
+    assert main.WorkerSettings.keep_result == 0
+    assert all(f.keep_result_s == 0 for f in main.WorkerSettings.functions)

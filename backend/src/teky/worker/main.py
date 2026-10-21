@@ -458,6 +458,10 @@ class WorkerSettings:
             cron(confirm_applications, minute=set(range(4, 60, 10)), timeout=300, max_tries=1),
         ]
     )
+    # Every function keeps no result, but a job that dies past its tries (a worker restarted
+    # mid-run) falls back to this. A kept result blocks requeueing under the same job id, so a
+    # button like "Finish in a window" would stay dead for the hour arq keeps it by default.
+    keep_result = 0
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(str(_settings.redis_url))
