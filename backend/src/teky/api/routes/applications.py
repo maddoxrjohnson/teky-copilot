@@ -26,7 +26,7 @@ from teky.api.schemas.common import Page
 from teky.apply import windows_chrome
 from teky.apply.adapters.base import FieldFill
 from teky.apply.browser import has_display
-from teky.db.models import Application, Job, PreparedForm, holds_job
+from teky.db.models import Application, Job, PreparedForm, in_flight
 from teky.domain.applications import TAILORABLE, ApplicationStatus
 from teky.domain.enums import ApplicationChannel
 from teky.services.applying import (
@@ -81,7 +81,7 @@ async def post_application(session: SessionDep, body: ApplicationCreate) -> Appl
     app = await create_application(session, job, channel_for(job))
     if app is None:
         existing = await session.scalar(
-            select(Application.id).where(Application.job_id == job.id, holds_job())
+            select(Application.id).where(Application.job_id == job.id, in_flight())
         )
         raise Conflict(f"job {job.id} already has an application", application_id=existing)
     return await _out(session, app.id)

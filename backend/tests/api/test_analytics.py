@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Application, Job, JobSourceRecord, OutreachDraft, ResumeVersion
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus
-from teky.domain.enums import EntityType, JobSource
+from teky.domain.enums import ApplicationChannel, EntityType, JobSource
 from teky.domain.outreach import OutreachKind, OutreachStatus
 from teky.services.events import record_event
 from teky.services.jobs import upsert_company
@@ -184,6 +184,31 @@ async def test_analytics_from_seeded_history(client: httpx.AsyncClient, db: Asyn
     assert weeks["2025-05-05"]["replies"] == 1
     assert weeks["2025-05-26"]["responses"] == 1
     assert sum(w["discovered"] for w in body["weekly"]) == 6
+
+
+async def test_an_application_sent_outside_teky_counts_when_it_was_sent(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    sent = datetime(2025, 6, 3, 9, tzinfo=UTC)
+    job = await seeded_job(db, JobSource.MANUAL, day=1)
+    db.add(
+        Application(
+            job_id=job.id,
+            status=ApplicationStatus.SUBMITTED,
+            channel=ApplicationChannel.OUTSIDE,
+            submitted_at=sent,
+            applied_at=sent,
+            created_at=sent,
+        )
+    )
+    await db.flush()
+
+    body = (
+        await client.get("/api/analytics", params={"start": "2025-06-01", "end": "2025-06-30"})
+    ).json()
+
+    assert (body["kpis"]["applications"], body["kpis"]["submitted"]) == (1, 1)
+    assert body["by_resume"] == [{"key": "outside", "total": 1, "responded": 0, "rate": 0.0}]
 
 
 async def test_analytics_for_an_empty_range(client: httpx.AsyncClient) -> None:

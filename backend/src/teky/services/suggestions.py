@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import structlog
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
@@ -43,6 +43,8 @@ async def due_for_suggestions(
             Application.status.in_(_READY),
             Application.outreach_suggested_at.is_(None),
             Application.updated_at >= since,
+            # One recorded from an old confirmation email is new to Teky, not to the company.
+            or_(Application.submitted_at.is_(None), Application.submitted_at >= since),
         )
     )
     return list(rows)

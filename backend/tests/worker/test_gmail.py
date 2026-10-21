@@ -36,3 +36,18 @@ async def test_the_worker_queues_the_reminder_but_not_in_a_demo(
     async with committed() as session:
         kinds = list(await session.scalars(select(Notification.kind)))
     assert kinds == [NotificationKind.GMAIL_EXPIRING]
+
+
+@pytest.mark.db
+async def test_outside_applications_are_looked_for_hourly_unless_gmail_is_unavailable(
+    committed: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    crons = {job.name: job for job in main.WorkerSettings.cron_jobs}
+    assert crons["cron:import_outside_applications"].minute == 17
+    assert crons["cron:import_outside_applications"].max_tries == 1
+
+    keyed = settings.model_copy(update={"secret_key": SecretStr("a long enough test key")})
+    demo = keyed.model_copy(update={"demo": True})
+    for unavailable in (demo, keyed):
+        ctx = {"settings": unavailable, "sessionmaker": committed, "llm": None}
+        assert await main.import_outside_applications(ctx) == 0

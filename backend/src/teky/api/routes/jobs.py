@@ -10,10 +10,11 @@ from teky.api.deps import QueueDep, SessionDep
 from teky.api.errors import NotFound, get_or_404
 from teky.api.pagination import Limit, Offset, paginate
 from teky.api.schemas.common import Page
-from teky.api.schemas.jobs import DescriptionIn, JobDetail, JobOut, RecheckQueued
+from teky.api.schemas.jobs import DescriptionIn, JobDetail, JobOut, RecheckQueued, RoleApplication
 from teky.db.models import Job
 from teky.domain.enums import DescriptionSource
 from teky.services.descriptions import recheck_waiting, set_description, waiting_for_description
+from teky.services.workflow import role_applications
 from teky.worker.queue import enqueue_ingest_now, enqueue_rescore
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -91,4 +92,7 @@ async def _detail(session: AsyncSession, job_id: uuid.UUID) -> JobDetail:
     )
     if job is None:
         raise NotFound("Job", job_id)
-    return JobDetail.model_validate(job)
+    detail = JobDetail.model_validate(job)
+    applications = await role_applications(session, job.role_key)
+    detail.previous_applications = [RoleApplication.model_validate(a) for a in applications]
+    return detail

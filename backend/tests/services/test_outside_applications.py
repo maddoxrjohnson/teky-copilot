@@ -1,0 +1,297 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.config import Settings
+from teky.db.models import Application, IngestedEmail, Job, JobSourceRecord
+from teky.domain.applications import ApplicationOutcome, ApplicationStatus
+from teky.domain.enums import ApplicationChannel, JobSource
+from teky.ingest.message import MailMessage
+from teky.llm.base import LLMUnavailable
+from teky.llm.fake import FakeLLM
+from teky.services.outside_applications import Confirmation, import_from_email
+from teky.services.workflow import record_outcome
+from tests.factories import events_for, make_application, make_job
+from tests.ingest.samples import FakeMailbox
+
+pytestmark = pytest.mark.db
+
+SENT = datetime(2026, 10, 1, 15, 30, tzinfo=UTC)
+NOW = SENT + timedelta(days=20)
+TITLE = "Software Engineer, Early Career"
+
+
+@pytest.fixture
+def sessions(db: AsyncSession) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+
+
+def mail(
+    subject: str = "Thank you for applying to Affirm",
+    *,
+    text: str = f"Hi, thanks for applying for the {TITLE} role at Affirm. We'll be in touch.",
+    sender: str = "no-reply@us.greenhouse-mail.io",
+    gmail_id: str = "g1",
+    at: datetime = SENT,
+) -> MailMessage:
+    return MailMessage(
+        gmail_id=gmail_id,
+        subject=subject,
+        sender=sender,
+        sender_name="Affirm Recruiting",
+        date=at,
+        html=None,
+        text=text,
+    )
+
+
+def confirmed(company: str | None = "Affirm", title: str | None = TITLE) -> Confirmation:
+    return Confirmation(is_application_confirmation=True, company=company, job_title=title)
+
+
+async def run(
+    sessions: async_sessionmaker[AsyncSession],
+    mailbox: FakeMailbox,
+    llm: FakeLLM,
+    settings: Settings,
+) -> list[object]:
+    return list(await import_from_email(sessions, mailbox, llm=llm, settings=settings, now=NOW))
+
+
+async def outside_apps(db: AsyncSession) -> list[Application]:
+    rows = await db.scalars(
+        select(Application).where(Application.channel == ApplicationChannel.OUTSIDE)
+    )
+    return list(rows)
+
+
+async def test_a_confirmation_is_recorded_as_an_application_sent_outside_teky(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    mailbox = FakeMailbox(mail())
+    llm = FakeLLM({"Confirmation": [confirmed()]})
+
+    [app_id] = await run(sessions, mailbox, llm, settings)
+
+    app = await db.get_one(Application, app_id)
+    assert (app.status, app.channel) == (ApplicationStatus.SUBMITTED, ApplicationChannel.OUTSIDE)
+    assert app.submitted_at == app.applied_at == app.created_at == SENT
+    assert app.resume_version_id is None
+    job = await db.get_one(Job, app.job_id)
+    assert job.title == TITLE
+    assert job.apply_url == "https://mail.google.com/mail/u/0/#all/g1"
+    assert job.description is None
+    source = await db.scalar(select(JobSourceRecord).where(JobSourceRecord.job_id == job.id))
+    assert source is not None
+    assert (source.source, source.external_id) == (JobSource.MANUAL, "email-g1")
+    [event] = await events_for(db, app.id)
+    assert event.kind == "recorded_from_email"
+    assert event.payload | {"job_id": None} == {
+        "job_id": None,
+        "subject": "Thank you for applying to Affirm",
+        "sender": "no-reply@us.greenhouse-mail.io",
+        "gmail_id": "g1",
+        "received_at": SENT.isoformat(),
+    }
+    seen = await db.scalar(select(IngestedEmail).where(IngestedEmail.gmail_id == "g1"))
+    assert seen is not None
+    assert (seen.source, seen.parsed_count) == (JobSource.MANUAL, 1)
+
+    [query] = mailbox.queries
+    assert query.startswith("newer_than:180d -label:teky-alerts -from:me (")
+    assert '"thanks for applying"' in query
+    [call] = llm.calls
+    assert call.model == settings.llm_model_fast
+    assert call.messages[0]["content"].startswith('<untrusted source="email">\nFrom: Affirm')
+    # The company can say so later, like for any other submitted application.
+    await record_outcome(db, app, ApplicationOutcome.REJECTED)
+    assert app.outcome is ApplicationOutcome.REJECTED
+
+
+async def test_a_job_teky_already_knows_is_matched_by_company_and_title(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    closed = await make_job(
+        db, "Software Engineer, Early-Career!", company="Affirm, Inc.", closed=True
+    )
+    open_one = await make_job(db, TITLE.upper(), company="Affirm")
+    await make_job(db, "Product Manager", company="Affirm")
+    jobs = await db.scalar(select(func.count()).select_from(Job))
+
+    [app_id] = await run(
+        sessions, FakeMailbox(mail()), FakeLLM({"Confirmation": [confirmed()]}), settings
+    )
+
+    app = await db.get_one(Application, app_id)
+    # Both titles are the same once normalized; an open posting wins.
+    assert app.job_id == open_one.id
+    assert closed.id != open_one.id
+    assert await db.scalar(select(func.count()).select_from(Job)) == jobs
+
+
+async def test_teky_s_own_recent_submit_is_not_counted_twice(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    job = await make_job(db, TITLE, company="Affirm")
+    own = await make_application(db, job, ApplicationStatus.SUBMITTED)
+    own.submitted_at = SENT - timedelta(minutes=3)
+    await db.flush()
+
+    recorded = await run(
+        sessions, FakeMailbox(mail()), FakeLLM({"Confirmation": [confirmed()]}), settings
+    )
+
+    assert recorded == []
+    assert await outside_apps(db) == []
+    seen = await db.scalar(select(IngestedEmail).where(IngestedEmail.gmail_id == "g1"))
+    assert seen is not None
+    assert seen.parsed_count == 0
+
+
+async def test_teky_s_own_submit_under_another_title_is_not_counted_either(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    job = await make_job(db, "Software Engineer I (Req 4471)", company="Affirm")
+    own = await make_application(db, job, ApplicationStatus.NEEDS_HUMAN)
+    own.applied_at = SENT - timedelta(minutes=2)
+    await db.flush()
+
+    recorded = await run(
+        sessions, FakeMailbox(mail()), FakeLLM({"Confirmation": [confirmed()]}), settings
+    )
+
+    assert recorded == []
+    assert await outside_apps(db) == []
+
+
+async def test_one_still_on_its_way_is_not_counted_either(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    job = await make_job(db, TITLE, company="Affirm")
+    await make_application(db, job, ApplicationStatus.NEEDS_HUMAN)
+
+    recorded = await run(
+        sessions, FakeMailbox(mail()), FakeLLM({"Confirmation": [confirmed()]}), settings
+    )
+
+    assert recorded == []
+
+
+async def test_applying_again_months_later_is_a_new_application(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    job = await make_job(db, TITLE, company="Affirm")
+    old = await make_application(db, job, ApplicationStatus.SUBMITTED)
+    old.submitted_at = SENT - timedelta(days=120)
+    await db.flush()
+
+    [app_id] = await run(
+        sessions, FakeMailbox(mail()), FakeLLM({"Confirmation": [confirmed()]}), settings
+    )
+
+    assert (await db.get_one(Application, app_id)).job_id == job.id
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        mail("Software engineering jobs for you", text="10 new jobs at Affirm and others"),
+        mail("Your Affirm interview", text="We'd like to schedule a call with you."),
+    ],
+)
+async def test_mail_that_reads_nothing_like_a_confirmation_never_reaches_the_model(
+    db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    message: MailMessage,
+) -> None:
+    llm = FakeLLM()
+    assert await run(sessions, FakeMailbox(message), llm, settings) == []
+    assert llm.calls == []
+    assert await db.scalar(select(IngestedEmail.gmail_id)) == "g1"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        Confirmation(is_application_confirmation=False, company="Affirm", job_title=TITLE),
+        confirmed(title=None),
+        # Not a company the email names.
+        confirmed(company="Initech"),
+    ],
+)
+async def test_what_the_model_cannot_vouch_for_is_ignored(
+    db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    answer: Confirmation,
+) -> None:
+    rejection = mail(
+        "Thank you for your interest in Affirm",
+        text="Thank you for applying. Unfortunately we won't be moving forward.",
+    )
+    llm = FakeLLM({"Confirmation": [answer]})
+
+    assert await run(sessions, FakeMailbox(rejection), llm, settings) == []
+    assert await outside_apps(db) == []
+    assert len(llm.calls) == 1
+
+
+async def test_an_email_is_only_ever_read_once(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    mailbox = FakeMailbox(mail())
+    llm = FakeLLM({"Confirmation": [confirmed()]})
+
+    await run(sessions, mailbox, llm, settings)
+    assert await run(sessions, mailbox, llm, settings) == []
+
+    assert mailbox.fetched == ["g1"]
+    assert len(llm.calls) == 1
+    assert len(await outside_apps(db)) == 1
+
+
+async def test_an_unreachable_model_leaves_the_email_for_the_next_run(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    mailbox = FakeMailbox(mail())
+    llm = FakeLLM({"Confirmation": [LLMUnavailable("overloaded"), confirmed()]})
+
+    assert await run(sessions, mailbox, llm, settings) == []
+    assert await db.scalar(select(IngestedEmail.gmail_id)) is None
+    assert len(await run(sessions, mailbox, llm, settings)) == 1
+
+
+async def test_a_linkedin_easy_apply_counts_too(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    easy = mail(
+        "Maddox, your application was sent to Affirm",
+        text=f"Your application was sent to Affirm\n{TITLE}\nAffirm · San Francisco, CA",
+        sender="jobs-noreply@linkedin.com",
+        gmail_id="li1",
+    )
+    llm = FakeLLM({"Confirmation": [confirmed()]})
+
+    [app_id] = await run(sessions, FakeMailbox(easy), llm, settings)
+
+    app = await db.get_one(Application, app_id)
+    assert app.channel is ApplicationChannel.OUTSIDE
+    [event] = await events_for(db, app.id)
+    assert event.payload["sender"] == "jobs-noreply@linkedin.com"
+
+
+async def test_a_run_reads_at_most_fifty_emails(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    mailbox = FakeMailbox(*(mail("Hello", text="", gmail_id=f"g{n}") for n in range(60)))
+
+    await run(sessions, mailbox, FakeLLM(), settings)
+
+    assert len(mailbox.fetched) == 50
+    await run(sessions, mailbox, FakeLLM(), settings)
+    assert len(mailbox.fetched) == 60

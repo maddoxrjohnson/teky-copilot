@@ -85,6 +85,10 @@ async def test_only_recent_applications_get_suggestions(db: AsyncSession) -> Non
     app = await make_application(db, status=ApplicationStatus.SUBMITTED)
     old = await make_application(db, status=ApplicationStatus.SUBMITTED)
     tailored = await make_application(db, status=ApplicationStatus.TAILORED)
+    # Recorded today from a confirmation email that is a month old.
+    imported = await make_application(db, status=ApplicationStatus.SUBMITTED)
+    imported.submitted_at = datetime.now(UTC) - timedelta(days=30)
+    await db.flush()
     await db.execute(
         update(Application)
         .where(Application.id == old.id)
@@ -96,6 +100,7 @@ async def test_only_recent_applications_get_suggestions(db: AsyncSession) -> Non
     assert app.id in due
     assert old.id not in due
     assert tailored.id not in due
+    assert imported.id not in due
 
 
 @pytest.mark.db

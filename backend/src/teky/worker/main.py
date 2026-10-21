@@ -45,6 +45,7 @@ from teky.services import (
     contacts,
     notifications,
     outreach,
+    outside_applications,
     security_codes,
     suggestions,
 )
@@ -309,6 +310,23 @@ async def confirm_applications(ctx: dict[str, Any]) -> int:
         return 0
 
 
+async def import_outside_applications(ctx: dict[str, Any]) -> int:
+    """Record what the user applied to themselves, from the companies' confirmation emails."""
+    settings = ctx["settings"]
+    sessionmaker = ctx["sessionmaker"]
+    if settings.demo:
+        return 0
+    try:
+        async with open_gmail(sessionmaker, settings) as gmail:
+            recorded = await outside_applications.import_from_email(
+                sessionmaker, gmail, llm=ctx["llm"], settings=settings
+            )
+    except (GmailAuthError, TokenStoreError) as exc:
+        log.error("worker.outside_gmail_unavailable", error=str(exc))
+        return 0
+    return len(recorded)
+
+
 async def remind_gmail_expiry(ctx: dict[str, Any]) -> bool:
     settings = ctx["settings"]
     if settings.demo:
@@ -483,6 +501,7 @@ class WorkerSettings:
             # Hourly so the reminder lands about a day ahead; it still goes once per connection.
             cron(remind_gmail_expiry, minute=30, timeout=60),
             cron(confirm_applications, minute=set(range(4, 60, 10)), timeout=300, max_tries=1),
+            cron(import_outside_applications, minute=17, timeout=600, max_tries=1),
         ]
     )
     # Every function keeps no result, but a job that dies past its tries (a worker restarted

@@ -6,7 +6,14 @@ from pydantic import BaseModel, Field
 
 from teky.api.schemas.common import ORMModel
 from teky.api.schemas.companies import CompanyOut
-from teky.domain.enums import AtsProvider, DescriptionSource, JobSource, Workplace
+from teky.domain.applications import ApplicationOutcome, ApplicationStatus
+from teky.domain.enums import (
+    ApplicationChannel,
+    AtsProvider,
+    DescriptionSource,
+    JobSource,
+    Workplace,
+)
 from teky.domain.jobs import DESCRIPTION_MAX_CHARS, DESCRIPTION_MIN_CHARS
 
 
@@ -38,10 +45,24 @@ class JobSourceOut(ORMModel):
     raw: dict[str, Any]
 
 
+class RoleApplication(ORMModel):
+    id: uuid.UUID
+    job_id: uuid.UUID
+    status: ApplicationStatus
+    channel: ApplicationChannel
+    outcome: ApplicationOutcome
+    submitted_at: datetime | None
+    applied_at: datetime | None
+    created_at: datetime
+
+
 class JobDetail(JobOut):
     description: str | None
     company: CompanyOut
     sources: list[JobSourceOut]
+    # Every application to this role, on this posting or an earlier one, newest first. Applying
+    # again is always allowed, short of one still on its way for this posting.
+    previous_applications: list[RoleApplication] = Field(default_factory=list)
 
 
 class DescriptionIn(BaseModel):

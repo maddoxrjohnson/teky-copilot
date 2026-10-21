@@ -21,7 +21,7 @@ from teky.db.models import (
     holds_job,
 )
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus
-from teky.domain.enums import EntityType
+from teky.domain.enums import ApplicationChannel, EntityType
 
 S = ApplicationStatus
 SUBMITTED = frozenset({S.SUBMITTED, S.WITHDRAWN})
@@ -197,7 +197,7 @@ async def _applications(session: AsyncSession, since: datetime, until: datetime)
             id=app.id,
             status=app.status,
             platform=source or "unknown",
-            resume="tailored" if _rewrote(snapshot) else "master",
+            resume=_resume(app, snapshot),
             outcome=app.outcome,
             outcome_at=app.outcome_at,
             submitted_at=app.submitted_at,
@@ -218,6 +218,12 @@ async def _applications(session: AsyncSession, since: datetime, until: datetime)
         if to in S:
             apps[app_id].reached.add(S(to))
     return list(apps.values())
+
+
+def _resume(app: Application, snapshot: dict[str, Any] | None) -> str:
+    if app.channel is ApplicationChannel.OUTSIDE:
+        return "outside"
+    return "tailored" if _rewrote(snapshot) else "master"
 
 
 def _rewrote(snapshot: dict[str, Any] | None) -> bool:

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Application, Job
 from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ApplicationChannel
 from teky.services.workflow import transition_application
 from tests.factories import DESCRIPTION, make_application, make_job
 
@@ -74,6 +75,23 @@ async def test_create_application_twice_conflicts(
         "code": "conflict",
         "application_id": first.json()["id"],
     }
+
+
+@pytest.mark.parametrize(
+    "finished",
+    [ApplicationStatus.SUBMITTED, ApplicationStatus.REJECTED, ApplicationStatus.WITHDRAWN],
+)
+async def test_a_job_applied_to_before_can_be_applied_to_again(
+    client: httpx.AsyncClient, db: AsyncSession, finished: ApplicationStatus
+) -> None:
+    job = await make_job(db, description=DESCRIPTION)
+    first = await make_application(db, job, finished)
+
+    again = await client.post("/api/applications", json={"job_id": str(job.id)})
+
+    assert again.status_code == 201
+    assert again.json()["id"] != str(first.id)
+    assert again.json()["status"] == "discovered"
 
 
 async def test_create_application_for_missing_job(client: httpx.AsyncClient) -> None:
@@ -154,3 +172,19 @@ async def test_applications_embed_their_job(client: httpx.AsyncClient, db: Async
     assert (await client.get(f"/api/applications/{created['id']}")).json()["job"] == summary
     [listed] = (await client.get("/api/applications")).json()["items"]
     assert listed["job"] == summary
+
+
+async def test_an_application_sent_outside_teky_only_takes_an_outcome(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await make_application(
+        db, status=ApplicationStatus.SUBMITTED, channel=ApplicationChannel.OUTSIDE, resume=False
+    )
+    url = f"/api/applications/{app.id}"
+
+    for action in ("tailor", "prepare", "handoff"):
+        assert (await client.post(f"{url}/{action}")).status_code == 409, action
+    resp = await client.patch(f"{url}/outcome", json={"outcome": "interview"})
+
+    assert resp.status_code == 200
+    assert (resp.json()["channel"], resp.json()["outcome"]) == ("outside", "interview")

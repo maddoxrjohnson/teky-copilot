@@ -7,6 +7,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Job, JobSourceRecord
+from teky.domain.applications import ApplicationOutcome, ApplicationStatus
 from teky.domain.enums import AtsProvider, JobSource
 from teky.services.jobs import upsert_company, upsert_job_from_source
 from tests.factories import DESCRIPTION, make_application, make_job, posting
@@ -101,6 +102,38 @@ async def test_job_sources_list_most_recently_seen_first(
 
     body = (await client.get(f"/api/jobs/{job.id}")).json()
     assert [s["source"] for s in body["sources"]] == ["indeed", "linkedin", "greenhouse"]
+
+
+async def test_job_detail_lists_earlier_applications_to_the_role(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    old = await make_job(db, closed=True)
+    job = await make_job(db, description=DESCRIPTION)
+    job.role_key = old.role_key
+    first = await make_application(db, old, ApplicationStatus.SUBMITTED)
+    first.submitted_at = datetime.now(UTC) - timedelta(days=60)
+    first.outcome = ApplicationOutcome.REJECTED
+    first.created_at = datetime.now(UTC) - timedelta(days=61)
+    await db.flush()
+    other = await make_job(db, "Frontend Engineer")
+    await make_application(db, other, ApplicationStatus.SUBMITTED)
+    second = await make_application(db, job, ApplicationStatus.PENDING_REVIEW)
+
+    body = (await client.get(f"/api/jobs/{job.id}")).json()
+
+    assert [a["id"] for a in body["previous_applications"]] == [str(second.id), str(first.id)]
+    assert body["previous_applications"][1] == {
+        "id": str(first.id),
+        "job_id": str(old.id),
+        "status": "submitted",
+        "channel": "ats",
+        "outcome": "rejected",
+        "submitted_at": first.submitted_at.isoformat().replace("+00:00", "Z"),
+        "applied_at": None,
+        "created_at": first.created_at.isoformat().replace("+00:00", "Z"),
+    }
+    fresh = (await client.get(f"/api/jobs/{other.id}")).json()
+    assert len(fresh["previous_applications"]) == 1
 
 
 async def test_job_detail_not_found(client: httpx.AsyncClient) -> None:
