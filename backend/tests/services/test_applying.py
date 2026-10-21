@@ -319,6 +319,24 @@ async def test_a_dry_run_stops_short_of_the_submit_button(harness: Harness) -> N
     assert moves == [("approved", "submitting"), ("submitting", "needs_human")]
 
 
+async def test_an_approval_to_submit_for_real_gets_past_dry_run(harness: Harness) -> None:
+    app = await harness.ready()
+    app.submit_live = True
+    await harness.db.flush()
+
+    assert await harness.submit(app, apply_dry_run=True) is SubmitOutcome.SUBMITTED
+    assert harness.adapter.submits == 1
+
+
+async def test_a_demo_never_submits_even_when_approved_for_real(harness: Harness) -> None:
+    app = await harness.ready()
+    app.submit_live = True
+    await harness.db.flush()
+
+    assert await harness.submit(app, demo=True) is SubmitOutcome.DRY_RUN
+    assert harness.adapter.submits == 0
+
+
 async def test_a_real_submit_uses_the_edited_answers_and_records_the_confirmation(
     harness: Harness,
 ) -> None:

@@ -31,6 +31,7 @@ class ApplicationOut(ORMModel):
     submitted_at: datetime | None
     # When the submit button was clicked; set even if no confirmation followed.
     applied_at: datetime | None
+    submit_live: bool
     outcome: ApplicationOutcome
     outcome_at: datetime | None
     created_at: datetime

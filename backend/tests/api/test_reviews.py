@@ -14,7 +14,8 @@ from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import OutreachChannel
 from teky.domain.outreach import OutreachStatus
 from teky.services.workflow import transition_application, transition_outreach
-from tests.factories import make_application, make_draft
+from tests.factories import events_for, make_application, make_draft
+from tests.fakes import FakeQueue
 
 pytestmark = pytest.mark.db
 
@@ -53,9 +54,23 @@ async def test_approve_moves_application_to_approved(
 
     fetched = await client.get(f"/api/applications/{app.id}")
     assert fetched.json()["status"] == "approved"
+    assert fetched.json()["submit_live"] is False
     assert (await client.get("/api/review-items")).json()["total"] == 0
     approved = await client.get("/api/review-items", params={"status": "approved"})
     assert approved.json()["total"] == 1
+
+
+async def test_one_approval_can_submit_for_real(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue
+) -> None:
+    app = await _pending_application(db)
+    item_id = await _only_pending_item(client)
+
+    resp = await client.post(f"/api/review-items/{item_id}/approve", json={"submit_for_real": True})
+    assert resp.status_code == 200
+    assert (await client.get(f"/api/applications/{app.id}")).json()["submit_live"] is True
+    assert "submit_for_real" in [e.kind for e in await events_for(db, app.id)]
+    assert queue.jobs
 
 
 async def test_reject_without_body(

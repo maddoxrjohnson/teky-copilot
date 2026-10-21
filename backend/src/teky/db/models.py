@@ -160,6 +160,9 @@ class Application(UUIDPrimaryKey, TimestampMixin, Base):
     # Committed just before the submit button is clicked, so a crash mid-submit can never lead to
     # a second click, even if the application is approved again.
     applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # This approval submits for real even while dry run is on. Every approval sets it afresh, so it
+    # never carries over to a form that changed and was approved again.
+    submit_live: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     # Set once the sweep has queued contact discovery and suggested drafts, so it happens once.
     outreach_suggested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     outcome: Mapped[ApplicationOutcome] = mapped_column(

@@ -27,9 +27,16 @@ from teky.db.models import (
     ReviewItem,
 )
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, OutreachChannel, ReviewKind, ReviewStatus
+from teky.domain.enums import (
+    ApplicationChannel,
+    EntityType,
+    OutreachChannel,
+    ReviewKind,
+    ReviewStatus,
+)
 from teky.preferences import load_preferences
 from teky.services.applying import form_fields, form_sheet, missing_required
+from teky.services.events import record_event
 from teky.services.outreach import (
     GmailSendBlocked,
     OutreachError,
@@ -112,6 +119,9 @@ async def approve(
     if out.kind is not ReviewKind.OUTREACH:
         app = await session.get_one(Application, out.subject_id)
         if app.channel is ApplicationChannel.ATS and app.status is ApplicationStatus.APPROVED:
+            app.submit_live = bool(body and body.submit_for_real)
+            if app.submit_live:
+                record_event(session, EntityType.APPLICATION, app.id, "submit_for_real", {})
             # The submit job must find the approval, so it's committed before queueing.
             await session.commit()
             await enqueue_submit(queue, app.id)

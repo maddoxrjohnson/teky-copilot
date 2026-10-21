@@ -1032,6 +1032,8 @@ export interface components {
       submitted_at: string | null;
       /** Applied At */
       applied_at: string | null;
+      /** Submit Live */
+      submit_live: boolean;
       outcome: components["schemas"]["ApplicationOutcome"];
       /** Outcome At */
       outcome_at: string | null;
@@ -2587,6 +2589,11 @@ export interface components {
        * @default false
        */
       acknowledge_warnings: boolean;
+      /**
+       * Submit For Real
+       * @default false
+       */
+      submit_for_real: boolean;
     };
     /** ReviewItemOut */
     ReviewItemOut: {

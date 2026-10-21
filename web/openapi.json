@@ -4314,6 +4314,10 @@
             ],
             "title": "Applied At"
           },
+          "submit_live": {
+            "type": "boolean",
+            "title": "Submit Live"
+          },
           "outcome": {
             "$ref": "#/components/schemas/ApplicationOutcome"
           },
@@ -4353,6 +4357,7 @@
           "failure_reason",
           "submitted_at",
           "applied_at",
+          "submit_live",
           "outcome",
           "outcome_at",
           "created_at",
@@ -8051,6 +8056,11 @@
           "acknowledge_warnings": {
             "type": "boolean",
             "title": "Acknowledge Warnings",
+            "default": false
+          },
+          "submit_for_real": {
+            "type": "boolean",
+            "title": "Submit For Real",
             "default": false
           }
         },

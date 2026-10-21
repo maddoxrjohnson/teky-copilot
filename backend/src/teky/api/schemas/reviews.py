@@ -67,3 +67,5 @@ class ReviewDecision(BaseModel):
     notes: str | None = None
     # Needed to approve an email whose draft check or address raised warnings.
     acknowledge_warnings: bool = False
+    # An ATS application only: submit this one for real even while dry run is on.
+    submit_for_real: bool = False

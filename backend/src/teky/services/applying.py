@@ -111,6 +111,7 @@ class _Target:
     documents: Documents
     status: ApplicationStatus
     resume_version_id: uuid.UUID | None
+    live: bool = False
 
 
 def form_fields(form: PreparedForm) -> list[FormField]:
@@ -157,6 +158,7 @@ async def _target(session: AsyncSession, app: Application, settings: Settings) -
         documents=Documents(resume=resume),
         status=app.status,
         resume_version_id=app.resume_version_id,
+        live=app.submit_live,
     )
 
 
@@ -664,7 +666,9 @@ async def _refill_and_submit(
             )
             problems = _refill_problems(fields, current, sheet, report)
             problems += await adapter.detect_blockers(page)
-        if problems or settings.apply_dry_run or settings.demo:
+        # A demo never submits, whatever was approved.
+        dry_run = settings.demo or (settings.apply_dry_run and not target.live)
+        if problems or dry_run:
             shot = await workspace.screenshot("dry-run" if not problems else "refill")
             reason = "; ".join(problems) if problems else DRY_RUN_REASON
             await _finish(
