@@ -24,7 +24,14 @@ from playwright.async_api import Page
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, Adapter, FieldFill, FillReport
+from teky.apply.adapters.base import (
+    CAPTCHA_AFTER_SUBMIT,
+    CODE_REQUESTED,
+    Adapter,
+    FieldFill,
+    FillReport,
+)
+from teky.apply.adapters.generic import FillError
 from teky.apply.answers import Answer, AnswerSheet, Documents, JobContext, Unanswered, map_answers
 from teky.apply.browser import artifacts_for
 from teky.apply.escalation import decide, read_signals
@@ -66,6 +73,8 @@ class Workspace(Protocol):
 
 
 OpenWorkspace = Callable[[uuid.UUID], AbstractAsyncContextManager[Workspace]]
+# The security code an ATS emailed for a submit: (company, sent no earlier than) -> the code.
+CodeSource = Callable[[str, datetime], Awaitable[str | None]]
 AdapterFor = Callable[[str], Adapter]
 
 
@@ -545,6 +554,7 @@ async def submit_application(
     open_workspace: OpenWorkspace,
     adapter_for: AdapterFor,
     now: datetime | None = None,
+    code_source: CodeSource | None = None,
 ) -> SubmitOutcome:
     now = now or datetime.now(UTC)
     async with sessionmaker() as session, session.begin():
@@ -572,6 +582,7 @@ async def submit_application(
                 settings=settings,
                 open_workspace=open_workspace,
                 adapter_for=adapter_for,
+                code_source=code_source,
             )
     except asyncio.CancelledError:
         # The worker cancels a job past its timeout or on shutdown. Left in submitting, the
@@ -689,6 +700,7 @@ async def _refill_and_submit(
     settings: Settings,
     open_workspace: OpenWorkspace,
     adapter_for: AdapterFor,
+    code_source: CodeSource | None = None,
 ) -> SubmitOutcome:
     adapter = adapter_for(target.url)
     async with open_workspace(application_id) as workspace:
@@ -718,7 +730,14 @@ async def _refill_and_submit(
 
         if not await _claim_click(sessionmaker, application_id):
             return SubmitOutcome.SKIPPED
+        clicked_at = datetime.now(UTC)
         result = await adapter.submit(page)
+        if result.blocker == CODE_REQUESTED and code_source is not None:
+            # The applicant's own inbox, for an application they approved to go in.
+            code = await code_source(target.job.company, clicked_at)
+            if code is not None:
+                await adapter.enter_code(page, code)
+                result = await adapter.submit(page, after_code=True)
         shot = await workspace.screenshot("submitted" if result.confirmed else "after-submit")
 
     payload = result.model_dump(mode="json")
@@ -733,6 +752,11 @@ async def _refill_and_submit(
         return SubmitOutcome.SUBMITTED
     if not result.clicked:
         reason = f"couldn't submit: {result.blocker or 'no submit button'}"
+    elif result.blocker == CODE_REQUESTED:
+        reason = (
+            f"{CODE_REQUESTED}, and Teky couldn't find or use it, so it didn't go through; "
+            "finish it in a window"
+        )
     elif result.blocker == CAPTCHA_AFTER_SUBMIT:
         reason = (
             f"{CAPTCHA_AFTER_SUBMIT}, so it didn't go through; "
@@ -746,7 +770,8 @@ async def _refill_and_submit(
         screenshot=shot,
         event=("submit_unconfirmed", payload),
         reason=reason,
-        clicked=result.clicked,
+        # Without its code the ATS holds the application, so it can be tried again.
+        clicked=result.clicked and result.blocker != CODE_REQUESTED,
     )
     return SubmitOutcome.NEEDS_HUMAN
 
@@ -841,6 +866,7 @@ async def hand_off(
     poll_s: float = 1.0,
     linger_s: float = 60.0,
     reveal: Callable[[Page], Awaitable[None]] | None = None,
+    code_source: CodeSource | None = None,
 ) -> HandoffOutcome:
     """Fill the reviewed form in a window the user can see, and leave the submit to them.
 
@@ -872,6 +898,7 @@ async def hand_off(
         # Shown only now, filled in, if the window was kept out of sight while Teky worked.
         await (reveal or Page.bring_to_front)(page)
         deadline = loop.time() + watch_s
+        code_tried = False
         while loop.time() < deadline:
             if page.is_closed():
                 return HandoffOutcome.CLOSED
@@ -880,6 +907,19 @@ async def hand_off(
             except PlaywrightError:
                 # Closed, or mid-navigation after the user's click; the next look tells which.
                 confirmed = False
+            # The user's click brought up the emailed-code step: type it in for them, and leave
+            # the resubmit to them like the first submit.
+            if (
+                not confirmed
+                and not code_tried
+                and code_source is not None
+                and await adapter.code_requested(page)
+            ):
+                code_tried = True
+                code = await code_source(target.job.company, datetime.now(UTC))
+                if code is not None:
+                    with contextlib.suppress(PlaywrightError, FillError):
+                        await adapter.enter_code(page, code)
             if confirmed:
                 shot = await window.screenshot("submitted-by-you")
                 await _submitted_in_window(sessionmaker, application_id, shot)

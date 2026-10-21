@@ -17,7 +17,7 @@ from teky.apply.adapters import (
     WorkdayAdapter,
     adapter_for,
 )
-from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT
+from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED
 from teky.apply.adapters.generic import CLOSED_POSTING, _same
 from teky.apply.answers import Answer, Documents, FileRef, JobContext, map_answers
 from teky.apply.browser import application_session
@@ -793,3 +793,53 @@ def test_one_choice_in_a_multi_select_matches_its_answer() -> None:
     assert _same(race, "White", ["White"])
     assert not _same(race, "White", ["White", "Asian"])
     assert not _same(race, "White", [])
+
+
+# Greenhouse's emailed-code step: the first submit asks for 8 characters, one box each, and the
+# resubmit with the right code goes through.
+EMAIL_CODE_FORM = """
+<form id="application-form" onsubmit="event.preventDefault(); step(this)">
+  <input name="first_name" value="Jordan">
+  <div id="verify"></div>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  function step(form) {
+    const boxes = [...document.querySelectorAll("input[id^=security-input-]")];
+    if (!boxes.length) {
+      document.getElementById("verify").innerHTML =
+        "<p>A verification code was sent to you. Enter the 8-character code.</p>" +
+        [...Array(8).keys()].map((i) => `<input id="security-input-${i}" maxlength="1">`).join("");
+      return;
+    }
+    if (boxes.map((b) => b.value).join("") === "gukTkqh1") {
+      document.body.innerHTML = "<h1>Thank you for applying!</h1>";
+    }
+  }
+</script>
+"""
+
+
+@pytest.mark.browser
+async def test_greenhouse_types_the_emailed_code_and_resubmits(page: Page) -> None:
+    await page.set_content(EMAIL_CODE_FORM)
+    adapter = GreenhouseAdapter(pace=no_pause, submit_timeout_s=2)
+
+    first = await adapter.submit(page)
+    assert (first.confirmed, first.blocker) == (False, CODE_REQUESTED)
+    assert await adapter.code_requested(page)
+
+    await adapter.enter_code(page, "gukTkqh1")
+    second = await adapter.submit(page, after_code=True)
+    assert second.confirmed
+
+
+@pytest.mark.browser
+async def test_a_wrong_code_leaves_the_code_step_up(page: Page) -> None:
+    await page.set_content(EMAIL_CODE_FORM)
+    adapter = GreenhouseAdapter(pace=no_pause, submit_timeout_s=1)
+    await adapter.submit(page)
+
+    await adapter.enter_code(page, "WRONGxx1")
+    result = await adapter.submit(page, after_code=True)
+    assert (result.confirmed, result.blocker) == (False, CODE_REQUESTED)

@@ -13,6 +13,7 @@ from playwright.async_api import Locator, Page
 
 from teky.apply.adapters.base import (
     CAPTCHA_AFTER_SUBMIT,
+    CODE_REQUESTED,
     POSTING_CLOSED,
     WORKDAY_ACCOUNT,
     FieldFill,
@@ -110,6 +111,8 @@ class GenericAdapter:
 
     pace: Pace = pause
     submit_timeout_s: float = 20.0
+    # The boxes for a code the site emails before it takes the application, if it does that.
+    code_selector: ClassVar[str | None] = None
     # How long the page gets to react to an action: type-ahead suggestions, an upload's name.
     settle_ms: float = 5000
 
@@ -243,12 +246,36 @@ class GenericAdapter:
         """Whether the page itself acknowledges the attachment, beyond the input holding it."""
         return True
 
-    async def submit(self, page: Page) -> SubmitResult:
+    async def submit(self, page: Page, *, after_code: bool = False) -> SubmitResult:
         button = await self._submit_button(page)
         if isinstance(button, str):
             return SubmitResult(confirmed=False, url=page.url, clicked=False, blocker=button)
         await button.click()
-        return await self._outcome(page)
+        return await self._outcome(page, after_code=after_code)
+
+    async def code_requested(self, page: Page) -> bool:
+        if self.code_selector is None:
+            return False
+        try:
+            return await page.locator(self.code_selector).first.is_visible()
+        except PlaywrightError:
+            return False
+
+    async def enter_code(self, page: Page, code: str) -> None:
+        """Types the emailed code the way a person would: one box per character when the site
+        splits it, the whole code otherwise."""
+        if self.code_selector is None:
+            raise FillError("this site has no code to enter")
+        boxes = page.locator(self.code_selector)
+        count = await boxes.count()
+        if count == len(code):
+            for index, char in enumerate(code):
+                await boxes.nth(index).fill(char)
+                await self.pace()
+        elif count >= 1:
+            await boxes.first.press_sequentially(code, delay=120)
+        else:
+            raise FillError("the code boxes are gone")
 
     async def _submit_button(self, page: Page) -> Locator | str:
         if self.submit_selector:
@@ -261,7 +288,7 @@ class GenericAdapter:
             return f"no single clear submit button (found {names})"
         return page.locator(f"[{_SUBMIT_MARK}]")
 
-    async def _outcome(self, page: Page) -> SubmitResult:
+    async def _outcome(self, page: Page, *, after_code: bool = False) -> SubmitResult:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.submit_timeout_s
         challenged = False
@@ -277,9 +304,13 @@ class GenericAdapter:
             except PlaywrightError:
                 # The page navigated away mid-read; look again once it has settled.
                 pass
+            if not after_code and await self.code_requested(page):
+                return SubmitResult(confirmed=False, url=page.url, blocker=CODE_REQUESTED)
             if loop.time() >= deadline:
                 # Some ATSs only show their CAPTCHA once submit is clicked, and hold the form.
                 blocker = CAPTCHA_AFTER_SUBMIT if challenged else None
+                if after_code and await self.code_requested(page):
+                    blocker = CODE_REQUESTED
                 return SubmitResult(confirmed=False, url=page.url, blocker=blocker)
             await asyncio.sleep(0.25)
 

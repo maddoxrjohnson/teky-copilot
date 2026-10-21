@@ -45,6 +45,7 @@ from teky.services import (
     contacts,
     notifications,
     outreach,
+    security_codes,
     suggestions,
 )
 from teky.services.applying import OpenWorkspace, WrongChannel
@@ -111,6 +112,19 @@ async def prepare_application(ctx: dict[str, Any], application_id: str) -> str |
     return str(form.id) if form else None
 
 
+def _code_source(ctx: dict[str, Any]) -> applying.CodeSource:
+    async def from_gmail(company: str, since: datetime) -> str | None:
+        try:
+            async with open_gmail(ctx["sessionmaker"], ctx["settings"]) as gmail:
+                # Short of the submit deadline, which also covers the refill and resubmit.
+                return await security_codes.wait_for_code(gmail, company, since, timeout_s=150)
+        except (GmailAuthError, TokenStoreError) as exc:
+            log.error("worker.code_gmail_unavailable", error=str(exc))
+            return None
+
+    return from_gmail
+
+
 async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
     settings = ctx["settings"]
     if settings.demo:
@@ -130,6 +144,7 @@ async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
             prefs=prefs,
             open_workspace=open_workspace,
             adapter_for=adapter_for,
+            code_source=_code_source(ctx),
         )
     log.info("worker.submit", application_id=application_id, outcome=outcome)
     return outcome.value
@@ -165,6 +180,7 @@ async def handoff_application(ctx: dict[str, Any], application_id: str) -> str:
             open_window=window,
             adapter_for=adapter_for,
             reveal=show_window,
+            code_source=_code_source(ctx),
         )
     except (InvalidTransition, WrongChannel, applying.NothingPrepared) as exc:
         log.info("worker.handoff_refused", application_id=application_id, reason=str(exc))

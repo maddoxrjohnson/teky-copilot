@@ -47,6 +47,8 @@ class FillReport(Schema):
 
 
 CAPTCHA_AFTER_SUBMIT = "a CAPTCHA came up after clicking submit"
+# Greenhouse emails the applicant a code to type in before it takes the application.
+CODE_REQUESTED = "the site emailed a security code to enter before it takes the application"
 
 
 class SubmitResult(Schema):
@@ -77,6 +79,13 @@ class Adapter(Protocol):
         exact: bool = False,
     ) -> FillReport: ...
 
-    async def submit(self, page: Page) -> SubmitResult: ...
+    async def submit(self, page: Page, *, after_code: bool = False) -> SubmitResult:
+        """Click submit and wait for the outcome. `after_code`: resubmitting with the emailed
+        code typed in, so the code boxes still on the page are no answer yet."""
+        ...
+
+    async def code_requested(self, page: Page) -> bool: ...
+
+    async def enter_code(self, page: Page, code: str) -> None: ...
 
     async def detect_blockers(self, page: Page) -> list[str]: ...

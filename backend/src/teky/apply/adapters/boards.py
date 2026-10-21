@@ -29,6 +29,8 @@ class GreenhouseAdapter(GenericAdapter):
     submit_selector: ClassVar[str | None] = (
         "#application-form button[type=submit], #application_form #submit_app"
     )
+    # "A verification code was sent to ... enter the 8-character code": one box per character.
+    code_selector: ClassVar[str | None] = "input[id^=security-input-]"
 
     def matches(self, url: str) -> bool:
         host = _host(url)
@@ -186,5 +188,5 @@ class WorkdayAdapter(GenericAdapter):
         blockers = await super().detect_blockers(page)
         return blockers if WORKDAY_ACCOUNT in blockers else [*blockers, WORKDAY_ACCOUNT]
 
-    async def submit(self, page: Page) -> SubmitResult:
+    async def submit(self, page: Page, *, after_code: bool = False) -> SubmitResult:
         return SubmitResult(confirmed=False, url=page.url, clicked=False, blocker=WORKDAY_ACCOUNT)

@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, SubmitResult
+from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED, SubmitResult
 from teky.apply.answers import FileRef
 from teky.apply.browser import artifacts_for
 from teky.apply.form import FormField
@@ -25,6 +25,7 @@ from teky.services.applying import (
     DRY_RUN_REASON,
     AnswerEdit,
     AnswersLocked,
+    CodeSource,
     InvalidAnswer,
     SubmitOutcome,
     WrongChannel,
@@ -93,7 +94,13 @@ class Harness:
         return app
 
     async def submit(
-        self, app: Application, *, cap: int = 10, now: datetime | None = None, **settings: Any
+        self,
+        app: Application,
+        *,
+        cap: int = 10,
+        now: datetime | None = None,
+        code_source: CodeSource | None = None,
+        **settings: Any,
     ) -> SubmitOutcome:
         outcome = await submit_application(
             self.sessions,
@@ -103,6 +110,7 @@ class Harness:
             open_workspace=self.browser.open,
             adapter_for=self.browser.adapter_for,
             now=now,
+            code_source=code_source,
         )
         await self.db.refresh(app)
         return outcome
@@ -487,6 +495,44 @@ async def test_failure_reasons_name_the_field_not_the_answer(harness: Harness) -
 
     assert app.failure_reason == "#email: the page shows a different value"
     assert "jordan" not in str(await harness.event_kinds(app))
+
+
+async def test_an_emailed_code_is_typed_in_and_the_form_resubmitted(harness: Harness) -> None:
+    harness.adapter.result = SubmitResult(confirmed=False, url=FORM_URL, blocker=CODE_REQUESTED)
+    harness.adapter.after_code_result = SubmitResult(
+        confirmed=True, confirmation_text="Thank you for applying!", url=FORM_URL
+    )
+    asked: list[str] = []
+
+    async def code_source(company: str, since: datetime) -> str | None:
+        asked.append(company)
+        return "gukTkqh1"
+
+    app = await harness.ready()
+    outcome = await harness.submit(app, apply_dry_run=False, code_source=code_source)
+
+    assert outcome is SubmitOutcome.SUBMITTED
+    assert asked == ["Acme"]
+    assert harness.adapter.codes == ["gukTkqh1"]
+    assert harness.adapter.submits == 2
+
+
+async def test_a_code_that_never_comes_leaves_it_to_try_again(harness: Harness) -> None:
+    harness.adapter.result = SubmitResult(confirmed=False, url=FORM_URL, blocker=CODE_REQUESTED)
+
+    async def no_code(company: str, since: datetime) -> str | None:
+        return None
+
+    app = await harness.ready()
+    outcome = await harness.submit(app, apply_dry_run=False, code_source=no_code)
+
+    assert outcome is SubmitOutcome.NEEDS_HUMAN
+    assert app.failure_reason is not None
+    assert "security code" in app.failure_reason
+    assert "finish it in a window" in app.failure_reason
+    # The ATS holds an application without its code, so nothing went in.
+    assert app.applied_at is None
+    assert harness.adapter.codes == []
 
 
 async def test_a_captcha_after_the_click_says_so(harness: Harness) -> None:

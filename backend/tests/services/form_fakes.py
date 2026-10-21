@@ -63,6 +63,10 @@ class FakeAdapter:
             confirmed=True, confirmation_text="Thanks for applying!", url=FORM_URL + "/thanks"
         )
     )
+    # What a resubmit with the emailed code returns, when the first submit asked for one.
+    after_code_result: SubmitResult | None = None
+    code_step: bool = False
+    codes: list[str] = field(default_factory=list)
     fail_open: Exception | None = None
     opened: list[str] = field(default_factory=list)
     fills: list[list[Answer]] = field(default_factory=list)
@@ -113,9 +117,17 @@ class FakeAdapter:
             ]
         )
 
-    async def submit(self, page: Page) -> SubmitResult:
+    async def submit(self, page: Page, *, after_code: bool = False) -> SubmitResult:
         self.submits += 1
+        if after_code and self.after_code_result is not None:
+            return self.after_code_result
         return self.result
+
+    async def code_requested(self, page: Page) -> bool:
+        return self.code_step
+
+    async def enter_code(self, page: Page, code: str) -> None:
+        self.codes.append(code)
 
     async def detect_blockers(self, page: Page) -> list[str]:
         after = self.blockers_after_fill if self.filled_this_visit else []
