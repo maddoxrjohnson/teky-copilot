@@ -48,3 +48,10 @@ class DescriptionIn(BaseModel):
     # Untrusted text from a job board; it only ever reaches a model fenced as untrusted.
     text: str = Field(min_length=DESCRIPTION_MIN_CHARS, max_length=DESCRIPTION_MAX_CHARS)
     source: Literal["pasted", "extension"] = "pasted"
+
+
+class RecheckQueued(BaseModel):
+    jobs: int
+    companies: int
+    # False when an ingest run was already queued or running; it picks the jobs up all the same.
+    queued: bool

@@ -110,6 +110,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/jobs/recheck": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Post Recheck
+     * @description Look for every job still waiting for a description on its company's ATS again, now.
+     */
+    post: operations["post_recheck_api_jobs_recheck_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/jobs/{job_id}": {
     parameters: {
       query?: never;
@@ -2559,6 +2579,15 @@ export interface components {
       /** Rate */
       rate: number | null;
     };
+    /** RecheckQueued */
+    RecheckQueued: {
+      /** Jobs */
+      jobs: number;
+      /** Companies */
+      companies: number;
+      /** Queued */
+      queued: boolean;
+    };
     /** RecipientOut */
     RecipientOut: {
       /**
@@ -3180,6 +3209,53 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Page_JobOut_"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  post_recheck_api_jobs_recheck_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RecheckQueued"];
         };
       };
       /** @description Not Found */

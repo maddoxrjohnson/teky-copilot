@@ -7,7 +7,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Job, JobSourceRecord
-from teky.domain.enums import JobSource
+from teky.domain.enums import AtsProvider, JobSource
 from teky.services.jobs import upsert_company, upsert_job_from_source
 from tests.factories import DESCRIPTION, make_application, make_job, posting
 from tests.fakes import FakeQueue
@@ -199,3 +199,41 @@ async def test_a_job_already_applied_to_keeps_its_description(
         assert resp.json()["code"] == "description_refused"
     missing = await client.put(f"/api/jobs/{uuid.uuid4()}/description", json={"text": DESCRIPTION})
     assert missing.status_code == 404
+
+
+async def test_recheck_sends_waiting_jobs_back_through_ats_discovery(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue
+) -> None:
+    checked = datetime.now(UTC) - timedelta(hours=1)
+    waiting = await waiting_job(db, "Platform Engineer")
+    unknown = await upsert_company(db, "Acme")
+    unknown.ats_checked_at = checked
+    known = await make_job(db, "Data Engineer", company="Globex", fit_score=0.7)
+    known.fit_provisional = True
+    globex = await upsert_company(db, "Globex")
+    globex.ats_provider, globex.ats_slug = AtsProvider.GREENHOUSE, "globex"
+    globex.ats_checked_at = checked
+    described = await make_job(db, "Described", fit_score=0.95, description=DESCRIPTION)
+    await db.flush()
+
+    resp = await client.post("/api/jobs/recheck")
+
+    assert resp.status_code == 202
+    assert resp.json() == {"jobs": 2, "companies": 1, "queued": True}
+    assert list(queue.jobs) == ["ingest_now"]
+    for job in (waiting, known, described):
+        await db.refresh(job)
+    await db.refresh(unknown)
+    await db.refresh(globex)
+    assert (waiting.fit_score, known.fit_score, described.fit_score) == (None, None, 0.95)
+    assert unknown.ats_checked_at is None
+    # A known board is read again on every pass; its check date stays.
+    assert globex.ats_checked_at == checked
+
+
+async def test_recheck_with_nothing_waiting_queues_nothing(
+    client: httpx.AsyncClient, queue: FakeQueue
+) -> None:
+    resp = await client.post("/api/jobs/recheck")
+    assert resp.json() == {"jobs": 0, "companies": 0, "queued": False}
+    assert queue.jobs == {}

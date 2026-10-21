@@ -2,12 +2,12 @@ import re
 import uuid
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, exists, func, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.db.models import Application, Event, Job, holds_job
+from teky.db.models import Application, Company, Event, Job, holds_job
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, DescriptionSource, EntityType
+from teky.domain.enums import ApplicationChannel, AtsProvider, DescriptionSource, EntityType
 from teky.domain.jobs import DESCRIPTION_MAX_CHARS, DESCRIPTION_MIN_CHARS, usable_description
 from teky.services.events import record_event
 from teky.services.workflow import transition_application
@@ -159,3 +159,23 @@ async def repair_platform_applications(session: AsyncSession) -> list[uuid.UUID]
         await shelve(session, app, job, "withdrawn: the job had no description", actor="repair")
         shelved.append(app.id)
     return shelved
+
+
+async def recheck_waiting(session: AsyncSession) -> tuple[int, int]:
+    """Send every job still waiting for a description back through the next ingest: its company's
+    ATS lookup runs again (discovery may have learned new tricks since), then it's rescored. Jobs
+    and companies, how many of each."""
+    job_ids = list(await session.scalars(select(Job.id).where(waiting_for_description())))
+    if not job_ids:
+        return 0, 0
+    company_ids = select(Job.company_id).where(Job.id.in_(job_ids))
+    # A board already known for the company is re-read on every pass anyway.
+    unknown = or_(Company.ats_provider.is_(None), Company.ats_provider == AtsProvider.OTHER)
+    companies = await session.execute(
+        update(Company)
+        .where(Company.id.in_(company_ids), unknown)
+        .values(ats_checked_at=None)
+        .returning(Company.id)
+    )
+    await session.execute(update(Job).where(Job.id.in_(job_ids)).values(fit_score=None))
+    return len(job_ids), len(companies.all())

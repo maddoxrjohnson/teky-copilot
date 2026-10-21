@@ -557,6 +557,56 @@
         }
       }
     },
+    "/api/jobs/recheck": {
+      "post": {
+        "tags": ["jobs"],
+        "summary": "Post Recheck",
+        "description": "Look for every job still waiting for a description on its company's ATS again, now.",
+        "operationId": "post_recheck_api_jobs_recheck_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecheckQueued"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs/{job_id}": {
       "get": {
         "tags": ["jobs"],
@@ -7984,6 +8034,25 @@
         "type": "object",
         "required": ["key", "total", "responded", "rate"],
         "title": "RateRow"
+      },
+      "RecheckQueued": {
+        "properties": {
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          },
+          "companies": {
+            "type": "integer",
+            "title": "Companies"
+          },
+          "queued": {
+            "type": "boolean",
+            "title": "Queued"
+          }
+        },
+        "type": "object",
+        "required": ["jobs", "companies", "queued"],
+        "title": "RecheckQueued"
       },
       "RecipientOut": {
         "properties": {

@@ -10,11 +10,11 @@ from teky.api.deps import QueueDep, SessionDep
 from teky.api.errors import NotFound, get_or_404
 from teky.api.pagination import Limit, Offset, paginate
 from teky.api.schemas.common import Page
-from teky.api.schemas.jobs import DescriptionIn, JobDetail, JobOut
+from teky.api.schemas.jobs import DescriptionIn, JobDetail, JobOut, RecheckQueued
 from teky.db.models import Job
 from teky.domain.enums import DescriptionSource
-from teky.services.descriptions import set_description, waiting_for_description
-from teky.worker.queue import enqueue_rescore
+from teky.services.descriptions import recheck_waiting, set_description, waiting_for_description
+from teky.worker.queue import enqueue_ingest_now, enqueue_rescore
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -50,6 +50,16 @@ async def list_jobs(
     if q:
         stmt = stmt.where(Job.title.icontains(q, autoescape=True))
     return await paginate(session, stmt, JobOut, limit, offset)
+
+
+@router.post("/recheck", status_code=202)
+async def post_recheck(session: SessionDep, queue: QueueDep) -> RecheckQueued:
+    """Look for every job still waiting for a description on its company's ATS again, now."""
+    jobs, companies = await recheck_waiting(session)
+    # The ingest run must find the reset rows, so they're committed before queueing.
+    await session.commit()
+    queued = await enqueue_ingest_now(queue) if jobs else False
+    return RecheckQueued(jobs=jobs, companies=companies, queued=queued)
 
 
 @router.get("/{job_id}")
