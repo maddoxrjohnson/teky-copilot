@@ -4,6 +4,7 @@ import random
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any, ClassVar
 from zoneinfo import ZoneInfo
 
@@ -15,7 +16,7 @@ from arq.worker import Function
 from prometheus_client import start_http_server
 
 from teky.apply.adapters import adapter_for
-from teky.apply.browser import application_session, open_browser
+from teky.apply.browser import ApplySession, application_session, has_display, open_browser
 from teky.config import Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
 from teky.domain.state import InvalidTransition
@@ -28,7 +29,14 @@ from teky.logging import configure_logging
 from teky.observability.tracing import configure_tracing, instrument_engine, traced_task
 from teky.preferences import PreferencesError, load_preferences
 from teky.resume.models import load_master
-from teky.services import applying, contacts, notifications, outreach, suggestions
+from teky.services import (
+    applying,
+    confirmations,
+    contacts,
+    notifications,
+    outreach,
+    suggestions,
+)
 from teky.services.applying import OpenWorkspace, WrongChannel
 from teky.services.gmail_access import queue_expiry_reminder
 from teky.services.ingestion import (
@@ -114,6 +122,36 @@ async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
             adapter_for=adapter_for,
         )
     log.info("worker.submit", application_id=application_id, outcome=outcome)
+    return outcome.value
+
+
+async def handoff_application(ctx: dict[str, Any], application_id: str) -> str:
+    settings = ctx["settings"]
+    if settings.demo or not has_display():
+        log.info("worker.handoff_skipped", application_id=application_id)
+        return "no_window"
+
+    @asynccontextmanager
+    async def window(app_id: uuid.UUID) -> AsyncIterator[ApplySession]:
+        # A window on the user's screen, and no trace of what they do in it.
+        async with (
+            open_browser(settings, headless=False) as browser,
+            application_session(browser, settings.artifacts_dir, app_id, trace=False) as session,
+        ):
+            yield session
+
+    try:
+        outcome = await applying.hand_off(
+            ctx["sessionmaker"],
+            uuid.UUID(application_id),
+            settings=settings,
+            open_window=window,
+            adapter_for=adapter_for,
+        )
+    except (InvalidTransition, WrongChannel, applying.NothingPrepared) as exc:
+        log.info("worker.handoff_refused", application_id=application_id, reason=str(exc))
+        return "refused"
+    log.info("worker.handoff", application_id=application_id, outcome=outcome)
     return outcome.value
 
 
@@ -217,6 +255,24 @@ async def daily_digest(ctx: dict[str, Any]) -> bool:
     except PreferencesError:
         zone = ZoneInfo("UTC")
     return await schedule_digest(ctx["sessionmaker"], settings=settings, zone=zone)
+
+
+async def confirm_applications(ctx: dict[str, Any]) -> int:
+    """Mark submits the page couldn't confirm as in, once the ATS's email says so."""
+    settings = ctx["settings"]
+    sessionmaker = ctx["sessionmaker"]
+    if settings.demo:
+        return 0
+    async with sessionmaker() as session:
+        # Most runs have nothing waiting, and then Gmail isn't touched at all.
+        if not await confirmations.awaiting_confirmation(session, now=datetime.now(UTC)):
+            return 0
+    try:
+        async with open_gmail(sessionmaker, settings) as gmail:
+            return len(await confirmations.confirm_by_email(sessionmaker, gmail))
+    except (GmailAuthError, TokenStoreError) as exc:
+        log.error("worker.confirm_gmail_unavailable", error=str(exc))
+        return 0
 
 
 async def remind_gmail_expiry(ctx: dict[str, Any]) -> bool:
@@ -354,6 +410,7 @@ _settings = get_settings()
 _INGEST_TIMEOUT = 1800
 # Room past the deadline to launch and close the browser and record the outcome.
 _APPLY_TIMEOUT = int(_settings.apply_deadline) + 120
+_HANDOFF_TIMEOUT = 1800 + 300
 # Every request is rate limited per host, and GitHub alone can take a request per user.
 _DISCOVER_TIMEOUT = 900
 
@@ -368,6 +425,8 @@ class WorkerSettings:
             func(prepare_application, keep_result=0, timeout=_APPLY_TIMEOUT),
             # One try: a rerun after a lost worker must not get near the submit button again.
             func(submit_application, keep_result=0, timeout=_APPLY_TIMEOUT, max_tries=1),
+            # Half an hour for the user to finish, and never rerun: they'd get a second window.
+            func(handoff_application, keep_result=0, timeout=_HANDOFF_TIMEOUT, max_tries=1),
             func(discover_contacts, keep_result=0, timeout=_DISCOVER_TIMEOUT),
             # Discovery, then two drafts from the smart model.
             func(suggest_outreach, keep_result=0, timeout=_DISCOVER_TIMEOUT + 300),
@@ -389,6 +448,7 @@ class WorkerSettings:
             cron(daily_digest, minute=0, timeout=120),
             # Hourly so the reminder lands about a day ahead; it still goes once per connection.
             cron(remind_gmail_expiry, minute=30, timeout=60),
+            cron(confirm_applications, minute=set(range(4, 60, 10)), timeout=300, max_tries=1),
         ]
     )
     on_startup = startup

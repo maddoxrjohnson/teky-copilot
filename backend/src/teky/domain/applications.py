@@ -55,8 +55,11 @@ APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] =
     ApplicationStatus.SUBMITTING: frozenset(
         {ApplicationStatus.SUBMITTED, ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.FAILED}
     ),
+    # Straight to submitted once the ATS's own email, or its page in a window the user finished,
+    # confirms a submit Teky couldn't see through itself.
     ApplicationStatus.NEEDS_HUMAN: frozenset(
         {
+            ApplicationStatus.SUBMITTED,
             ApplicationStatus.TAILORED,
             ApplicationStatus.PENDING_REVIEW,
             ApplicationStatus.APPROVED,
