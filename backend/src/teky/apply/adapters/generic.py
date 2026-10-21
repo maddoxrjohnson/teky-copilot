@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -22,7 +23,7 @@ from teky.apply.adapters.base import (
 from teky.apply.answers import Answer, Documents, FileRef, pick_option
 from teky.apply.browser import pause
 from teky.apply.escalation import CONFIRMATION, read_signals
-from teky.apply.form import FormField, clean, extract_fields
+from teky.apply.form import FormField, clean, close_menus, extract_fields
 
 log = structlog.get_logger()
 
@@ -389,8 +390,9 @@ class GenericAdapter:
         if isinstance(current, str) and pick_option([current], [value, search]):
             return current
         control = page.locator(field.key)
+        await close_menus(page, self.settle_ms)
         await control.fill(search)
-        options = _open_menu(page).get_by_role("option")
+        options = (await _menu_for(page, control)).get_by_role("option")
         try:
             await options.first.wait_for(timeout=self.settle_ms)
         except PlaywrightError as exc:
@@ -402,6 +404,13 @@ class GenericAdapter:
             raise FillError(f"none of the suggestions for {search!r} fit {value!r}: {texts}")
         await options.nth(texts.index(choice)).click()
         return choice
+
+
+async def _menu_for(page: Page, control: Locator) -> Locator:
+    owned = await control.get_attribute("aria-controls") or await control.get_attribute("aria-owns")
+    if owned:
+        return page.locator(f"[id={json.dumps(owned)}]")
+    return _open_menu(page)
 
 
 def _open_menu(page: Page) -> Locator:
