@@ -132,6 +132,7 @@ async def transition_outreach(
     *,
     reason: str | None = None,
     actor: str = "system",
+    at: datetime | None = None,
 ) -> OutreachDraft:
     reason = reason and clip(reason)
     await _lock(session, draft)
@@ -140,7 +141,7 @@ async def transition_outreach(
 
     draft.status = to
     if to is OutreachStatus.SENT:
-        draft.sent_at = datetime.now(UTC)
+        draft.sent_at = at or datetime.now(UTC)
 
     record_event(
         session, EntityType.OUTREACH, draft.id, "status_changed", _moved(src, to, reason, actor)

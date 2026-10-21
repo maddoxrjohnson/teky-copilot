@@ -838,12 +838,15 @@ async def send_due_emails(
         if isinstance(outgoing, SendOutcome):
             report.outcomes[draft.id] = outgoing
             continue
-        report.outcomes[draft.id] = await _send(sessionmaker, mail, outgoing)
+        report.outcomes[draft.id] = await _send(sessionmaker, mail, outgoing, now)
     return report
 
 
 async def _send(
-    sessionmaker: async_sessionmaker[AsyncSession], mail: OutreachMail, outgoing: _Outgoing
+    sessionmaker: async_sessionmaker[AsyncSession],
+    mail: OutreachMail,
+    outgoing: _Outgoing,
+    now: datetime,
 ) -> SendOutcome:
     try:
         sent = await mail.send(outgoing.message, thread_id=outgoing.thread_id)
@@ -865,7 +868,7 @@ async def _send(
             "sent",
             {"gmail_message_id": sent.id, "gmail_thread_id": draft.gmail_thread_id},
         )
-        await transition_outreach(session, draft, OutreachStatus.SENT)
+        await transition_outreach(session, draft, OutreachStatus.SENT, at=now)
     log.info("outreach.sent", draft_id=str(outgoing.draft_id))
     await _store_message_id(sessionmaker, mail, outgoing.draft_id, sent)
     return SendOutcome.SENT
