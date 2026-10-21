@@ -1,8 +1,9 @@
 # Gmail setup
 
-Teky uses one Gmail account for three things: reading job alerts from a label, sending outreach you
-approved and notifications to you, and reading the threads of sent outreach to notice replies and
-bounces. It asks for two scopes:
+Teky uses one Gmail account for four things: reading job alerts from a label, sending outreach you
+approved and notifications to you, reading the threads of sent outreach to notice replies and
+bounces, and searching for "thanks for applying" emails, both to confirm its own submits and to
+record applications you sent yourself. It asks for two scopes:
 
 - `https://www.googleapis.com/auth/gmail.readonly`
 - `https://www.googleapis.com/auth/gmail.send`
@@ -111,8 +112,9 @@ same platform, such as application updates or messages, is recorded and skipped.
 
 ## 7. Label the alerts `teky-alerts`
 
-Teky reads only `label:teky-alerts newer_than:14d`. The label name comes from
-`TEKY_GMAIL_ALERT_LABEL` (default `teky-alerts`).
+Teky reads job alerts only from `label:teky-alerts newer_than:14d`. The label name comes from
+`TEKY_GMAIL_ALERT_LABEL` (default `teky-alerts`). Outside the label it only searches for application
+confirmations from the last 180 days, by phrases like "thanks for applying".
 
 1. In Gmail, paste this into the search bar:
 

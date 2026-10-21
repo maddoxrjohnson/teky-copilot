@@ -43,7 +43,8 @@ Teky never automates LinkedIn, Handshake, Indeed or Hiring Cafe.
    one email (`TEKY_NOTIFY_BATCH_MINUTES`, 10 by default).
 10. **Measure.** An analytics page shows the funnel from discovered to heard back, response rates by
     platform, and time to hear back. Interviews, offers and rejections are recorded by hand on each
-    application.
+    application. Applications you sent yourself are picked up hourly from their "thanks for
+    applying" emails and count too.
 
 ## Platform safety
 

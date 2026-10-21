@@ -58,6 +58,7 @@ erDiagram
         string ats_job_id
         float fit_score
         string dedupe_key UK
+        string role_key
     }
     job_sources {
         uuid id
@@ -69,7 +70,7 @@ erDiagram
     applications {
         uuid id
         enum status
-        enum channel "ats or copilot"
+        enum channel "ats, copilot or outside"
         timestamp applied_at "set just before the click"
         timestamp submitted_at
         enum outcome "none, rejected, interview, offer"
@@ -168,9 +169,16 @@ description container of the listing the user has open, only on that click). Eit
 holds the old and new scores) and runs the apply step; the next ingest pass does the same if that
 job was lost. The text is stored as untrusted and only reaches a model fenced in an
 `<untrusted>` block. Should tailoring still meet a job with no description, it withdraws the
-application before anything went out and the job waits for a description again; a withdrawn
-application that never reached the company doesn't block a new one (`applications.job_id` is
-unique only among the rest).
+application before anything went out and the job waits for a description again.
+
+A job has at most one application on its way (`applications.job_id` is unique among those not yet
+submitted, rejected, withdrawn or failed), and applying before never stops the user from applying
+again by hand. A posting of the same company, title and location that turns up after the old one
+closed, or under a new ATS id, becomes a job of its own that shares the old one's `role_key`. Teky
+only applies to a role by itself again `TEKY_REAPPLY_AFTER_DAYS` (90) after the last submit, or
+`TEKY_REAPPLY_AFTER_REJECTION_DAYS` (30) after one the company turned down. Applications the user
+sent without Teky come in hourly from their confirmation emails: a regex prefilter, then one fast
+model call per email for the company and title, recorded as `submitted` on channel `outside`.
 
 Tailoring runs as its own job. It extracts the posting's requirements with the fast model, drafts
 with the smart model, runs both guard layers (retrying up to twice with the violations fed back),
