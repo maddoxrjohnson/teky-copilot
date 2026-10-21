@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- Like Ashby's live form: every load stamps fresh UUIDs into the ids and names. -->
+<html><body>
+<form id="form"></form>
+<script>
+  const uuid = () =>
+    "xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx".replace(/x/g, () =>
+      Math.floor(Math.random() * 16).toString(16),
+    );
+  const id = uuid();
+  document.getElementById("form").innerHTML = `
+    <fieldset>
+      <legend>Gender</legend>
+      <label><input type="radio" name="${id}__systemfield_eeoc_gender" value="m">Male</label>
+      <label><input type="radio" name="${id}__systemfield_eeoc_gender" value="f">Female</label>
+    </fieldset>
+    <input type="checkbox" id="${uuid()}__systemfield_consent-checkbox-0">
+    <label>I agree</label>
+    <label>Only an id <input type="text" id="${uuid()}"></label>`;
+  const box = document.querySelector("input[type=checkbox]");
+  box.nextElementSibling.htmlFor = box.id;
+</script>
+</body></html>

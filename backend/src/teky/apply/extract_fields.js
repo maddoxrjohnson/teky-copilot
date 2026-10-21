@@ -32,6 +32,31 @@
         .join(" "),
     );
 
+  // Some forms (Ashby's) put a fresh UUID in ids and names on every page load. A key holding one
+  // would never find its field again when the reviewed form is filled the second time, so the
+  // UUID is matched around instead. Null when nothing but the UUID is left to match on.
+  const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+  const attrSelector = (attr, value) => {
+    if (!UUID.test(value)) return `[${attr}=${quote(value)}]`;
+    const parts = value.split(new RegExp(UUID.source, "gi"));
+    const first = parts[0];
+    const last = parts.length > 1 ? parts[parts.length - 1] : "";
+    const middle = parts.slice(1, -1).filter(Boolean);
+    const selector = [
+      first && `[${attr}^=${quote(first)}]`,
+      ...middle.map((part) => `[${attr}*=${quote(part)}]`),
+      last && `[${attr}$=${quote(last)}]`,
+    ]
+      .filter(Boolean)
+      .join("");
+    return selector || null;
+  };
+  const idSelector = (el) => {
+    if (!UUID.test(el.id)) return `#${CSS.escape(el.id)}`;
+    const around = attrSelector("id", el.id);
+    return around && `${el.tagName.toLowerCase()}${around}`;
+  };
+
   const isUnique = (selector) => {
     try {
       return document.querySelectorAll(selector).length === 1;
@@ -43,8 +68,9 @@
   const cssPath = (el) => {
     const parts = [];
     for (let node = el; node && node !== document.body; node = node.parentElement) {
-      if (node.id && isUnique(`#${CSS.escape(node.id)}`)) {
-        parts.unshift(`#${CSS.escape(node.id)}`);
+      const byId = node.id && idSelector(node);
+      if (byId && isUnique(byId)) {
+        parts.unshift(byId);
         return parts.join(" > ");
       }
       const tag = node.tagName.toLowerCase();
@@ -55,9 +81,11 @@
   };
 
   const keyFor = (el) => {
-    if (el.id && isUnique(`#${CSS.escape(el.id)}`)) return `#${CSS.escape(el.id)}`;
+    const byId = el.id && idSelector(el);
+    if (byId && isUnique(byId)) return byId;
     const name = el.getAttribute("name");
-    const byName = name && `${el.tagName.toLowerCase()}[name=${quote(name)}]`;
+    const nameSelector = name && attrSelector("name", name);
+    const byName = nameSelector && `${el.tagName.toLowerCase()}${nameSelector}`;
     if (byName && isUnique(byName)) return byName;
     return cssPath(el);
   };
@@ -229,9 +257,18 @@
       const members = name
         ? [...document.querySelectorAll(`input[type=${type}][name=${quote(name)}]`)].filter(usable)
         : [el];
+      const exact = name && `input[type=${type}][name=${quote(name)}]`;
+      const around = name && attrSelector("name", name);
+      // Matching around a UUID is only safe while it finds the same group and nothing more.
+      const sameGroup =
+        around &&
+        document.querySelectorAll(`input[type=${type}]${around}`).length ===
+          document.querySelectorAll(exact).length;
       const key =
         name && (members.length > 1 || !el.id)
-          ? `input[type=${type}][name=${quote(name)}]`
+          ? sameGroup
+            ? `input[type=${type}]${around}`
+            : exact
           : keyFor(el);
       const checked = members.filter((m) => m.checked).map(optionLabel);
       // A lone checkbox ("I agree...") is its own question, with itself as the one option.

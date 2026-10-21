@@ -246,9 +246,9 @@ async def test_lever_fills_reads_back_and_submits(
         answer('input[name="name"]', "Jordan Rivera"),
         answer('input[name="email"]', "jordan.rivera@example.com"),
         answer('input[name="urls[GitHub]"]', "https://github.com/jordan-rivera-example"),
-        answer(f'input[type=radio][name="{LEVER_CARD}[field0]"]', "Yes"),
-        answer(f'input[type=checkbox][name="{LEVER_CARD}[field1]"]', ["Go", "Python"]),
-        answer(f'select[name="{LEVER_CARD}[field4]"]', "Company careers page"),
+        answer('input[type=radio][name^="cards["][name$="][field0]"]', "Yes"),
+        answer('input[type=checkbox][name^="cards["][name$="][field1]"]', ["Go", "Python"]),
+        answer('select[name^="cards["][name$="][field4]"]', "Company careers page"),
         answer('select[name="eeo[gender]"]', "Decline to self-identify"),
     ]
 
@@ -259,9 +259,9 @@ async def test_lever_fills_reads_back_and_submits(
         'input[name="name"]': "Jordan Rivera",
         'input[name="email"]': "jordan.rivera@example.com",
         'input[name="urls[GitHub]"]': "https://github.com/jordan-rivera-example",
-        f'input[type=radio][name="{LEVER_CARD}[field0]"]': "Yes",
-        f'input[type=checkbox][name="{LEVER_CARD}[field1]"]': ["Go", "Python"],
-        f'select[name="{LEVER_CARD}[field4]"]': "Company careers page",
+        'input[type=radio][name^="cards["][name$="][field0]"]': "Yes",
+        'input[type=checkbox][name^="cards["][name$="][field1]"]': ["Go", "Python"],
+        'select[name^="cards["][name$="][field4]"]': "Company careers page",
         'select[name="eeo[gender]"]': "Decline to self-identify",
     }
     assert await page.locator(".filename").inner_text() == "Jordan_Rivera_Resume.pdf"

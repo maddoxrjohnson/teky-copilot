@@ -92,7 +92,8 @@ async def test_lever(page: Page, ats: MockATS) -> None:
     fields_by = by_label(fields)
     assert fields_by["Full name"].key == 'input[name="name"]'
     authorized = fields_by["Are you authorized to work lawfully in the United States?"]
-    assert authorized.key == f'input[type=radio][name="{LEVER_CARD}[field0]"]'
+    # The card's UUID is matched around, in case it's one that changes between loads.
+    assert authorized.key == 'input[type=radio][name^="cards["][name$="][field0]"]'
     assert authorized.options == ["Yes", "No"]
     assert authorized.section == "Backend questions"
     # The "Select ..." placeholder isn't an option.
@@ -177,3 +178,17 @@ async def test_current_values_are_read_back(page: Page, ats: MockATS) -> None:
 
 def _pdf() -> FilePayload:
     return FilePayload(name="resume.pdf", mimeType="application/pdf", buffer=b"%PDF-1.4 mock")
+
+
+async def test_keys_survive_ids_that_change_on_every_load(page: Page, ats: MockATS) -> None:
+    keys = []
+    for _ in range(2):
+        await page.goto(ats.url("fresh_ids"))
+        fields = await extract_fields(page)
+        assert [f.label for f in fields] == ["Gender", "I agree", "Only an id"]
+        for field in fields:
+            expected = len(field.options) if field.kind == "radio" else 1
+            assert await page.locator(field.key).count() == expected, field.key
+        keys.append([f.key for f in fields])
+    assert keys[0] == keys[1]
+    assert keys[0][0] == 'input[type=radio][name$="__systemfield_eeoc_gender"]'
