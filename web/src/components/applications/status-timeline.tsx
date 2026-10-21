@@ -39,6 +39,12 @@ function describe(event: Event): Line {
         tone: to === "interview" || to === "offer" ? "good" : undefined,
       };
     }
+    case "recorded_from_email":
+      return {
+        title: "Recorded from a confirmation email",
+        detail: text(p.subject),
+        tone: "good",
+      };
     case "tailoring_failed":
       return {
         title: "Tailoring failed",

@@ -1,3 +1,4 @@
+import { channelLabel } from "@/components/applications/channel";
 import { ChannelBadge, headline } from "@/components/outreach/badges";
 import { Badge } from "@/components/ui/badge";
 import type { ApplicationSubject, ReviewItem } from "@/lib/api/types";
@@ -33,9 +34,7 @@ export function ReviewSubject({ item }: { item: ReviewItem }) {
       <p className="truncate font-medium">{subject.job_title}</p>
       <p className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         <span>{subject.company_name}</span>
-        <Badge variant="outline" className="uppercase">
-          {subject.channel}
-        </Badge>
+        <Badge variant="outline">{channelLabel(subject.channel)}</Badge>
         {subject.fit_score !== null && (
           <Badge variant="outline">fit {Math.round(subject.fit_score * 100)}%</Badge>
         )}

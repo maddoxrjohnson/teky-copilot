@@ -4317,7 +4317,7 @@
       },
       "ApplicationChannel": {
         "type": "string",
-        "enum": ["ats", "copilot"],
+        "enum": ["ats", "copilot", "outside"],
         "title": "ApplicationChannel"
       },
       "ApplicationCreate": {
@@ -6075,6 +6075,13 @@
             },
             "type": "array",
             "title": "Sources"
+          },
+          "previous_applications": {
+            "items": {
+              "$ref": "#/components/schemas/RoleApplication"
+            },
+            "type": "array",
+            "title": "Previous Applications"
           }
         },
         "type": "object",
@@ -6097,7 +6104,8 @@
           "platforms",
           "description",
           "company",
-          "sources"
+          "sources",
+          "previous_applications"
         ],
         "title": "JobDetail"
       },
@@ -8335,6 +8343,70 @@
             "outreach": "#/components/schemas/OutreachSubject"
           }
         }
+      },
+      "RoleApplication": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApplicationStatus"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/ApplicationChannel"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ApplicationOutcome"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          },
+          "applied_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "job_id",
+          "status",
+          "channel",
+          "outcome",
+          "submitted_at",
+          "applied_at",
+          "created_at"
+        ],
+        "title": "RoleApplication"
       },
       "RunStatus": {
         "type": "string",

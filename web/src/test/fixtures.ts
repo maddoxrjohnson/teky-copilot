@@ -254,6 +254,7 @@ export function makeJobDetail(overrides: Partial<JobDetail> = {}): JobDetail {
         raw: {},
       },
     ],
+    previous_applications: [],
     ...overrides,
   };
 }

@@ -73,7 +73,11 @@ export function AnalyticsView() {
   );
 }
 
-const RESUMES: Record<string, string> = { tailored: "Tailored resume", master: "Master resume" };
+const RESUMES: Record<string, string> = {
+  tailored: "Tailored resume",
+  master: "Master resume",
+  outside: "Applied yourself",
+};
 
 function platformName(key: string) {
   return isPlatform(key) ? platformLabel(key) : "Unknown";

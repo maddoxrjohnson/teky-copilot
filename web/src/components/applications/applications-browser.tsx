@@ -29,6 +29,7 @@ import { useSetSearchParams } from "@/lib/hooks/use-set-search-params";
 import { useApplications } from "@/lib/queries/applications";
 
 import { ApplicationStatusBadge } from "./application-status-badge";
+import { channelLabel } from "./channel";
 
 const PAGE_SIZE = 25;
 
@@ -154,7 +155,7 @@ function ApplicationRow({ application }: { application: Application }) {
       <TableCell>
         <ApplicationStatusBadge status={application.status} />
       </TableCell>
-      <TableCell className="hidden uppercase sm:table-cell">{application.channel}</TableCell>
+      <TableCell className="hidden sm:table-cell">{channelLabel(application.channel)}</TableCell>
       <TableCell className="text-muted-foreground hidden md:table-cell">
         <time dateTime={application.updated_at}>{timeAgo(application.updated_at)}</time>
       </TableCell>

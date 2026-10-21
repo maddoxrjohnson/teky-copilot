@@ -1029,7 +1029,7 @@ export interface components {
      * ApplicationChannel
      * @enum {string}
      */
-    ApplicationChannel: "ats" | "copilot";
+    ApplicationChannel: "ats" | "copilot" | "outside";
     /**
      * ApplicationCreate
      * @description The channel comes from the job, so no client can send a board-only job down the ATS path.
@@ -1791,6 +1791,8 @@ export interface components {
       company: components["schemas"]["CompanyOut"];
       /** Sources */
       sources: components["schemas"]["JobSourceOut"][];
+      /** Previous Applications */
+      previous_applications: components["schemas"]["RoleApplication"][];
     };
     /** JobMatchOut */
     JobMatchOut: {
@@ -2695,6 +2697,31 @@ export interface components {
     ReviewStatus: "pending" | "approved" | "rejected" | "dismissed";
     ReviewSubject:
       components["schemas"]["ApplicationSubject"] | components["schemas"]["OutreachSubject"];
+    /** RoleApplication */
+    RoleApplication: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Job Id
+       * Format: uuid
+       */
+      job_id: string;
+      status: components["schemas"]["ApplicationStatus"];
+      channel: components["schemas"]["ApplicationChannel"];
+      outcome: components["schemas"]["ApplicationOutcome"];
+      /** Submitted At */
+      submitted_at: string | null;
+      /** Applied At */
+      applied_at: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+    };
     /**
      * RunStatus
      * @enum {string}

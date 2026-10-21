@@ -138,6 +138,40 @@ describe("ApplicationWorkspace", () => {
     expect(await screen.findByText(/Recorded/)).toBeInTheDocument();
   });
 
+  it("shows an application the user sent themselves, with no resume or form", async () => {
+    const { application } = seed({
+      status: "submitted",
+      channel: "outside",
+      resume_version_id: null,
+      submitted_at: "2026-10-01T15:30:00Z",
+      applied_at: "2026-10-01T15:30:00Z",
+    });
+    server.use(
+      mockApi.get("/api/events", () =>
+        page([
+          makeEvent({
+            entity_id: application.id,
+            kind: "recorded_from_email",
+            payload: { subject: "Thank you for applying to Acme", gmail_id: "g1" },
+          }),
+        ]),
+      ),
+    );
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(await screen.findByRole("note")).toHaveTextContent(
+      "You applied to this one yourself. Teky recorded it from the confirmation email of Oct 1, 2026",
+    );
+    expect(screen.getByText("Applied yourself")).toBeInTheDocument();
+    expect(await screen.findByRole("combobox", { name: "Outcome" })).toBeInTheDocument();
+    expect(await screen.findByText("Recorded from a confirmation email")).toBeInTheDocument();
+    expect(screen.getByText("Thank you for applying to Acme")).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Form" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Resume" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Approve/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Re-tailor/ })).not.toBeInTheDocument();
+  });
+
   it("has no outcome before the application is submitted", async () => {
     const { application } = seed();
     renderWithProviders(<ApplicationWorkspace id={application.id} />);

@@ -2,7 +2,7 @@ import { screen } from "@testing-library/react";
 import { HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
-import type { ApplicationCreate } from "@/lib/api/types";
+import type { ApplicationCreate, JobDetail, RoleApplication } from "@/lib/api/types";
 import { makeApplication, makeCompany, makeJobDetail } from "@/test/fixtures";
 import { apiError, mockApi } from "@/test/msw";
 import { renderWithProviders } from "@/test/render";
@@ -10,11 +10,12 @@ import { server } from "@/test/server";
 
 import { JobDetailView } from "./job-detail";
 
-function serveJob() {
+function serveJob(overrides: Partial<JobDetail> = {}) {
   const job = makeJobDetail({
     title: "Platform Engineer",
     description: "You will own the deploy pipeline.",
     company: makeCompany({ name: "Initech" }),
+    ...overrides,
   });
   server.use(mockApi.get("/api/jobs/{job_id}", () => job));
   return job;
@@ -84,6 +85,61 @@ describe("JobDetailView", () => {
 
     expect(await screen.findByText(/created for the copilot/)).toHaveTextContent(
       "submit it yourself",
+    );
+  });
+
+  it("mentions an earlier application to the role and still offers to apply again", async () => {
+    const earlier: RoleApplication = {
+      id: "app-old",
+      job_id: "an-earlier-posting",
+      status: "submitted",
+      channel: "outside",
+      outcome: "rejected",
+      submitted_at: "2026-10-20T15:00:00Z",
+      applied_at: "2026-10-20T15:00:00Z",
+      created_at: "2026-10-20T15:00:00Z",
+    };
+    const job = serveJob({ previous_applications: [earlier] });
+    renderWithProviders(<JobDetailView id={job.id} />);
+
+    const note = await screen.findByRole("note");
+    expect(note).toHaveTextContent(
+      "You applied to this role on Oct 20, 2026 (rejected). You can apply again.",
+    );
+    expect(screen.getByRole("link", { name: "View application" })).toHaveAttribute(
+      "href",
+      "/applications/app-old",
+    );
+    expect(screen.getByRole("button", { name: "Create application" })).toBeEnabled();
+  });
+
+  it("doesn't offer a second application while one is on its way", async () => {
+    const job = serveJob();
+    server.use(
+      mockApi.get("/api/jobs/{job_id}", () => ({
+        ...job,
+        previous_applications: [
+          {
+            id: "app-now",
+            job_id: job.id,
+            status: "pending_review" as const,
+            channel: "ats" as const,
+            outcome: "none" as const,
+            submitted_at: null,
+            applied_at: null,
+            created_at: "2026-10-21T15:00:00Z",
+          },
+        ],
+      })),
+    );
+    renderWithProviders(<JobDetailView id={job.id} />);
+
+    expect(await screen.findByText(/on its way/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create application" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View application" })).toHaveAttribute(
+      "href",
+      "/applications/app-now",
     );
   });
 

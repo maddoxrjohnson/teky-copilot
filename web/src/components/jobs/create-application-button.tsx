@@ -8,9 +8,30 @@ import { Button } from "@/components/ui/button";
 import { humanize } from "@/lib/format";
 import { applicationConflict, useCreateApplication } from "@/lib/queries/applications";
 
-export function CreateApplicationButton({ jobId }: { jobId: string }) {
+/** `inFlightId`: an application for this job still on its way, which stops a second one. */
+export function CreateApplicationButton({
+  jobId,
+  inFlightId,
+}: {
+  jobId: string;
+  inFlightId?: string;
+}) {
   const create = useCreateApplication();
   const conflict = applicationConflict(create.error);
+
+  if (inFlightId && !create.isSuccess) {
+    return (
+      <p role="status" className="flex items-center gap-2 text-sm">
+        An application for this job is on its way.
+        <Link
+          href={`/applications/${inFlightId}`}
+          className="font-medium underline underline-offset-3"
+        >
+          View application
+        </Link>
+      </p>
+    );
+  }
 
   if (create.isSuccess || conflict) {
     const href = create.isSuccess

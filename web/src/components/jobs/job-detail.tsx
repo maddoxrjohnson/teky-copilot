@@ -10,8 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/client";
-import type { JobDetail } from "@/lib/api/types";
-import { formatDate, formatDateTime } from "@/lib/format";
+import type { ApplicationStatus, JobDetail, RoleApplication } from "@/lib/api/types";
+import { formatDate, formatDateTime, humanize } from "@/lib/format";
 import { useJob } from "@/lib/queries/jobs";
 
 import { AddDescriptionForm, needsDescription } from "./add-description";
@@ -47,10 +47,18 @@ export function JobDetailView({ id }: { id: string }) {
   return <JobDetailContent job={job.data} />;
 }
 
+const FINISHED: ApplicationStatus[] = ["submitted", "rejected", "withdrawn", "failed"];
+
 function JobDetailContent({ job }: { job: JobDetail }) {
   // Not a job that's unscored, ruled out, or already held by an application: the backend
   // would refuse a description for those.
   const waiting = needsDescription(job);
+  const inFlight = job.previous_applications.find(
+    (application) => application.job_id === job.id && !FINISHED.includes(application.status),
+  );
+  const applied = job.previous_applications.filter(
+    (application) => application.submitted_at !== null,
+  );
   return (
     <>
       <BackLink />
@@ -83,10 +91,14 @@ function JobDetailContent({ job }: { job: JobDetail }) {
                 <span className="sr-only">(opens in a new tab)</span>
               </a>
             </Button>
-            {job.has_description && <CreateApplicationButton jobId={job.id} />}
+            {job.has_description && (
+              <CreateApplicationButton jobId={job.id} inFlightId={inFlight?.id} />
+            )}
           </>
         }
       />
+
+      <AppliedBefore applications={applied} />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
         <section aria-labelledby="job-description" className="min-w-0">
@@ -191,6 +203,47 @@ function JobDetailContent({ job }: { job: JobDetail }) {
       </div>
     </>
   );
+}
+
+// Applying before is something to know, not a reason to stop: the role may be worth another go.
+function AppliedBefore({ applications }: { applications: RoleApplication[] }) {
+  const [latest, ...older] = applications;
+  if (!latest) return null;
+  return (
+    <div role="note" className="bg-muted/40 mb-6 space-y-2 rounded-lg border p-3 text-sm">
+      <p>
+        You applied to this role {appliedOn(latest)}. You can apply again.{" "}
+        <Link
+          href={`/applications/${latest.id}`}
+          className="font-medium underline underline-offset-3"
+        >
+          View application
+        </Link>
+      </p>
+      {older.length > 0 && (
+        <ul className="text-muted-foreground space-y-1">
+          {older.map((application) => (
+            <li key={application.id}>
+              Also{" "}
+              <Link href={`/applications/${application.id}`} className="hover:underline">
+                {appliedOn(application)}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function appliedOn(application: RoleApplication) {
+  const result =
+    application.outcome !== "none"
+      ? humanize(application.outcome)
+      : application.status === "submitted"
+        ? "no answer yet"
+        : humanize(application.status);
+  return `on ${formatDate(application.submitted_at ?? application.created_at)} (${result})`;
 }
 
 function BackLink() {

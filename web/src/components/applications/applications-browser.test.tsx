@@ -44,6 +44,23 @@ function serveApplications(total: number) {
 describe("ApplicationsBrowser", () => {
   beforeEach(() => memoryRouter.reset("/applications"));
 
+  it("names how each application went in", async () => {
+    server.use(
+      mockApi.get("/api/applications", () =>
+        page([
+          makeApplication({ channel: "ats" }),
+          makeApplication({ channel: "copilot" }),
+          makeApplication({ channel: "outside", status: "submitted" }),
+        ]),
+      ),
+    );
+    renderWithProviders(<ApplicationsBrowser />);
+
+    expect(await screen.findByRole("cell", { name: "Applied yourself" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "ATS" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Copilot" })).toBeInTheDocument();
+  });
+
   it("filters by status through the URL and goes back to page 1", async () => {
     memoryRouter.reset("/applications?page=2");
     const applications = serveApplications(30);
