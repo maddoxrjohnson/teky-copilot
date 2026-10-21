@@ -182,6 +182,12 @@ async def test_a_handed_off_form_is_filled_and_left_for_the_user_to_submit(
     assert app.status is ApplicationStatus.NEEDS_HUMAN
     submits = len(ats.submissions)
 
+    revealed: list[str] = []
+
+    async def reveal(page: Page) -> None:
+        # The window is only shown once it's filled in.
+        revealed.append(await page.input_value("#first_name"))
+
     handoff = asyncio.create_task(
         applying.hand_off(
             sessions,
@@ -192,6 +198,7 @@ async def test_a_handed_off_form_is_filled_and_left_for_the_user_to_submit(
             watch_s=30,
             poll_s=0.1,
             linger_s=0,
+            reveal=reveal,
         )
     )
     # The user, once the form is filled in: Teky itself never clicks submit.
@@ -201,6 +208,7 @@ async def test_a_handed_off_form_is_filled_and_left_for_the_user_to_submit(
     await pages[1].click("text=Submit application")
 
     assert await handoff is applying.HandoffOutcome.SUBMITTED
+    assert revealed == ["Jordan"]
     await db.refresh(app)
     assert app.status is ApplicationStatus.SUBMITTED
     assert app.handed_off_at is not None

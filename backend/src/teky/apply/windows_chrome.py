@@ -159,6 +159,10 @@ async def windows_chrome(playwright: Playwright) -> AsyncIterator[Browser]:
             rf"--user-data-dir={windows_dir}\chrome-profile",
             "--no-first-run",
             "--no-default-browser-check",
+            # The window fills while minimized; Playwright's own launches set these too.
+            "--disable-backgrounding-occluded-windows",
+            "--disable-renderer-backgrounding",
+            "--disable-background-timer-throttling",
             f"--host-resolver-rules={resolver_rules()}",
             f"--window-position={WINDOW['left']},{WINDOW['top']}",
             f"--window-size={WINDOW['width']},{WINDOW['height']}",

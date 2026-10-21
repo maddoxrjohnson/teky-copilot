@@ -23,6 +23,7 @@ from teky.apply.browser import (
     ApplySession,
     application_session,
     has_display,
+    hide_window,
     open_browser,
     show_window,
 )
@@ -153,7 +154,7 @@ async def handoff_application(ctx: dict[str, Any], application_id: str) -> str:
             session = await stack.enter_async_context(
                 application_session(browser, settings.artifacts_dir, app_id, trace=False)
             )
-            await show_window(session.page)
+            await hide_window(session.page)
             yield session
 
     try:
@@ -163,6 +164,7 @@ async def handoff_application(ctx: dict[str, Any], application_id: str) -> str:
             settings=settings,
             open_window=window,
             adapter_for=adapter_for,
+            reveal=show_window,
         )
     except (InvalidTransition, WrongChannel, applying.NothingPrepared) as exc:
         log.info("worker.handoff_refused", application_id=application_id, reason=str(exc))

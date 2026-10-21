@@ -78,6 +78,20 @@ async def show_window(page: Page) -> None:
     await page.bring_to_front()
 
 
+async def hide_window(page: Page) -> None:
+    """Park a window off the screen while it's filled in, so it's shown once, complete.
+    Minimized would stop Chrome drawing it, and Playwright waits on drawing before each click."""
+    cdp = await page.context.new_cdp_session(page)
+    try:
+        window = await cdp.send("Browser.getWindowForTarget")
+        await cdp.send(
+            "Browser.setWindowBounds",
+            {"windowId": window["windowId"], "bounds": {**WINDOW, "left": -10000, "top": -10000}},
+        )
+    finally:
+        await cdp.detach()
+
+
 class _Guard:
     """Aborts requests to the blocked platforms and to anything that isn't on the internet.
 

@@ -9,7 +9,7 @@ import asyncio
 import contextlib
 import shutil
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -840,6 +840,7 @@ async def hand_off(
     watch_s: float = 1800.0,
     poll_s: float = 1.0,
     linger_s: float = 60.0,
+    reveal: Callable[[Page], Awaitable[None]] | None = None,
 ) -> HandoffOutcome:
     """Fill the reviewed form in a window the user can see, and leave the submit to them.
 
@@ -868,7 +869,8 @@ async def hand_off(
         await adapter.open(page, target.url)
         current = with_reviewed_options(await adapter.fields(page), reviewed)
         await adapter.fill(page, sheet.answers, target.documents, fields=current, exact=True)
-        await page.bring_to_front()
+        # Shown only now, filled in, if the window was kept out of sight while Teky worked.
+        await (reveal or Page.bring_to_front)(page)
         deadline = loop.time() + watch_s
         while loop.time() < deadline:
             if page.is_closed():
