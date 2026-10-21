@@ -32,6 +32,7 @@ class ApplicationOut(ORMModel):
     # When the submit button was clicked; set even if no confirmation followed.
     applied_at: datetime | None
     submit_live: bool
+    handed_off_at: datetime | None
     outcome: ApplicationOutcome
     outcome_at: datetime | None
     created_at: datetime
@@ -56,6 +57,12 @@ class TailorQueued(BaseModel):
 class ApplicationExists(ErrorBody):
     # Absent if the application was deleted between the insert and the lookup of its id.
     application_id: uuid.UUID | None = None
+
+
+class HandoffQueued(BaseModel):
+    application_id: uuid.UUID
+    # False when a window for the application is already open or about to be.
+    queued: bool
 
 
 class PrepareQueued(BaseModel):

@@ -6,6 +6,7 @@ submit once the page reads back the same.
 """
 
 import asyncio
+import contextlib
 import shutil
 import uuid
 from collections.abc import Callable, Sequence
@@ -18,14 +19,15 @@ from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 import structlog
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.apply.adapters.base import Adapter, FieldFill, FillReport
+from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, Adapter, FieldFill, FillReport
 from teky.apply.answers import Answer, AnswerSheet, Documents, JobContext, Unanswered, map_answers
 from teky.apply.browser import artifacts_for
-from teky.apply.escalation import decide
+from teky.apply.escalation import decide, read_signals
 from teky.apply.form import FormField
 from teky.apply.profile import ProfileError, Schema, load_profile
 from teky.config import Settings
@@ -92,6 +94,19 @@ class AnswerEdit(Schema):
     field_key: str
     # None clears the answer.
     value: str | list[str] | None
+
+
+class NothingPrepared(Exception):
+    def __init__(self, app: Application) -> None:
+        super().__init__(f"application {app.id} has no prepared form to hand over")
+        self.app = app
+
+
+class HandoffOutcome(StrEnum):
+    SUBMITTED = "submitted"
+    # The window closed without a confirmation page; the ATS's email can still settle it.
+    CLOSED = "closed"
+    TIMED_OUT = "timed_out"
 
 
 class SubmitOutcome(StrEnum):
@@ -697,6 +712,11 @@ async def _refill_and_submit(
         return SubmitOutcome.SUBMITTED
     if not result.clicked:
         reason = f"couldn't submit: {result.blocker or 'no submit button'}"
+    elif result.blocker == CAPTCHA_AFTER_SUBMIT:
+        reason = (
+            f"{CAPTCHA_AFTER_SUBMIT}, so it didn't go through; "
+            "finish it in a window to solve the CAPTCHA and submit it yourself"
+        )
     else:
         reason = "no confirmation after clicking submit; check whether it went through"
     await _finish(
@@ -787,3 +807,76 @@ async def due_for_prepare(
         )
     )
     return list(rows)
+
+
+async def hand_off(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    *,
+    settings: Settings,
+    open_window: OpenWorkspace,
+    adapter_for: AdapterFor,
+    watch_s: float = 1800.0,
+    poll_s: float = 1.0,
+    linger_s: float = 60.0,
+) -> HandoffOutcome:
+    """Fill the reviewed form in a window the user can see, and leave the submit to them.
+
+    For a submit a CAPTCHA holds up: Teky never solves one. The page is watched for the ATS's
+    confirmation; if the window closes first, the confirmation email settles it instead.
+    """
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id, with_for_update=True)
+        if app.channel is not ApplicationChannel.ATS:
+            raise WrongChannel(app)
+        if app.status is not ApplicationStatus.NEEDS_HUMAN or app.submitted_at is not None:
+            raise InvalidTransition(app.status, ApplicationStatus.SUBMITTED)
+        form = await get_prepared(session, app.id)
+        if form is None:
+            raise NothingPrepared(app)
+        target = await _target(session, app, settings)
+        sheet = form_sheet(form)
+        app.handed_off_at = datetime.now(UTC)
+        record_event(session, EntityType.APPLICATION, app.id, "handed_off", {})
+
+    adapter = adapter_for(target.url)
+    loop = asyncio.get_running_loop()
+    async with open_window(application_id) as window:
+        page = window.page
+        await adapter.open(page, target.url)
+        current = await adapter.fields(page)
+        await adapter.fill(page, sheet.answers, target.documents, fields=current, exact=True)
+        await page.bring_to_front()
+        deadline = loop.time() + watch_s
+        while loop.time() < deadline:
+            if page.is_closed():
+                return HandoffOutcome.CLOSED
+            try:
+                confirmed = (await read_signals(page)).confirmation
+            except PlaywrightError:
+                # Closed, or mid-navigation after the user's click; the next look tells which.
+                confirmed = False
+            if confirmed:
+                shot = await window.screenshot("submitted-by-you")
+                await _submitted_in_window(sessionmaker, application_id, shot)
+                # Left up a while so the user sees the confirmation too, unless they close it.
+                # (Playwright reads a zero timeout as no timeout at all.)
+                if linger_s > 0:
+                    with contextlib.suppress(PlaywrightError):
+                        await page.wait_for_event("close", timeout=linger_s * 1000)
+                return HandoffOutcome.SUBMITTED
+            await asyncio.sleep(poll_s)
+    return HandoffOutcome.TIMED_OUT
+
+
+async def _submitted_in_window(
+    sessionmaker: async_sessionmaker[AsyncSession], application_id: uuid.UUID, screenshot: Path
+) -> None:
+    async with sessionmaker() as session:
+        app = await session.get_one(Application, application_id)
+        # The confirmation email may have got there first.
+        if app.status is not ApplicationStatus.NEEDS_HUMAN:
+            return
+    await _finish(
+        sessionmaker, application_id, screenshot=screenshot, event=("submitted_in_window", {})
+    )

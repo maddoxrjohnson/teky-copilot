@@ -1021,6 +1021,68 @@
         }
       }
     },
+    "/api/applications/{application_id}/handoff": {
+      "post": {
+        "tags": ["applications"],
+        "summary": "Post Handoff",
+        "description": "Open the reviewed form, filled in, in a window on the user's screen for them to finish.",
+        "operationId": "post_handoff_api_applications__application_id__handoff_post",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffQueued"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
     "/api/applications/{application_id}/outcome": {
       "patch": {
         "tags": ["applications"],
@@ -4318,6 +4380,18 @@
             "type": "boolean",
             "title": "Submit Live"
           },
+          "handed_off_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handed Off At"
+          },
           "outcome": {
             "$ref": "#/components/schemas/ApplicationOutcome"
           },
@@ -4358,6 +4432,7 @@
           "submitted_at",
           "applied_at",
           "submit_live",
+          "handed_off_at",
           "outcome",
           "outcome_at",
           "created_at",
@@ -5624,6 +5699,22 @@
         "type": "object",
         "required": ["connected", "connected_at", "expires_at", "expired", "expires_soon"],
         "title": "GmailStatusOut"
+      },
+      "HandoffQueued": {
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Application Id"
+          },
+          "queued": {
+            "type": "boolean",
+            "title": "Queued"
+          }
+        },
+        "type": "object",
+        "required": ["application_id", "queued"],
+        "title": "HandoffQueued"
       },
       "Health": {
         "properties": {

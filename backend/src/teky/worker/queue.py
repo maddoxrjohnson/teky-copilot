@@ -29,6 +29,13 @@ async def enqueue_submit(queue: JobQueue, application_id: uuid.UUID) -> bool:
     return job is not None
 
 
+async def enqueue_handoff(queue: JobQueue, application_id: uuid.UUID) -> bool:
+    job = await queue.enqueue_job(
+        "handoff_application", str(application_id), _job_id=f"handoff:{application_id}"
+    )
+    return job is not None
+
+
 async def enqueue_ingest_now(queue: JobQueue) -> bool:
     """Return False when a manual run is already queued or running."""
     job = await queue.enqueue_job("ingest_now", _job_id="ingest_now")

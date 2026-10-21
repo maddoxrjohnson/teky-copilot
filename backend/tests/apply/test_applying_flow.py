@@ -1,13 +1,16 @@
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
-from playwright.async_api import Browser
+from playwright.async_api import Browser, Page
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.adapters import GreenhouseAdapter
+from teky.apply.adapters.base import FillReport
 from teky.apply.browser import application_session
 from teky.config import Settings
 from teky.db.models import Application, Job
@@ -19,7 +22,7 @@ from teky.services import applying
 from teky.services.applying import AnswerEdit, SubmitOutcome, Workspace, edit_answers, get_prepared
 from teky.services.workflow import resolve_review
 from tests.apply.mock_ats import LOCAL, MockATS
-from tests.factories import reviews_for
+from tests.factories import events_for, reviews_for
 from tests.fakes import no_pause
 from tests.resume.canned import FIXTURES
 from tests.services.form_fakes import seed
@@ -122,3 +125,86 @@ async def test_prepare_review_and_submit_on_a_real_page(
     await db.refresh(form)
     assert form.confirmation_text
     assert form.final_screenshot_path is not None
+
+
+async def test_a_handed_off_form_is_filled_and_left_for_the_user_to_submit(
+    db: AsyncSession,
+    *,
+    settings: Settings,
+    browser: Browser,
+    ats: MockATS,
+    master: MasterResume,
+    tmp_path: Path,
+) -> None:
+    sessions = async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+    tuned = settings.model_copy(
+        update={"artifacts_dir": tmp_path / "artifacts", "profile_path": FIXTURES / "profile.yaml"}
+    )
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4 tailored resume")
+    app = await seed(db, resume)
+    job = await db.get_one(Job, app.job_id)
+    job.apply_url = ats.url("greenhouse")
+    await db.flush()
+    pages: list[Page] = []
+
+    @asynccontextmanager
+    async def workspace(app_id: uuid.UUID) -> AsyncIterator[Workspace]:
+        async with application_session(
+            browser, tuned.artifacts_dir, app_id, trace=False, allowed_hosts=LOCAL
+        ) as s:
+            pages.append(s.page)
+            yield s
+
+    filled = asyncio.Event()
+
+    class Watched(GreenhouseAdapter):
+        async def fill(self, *args: Any, **kwargs: Any) -> FillReport:
+            report = await super().fill(*args, **kwargs)
+            filled.set()
+            return report
+
+    def adapter_for(url: str) -> GreenhouseAdapter:
+        return Watched(pace=no_pause)
+
+    await applying.prepare_application(
+        sessions,
+        app.id,
+        settings=tuned,
+        master=master,
+        llm=None,
+        open_workspace=workspace,
+        adapter_for=adapter_for,
+    )
+    await db.refresh(app)
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    submits = len(ats.submissions)
+
+    handoff = asyncio.create_task(
+        applying.hand_off(
+            sessions,
+            app.id,
+            settings=tuned,
+            open_window=workspace,
+            adapter_for=adapter_for,
+            watch_s=30,
+            poll_s=0.1,
+            linger_s=0,
+        )
+    )
+    # The user, once the form is filled in: Teky itself never clicks submit.
+    filled.clear()
+    await asyncio.wait_for(filled.wait(), 60)
+    assert len(ats.submissions) == submits
+    await pages[1].click("text=Submit application")
+
+    assert await handoff is applying.HandoffOutcome.SUBMITTED
+    await db.refresh(app)
+    assert app.status is ApplicationStatus.SUBMITTED
+    assert app.handed_off_at is not None
+    assert ats.last("greenhouse").value("first_name") == "Jordan"
+    kinds = [e.kind for e in await events_for(db, app.id)]
+    assert "handed_off" in kinds
+    assert "submitted_in_window" in kinds

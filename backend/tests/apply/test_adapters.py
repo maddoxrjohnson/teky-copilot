@@ -17,6 +17,7 @@ from teky.apply.adapters import (
     WorkdayAdapter,
     adapter_for,
 )
+from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT
 from teky.apply.adapters.generic import CLOSED_POSTING
 from teky.apply.answers import Answer, Documents, FileRef, JobContext, map_answers
 from teky.apply.browser import application_session
@@ -491,6 +492,19 @@ async def test_submit_without_a_confirmation_is_not_confirmed(page: Page, ats: M
     result = await GenericAdapter(pace=no_pause, submit_timeout_s=0.5).submit(page)
     assert result.clicked
     assert not result.confirmed
+
+
+@pytest.mark.browser
+async def test_a_captcha_after_the_click_is_reported(page: Page, ats: MockATS) -> None:
+    await page.set_content(
+        "<form onsubmit=\"document.body.insertAdjacentHTML('beforeend',"
+        " '<div class=g-recaptcha style=height:80px>pick the buses</div>'); return false\">"
+        "<input name=q><button>Submit</button></form>"
+    )
+    result = await GenericAdapter(pace=no_pause, submit_timeout_s=0.5).submit(page)
+    assert result.clicked
+    assert not result.confirmed
+    assert result.blocker == CAPTCHA_AFTER_SUBMIT
 
 
 @pytest.mark.browser

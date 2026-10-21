@@ -220,6 +220,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/applications/{application_id}/handoff": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Post Handoff
+     * @description Open the reviewed form, filled in, in a window on the user's screen for them to finish.
+     */
+    post: operations["post_handoff_api_applications__application_id__handoff_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/applications/{application_id}/outcome": {
     parameters: {
       query?: never;
@@ -1034,6 +1054,8 @@ export interface components {
       applied_at: string | null;
       /** Submit Live */
       submit_live: boolean;
+      /** Handed Off At */
+      handed_off_at: string | null;
       outcome: components["schemas"]["ApplicationOutcome"];
       /** Outcome At */
       outcome_at: string | null;
@@ -1564,6 +1586,16 @@ export interface components {
       expired: boolean;
       /** Expires Soon */
       expires_soon: boolean;
+    };
+    /** HandoffQueued */
+    HandoffQueued: {
+      /**
+       * Application Id
+       * Format: uuid
+       */
+      application_id: string;
+      /** Queued */
+      queued: boolean;
     };
     /** Health */
     Health: {
@@ -3499,6 +3531,55 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PrepareQueued"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  post_handoff_api_applications__application_id__handoff_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        application_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HandoffQueued"];
         };
       };
       /** @description Not Found */

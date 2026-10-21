@@ -16,6 +16,7 @@ from teky.api.schemas.applications import (
     ApplicationCreate,
     ApplicationExists,
     ApplicationOut,
+    HandoffQueued,
     OutcomePatch,
     PreparedFormOut,
     PrepareQueued,
@@ -23,6 +24,7 @@ from teky.api.schemas.applications import (
 )
 from teky.api.schemas.common import Page
 from teky.apply.adapters.base import FieldFill
+from teky.apply.browser import has_display
 from teky.db.models import Application, Job, PreparedForm, holds_job
 from teky.domain.applications import TAILORABLE, ApplicationStatus
 from teky.domain.enums import ApplicationChannel
@@ -37,7 +39,7 @@ from teky.services.applying import (
 )
 from teky.services.descriptions import NeedsDescription
 from teky.services.workflow import channel_for, create_application, record_outcome
-from teky.worker.queue import enqueue_prepare, enqueue_tailor
+from teky.worker.queue import enqueue_handoff, enqueue_prepare, enqueue_tailor
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -107,6 +109,24 @@ async def post_prepare(
         raise Conflict(f"application {app.id} is {app.status}, which can't be prepared")
     queued = await enqueue_prepare(queue, app.id)
     return PrepareQueued(application_id=app.id, queued=queued)
+
+
+@router.post("/{application_id}/handoff", status_code=status.HTTP_202_ACCEPTED)
+async def post_handoff(
+    session: SessionDep, queue: QueueDep, settings: SettingsDep, application_id: uuid.UUID
+) -> HandoffQueued:
+    """Open the reviewed form, filled in, in a window on the user's screen for them to finish."""
+    app = await get_or_404(session, Application, application_id)
+    if app.channel is not ApplicationChannel.ATS:
+        raise Conflict(f"application {app.id} is a {app.channel} application, with no form here")
+    if app.status is not ApplicationStatus.NEEDS_HUMAN or app.submitted_at is not None:
+        raise Conflict(f"application {app.id} is {app.status}; only a stuck one is handed over")
+    if await get_prepared(session, app.id) is None:
+        raise Conflict(f"application {app.id} has no prepared form yet")
+    if settings.demo or not has_display():
+        raise Conflict("Teky can't open a window on this machine's screen")
+    queued = await enqueue_handoff(queue, app.id)
+    return HandoffQueued(application_id=app.id, queued=queued)
 
 
 @router.patch("/{application_id}/outcome")

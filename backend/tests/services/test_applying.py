@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.apply.adapters.base import SubmitResult
+from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, SubmitResult
 from teky.apply.answers import FileRef
 from teky.apply.browser import artifacts_for
 from teky.apply.form import FormField
@@ -487,6 +487,19 @@ async def test_failure_reasons_name_the_field_not_the_answer(harness: Harness) -
 
     assert app.failure_reason == "#email: the page shows a different value"
     assert "jordan" not in str(await harness.event_kinds(app))
+
+
+async def test_a_captcha_after_the_click_says_so(harness: Harness) -> None:
+    harness.adapter.result = SubmitResult(
+        confirmed=False, url=FORM_URL, blocker=CAPTCHA_AFTER_SUBMIT
+    )
+    app = await harness.ready()
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
+    assert app.failure_reason is not None
+    assert app.failure_reason.startswith("a CAPTCHA came up after clicking submit")
+    assert "finish it in a window" in app.failure_reason
+    assert app.applied_at is not None
 
 
 async def test_an_unconfirmed_submit_is_never_clicked_again(harness: Harness) -> None:

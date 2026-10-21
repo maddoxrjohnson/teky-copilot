@@ -194,6 +194,44 @@ async def test_prepare_is_refused_when_there_is_no_form_to_fill(
     assert queue.jobs == {}
 
 
+async def test_a_stuck_application_is_handed_over_in_a_window(
+    client: httpx.AsyncClient,
+    db: AsyncSession,
+    queue: FakeQueue,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":0")
+    app = await prepared(db, tmp_path, ApplicationStatus.NEEDS_HUMAN)
+
+    resp = await client.post(f"/api/applications/{app.id}/handoff")
+
+    assert resp.status_code == 202
+    assert queue.jobs == {f"handoff:{app.id}": ("handoff_application", (str(app.id),))}
+
+
+async def test_a_handoff_needs_a_stuck_prepared_form_and_a_screen(
+    client: httpx.AsyncClient,
+    db: AsyncSession,
+    queue: FakeQueue,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":0")
+    in_review = await prepared(db, tmp_path, ApplicationStatus.PENDING_REVIEW)
+    unprepared = await make_application(db, status=ApplicationStatus.NEEDS_HUMAN)
+    assert (await client.post(f"/api/applications/{in_review.id}/handoff")).status_code == 409
+    assert (await client.post(f"/api/applications/{unprepared.id}/handoff")).status_code == 409
+
+    monkeypatch.delenv("DISPLAY")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    stuck = await prepared(db, tmp_path, ApplicationStatus.NEEDS_HUMAN)
+    resp = await client.post(f"/api/applications/{stuck.id}/handoff")
+    assert resp.status_code == 409
+    assert "window" in resp.json()["detail"]
+    assert queue.jobs == {}
+
+
 async def _approve(client: httpx.AsyncClient, app: Application) -> httpx.Response:
     items = await client.get("/api/review-items", params={"subject_id": str(app.id)})
     [item] = items.json()["items"]

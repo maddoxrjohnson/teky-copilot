@@ -46,6 +46,9 @@ class FillReport(Schema):
         }
 
 
+CAPTCHA_AFTER_SUBMIT = "a CAPTCHA came up after clicking submit"
+
+
 class SubmitResult(Schema):
     confirmed: bool
     confirmation_text: str | None = None

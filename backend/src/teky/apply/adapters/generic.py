@@ -11,6 +11,7 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
 
 from teky.apply.adapters.base import (
+    CAPTCHA_AFTER_SUBMIT,
     POSTING_CLOSED,
     WORKDAY_ACCOUNT,
     FieldFill,
@@ -262,18 +263,23 @@ class GenericAdapter:
     async def _outcome(self, page: Page) -> SubmitResult:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.submit_timeout_s
+        challenged = False
         while True:
             try:
                 await page.wait_for_load_state()
-                if (await read_signals(page)).confirmation:
+                signals = await read_signals(page)
+                if signals.confirmation:
                     return SubmitResult(
                         confirmed=True, confirmation_text=await _confirmation(page), url=page.url
                     )
+                challenged = signals.captcha is not None
             except PlaywrightError:
                 # The page navigated away mid-read; look again once it has settled.
                 pass
             if loop.time() >= deadline:
-                return SubmitResult(confirmed=False, url=page.url)
+                # Some ATSs only show their CAPTCHA once submit is clicked, and hold the form.
+                blocker = CAPTCHA_AFTER_SUBMIT if challenged else None
+                return SubmitResult(confirmed=False, url=page.url, blocker=blocker)
             await asyncio.sleep(0.25)
 
     async def _current(self, page: Page) -> dict[str, str | list[str] | None]:

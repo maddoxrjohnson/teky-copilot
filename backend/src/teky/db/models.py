@@ -163,6 +163,8 @@ class Application(UUIDPrimaryKey, TimestampMixin, Base):
     # This approval submits for real even while dry run is on. Every approval sets it afresh, so it
     # never carries over to a form that changed and was approved again.
     submit_live: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    # When the filled form was handed to the user in a window of their own to finish.
+    handed_off_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Set once the sweep has queued contact discovery and suggested drafts, so it happens once.
     outreach_suggested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     outcome: Mapped[ApplicationOutcome] = mapped_column(

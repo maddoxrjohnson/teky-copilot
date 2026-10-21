@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import os
 import random
 import re
 import uuid
@@ -123,13 +124,22 @@ async def new_context(
 
 
 @asynccontextmanager
-async def open_browser(settings: Settings) -> AsyncIterator[Browser]:
+async def open_browser(
+    settings: Settings, *, headless: bool | None = None
+) -> AsyncIterator[Browser]:
     async with async_playwright() as playwright:
-        browser = await launch_browser(playwright, headless=settings.apply_headless)
+        browser = await launch_browser(
+            playwright, headless=settings.apply_headless if headless is None else headless
+        )
         try:
             yield browser
         finally:
             await browser.close()
+
+
+def has_display() -> bool:
+    """Whether a window opened here would show up on the user's screen (WSLg counts)."""
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
 def artifacts_for(artifacts_dir: Path, application_id: uuid.UUID | str) -> Path:
