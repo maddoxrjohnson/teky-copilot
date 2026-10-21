@@ -243,6 +243,28 @@ def test_handshake_alert() -> None:
     assert intern.url == "https://app.joinhandshake.com/jobs/9234567"
 
 
+def test_hiringcafe_digest_with_only_tracking_links() -> None:
+    digest = load_email("hiringcafe_digest", gmail_id="1a15fa51")
+    postings = hiringcafe.parse(digest)
+    # The job repeated under a second saved search comes through once.
+    assert [(p.title, p.company_name, p.location, p.workplace) for p in postings] == [
+        (
+            "Full-Stack Engineer Training Program - June 2027 Cohort",
+            "Pinecrest Logistics",
+            "Northfield",
+            Workplace.REMOTE,
+        ),
+        ("Junior Data Engineer", "Halcyon Robotics", "Richmond, VA", Workplace.UNKNOWN),
+    ]
+    first = postings[0]
+    assert first.external_id.startswith("digest-")
+    assert first.raw["salary"] == "$64,890 \u2013 $120,000 / year"
+    # The tracking redirect is never kept; the job points back at its email.
+    assert first.url == first.apply_url == "https://mail.google.com/mail/u/0/#all/1a15fa51"
+    assert all("sendgrid" not in p.url for p in postings)
+    assert hiringcafe.parse(load_email("hiringcafe_digest"))[0].external_id == first.external_id
+
+
 def test_hiringcafe_alert() -> None:
     assert rows("hiringcafe") == [
         (
