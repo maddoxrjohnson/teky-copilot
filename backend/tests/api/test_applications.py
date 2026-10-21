@@ -188,3 +188,16 @@ async def test_an_application_sent_outside_teky_only_takes_an_outcome(
 
     assert resp.status_code == 200
     assert (resp.json()["channel"], resp.json()["outcome"]) == ("outside", "interview")
+
+
+async def test_an_application_can_be_withdrawn(client: httpx.AsyncClient, db: AsyncSession) -> None:
+    app = await make_application(
+        db, status=ApplicationStatus.SUBMITTED, channel=ApplicationChannel.OUTSIDE, resume=False
+    )
+
+    resp = await client.post(f"/api/applications/{app.id}/withdraw")
+
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "withdrawn"
+    # Withdrawn is final.
+    assert (await client.post(f"/api/applications/{app.id}/withdraw")).status_code == 409

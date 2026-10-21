@@ -125,7 +125,9 @@ async def applied_to(
         # Turned down by the company a while ago, or long enough ago that it's worth another go.
         ((S.SUBMITTED, 40, ApplicationOutcome.REJECTED), True),
         ((S.SUBMITTED, 100, ApplicationOutcome.NONE), True),
+        # Withdrawn by the user: nothing to wait for, however recent.
         ((S.WITHDRAWN, 100, ApplicationOutcome.NONE), True),
+        ((S.WITHDRAWN, 3, ApplicationOutcome.NONE), True),
         # Turned down by the user in review: not straight back, but not never.
         ((S.REJECTED, 10, ApplicationOutcome.NONE), False),
         ((S.REJECTED, 100, ApplicationOutcome.NONE), True),
@@ -170,6 +172,32 @@ async def test_the_same_posting_is_never_applied_to_twice_by_teky(
             await session.scalars(select(Application.id).where(Application.job_id == job.id))
         )
     assert apps == [before]
+
+
+async def test_a_withdrawn_application_frees_its_own_posting_too(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+) -> None:
+    job = await reposted(committed, S.WITHDRAWN, days_ago=3, same_posting=True)
+
+    await run_ingestion(
+        committed,
+        FakeMailbox(),
+        http,
+        llm=FakeLLM(),
+        queue=FakeQueue(),
+        settings=settings,
+        prefs=PREFS,
+        master=load_master(MASTER),
+    )
+
+    async with committed() as session:
+        statuses = list(
+            await session.scalars(select(Application.status).where(Application.job_id == job.id))
+        )
+    assert len(statuses) == 2
+    assert S.WITHDRAWN in statuses
 
 
 async def test_the_waits_come_from_the_settings(

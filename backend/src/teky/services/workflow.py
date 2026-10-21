@@ -86,12 +86,14 @@ def may_auto_apply(*, now: datetime, settings: Settings) -> ColumnElement[bool]:
     rejected = Application.outcome == ApplicationOutcome.REJECTED
     since = now - timedelta(days=settings.reapply_after_days)
     since_rejection = now - timedelta(days=settings.reapply_after_rejection_days)
+    # One the user withdrew holds nothing back: the role is theirs to try again.
+    counts = Application.status != ApplicationStatus.WITHDRAWN
     blocking = or_(
         # This very posting already had one, short of one shelved for want of a description.
-        and_(Application.job_id == Job.id, holds_job()),
+        and_(Application.job_id == Job.id, holds_job(), counts),
         in_flight(),
-        and_(rejected, Application.submitted_at >= since_rejection),
-        and_(~rejected, Application.submitted_at >= since),
+        and_(counts, rejected, Application.submitted_at >= since_rejection),
+        and_(counts, ~rejected, Application.submitted_at >= since),
         # Turned down in review on an earlier posting of the role, so not straight back.
         and_(
             Application.status == ApplicationStatus.REJECTED,

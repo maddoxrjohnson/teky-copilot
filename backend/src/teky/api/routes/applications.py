@@ -39,7 +39,12 @@ from teky.services.applying import (
     missing_required,
 )
 from teky.services.descriptions import NeedsDescription
-from teky.services.workflow import channel_for, create_application, record_outcome
+from teky.services.workflow import (
+    channel_for,
+    create_application,
+    record_outcome,
+    transition_application,
+)
 from teky.worker.queue import enqueue_handoff, enqueue_prepare, enqueue_tailor
 
 router = APIRouter(prefix="/applications", tags=["applications"])
@@ -84,6 +89,14 @@ async def post_application(session: SessionDep, body: ApplicationCreate) -> Appl
             select(Application.id).where(Application.job_id == job.id, in_flight())
         )
         raise Conflict(f"job {job.id} already has an application", application_id=existing)
+    return await _out(session, app.id)
+
+
+@router.post("/{application_id}/withdraw")
+async def post_withdraw(session: SessionDep, application_id: uuid.UUID) -> ApplicationOut:
+    """Take an application back. A withdrawn one never stops Teky applying to the role again."""
+    app = await get_or_404(session, Application, application_id)
+    await transition_application(session, app, ApplicationStatus.WITHDRAWN, actor="human")
     return await _out(session, app.id)
 
 
