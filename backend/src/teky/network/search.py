@@ -71,6 +71,17 @@ def parse_result(
     )
 
 
+async def result_urls(http: httpx.AsyncClient, api_key: str, query: str) -> list[str]:
+    """The result URLs for a query. Recorded only: none of them is fetched here."""
+    response = await http.get(
+        BRAVE_URL,
+        params={"q": query, "count": 10},
+        headers={"Accept": "application/json", "X-Subscription-Token": api_key},
+    )
+    response.raise_for_status()
+    return [r["url"] for r in response.json().get("web", {}).get("results", []) if r.get("url")]
+
+
 async def from_web_search(
     http: httpx.AsyncClient,
     api_key: str,

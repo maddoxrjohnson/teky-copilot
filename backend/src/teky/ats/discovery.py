@@ -1,7 +1,7 @@
 import asyncio
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urljoin
@@ -28,6 +28,15 @@ log = structlog.get_logger()
 Found = tuple[AtsProvider, str]
 # A board's listings by (provider, slug, search), shared with whoever resolves against it next.
 BoardJobs = dict[tuple[AtsProvider, str, str | None], list[AtsJob]]
+# A web search: the result URLs for a query. Only the URLs are used; none of them is opened.
+WebSearch = Callable[[str], Awaitable[list[str]]]
+ATS_SITES = (
+    "greenhouse.io",
+    "lever.co",
+    "ashbyhq.com",
+    "smartrecruiters.com",
+    "myworkdayjobs.com",
+)
 
 _SLUG = r"([A-Za-z0-9][A-Za-z0-9_.-]*)"
 _EMBEDS: tuple[tuple[AtsProvider, re.Pattern[str]], ...] = (
@@ -119,6 +128,11 @@ def _words(company_name: str) -> list[str]:
     return words
 
 
+def ats_search_query(title: str, company_name: str) -> str:
+    sites = " OR ".join(f"site:{site}" for site in ATS_SITES)
+    return f'"{title.replace(chr(34), "")}" "{company_name.replace(chr(34), "")}" ({sites})'
+
+
 def detect_embedded_ats(text: str) -> Found | None:
     # Boards embedded through JSON config arrive with escaped slashes.
     text = text.replace("\\/", "/")
@@ -199,6 +213,7 @@ async def discover_ats(
     postings: Sequence[JobPosting] = (),
     threshold: float | None = None,
     fetched: BoardJobs | None = None,
+    web_search: WebSearch | None = None,
 ) -> Found | None:
     # Given some of the company's postings, a board that lists one of them wins over one that
     # only carries the company's name.
@@ -232,6 +247,14 @@ async def discover_ats(
     if not search.postings:
         pages = [(url, own) for url, own in pages if own]
     if found := await search.pages(pages):
+        return found
+    # Last, and only with a posting to look for: the job's own title on the ATS sites, for the
+    # boards no guess or careers page leads to.
+    if (
+        web_search is not None
+        and search.postings
+        and (found := await search.searched(web_search, search.postings[0]))
+    ):
         return found
     if search.best is not None:
         log.info("ats.board_without_posting", company=company_name, board=search.best)
@@ -291,6 +314,26 @@ class _Search:
                     )
                 if board is not None and (found := await self.weigh(board, named=named, own=own)):
                     return found
+        return None
+
+    async def searched(self, web_search: WebSearch, posting: JobPosting) -> Found | None:
+        try:
+            urls = await web_search(ats_search_query(posting.title, self.company_name))
+        except httpx.HTTPError as exc:
+            log.info("ats.web_search_failed", company=self.company_name, error=str(exc))
+            return None
+        for url in urls:
+            hit = detect_embedded_ats(url)
+            if hit is None:
+                continue
+            provider, slug = hit
+            if provider is AtsProvider.WORKDAY:
+                board = await _probe_workday(self.http, slug)
+            else:
+                board = await _probe(self.http, provider, slug)
+            # A search result could be any company's board: it counts only if it lists the job.
+            if board is not None and (found := await self.weigh(board, named=False)):
+                return found
         return None
 
     async def _site(self, url: str) -> list[Found]:

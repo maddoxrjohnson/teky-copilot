@@ -1,7 +1,13 @@
 import httpx
 import respx
 
-from teky.network.search import BRAVE_URL, from_web_search, parse_result, search_queries
+from teky.network.search import (
+    BRAVE_URL,
+    from_web_search,
+    parse_result,
+    result_urls,
+    search_queries,
+)
 
 
 def result(title: str, url: str, description: str = "") -> dict[str, str]:
@@ -93,3 +99,24 @@ async def test_a_failing_query_skips_to_the_next(
         side_effect=[httpx.Response(401), httpx.Response(200, json={"web": {"results": []}})]
     )
     assert await from_web_search(http, "bad", "Acme", ["a", "b"]) == []
+
+
+async def test_result_urls_are_only_listed(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = respx_mock.get(BRAVE_URL).respond(
+        200,
+        json={
+            "web": {
+                "results": [
+                    {"url": "https://job-boards.greenhouse.io/zylo/jobs/4471"},
+                    {"title": "no url"},
+                ]
+            }
+        },
+    )
+    urls = await result_urls(http, "brave-key", '"Engineer" "Zylo"')
+    assert urls == ["https://job-boards.greenhouse.io/zylo/jobs/4471"]
+    assert route.calls.last.request.headers["X-Subscription-Token"] == "brave-key"
+    # Only the search API was asked; the results themselves were never opened.
+    assert {c.request.url.host for c in respx_mock.calls} == {"api.search.brave.com"}

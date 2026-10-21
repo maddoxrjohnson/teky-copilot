@@ -586,3 +586,57 @@ async def test_careers_pages_honor_robots_txt(
 
     assert await discover_ats(http, "Initech") is None
     assert not page.called
+
+
+async def test_a_web_search_finds_a_board_no_guess_leads_to(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    respx_mock.get(f"{GREENHOUSE}/zylo").respond(200, json={"name": "Zylo Inc"})
+    respx_mock.get(f"{GREENHOUSE}/zylo/jobs").respond(
+        200, json=greenhouse_jobs(("Junior Software Engineer", "Richmond, VA"))
+    )
+    everything_else_misses(respx_mock)
+    queries: list[str] = []
+
+    async def search(query: str) -> list[str]:
+        queries.append(query)
+        return [
+            "https://www.example-news.com/zylo-raises",
+            "https://job-boards.greenhouse.io/zylo/jobs/4471",
+        ]
+
+    alert = posting("Junior Software Engineer", company="Kareer Basycs")
+    found = await discover_ats(http, "Kareer Basycs", postings=[alert], web_search=search)
+
+    assert found == (AtsProvider.GREENHOUSE, "zylo")
+    [query] = queries
+    assert query.startswith('"Junior Software Engineer" "Kareer Basycs" (site:greenhouse.io OR')
+
+
+async def test_a_searched_board_that_doesnt_list_the_job_is_ignored(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    respx_mock.get(f"{GREENHOUSE}/zylo").respond(200, json={"name": "Zylo Inc"})
+    respx_mock.get(f"{GREENHOUSE}/zylo/jobs").respond(
+        200, json=greenhouse_jobs(("Staff Engineer", "Richmond, VA"))
+    )
+    everything_else_misses(respx_mock)
+
+    async def search(query: str) -> list[str]:
+        return ["https://job-boards.greenhouse.io/zylo/jobs/4471"]
+
+    alert = posting("Junior Software Engineer", company="Kareer Basycs")
+    assert await discover_ats(http, "Kareer Basycs", postings=[alert], web_search=search) is None
+
+
+async def test_no_web_search_without_a_posting_to_look_for(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    everything_else_misses(respx_mock)
+
+    async def search(query: str) -> list[str]:
+        raise AssertionError("searched without a posting")
+
+    assert await discover_ats(http, "Kareer Basycs", web_search=search) is None

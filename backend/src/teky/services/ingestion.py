@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload
 from teky.ats import (
     AtsJob,
     Found,
+    WebSearch,
     discover_ats,
     discovery_due,
     fetch_jobs,
@@ -23,7 +24,7 @@ from teky.ats import (
     resolve,
     with_description,
 )
-from teky.config import Settings
+from teky.config import Settings, secret_value
 from teky.db.locks import Lock
 from teky.db.models import Application, Job, JobSourceRecord, holds_job
 from teky.domain.applications import ApplicationStatus
@@ -34,6 +35,7 @@ from teky.http import RefusedHost
 from teky.ingest.gmail import Mailbox
 from teky.ingest.service import ingest_alerts
 from teky.llm.base import LLM
+from teky.network.search import result_urls
 from teky.observability.metrics import INGEST_ITEMS, INGEST_RUNS
 from teky.preferences import Preferences
 from teky.resume.models import MasterResume
@@ -263,6 +265,7 @@ class _Run:
         self.boards: dict[BoardKey, list[AtsJob]] = {}
         # Per company, so its other jobs this run don't each search the web for its board.
         self.discovered: dict[uuid.UUID, Found | None] = {}
+        self.web_searches_left = settings.ats_web_searches_per_run
 
     async def emails(self, gmail: Mailbox) -> None:
         try:
@@ -394,6 +397,17 @@ class _Run:
         if fit.score < self.prefs.min_fit_score:
             self.counts.below_min += 1
 
+    def _web_search(self) -> WebSearch | None:
+        key = secret_value(self.settings.brave_api_key)
+        if key is None or self.web_searches_left <= 0:
+            return None
+
+        async def search(query: str) -> list[str]:
+            self.web_searches_left -= 1
+            return await result_urls(self.http, key, query)
+
+        return search
+
     async def _lookup(self, job: Job) -> _Lookup:
         lookup = _Lookup()
         now = datetime.now(UTC)
@@ -410,6 +424,7 @@ class _Run:
                     postings=await self._postings(job),
                     threshold=self.settings.ats_match_threshold,
                     fetched=self.boards,
+                    web_search=self._web_search(),
                 )
             found = lookup.found = self.discovered[company.id]
         else:
