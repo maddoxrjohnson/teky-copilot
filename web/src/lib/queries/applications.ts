@@ -192,3 +192,27 @@ export function useRecordOutcome(id: string) {
       ]),
   });
 }
+
+/** Open the reviewed form, filled in, in a window on the user's screen for them to finish. */
+export function useHandoffApplication() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(
+        api.POST("/api/applications/{application_id}/handoff", {
+          params: { path: { application_id: id } },
+        }),
+      ),
+    onSuccess: ({ queued }) => {
+      if (queued)
+        toast.success("Opening a window on your screen", {
+          description: "Solve the CAPTCHA and click submit there. Teky never submits it for you.",
+        });
+      else toast.info("A window is already open", { description: "Look for it on your taskbar." });
+    },
+    onError: (error) => toast.error("Could not open a window", { description: error.message }),
+    onSettled: (_data, _error, id) =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.applications.detail(id) }),
+  });
+}

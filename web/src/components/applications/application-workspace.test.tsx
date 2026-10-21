@@ -287,6 +287,26 @@ describe("ApplicationWorkspace", () => {
     expect(screen.getByRole("button", { name: "Re-tailor" })).toBeDisabled();
   });
 
+  it("hands a stuck form over to finish in a window", async () => {
+    const { application } = seed({
+      status: "needs_human",
+      failure_reason: "a CAPTCHA came up after clicking submit, so it didn't go through",
+    });
+    let handedOff: string | undefined;
+    server.use(
+      mockApi.post("/api/applications/{application_id}/handoff", ({ params }) => {
+        handedOff = String(params.application_id);
+        return { application_id: application.id, queued: true };
+      }),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Finish in a window" }));
+
+    await waitFor(() => expect(handedOff).toBe(application.id));
+    expect(await screen.findByText("Opening a window on your screen")).toBeInTheDocument();
+  });
+
   it("opens a stuck application on its form", async () => {
     const { application } = seed({ status: "needs_human" });
     server.use(

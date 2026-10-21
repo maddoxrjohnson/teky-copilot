@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftIcon, FileTextIcon, TriangleAlertIcon } from "lucide-react";
+import { AppWindowIcon, ArrowLeftIcon, FileTextIcon, TriangleAlertIcon } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -12,8 +12,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiError, apiUrl } from "@/lib/api/client";
+import { formatDateTime } from "@/lib/format";
 import type { Application } from "@/lib/api/types";
-import { useApplication } from "@/lib/queries/applications";
+import { useApplication, useHandoffApplication } from "@/lib/queries/applications";
 import { useEvents } from "@/lib/queries/events";
 import { useJob } from "@/lib/queries/jobs";
 
@@ -24,6 +25,38 @@ import { OutcomeSelect } from "./outcome-select";
 import { ResumePanel } from "./resume-panel";
 import { ReviewActions } from "./review-actions";
 import { StatusTimeline } from "./status-timeline";
+
+// A stuck ATS form the user can finish by hand, say past a CAPTCHA Teky won't solve.
+function canHandOff(application: Application) {
+  return (
+    application.channel === "ats" &&
+    application.status === "needs_human" &&
+    application.submitted_at === null
+  );
+}
+
+function HandoffButton({ application }: { application: Application }) {
+  const handoff = useHandoffApplication();
+  return (
+    <span className="flex flex-col items-end gap-1">
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => handoff.mutate(application.id)}
+        disabled={handoff.isPending}
+      >
+        <AppWindowIcon aria-hidden />
+        Finish in a window
+      </Button>
+      {application.handed_off_at && (
+        <span className="text-xs">
+          Opened {formatDateTime(application.handed_off_at)}. Teky marks it submitted once it sees
+          the confirmation page or email.
+        </span>
+      )}
+    </span>
+  );
+}
 
 export function ApplicationWorkspace({ id }: { id: string }) {
   const application = useApplication(id);
@@ -92,13 +125,14 @@ function Workspace({ application }: { application: Application }) {
       />
 
       {application.failure_reason && (
-        <p
+        <div
           role="status"
-          className="mb-6 flex items-start gap-2 rounded-lg border border-orange-500/40 bg-orange-500/10 p-3 text-sm text-orange-900 dark:text-orange-200"
+          className="mb-6 flex flex-wrap items-start gap-2 rounded-lg border border-orange-500/40 bg-orange-500/10 p-3 text-sm text-orange-900 dark:text-orange-200"
         >
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
-          {application.failure_reason}
-        </p>
+          <span className="min-w-0 flex-1">{application.failure_reason}</span>
+          {canHandOff(application) && <HandoffButton application={application} />}
+        </div>
       )}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
