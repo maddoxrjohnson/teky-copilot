@@ -204,7 +204,7 @@ async def test_applying_again_months_later_is_a_new_application(
     "message",
     [
         mail("Software engineering jobs for you", text="10 new jobs at Affirm and others"),
-        mail("Your Affirm interview", text="We'd like to schedule a call with you."),
+        mail("Your Affirm order", text="Your purchase is on its way."),
     ],
 )
 async def test_mail_that_reads_nothing_like_a_confirmation_never_reaches_the_model(
@@ -389,3 +389,72 @@ async def test_a_rejection_from_before_the_application_is_not_about_it(
     assert await run(sessions, FakeMailbox(early), llm, settings) == []
     await db.refresh(app)
     assert app.outcome is ApplicationOutcome.NONE
+
+
+def interview(company: str = "Affirm", title: str | None = TITLE) -> ApplicationEmail:
+    return ApplicationEmail(kind="interview", company=company, job_title=title)
+
+
+INVITE = mail(
+    "Phone Screen Request",
+    text="We've reviewed your application and would like to invite you to a phone interview.",
+    gmail_id="i1",
+    at=SENT + timedelta(days=3),
+)
+
+
+async def test_an_interview_invitation_moves_the_application_on(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    app = await submitted(db, channel=ApplicationChannel.OUTSIDE)
+    llm = FakeLLM({"ApplicationEmail": [interview(title=None)]})
+
+    assert await run(sessions, FakeMailbox(INVITE), llm, settings) == [app.id]
+
+    await db.refresh(app)
+    assert app.outcome is ApplicationOutcome.INTERVIEW
+    assert "interview_from_email" in [e.kind for e in await events_for(db, app.id)]
+
+
+async def test_an_interview_never_undoes_a_rejection(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    app = await submitted(db)
+    await record_outcome(db, app, ApplicationOutcome.REJECTED)
+    llm = FakeLLM({"ApplicationEmail": [interview()]})
+
+    assert await run(sessions, FakeMailbox(INVITE), llm, settings) == []
+    await db.refresh(app)
+    assert app.outcome is ApplicationOutcome.REJECTED
+
+
+async def test_the_confirmation_is_read_before_the_interview_that_follows_it(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    # Gmail lists the newest first; the application has to be on record before its answer.
+    mailbox = FakeMailbox(INVITE, mail())
+    llm = FakeLLM({"ApplicationEmail": [confirmed(), interview(title=None)]})
+
+    await run(sessions, mailbox, llm, settings)
+
+    [app] = await outside_apps(db)
+    assert app.outcome is ApplicationOutcome.INTERVIEW
+    assert mailbox.fetched == ["g1", "i1"]
+
+
+async def test_a_shorter_company_name_still_finds_the_application(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    job = await make_job(db, "AI Engineer I", company="Universal Leaf Tobacco Company, Inc.")
+    app = await make_application(db, job, ApplicationStatus.SUBMITTED)
+    app.submitted_at = SENT
+    await db.flush()
+    invite = mail(
+        "Phone Interview",
+        text="Universal Leaf would like to schedule a phone interview for AI Engineer I.",
+        gmail_id="u1",
+        at=SENT + timedelta(days=3),
+    )
+    llm = FakeLLM({"ApplicationEmail": [interview("Universal Leaf", "AI Engineer I")]})
+
+    assert await run(sessions, FakeMailbox(invite), llm, settings) == [app.id]

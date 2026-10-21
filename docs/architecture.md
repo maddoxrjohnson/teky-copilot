@@ -179,9 +179,11 @@ only applies to a role by itself again `TEKY_REAPPLY_AFTER_DAYS` (90) after the 
 `TEKY_REAPPLY_AFTER_REJECTION_DAYS` (30) after one the company turned down. Applications the user
 sent without Teky come in hourly from their confirmation emails: a regex prefilter, then one fast
 model call per email for the company and title, recorded as `submitted` on channel `outside`. The
-same pass reads rejections and marks the application they name, Teky's or the user's, `rejected`;
-one that names no role only counts when the company has a single open application. An offer is
-never overwritten.
+same pass reads the companies' answers and marks the application they name, Teky's or the
+user's: `rejected`, or `interview` for an interview, phone screen or post-review assessment. One
+that names no role only counts when the company has a single waiting application. Mail is read
+oldest first, so the confirmation is on record before its answer, and an offer is never
+overwritten.
 
 Tailoring runs as its own job. It extracts the posting's requirements with the fast model, drafts
 with the smart model, runs both guard layers (retrying up to twice with the violations fed back),

@@ -42,6 +42,12 @@ PHRASES = (
     "received your application",
     "your application was sent",
     "application submitted",
+    "thank you for your application",
+    "submitting your application",
+    # Good news: an interview, a phone screen, an assessment after a review.
+    "interview",
+    "phone screen",
+    "next step",
     # Rejections. "Move forward" also catches good news, which the model sorts out.
     "other candidates",
     "not moving forward",
@@ -59,7 +65,12 @@ SAME_APPLICATION = timedelta(days=30)
 # Teky's own submit is confirmed within minutes, under whatever title the ATS gives the job.
 OWN_SUBMIT = timedelta(days=1)
 # LinkedIn's Easy Apply notice, which the ATS wording doesn't cover.
-_SENT = re.compile(r"your application was sent", re.IGNORECASE)
+_SENT = re.compile(r"your application was sent|submitting your application", re.IGNORECASE)
+PROGRESS = re.compile(
+    r"\binterview|phone screen|next step|reviewed your application"
+    r"|move you (?:forward|to the next)",
+    re.IGNORECASE,
+)
 REJECTION = re.compile(
     r"other candidates|not (?:be )?moving forward|not to (?:move forward|proceed)"
     r"|move forward with (?:other|another)|no longer (?:being )?consider|not been selected"
@@ -73,9 +84,11 @@ You read one email from the user's inbox and say what it is about one of their j
 - "confirmation": a "thanks for applying" or "we received your application" note from a company or
   its hiring system, or a LinkedIn notice that the user's application was sent.
 - "rejection": the company tells the user it won't go ahead with their application (moving forward
-  with other candidates, the role was filled, not selected).
-- "other": anything else, including interview invitations, assessments, offers, job alerts, job
-  recommendations and newsletters.
+  with other candidates, the role was filled, not selected, removed from consideration).
+- "interview": the company moves the application forward: an invitation to an interview or phone
+  screen, a scheduling or booking confirmation for one, or an assessment sent after someone
+  reviewed the application. An assessment every applicant gets automatically is "other".
+- "other": anything else, including offers, job alerts, job recommendations and newsletters.
 Give the company and the job title as the email names them, or null for either one it doesn't
 name.
 
@@ -83,7 +96,7 @@ name.
 
 
 class ApplicationEmail(BaseModel):
-    kind: Literal["confirmation", "rejection", "other"]
+    kind: Literal["confirmation", "rejection", "interview", "other"]
     company: str | None = None
     job_title: str | None = None
 
@@ -95,10 +108,13 @@ class Applied:
 
 
 @dataclass(frozen=True, slots=True)
-class Rejected:
+class Heard:
+    """The company's answer on an application: a rejection, or a move to interviews."""
+
     company: str
-    # Some rejections never name the role.
+    # Some never name the role.
     title: str | None
+    outcome: ApplicationOutcome
 
 
 def mail_url(gmail_id: str) -> str:
@@ -131,7 +147,8 @@ async def import_from_email(
             )
         )
     recorded: list[uuid.UUID] = []
-    for gmail_id in [i for i in ids if i not in seen][:MAX_PER_RUN]:
+    # Oldest first, so an application is on record before the answer to it is read.
+    for gmail_id in [i for i in reversed(ids) if i not in seen][:MAX_PER_RUN]:
         try:
             message = await mailbox.get_message(gmail_id)
             read = await read_email(message, llm=llm, model=settings.llm_model_fast)
@@ -154,10 +171,11 @@ async def import_from_email(
     return recorded
 
 
-async def read_email(message: MailMessage, *, llm: LLM, model: str) -> Applied | Rejected | None:
+async def read_email(message: MailMessage, *, llm: LLM, model: str) -> Applied | Heard | None:
     body = message.text or _TAGS.sub(" ", message.html or "")
     text = f"{message.sender_name}\n{message.subject}\n{body[:3000]}"
-    if not (CONFIRMATION.search(text) or _SENT.search(text) or REJECTION.search(text)):
+    readable = (CONFIRMATION, _SENT, REJECTION, PROGRESS)
+    if not any(pattern.search(text) for pattern in readable):
         return None
     email = f"From: {message.sender_name} <{message.sender}>\nSubject: {message.subject}\n\n"
     email += body[:6000]
@@ -180,18 +198,20 @@ async def read_email(message: MailMessage, *, llm: LLM, model: str) -> Applied |
     if found.kind == "other" or not company or not mentions(email, company):
         return None
     if found.kind == "rejection":
-        return Rejected(company=company, title=title or None)
+        return Heard(company=company, title=title or None, outcome=ApplicationOutcome.REJECTED)
+    if found.kind == "interview":
+        return Heard(company=company, title=title or None, outcome=ApplicationOutcome.INTERVIEW)
     return Applied(company=company, title=title) if title else None
 
 
 async def _store(
-    session: AsyncSession, message: MailMessage, read: Applied | Rejected | None, *, now: datetime
+    session: AsyncSession, message: MailMessage, read: Applied | Heard | None, *, now: datetime
 ) -> uuid.UUID | None:
     app = None
     if isinstance(read, Applied):
         app = await _record(session, message, read, at=message.date or now)
-    elif isinstance(read, Rejected):
-        app = await _reject(session, message, read, at=message.date or now)
+    elif isinstance(read, Heard):
+        app = await _hear(session, message, read, at=message.date or now)
     await session.execute(
         insert(IngestedEmail)
         .values(
@@ -303,15 +323,13 @@ async def _teky_submitted(session: AsyncSession, company: Company, at: datetime)
     return known is not None
 
 
-async def _reject(
-    session: AsyncSession, message: MailMessage, rejected: Rejected, *, at: datetime
+async def _hear(
+    session: AsyncSession, message: MailMessage, heard: Heard, *, at: datetime
 ) -> Application | None:
-    """Mark the application the rejection is about, Teky's own or one sent outside it."""
-    company = await session.scalar(
-        select(Company).where(Company.normalized_name == normalize_company_name(rejected.company))
-    )
+    """Mark the application a company answered, Teky's own or one sent outside it."""
+    company = await _company_named(session, heard.company)
     if company is None:
-        log.info("outside.rejection_unmatched", gmail_id=message.gmail_id)
+        log.info("outside.answer_unmatched", gmail_id=message.gmail_id)
         return None
     rows = await session.execute(
         select(Application, Job)
@@ -326,36 +344,63 @@ async def _reject(
         .order_by(Application.submitted_at.desc())
     )
     candidates = [(app, job) for app, job in rows]
-    title = normalize_text(rejected.title)
+    title = normalize_text(heard.title)
     exact = [app for app, job in candidates if title and normalize_text(job.title) == title]
-    # ATS titles carry extras like "- Quora (Remote)" that the rejection drops.
+    # ATS titles carry extras like "- Quora (Remote)" that the email drops.
     near = [
         app
         for app, job in candidates
         if title and (title in normalize_text(job.title) or normalize_text(job.title) in title)
     ]
     named = exact or near
-    open_ones = [app for app, _ in candidates if app.outcome is not ApplicationOutcome.REJECTED]
-    # Without the role named, only a lone open application at the company is surely the one.
-    app = named[0] if named else (open_ones[0] if not title and len(open_ones) == 1 else None)
+    # An interview only moves one still waiting; a rejection ends anything short of an offer.
+    movable = (
+        (ApplicationOutcome.NONE,)
+        if heard.outcome is ApplicationOutcome.INTERVIEW
+        else (ApplicationOutcome.NONE, ApplicationOutcome.INTERVIEW)
+    )
+    waiting = [app for app, _ in candidates if app.outcome in movable]
+    # Without the role named, only a lone waiting application at the company is surely the one.
+    app = named[0] if named else (waiting[0] if not title and len(waiting) == 1 else None)
     if app is None:
-        log.info("outside.rejection_unmatched", gmail_id=message.gmail_id, company=company.name)
+        log.info("outside.answer_unmatched", gmail_id=message.gmail_id, company=company.name)
         return None
-    if app.outcome is ApplicationOutcome.REJECTED:
+    if app.outcome not in movable:
         return None
     await record_outcome(
         session,
         app,
-        ApplicationOutcome.REJECTED,
+        heard.outcome,
         note=f"from email: {message.subject}"[:300],
         actor="email",
     )
+    kind = "rejection" if heard.outcome is ApplicationOutcome.REJECTED else "interview"
     record_event(
         session,
         EntityType.APPLICATION,
         app.id,
-        "rejection_from_email",
+        f"{kind}_from_email",
         {"subject": message.subject, "sender": message.sender, "gmail_id": message.gmail_id},
     )
-    log.info("outside.rejected", application_id=str(app.id))
+    log.info("outside.answer_recorded", application_id=str(app.id), outcome=heard.outcome)
     return app
+
+
+async def _company_named(session: AsyncSession, name: str) -> Company | None:
+    """The company an email means, though its name there is often shorter or longer than the one
+    Teky keeps ("Universal Leaf" for "Universal Leaf Tobacco Company, Inc.")."""
+    wanted = normalize_company_name(name)
+    exact = await session.scalar(select(Company).where(Company.normalized_name == wanted))
+    if exact is not None or len(wanted) < 5:
+        return exact
+    near = list(
+        await session.scalars(
+            select(Company).where(
+                or_(
+                    Company.normalized_name.startswith(wanted + " "),
+                    func.starts_with(wanted, Company.normalized_name + " "),
+                )
+            )
+        )
+    )
+    return near[0] if len(near) == 1 else None
