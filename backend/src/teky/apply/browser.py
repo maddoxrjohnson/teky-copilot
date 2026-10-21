@@ -47,15 +47,15 @@ def _without_query(url: str) -> str:
     return urlsplit(url)._replace(query="", fragment="").geturl()
 
 
-_WINDOW = {"left": 40, "top": 40, "width": 1300, "height": 1000}
+WINDOW = {"left": 40, "top": 40, "width": 1300, "height": 1000}
 
 
 async def launch_browser(playwright: Playwright, *, headless: bool = True) -> Browser:
     args = [f"--host-resolver-rules={resolver_rules()}"]
     if not headless:
         args += [
-            f"--window-position={_WINDOW['left']},{_WINDOW['top']}",
-            f"--window-size={_WINDOW['width']},{_WINDOW['height']}",
+            f"--window-position={WINDOW['left']},{WINDOW['top']}",
+            f"--window-size={WINDOW['width']},{WINDOW['height']}",
         ]
     return await playwright.chromium.launch(headless=headless, args=args)
 
@@ -71,7 +71,7 @@ async def show_window(page: Page) -> None:
             {"windowId": window["windowId"], "bounds": {"windowState": "normal"}},
         )
         await cdp.send(
-            "Browser.setWindowBounds", {"windowId": window["windowId"], "bounds": _WINDOW}
+            "Browser.setWindowBounds", {"windowId": window["windowId"], "bounds": WINDOW}
         )
     finally:
         await cdp.detach()

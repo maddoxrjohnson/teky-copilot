@@ -23,6 +23,7 @@ from teky.api.schemas.applications import (
     TailorQueued,
 )
 from teky.api.schemas.common import Page
+from teky.apply import windows_chrome
 from teky.apply.adapters.base import FieldFill
 from teky.apply.browser import has_display
 from teky.db.models import Application, Job, PreparedForm, holds_job
@@ -123,7 +124,7 @@ async def post_handoff(
         raise Conflict(f"application {app.id} is {app.status}; only a stuck one is handed over")
     if await get_prepared(session, app.id) is None:
         raise Conflict(f"application {app.id} has no prepared form yet")
-    if settings.demo or not has_display():
+    if settings.demo or not (windows_chrome.available() or has_display()):
         raise Conflict("Teky can't open a window on this machine's screen")
     queued = await enqueue_handoff(queue, app.id)
     return HandoffQueued(application_id=app.id, queued=queued)

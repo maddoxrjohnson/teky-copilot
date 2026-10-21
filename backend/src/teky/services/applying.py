@@ -629,6 +629,27 @@ async def recover_stuck_submits(
     return moved
 
 
+def with_reviewed_options(
+    current: Sequence[FormField], reviewed: Sequence[FormField]
+) -> list[FormField]:
+    """A dropdown slow to show its options on this visit keeps the ones it showed at review.
+
+    An empty list there means the menu didn't open in time, not that the question changed; the
+    pick itself still has to find the reviewed option on the page.
+    """
+    known = {f.key: f for f in reviewed}
+
+    def merged(field: FormField) -> FormField:
+        before = known.get(field.key)
+        if field.options or before is None or not before.options or before.kind != field.kind:
+            return field
+        return field.model_copy(
+            update={"options": before.options, "option_keys": before.option_keys}
+        )
+
+    return [merged(f) for f in current]
+
+
 def _same_question(a: FormField, b: FormField) -> bool:
     return (a.label, a.kind, a.options) == (b.label, b.kind, b.options)
 
@@ -675,7 +696,7 @@ async def _refill_and_submit(
         await adapter.open(page, target.url)
         problems = await adapter.detect_blockers(page)
         if not problems:
-            current = await adapter.fields(page)
+            current = with_reviewed_options(await adapter.fields(page), fields)
             report = await adapter.fill(
                 page, sheet.answers, target.documents, fields=current, exact=True
             )
@@ -836,6 +857,7 @@ async def hand_off(
             raise NothingPrepared(app)
         target = await _target(session, app, settings)
         sheet = form_sheet(form)
+        reviewed = form_fields(form)
         app.handed_off_at = datetime.now(UTC)
         record_event(session, EntityType.APPLICATION, app.id, "handed_off", {})
 
@@ -844,7 +866,7 @@ async def hand_off(
     async with open_window(application_id) as window:
         page = window.page
         await adapter.open(page, target.url)
-        current = await adapter.fields(page)
+        current = with_reviewed_options(await adapter.fields(page), reviewed)
         await adapter.fill(page, sheet.answers, target.documents, fields=current, exact=True)
         await page.bring_to_front()
         deadline = loop.time() + watch_s

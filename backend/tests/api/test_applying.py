@@ -5,6 +5,7 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teky.apply import windows_chrome
 from teky.apply.answers import Answer, FileRef, Unanswered
 from teky.db.models import Application, PreparedForm
 from teky.domain.applications import ApplicationStatus
@@ -225,6 +226,7 @@ async def test_a_handoff_needs_a_stuck_prepared_form_and_a_screen(
 
     monkeypatch.delenv("DISPLAY")
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(windows_chrome, "available", lambda: False)
     stuck = await prepared(db, tmp_path, ApplicationStatus.NEEDS_HUMAN)
     resp = await client.post(f"/api/applications/{stuck.id}/handoff")
     assert resp.status_code == 409

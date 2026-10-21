@@ -110,12 +110,16 @@ def normalize_fields(raw: list[dict[str, Any]]) -> list[FormField]:
 async def _probe_options(page: Page, key: str, timeout_ms: float) -> list[str]:
     """Open a react-select style dropdown, which only renders its options while open."""
     control = page.locator(key)
+    # Phone widgets keep a hidden country listbox on the page, so only a shown one counts.
+    shown = page.locator("[role=listbox]:visible [role=option]").first
     try:
         await control.click(timeout=timeout_ms)
-        # Phone widgets keep a hidden country listbox on the page, so only a shown one counts.
-        await page.locator("[role=listbox]:visible [role=option]").first.wait_for(
-            timeout=timeout_ms
-        )
+        try:
+            await shown.wait_for(timeout=timeout_ms)
+        except PlaywrightError:
+            # A click on the input doesn't always open react-select's menu; the arrow key does.
+            await control.press("ArrowDown")
+            await shown.wait_for(timeout=timeout_ms)
         options: list[str] = await control.evaluate(
             """el => {
                 const id = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
@@ -148,7 +152,7 @@ async def close_menus(page: Page, timeout_ms: float) -> None:
 
 
 async def extract_fields(
-    page: Page, *, probe: bool = True, probe_timeout_ms: float = 1000
+    page: Page, *, probe: bool = True, probe_timeout_ms: float = 2000
 ) -> list[FormField]:
     """The form's fields as they stand. `probe=False` skips opening closed dropdowns, for when
     only the current values matter."""

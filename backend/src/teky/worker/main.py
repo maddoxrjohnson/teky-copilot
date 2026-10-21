@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import dataclasses
 import random
 import uuid
@@ -13,8 +14,10 @@ from arq import cron, func
 from arq.connections import RedisSettings
 from arq.cron import CronJob
 from arq.worker import Function
+from playwright.async_api import async_playwright
 from prometheus_client import start_http_server
 
+from teky.apply import windows_chrome
 from teky.apply.adapters import adapter_for
 from teky.apply.browser import (
     ApplySession,
@@ -133,17 +136,23 @@ async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
 
 async def handoff_application(ctx: dict[str, Any], application_id: str) -> str:
     settings = ctx["settings"]
-    if settings.demo or not has_display():
+    if settings.demo or not (windows_chrome.available() or has_display()):
         log.info("worker.handoff_skipped", application_id=application_id)
         return "no_window"
 
     @asynccontextmanager
     async def window(app_id: uuid.UUID) -> AsyncIterator[ApplySession]:
-        # A window on the user's screen, and no trace of what they do in it.
-        async with (
-            open_browser(settings, headless=False) as browser,
-            application_session(browser, settings.artifacts_dir, app_id, trace=False) as session,
-        ):
+        # A window on the user's screen, and no trace of what they do in it. Under WSL, their
+        # own Windows Chrome: WSLg's windows can stop showing up after the PC sleeps.
+        async with contextlib.AsyncExitStack() as stack:
+            if windows_chrome.available():
+                playwright = await stack.enter_async_context(async_playwright())
+                browser = await stack.enter_async_context(windows_chrome.windows_chrome(playwright))
+            else:
+                browser = await stack.enter_async_context(open_browser(settings, headless=False))
+            session = await stack.enter_async_context(
+                application_session(browser, settings.artifacts_dir, app_id, trace=False)
+            )
             await show_window(session.page)
             yield session
 

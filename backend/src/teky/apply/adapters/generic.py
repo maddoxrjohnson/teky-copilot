@@ -379,7 +379,13 @@ class GenericAdapter:
 
     async def _pick(self, page: Page, control: Locator, option: str) -> None:
         await control.click()
-        await _open_menu(page).get_by_role("option", name=option, exact=True).first.click()
+        menu = _open_menu(page)
+        try:
+            await menu.wait_for(timeout=self.settle_ms)
+        except PlaywrightError:
+            # A click on the input doesn't always open react-select's menu; the arrow key does.
+            await control.press("ArrowDown")
+        await menu.get_by_role("option", name=option, exact=True).first.click()
 
     async def _search_and_pick(
         self, page: Page, field: FormField, value: str, current: str | list[str] | None
