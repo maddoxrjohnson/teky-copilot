@@ -31,6 +31,7 @@ export function ReviewActions({ application, title }: { application: Application
   const tailor = useTailorApplication();
   const settings = useAppSettings();
   const [confirming, setConfirming] = useState(false);
+  const [forReal, setForReal] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   const decided = useRef(false);
@@ -38,6 +39,9 @@ export function ReviewActions({ application, title }: { application: Application
   const { item } = pending;
   const deciding = approve.isPending ? "Approving…" : reject.isPending ? "Rejecting…" : null;
   const canApprove = item !== undefined && application.resume_version_id !== null && !deciding;
+  // Dry run holds every ATS submit back; this lets one approval through on its own.
+  const canGoLive = application.channel === "ats" && settings.data?.apply_dry_run === true;
+  const live = canGoLive && forReal;
 
   // After a decision the trigger is disabled, so Radix's default focus return would drop to
   // <body>; keep keyboard users anchored on this group instead.
@@ -71,7 +75,13 @@ export function ReviewActions({ application, title }: { application: Application
           <XIcon aria-hidden />
           Reject
         </Button>
-        <Button onClick={() => setConfirming(true)} disabled={!canApprove}>
+        <Button
+          onClick={() => {
+            setForReal(false);
+            setConfirming(true);
+          }}
+          disabled={!canApprove}
+        >
           <CheckIcon aria-hidden />
           Approve
         </Button>
@@ -92,11 +102,28 @@ export function ReviewActions({ application, title }: { application: Application
             <DialogDescription>
               {application.channel === "copilot"
                 ? `This moves ${title} to the copilot queue. You fill it in with the extension and submit it yourself.`
-                : settings.data?.apply_dry_run === false
+                : settings.data?.apply_dry_run === false || live
                   ? `This clears ${title} to be submitted through the employer’s ATS, with the tailored resume and answers shown here.`
                   : `Teky fills in ${title} on the employer’s ATS with the tailored resume and answers shown here, then stops before submitting (dry run).`}
             </DialogDescription>
           </DialogHeader>
+          {canGoLive && (
+            <label className="flex items-start gap-2 rounded-md border p-3 text-sm">
+              <input
+                type="checkbox"
+                checked={forReal}
+                onChange={(event) => setForReal(event.target.checked)}
+                className="accent-primary mt-0.5 size-4"
+              />
+              <span>
+                <span className="font-medium">Submit this one for real</span>
+                <span className="text-muted-foreground block text-xs">
+                  Dry run stays on for every other application. A submitted application can’t be
+                  taken back.
+                </span>
+              </span>
+            </label>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirming(false)}>
               Cancel
@@ -108,12 +135,17 @@ export function ReviewActions({ application, title }: { application: Application
                 decided.current = true;
                 setConfirming(false);
                 approve.mutate(
-                  { id: item.id },
-                  { onSuccess: () => toast.success("Application approved") },
+                  { id: item.id, submitForReal: live },
+                  {
+                    onSuccess: () =>
+                      toast.success(
+                        live ? "Approved: submitting for real" : "Application approved",
+                      ),
+                  },
                 );
               }}
             >
-              Approve
+              {live ? "Approve and submit" : "Approve"}
             </Button>
           </DialogFooter>
         </DialogContent>

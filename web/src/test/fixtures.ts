@@ -137,6 +137,7 @@ export function makeApplication(overrides: Partial<Application> = {}): Applicati
     failure_reason: null,
     submitted_at: null,
     applied_at: null,
+    submit_live: false,
     outcome: "none",
     outcome_at: null,
     created_at: NOW,

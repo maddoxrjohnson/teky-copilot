@@ -182,6 +182,30 @@ describe("ApplicationWorkspace", () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it("lets one approval submit for real while dry run is on", async () => {
+    const { application, item } = seed();
+    let body: unknown;
+    server.use(
+      mockApi.get("/api/settings", () => makeAppSettings({ apply_dry_run: true })),
+      mockApi.post("/api/review-items/{item_id}/approve", async ({ request }) => {
+        body = await request.json();
+        return makeReviewItem({ ...item, status: "approved" });
+      }),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    const dialog = await screen.findByRole("dialog", { name: "Approve this application?" });
+    expect(dialog).toHaveTextContent("stops before submitting (dry run)");
+    await user.click(within(dialog).getByRole("checkbox", { name: /Submit this one for real/ }));
+    expect(dialog).toHaveTextContent("clears Backend Engineer");
+    await user.click(within(dialog).getByRole("button", { name: "Approve and submit" }));
+
+    await waitFor(() =>
+      expect(body).toEqual({ notes: null, acknowledge_warnings: false, submit_for_real: true }),
+    );
+  });
+
   it("rejects with a note", async () => {
     const { application, item } = seed();
     let rejected: { id: string; body: unknown } | undefined;
@@ -201,7 +225,7 @@ describe("ApplicationWorkspace", () => {
     await waitFor(() =>
       expect(rejected).toEqual({
         id: item.id,
-        body: { notes: "Onsite only", acknowledge_warnings: false },
+        body: { notes: "Onsite only", acknowledge_warnings: false, submit_for_real: false },
       }),
     );
     expect(await screen.findByText("Application rejected")).toBeInTheDocument();

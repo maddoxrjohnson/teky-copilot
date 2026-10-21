@@ -115,7 +115,9 @@ describe("OutreachBrowser", () => {
     await user.click(within(confirm).getByRole("checkbox"));
     await user.click(send);
 
-    await waitFor(() => expect(approved).toEqual({ notes: null, acknowledge_warnings: true }));
+    await waitFor(() =>
+      expect(approved).toEqual({ notes: null, acknowledge_warnings: true, submit_for_real: false }),
+    );
   });
 
   it("needs a note to reject", async () => {
@@ -141,7 +143,11 @@ describe("OutreachBrowser", () => {
     await user.type(within(dialog).getByLabelText("Why are you rejecting it?"), "Too pushy");
     await user.click(submit);
     await waitFor(() =>
-      expect(rejected).toEqual({ notes: "Too pushy", acknowledge_warnings: false }),
+      expect(rejected).toEqual({
+        notes: "Too pushy",
+        acknowledge_warnings: false,
+        submit_for_real: false,
+      }),
     );
   });
 

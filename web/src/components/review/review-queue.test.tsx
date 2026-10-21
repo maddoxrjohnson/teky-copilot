@@ -184,7 +184,11 @@ describe("ReviewQueue", () => {
     await user.click(submit);
 
     await waitFor(() =>
-      expect(body).toEqual({ notes: "Needs a clearance", acknowledge_warnings: false }),
+      expect(body).toEqual({
+        notes: "Needs a clearance",
+        acknowledge_warnings: false,
+        submit_for_real: false,
+      }),
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("Backend Engineer")).not.toBeInTheDocument());

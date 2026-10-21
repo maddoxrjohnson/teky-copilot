@@ -44,6 +44,8 @@ type Decision = {
   notes?: string;
   /** Approve an email despite the draft check's or the address's warnings. */
   acknowledgeWarnings?: boolean;
+  /** Submit this ATS application for real even while dry run is on. */
+  submitForReal?: boolean;
 };
 
 export function useApproveReviewItem() {
@@ -58,10 +60,14 @@ function useDecideReviewItem(status: "approved" | "rejected") {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ id, notes, acknowledgeWarnings }: Decision) => {
+    mutationFn: ({ id, notes, acknowledgeWarnings, submitForReal }: Decision) => {
       const body =
-        notes || acknowledgeWarnings
-          ? { notes: notes ?? null, acknowledge_warnings: acknowledgeWarnings ?? false }
+        notes || acknowledgeWarnings || submitForReal
+          ? {
+              notes: notes ?? null,
+              acknowledge_warnings: acknowledgeWarnings ?? false,
+              submit_for_real: submitForReal ?? false,
+            }
           : null;
       const init = { params: { path: { item_id: id } }, body };
       return unwrap(
