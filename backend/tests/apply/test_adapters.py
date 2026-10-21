@@ -18,10 +18,10 @@ from teky.apply.adapters import (
     adapter_for,
 )
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT
-from teky.apply.adapters.generic import CLOSED_POSTING
+from teky.apply.adapters.generic import CLOSED_POSTING, _same
 from teky.apply.answers import Answer, Documents, FileRef, JobContext, map_answers
 from teky.apply.browser import application_session
-from teky.apply.form import FormField
+from teky.apply.form import FormField, extract_fields
 from teky.apply.profile import Profile
 from teky.resume.models import MasterResume
 from tests.apply.mock_ats import LOCAL, PAGES, MockATS
@@ -747,3 +747,49 @@ async def test_a_board_that_thanks_in_place_is_confirmed(page: Page, ats: MockAT
     assert result.url == ats.url("fetch_submit")
     assert result.confirmation_text == "Thanks for applying to Acme Robotics!"
     assert ats.last("fetch").value("name") == "Jordan Rivera"
+
+
+# Greenhouse's newer board, once filled: the phone country picker shows a flag and the dialing
+# code, the upload swaps its input for the file's name, and a multi-select chip wraps its label.
+GREENHOUSE_FILLED = """
+<form id="application-form">
+  <label id="country-label" for="country">Country</label>
+  <div class="select__control"><div class="select__single-value">
+    <div class="iti__flag iti__us"></div><span>+1</span></div>
+    <input id="country" role="combobox" aria-labelledby="country-label" value=""></div>
+  <button class="iti__selected-country" aria-label="Change country, selected United States (+1)">
+  </button>
+  <div role="group" aria-labelledby="upload-label-resume" class="file-upload">
+    <div id="upload-label-resume">Resume/CV</div>
+    <div class="file-upload__filename"><p>Maddox Johnson Resume.pdf</p></div>
+  </div>
+  <label id="race-label" for="race">How do you identify?</label>
+  <div class="select__control"><div class="select__multi-value css-1-multiValue">
+    <div class="select__multi-value__label">White</div></div>
+    <input id="race" role="combobox" aria-labelledby="race-label" value=""></div>
+</form>
+"""
+
+
+@pytest.mark.browser
+async def test_greenhouse_reads_back_its_newer_widgets(page: Page) -> None:
+    await page.set_content(GREENHOUSE_FILLED)
+    adapter = GreenhouseAdapter(pace=no_pause)
+    country = FormField(key="#country", label="Country", kind="combobox", options=[])
+    resume = FormField(key="#resume", label="Resume/CV", kind="file")
+
+    assert await adapter._read_back(page, country, "+1") == "United States +1"
+    assert await adapter._read_back(page, resume, None) == "Maddox Johnson Resume.pdf"
+    assert await adapter.upload_shown(page, resume, "Maddox Johnson Resume.pdf")
+    assert not await adapter.upload_shown(page, resume, "Other.pdf")
+
+    current = {f.label: f.current_value for f in await extract_fields(page, probe=False)}
+    # The chip and its label both look like a value; it's still one choice.
+    assert current["How do you identify?"] == ["White"]
+
+
+def test_one_choice_in_a_multi_select_matches_its_answer() -> None:
+    race = FormField(key="#race", label="How do you identify?", kind="combobox", options=[])
+    assert _same(race, "White", ["White"])
+    assert not _same(race, "White", ["White", "Asian"])
+    assert not _same(race, "White", [])

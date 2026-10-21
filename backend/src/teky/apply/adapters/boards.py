@@ -1,3 +1,4 @@
+import re
 from typing import ClassVar
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -6,7 +7,7 @@ from playwright.async_api import Page
 
 from teky.apply.adapters.base import WORKDAY_ACCOUNT, SubmitResult
 from teky.apply.adapters.generic import CLOSED_POSTING, SUBMITS_JS, GenericAdapter
-from teky.apply.form import FormField
+from teky.apply.form import FormField, clean
 
 
 def _host(url: str) -> str:
@@ -40,6 +41,40 @@ class GreenhouseAdapter(GenericAdapter):
             # Some boards keep the form folded under an "Apply" button at the top.
             await self._follow_apply(page)
         await form.scroll_into_view_if_needed()
+
+    async def _read_back(
+        self, page: Page, field: FormField, current: str | list[str] | None
+    ) -> str | list[str] | None:
+        if field.kind == "file" and current is None:
+            # The newer boards drop the file input once it has the file and show its name.
+            shown = page.locator(f"{_upload_group(field)} .file-upload__filename")
+            if await shown.count():
+                return clean(await shown.first.inner_text()) or None
+        if field.key == "#country" and isinstance(current, str) and current.startswith("+"):
+            # The phone country picker shows only a flag and the dialing code once chosen; the
+            # phone box beside it names the country.
+            selected = await page.locator(".iti__selected-country").first.get_attribute(
+                "aria-label"
+            )
+            if selected and (named := _ITI_SELECTED.search(selected)):
+                return f"{named['country']} {named['code']}"
+        return await super()._read_back(page, field, current)
+
+    async def upload_shown(self, page: Page, field: FormField, filename: str) -> bool:
+        shown = page.locator(f"{_upload_group(field)} .file-upload__filename")
+        if not await shown.count():
+            return True
+        return filename in clean(await shown.first.inner_text())
+
+
+# "Change country, selected United States (+1)"
+_ITI_SELECTED = re.compile(r"selected (?P<country>.+?) \((?P<code>\+\d+)\)")
+
+
+def _upload_group(field: FormField) -> str:
+    # The newer Greenhouse upload is a group labelled "upload-label-<input id>".
+    name = field.key.removeprefix("#")
+    return f'[aria-labelledby="upload-label-{name}"]'
 
 
 class LeverAdapter(GenericAdapter):

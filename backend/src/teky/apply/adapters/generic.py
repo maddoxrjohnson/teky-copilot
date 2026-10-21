@@ -453,6 +453,9 @@ def _same(field: FormField, expected: str | list[str], actual: str | list[str] |
         return sorted(expected) == sorted(actual or [])
     if field.kind in TEXT_KINDS:
         return expected == actual
+    if isinstance(actual, list) and isinstance(expected, str):
+        # A multi-select dropdown answered with one choice reads back as a list of it.
+        return [clean(a) for a in actual] == [expected]
     return isinstance(actual, str) and isinstance(expected, str) and clean(actual) == expected
 
 

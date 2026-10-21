@@ -167,7 +167,9 @@
 
   const comboValue = (el) => {
     const control = el.closest("[class*=control], [class*=Control]") || el.parentElement;
-    const multi = [...control.querySelectorAll("[class*=multi-value__label], [class*=multiValue]")];
+    // The chip and its label can both match, so labels win and each chip counts once.
+    const labels = [...control.querySelectorAll("[class*=multi-value__label]")];
+    const multi = labels.length ? labels : [...control.querySelectorAll("[class*=multiValue]")];
     if (multi.length) return multi.map(textOf);
     const single = control.querySelector("[class*=single-value], [class*=singleValue]");
     return single ? textOf(single) : el.value || null;
