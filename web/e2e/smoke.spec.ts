@@ -227,10 +227,7 @@ test("pairing the extension shows its token once", async ({ page }) => {
   await page.getByRole("button", { name: "Pair the extension" }).click();
 
   await expect(page.getByLabel("Pairing token")).not.toHaveValue("");
-  // The list refetches after the token shows, which can lag on a busy CI runner.
-  await expect(page.getByRole("list", { name: "Pairings" })).toContainText("e2e browser", {
-    timeout: 15_000,
-  });
+  await expect(page.getByRole("list", { name: "Pairings" })).toContainText("e2e browser");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByLabel("Pairing token")).toHaveCount(0);
 });

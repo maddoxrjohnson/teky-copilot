@@ -37,7 +37,9 @@ def get_master(settings: Annotated[Settings, Depends(get_settings)]) -> MasterRe
     return load_master(settings.resume_path)
 
 
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
+# "function" scope commits when the endpoint returns, before the response goes out. With the
+# default the commit came after, so a client acting on the response could read the old rows.
+SessionDep = Annotated[AsyncSession, Depends(get_session, scope="function")]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 QueueDep = Annotated[JobQueue, Depends(get_queue)]
 LLMDep = Annotated[LLM, Depends(get_llm)]
