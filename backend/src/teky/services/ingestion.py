@@ -29,7 +29,13 @@ from teky.db.locks import Lock
 from teky.db.models import Application, Job, JobSourceRecord, holds_job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
-from teky.domain.enums import AtsProvider, DescriptionSource, EntityType, JobSource
+from teky.domain.enums import (
+    ApplicationChannel,
+    AtsProvider,
+    DescriptionSource,
+    EntityType,
+    JobSource,
+)
 from teky.domain.jobs import JobPosting, usable_description
 from teky.http import RefusedHost
 from teky.ingest.gmail import Mailbox
@@ -39,12 +45,13 @@ from teky.network.search import result_urls
 from teky.observability.metrics import INGEST_ITEMS, INGEST_RUNS
 from teky.preferences import Preferences
 from teky.resume.models import MasterResume
-from teky.services.descriptions import described, unapplied
+from teky.services.descriptions import described
 from teky.services.events import record_event
 from teky.services.scoring import describe_candidate, excluded_title, prefilter, score_fit
 from teky.services.workflow import (
     channel_for,
     create_application,
+    may_auto_apply,
     transition_application,
 )
 from teky.worker.queue import JobQueue, enqueue_tailor
@@ -538,13 +545,19 @@ class _Run:
             self.report.add_error("apply", exc)
 
     async def _create_applications(self) -> None:
-        start_of_day = day_start(datetime.now(UTC), self.prefs.zone)
+        now = datetime.now(UTC)
+        start_of_day = day_start(now, self.prefs.zone)
         async with self.sessionmaker() as session:
-            # One withdrawn for want of a description never went anywhere, so it isn't counted.
+            # One withdrawn for want of a description never went anywhere, so it isn't counted,
+            # and nor is one the user sent off themselves.
             used = await session.scalar(
                 select(func.count())
                 .select_from(Application)
-                .where(Application.created_at >= start_of_day, holds_job())
+                .where(
+                    Application.created_at >= start_of_day,
+                    holds_job(),
+                    Application.channel != ApplicationChannel.OUTSIDE,
+                )
             )
             # Only a job with a description, and a score that read it, can be tailored for.
             eligible = list(
@@ -555,7 +568,7 @@ class _Run:
                         Job.fit_provisional.is_(False),
                         described(),
                         Job.closed_at.is_(None),
-                        unapplied(),
+                        may_auto_apply(now=now, settings=self.settings),
                     )
                     .order_by(Job.fit_score.desc(), Job.created_at, Job.id)
                 )

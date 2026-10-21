@@ -41,6 +41,8 @@ class Workplace(StrEnum):
 class ApplicationChannel(StrEnum):
     ATS = "ats"
     COPILOT = "copilot"
+    # Sent by the user without Teky, and learned of from the company's confirmation email.
+    OUTSIDE = "outside"
 
 
 class OutreachChannel(StrEnum):

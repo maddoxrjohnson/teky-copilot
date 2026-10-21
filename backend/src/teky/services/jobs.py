@@ -54,9 +54,15 @@ async def upsert_company(
 
 async def upsert_job_from_source(session: AsyncSession, posting: JobPosting) -> Job:
     company = await upsert_company(session, posting.company_name, ats_provider=posting.ats_provider)
-    job = await _find_job(session, posting)
+    job = await _find_listing(session, posting)
+    repost_of = None
     if job is None:
-        job = await _insert_job(session, company, posting)
+        job = await session.scalar(select(Job).where(Job.dedupe_key == posting.dedupe_key))
+        if job is not None and _reposted(job, posting):
+            repost_of, job = job, None
+            await _retire(session, repost_of)
+    if job is None:
+        job = await _insert_job(session, company, posting, repost_of=repost_of)
     else:
         # A teaser from one alert gives way to the full text another source carries. A job left
         # provisional is rescored once it has it; any other score is a final rejection.
@@ -101,7 +107,30 @@ async def _company_named(session: AsyncSession, normalized: str) -> Company | No
     return await session.scalar(select(Company).where(Company.normalized_name == normalized))
 
 
+def _reposted(job: Job, posting: JobPosting) -> bool:
+    # The same company, title and location again, but not the same listing: the role was posted
+    # anew (a new season, say), and an application to the old one mustn't stand in for it.
+    if job.closed_at is not None:
+        return True
+    if job.ats_job_id is None or posting.ats_job_id is None:
+        return False
+    return (job.ats_provider, job.ats_job_id) != (posting.ats_provider, posting.ats_job_id)
+
+
+async def _retire(session: AsyncSession, job: Job) -> None:
+    # Hands the dedupe key on to the new posting; the old one keeps its role key.
+    job.dedupe_key = f"{job.dedupe_key[:55]}~{job.id.hex[:8]}"
+    await session.flush()
+
+
 async def _find_job(session: AsyncSession, posting: JobPosting) -> Job | None:
+    job = await _find_listing(session, posting)
+    if job is not None:
+        return job
+    return await session.scalar(select(Job).where(Job.dedupe_key == posting.dedupe_key))
+
+
+async def _find_listing(session: AsyncSession, posting: JobPosting) -> Job | None:
     if posting.ats_provider and posting.ats_job_id:
         job = await session.scalar(
             select(Job).where(
@@ -119,12 +148,12 @@ async def _find_job(session: AsyncSession, posting: JobPosting) -> Job | None:
             JobSourceRecord.external_id == posting.external_id,
         )
     )
-    if job is not None:
-        return job
-    return await session.scalar(select(Job).where(Job.dedupe_key == posting.dedupe_key))
+    return job
 
 
-async def _insert_job(session: AsyncSession, company: Company, posting: JobPosting) -> Job:
+async def _insert_job(
+    session: AsyncSession, company: Company, posting: JobPosting, *, repost_of: Job | None = None
+) -> Job:
     # No conflict target: a concurrent ingest can win on dedupe_key or on the ATS id.
     stmt = (
         insert(Job)
@@ -140,6 +169,7 @@ async def _insert_job(session: AsyncSession, company: Company, posting: JobPosti
             ats_job_id=posting.ats_job_id,
             posted_at=posting.posted_at,
             dedupe_key=posting.dedupe_key,
+            role_key=repost_of.role_key if repost_of else posting.dedupe_key,
         )
         .on_conflict_do_nothing()
         .returning(Job)
@@ -149,5 +179,8 @@ async def _insert_job(session: AsyncSession, company: Company, posting: JobPosti
         job = await _find_job(session, posting)
         assert job is not None
         return job
-    record_event(session, EntityType.JOB, job.id, "discovered", {"source": posting.source})
+    payload: dict[str, Any] = {"source": posting.source}
+    if repost_of is not None:
+        payload["repost_of"] = str(repost_of.id)
+    record_event(session, EntityType.JOB, job.id, "discovered", payload)
     return job

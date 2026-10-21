@@ -72,6 +72,10 @@ class Company(UUIDPrimaryKey, TimestampMixin, Base):
     ats_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+def _role_key(context: Any) -> str:
+    return str(context.get_current_parameters()["dedupe_key"])
+
+
 class Job(UUIDPrimaryKey, TimestampMixin, Base):
     __tablename__ = "jobs"
     __table_args__ = (UniqueConstraint("ats_provider", "ats_job_id"),)
@@ -96,6 +100,9 @@ class Job(UUIDPrimaryKey, TimestampMixin, Base):
     # can't make an application; the next pass rescores it once a description is there.
     fit_provisional: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     dedupe_key: Mapped[str] = mapped_column(String(64), unique=True)
+    # The dedupe key it was first seen under. A re-post of the role becomes a job of its own and
+    # takes over the dedupe key; the role key keeps every posting of the role together.
+    role_key: Mapped[str] = mapped_column(String(64), index=True, default=_role_key)
 
     # Lazy loads can't run under asyncio, so these are only ever loaded explicitly.
     company: Mapped[Company] = relationship(lazy="raise")
@@ -187,7 +194,22 @@ def holds_job() -> ColumnElement[bool]:
     )
 
 
-Index("uq_applications_job_id", Application.job_id, unique=True, postgresql_where=holds_job())
+FINISHED = (
+    ApplicationStatus.SUBMITTED,
+    ApplicationStatus.REJECTED,
+    ApplicationStatus.WITHDRAWN,
+    ApplicationStatus.FAILED,
+)
+
+
+def in_flight() -> ColumnElement[bool]:
+    return Application.status.not_in(FINISHED)
+
+
+# One application on its way per job; a finished one doesn't stop the user applying again.
+Index(
+    "uq_applications_job_in_flight", Application.job_id, unique=True, postgresql_where=in_flight()
+)
 
 
 class PreparedForm(UUIDPrimaryKey, TimestampMixin, Base):

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Company, Event, Job, JobSourceRecord
 from teky.domain.enums import AtsProvider, DescriptionSource, JobSource
+from teky.domain.jobs import JobPosting
 from teky.services.jobs import upsert_company, upsert_job_from_source
 from tests.factories import DESCRIPTION, events_for, posting
 
@@ -221,3 +222,38 @@ async def test_a_full_description_replaces_an_earlier_teaser(db: AsyncSession) -
     # Never the other way round.
     await upsert_job_from_source(db, posting(description="Apply now."))
     assert again.description == DESCRIPTION
+
+
+async def test_a_role_posted_again_after_closing_is_a_new_job(db: AsyncSession) -> None:
+    old = await upsert_job_from_source(db, posting(source=JobSource.LINKEDIN, external_id="li-1"))
+    old.closed_at = datetime.now(UTC)
+    await db.flush()
+
+    new = await upsert_job_from_source(db, posting(source=JobSource.LINKEDIN, external_id="li-2"))
+
+    assert new.id != old.id
+    assert new.role_key == old.role_key == posting().dedupe_key
+    assert new.dedupe_key == posting().dedupe_key
+    assert old.dedupe_key == f"{posting().dedupe_key[:55]}~{old.id.hex[:8]}"
+    assert len(old.dedupe_key) == 64
+    [found] = [e for e in await events_for(db, new.id) if e.kind == "discovered"]
+    assert found.payload["repost_of"] == str(old.id)
+    # The old listing still finds the old job.
+    again = await upsert_job_from_source(db, posting(source=JobSource.LINKEDIN, external_id="li-1"))
+    assert again.id == old.id
+
+
+async def test_a_new_ats_listing_of_the_same_role_is_a_new_job(db: AsyncSession) -> None:
+    def listed(ats_id: str) -> JobPosting:
+        return posting(ats_provider=AtsProvider.GREENHOUSE, ats_job_id=ats_id, external_id=ats_id)
+
+    old = await upsert_job_from_source(db, listed("1"))
+    same = await upsert_job_from_source(db, listed("1"))
+    new = await upsert_job_from_source(db, listed("2"))
+
+    assert same.id == old.id
+    assert new.id != old.id
+    assert (new.ats_job_id, new.role_key) == ("2", old.role_key)
+    # An alert naming the role, with no listing id of its own, goes to the current posting.
+    alert = posting(source=JobSource.LINKEDIN, external_id="li-9")
+    assert (await upsert_job_from_source(db, alert)).id == new.id

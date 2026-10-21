@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.db.models import Application, Company, Event, Job, holds_job
+from teky.db.models import Application, Company, Event, Job, holds_job, in_flight
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, AtsProvider, DescriptionSource, EntityType
 from teky.domain.jobs import DESCRIPTION_MAX_CHARS, DESCRIPTION_MIN_CHARS, usable_description
@@ -79,8 +79,9 @@ async def set_description(
         raise DescriptionRefused(f"job {job.id} already has a description")
     if job.description_source is DescriptionSource.ATS:
         raise DescriptionRefused(f"job {job.id} has the description its ATS listing gives")
+    # A finished application keeps no claim on the text: applying again needs the new one.
     active = await session.scalar(
-        select(Application.id).where(Application.job_id == job.id, holds_job())
+        select(Application.id).where(Application.job_id == job.id, in_flight())
     )
     if active is not None:
         raise DescriptionRefused(

@@ -102,6 +102,10 @@ class Settings(BaseSettings):
     # Caps one prepare or submit run (browser, LLM answers, confirmation wait) below the worker's
     # job timeout, so a hung page is recorded as a failure instead of being cancelled.
     apply_deadline: float = 300.0
+    # Teky applies to a role again by itself only this long after the last submit, or this long
+    # after one the company turned down. Applying again by hand is never held back.
+    reapply_after_days: int = Field(90, ge=0)
+    reapply_after_rejection_days: int = Field(30, ge=0)
 
     # Contact discovery. Each key is optional; without one that source (or Hunter verification)
     # is skipped.

@@ -1,14 +1,16 @@
 import hashlib
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, assert_never
 
-from sqlalchemy import select, text
+from sqlalchemy import ColumnElement, and_, exists, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from teky.db.models import Application, Job, OutreachDraft, ReviewItem, holds_job
+from teky.config import Settings
+from teky.db.models import Application, Job, OutreachDraft, ReviewItem, holds_job, in_flight
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus, application_machine
 from teky.domain.enums import (
     ApplicationChannel,
@@ -58,23 +60,57 @@ def channel_for(job: Job) -> ApplicationChannel:
 
 
 # ON CONFLICT names the unique index by its predicate, which can't take bound parameters.
-_HOLDS_JOB = text(str(holds_job().compile(compile_kwargs={"literal_binds": True})))
+_IN_FLIGHT = text(str(in_flight().compile(compile_kwargs={"literal_binds": True})))
 
 
 async def create_application(
     session: AsyncSession, job: Job, channel: ApplicationChannel
 ) -> Application | None:
-    """Return None when the job already has an application."""
+    """Return None when the job already has an application on its way."""
     stmt = (
         insert(Application)
         .values(job_id=job.id, status=ApplicationStatus.DISCOVERED, channel=channel)
-        .on_conflict_do_nothing(index_elements=[Application.job_id], index_where=_HOLDS_JOB)
+        .on_conflict_do_nothing(index_elements=[Application.job_id], index_where=_IN_FLIGHT)
         .returning(Application)
     )
     app = await session.scalar(stmt)
     if app is not None:
         record_event(session, EntityType.APPLICATION, app.id, "created", {"job_id": str(job.id)})
     return app
+
+
+def may_auto_apply(*, now: datetime, settings: Settings) -> ColumnElement[bool]:
+    """Teky may start an application for this job by itself. Having applied to the role before
+    is only a reason to wait, never a reason to stop for good."""
+    role = aliased(Job)
+    rejected = Application.outcome == ApplicationOutcome.REJECTED
+    since = now - timedelta(days=settings.reapply_after_days)
+    since_rejection = now - timedelta(days=settings.reapply_after_rejection_days)
+    blocking = or_(
+        # This very posting already had one, short of one shelved for want of a description.
+        and_(Application.job_id == Job.id, holds_job()),
+        in_flight(),
+        and_(rejected, Application.submitted_at >= since_rejection),
+        and_(~rejected, Application.submitted_at >= since),
+        # Turned down in review on an earlier posting of the role, so not straight back.
+        and_(
+            Application.status == ApplicationStatus.REJECTED,
+            Application.submitted_at.is_(None),
+            Application.updated_at >= since,
+        ),
+    )
+    return ~exists().where(Application.job_id == role.id, role.role_key == Job.role_key, blocking)
+
+
+async def role_applications(session: AsyncSession, role_key: str) -> list[Application]:
+    """Every application to any posting of the role, newest first."""
+    rows = await session.scalars(
+        select(Application)
+        .join(Job, Job.id == Application.job_id)
+        .where(Job.role_key == role_key)
+        .order_by(Application.created_at.desc(), Application.id)
+    )
+    return list(rows)
 
 
 # Reasons are shown in the dashboard and in notifications; a full traceback or form dump isn't.
