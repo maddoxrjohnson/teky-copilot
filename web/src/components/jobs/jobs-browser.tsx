@@ -1,5 +1,6 @@
 "use client";
 
+import { ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useState } from "react";
@@ -30,7 +31,7 @@ import { formatDate } from "@/lib/format";
 import { usePageParam } from "@/lib/hooks/use-page-param";
 import { useSetSearchParams } from "@/lib/hooks/use-set-search-params";
 import { useCompanyNames } from "@/lib/queries/companies";
-import { useJobs } from "@/lib/queries/jobs";
+import { useJobs, useRecheckJobs } from "@/lib/queries/jobs";
 
 import { AddDescriptionDialog, needsDescription } from "./add-description";
 import { FitScore } from "./fit-score";
@@ -164,12 +165,15 @@ export function JobsBrowser() {
       </form>
 
       {waiting && (
-        <p className="text-muted-foreground max-w-prose text-sm">
-          Alert emails name a job but leave out its description, and Teky never opens the boards
-          they link to. These are scored from the title alone, best first. Add a description, by
-          pasting it or with the extension’s “Send this job to Teky”, and Teky rescores the job and
-          applies if it fits.
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <p className="text-muted-foreground max-w-prose text-sm">
+            Alert emails name a job but leave out its description, and Teky never opens the boards
+            they link to. These are scored from the title alone, best first. Add a description, by
+            pasting it or with the extension’s “Send this job to Teky”, and Teky rescores the job
+            and applies if it fits.
+          </p>
+          <RecheckButton />
+        </div>
       )}
 
       {jobs.isError ? (
@@ -240,6 +244,14 @@ export function JobsBrowser() {
                       {needsDescription(job) && (
                         <div className="mt-1 flex flex-wrap items-center gap-2 font-normal">
                           <span className="text-muted-foreground text-xs">Needs description</span>
+                          {/* A plain link: the user opens the listing; Teky never fetches it. */}
+                          <Button variant="outline" size="xs" asChild>
+                            <a href={job.apply_url} target="_blank" rel="noreferrer">
+                              Open listing
+                              <ExternalLinkIcon aria-hidden />
+                              <span className="sr-only">(opens in a new tab)</span>
+                            </a>
+                          </Button>
                           <AddDescriptionDialog job={job} />
                         </div>
                       )}
@@ -305,5 +317,15 @@ function FilterSelect({
         </SelectContent>
       </Select>
     </div>
+  );
+}
+
+function RecheckButton() {
+  const recheck = useRecheckJobs();
+  return (
+    <Button variant="outline" onClick={() => recheck.mutate()} disabled={recheck.isPending}>
+      <RefreshCwIcon aria-hidden className={recheck.isPending ? "animate-spin" : undefined} />
+      Re-check company sites
+    </Button>
   );
 }

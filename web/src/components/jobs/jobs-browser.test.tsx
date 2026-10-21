@@ -186,6 +186,10 @@ describe("JobsBrowser", () => {
     expect(queries.at(-1)?.get("needs_description")).toBe("true");
     expect(within(row).getByText("provisional")).toBeInTheDocument();
     expect(within(row).getByText("Needs description")).toBeInTheDocument();
+    expect(within(row).getByRole("link", { name: /Open listing/ })).toHaveAttribute(
+      "href",
+      "https://www.linkedin.com/jobs/view/4012345678/",
+    );
 
     await user.click(within(row).getByRole("button", { name: "Add description" }));
     const dialog = await screen.findByRole("dialog");
@@ -206,5 +210,23 @@ describe("JobsBrowser", () => {
     expect(sent).toEqual({ text: "You will run the platform. ".repeat(10), source: "pasted" });
     // Typing in the dialog never counted as a click on the row behind it.
     expect(memoryRouter.pathname).toBe("/jobs");
+  });
+
+  it("re-checks the waiting jobs on their companies' own sites", async () => {
+    memoryRouter.reset("/jobs?view=needs_description");
+    serveJobs(1);
+    let rechecked = false;
+    server.use(
+      mockApi.post("/api/jobs/recheck", () => {
+        rechecked = true;
+        return { jobs: 132, companies: 97, queued: true };
+      }),
+    );
+    const { user } = renderWithProviders(<JobsBrowser />);
+
+    await user.click(await screen.findByRole("button", { name: "Re-check company sites" }));
+
+    await waitFor(() => expect(rechecked).toBe(true));
+    expect(await screen.findByText("Re-checking 132 jobs")).toBeInTheDocument();
   });
 });

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
 import { api, unwrap } from "@/lib/api/client";
 import type { DescriptionIn, QueryOf } from "@/lib/api/types";
@@ -29,6 +30,24 @@ export function useSetJobDescription(id: string) {
     mutationFn: (body: DescriptionIn) =>
       unwrap(api.PUT("/api/jobs/{job_id}/description", { params: { path: { job_id: id } }, body })),
     onSuccess: (job) => queryClient.setQueryData(queryKeys.jobs.detail(id), job),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.jobs.all }),
+  });
+}
+
+/** Look for every waiting job on its company's ATS again, in an ingest run queued now. */
+export function useRecheckJobs() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/api/jobs/recheck")),
+    onSuccess: ({ jobs, companies }) => {
+      if (jobs === 0) toast.info("No job is waiting for a description");
+      else
+        toast.success(`Re-checking ${jobs} ${jobs === 1 ? "job" : "jobs"}`, {
+          description: `Looking for them on ${companies} ${companies === 1 ? "company’s" : "companies’"} own hiring sites. Matches get their description and a fresh score in a few minutes.`,
+        });
+    },
+    onError: (error) => toast.error("Couldn’t start the re-check", { description: error.message }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.jobs.all }),
   });
 }
