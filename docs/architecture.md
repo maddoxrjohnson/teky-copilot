@@ -178,7 +178,10 @@ closed, or under a new ATS id, becomes a job of its own that shares the old one'
 only applies to a role by itself again `TEKY_REAPPLY_AFTER_DAYS` (90) after the last submit, or
 `TEKY_REAPPLY_AFTER_REJECTION_DAYS` (30) after one the company turned down. Applications the user
 sent without Teky come in hourly from their confirmation emails: a regex prefilter, then one fast
-model call per email for the company and title, recorded as `submitted` on channel `outside`.
+model call per email for the company and title, recorded as `submitted` on channel `outside`. The
+same pass reads rejections and marks the application they name, Teky's or the user's, `rejected`;
+one that names no role only counts when the company has a single open application. An offer is
+never overwritten.
 
 Tailoring runs as its own job. It extracts the posting's requirements with the fast model, drafts
 with the smart model, runs both guard layers (retrying up to twice with the violations fed back),
