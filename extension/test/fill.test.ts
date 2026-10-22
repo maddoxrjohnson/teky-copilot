@@ -220,4 +220,45 @@ describe("fill", () => {
     expect($<HTMLInputElement>("#years-python").value).toBe("");
     expect($<HTMLInputElement>("#global-search").value).toBe("");
   });
+
+  it("keeps what the user typed or picked while Teky was answering", () => {
+    document.body.innerHTML = `
+      <form>
+        <label for="city">City</label><input id="city" />
+        <label for="size">Shirt size</label>
+        <select id="size"><option value="">Select</option><option>S</option><option>M</option></select>
+        <fieldset>
+          <legend>Languages</legend>
+          <label><input type="checkbox" name="lang" value="py" /> Python</label>
+          <label><input type="checkbox" name="lang" value="go" /> Go</label>
+        </fieldset>
+      </form>`;
+    const found = scan();
+    $<HTMLInputElement>("#city").value = "Roanoke";
+    $<HTMLSelectElement>("#size").value = "S";
+    $<HTMLInputElement>("input[value=go]").checked = true;
+
+    const summary = fill(
+      found.fields,
+      sheet([
+        answer("#city", "Northfield"),
+        answer("#size", "M"),
+        answer('input[type=checkbox][name="lang"]', ["Python"]),
+      ]),
+      null,
+      found,
+    );
+
+    expect(summary.filled).toBe(0);
+    expect($<HTMLInputElement>("#city").value).toBe("Roanoke");
+    expect($<HTMLSelectElement>("#size").value).toBe("S");
+    expect($<HTMLInputElement>("input[value=go]").checked).toBe(true);
+    expect($<HTMLInputElement>("input[value=py]").checked).toBe(false);
+    expect(click).not.toHaveBeenCalled();
+    expect(currentMarks().map((m) => m.text)).toEqual([
+      "Kept what's there · Teky has: Northfield",
+      "Kept what's there · Teky has: M",
+      "Kept what's there · Teky has: Python",
+    ]);
+  });
 });

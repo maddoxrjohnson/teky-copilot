@@ -212,6 +212,41 @@ const PLACEHOLDER = /^[-\s]*(?:select|choose|pick)\b|^-+$/i;
 const isPlaceholder = (option: HTMLOptionElement, index: number) =>
   option.value === "" || (index === 0 && PLACEHOLDER.test(clean(option.textContent)));
 
+const isPicked = (choice: Element) =>
+  choice.getAttribute("aria-pressed") === "true" ||
+  choice.getAttribute("aria-checked") === "true" ||
+  /(^|[\s_-])(selected|active|checked)/i.test(choice.className);
+
+const chosenOptions = (el: HTMLSelectElement) =>
+  [...el.options].filter((o, i) => !o.disabled && !isPlaceholder(o, i));
+
+// What a field's elements hold right now. Filling reads it again, since the user may have
+// typed or picked something while Teky was working out its answers.
+export function currentValue(kind: FieldKind, members: Element[]): FieldValue {
+  const el = members[0];
+  if (!el) return null;
+  if (el instanceof HTMLSelectElement) {
+    const chosen = chosenOptions(el)
+      .filter((o) => o.selected)
+      .map(textOf);
+    return el.multiple ? chosen : (chosen[0] ?? null);
+  }
+  if (kind === "radio" || kind === "checkbox") {
+    if (!(el instanceof HTMLInputElement)) {
+      const picked = members.find(isPicked);
+      return picked ? textOf(picked) : null;
+    }
+    const checked = members.filter((m) => (m as HTMLInputElement).checked).map(optionLabel);
+    return kind === "radio" ? (checked[0] ?? null) : checked;
+  }
+  if (kind === "combobox") return comboValue(el as Control);
+  if (el instanceof HTMLInputElement && el.type === "file") {
+    const files = [...(el.files ?? [])].map((f) => f.name);
+    return files.length ? files : null;
+  }
+  return (el as Control).value || null;
+}
+
 interface Pending {
   members: Element[];
   key: string;
@@ -291,17 +326,20 @@ export function extractFields(root: Element): Extraction {
     if (!usable(el)) continue;
 
     if (el instanceof HTMLSelectElement) {
-      const options = [...el.options].filter((o, i) => !o.disabled && !isPlaceholder(o, i));
-      const chosen = options.filter((o) => o.selected).map(textOf);
       push({
         members: [el],
         key: keyFor(el),
         kind: "select",
-        options: options.map(textOf),
-        value: el.multiple ? chosen : (chosen[0] ?? null),
+        options: chosenOptions(el).map(textOf),
+        value: currentValue("select", [el]),
       });
     } else if (el instanceof HTMLTextAreaElement) {
-      push({ members: [el], key: keyFor(el), kind: "textarea", value: el.value || null });
+      push({
+        members: [el],
+        key: keyFor(el),
+        kind: "textarea",
+        value: currentValue("textarea", [el]),
+      });
     } else if (type === "radio" || type === "checkbox") {
       const name = el.getAttribute("name");
       if (name && seenGroups.has(`${type}:${name}`)) continue;
@@ -313,7 +351,6 @@ export function extractFields(root: Element): Extraction {
         name && (members.length > 1 || !el.id)
           ? `input[type=${type}][name=${quote(name)}]`
           : keyFor(el);
-      const checked = members.filter((m) => (m as HTMLInputElement).checked).map(optionLabel);
       // A lone checkbox ("I agree...") is its own question, with itself as the one option.
       push({
         members,
@@ -321,7 +358,7 @@ export function extractFields(root: Element): Extraction {
         kind: type,
         options: members.map(optionLabel),
         optionKeys: members.map(keyFor),
-        value: type === "radio" ? (checked[0] ?? null) : checked,
+        value: currentValue(type, members),
         labelOverride: members.length > 1 ? { text: "", node: null } : undefined,
       });
     } else if (el.getAttribute("role") === "combobox" || el.closest("[role=combobox]")) {
@@ -330,17 +367,17 @@ export function extractFields(root: Element): Extraction {
         key: keyFor(el),
         kind: "combobox",
         options: comboOptions(el),
-        value: comboValue(el),
+        value: currentValue("combobox", [el]),
       });
     } else {
       const input = el as HTMLInputElement;
-      const files = type === "file" ? [...(input.files ?? [])].map((f) => f.name) : null;
+      const kind = KINDS[type] ?? "text";
       push({
         members: [el],
         key: keyFor(el),
-        kind: KINDS[type] ?? "text",
+        kind,
         options: input.list ? [...input.list.querySelectorAll("option")].map((o) => o.value) : [],
-        value: files ? (files.length ? files : null) : el.value || null,
+        value: currentValue(kind, [el]),
       });
     }
   }
@@ -363,19 +400,13 @@ export function extractFields(root: Element): Extraction {
       (texts.length === 2 && texts.includes("Yes") && texts.includes("No"));
     if (!isGroup) continue;
     groups.add(parent);
-    const picked = choices.find(
-      (c) =>
-        c.getAttribute("aria-pressed") === "true" ||
-        c.getAttribute("aria-checked") === "true" ||
-        /(^|[\s_-])(selected|active|checked)/i.test(c.className),
-    );
     push({
       members: choices,
       key: keyFor(parent),
       kind: "radio",
       options: texts,
       optionKeys: choices.map(keyFor),
-      value: picked ? textOf(picked) : null,
+      value: currentValue("radio", choices),
       labelOverride: { text: "", node: null },
     });
   }
@@ -392,6 +423,13 @@ const helpText = (text: string | null) => {
   // react-select points aria-describedby at its "Select..." placeholder.
   return !cleaned || /^select\W*$/i.test(cleaned) ? null : cleaned;
 };
+
+export const cleanValue = (value: FieldValue): FieldValue =>
+  Array.isArray(value)
+    ? value.map(clean).filter(Boolean)
+    : value === null
+      ? null
+      : clean(value) || null;
 
 export function normalizeFields(raw: FormField[]): FormField[] {
   const seen = new Set<string>();
@@ -410,9 +448,7 @@ export function normalizeFields(raw: FormField[]): FormField[] {
       const text = clean(option);
       if (text && !picks.has(text)) picks.set(text, item.option_keys[i] ?? "");
     });
-    let value = item.current_value;
-    if (Array.isArray(value)) value = value.map(clean).filter(Boolean);
-    else if (value !== null) value = clean(value) || null;
+    const value = cleanValue(item.current_value);
     fields.push({
       ...item,
       label: label || item.key,

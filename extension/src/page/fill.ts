@@ -1,5 +1,5 @@
 import type { Answer, AnswerSheet, FileRef, FillSummary, FormField, Resume } from "../types";
-import { clean, optionLabel, type Extraction } from "./extract";
+import { clean, cleanValue, currentValue, optionLabel, type Extraction } from "./extract";
 import { clearHighlights, mark, summarize, type Tone } from "./highlight";
 
 const REVIEW_BELOW = 0.75;
@@ -86,6 +86,7 @@ interface Outcome {
 function apply(
   field: FormField,
   elements: Element[],
+  now: FormField["current_value"],
   answer: Answer,
   resume: Resume | null,
 ): Outcome {
@@ -102,8 +103,8 @@ function apply(
   const skip = (text: string): Outcome => ({ tone: "warn", text, filled: false });
 
   if (!first) return skip("Couldn't find this field");
-  if (hasValue(field.current_value)) {
-    return sameValue(field.current_value, answer.value)
+  if (hasValue(now)) {
+    return sameValue(now, answer.value)
       ? { tone: "ok", text: "Already filled", filled: false }
       : skip(`Kept what's there · Teky has: ${asText(answer.value) || "a file"}`);
   }
@@ -135,8 +136,8 @@ function apply(
       );
       const hits = inputs.filter((i) => wanted.includes(clean(optionLabel(i))));
       if (hits.length !== wanted.length) return skip(`Pick "${wanted.join(", ")}" yourself`);
-      if (field.kind === "checkbox") inputs.forEach((i) => setChecked(i, hits.includes(i)));
-      else hits.forEach((i) => setChecked(i, true));
+      // Only ever ticks: a box that's already ticked is the user's, not Teky's to clear.
+      hits.forEach((i) => setChecked(i, true));
       return done();
     }
     case "combobox": {
@@ -179,10 +180,14 @@ export function fill(
     const elements = live(field.key);
     const target = outlineTarget(elements, field);
     const answer = sheet.answers.find((a) => a.field_key === field.key);
+    // What the user typed while Teky was answering counts, not what was there at extraction.
+    const now = elements.length
+      ? cleanValue(currentValue(field.kind, elements))
+      : field.current_value;
     let outcome: Outcome | null = null;
     if (answer) {
-      outcome = apply(field, elements, answer, resume);
-    } else if (field.required && !hasValue(field.current_value)) {
+      outcome = apply(field, elements, now, answer, resume);
+    } else if (field.required && !hasValue(now)) {
       const reason = sheet.unanswered.find((u) => u.field_key === field.key)?.reason;
       outcome = {
         tone: "missing",
