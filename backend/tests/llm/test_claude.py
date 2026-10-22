@@ -123,12 +123,31 @@ async def test_unusable_replies_raise(reply: dict[str, Any], error: str) -> None
     assert not isinstance(raised.value, LLMUnavailable)
 
 
-async def test_api_errors_raise_after_the_sdk_gives_up() -> None:
+@pytest.mark.parametrize("status", [400, 404, 413, 422])
+async def test_a_request_the_api_rejects_is_an_error_not_an_outage(status: int) -> None:
     error = {"type": "error", "error": {"type": "invalid_request_error", "message": "bad model"}}
-    llm = make_llm(lambda _: httpx2.Response(400, json=error))
+    llm = make_llm(lambda _: httpx2.Response(status, json=error))
 
-    with pytest.raises(LLMUnavailable, match="bad model"):
+    with pytest.raises(LLMError, match="bad model") as raised:
         await ask(llm)
+    assert not isinstance(raised.value, LLMUnavailable)
+
+
+@pytest.mark.parametrize("status", [401, 429, 500, 503, 529])
+async def test_an_outage_raises_unavailable_after_the_sdk_gives_up(status: int) -> None:
+    error = {"type": "error", "error": {"type": "overloaded_error", "message": "try later"}}
+    llm = make_llm(lambda _: httpx2.Response(status, json=error))
+
+    with pytest.raises(LLMUnavailable, match="try later"):
+        await ask(llm)
+
+
+async def test_a_dropped_connection_is_unavailable() -> None:
+    def drop(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("connection refused", request=request)
+
+    with pytest.raises(LLMUnavailable):
+        await ask(make_llm(drop))
 
 
 async def test_no_key_or_login_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:

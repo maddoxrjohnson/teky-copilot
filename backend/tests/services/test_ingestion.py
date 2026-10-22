@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 import respx
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
@@ -25,7 +25,13 @@ from teky.llm.fake import FakeLLM, LLMCall
 from teky.preferences import DailyCaps, ExcludedKeywords, Preferences
 from teky.resume.models import MasterResume, load_master
 from teky.services.descriptions import set_description, shelve
-from teky.services.ingestion import IngestionReport, RunStatus, rescore_described, run_ingestion
+from teky.services.ingestion import (
+    MAX_SCORE_ATTEMPTS,
+    IngestionReport,
+    RunStatus,
+    rescore_described,
+    run_ingestion,
+)
 from teky.services.jobs import upsert_job_from_source
 from teky.services.scoring import FitScore
 from teky.services.workflow import create_application, transition_application
@@ -392,6 +398,47 @@ async def test_one_failing_job_does_not_stop_the_others(
     assert (retry.counts.jobs_considered, retry.counts.scored) == (1, 1)
     litware = await job_titled(committed, "Platform Engineer")
     assert (litware.fit_score, litware.fit_provisional) == (0.9, True)
+
+
+async def test_a_job_the_model_keeps_refusing_is_left_alone_until_it_has_a_description(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    ats: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    def refuses_litware(call: LLMCall) -> FitScore:
+        if "Litware" in call.messages[0]["content"]:
+            raise LLMError("declined the FitScore request")
+        return scorer(call)
+
+    llm = FakeLLM({"FitScore": [refuses_litware] * 30})
+    mailbox = alerts()
+
+    async def again() -> IngestionReport:
+        return await run(
+            committed,
+            http,
+            llm=llm,
+            queue=FakeQueue(),
+            settings=settings,
+            master=master,
+            mailbox=mailbox,
+        )
+
+    for _ in range(MAX_SCORE_ATTEMPTS):
+        assert (await again()).counts.jobs_failed == 1
+    calls = len(llm.calls)
+    assert (await again()).counts.jobs_considered == 0
+    assert len(llm.calls) == calls
+    litware = await job_titled(committed, "Platform Engineer")
+    assert litware.fit_score is None
+
+    async with committed() as session, session.begin():
+        await session.execute(
+            update(Job).where(Job.id == litware.id).values(description=LITWARE_DESCRIPTION)
+        )
+    assert (await again()).counts.jobs_considered == 1
 
 
 async def test_an_ats_listing_seen_under_two_titles_becomes_one_job(
