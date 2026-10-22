@@ -106,4 +106,22 @@ describe("insertNote", () => {
       heading: "Sam Okafor",
     });
   });
+
+  it("goes by whole names in the conversation's title, not its history", () => {
+    document.body.innerHTML = `
+      <div class="msg-overlay-conversation-bubble">
+        <h2>Joanna Riveras</h2>
+        <ul><li>Jordan Rivera: thanks for the intro!</li></ul>
+        <div class="msg-form"><textarea aria-label="Write a message…"></textarea></div>
+      </div>`;
+    expect(insertNote("Hi Ann", { ...JORDAN, contact: "Ann Rivera" })).toMatchObject({
+      ok: false,
+      confirm: true,
+    });
+    expect(insertNote("Hi Jordan", JORDAN)).toMatchObject({ ok: false, confirm: true });
+    expect(document.querySelector("textarea")?.value).toBe("");
+
+    (document.querySelector("h2") as HTMLElement).textContent = "Jordan Rivera";
+    expect(insertNote("Hi Jordan", JORDAN)).toEqual({ ok: true, target: "message" });
+  });
 });

@@ -28,7 +28,7 @@ function findBox(): Box | null {
   return null;
 }
 
-// The outermost dialog or conversation around the box: its own text is all Teky reads to check
+// The outermost dialog or conversation around the box: its title is all Teky reads to check
 // who the box is for.
 const containerOf = (box: Box) =>
   box.closest(DIALOGS) ??
@@ -43,15 +43,21 @@ function headingOf(container: Element | null): string | null {
   return clean(heading?.textContent) || null;
 }
 
+const words = (text: string | null) =>
+  clean(text)
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}'’-]+/u)
+    .filter(Boolean);
+
+// Only the title names who a box is for. A conversation's history can mention anyone, and
+// "Ann" is a fragment of "Joanna", so whole words in the title are all that count.
 function mentions(container: Element | null, name: string) {
   if (!container) return false;
-  const copy = container.cloneNode(true) as Element;
-  copy.querySelectorAll(EDITABLE).forEach((n) => n.remove());
-  const text = clean(copy.textContent).toLowerCase();
-  return clean(name)
-    .toLowerCase()
-    .split(" ")
-    .every((part) => part && text.includes(part));
+  const title = new Set(
+    words(`${headingOf(container) ?? ""} ${container.getAttribute("aria-label") ?? ""}`),
+  );
+  const wanted = words(name);
+  return wanted.length > 0 && wanted.every((part) => title.has(part));
 }
 
 function write(box: Box, text: string) {
