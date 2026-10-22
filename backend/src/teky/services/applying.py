@@ -9,7 +9,7 @@ import asyncio
 import contextlib
 import shutil
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -131,6 +131,8 @@ class HandoffOutcome(StrEnum):
     # The window closed without a confirmation page; the ATS's email can still settle it.
     CLOSED = "closed"
     TIMED_OUT = "timed_out"
+    # The window couldn't be opened, so nothing was handed over.
+    NO_WINDOW = "no_window"
 
 
 class SubmitOutcome(StrEnum):
@@ -1108,12 +1110,12 @@ async def hand_off(
         target = await _target(session, app, settings)
         sheet = form_sheet(form)
         reviewed = form_fields(form)
-        app.handed_off_at = datetime.now(UTC)
-        record_event(session, EntityType.APPLICATION, app.id, "handed_off", {})
 
     adapter = adapter_for(target.url)
     loop = asyncio.get_running_loop()
-    async with open_window(application_id) as window:
+    async with _handoff_window(sessionmaker, application_id, open_window) as window:
+        if window is None:
+            return HandoffOutcome.NO_WINDOW
         page = window.page
         await _open(adapter, page, target.url, verify_source)
         await _fill_for_user(adapter, page, reviewed, sheet, target.documents)
@@ -1153,6 +1155,36 @@ async def hand_off(
                 return HandoffOutcome.SUBMITTED
             await asyncio.sleep(poll_s)
     return HandoffOutcome.TIMED_OUT
+
+
+@contextlib.asynccontextmanager
+async def _handoff_window(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    open_window: OpenWorkspace,
+) -> AsyncIterator[Workspace | None]:
+    """The hand-off's window, recorded as handed off only once it's open; None if it won't
+    open (Windows Chrome that didn't start, say), so the dashboard never says it was."""
+    async with contextlib.AsyncExitStack() as stack:
+        try:
+            window = await stack.enter_async_context(open_window(application_id))
+        except Exception as exc:
+            log.warning("apply.handoff_failed", application_id=str(application_id))
+            async with sessionmaker() as session, session.begin():
+                record_event(
+                    session,
+                    EntityType.APPLICATION,
+                    application_id,
+                    "handoff_failed",
+                    {"reason": f"{type(exc).__name__}: {exc}"[:500]},
+                )
+            window = None
+        else:
+            async with sessionmaker() as session, session.begin():
+                app = await session.get_one(Application, application_id, with_for_update=True)
+                app.handed_off_at = datetime.now(UTC)
+                record_event(session, EntityType.APPLICATION, app.id, "handed_off", {})
+        yield window
 
 
 async def _fill_for_user(

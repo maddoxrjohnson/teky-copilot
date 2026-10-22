@@ -1,4 +1,7 @@
 import asyncio
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -827,3 +830,34 @@ async def test_due_for_submit_fills_only_what_the_cap_leaves(harness: Harness) -
 
     assert due in ([first.id], [second.id])
     assert await applying.due_for_submit(harness.db, prefs=prefs(cap=1)) == []
+
+
+async def test_a_window_that_wont_open_isnt_recorded_as_handed_off(harness: Harness) -> None:
+    clearance = form()[0].model_copy(
+        update={"key": "#clearance", "label": "Describe your clearance", "kind": "textarea"}
+    )
+    harness.adapter.pages = [[*form(), clearance]]
+    app = await harness.application()
+    await harness.prepare(app)
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+
+    @asynccontextmanager
+    async def no_window(application_id: uuid.UUID) -> AsyncIterator[applying.Workspace]:
+        raise RuntimeError("Chrome on Windows didn't open its DevTools port")
+        yield  # pragma: no cover
+
+    outcome = await applying.hand_off(
+        harness.sessions,
+        app.id,
+        settings=harness.settings,
+        open_window=no_window,
+        adapter_for=harness.browser.adapter_for,
+    )
+
+    assert outcome is applying.HandoffOutcome.NO_WINDOW
+    await harness.db.refresh(app)
+    assert app.handed_off_at is None
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    kinds = await harness.event_kinds(app)
+    assert "handoff_failed" in kinds
+    assert "handed_off" not in kinds
