@@ -1,6 +1,12 @@
 "use client";
 
-import { GraduationCapIcon, MessageSquarePlusIcon, SearchIcon } from "lucide-react";
+import {
+  CalendarClockIcon,
+  GraduationCapIcon,
+  MessageSquarePlusIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -16,15 +22,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NativeSelect } from "@/components/ui/native-select";
 import type { OutreachDraft, OutreachKind, RankedContact } from "@/lib/api/types";
+import { formatDate } from "@/lib/format";
 import {
   useCompanyContacts,
   useDiscoverContacts,
   useDraftOutreach,
   useSetAlumni,
+  useSetCheckIn,
 } from "@/lib/queries/contacts";
 import { useOutreachDrafts } from "@/lib/queries/outreach-drafts";
 
@@ -210,6 +219,10 @@ function ContactRow({
             </a>
           )}
         </p>
+        {contact.check_in_on && (
+          // Keyed by the day, so a moved date resets what's picked.
+          <CheckIn key={contact.check_in_on} contact={contact} day={contact.check_in_on} />
+        )}
         {draft && (
           <p className="flex items-center gap-2 text-xs">
             <OutreachStatusBadge status={draft.status} />
@@ -225,6 +238,58 @@ function ContactRow({
       <AlumToggle contact={contact} />
       <DraftButton contact={contact} applicationId={applicationId} />
     </li>
+  );
+}
+
+/** The day they asked to hear back, when Teky drafts the check-in for review. */
+function CheckIn({ contact, day }: { contact: RankedContact; day: string }) {
+  const setCheckIn = useSetCheckIn();
+  const [picked, setPicked] = useState(day);
+  const inputId = `check-in-${contact.id}`;
+  return (
+    <div className="space-y-1">
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setCheckIn.mutate({ contactId: contact.id, day: picked });
+        }}
+      >
+        <CalendarClockIcon className="size-4 shrink-0" aria-hidden />
+        {/* A bare date parses as UTC midnight, which is the day before west of Greenwich. */}
+        <span>Check in on {formatDate(`${day}T12:00:00`)}</span>
+        <Label htmlFor={inputId} className="sr-only">
+          Check-in date for {contact.full_name}
+        </Label>
+        <Input
+          id={inputId}
+          type="date"
+          required
+          value={picked}
+          onChange={(event) => setPicked(event.target.value)}
+          className="h-7 w-36 text-xs"
+        />
+        {picked !== day && (
+          <Button type="submit" variant="outline" size="sm" disabled={setCheckIn.isPending}>
+            Move
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Don’t check in with ${contact.full_name}`}
+          title="Don’t check in"
+          disabled={setCheckIn.isPending}
+          onClick={() => setCheckIn.mutate({ contactId: contact.id, day: null })}
+        >
+          <XIcon aria-hidden />
+        </Button>
+      </form>
+      {contact.check_in_note && (
+        <p className="text-muted-foreground text-xs">{contact.check_in_note}</p>
+      )}
+    </div>
   );
 }
 

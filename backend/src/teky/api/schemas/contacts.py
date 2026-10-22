@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -27,6 +27,8 @@ class ContactOut(ORMModel):
     discovered_at: datetime
     edited_at: datetime | None
     replied_at: datetime | None
+    check_in_on: date | None
+    check_in_note: str | None
     created_at: datetime
     updated_at: datetime
 
@@ -48,6 +50,9 @@ class ContactPatch(BaseModel):
     # Defaults to verified when the email itself is corrected: the user knows best.
     email_status: EmailStatus | None = None
     notes: str | None = None
+    # When Teky drafts the check-in email; null clears it.
+    check_in_on: date | None = None
+    check_in_note: str | None = None
 
 
 class DiscoverRequest(BaseModel):

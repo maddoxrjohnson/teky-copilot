@@ -107,6 +107,45 @@ describe("PeopleSection", () => {
     await waitFor(() => expect(bodies).toEqual([{ alumni: true }]));
   });
 
+  it("moves or clears the day to check in with someone", async () => {
+    const bodies: unknown[] = [];
+    const priya = makeContact({
+      full_name: "Priya Shah",
+      check_in_on: "2027-03-01",
+      check_in_note: "Priya said to apply for the June 2027 session around March.",
+    });
+    serve(() => [priya]);
+    server.use(
+      mockApi.patch("/api/contacts/{contact_id}", async ({ request }) => {
+        bodies.push(await request.json());
+        return priya;
+      }),
+    );
+    const { user } = renderWithProviders(<PeopleSection companyId={COMPANY} applicationId={APP} />);
+
+    const row = await screen.findByRole("listitem", { name: "Priya Shah" });
+    expect(row).toHaveTextContent("Check in on Mar 1, 2027");
+    expect(row).toHaveTextContent("June 2027 session");
+    expect(within(row).queryByRole("button", { name: "Move" })).not.toBeInTheDocument();
+    const input = within(row).getByLabelText("Check-in date for Priya Shah");
+    await user.clear(input);
+    await user.type(input, "2027-02-15");
+    await user.click(within(row).getByRole("button", { name: "Move" }));
+    await user.click(within(row).getByRole("button", { name: "Don’t check in with Priya Shah" }));
+
+    await waitFor(() =>
+      expect(bodies).toEqual([{ check_in_on: "2027-02-15" }, { check_in_on: null }]),
+    );
+  });
+
+  it("offers no check-in for someone who didn't ask for one", async () => {
+    serve(() => [makeContact({ full_name: "Bo Builder" })]);
+    renderWithProviders(<PeopleSection companyId={COMPANY} applicationId={APP} />);
+
+    const row = await screen.findByRole("listitem", { name: "Bo Builder" });
+    expect(row).not.toHaveTextContent("Check in");
+  });
+
   it("finds people and refreshes once the run finishes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let people: RankedContact[] = [];

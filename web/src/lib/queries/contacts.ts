@@ -123,3 +123,18 @@ export function useSetAlumni() {
     onError: (error) => toast.error(`Couldn’t update: ${error.message}`),
   });
 }
+
+export function useSetCheckIn() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ contactId, day }: { contactId: string; day: string | null }) =>
+      unwrap(
+        api.PATCH("/api/contacts/{contact_id}", {
+          params: { path: { contact_id: contactId } },
+          body: { check_in_on: day },
+        }),
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.contacts.all }),
+    onError: (error) => toast.error(`Couldn’t update: ${error.message}`),
+  });
+}

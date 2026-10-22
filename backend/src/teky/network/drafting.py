@@ -104,11 +104,18 @@ KIND_BRIEFS = {
         "to four sentences: a short nudge on the same ask, at most one fact the earlier email "
         "didn't use, no guilt and no apology for following up."
     ),
+    OutreachKind.CHECK_IN_EMAIL: (
+        "An email getting back in touch with someone at the company who earlier asked the "
+        "candidate to, about a later opening; what they wrote is below. Recall that exchange in "
+        "one plain clause, say the candidate is still interested, give one or two facts that fit "
+        "what they said the hiring team looks for, and ask one thing: the next step they offered."
+    ),
 }
 
 JOB_SOURCE = "job posting"
 RECIPIENT_SOURCE = "recipient"
 EARLIER_SOURCE = "earlier email"
+THEIR_SOURCE = "their earlier email"
 
 RULES = """\
 You write short outreach messages for a job seeker, from their master resume below.
@@ -229,7 +236,8 @@ def request(brief: Brief, *, note_chars: int) -> str:
         },
     }
     if brief.earlier:
-        outside[EARLIER_SOURCE] = {"subject": brief.earlier.subject, "body": brief.earlier.body}
+        source = THEIR_SOURCE if brief.kind is OutreachKind.CHECK_IN_EMAIL else EARLIER_SOURCE
+        outside[source] = {"subject": brief.earlier.subject, "body": brief.earlier.body}
     blocks = [untrusted(json.dumps(data, indent=2), source=src) for src, data in outside.items()]
     return "\n\n".join([json.dumps(payload, indent=2), *blocks])
 

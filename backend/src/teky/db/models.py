@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Any
 
@@ -7,6 +7,7 @@ from sqlalchemy import (
     ARRAY,
     BigInteger,
     ColumnElement,
+    Date,
     DateTime,
     Enum,
     Float,
@@ -282,6 +283,9 @@ class Contact(UUIDPrimaryKey, TimestampMixin, Base):
     # Set once the user corrects anything; rediscovery then only fills gaps.
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # They asked the user to get back in touch then; Teky drafts that email on the day.
+    check_in_on: Mapped[date | None] = mapped_column(Date)
+    check_in_note: Mapped[str | None] = mapped_column(Text)
 
     company: Mapped[Company] = relationship(lazy="raise")
 

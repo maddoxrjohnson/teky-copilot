@@ -236,6 +236,30 @@ async def test_a_follow_up_stays_in_the_thread_subject(master: MasterResume) -> 
     assert sections(llm.calls[0].messages[0]["content"])["earlier email"]["body"] == CLEAN
 
 
+async def test_a_check_in_shows_what_they_wrote_as_theirs(master: MasterResume) -> None:
+    note = "Ada asked Jordan to apply for the June 2027 session and to email her around March."
+    body = (
+        "Hi Ada,\n\nYou asked me to write around March about the June 2027 session. At Cobalt "
+        "Labs I built a rate-limiting service in Go backed by Redis.\n\nShould I apply now?"
+        "\n\nJordan"
+    )
+    llm = FakeLLM({"Writing": [writing(body, "Checking back in").model_dump()]})
+
+    result = await write_outreach(
+        llm,
+        master,
+        brief(OutreachKind.CHECK_IN_EMAIL, earlier=Earlier(None, note)),
+        model="m",
+        note_chars=200,
+    )
+
+    # Its own subject, and the dates they gave don't count as invented.
+    assert (result.subject, result.violations) == ("Checking back in", [])
+    found = sections(llm.calls[0].messages[0]["content"])
+    assert found["their earlier email"] == {"subject": None, "body": note}
+    assert "earlier email" not in found
+
+
 def test_the_alumni_angle_names_the_school(master: MasterResume) -> None:
     alumni = brief(OutreachKind.ALUMNI_EMAIL, shared_school="Northfield State University")
     body = (

@@ -288,6 +288,10 @@ async def track_outreach(ctx: dict[str, Any]) -> dict[str, int]:
         counts = {"recovered": len(await outreach.recover_stuck_sends(session))}
     async with sessionmaker() as session, session.begin():
         counts["scheduled"] = len(await outreach.schedule_approved(session, prefs=prefs))
+    check_ins = await outreach.draft_due_check_ins(
+        sessionmaker, llm=ctx["llm"], master=ctx["master"], settings=settings, prefs=prefs
+    )
+    counts["check_ins"] = len(check_ins)
     try:
         async with open_gmail(sessionmaker, settings) as gmail:
             report = await outreach.track_replies(sessionmaker, gmail)

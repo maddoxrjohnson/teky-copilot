@@ -77,8 +77,10 @@ async def patch_contact(
         contact.email_confidence = 1.0 if email else None
     for name, value in changes.items():
         setattr(contact, name, value)
-    if changes:
+    # Moving a check-in isn't correcting who they are, so later emails can still fill them in.
+    if set(changes) - {"check_in_on", "check_in_note"}:
         contact.edited_at = datetime.now(UTC)
+    if changes:
         record_event(session, EntityType.CONTACT, contact.id, "edited", {"fields": sorted(changes)})
     await session.flush()
     await session.refresh(contact)

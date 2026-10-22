@@ -1,16 +1,17 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
-from teky.db.models import Application, IngestedEmail, Job, JobSourceRecord
+from teky.db.models import Application, Contact, IngestedEmail, Job, JobSourceRecord
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus
-from teky.domain.enums import ApplicationChannel, JobSource
+from teky.domain.enums import ApplicationChannel, ContactKind, EmailStatus, JobSource
 from teky.ingest.message import MailMessage
 from teky.llm.base import LLMUnavailable
 from teky.llm.fake import FakeLLM
+from teky.services.jobs import upsert_company
 from teky.services.outside_applications import ApplicationEmail, import_from_email
 from teky.services.workflow import record_outcome
 from tests.factories import events_for, make_application, make_job
@@ -37,12 +38,13 @@ def mail(
     sender: str = "no-reply@us.greenhouse-mail.io",
     gmail_id: str = "g1",
     at: datetime = SENT,
+    sender_name: str = "Affirm Recruiting",
 ) -> MailMessage:
     return MailMessage(
         gmail_id=gmail_id,
         subject=subject,
         sender=sender,
-        sender_name="Affirm Recruiting",
+        sender_name=sender_name,
         date=at,
         html=None,
         text=text,
@@ -458,3 +460,173 @@ async def test_a_shorter_company_name_still_finds_the_application(
     llm = FakeLLM({"ApplicationEmail": [interview("Universal Leaf", "AI Engineer I")]})
 
     assert await run(sessions, FakeMailbox(invite), llm, settings) == [app.id]
+
+
+LATER_TEXT = (
+    "Hi Maddox, I reviewed your resume and your background could be a great fit for our "
+    "Software Engineering Internship. Since you graduate in 2028, please apply for the June 2027 "
+    "session instead. Email me around March and I'll make sure the team sees it.\n\n"
+    "Priya Shah\nPeople Partner, Affirm"
+)
+NOTE = "Priya said to apply for the June 2027 session and email her around March."
+
+
+def later_mail(**fields: object) -> MailMessage:
+    defaults: dict[str, object] = {
+        "text": LATER_TEXT,
+        "sender": "priya.shah@affirm.example",
+        "sender_name": "Priya Shah",
+        "gmail_id": "l1",
+        "at": SENT + timedelta(days=5),
+    }
+    return mail("Re: Your application", **(defaults | fields))  # type: ignore[arg-type]
+
+
+def later(**fields: object) -> ApplicationEmail:
+    defaults: dict[str, object] = {
+        "kind": "later",
+        "company": "Affirm",
+        "job_title": None,
+        "sender_title": "People Partner",
+        "check_in_on": date(2027, 3, 1),
+        "note": NOTE,
+    }
+    return ApplicationEmail.model_validate(defaults | fields)
+
+
+async def contacts(db: AsyncSession) -> list[Contact]:
+    return list(await db.scalars(select(Contact).order_by(Contact.created_at)))
+
+
+async def test_a_not_now_but_later_email_saves_the_sender_to_check_in_with(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    app = await submitted(db)
+    llm = FakeLLM({"ApplicationEmail": [later()]})
+
+    # Nothing changes on the application: "apply again later" is no outcome.
+    assert await run(sessions, FakeMailbox(later_mail()), llm, settings) == []
+
+    await db.refresh(app)
+    assert app.outcome is ApplicationOutcome.NONE
+    assert "later_from_email" in [e.kind for e in await events_for(db, app.id)]
+    [contact] = await contacts(db)
+    assert (contact.full_name, contact.title, contact.kind) == (
+        "Priya Shah",
+        "People Partner",
+        ContactKind.RECRUITER,
+    )
+    assert (contact.email, contact.email_status) == (
+        "priya.shah@affirm.example",
+        EmailStatus.VERIFIED,
+    )
+    assert (contact.source, contact.confidence) == ("email", 1.0)
+    assert contact.replied_at == SENT + timedelta(days=5)
+    assert (contact.check_in_on, contact.check_in_note) == (date(2027, 3, 1), NOTE)
+    assert contact.notes == NOTE
+    [event] = await events_for(db, contact.id)
+    assert (event.kind, event.payload["check_in_on"]) == ("check_in_from_email", "2027-03-01")
+    seen = await db.scalar(select(IngestedEmail).where(IngestedEmail.gmail_id == "l1"))
+    assert seen is not None
+    assert seen.parsed_count == 1
+    [call] = llm.calls
+    assert "Date: 2026-10-06" in call.messages[0]["content"]
+
+
+async def test_a_check_in_date_before_the_email_is_dropped(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    await submitted(db)
+    llm = FakeLLM({"ApplicationEmail": [later(check_in_on=date(2026, 3, 1))]})
+
+    await run(sessions, FakeMailbox(later_mail()), llm, settings)
+
+    [contact] = await contacts(db)
+    assert (contact.check_in_on, contact.check_in_note) == (None, NOTE)
+
+
+async def test_a_person_inviting_the_user_to_interview_is_saved_too(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    app = await submitted(db, channel=ApplicationChannel.OUTSIDE)
+    invite = mail(
+        INVITE.subject,
+        text=INVITE.text or "",
+        sender="sam@mail.affirm.example",
+        sender_name="Sam Lee",
+        gmail_id="i2",
+        at=SENT + timedelta(days=3),
+    )
+    found = interview(title=None).model_copy(update={"sender_title": "Engineering Manager"})
+
+    assert await run(
+        sessions, FakeMailbox(invite), FakeLLM({"ApplicationEmail": [found]}), settings
+    ) == [app.id]
+
+    [contact] = await contacts(db)
+    assert (contact.full_name, contact.kind, contact.check_in_on) == (
+        "Sam Lee",
+        ContactKind.OTHER,
+        None,
+    )
+    assert (await events_for(db, contact.id))[0].kind == "saved_from_email"
+
+
+@pytest.mark.parametrize(
+    ("sender", "name"),
+    [
+        ("no-reply@affirm.example", "Priya Shah"),
+        ("priya@example.com", "Priya Shah"),
+        ("priya@us.greenhouse-mail.io", "Priya Shah"),
+        ("priya@affirm.example", "Affirm Recruiting"),
+        ("priya@affirm.example", "Talent Team"),
+    ],
+)
+async def test_mail_from_no_person_at_the_company_saves_no_contact(
+    db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    sender: str,
+    name: str,
+) -> None:
+    await submitted(db)
+    message = later_mail(sender=sender, sender_name=name)
+
+    await run(sessions, FakeMailbox(message), FakeLLM({"ApplicationEmail": [later()]}), settings)
+
+    assert await contacts(db) == []
+
+
+async def test_a_contact_the_user_edited_is_only_filled_in(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    await submitted(db)
+    company = await upsert_company(db, "Affirm")
+    known = Contact(
+        company_id=company.id,
+        full_name="Priya Shah",
+        title="Recruiting Lead",
+        kind=ContactKind.HIRING_MANAGER,
+        source="team_page",
+        confidence=0.7,
+        notes="met at the career fair",
+        edited_at=SENT,
+        replied_at=SENT + timedelta(days=30),
+    )
+    db.add(known)
+    await db.flush()
+
+    await run(
+        sessions, FakeMailbox(later_mail()), FakeLLM({"ApplicationEmail": [later()]}), settings
+    )
+
+    [contact] = await contacts(db)
+    await db.refresh(contact)
+    assert contact.id == known.id
+    assert (contact.title, contact.kind) == ("Recruiting Lead", ContactKind.HIRING_MANAGER)
+    assert contact.email == "priya.shah@affirm.example"
+    assert contact.source == "email,team_page"
+    assert contact.notes == "met at the career fair"
+    # The later reply already on record stays.
+    assert contact.replied_at == SENT + timedelta(days=30)
+    assert (contact.check_in_on, contact.check_in_note) == (date(2027, 3, 1), NOTE)

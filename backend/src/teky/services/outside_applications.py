@@ -1,5 +1,6 @@
 """What the user's inbox says about their applications: the "thanks for applying" email for one
-they sent off without Teky, and the rejection that ends one, whoever sent it.
+they sent off without Teky, the rejection that ends one, whoever sent it, and the person at the
+company who wrote back, saved as a contact along with any date they asked to hear from the user.
 
 Recorded applications count in the dashboard and keep Teky from applying to the role again by
 itself too soon. Mail about LinkedIn Easy Apply is read like any other; Teky never goes to
@@ -9,7 +10,7 @@ LinkedIn itself.
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 import structlog
@@ -20,9 +21,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.escalation import CONFIRMATION
 from teky.config import Settings
-from teky.db.models import Application, Company, IngestedEmail, Job, in_flight
+from teky.db.models import Application, Company, Contact, IngestedEmail, Job, in_flight
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus
-from teky.domain.enums import ApplicationChannel, EntityType, JobSource
+from teky.domain.contacts import contact_key
+from teky.domain.enums import ApplicationChannel, ContactKind, EmailStatus, EntityType, JobSource
 from teky.domain.jobs import JobPosting, normalize_company_name, normalize_text
 from teky.ingest.gmail import Mailbox
 from teky.ingest.message import MailMessage
@@ -56,6 +58,15 @@ PHRASES = (
     "your candidacy",
     "not been selected",
     "position has been filled",
+    # A person at the company writing back themselves, often to say "not yet, but later".
+    "reviewed your resume",
+    "your background",
+    "great fit",
+    "good fit",
+    "stay in touch",
+    "keep in touch",
+    "encourage you to apply",
+    "apply again",
 )
 # Each one read costs a model call; a backlog drains over the next runs.
 MAX_PER_RUN = 50
@@ -77,6 +88,21 @@ REJECTION = re.compile(
     r"|position has been filled|your candidacy",
     re.IGNORECASE,
 )
+LATER = re.compile(
+    r"reviewed your (?:resume|application)|your background|(?:great|good|strong) fit"
+    r"|(?:stay|keep) in touch|encourage you to (?:re-?)?apply|apply again|reach (?:back )?out",
+    re.IGNORECASE,
+)
+# Mailboxes nobody writes from in person.
+_ROLE_MAILBOX = re.compile(
+    r"^(?:no-?reply|do-?not-?reply|notifications?|alerts?|jobs|careers|talent|recruiting|"
+    r"recruitment|hiring|hr|info|team|support|mailer|apply|applications?)\b",
+    re.IGNORECASE,
+)
+_RECRUITING_TITLE = re.compile(
+    r"recruit|talent|people|human resources|\bhr\b|sourc|campus|university relations",
+    re.IGNORECASE,
+)
 _TAGS = re.compile(r"<[^>]+>")
 
 SYSTEM = f"""\
@@ -88,17 +114,28 @@ You read one email from the user's inbox and say what it is about one of their j
 - "interview": the company moves the application forward: an invitation to an interview or phone
   screen, a scheduling or booking confirmation for one, or an assessment sent after someone
   reviewed the application. An assessment every applicant gets automatically is "other".
+- "later": a person at the company writes back themselves, likes the application, but it can't
+  go ahead now (the user is still in school, the program starts too soon, the next cohort or
+  session is a better fit) and asks the user to apply again or get back in touch later.
 - "other": anything else, including offers, job alerts, job recommendations and newsletters.
 Give the company and the job title as the email names them, or null for either one it doesn't
-name.
+name. Give sender_title from the sender's signature, or null.
+For "later" only: check_in_on is the day the user should get back in touch, from what the email
+says: the first of the month it names ("around March" next year is YYYY-03-01), a little before
+any application window it gives, or null if it gives no time. note is two or three sentences on
+what they said and asked the user to do, and what they said the hiring team looks for, written
+about the sender in the third person.
 
 {UNTRUSTED_NOTE}"""
 
 
 class ApplicationEmail(BaseModel):
-    kind: Literal["confirmation", "rejection", "interview", "other"]
+    kind: Literal["confirmation", "rejection", "interview", "later", "other"]
     company: str | None = None
     job_title: str | None = None
+    sender_title: str | None = None
+    check_in_on: date | None = None
+    note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +152,18 @@ class Heard:
     # Some never name the role.
     title: str | None
     outcome: ApplicationOutcome
+    sender_title: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Later:
+    """Not now, but get back in touch: from a person at the company, about an application."""
+
+    company: str
+    title: str | None
+    sender_title: str | None
+    check_in_on: date | None
+    note: str | None
 
 
 def mail_url(gmail_id: str) -> str:
@@ -171,14 +220,19 @@ async def import_from_email(
     return recorded
 
 
-async def read_email(message: MailMessage, *, llm: LLM, model: str) -> Applied | Heard | None:
+async def read_email(
+    message: MailMessage, *, llm: LLM, model: str
+) -> Applied | Heard | Later | None:
     body = message.text or _TAGS.sub(" ", message.html or "")
     text = f"{message.sender_name}\n{message.subject}\n{body[:3000]}"
-    readable = (CONFIRMATION, _SENT, REJECTION, PROGRESS)
+    readable = (CONFIRMATION, _SENT, REJECTION, PROGRESS, LATER)
     if not any(pattern.search(text) for pattern in readable):
         return None
-    email = f"From: {message.sender_name} <{message.sender}>\nSubject: {message.subject}\n\n"
-    email += body[:6000]
+    email = f"From: {message.sender_name} <{message.sender}>\nSubject: {message.subject}\n"
+    # "Around March" means nothing without the day it was written.
+    if message.date is not None:
+        email += f"Date: {message.date:%Y-%m-%d}\n"
+    email += "\n" + body[:6000]
     try:
         found = await llm.structured(
             system=SYSTEM,
@@ -194,31 +248,70 @@ async def read_email(message: MailMessage, *, llm: LLM, model: str) -> Applied |
         return None
     company = (found.company or "").strip()[:300]
     title = (found.job_title or "").strip()[:500]
+    sender_title = (found.sender_title or "").strip()[:300] or None
     # The company has to be one the email names, whatever the model made of it.
     if found.kind == "other" or not company or not mentions(email, company):
         return None
-    if found.kind == "rejection":
-        return Heard(company=company, title=title or None, outcome=ApplicationOutcome.REJECTED)
-    if found.kind == "interview":
-        return Heard(company=company, title=title or None, outcome=ApplicationOutcome.INTERVIEW)
+    if found.kind in ("rejection", "interview"):
+        outcome = (
+            ApplicationOutcome.REJECTED
+            if found.kind == "rejection"
+            else ApplicationOutcome.INTERVIEW
+        )
+        return Heard(company, title or None, outcome, sender_title=sender_title)
+    if found.kind == "later":
+        check_in_on = found.check_in_on
+        written = (message.date or datetime.now(UTC)).date()
+        if check_in_on is not None and check_in_on <= written:
+            check_in_on = None
+        note = (found.note or "").strip()[:2000] or None
+        return Later(company, title or None, sender_title, check_in_on, note)
     return Applied(company=company, title=title) if title else None
 
 
 async def _store(
-    session: AsyncSession, message: MailMessage, read: Applied | Heard | None, *, now: datetime
+    session: AsyncSession,
+    message: MailMessage,
+    read: Applied | Heard | Later | None,
+    *,
+    now: datetime,
 ) -> uuid.UUID | None:
+    at = message.date or now
     app = None
+    contact = None
     if isinstance(read, Applied):
-        app = await _record(session, message, read, at=message.date or now)
-    elif isinstance(read, Heard):
-        app = await _hear(session, message, read, at=message.date or now)
+        app = await _record(session, message, read, at=at)
+    elif read is not None:
+        company = await _company_named(session, read.company)
+        if company is None:
+            log.info("outside.answer_unmatched", gmail_id=message.gmail_id)
+        elif isinstance(read, Heard):
+            app = await _hear(session, message, read, company, at=at)
+            contact = await _save_sender(session, message, read, company, at=at)
+        else:
+            later = await _later_application(session, read, company, at=at)
+            contact = await _save_sender(session, message, read, company, at=at)
+            if later is not None:
+                # Still open, as far as Teky knows: "apply again later" is no outcome.
+                record_event(
+                    session,
+                    EntityType.APPLICATION,
+                    later.id,
+                    "later_from_email",
+                    {
+                        "subject": message.subject,
+                        "sender": message.sender,
+                        "gmail_id": message.gmail_id,
+                        "check_in_on": read.check_in_on.isoformat() if read.check_in_on else None,
+                    },
+                )
     await session.execute(
         insert(IngestedEmail)
         .values(
             gmail_id=message.gmail_id,
             source=JobSource.MANUAL,
             received_at=message.date,
-            parsed_count=int(app is not None),
+            parsed_count=int(app is not None or contact is not None),
         )
         .on_conflict_do_nothing(index_elements=[IngestedEmail.gmail_id])
     )
@@ -324,13 +417,9 @@ async def _teky_submitted(session: AsyncSession, company: Company, at: datetime)
 
 
 async def _hear(
-    session: AsyncSession, message: MailMessage, heard: Heard, *, at: datetime
+    session: AsyncSession, message: MailMessage, heard: Heard, company: Company, *, at: datetime
 ) -> Application | None:
     """Mark the application a company answered, Teky's own or one sent outside it."""
-    company = await _company_named(session, heard.company)
-    if company is None:
-        log.info("outside.answer_unmatched", gmail_id=message.gmail_id)
-        return None
     rows = await session.execute(
         select(Application, Job)
         .join(Job, Job.id == Application.job_id)
@@ -345,14 +434,7 @@ async def _hear(
     )
     candidates = [(app, job) for app, job in rows]
     title = normalize_text(heard.title)
-    exact = [app for app, job in candidates if title and normalize_text(job.title) == title]
-    # ATS titles carry extras like "- Quora (Remote)" that the email drops.
-    near = [
-        app
-        for app, job in candidates
-        if title and (title in normalize_text(job.title) or normalize_text(job.title) in title)
-    ]
-    named = exact or near
+    named = _named(candidates, title)
     # An interview only moves one still waiting; a rejection ends anything short of an offer.
     movable = (
         (ApplicationOutcome.NONE,)
@@ -384,6 +466,141 @@ async def _hear(
     )
     log.info("outside.answer_recorded", application_id=str(app.id), outcome=heard.outcome)
     return app
+
+
+def _named(candidates: list[tuple[Application, Job]], title: str) -> list[Application]:
+    if not title:
+        return []
+    exact = [app for app, job in candidates if normalize_text(job.title) == title]
+    # ATS titles carry extras like "- Quora (Remote)" that the email drops.
+    near = [
+        app
+        for app, job in candidates
+        if title in normalize_text(job.title) or normalize_text(job.title) in title
+    ]
+    return exact or near
+
+
+async def _later_application(
+    session: AsyncSession, later: Later, company: Company, *, at: datetime
+) -> Application | None:
+    rows = await session.execute(
+        select(Application, Job)
+        .join(Job, Job.id == Application.job_id)
+        .where(
+            Job.company_id == company.id,
+            Application.status == ApplicationStatus.SUBMITTED,
+            Application.submitted_at <= at,
+        )
+        .order_by(Application.submitted_at.desc())
+    )
+    candidates = [(app, job) for app, job in rows]
+    named = _named(candidates, normalize_text(later.title))
+    if named:
+        return named[0]
+    return candidates[0][0] if candidates else None
+
+
+def _company_domain(domain: str, company: Company) -> bool:
+    labels = domain.split(".")
+    # hyper.co.uk as well as hyper.com and mail.hyper.com.
+    if len(labels) >= 3 and labels[-2] in {"co", "com", "ac", "org", "net"}:
+        label = labels[-3]
+    else:
+        label = labels[-2] if len(labels) >= 2 else ""
+    label = label.replace("-", "")
+    # Short labels turn up inside too many names.
+    return len(label) >= 3 and label in company.normalized_name.replace(" ", "")
+
+
+async def _save_sender(
+    session: AsyncSession,
+    message: MailMessage,
+    read: Heard | Later,
+    company: Company,
+    *,
+    at: datetime,
+) -> Contact | None:
+    """The person who wrote, as a contact at the company: someone the user can write back to."""
+    name = " ".join(message.sender_name.split())[:300]
+    address = message.sender.strip().lower()
+    local, _, domain = address.partition("@")
+    personal = (
+        name
+        and "@" not in name
+        and local
+        and not _ROLE_MAILBOX.match(local)
+        and not _ROLE_MAILBOX.match(name)
+        and _company_domain(domain, company)
+        # "Hyper Solutions Recruiting" is the company, not a person.
+        and not mentions(name, read.company)
+        and not mentions(name, company.name)
+    )
+    if not personal:
+        return None
+    contact = await session.scalar(
+        select(Contact).where(
+            Contact.company_id == company.id, func.lower(Contact.email) == address
+        )
+    )
+    if contact is None:
+        contact = await session.scalar(
+            select(Contact).where(
+                Contact.company_id == company.id, Contact.normalized_name == contact_key(name)
+            )
+        )
+    title = read.sender_title
+    recruiting = title is not None and _RECRUITING_TITLE.search(title) is not None
+    if contact is None:
+        contact = Contact(
+            company_id=company.id,
+            full_name=name,
+            normalized_name=contact_key(name),
+            title=title,
+            kind=ContactKind.RECRUITER if recruiting else ContactKind.OTHER,
+            source="email",
+            confidence=1.0,
+        )
+        session.add(contact)
+    # Whatever the user corrected stays; the email only fills what's missing then.
+    edited = contact.edited_at is not None
+    # They wrote from it, which beats any guess.
+    if not contact.email or not edited:
+        contact.email = address
+        contact.email_status = EmailStatus.VERIFIED
+        contact.email_confidence = 1.0
+    if title and (contact.title is None or not edited):
+        contact.title = title
+    if recruiting and not edited and contact.kind is ContactKind.OTHER:
+        contact.kind = ContactKind.RECRUITER
+    if "email" not in contact.source.split(","):
+        contact.source = ",".join(["email", *filter(None, contact.source.split(","))])[:100]
+    contact.confidence = 1.0
+    if contact.replied_at is None or contact.replied_at < at:
+        contact.replied_at = at
+    event = "saved_from_email"
+    if isinstance(read, Later):
+        if read.check_in_on is not None:
+            contact.check_in_on = read.check_in_on
+            event = "check_in_from_email"
+        if read.note:
+            contact.check_in_note = read.note
+            contact.notes = contact.notes or read.note
+    await session.flush()
+    record_event(
+        session,
+        EntityType.CONTACT,
+        contact.id,
+        event,
+        {
+            "subject": message.subject,
+            "sender": message.sender,
+            "gmail_id": message.gmail_id,
+            "check_in_on": contact.check_in_on.isoformat() if contact.check_in_on else None,
+        },
+    )
+    log.info("outside.contact_saved", contact_id=str(contact.id), company_id=str(company.id))
+    return contact
 
 
 async def _company_named(session: AsyncSession, name: str) -> Company | None:

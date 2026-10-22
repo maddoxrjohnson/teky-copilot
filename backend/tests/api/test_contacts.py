@@ -148,3 +148,18 @@ async def test_renaming_into_an_existing_contact_conflicts(
     other = await add_contact(db, company.id, "J. Doe")
     resp = await client.patch(f"/api/contacts/{other.id}", json={"full_name": "Jane A. Doe"})
     assert resp.status_code == 409
+
+
+async def test_the_user_moves_and_clears_a_check_in(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    company = await upsert_company(db, "Acme")
+    contact = await add_contact(db, company.id, "Jane Doe")
+    url = f"/api/contacts/{contact.id}"
+
+    body = (await client.patch(url, json={"check_in_on": "2027-03-01"})).json()
+    assert (body["check_in_on"], body["check_in_note"]) == ("2027-03-01", None)
+    # Not a correction of who they are, so the next email from them can still fill them in.
+    assert body["edited_at"] is None
+    body = (await client.patch(url, json={"check_in_on": None})).json()
+    assert body["check_in_on"] is None

@@ -218,6 +218,8 @@ export function makeContact(overrides: Partial<RankedContact> = {}): RankedConta
     discovered_at: NOW,
     edited_at: null,
     replied_at: null,
+    check_in_on: null,
+    check_in_note: null,
     created_at: NOW,
     updated_at: NOW,
     rank: 2,

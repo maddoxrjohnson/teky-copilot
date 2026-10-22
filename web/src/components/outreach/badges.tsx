@@ -53,4 +53,5 @@ export const kindLabels: Record<OutreachKind, string> = {
   linkedin_connection_note: "LinkedIn connection note",
   linkedin_message: "LinkedIn message",
   follow_up_email: "Follow-up email",
+  check_in_email: "Check-in email",
 };

@@ -5236,6 +5236,29 @@
             ],
             "title": "Replied At"
           },
+          "check_in_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check In On"
+          },
+          "check_in_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check In Note"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -5268,6 +5291,8 @@
           "discovered_at",
           "edited_at",
           "replied_at",
+          "check_in_on",
+          "check_in_note",
           "created_at",
           "updated_at"
         ],
@@ -5366,6 +5391,29 @@
               }
             ],
             "title": "Notes"
+          },
+          "check_in_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check In On"
+          },
+          "check_in_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check In Note"
           }
         },
         "type": "object",
@@ -7268,7 +7316,8 @@
           "alumni_email",
           "linkedin_connection_note",
           "linkedin_message",
-          "follow_up_email"
+          "follow_up_email",
+          "check_in_email"
         ],
         "title": "OutreachKind"
       },
@@ -8275,6 +8324,29 @@
             ],
             "title": "Replied At"
           },
+          "check_in_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check In On"
+          },
+          "check_in_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check In Note"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -8315,6 +8387,8 @@
           "discovered_at",
           "edited_at",
           "replied_at",
+          "check_in_on",
+          "check_in_note",
           "created_at",
           "updated_at",
           "rank",

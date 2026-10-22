@@ -200,6 +200,8 @@ async def _check_draftable(
 ) -> None:
     if kind is OutreachKind.FOLLOW_UP_EMAIL:
         raise CannotDraft("follow-ups are drafted by Teky once a sent email goes unanswered")
+    if kind is OutreachKind.CHECK_IN_EMAIL:
+        raise CannotDraft("check-ins are drafted by Teky on the day the contact gave")
     job = await session.get_one(Job, app.job_id)
     if contact.company_id != job.company_id:
         raise CannotDraft(f"{contact.full_name} doesn't work at this job's company")
@@ -1260,4 +1262,120 @@ async def draft_due_follow_ups(
             continue
         if follow_up is not None:
             drafted.append(follow_up)
+    return drafted
+
+
+# Check-ins
+
+
+async def due_check_ins(
+    session: AsyncSession, *, prefs: Preferences, now: datetime | None = None
+) -> list[uuid.UUID]:
+    today = _local_day(now or datetime.now(UTC), prefs.zone)
+    rows = await session.scalars(
+        select(Contact.id).where(
+            Contact.check_in_on <= today,
+            Contact.email.is_not(None),
+            Contact.email_status != EmailStatus.INVALID,
+        )
+    )
+    return list(rows)
+
+
+async def _check_in_application(session: AsyncSession, contact: Contact) -> Application | None:
+    # What they wrote back about, for the role and the resume facts: the latest one sent there.
+    return await session.scalar(
+        select(Application)
+        .join(Job, Job.id == Application.job_id)
+        .where(
+            Job.company_id == contact.company_id,
+            Application.submitted_at.is_not(None),
+        )
+        .order_by(Application.submitted_at.desc())
+        .limit(1)
+    )
+
+
+async def draft_check_in(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    contact_id: uuid.UUID,
+    *,
+    llm: LLM,
+    master: MasterResume,
+    settings: Settings,
+    prefs: Preferences,
+) -> uuid.UUID | None:
+    kind = OutreachKind.CHECK_IN_EMAIL
+    async with sessionmaker() as session:
+        contact = await session.get_one(Contact, contact_id)
+        due_on = contact.check_in_on
+        if due_on is None:
+            return None
+        _check_reachable(contact, kind)
+        app = await _check_in_application(session, contact)
+        brief = await _brief(
+            session,
+            contact,
+            kind,
+            app=app,
+            master=master,
+            settings=settings,
+            earlier=Earlier(None, contact.check_in_note) if contact.check_in_note else None,
+        )
+    result = await write_outreach(
+        llm,
+        master,
+        brief,
+        model=settings.llm_model_smart,
+        note_chars=prefs.outreach.connection_note_chars,
+    )
+    async with sessionmaker() as session, session.begin():
+        contact = await session.get_one(Contact, contact_id, with_for_update=True)
+        # Moved or cleared while the model was writing.
+        if contact.check_in_on != due_on:
+            return None
+        _check_reachable(contact, kind)
+        contact.check_in_on = None
+        draft = OutreachDraft(
+            contact_id=contact.id,
+            application_id=app.id if app is not None else None,
+            channel=channel_for(kind),
+            kind=kind,
+        )
+        _address(draft, contact)
+        draft = await _store(session, draft, result)
+        company = await session.get_one(Company, contact.company_id)
+        reason = (
+            f"it's time to get back in touch with {contact.full_name} at {company.name}, as they "
+            "asked; the email is drafted and waiting for your review"
+        )
+        await _attention(session, draft, reason, dedupe_key=f"check-in:{contact.id}:{due_on}")
+        return draft.id
+
+
+async def draft_due_check_ins(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    *,
+    llm: LLM,
+    master: MasterResume,
+    settings: Settings,
+    prefs: Preferences,
+    now: datetime | None = None,
+) -> list[uuid.UUID]:
+    async with sessionmaker() as session:
+        due = await due_check_ins(session, prefs=prefs, now=now)
+    drafted = []
+    for contact_id in due:
+        try:
+            draft_id = await draft_check_in(
+                sessionmaker, contact_id, llm=llm, master=master, settings=settings, prefs=prefs
+            )
+        except CannotDraft as exc:
+            log.info("outreach.check_in_skipped", contact_id=str(contact_id), reason=str(exc))
+            continue
+        except Exception:
+            log.exception("outreach.check_in_failed", contact_id=str(contact_id))
+            continue
+        if draft_id is not None:
+            drafted.append(draft_id)
     return drafted

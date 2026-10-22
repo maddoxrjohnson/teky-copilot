@@ -1365,6 +1365,10 @@ export interface components {
       edited_at: string | null;
       /** Replied At */
       replied_at: string | null;
+      /** Check In On */
+      check_in_on: string | null;
+      /** Check In Note */
+      check_in_note: string | null;
       /**
        * Created At
        * Format: date-time
@@ -1392,6 +1396,10 @@ export interface components {
       email_status?: components["schemas"]["EmailStatus"] | null;
       /** Notes */
       notes?: string | null;
+      /** Check In On */
+      check_in_on?: string | null;
+      /** Check In Note */
+      check_in_note?: string | null;
     };
     /** CopilotMe */
     CopilotMe: {
@@ -2243,7 +2251,8 @@ export interface components {
       | "alumni_email"
       | "linkedin_connection_note"
       | "linkedin_message"
-      | "follow_up_email";
+      | "follow_up_email"
+      | "check_in_email";
     /**
      * OutreachStatus
      * @enum {string}
@@ -2662,6 +2671,10 @@ export interface components {
       edited_at: string | null;
       /** Replied At */
       replied_at: string | null;
+      /** Check In On */
+      check_in_on: string | null;
+      /** Check In Note */
+      check_in_note: string | null;
       /**
        * Created At
        * Format: date-time

@@ -28,6 +28,8 @@ class OutreachKind(StrEnum):
     LINKEDIN_CONNECTION_NOTE = "linkedin_connection_note"
     LINKEDIN_MESSAGE = "linkedin_message"
     FOLLOW_UP_EMAIL = "follow_up_email"
+    # Back in touch with someone who asked for it, on the day they gave.
+    CHECK_IN_EMAIL = "check_in_email"
 
 
 LINKEDIN_KINDS = frozenset({OutreachKind.LINKEDIN_CONNECTION_NOTE, OutreachKind.LINKEDIN_MESSAGE})
