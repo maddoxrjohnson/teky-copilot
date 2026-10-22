@@ -27,6 +27,8 @@ CHOICE_KINDS = frozenset({"select", "radio", "checkbox", "combobox"})
 
 _REQUIRED_MARK = re.compile(r"\s*(?:[*✱]+|\(required\))\s*$", re.IGNORECASE)
 _SCRIPT = Path(__file__).with_name("extract_fields.js")
+# Clicking one of these sends the form it belongs to.
+SUBMITS_JS = "el => el.tagName === 'BUTTON' && el.type === 'submit' && !!el.form"
 
 
 class FormField(Schema):
@@ -113,6 +115,8 @@ async def _probe_options(page: Page, key: str, timeout_ms: float) -> list[str]:
     # Phone widgets keep a hidden country listbox on the page, so only a shown one counts.
     shown = page.locator("[role=listbox]:visible [role=option]").first
     try:
+        if await control.evaluate(SUBMITS_JS):
+            return []
         await control.click(timeout=timeout_ms)
         try:
             await shown.wait_for(timeout=timeout_ms)

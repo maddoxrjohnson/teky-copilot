@@ -25,7 +25,7 @@ from teky.apply.adapters.base import (
 from teky.apply.answers import Answer, Documents, FileRef, pick_option
 from teky.apply.browser import pause, untraced
 from teky.apply.escalation import CONFIRMATION, read_signals
-from teky.apply.form import FormField, clean, close_menus, extract_fields
+from teky.apply.form import SUBMITS_JS, FormField, clean, close_menus, extract_fields
 
 log = structlog.get_logger()
 
@@ -101,8 +101,6 @@ _FILLABLE = (
     "input:not([type=hidden], [type=submit], [type=button], [type=reset], [type=image]):visible,"
     " select:visible, textarea:visible"
 )
-# Clicking one of these sends the form it belongs to.
-SUBMITS_JS = "el => el.tagName === 'BUTTON' && el.type === 'submit' && !!el.form"
 
 
 @dataclass
@@ -426,6 +424,8 @@ class GenericAdapter:
             await control.click()
 
     async def _pick(self, page: Page, control: Locator, option: str) -> None:
+        if await control.evaluate(SUBMITS_JS):
+            raise FillError("opening it would send the form, so it's left to a person")
         await control.click()
         menu = _open_menu(page)
         try:

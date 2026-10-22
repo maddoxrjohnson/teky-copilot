@@ -5,8 +5,8 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
-from teky.apply.adapters.generic import CLOSED_POSTING, SUBMITS_JS, GenericAdapter
-from teky.apply.form import FormField, clean
+from teky.apply.adapters.generic import CLOSED_POSTING, GenericAdapter
+from teky.apply.form import SUBMITS_JS, FormField, clean
 
 
 def _host(url: str) -> str:

@@ -847,3 +847,22 @@ async def test_a_wrong_code_leaves_the_code_step_up(page: Page) -> None:
     await adapter.enter_code(page, "WRONGxx1")
     result = await adapter.submit(page, after_code=True)
     assert (result.confirmed, result.blocker) == (False, CODE_REQUESTED)
+
+
+@pytest.mark.browser
+async def test_a_dropdown_that_would_submit_its_form_is_not_picked_from(page: Page) -> None:
+    await page.set_content(
+        """<form onsubmit="window.sent = true; return false">
+          <label for=a>Country</label><button id=a aria-haspopup=listbox>Select One</button>
+        </form>"""
+    )
+    field = FormField(key="#a", label="Country", kind="combobox", options=["Canada"])
+    report = await GenericAdapter(pace=no_pause).fill(
+        page,
+        [Answer(field_key="#a", value="Canada", source="profile", confidence=1)],
+        Documents(),
+        fields=[field],
+    )
+
+    assert not report.ok
+    assert await page.evaluate("() => !!window.sent") is False
