@@ -360,10 +360,13 @@ function AnswerRow({
           {field.label}
         </span>
         {field.required && (
-          <span className="text-muted-foreground" aria-label="required">
-            {" "}
-            *
-          </span>
+          <>
+            <span className="text-muted-foreground" aria-hidden>
+              {" "}
+              *
+            </span>
+            <span className="sr-only"> (required)</span>
+          </>
         )}
         {field.help_text && (
           <span className="text-muted-foreground block text-xs">{field.help_text}</span>

@@ -73,6 +73,18 @@ describe("FormPanel", () => {
     );
   });
 
+  it("marks required questions in words for screen readers", async () => {
+    const { app } = seed();
+    renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    const cell = within(row("First Name")).getAllByRole("cell")[0];
+    expect(cell).toHaveTextContent("First Name * (required)");
+    expect(within(cell).getByText("*")).toHaveAttribute("aria-hidden", "true");
+    expect(within(cell).getByText("(required)")).toHaveClass("sr-only");
+    expect(within(row("Why Acme?")).queryByText("(required)")).not.toBeInTheDocument();
+  });
+
   it("shows the dry run and blockers banners", async () => {
     const { app } = seed();
     renderWithProviders(<FormPanel application={app} />);
