@@ -28,6 +28,10 @@ work_authorization:
   authorized_us: true
   needs_sponsorship_now: false
   needs_sponsorship_future: false
+  # Optional. The fit score uses them for roles that need a clearance.
+  us_citizen: true
+  # none | willing | secret | top_secret
+  clearance: willing
 
 earliest_start: 2026-06-01
 willing_to_relocate: true

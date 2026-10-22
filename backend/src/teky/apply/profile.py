@@ -44,10 +44,16 @@ class Links(Schema):
     portfolio: str | None = None
 
 
+Clearance = Literal["none", "willing", "secret", "top_secret"]
+
+
 class WorkAuthorization(Schema):
     authorized_us: bool
     needs_sponsorship_now: bool
     needs_sponsorship_future: bool
+    # Most clearance roles need a citizen; "willing" means able and happy to get one.
+    us_citizen: bool | None = None
+    clearance: Clearance | None = None
 
 
 class SalaryRange(Schema):

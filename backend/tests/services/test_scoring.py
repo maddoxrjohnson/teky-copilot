@@ -1,13 +1,20 @@
 import pytest
 
+from teky.apply.profile import load_profile
 from teky.db.models import Job
 from teky.domain.enums import Workplace
 from teky.llm.fake import FakeLLM
 from teky.llm.untrusted import UNTRUSTED_NOTE
 from teky.preferences import ExcludedKeywords, Preferences
 from teky.resume.models import load_master
-from teky.services.scoring import FitScore, describe_candidate, prefilter, score_fit
-from tests.resume.canned import MASTER
+from teky.services.scoring import (
+    FitScore,
+    describe_candidate,
+    describe_preferences,
+    prefilter,
+    score_fit,
+)
+from tests.resume.canned import FIXTURES, MASTER
 
 PREFS = Preferences(
     titles=["Software Engineer"],
@@ -94,3 +101,39 @@ async def test_score_fit_sends_preferences_candidate_and_posting() -> None:
         in (call.messages[0]["content"])
     )
     assert UNTRUSTED_NOTE in call.system
+
+
+def test_the_candidate_includes_citizenship_and_clearance() -> None:
+    profile = load_profile(FIXTURES / "profile.yaml")
+    auth = profile.work_authorization.model_copy(
+        update={"us_citizen": True, "clearance": "willing"}
+    )
+    described = describe_candidate(
+        load_master(MASTER), profile.model_copy(update={"work_authorization": auth})
+    )
+
+    assert "US citizen" in described
+    assert "Authorized to work in the US without sponsorship" in described
+    assert "Clearance: no security clearance yet; willing to get one" in described
+    # Without the answers, nothing is claimed either way.
+    assert "citizen" not in describe_candidate(load_master(MASTER), profile)
+
+
+def test_preferences_say_where_most_and_whether_travel_suits() -> None:
+    prefs = PREFS.model_copy(update={"locations": ["Columbus, OH", "Virginia"], "travel_ok": True})
+    described = describe_preferences(prefs)
+
+    assert "Locations, most wanted first: Columbus, OH, Virginia" in described
+    assert "Travel: fine" in described
+    assert "Travel" not in describe_preferences(PREFS)
+
+
+async def test_the_scorer_is_told_how_to_weigh_skills_clearances_and_places() -> None:
+    llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
+    await score_fit(
+        llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="Initech"
+    )
+    (call,) = llm.calls
+    assert "never treat a listed skill as missing" in call.system
+    assert 'meets "able to obtain a clearance"' in call.system
+    assert "Locations are in order of preference" in call.system

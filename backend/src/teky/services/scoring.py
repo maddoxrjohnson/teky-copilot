@@ -2,6 +2,7 @@ import re
 
 from pydantic import BaseModel, Field
 
+from teky.apply.profile import Profile
 from teky.ats.resolver import location_agreement
 from teky.db.models import Job
 from teky.domain.enums import Workplace
@@ -25,8 +26,17 @@ have.
 - below 0.5: a different field, a level well above theirs, or requirements they clearly miss.
 
 reasons: the few facts that decided the score. red_flags: anything that would make applying a \
-waste of time, such as required years of experience, a clearance, an unpaid role or a location \
-they can't work from. Judge only from what the posting says; leave red_flags empty if none.
+waste of time, such as required years of experience, an unpaid role or a location they can't \
+work from. Judge only from what the posting says; leave red_flags empty if none.
+
+How to read the candidate:
+- A skill they list is one they know well. One they used in a job counts for more, but never treat \
+a listed skill as missing.
+- A clearance requirement is only a problem if they can't meet it: a US citizen willing to get \
+one meets "able to obtain a clearance"; a clearance the role needs them to hold already, which \
+they don't, is a gap.
+- Locations are in order of preference. The first is where they most want to be; the others \
+are acceptable and cost a little, never a red flag.
 
 PREFERENCES
 {preferences}
@@ -84,8 +94,11 @@ def describe_preferences(prefs: Preferences) -> str:
     places = ", ".join(prefs.locations) or "anywhere"
     lines = [
         f"Target titles: {', '.join(prefs.titles)}",
-        f"Locations: {places}; remote {'welcome' if prefs.remote_ok else 'not wanted'}",
+        f"Locations, most wanted first: {places}; remote "
+        + ("welcome" if prefs.remote_ok else "not wanted"),
     ]
+    if prefs.travel_ok is not None:
+        lines.append("Travel: " + ("fine" if prefs.travel_ok else "not wanted"))
     if prefs.keywords:
         lines.append(f"Interested in: {', '.join(prefs.keywords)}")
     avoid = [*prefs.excluded_keywords.title, *prefs.excluded_keywords.anywhere]
@@ -94,8 +107,24 @@ def describe_preferences(prefs: Preferences) -> str:
     return "\n".join(lines)
 
 
-def describe_candidate(master: MasterResume) -> str:
+_CLEARANCE = {
+    "none": "no security clearance, and not seeking one",
+    "willing": "no security clearance yet; willing to get one",
+    "secret": "holds an active Secret clearance",
+    "top_secret": "holds an active Top Secret clearance",
+}
+
+
+def describe_candidate(master: MasterResume, profile: Profile | None = None) -> str:
     lines = [f"{school.degree}, {school.school} ({school.end})" for school in master.education]
+    if profile is not None:
+        auth = profile.work_authorization
+        if auth.us_citizen is not None:
+            lines.append("US citizen" if auth.us_citizen else "Not a US citizen")
+        if auth.authorized_us and not (auth.needs_sponsorship_now or auth.needs_sponsorship_future):
+            lines.append("Authorized to work in the US without sponsorship")
+        if auth.clearance is not None:
+            lines.append(f"Clearance: {_CLEARANCE[auth.clearance]}")
     lines += [f"{e.role} at {e.org} ({e.start} to {e.end})" for e in master.experience]
     lines += [
         f"Project: {p.name}" + (f" ({', '.join(p.tech)})" if p.tech else "")

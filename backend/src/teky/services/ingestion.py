@@ -12,6 +12,7 @@ from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, u
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
+from teky.apply.profile import Profile, ProfileError, load_profile
 from teky.ats import (
     AtsJob,
     Found,
@@ -247,6 +248,14 @@ async def _exclusive(sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIte
 type BoardKey = tuple[AtsProvider, str, str | None]
 
 
+def _profile(settings: Settings) -> Profile | None:
+    # Citizenship and clearance sharpen the fit score, but scoring works without them.
+    try:
+        return load_profile(settings.profile_path)
+    except ProfileError:
+        return None
+
+
 class _Run:
     def __init__(
         self,
@@ -266,7 +275,7 @@ class _Run:
         self.queue = queue
         self.settings = settings
         self.prefs = prefs
-        self.candidate = describe_candidate(master)
+        self.candidate = describe_candidate(master, _profile(settings))
         self.report = report
         self.counts = report.counts
         self.boards: dict[BoardKey, list[AtsJob]] = {}

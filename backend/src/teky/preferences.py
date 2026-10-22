@@ -62,8 +62,10 @@ class Preferences(Schema):
     titles: list[str] = Field(min_length=1)
     keywords: list[str] = []
     excluded_keywords: ExcludedKeywords = ExcludedKeywords()
+    # Most wanted first; the rest are fine, just less so.
     locations: list[str] = []
     remote_ok: bool = True
+    travel_ok: bool | None = None
     min_fit_score: float = Field(0.6, ge=0.0, le=1.0)
     daily_caps: DailyCaps = DailyCaps()
     outreach: Outreach = Outreach()
