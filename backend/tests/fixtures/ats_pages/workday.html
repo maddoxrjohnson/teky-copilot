@@ -298,6 +298,10 @@
       async function signIn(route, body) {
         const answer = await api(route, body);
         state.errors = [];
+        if (state.config.back_to_choices) {
+          state.auth = "chooser";
+          return renderFlow();
+        }
         if (answer.verify) {
           state.auth = "signin";
           state.notice = `Verify your account. We sent a verification email to ${body.email}. Click the link in it to verify your account, then sign in.`;

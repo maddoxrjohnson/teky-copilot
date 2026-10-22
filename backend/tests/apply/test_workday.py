@@ -544,6 +544,19 @@ async def test_a_refused_sign_in_goes_to_a_person(tenant: Tenant) -> None:
     assert tenant.ats.workday.created == []
 
 
+async def test_a_sign_in_answered_with_the_choices_again_says_so(tenant: Tenant) -> None:
+    tenant.page_timeout_ms = 3000
+    tenant.ats.workday.slow_sign_in = True
+    tenant.ats.workday.back_to_choices = True
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert tenant.app.failure_reason == (
+        f"{SIGN_IN_FAILED}: Workday went back to its sign-in choices"
+    )
+    assert tenant.ats.workday.submitted == []
+
+
 async def test_a_job_already_applied_for_is_left_alone(tenant: Tenant) -> None:
     tenant.ats.workday.verify = False
     tenant.ats.workday.accounts[EMAIL] = {"password": "unused", "verified": True}

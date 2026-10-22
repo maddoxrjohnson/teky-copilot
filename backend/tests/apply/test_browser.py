@@ -1,7 +1,12 @@
+import asyncio
+from pathlib import Path
+from typing import cast
+
 import pytest
-from playwright.async_api import Browser, FilePayload, Page
+from playwright.async_api import Browser, BrowserContext, FilePayload, Page
 from playwright.async_api import Error as PlaywrightError
 
+from teky.apply import browser
 from teky.apply.answers import Documents, DraftAnswer, DraftAnswers, JobContext, map_answers
 from teky.apply.browser import new_context, resolver_rules, show_window
 from teky.apply.escalation import PageSignals, Reason, decide, read_signals
@@ -284,3 +289,31 @@ async def test_a_window_is_given_a_real_size(browser: Browser) -> None:
         assert window["bounds"]["height"] >= 800
     finally:
         await context.close()
+
+
+async def test_a_page_that_never_answers_stays_out_of_the_trace(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(browser, "_RESUME_CHECK_S", 0.1)
+    started: list[bool] = []
+
+    class Tracing:
+        async def start(self, **_: object) -> None:
+            started.append(True)
+
+    class Context:
+        tracing = Tracing()
+
+    class StuckPage:
+        def is_closed(self) -> bool:
+            return False
+
+        async def evaluate(self, *_: object) -> bool:
+            await asyncio.Event().wait()
+            return False
+
+    trace = browser._Trace(cast(BrowserContext, Context()), tmp_path / "trace")
+    await asyncio.wait_for(trace.resume(cast(Page, StuckPage())), timeout=5)
+
+    assert not trace.recording
+    assert started == []

@@ -196,6 +196,9 @@ _SHOWS_JS = """(secrets) => {
 }"""
 
 
+_RESUME_CHECK_S = 10.0
+
+
 @dataclass
 class _Trace:
     """A session's Playwright trace, recorded in parts around what must stay out of it."""
@@ -220,10 +223,12 @@ class _Trace:
         if self.recording or page.is_closed():
             return
         try:
-            if await page.evaluate(_SHOWS_JS, self.secrets):
-                log.info("apply.trace_left_off")
-                return
-        except PlaywrightError:
+            # A page stuck mid-navigation never answers; it stays out of the trace too.
+            async with asyncio.timeout(_RESUME_CHECK_S):
+                if await page.evaluate(_SHOWS_JS, self.secrets):
+                    log.info("apply.trace_left_off")
+                    return
+        except (PlaywrightError, TimeoutError):
             return
         await self.start()
 

@@ -121,6 +121,7 @@ _AUTH_TEXT_JS = """() => {
     el.checkVisibility());
   return box ? box.innerText : null;
 }"""
+NO_ANSWER = "Workday gave no answer"
 _STEP_TITLE_JS = """el => {
   const labels = [...el.querySelectorAll("label")].map((l) => l.textContent.trim());
   const named = labels.filter((t) => t && !/^(current )?step \\d+ of \\d+$/i.test(t));
@@ -332,6 +333,24 @@ class WorkdayAdapter(GenericAdapter):
         await (overlay if await overlay.count() else page.locator(button)).first.click()
 
     async def _auth_outcome(self, page: Page) -> str:
+        # A page stuck mid-navigation never answers a check, so the wait as a whole is bounded.
+        try:
+            async with asyncio.timeout(self.page_timeout_ms / 1000 + 5):
+                state = await self._await_auth(page)
+        except TimeoutError:
+            state = NO_ANSWER
+        if state == NO_ANSWER and await self._shows(page, page.locator(_EMAIL_SIGN_IN)):
+            return "Workday went back to its sign-in choices"
+        return state
+
+    async def _shows(self, page: Page, target: Locator) -> bool:
+        try:
+            async with asyncio.timeout(5):
+                return bool(await target.count())
+        except (PlaywrightError, TimeoutError):
+            return False
+
+    async def _await_auth(self, page: Page) -> str:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.page_timeout_ms / 1000
         while True:
@@ -351,7 +370,7 @@ class WorkdayAdapter(GenericAdapter):
                     if errors:
                         return "; ".join(errors)
             if loop.time() >= deadline:
-                return "Workday gave no answer"
+                return NO_ANSWER
             await asyncio.sleep(0.25)
         # Signed in either way; if the first page never finishes drawing, fields() says so.
         with contextlib.suppress(StepError):
