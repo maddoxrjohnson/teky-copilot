@@ -145,8 +145,9 @@ function titleElement(jobId: string | null): Candidate | null {
   const own = jobId
     ? visible("a[href*='/jobs/view/']").filter((a) => jobIdIn(a.getAttribute("href")) === jobId)
     : [];
-  const named = visible(TITLE).flatMap(candidatesIn);
-  const found = named.length ? named : [...own, ...visible("h1")].flatMap(candidatesIn);
+  // Other extensions draw their own banners on the page; only the job's own links are sure.
+  const tiers = [visible(TITLE), own, visible("h1")].map((els) => els.flatMap(candidatesIn));
+  const found = tiers.find((tier) => tier.length) ?? [];
   return found.reduce<Candidate | null>(
     (best, c) => (best && best.size >= c.size ? best : c),
     null,

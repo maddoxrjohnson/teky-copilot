@@ -130,6 +130,16 @@ async def send_listing(session: AsyncSession, listing: Listing, *, pairing_id: u
     return await _from_apply_page(session, listing, pairing_id=pairing_id)
 
 
+async def _titled_by_extension(session: AsyncSession, job: Job) -> bool:
+    """Nothing but an earlier read of a listing page named this job, so a newer read wins."""
+    if job.ats_job_id is not None:
+        return False
+    raws = await session.scalars(
+        select(JobSourceRecord.raw).where(JobSourceRecord.job_id == job.id)
+    )
+    return all("gmail_id" not in raw for raw in raws)
+
+
 def _board_listing(url: str) -> tuple[JobSource, str] | None:
     key = listing_key(url)
     if key is None:
@@ -186,7 +196,7 @@ async def _from_board(
         known = known or await find_job(session, posting)
         job = await upsert_job_from_source(session, posting)
         created = known is None or known.id != job.id
-        if not_a_title(job.title):
+        if not_a_title(job.title) or await _titled_by_extension(session, job):
             job.title = title
     elif record is not None:
         job = await session.get_one(Job, record.job_id)

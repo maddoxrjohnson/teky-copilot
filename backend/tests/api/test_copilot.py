@@ -477,6 +477,41 @@ class TestSendingAJobTekyLacks:
         ]
         assert queue.jobs == {f"rescore:{job.id}": ("rescore_job", (str(job.id),))}
 
+    async def test_a_newer_read_renames_a_job_only_a_listing_page_named(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        misread = sent_page(title="Good Match, Continue to Make it Unmissable.")
+        first = await client.post("/api/copilot/jobs", headers=auth(token), json=misread)
+        again = await client.post("/api/copilot/jobs", headers=auth(token), json=sent_page())
+        assert again.json()["job_id"] == first.json()["job_id"]
+        assert again.json()["title"] == "Backend Engineer, New Grad"
+
+    async def test_an_alerts_title_stands_whatever_the_page_reads(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        listing = f"https://www.linkedin.com/jobs/view/{LINKEDIN_ID}/"
+        job = await upsert_job_from_source(
+            db,
+            posting(
+                company_name="Lumen Freight",
+                title="Platform Engineer",
+                apply_url=listing,
+                source=JobSource.LINKEDIN,
+                external_id=LINKEDIN_ID,
+                url=listing,
+                description=DESCRIPTION,
+                raw={"gmail_id": "alert-1", "subject": "New jobs", "confidence": "high"},
+            ),
+        )
+        await db.commit()
+        resp = await client.post(
+            "/api/copilot/jobs",
+            headers=auth(token),
+            json=sent_page(url=listing, title="Something Else", company="Lumen Freight"),
+        )
+        assert resp.json()["job_id"] == str(job.id)
+        assert resp.json()["title"] == "Platform Engineer"
+
     @pytest.mark.parametrize("misread", ["$100.8K/yr - $151.2K/yr", "Full-time"])
     async def test_a_pay_line_or_label_read_as_the_title_is_never_kept(
         self, client: httpx.AsyncClient, db: AsyncSession, token: str, misread: str

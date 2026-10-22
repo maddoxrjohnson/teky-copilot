@@ -150,6 +150,14 @@ describe("listingTitleCompany", () => {
     expect(listingTitleCompany(SEARCH).title).toBe("Data Engineer");
   });
 
+  it("passes over another extension's banner for the job's own link", () => {
+    document.body.innerHTML = `<section><div><a href="/company/ibm/">IBM</a>
+      <h1 style="font-size: 28px">Good Match, Continue to Make it Unmissable.</h1>
+      <a href="/jobs/view/4012345678/" style="font-size: 24px">Entry Level Software Developer 2027 - Durham</a>
+    </div></section>`;
+    expect(listingTitleCompany(SEARCH).title).toBe("Entry Level Software Developer 2027 - Durham");
+  });
+
   it("never takes the company of another job in the list", () => {
     document.body.innerHTML = `<ul>
       <li><a href="/jobs/view/4099999999/">Data Analyst</a><a href="/company/other/">Other Co</a></li>
