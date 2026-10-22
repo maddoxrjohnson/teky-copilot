@@ -13,7 +13,7 @@ from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
 
 import structlog
-from sqlalchemy import ColumnElement, exists, func, or_, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
@@ -24,6 +24,7 @@ from teky.db.models import (
     Application,
     Company,
     Contact,
+    Event,
     Job,
     OAuthCredential,
     OutreachDraft,
@@ -1283,15 +1284,28 @@ async def due_check_ins(
 
 
 async def _check_in_application(session: AsyncSession, contact: Contact) -> Application | None:
-    # What they wrote back about, for the role and the resume facts: the latest one sent there.
+    """The application their "get back in touch" email was about, for the role and the resume
+    facts. The newest one at the company could be another role entirely, so none at all when
+    the email named none Teky could tell."""
+    about = or_(
+        Event.payload["contact_id"].astext == str(contact.id),
+        # Recorded before the contact was kept on the event.
+        and_(
+            Event.payload["contact_id"].astext.is_(None),
+            func.lower(Event.payload["sender"].astext) == func.lower(contact.email),
+        ),
+    )
     return await session.scalar(
         select(Application)
+        .join(Event, Event.entity_id == Application.id)
         .join(Job, Job.id == Application.job_id)
         .where(
+            Event.entity_type == EntityType.APPLICATION,
+            Event.kind == "later_from_email",
             Job.company_id == contact.company_id,
-            Application.submitted_at.is_not(None),
+            about,
         )
-        .order_by(Application.submitted_at.desc())
+        .order_by(Event.created_at.desc(), Event.id.desc())
         .limit(1)
     )
 

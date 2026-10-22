@@ -17,6 +17,7 @@ from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import (
     ContactKind,
     EmailStatus,
+    EntityType,
     NotificationKind,
     OutreachChannel,
     ReviewStatus,
@@ -28,6 +29,7 @@ from teky.network.drafting import Writing
 from teky.preferences import DailyCaps, Outreach, Preferences
 from teky.resume.models import MasterResume, load_master
 from teky.services import outreach
+from teky.services.events import record_event
 from teky.services.outreach import (
     CannotDraft,
     DraftLocked,
@@ -792,6 +794,16 @@ CHECK_IN = (
 CHECK_IN_NOTE = "Ada said to apply for the June 2027 session and email her around March."
 
 
+def later_from(
+    db: AsyncSession, app: Application, contact: Contact, *, recorded_before: bool = False
+) -> None:
+    payload = {"sender": "Ada@acme.dev", "gmail_id": "l1"}
+    # Older events name only the sender.
+    if not recorded_before:
+        payload["contact_id"] = str(contact.id)
+    record_event(db, EntityType.APPLICATION, app.id, "later_from_email", payload)
+
+
 class TestCheckIns:
     async def check_in(self, h: Harness, at: datetime) -> tuple[list[uuid.UUID], FakeLLM]:
         llm = FakeLLM({"Writing": [writing(CHECK_IN, "Checking back in")]})
@@ -804,6 +816,7 @@ class TestCheckIns:
         s = await setup(h.db, check_in_on=date(2026, 10, 21), check_in_note=CHECK_IN_NOTE)
         s.app.status = ApplicationStatus.SUBMITTED
         s.app.submitted_at = NOW - timedelta(days=30)
+        later_from(h.db, s.app, s.contact)
         await h.db.flush()
         # Still the 20th in New York.
         evening = datetime(2026, 10, 21, 2, tzinfo=UTC)
@@ -829,6 +842,36 @@ class TestCheckIns:
         assert note.payload["draft_id"] == str(draft.id)
         # Drafted once; the date is used up.
         assert (await self.check_in(h, NOW + timedelta(days=2)))[0] == []
+
+    @pytest.mark.parametrize("recorded_before", [False, True])
+    async def test_the_check_in_is_about_the_role_their_email_was_about(
+        self, h: Harness, recorded_before: bool
+    ) -> None:
+        s = await setup(h.db, check_in_on=date(2026, 10, 21), check_in_note=CHECK_IN_NOTE)
+        s.app.status = ApplicationStatus.SUBMITTED
+        s.app.submitted_at = NOW - timedelta(days=30)
+        later_from(h.db, s.app, s.contact, recorded_before=recorded_before)
+        job = await make_job(h.db, "Data Engineer", company=s.company)
+        newer = await make_application(h.db, job, ApplicationStatus.SUBMITTED)
+        newer.submitted_at = NOW - timedelta(days=2)
+        await h.db.flush()
+
+        [draft_id], _ = await self.check_in(h, NOW + timedelta(days=1))
+
+        draft = await h.db.get_one(OutreachDraft, draft_id)
+        assert draft.application_id == s.app.id
+
+    async def test_a_check_in_from_an_email_about_no_known_role_names_none(
+        self, h: Harness
+    ) -> None:
+        s = await setup(h.db, check_in_on=date(2026, 10, 21), check_in_note=CHECK_IN_NOTE)
+        s.app.status = ApplicationStatus.SUBMITTED
+        s.app.submitted_at = NOW - timedelta(days=30)
+        await h.db.flush()
+
+        [draft_id], _ = await self.check_in(h, NOW + timedelta(days=1))
+
+        assert (await h.db.get_one(OutreachDraft, draft_id)).application_id is None
 
     async def test_a_check_in_needs_an_address(self, h: Harness) -> None:
         await setup(h.db, email=None, check_in_on=date(2026, 10, 1))
