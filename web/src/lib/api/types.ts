@@ -48,6 +48,7 @@ export type Fact = Schemas["Fact"];
 export type Preferences = Schemas["Preferences"];
 export type AppSettings = Schemas["SettingsOut"];
 export type GmailStatus = Schemas["GmailStatusOut"];
+export type AtsAccount = Schemas["AtsAccountOut"];
 export type CopilotPairing = Schemas["PairingOut"];
 export type CopilotPairingCreated = Schemas["PairingCreated"];
 export type CopilotQueued = Schemas["QueuedApplication"];

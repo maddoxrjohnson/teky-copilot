@@ -1,7 +1,10 @@
+import uuid
 from datetime import datetime
 
 from pydantic import BaseModel
 
+from teky.api.schemas.common import ORMModel
+from teky.domain.enums import AtsProvider
 from teky.preferences import DailyCaps, Outreach
 
 
@@ -44,3 +47,21 @@ class SettingsOut(BaseModel):
     # Why outreach email can't go out right now (Gmail not connected or not allowed to send).
     gmail_send_blocker: str | None
     gmail: GmailStatusOut
+
+
+class AtsAccountOut(ORMModel):
+    """An account Teky made on a company's ATS. The password is only ever sent on its own,
+    when someone asks to see it."""
+
+    id: uuid.UUID
+    # The company's Workday site, like cvshealth.wd1.myworkdayjobs.com.
+    tenant: str
+    provider: AtsProvider
+    email: str
+    created_at: datetime
+    verified_at: datetime | None
+    last_used_at: datetime | None
+
+
+class AtsPasswordOut(BaseModel):
+    password: str

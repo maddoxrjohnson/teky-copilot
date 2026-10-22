@@ -1,13 +1,17 @@
+import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Response, status
 from pydantic import SecretStr
 
 from teky.api.deps import SessionDep, SettingsDep
+from teky.api.errors import Conflict, NotFound
 from teky.api.schemas.common import ErrorBody
-from teky.api.schemas.settings import GmailStatusOut, SettingsOut
+from teky.api.schemas.settings import AtsAccountOut, AtsPasswordOut, GmailStatusOut, SettingsOut
 from teky.config import secret_value
+from teky.ingest.tokens import TokenCipher, TokenStoreError
 from teky.preferences import Preferences, PreferencesError, load_preferences
+from teky.services.ats_accounts import list_accounts, reveal_password
 from teky.services.gmail_access import gmail_status
 from teky.services.outreach import send_blocker
 
@@ -55,3 +59,23 @@ async def get_app_settings(session: SessionDep, settings: SettingsDep) -> Settin
 
 def _has(key: SecretStr | None) -> bool:
     return secret_value(key) is not None
+
+
+@router.get("/settings/ats-accounts")
+async def get_ats_accounts(session: SessionDep) -> list[AtsAccountOut]:
+    return [AtsAccountOut.model_validate(a) for a in await list_accounts(session)]
+
+
+# A POST, so it takes JSON only and a page elsewhere can't so much as trigger it.
+@router.post("/settings/ats-accounts/{account_id}/password")
+async def post_ats_password(
+    session: SessionDep, settings: SettingsDep, account_id: uuid.UUID, response: Response
+) -> AtsPasswordOut:
+    try:
+        password = await reveal_password(session, TokenCipher(settings), account_id)
+    except TokenStoreError as exc:
+        raise Conflict(str(exc)) from exc
+    if password is None:
+        raise NotFound("AtsAccount", account_id)
+    response.headers["Cache-Control"] = "no-store"
+    return AtsPasswordOut(password=password)

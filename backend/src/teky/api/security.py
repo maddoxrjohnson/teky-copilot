@@ -4,8 +4,9 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-# The dashboard's own copilot routes: pairing tokens and marking things submitted.
-DASHBOARD_ONLY = ("/api/copilot/pairings", "/api/copilot/waiting")
+# The dashboard's own routes: pairing tokens, marking things submitted, and the passwords of
+# the ATS accounts Teky made.
+DASHBOARD_ONLY = ("/api/copilot/pairings", "/api/copilot/waiting", "/api/settings/ats-accounts")
 _UNSAFE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
