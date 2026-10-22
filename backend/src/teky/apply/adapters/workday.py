@@ -94,7 +94,10 @@ _UPLOADED_NAME = '[data-automation-id="file-upload-item-name"]'
 _DATE_WRAPPER = "[data-automation-id=dateInputWrapper]"
 _DATE_PARTS = "input[data-automation-id^=dateSection][data-automation-id$=-input]"
 
-_SUBMIT_TEXT = re.compile(r"submit( application)?", re.IGNORECASE)
+# On Review the same footer button submits, so Next is only clicked when it says it goes on.
+_CONTINUE_TEXT = re.compile(r"next|continue|save (?:and|&) continue", re.IGNORECASE)
+_SUBMIT_TEXT = re.compile(r"\bsubmit\b", re.IGNORECASE)
+_REVIEW_TITLE = re.compile(r"\breview\b", re.IGNORECASE)
 _SIGN_IN_STEP = re.compile(r"sign in|create account", re.IGNORECASE)
 _VERIFY_WORDS = re.compile(
     r"verify your (?:email|account)|verification (?:email|link|code)"
@@ -384,10 +387,10 @@ class WorkdayAdapter(GenericAdapter):
     async def _at_review(self, page: Page) -> bool:
         if not await self._on_step(page):
             return False
-        if (await self._step_title(page)).lower() == "review":
+        if _REVIEW_TITLE.search(await self._step_title(page)):
             return True
         buttons = [clean(t) for t in await page.locator(_SUBMIT).all_inner_texts()]
-        return any(_SUBMIT_TEXT.fullmatch(t) for t in buttons)
+        return any(_SUBMIT_TEXT.search(t) for t in buttons)
 
     async def detect_blockers(self, page: Page) -> list[str]:
         signals = await read_signals(page)
@@ -555,6 +558,9 @@ class WorkdayAdapter(GenericAdapter):
         if not await button.count():
             return False
         title = await self._step_title(page)
+        text = clean(await button.first.inner_text())
+        if not _CONTINUE_TEXT.fullmatch(text):
+            raise StepError(f"Workday's button on {title} says {text!r}, so Teky left it alone")
         await self.pace()
         await button.first.click()
         loop = asyncio.get_running_loop()
@@ -576,7 +582,7 @@ class WorkdayAdapter(GenericAdapter):
             return SubmitResult(confirmed=False, url=page.url, clicked=False, blocker=NOT_AT_REVIEW)
         buttons = page.locator(_SUBMIT)
         texts = [clean(t) for t in await buttons.all_inner_texts()]
-        hits = [i for i, t in enumerate(texts) if _SUBMIT_TEXT.fullmatch(t)]
+        hits = [i for i, t in enumerate(texts) if _SUBMIT_TEXT.search(t)]
         if len(hits) != 1:
             blocker = f"no single clear submit button (found {texts})"
             return SubmitResult(confirmed=False, url=page.url, clicked=False, blocker=blocker)

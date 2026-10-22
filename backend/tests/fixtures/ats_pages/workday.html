@@ -466,11 +466,11 @@
           .map(([name, value]) => `<li>${esc(name)}: ${esc(Array.isArray(value) ? value.join(", ") : value)}</li>`)
           .join("");
         step.innerHTML = `
-          <h2>Review</h2>
+          <h2>${esc(STEPS[5])}</h2>
           <ul data-automation-id="reviewSummary">${rows}</ul>
           <div data-automation-id="pageFooter">
             <button type="button" data-automation-id="pageFooterBackButton">Back</button>
-            <button type="button" data-automation-id="pageFooterNextButton">Submit</button>
+            <button type="button" data-automation-id="pageFooterNextButton">${esc(state.config.submit_text)}</button>
           </div>`;
         step.querySelector("[data-automation-id=pageFooterNextButton]").addEventListener("click", async () => {
           await api("submit", { email: state.email, values: state.values });
@@ -492,6 +492,7 @@
 
       async function start() {
         state.config = await api("config");
+        STEPS[5] = state.config.review_title;
         const activate = location.pathname.match(/\/activate\/([^/]+)$/);
         if (activate) return renderActivate(activate[1]);
         if (location.pathname.endsWith("/apply/applyManually")) return renderFlow();

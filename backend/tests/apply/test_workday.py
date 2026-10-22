@@ -46,6 +46,7 @@ DRAFTS = {
     "Have you previously worked for Acme Robotics?": "No",
     "From": "05/2024",
 }
+_ACTIVE_STEP = "[data-automation-id=progressBarActiveStep]"
 _FORM = re.compile(r'source="application form">\n(.*)\n</untrusted>', re.DOTALL)
 
 
@@ -84,6 +85,8 @@ class Tenant:
     # What every box on the page held when its window closed.
     typed: list[list[str]] = field(default_factory=list)
     social_clicks: list[bool] = field(default_factory=list)
+    # The wizard page each window was on when it closed.
+    last_steps: list[str] = field(default_factory=list)
 
     @asynccontextmanager
     async def workspace(self, app_id: uuid.UUID) -> AsyncIterator[Workspace]:
@@ -101,6 +104,8 @@ class Tenant:
                 )
             )
             self.social_clicks.append(await s.page.evaluate("() => !!window.socialClicked"))
+            step = s.page.locator(_ACTIVE_STEP)
+            self.last_steps.append(await step.inner_text() if await step.count() else "")
 
     def adapter_for(self, url: str) -> WorkdayAdapter:
         return WorkdayAdapter(pace=no_pause, accounts=self.store, page_timeout_ms=10_000)
@@ -248,6 +253,37 @@ async def test_a_dry_run_signs_in_again_and_stops_at_review(tenant: Tenant) -> N
     assert workday.sign_ins == [EMAIL, EMAIL]
     assert workday.submitted == []
     assert tenant.app.applied_at is None
+
+
+@pytest.mark.parametrize(
+    ("title", "button"),
+    [("Review and Submit", "Submit"), ("Review", "Submit My Application")],
+)
+async def test_a_differently_worded_review_page_is_not_submitted_by_prepare(
+    tenant: Tenant, title: str, button: str
+) -> None:
+    tenant.ats.workday.review_title, tenant.ats.workday.submit_text = title, button
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert tenant.ats.workday.submitted == []
+    assert title in tenant.last_steps[0]
+
+    # And once approved, that page's button is the one submit clicks.
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": False})
+    assert await tenant.submit() is SubmitOutcome.SUBMITTED, tenant.app.failure_reason
+    assert len(tenant.ats.workday.submitted) == 1
+
+
+async def test_a_footer_button_that_doesnt_say_next_is_left_alone(tenant: Tenant) -> None:
+    tenant.ats.workday.review_title, tenant.ats.workday.submit_text = "Summary", "Finish"
+    await tenant.prepare()
+
+    assert tenant.ats.workday.submitted == []
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert tenant.app.failure_reason is not None
+    assert "'Finish'" in tenant.app.failure_reason
 
 
 async def test_an_approved_application_is_submitted_from_review(tenant: Tenant) -> None:
