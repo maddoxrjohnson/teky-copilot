@@ -79,7 +79,10 @@ review item is opened or dismissed in the same transaction as the move that call
 - **Two-stage apply.** Prepare fills and screenshots the form without submitting it. Submit runs
   only after approval, refills the form with exactly the approved answers, and hands it to a person
   instead if the form changed, a required field is unanswered, or a CAPTCHA or login wall shows up.
-  Workday always goes to a person, since applying there means creating an account.
+  Workday needs an account per company: Teky makes one with your profile email and a generated
+  password (encrypted with `TEKY_SECRET_KEY`, viewable under Settings), confirms it from the
+  emailed link, then fills the wizard page by page up to Review. Submit is clicked only from Review,
+  after approval.
 - **At most one click.** `applied_at` (and `send_claimed_at` for email) is committed just before the
   submit or send, and those jobs run with a single try, so a crashed worker can never submit or send
   twice. A submit interrupted halfway is handed to a person.
@@ -273,7 +276,8 @@ extension.
 2. **Keys in `.env`.**
    - `TEKY_ANTHROPIC_API_KEY` is needed for scoring, tailoring and drafting. Without it the
      Anthropic SDK falls back to `ANTHROPIC_API_KEY`.
-   - `TEKY_SECRET_KEY` encrypts the stored Gmail token. Generate one with
+   - `TEKY_SECRET_KEY` encrypts the stored Gmail token and the passwords of the Workday accounts
+     Teky makes. Generate one with
      `python -c 'import secrets; print(secrets.token_urlsafe(32))'`.
 
 3. **Database and Gmail.** Create a Desktop OAuth client in Google Cloud, save it as
@@ -410,8 +414,9 @@ scripts/          Tectonic install, OpenAPI snapshot check, e2e API, a check tha
 
 - Alert parsers are tuned against a handful of real emails per platform. When a template changes,
   messages fall back to the LLM extractor, which is slower and can miss fields.
-- Workday applications always go to a person. iCIMS, Taleo and other ATSs get only the generic form
-  adapter.
+- Workday is supported through Apply Manually only. Its multi-level "How did you hear about us?"
+  lists, and verification emails that arrive through a click-tracking link, still go to a person.
+  iCIMS, Taleo and other ATSs get only the generic form adapter.
 - Single user by design, with no auth beyond listening on localhost.
 - `docker compose up` runs the whole stack once `profile.yaml` and `preferences.yaml` exist (it
   refuses to start without them), but `teky auth gmail` opens a browser for consent, so run it
