@@ -541,7 +541,12 @@ class WorkdayAdapter(GenericAdapter):
         step = await self._step_title(page)
         found: list[FormField] = []
         for item in await extract_fields(page):
-            where = await page.locator(item.key).first.evaluate(_WHERE_JS)
+            try:
+                where = await page.locator(item.key).first.evaluate(_WHERE_JS, timeout=2000)
+            except PlaywrightError:
+                # Opening the dropdowns can redraw a section under new ids; the next look at
+                # the page finds the box again.
+                continue
             if where["outside"]:
                 continue
             label = item.label

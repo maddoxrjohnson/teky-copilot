@@ -26,7 +26,7 @@ from teky.apply.adapters.base import (
 from teky.apply.answers import Answer, Documents, FileRef, pick_option
 from teky.apply.browser import pause, untraced
 from teky.apply.escalation import CONFIRMATION, PageSignals, read_signals
-from teky.apply.form import SUBMITS_JS, FormField, clean, close_menus, extract_fields
+from teky.apply.form import OPEN_MENU, SUBMITS_JS, FormField, clean, close_menus, extract_fields
 
 log = structlog.get_logger()
 
@@ -464,7 +464,8 @@ class GenericAdapter:
         if await control.evaluate(SUBMITS_JS):
             raise FillError("opening it would send the form, so it's left to a person")
         await control.click()
-        menu = _open_menu(page)
+        # Read once it's open: Workday's buttons only point at their list while it shows.
+        menu = await _menu_for(page, control)
         try:
             await menu.wait_for(timeout=self.settle_ms)
         except PlaywrightError:
@@ -480,6 +481,10 @@ class GenericAdapter:
         search = value.split(",", maxsplit=1)[0].strip()
         if isinstance(current, str) and pick_option([current], [value, search]):
             return current
+        # Already chosen, as Workday sets a phone's country code to the address's country.
+        chosen = current if isinstance(current, list) and len(current) == 1 else []
+        if chosen and pick_option(chosen, [value, search]):
+            return chosen[0]
         control = page.locator(field.key)
         await close_menus(page, self.settle_ms)
         await control.fill(search)
@@ -507,8 +512,9 @@ async def _menu_for(page: Page, control: Locator) -> Locator:
 
 
 def _open_menu(page: Page) -> Locator:
-    # Not every combobox points at its menu with aria-controls; the open menu is the one shown.
-    return page.locator("[role=listbox]:visible").first
+    # Not every combobox points at its menu with aria-controls; the open menu is the one shown,
+    # and a popup opened last sits last on the page.
+    return page.locator(OPEN_MENU).last
 
 
 def _first(value: str | list[str]) -> str:

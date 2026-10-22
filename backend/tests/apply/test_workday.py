@@ -16,6 +16,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from teky.apply.adapters import workday as workday_module
 from teky.apply.adapters.base import ALREADY_APPLIED, SIGN_IN_FAILED, Pace
 from teky.apply.adapters.workday import WorkdayAdapter
 from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers
@@ -250,6 +251,29 @@ async def test_prepare_makes_an_account_confirms_it_and_fills_every_page(tenant:
     # Filled up to Review, and nothing sent.
     assert workday.submitted == []
     assert tenant.pages[0].url.endswith("/apply/applyManually")
+
+
+async def test_a_box_redrawn_under_a_new_id_is_skipped_not_waited_for(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CVS redrew its phone section while Teky opened other dropdowns, and the SMS box it had
+    just read vanished under its old id."""
+    read = workday_module.extract_fields
+
+    async def with_a_vanished_box(page: Page, **kw: Any) -> list[FormField]:
+        found = await read(page, **kw)
+        gone = FormField(key="#antfm", label="SMS Opt-in", kind="checkbox", options=["SMS Opt-in"])
+        return [*found, gone]
+
+    monkeypatch.setattr(workday_module, "extract_fields", with_a_vanished_box)
+    started = asyncio.get_running_loop().time()
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    fields, _ = await tenant.form()
+    assert not [k for k in fields if k.endswith("#antfm")]
+    # Each look at the vanished box gives up within seconds, not the 15 it once waited.
+    assert asyncio.get_running_loop().time() - started < 60
 
 
 async def test_a_sign_in_box_drawn_after_the_progress_bar_is_waited_for(tenant: Tenant) -> None:

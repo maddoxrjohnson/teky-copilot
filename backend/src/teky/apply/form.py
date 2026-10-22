@@ -109,13 +109,31 @@ def normalize_fields(raw: list[dict[str, Any]]) -> list[FormField]:
     return fields
 
 
+# An open dropdown's list. Workday shows a picker's chosen items as a listbox too, lying
+# flat beside its search box, and that one never closes.
+OPEN_MENU = (
+    "[role=listbox]:not([data-automation-id=selectedItemList]):not([aria-orientation=horizontal])"
+    ":visible"
+)
+
+
+# Workday's picker hides its search box under the item already chosen; a click can't reach
+# it, so there's nothing to open.
+_COVERED_JS = """el => {
+  el.scrollIntoView({ block: "center" });
+  const box = el.getBoundingClientRect();
+  const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  return !!hit && !el.contains(hit) && !hit.contains(el) && !hit.closest("label");
+}"""
+
+
 async def _probe_options(page: Page, key: str, timeout_ms: float) -> list[str]:
     """Open a react-select style dropdown, which only renders its options while open."""
     control = page.locator(key)
     # Phone widgets keep a hidden country listbox on the page, so only a shown one counts.
-    shown = page.locator("[role=listbox]:visible [role=option]").first
+    shown = page.locator(f"{OPEN_MENU} [role=option]").first
     try:
-        if await control.evaluate(SUBMITS_JS):
+        if await control.evaluate(SUBMITS_JS) or await control.evaluate(_COVERED_JS):
             return []
         await control.click(timeout=timeout_ms)
         try:
@@ -125,13 +143,13 @@ async def _probe_options(page: Page, key: str, timeout_ms: float) -> list[str]:
             await control.press("ArrowDown")
             await shown.wait_for(timeout=timeout_ms)
         options: list[str] = await control.evaluate(
-            """el => {
+            """(el, open) => {
                 const id = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
                 const box = (id && document.getElementById(id)) ||
-                    [...document.querySelectorAll("[role=listbox]")].find((b) =>
-                        b.checkVisibility());
+                    [...document.querySelectorAll(open)].filter((b) => b.checkVisibility()).pop();
                 return [...box.querySelectorAll("[role=option]")].map(o => o.textContent);
-            }"""
+            }""",
+            OPEN_MENU.removesuffix(":visible"),
         )
     except PlaywrightError:
         options = []
@@ -143,7 +161,7 @@ async def _probe_options(page: Page, key: str, timeout_ms: float) -> list[str]:
 async def close_menus(page: Page, timeout_ms: float) -> None:
     """A slow menu can open after the Escape; keep closing it so it can't cover other fields,
     or pass its options off as the next dropdown's."""
-    menu = page.locator("[role=listbox]:visible").first
+    menu = page.locator(OPEN_MENU).first
     for _ in range(3):
         if await menu.count() == 0:
             return

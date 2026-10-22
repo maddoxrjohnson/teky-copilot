@@ -389,3 +389,16 @@ def test_answer_bank_misses(
 )
 def test_pick_option(options: list[str], candidates: list[str], expected: str | None) -> None:
     assert pick_option(options, candidates) == expected
+
+
+def test_a_phones_other_boxes_never_get_the_number(profile: Profile, master: MasterResume) -> None:
+    # As CVS's Workday asks: the number, its extension, its country code and its device type.
+    assert answer(field("Phone Number"), profile, master).value == profile.phone
+    extension = deterministic_answer(field("Phone Extension"), profile, master=master)
+    assert isinstance(extension, Unanswered), extension
+    code = field("Country Phone Code", "combobox", ["Canada (+1)", "United States of America (+1)"])
+    assert answer(code, profile, master).value == "United States of America (+1)"
+    device = field("Phone Device Type", "combobox", ["Home", "Mobile", "Work"])
+    assert answer(device, profile, master).value == "Mobile"
+    # A code box Teky couldn't read the choices of is typed into, so it gets the country too.
+    assert answer(field("Country Phone Code", "combobox"), profile, master).value != profile.phone

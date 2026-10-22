@@ -63,9 +63,16 @@
           { name: "postal", kind: "text", label: "Postal Code", required: true,
             aid: "addressSection_postalCode" },
           { heading: "Phone" },
+          // Picking it redraws the page with new ids, as CVS's phone section does.
           { name: "deviceType", kind: "dropdown", label: "Phone Device Type", required: true,
-            aid: "phone-device-type", options: ["Home", "Mobile", "Work"] },
+            aid: "phone-device-type", options: ["Home", "Mobile", "Work"], redraws: true },
+          // Already set, its choice shown in a list of its own, the way CVS's is.
+          { name: "countryPhoneCode", kind: "prompt", label: "Country Phone Code", required: true,
+            options: ["Canada (+1)", "United States of America (+1)"],
+            default: ["United States of America (+1)"] },
           { name: "phone", kind: "text", label: "Phone Number", required: true, aid: "phone-number" },
+          { name: "extension", kind: "text", label: "Phone Extension", aid: "phone-extension" },
+          { name: "sms", kind: "checkbox", label: "SMS Opt-in" },
         ],
         2: [
           { heading: "Resume/CV" },
@@ -118,8 +125,10 @@
         return { status: response.status, ...(await response.json()) };
       }
 
+      // Only the popups; a picker's chosen items are a listbox too, and stay.
       function closeLists() {
-        document.querySelectorAll("[role=listbox]").forEach((list) => list.remove());
+        document.querySelectorAll("body > [role=listbox]").forEach((list) => list.remove());
+        document.querySelectorAll("[aria-controls^=listbox-]").forEach((b) => b.removeAttribute("aria-controls"));
       }
       document.addEventListener("keydown", (event) => {
         if (event.key === "Escape") closeLists();
@@ -130,6 +139,8 @@
         const list = document.createElement("ul");
         list.setAttribute("role", "listbox");
         list.id = `listbox-${++counter}`;
+        // Workday's buttons point at the list they open, as CVS's do.
+        if (anchor.tagName === "BUTTON") anchor.setAttribute("aria-controls", list.id);
         const box = anchor.getBoundingClientRect();
         list.style.left = `${box.left + window.scrollX}px`;
         list.style.top = `${box.bottom + window.scrollY}px`;
@@ -389,15 +400,18 @@
           const aid = q.aid ? ` data-automation-id="${q.aid}"` : "";
           return `<div data-automation-id="${wrapper}">${label(q, id)}<div><input type="text" id="${id}"${aid}${required} value="${esc(value || "")}" data-name="${q.name}"></div></div>`;
         }
+        if (q.kind === "checkbox") {
+          return `<div data-automation-id="${wrapper}"><input type="checkbox" id="${id}" data-name="${q.name}"${value ? " checked" : ""}><label for="${id}">${esc(q.label)}</label></div>`;
+        }
         if (q.kind === "dropdown") {
           const aid = q.aid ? ` data-automation-id="${q.aid}"` : "";
           return `<div data-automation-id="${wrapper}">${label(q, id)}<div><button type="button" id="${id}"${aid} aria-haspopup="listbox" data-name="${q.name}">${esc(value || "Select One")}</button></div></div>`;
         }
         if (q.kind === "prompt") {
-          const chips = (value || [])
-            .map((v) => `<div data-automation-id="selectedItem" data-automation-label="${esc(v)}">${esc(v)}<span data-automation-id="DELETE_charm" aria-hidden="true">x</span></div>`)
+          const chips = (value || q.default || [])
+            .map((v) => `<li><div data-automation-id="selectedItem" role="option" aria-selected="true" data-automation-label="${esc(v)}">${esc(v)}<span data-automation-id="DELETE_charm" aria-hidden="true">x</span></div></li>`)
             .join("");
-          return `<div data-automation-id="${wrapper}">${label(q, id)}<div data-automation-id="multiselectInputContainer"><div data-automation-id="selectedItemList">${chips}</div><input type="text" id="${id}" data-automation-id="searchBox" placeholder="Search" data-name="${q.name}"></div></div>`;
+          return `<div data-automation-id="${wrapper}">${label(q, id)}<div data-automation-id="multiselectInputContainer"><ul role="listbox" aria-orientation="horizontal" data-automation-id="selectedItemList">${chips}</ul><input type="text" id="${id}" data-automation-id="searchBox" placeholder="Search" data-name="${q.name}"></div></div>`;
         }
         if (q.kind === "radio") {
           const options = q.options
@@ -459,6 +473,9 @@
             }
           });
         });
+        step.querySelectorAll("input[type=checkbox][data-name]").forEach((box) => {
+          box.addEventListener("change", () => (state.values[box.dataset.name] = box.checked));
+        });
         step.querySelectorAll("input[type=radio]").forEach((radio) => {
           radio.addEventListener("change", () => (state.values[radio.name] = radio.value));
         });
@@ -469,9 +486,10 @@
               state.values[q.name] = option;
               button.textContent = option;
               closeLists();
+              if (q.redraws) renderFlow();
             }, { automationId: "dropdownOption" });
           button.addEventListener("click", () => {
-            if (document.querySelector("[role=listbox]")) closeLists();
+            if (document.querySelector("body > [role=listbox]")) closeLists();
             else open();
           });
           button.addEventListener("keydown", (event) => {
@@ -482,12 +500,12 @@
           const q = questionsFor(state.step).find((x) => x.name === input.dataset.name);
           const open = (filter) =>
             openList(input, q.options.filter((o) => o.toLowerCase().includes(filter.toLowerCase())), (option) => {
-              const picked = state.values[q.name] || [];
+              const picked = state.values[q.name] || [...(q.default || [])];
               if (!picked.includes(option)) picked.push(option);
               state.values[q.name] = picked;
               const chips = input.parentElement.querySelector("[data-automation-id=selectedItemList]");
               chips.innerHTML = picked
-                .map((v) => `<div data-automation-id="selectedItem" data-automation-label="${esc(v)}">${esc(v)}</div>`)
+                .map((v) => `<li><div data-automation-id="selectedItem" role="option" aria-selected="true" data-automation-label="${esc(v)}">${esc(v)}</div></li>`)
                 .join("");
               // Like Workday's, the list stays open after a pick.
             });
@@ -515,7 +533,10 @@
 
       async function next() {
         const missing = [...questionsFor(state.step), ...(state.step === 2 && state.values.parsed ? ENTRY : [])]
-          .filter((q) => q.required && !(Array.isArray(state.values[q.name]) ? state.values[q.name].length : state.values[q.name]))
+          .filter((q) => {
+            const v = state.values[q.name] ?? q.default;
+            return q.required && !(Array.isArray(v) ? v.length : v);
+          })
           .map((q) => `Error: The field ${q.label || "Resume/CV"} is required and must have a value.`);
         if (missing.length) return fail(missing);
         state.errors = [];

@@ -118,6 +118,18 @@ def _country(ctx: _Context, _: FormField) -> _Fact:
     return _Fact(country, aliases=_US if country in _US else ())
 
 
+def _mobile(_: _Context, __: FormField) -> _Fact:
+    # The number in the profile is the one Teky gives everywhere; it's taken to be a cell.
+    return _Fact("Mobile", aliases=("Cell", "Mobile Phone", "Cell Phone"))
+
+
+def _none(what: str) -> Callable[[_Context, FormField], _Fact]:
+    def resolve(_: _Context, __: FormField) -> _Fact:
+        return _Fact(None, missing=f"the profile has no {what}")
+
+    return resolve
+
+
 US_STATES = {
     "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
     "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "DC": "District of Columbia",
@@ -265,6 +277,14 @@ RULES: tuple[_Rule, ...] = (
         exact=True,
     ),
     _Rule(("email", "e mail", "email address"), _profile(lambda p: p.email, "email")),
+    # The phone's other boxes come before the number, which they'd otherwise all be read as.
+    _Rule(("extension", "phone extension"), _none("phone extension")),
+    _Rule(
+        ("country phone code", "phone country code", "country code", "dialing code"),
+        _country,
+        choices=True,
+    ),
+    _Rule(("phone device type", "phone type", "device type"), _mobile, choices=True),
     _Rule(
         ("phone", "phone number", "mobile", "cell", "telephone"),
         _profile(lambda p: p.phone, "phone"),
