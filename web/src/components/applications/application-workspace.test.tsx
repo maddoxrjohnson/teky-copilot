@@ -119,11 +119,14 @@ describe("ApplicationWorkspace", () => {
   it("records the company's response on a submitted application", async () => {
     const { application } = seed({ status: "submitted", submitted_at: "2026-10-19T12:00:00Z" });
     const sent: unknown[] = [];
+    let current = application;
     server.use(
+      mockApi.get("/api/applications/{application_id}", () => current),
       mockApi.patch("/api/applications/{application_id}/outcome", async ({ request }) => {
         const body = (await request.json()) as { outcome: Application["outcome"] };
         sent.push(body);
-        return { ...application, outcome: body.outcome, outcome_at: "2026-10-20T12:00:00Z" };
+        current = { ...application, outcome: body.outcome, outcome_at: "2026-10-20T12:00:00Z" };
+        return current;
       }),
     );
     const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
@@ -258,6 +261,35 @@ describe("ApplicationWorkspace", () => {
     await user.click(within(dialog).getByRole("button", { name: "Withdraw" }));
 
     await waitFor(() => expect(withdrawn).toBe(application.id));
+  });
+
+  it("stops offering a decision once a stuck application is withdrawn", async () => {
+    const { application, item } = seed({ status: "needs_human" });
+    let withdrawn = false;
+    server.use(
+      mockApi.post("/api/applications/{application_id}/withdraw", () => {
+        withdrawn = true;
+        return { ...application, status: "withdrawn" as const };
+      }),
+      mockApi.get("/api/applications/{application_id}", () => ({
+        ...application,
+        status: withdrawn ? ("withdrawn" as const) : application.status,
+      })),
+      // The backend closes the open review along with the application.
+      mockApi.get("/api/review-items", () => page(withdrawn ? [] : [item])),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Withdraw" }));
+    const dialog = await screen.findByRole("dialog", { name: "Withdraw this application?" });
+    await user.click(within(dialog).getByRole("button", { name: "Withdraw" }));
+
+    expect(
+      await screen.findByText("Nothing waiting on you: this application is withdrawn."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeDisabled();
   });
 
   it("rejects with a note", async () => {

@@ -12,6 +12,7 @@ export const queryKeys = {
   },
   applications: {
     all: ["applications"] as const,
+    lists: ["applications", "list"] as const,
     list: (query: QueryOf<"/api/applications"> = {}) => ["applications", "list", query] as const,
     detail: (id: string) => ["applications", "detail", id] as const,
     prepared: (id: string) => ["applications", "prepared", id] as const,

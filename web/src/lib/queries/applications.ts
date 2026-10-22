@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { ApiError, api, apiUrl, unwrap } from "@/lib/api/client";
@@ -13,6 +13,21 @@ import type {
 } from "@/lib/api/types";
 
 import { queryKeys } from "./keys";
+
+/**
+ * Refresh everything a change to one application shows up in: its page, its form, the lists,
+ * the review queue (and the sidebar count), the timeline and the stats.
+ */
+export function invalidateApplication(queryClient: QueryClient, id: string) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.applications.detail(id) }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.applications.prepared(id) }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.applications.lists }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.reviewItems.all }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.events.all }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.analytics.all }),
+  ]);
+}
 
 /** Statuses the backend accepts POST /tailor from. */
 export const TAILORABLE: readonly ApplicationStatus[] = [
@@ -82,11 +97,7 @@ export function useTailorApplication() {
       else toast.info("Already queued", { description: "A tailoring run is waiting to start." });
     },
     onError: (error) => toast.error("Could not re-tailor", { description: error.message }),
-    onSettled: (_data, _error, id) =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.applications.detail(id) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.events.all }),
-      ]),
+    onSettled: (_data, _error, id) => invalidateApplication(queryClient, id),
   });
 }
 
@@ -140,8 +151,8 @@ export function useEditAnswers(id: string) {
       queryClient.setQueryData(queryKeys.applications.prepared(id), form);
       toast.success("Answer saved");
     },
-    // The queue shows how many questions are still open.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.reviewItems.all }),
+    // The queue shows how many questions are still open, and the timeline records the edit.
+    onSettled: () => invalidateApplication(queryClient, id),
   });
 }
 
@@ -161,11 +172,7 @@ export function usePrepareApplication() {
       else toast.info("Already queued", { description: "The form is waiting to be filled in." });
     },
     onError: (error) => toast.error("Could not prepare the form", { description: error.message }),
-    onSettled: (_data, _error, id) =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.applications.detail(id) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.events.all }),
-      ]),
+    onSettled: (_data, _error, id) => invalidateApplication(queryClient, id),
   });
 }
 
@@ -185,11 +192,7 @@ export function useRecordOutcome(id: string) {
       toast.success("Outcome saved");
     },
     onError: (error) => toast.error("Could not save the outcome", { description: error.message }),
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.events.all }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.analytics.all }),
-      ]),
+    onSettled: () => invalidateApplication(queryClient, id),
   });
 }
 
@@ -212,8 +215,7 @@ export function useHandoffApplication() {
       else toast.info("A window is already open", { description: "Look for it on your taskbar." });
     },
     onError: (error) => toast.error("Could not open a window", { description: error.message }),
-    onSettled: (_data, _error, id) =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.applications.detail(id) }),
+    onSettled: (_data, _error, id) => invalidateApplication(queryClient, id),
   });
 }
 
@@ -233,11 +235,7 @@ export function useWithdrawApplication(id: string) {
       toast.success("Application withdrawn");
     },
     onError: (error) => toast.error("Could not withdraw it", { description: error.message }),
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.applications.all }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.events.all }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.analytics.all }),
-      ]),
+    // A withdrawn application's open review closes with it.
+    onSettled: () => invalidateApplication(queryClient, id),
   });
 }

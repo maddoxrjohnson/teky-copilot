@@ -99,11 +99,13 @@ describe("FormPanel", () => {
 
   it("edits an unanswered choice with the field's own options", async () => {
     const { app, prepared, patches } = seed();
+    let stored: PreparedForm | undefined;
     server.use(
+      mockApi.get("/api/applications/{application_id}/prepared", () => stored ?? prepared),
       mockApi.patch("/api/applications/{application_id}/answers", async ({ request }) => {
         const body = (await request.json()) as { answers: AnswerEdit[] };
         patches.push(body.answers);
-        return {
+        stored = {
           ...prepared,
           edited_at: "2026-10-20T12:05:00Z",
           answers: [
@@ -119,6 +121,7 @@ describe("FormPanel", () => {
           unanswered: [],
           missing_required: [],
         };
+        return stored;
       }),
     );
     const { user } = renderWithProviders(<FormPanel application={app} />);
