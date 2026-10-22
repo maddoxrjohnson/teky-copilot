@@ -128,14 +128,18 @@ _STEP_TITLE_JS = """el => {
   const named = labels.filter((t) => t && !/^(current )?step \\d+ of \\d+$/i.test(t));
   return named[named.length - 1] || el.textContent.trim();
 }"""
-# Whether the page says this itself, outside the posting's description.
+# Whether the page says this itself: not in the posting's description, and not in a question
+# like "Have you already applied to us in the last six months?".
 _SAYS_JS = """(source) => {
   const pattern = new RegExp(source, "i");
+  const asked =
+    "[data-automation-id=jobPostingDescription], label, legend, fieldset, button, select, " +
+    "[role=listbox], [data-automation-id^=formField]";
   return [...document.querySelectorAll("body *")].some(
     (el) =>
       !el.children.length &&
       pattern.test(el.textContent || "") &&
-      !el.closest("[data-automation-id=jobPostingDescription]") &&
+      !el.closest(asked) &&
       el.checkVisibility(),
   );
 }"""
