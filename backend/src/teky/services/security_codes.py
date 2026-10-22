@@ -126,7 +126,7 @@ async def _wait(
             message = await mailbox.get_message(message_id)
             if message.date is not None and message.date < since - SLACK:
                 continue
-            text = message.text or _TAGS.sub(" ", message.html or "")
+            text = message.plain_text
             if found := find(message.subject, text, message.html or ""):
                 return found
         if loop.time() >= deadline:

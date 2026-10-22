@@ -106,7 +106,6 @@ _RECRUITING_TITLE = re.compile(
     r"recruit|talent|people|human resources|\bhr\b|sourc|campus|university relations",
     re.IGNORECASE,
 )
-_TAGS = re.compile(r"<[^>]+>")
 
 SYSTEM = f"""\
 You read one email from the user's inbox and say what it is about one of their job applications:
@@ -268,7 +267,7 @@ async def _read_failed(
 async def read_email(
     message: MailMessage, *, llm: LLM, model: str
 ) -> Applied | Heard | Later | None:
-    body = message.text or _TAGS.sub(" ", message.html or "")
+    body = message.plain_text
     text = f"{message.sender_name}\n{message.subject}\n{body[:3000]}"
     readable = (CONFIRMATION, _SENT, REJECTION, PROGRESS, LATER)
     if not any(pattern.search(text) for pattern in readable):
