@@ -7573,6 +7573,17 @@
             "title": "Remote Ok",
             "default": true
           },
+          "travel_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Travel Ok"
+          },
           "min_fit_score": {
             "type": "number",
             "maximum": 1.0,

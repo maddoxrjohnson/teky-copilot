@@ -2401,6 +2401,8 @@ export interface components {
        * @default true
        */
       remote_ok: boolean;
+      /** Travel Ok */
+      travel_ok?: boolean | null;
       /**
        * Min Fit Score
        * @default 0.6
