@@ -108,17 +108,38 @@ const COMPANY = "[class*=company-name], [class*=companyName], [class*=top-card__
 const linkText = (el: Element) =>
   clean(el.querySelector("strong, [aria-hidden=true]")?.textContent) || clean(el.textContent);
 
-function titleElement(jobId: string | null): Element | null {
-  const named = visible(TITLE)[0];
-  if (named) return named;
-  if (jobId) {
-    // The open job's own link, whether in the details pane or its card in the list.
-    const own = visible("a[href*='/jobs/view/']").find(
-      (a) => jobIdIn(a.getAttribute("href")) === jobId,
-    );
-    if (own) return own;
+// The other lines a job's link or card can carry: its pay, place, workplace and age.
+const PAY = /[$£€]|\/(yr|hr|year|hour)\b|\bper (year|hour)\b|\b\d+(\.\d+)?K\b/i;
+export const looksLikeTitle = (text: string) =>
+  text.length >= 3 &&
+  text.length <= 150 &&
+  !PAY.test(text) &&
+  !NOT_A_PLACE.test(text) &&
+  !WORKPLACE.test(text);
+
+// A link that wraps a whole card holds its title in one of its pieces, not in all its text.
+function titleIn(el: Element): string | null {
+  const label = clean(el.getAttribute("aria-label")).replace(/ with verification$/i, "");
+  const pieces = [
+    label,
+    ...[...el.querySelectorAll("strong, [aria-hidden=true], h1, h2, h3")].map((n) =>
+      clean(n.textContent),
+    ),
+    clean(el.textContent),
+  ];
+  return pieces.find(looksLikeTitle) ?? null;
+}
+
+function titleElement(jobId: string | null): { el: Element; title: string } | null {
+  // The open job's own link, whether in the details pane or its card in the list.
+  const own = jobId
+    ? visible("a[href*='/jobs/view/']").filter((a) => jobIdIn(a.getAttribute("href")) === jobId)
+    : [];
+  for (const el of [...visible(TITLE), ...own, ...visible("h1")]) {
+    const title = titleIn(el);
+    if (title) return { el, title };
   }
-  return visible("h1")[0] ?? null;
+  return null;
 }
 
 const jobsLinkedFrom = (el: Element) =>
@@ -150,7 +171,8 @@ function fromDocumentTitle(): { title: string; company: string } | null {
   const parts = clean(document.title.replace(/^\(\d+\+?\)\s*/, ""))
     .split(" | ")
     .map(clean);
-  if (parts.length < 3 || parts.at(-1) !== "LinkedIn" || !parts[0] || !parts[1]) return null;
+  if (parts.length < 3 || parts.at(-1) !== "LinkedIn" || !parts[1]) return null;
+  if (!parts[0] || !looksLikeTitle(parts[0])) return null;
   return { title: parts[0], company: parts[1] };
 }
 
@@ -165,8 +187,8 @@ export function listingTitleCompany(pageUrl = document.URL): {
   const heading = titleElement(jobId);
   const fallback = fromDocumentTitle();
   return {
-    title: (heading && linkText(heading)) || fallback?.title || null,
-    company: (heading && companyNear(heading, jobId)) || fallback?.company || null,
+    title: heading?.title ?? fallback?.title ?? null,
+    company: (heading && companyNear(heading.el, jobId)) || fallback?.company || null,
   };
 }
 

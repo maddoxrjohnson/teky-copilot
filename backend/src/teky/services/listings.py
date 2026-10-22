@@ -6,6 +6,7 @@ didn't have it, and asks for an application whatever its fit score. A send from 
 apply page, which LinkedIn's Apply button leads to, ties that page to the job sent before it.
 """
 
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -48,6 +49,14 @@ LINK_WINDOW = timedelta(days=7)
 _MOVABLE = frozenset({ApplicationStatus.DISCOVERED, ApplicationStatus.MATCHED})
 
 _PARSERS = {parser.SOURCE: parser for parser in PARSERS}
+# "$100.8K/yr - $151.2K/yr": a listing's pay line, read in place of its title.
+_PAY_UNITS = re.compile(r"\b(?:yr|hr|year|hour|mo|month)\b|(?<=\d)k\b", re.IGNORECASE)
+
+
+def pay_only(title: str | None) -> bool:
+    if not title or not any(c.isdigit() for c in title):
+        return False
+    return not any(c.isalpha() for c in _PAY_UNITS.sub("", title))
 
 
 class ApplyKind(StrEnum):
@@ -148,24 +157,27 @@ async def _from_board(
         )
     )
     created = False
-    if listing.title and listing.company:
+    title = None if pay_only(listing.title) else listing.title
+    if title and listing.company:
         # The alert's own notes stay; the page only vouches for what the alert said.
         raw: dict[str, Any] = {"confidence": "high", **(record.raw if record else {})}
         posting = JobPosting(
             company_name=listing.company,
-            title=listing.title,
+            title=title,
             apply_url=page or canonical,
             source=source,
             external_id=external_id,
             url=canonical,
             location=clean_location(listing.location),
-            workplace=guess_workplace(listing.location, listing.title),
+            workplace=guess_workplace(listing.location, title),
             raw=raw | {"via": "extension"},
         )
         known = await session.get(Job, record.job_id) if record else None
         known = known or await find_job(session, posting)
         job = await upsert_job_from_source(session, posting)
         created = known is None or known.id != job.id
+        if pay_only(job.title):
+            job.title = title
     elif record is not None:
         job = await session.get_one(Job, record.job_id)
     else:

@@ -477,6 +477,22 @@ class TestSendingAJobTekyLacks:
         ]
         assert queue.jobs == {f"rescore:{job.id}": ("rescore_job", (str(job.id),))}
 
+    async def test_a_pay_line_read_as_the_title_is_never_kept(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        pay = sent_page(title="$100.8K/yr - $151.2K/yr")
+        resp = await client.post("/api/copilot/jobs", headers=auth(token), json=pay)
+        assert resp.status_code == 422
+        assert "title and company" in resp.text
+
+        # A job an earlier extension saved under its pay line takes the title the next send reads.
+        first = await client.post("/api/copilot/jobs", headers=auth(token), json=sent_page())
+        job = await db.get_one(Job, uuid.UUID(first.json()["job_id"]))
+        job.title = "$100.8K/yr - $151.2K/yr"
+        await db.commit()
+        again = await client.post("/api/copilot/jobs", headers=auth(token), json=sent_page())
+        assert again.json()["title"] == "Backend Engineer, New Grad"
+
     async def test_a_job_from_an_alert_is_found_by_its_listing_id(
         self, client: httpx.AsyncClient, db: AsyncSession, token: str
     ) -> None:

@@ -114,6 +114,23 @@ describe("listingTitleCompany", () => {
     expect(listingTitleCompany(SEARCH)).toEqual({ title: "Software Engineer", company: "IBM" });
   });
 
+  it("skips the pay, place and age a job's link carries before its title", () => {
+    document.body.innerHTML = `<ul><li>
+      <a href="/jobs/view/4012345678/" aria-label="Entry Level Software Developer 2027 - Durham with verification">
+        <div><strong>$100.8K/yr - $151.2K/yr</strong></div>
+        <div><span aria-hidden="true">Entry Level Software Developer 2027 - Durham</span></div>
+        <div>IBM</div><div>Durham, NC (Hybrid)</div><div>2 days ago</div>
+      </a><div><img alt="IBM logo"></div></li></ul>`;
+    expect(listingTitleCompany(SEARCH)).toEqual({
+      title: "Entry Level Software Developer 2027 - Durham",
+      company: "IBM",
+    });
+
+    document.body.innerHTML = `<div><a href="/company/ibm/">IBM</a>
+      <a href="/jobs/view/4012345678/"><strong>$40/hr</strong><span aria-hidden="true">Data Engineer</span></a></div>`;
+    expect(listingTitleCompany(SEARCH).title).toBe("Data Engineer");
+  });
+
   it("never takes the company of another job in the list", () => {
     document.body.innerHTML = `<ul>
       <li><a href="/jobs/view/4099999999/">Data Analyst</a><a href="/company/other/">Other Co</a></li>
