@@ -38,7 +38,7 @@ from teky.apply.adapters.generic import (
     _option,
 )
 from teky.apply.answers import Answer, Documents
-from teky.apply.browser import untraced
+from teky.apply.browser import masked_screenshot, untraced
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField, clean, close_menus, extract_fields
 
@@ -279,6 +279,7 @@ class WorkdayAdapter(GenericAdapter):
             if state == "exists":
                 # Made on an earlier run that never got as far as signing in.
                 state = await self._with_password(page, login)
+            await self._note(page, "answer")
         if state == "in":
             await self.accounts.used(login.tenant)
         elif state == "verify":
@@ -286,6 +287,14 @@ class WorkdayAdapter(GenericAdapter):
         elif state != "captcha":
             self._problem = f"{SIGN_IN_FAILED}: {state}"
         log.info("apply.workday_sign_in", tenant=login.tenant, state=state.split(":")[0])
+
+    async def _note(self, page: Page, name: str) -> None:
+        # The trace is off while a password is on the page; this is what's left to go on.
+        await masked_screenshot(page, f"sign-in-{name}")
+        with contextlib.suppress(PlaywrightError, TimeoutError):
+            async with asyncio.timeout(5):
+                text = await page.evaluate(_AUTH_TEXT_JS)
+            log.info("apply.workday_auth_view", step=name, text=clean(text or "")[:400])
 
     async def _type(self, page: Page, selector: str, text: str) -> None:
         box = page.locator(selector).first
@@ -311,6 +320,7 @@ class WorkdayAdapter(GenericAdapter):
                 box_id = await terms.first.get_attribute("id")
                 await page.locator(f'label[for="{box_id}"]').first.click()
             await self.pace()
+        await self._note(page, "creating")
         await self._press(page, _CREATE_BUTTON)
         return await self._auth_outcome(page)
 
@@ -325,6 +335,7 @@ class WorkdayAdapter(GenericAdapter):
             return "captcha"
         await self._type(page, _EMAIL, login.email)
         await self._type(page, _PASSWORD, login.password)
+        await self._note(page, "with-password")
         await self._press(page, _SIGN_IN_BUTTON)
         return await self._auth_outcome(page)
 

@@ -312,6 +312,14 @@ async def test_the_password_and_emailed_link_stay_out_of_the_trace(tenant: Tenan
         assert token.encode() not in blob, trace.name
     # The wizard's pages were traced.
     assert b"Voluntary Disclosures" in blob
+    # Where the trace was off, a screenshot with every box blacked out is all that's kept.
+    shots = sorted(artifacts_for(tenant.settings.artifacts_dir, tenant.app.id).glob("masked-*"))
+    assert [s.name.split("-sign-in-")[1] for s in shots] == [
+        "creating.png",
+        "answer.png",
+        "with-password.png",
+        "answer.png",
+    ]
 
 
 async def test_every_field_and_every_next_gets_a_pause_of_its_own(tenant: Tenant) -> None:

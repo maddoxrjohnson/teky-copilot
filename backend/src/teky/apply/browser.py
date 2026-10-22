@@ -209,6 +209,7 @@ class _Trace:
     recording: bool = False
     depth: int = 0
     secrets: list[str] = field(default_factory=list)
+    shots: int = 0
 
     async def pause(self) -> None:
         if self.recording:
@@ -260,6 +261,24 @@ async def untraced(page: Page, *secrets: str) -> AsyncIterator[None]:
         trace.depth -= 1
         if trace.depth == 0:
             await trace.resume(page)
+
+
+async def masked_screenshot(page: Page, name: str) -> Path | None:
+    """A screenshot for a step whose trace is off, with every input blacked out so nothing typed
+    into one shows. Kept beside the trace, only when the session is traced at all."""
+    trace = _TRACES.get(id(page.context))
+    if trace is None or page.is_closed():
+        return None
+    trace.shots += 1
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "page"
+    run = trace.stem.name.removeprefix("trace-")
+    path = trace.stem.with_name(f"masked-{run}-{trace.shots:02d}-{slug}.png")
+    try:
+        async with asyncio.timeout(_RESUME_CHECK_S):
+            await page.screenshot(path=path, full_page=True, mask=[page.locator("input, textarea")])
+    except (PlaywrightError, TimeoutError):
+        return None
+    return path
 
 
 @dataclass
