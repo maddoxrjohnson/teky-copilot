@@ -21,8 +21,6 @@ from playwright.async_api import Locator, Page
 
 from teky.apply.adapters.base import (
     ALREADY_APPLIED,
-    CAPTCHA_AFTER_SUBMIT,
-    POSTING_CLOSED,
     SIGN_IN_FAILED,
     VERIFY_EMAIL,
     WORKDAY_ACCOUNT,
@@ -230,7 +228,8 @@ class WorkdayAdapter(GenericAdapter):
     _problem: str | None = field(default=None, init=False, repr=False)
     _kept: set[str] = field(default_factory=set, init=False, repr=False)
 
-    def matches(self, url: str) -> bool:
+    @classmethod
+    def matches(cls, url: str) -> bool:
         host = (urlsplit(url).hostname or "").lower()
         return any(host == d or host.endswith(f".{d}") for d in WORKDAY_HOSTS)
 
@@ -423,9 +422,7 @@ class WorkdayAdapter(GenericAdapter):
 
     async def detect_blockers(self, page: Page) -> list[str]:
         signals = await read_signals(page)
-        blockers = [f"{signals.captcha} challenge"] if signals.captcha else []
-        if await self._closed(page):
-            blockers.append(POSTING_CLOSED)
+        blockers = await self._common_blockers(page, signals)
         if await page.evaluate(_SAYS_JS, _APPLIED_WORDS.pattern):
             blockers.append(ALREADY_APPLIED)
         if await page.locator(_AUTH).count():
@@ -621,7 +618,7 @@ class WorkdayAdapter(GenericAdapter):
             blocker = f"no single clear submit button (found {texts})"
             return SubmitResult(confirmed=False, url=page.url, clicked=False, blocker=blocker)
         await buttons.nth(hits[0]).click()
-        return await self._submitted(page)
+        return await self._outcome(page)
 
     async def confirmed(self, page: Page) -> bool:
         # Pages of the wizard can thank the candidate for their interest; only a page outside
@@ -638,25 +635,8 @@ class WorkdayAdapter(GenericAdapter):
             or "/userHome" in page.url
         )
 
-    async def _submitted(self, page: Page) -> SubmitResult:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.submit_timeout_s
-        challenged = False
-        while True:
-            with contextlib.suppress(PlaywrightError):
-                await page.wait_for_load_state()
-                if await self.confirmed(page):
-                    text = await page.locator("body").inner_text()
-                    return SubmitResult(
-                        confirmed=True,
-                        confirmation_text=await _confirmation(page) or _summary(text),
-                        url=page.url,
-                    )
-                challenged = (await read_signals(page)).captcha is not None
-            if loop.time() >= deadline:
-                blocker = CAPTCHA_AFTER_SUBMIT if challenged else None
-                return SubmitResult(confirmed=False, url=page.url, blocker=blocker)
-            await asyncio.sleep(0.25)
+    async def _confirmation_text(self, page: Page) -> str | None:
+        return await _confirmation(page) or _summary(await page.locator("body").inner_text())
 
 
 def _summary(text: str) -> str | None:

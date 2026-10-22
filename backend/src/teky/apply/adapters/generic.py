@@ -25,7 +25,7 @@ from teky.apply.adapters.base import (
 )
 from teky.apply.answers import Answer, Documents, FileRef, pick_option
 from teky.apply.browser import pause, untraced
-from teky.apply.escalation import CONFIRMATION, read_signals
+from teky.apply.escalation import CONFIRMATION, PageSignals, read_signals
 from teky.apply.form import SUBMITS_JS, FormField, clean, close_menus, extract_fields
 
 log = structlog.get_logger()
@@ -131,7 +131,8 @@ class GenericAdapter:
     # How long a page drawn by its scripts gets to show its form after it has loaded.
     form_timeout_ms: ClassVar[float] = 10_000
 
-    def matches(self, url: str) -> bool:
+    @classmethod
+    def matches(cls, url: str) -> bool:
         return True
 
     def application_url(self, url: str) -> str:
@@ -181,13 +182,18 @@ class GenericAdapter:
 
     async def detect_blockers(self, page: Page) -> list[str]:
         signals = await read_signals(page)
-        blockers = [f"{signals.captcha} challenge"] if signals.captcha else []
-        if await self._closed(page):
-            blockers.append(POSTING_CLOSED)
+        blockers = await self._common_blockers(page, signals)
         if await page.locator(_WORKDAY_SIGN_IN).count():
             blockers.append(WORKDAY_ACCOUNT)
         elif signals.login_wall:
             blockers.append("the form wants a login or a new account")
+        return blockers
+
+    async def _common_blockers(self, page: Page, signals: PageSignals) -> list[str]:
+        """What stops any site's form: a CAPTCHA to solve, or the posting closed."""
+        blockers = [f"{signals.captcha} challenge"] if signals.captcha else []
+        if await self._closed(page):
+            blockers.append(POSTING_CLOSED)
         return blockers
 
     async def _closed(self, page: Page) -> bool:
@@ -337,12 +343,13 @@ class GenericAdapter:
         while True:
             try:
                 await page.wait_for_load_state()
-                signals = await read_signals(page)
-                if signals.confirmation:
+                if await self.confirmed(page):
                     return SubmitResult(
-                        confirmed=True, confirmation_text=await _confirmation(page), url=page.url
+                        confirmed=True,
+                        confirmation_text=await self._confirmation_text(page),
+                        url=page.url,
                     )
-                challenged = signals.captcha is not None
+                challenged = (await read_signals(page)).captcha is not None
             except PlaywrightError:
                 # The page navigated away mid-read; look again once it has settled.
                 pass
@@ -355,6 +362,9 @@ class GenericAdapter:
                     blocker = CODE_REQUESTED
                 return SubmitResult(confirmed=False, url=page.url, blocker=blocker)
             await asyncio.sleep(0.25)
+
+    async def _confirmation_text(self, page: Page) -> str | None:
+        return await _confirmation(page)
 
     async def _current(self, page: Page) -> dict[str, str | list[str] | None]:
         return {f.key: f.current_value for f in await extract_fields(page, probe=False)}
