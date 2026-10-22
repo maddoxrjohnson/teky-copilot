@@ -17,6 +17,7 @@ from teky.preferences import PreferencesError, PreferencesMissing
 from teky.services.applying import AnswersLocked, InvalidAnswer
 from teky.services.copilot import NotQueued
 from teky.services.descriptions import DescriptionRefused, DescriptionTooShort, NeedsDescription
+from teky.services.listings import ListingUnreadable, NoJobForPage, NotAnApplyPage
 from teky.services.outreach import (
     CannotDraft,
     DraftLocked,
@@ -57,6 +58,9 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     DescriptionRefused: (status.HTTP_409_CONFLICT, "description_refused"),
     DescriptionTooShort: (status.HTTP_422_UNPROCESSABLE_CONTENT, "description_too_short"),
     NeedsDescription: (status.HTTP_422_UNPROCESSABLE_CONTENT, "needs_description"),
+    ListingUnreadable: (status.HTTP_422_UNPROCESSABLE_CONTENT, "listing_unreadable"),
+    NotAnApplyPage: (status.HTTP_422_UNPROCESSABLE_CONTENT, "not_an_apply_page"),
+    NoJobForPage: (status.HTTP_404_NOT_FOUND, "no_job_for_page"),
     ProfileMissing: (status.HTTP_404_NOT_FOUND, "profile_missing"),
     ProfileError: (status.HTTP_500_INTERNAL_SERVER_ERROR, "profile_invalid"),
     GmailSendBlocked: (status.HTTP_409_CONFLICT, "gmail_send_blocked"),

@@ -1,0 +1,106 @@
+import uuid
+from typing import Any
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from teky.db.models import Job
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType
+from teky.services.events import record_event
+from teky.services.listings import (
+    SENT,
+    ApplyKind,
+    apply_requested,
+    carry_request,
+    move_to_ats,
+    pending_requests,
+)
+from teky.services.workflow import transition_application
+from tests.factories import DESCRIPTION, make_application, make_job
+
+pytestmark = pytest.mark.db
+
+
+async def scored(db: AsyncSession, score: float = 0.2, *, ats: bool = False) -> Job:
+    job = await make_job(db, fit_score=score, description=DESCRIPTION)
+    if ats:
+        job.ats_provider, job.ats_job_id = AtsProvider.GREENHOUSE, f"gh-{job.id.hex[:8]}"
+    await db.flush()
+    return job
+
+
+def asked(db: AsyncSession, job: Job, apply: ApplyKind | None = None) -> dict[str, Any]:
+    payload = {"apply": apply}
+    record_event(db, EntityType.JOB, job.id, SENT, payload)
+    return payload
+
+
+async def pending(db: AsyncSession) -> list[uuid.UUID]:
+    await db.flush()
+    return [job_id for job_id, _ in await pending_requests(db)]
+
+
+async def test_a_sent_job_waits_until_it_is_scored_with_its_description(db: AsyncSession) -> None:
+    unscored = await make_job(db, "Unscored", description=DESCRIPTION)
+    provisional = await scored(db)
+    provisional.fit_provisional = True
+    ready = await scored(db)
+    for job in (unscored, provisional, ready):
+        asked(db, job)
+
+    assert await pending(db) == [ready.id]
+
+
+async def test_an_application_since_the_send_answers_it(db: AsyncSession) -> None:
+    job = await scored(db)
+    asked(db, job)
+    app = await make_application(db, job, ApplicationStatus.MATCHED)
+    await transition_application(db, app, ApplicationStatus.WITHDRAWN)
+
+    # Withdrawn, it frees the job, but Teky doesn't apply again on the same send.
+    assert await pending(db) == []
+
+
+async def test_easy_apply_stays_with_the_user_even_with_an_ats_listing(db: AsyncSession) -> None:
+    easy, external = await scored(db, ats=True), await scored(db, ats=True)
+
+    on_linkedin = await apply_requested(
+        db, easy.id, asked(db, easy, ApplyKind.EASY_APPLY), min_fit_score=0.6
+    )
+    on_ats = await apply_requested(
+        db, external.id, asked(db, external, ApplyKind.EXTERNAL), min_fit_score=0.6
+    )
+
+    assert on_linkedin is not None
+    assert on_ats is not None
+    assert (on_linkedin.channel, on_linkedin.status) == (
+        ApplicationChannel.COPILOT,
+        ApplicationStatus.MATCHED,
+    )
+    assert on_ats.channel is ApplicationChannel.ATS
+
+
+async def test_only_an_untailored_copilot_application_moves_to_the_ats(db: AsyncSession) -> None:
+    early, tailored = await scored(db), await scored(db)
+    moving = await make_application(
+        db, early, ApplicationStatus.MATCHED, channel=ApplicationChannel.COPILOT
+    )
+    staying = await make_application(
+        db, tailored, ApplicationStatus.PENDING_REVIEW, channel=ApplicationChannel.COPILOT
+    )
+
+    assert await move_to_ats(db, early) is moving
+    assert moving.channel is ApplicationChannel.ATS
+    assert await move_to_ats(db, tailored) is None
+    assert staying.channel is ApplicationChannel.COPILOT
+
+
+async def test_a_merged_job_keeps_the_send(db: AsyncSession) -> None:
+    duplicate, keeper = await scored(db), await scored(db)
+    asked(db, duplicate, ApplyKind.EXTERNAL)
+    await db.flush()
+
+    await carry_request(db, duplicate.id, keeper.id)
+
+    assert keeper.id in await pending(db)

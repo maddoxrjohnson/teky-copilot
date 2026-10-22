@@ -1,4 +1,6 @@
 from collections.abc import AsyncIterator
+from dataclasses import replace
+from typing import Any
 
 import httpx
 import pytest
@@ -9,7 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from teky.config import Settings
 from teky.db.locks import Lock
-from teky.db.models import Application, Company, Event, Job, JobSourceRecord
+from teky.db.models import Application, Company, CopilotPairing, Event, Job, JobSourceRecord
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import (
     ApplicationChannel,
@@ -24,9 +26,11 @@ from teky.llm.base import LLMError
 from teky.llm.fake import FakeLLM, LLMCall
 from teky.preferences import DailyCaps, ExcludedKeywords, Preferences
 from teky.resume.models import MasterResume, load_master
+from teky.services.copilot import create_pairing
 from teky.services.descriptions import set_description, shelve
 from teky.services.ingestion import IngestionReport, RunStatus, rescore_described, run_ingestion
 from teky.services.jobs import upsert_job_from_source
+from teky.services.listings import ApplyKind, Listing, send_listing
 from teky.services.scoring import FitScore
 from teky.services.workflow import create_application, transition_application
 from tests.factories import posting
@@ -783,3 +787,118 @@ async def test_a_withdrawn_application_without_a_description_does_not_block_a_ne
         )
     assert [a.status for a in apps] == [ApplicationStatus.WITHDRAWN, ApplicationStatus.MATCHED]
     assert apps[0].id == old.id
+
+
+SENT_LISTING = "https://www.linkedin.com/jobs/view/4066666666/"
+
+
+def lukewarm(call: LLMCall) -> FitScore:
+    return FitScore(score=0.3, reasons=["a stretch"])
+
+
+async def send(committed: async_sessionmaker[AsyncSession], listing: Listing) -> Job:
+    async with committed() as session, session.begin():
+        pairing = await session.scalar(select(CopilotPairing))
+        if pairing is None:
+            pairing, _ = await create_pairing(session, "test")
+        sent = await send_listing(session, listing, pairing_id=pairing.id)
+    return sent.job
+
+
+def from_linkedin(**overrides: Any) -> Listing:
+    # A company no board knows by its name, so only the page the user sends can lead to one.
+    listing = Listing(
+        url=SENT_LISTING,
+        title="Software Engineer, Platform",
+        company="Northwind Freight",
+        location="Remote - US",
+        text=LITWARE_DESCRIPTION,
+        apply=ApplyKind.EXTERNAL,
+    )
+    return replace(listing, **overrides)
+
+
+async def rescore_sent(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    job: Job,
+    *,
+    settings: Settings,
+    master: MasterResume,
+) -> IngestionReport:
+    return await rescore_described(
+        committed,
+        job.id,
+        http,
+        llm=FakeLLM({"FitScore": [lukewarm] * 3}),
+        queue=FakeQueue(),
+        settings=settings,
+        prefs=PREFS,
+        master=master,
+    )
+
+
+async def test_a_job_the_user_sent_is_applied_to_even_under_the_bar(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    ats: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    job = await send(committed, from_linkedin())
+
+    report = await rescore_sent(committed, http, job, settings=settings, master=master)
+
+    assert (report.counts.scored, report.counts.below_min) == (1, 1)
+    assert (report.counts.requested, report.counts.applied) == (1, 0)
+    app = (await applications(committed))["Software Engineer, Platform"]
+    # No ATS listing turned up, so the user applies on the board, with the copilot.
+    assert (app.status, app.channel) == (ApplicationStatus.MATCHED, ApplicationChannel.COPILOT)
+    async with committed() as session:
+        moved = await session.scalar(
+            select(Event).where(Event.entity_id == app.id, Event.kind == "status_changed")
+        )
+    assert moved is not None
+    assert moved.payload["reason"] == (
+        "sent from the extension, fit score 0.30 "
+        "(under your 0.60 bar, applied anyway since you sent it)"
+    )
+
+    again = await rescore_sent(committed, http, job, settings=settings, master=master)
+    assert again.counts.requested == 0
+    assert len(await applications(committed)) == 1
+
+
+async def test_the_apply_page_the_user_sends_puts_the_job_on_its_ats(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    ats: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    job = await send(committed, from_linkedin())
+    await rescore_sent(committed, http, job, settings=settings, master=master)
+    # The user clicks Apply on LinkedIn and sends the company's page it opens.
+    page = Listing(
+        url="https://boards.greenhouse.io/contoso/jobs/7001?gh_src=linkedin",
+        title="Software Engineer, Platform",
+        job_id=job.id,
+    )
+    await send(committed, page)
+
+    report = await rescore_sent(committed, http, job, settings=settings, master=master)
+
+    assert (report.counts.jobs_considered, report.counts.rescored) == (1, 1)
+    linked = await job_titled(committed, "Software Engineer, Platform")
+    assert (linked.ats_provider, linked.ats_job_id) == (AtsProvider.GREENHOUSE, "7001")
+    assert linked.description_source is DescriptionSource.ATS
+    app = (await applications(committed))["Software Engineer, Platform"]
+    assert (app.status, app.channel) == (ApplicationStatus.MATCHED, ApplicationChannel.ATS)
+    async with committed() as session:
+        kinds = await session.scalars(select(Event.kind).where(Event.entity_id == app.id))
+        assert "channel_changed" in list(kinds)
+
+    # Looked up once per page sent.
+    calls = len(ats.calls)
+    again = await rescore_sent(committed, http, job, settings=settings, master=master)
+    assert (again.counts.jobs_considered, len(ats.calls)) == (0, calls)

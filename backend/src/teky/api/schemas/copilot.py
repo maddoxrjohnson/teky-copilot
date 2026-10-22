@@ -11,6 +11,7 @@ from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import JobSource
 from teky.domain.jobs import DESCRIPTION_MAX_CHARS, DESCRIPTION_MIN_CHARS
 from teky.domain.outreach import OutreachStatus
+from teky.services.listings import ApplyKind, SendOutcome
 
 
 class PairingCreate(BaseModel):
@@ -83,6 +84,51 @@ class ListingDescription(BaseModel):
 class DescriptionSaved(BaseModel):
     job_id: uuid.UUID
     chars: int
+    rescore_queued: bool
+
+
+class ApplyButton(BaseModel):
+    """What the listing's apply button does, as the extension read it without clicking it."""
+
+    kind: ApplyKind
+    # The company's page, when the listing names it outright; else Teky looks for the ATS.
+    url: str | None = Field(default=None, max_length=4000)
+
+
+class SentListing(BaseModel):
+    """The page the user sent with "Send this job to Teky": a board's listing, or the company's
+    apply page that listing's Apply button led to."""
+
+    url: str = Field(max_length=4000)
+    title: str | None = Field(default=None, max_length=500)
+    company: str | None = Field(default=None, max_length=300)
+    location: str | None = Field(default=None, max_length=300)
+    text: str | None = Field(
+        default=None, min_length=DESCRIPTION_MIN_CHARS, max_length=DESCRIPTION_MAX_CHARS
+    )
+    apply: ApplyButton | None = None
+    # The job sent last from the tab this page was opened from, if the extension remembers one,
+    # or the one the user just confirmed.
+    job_id: uuid.UUID | None = None
+    confirmed: bool = False
+
+
+class JobSent(BaseModel):
+    outcome: SendOutcome
+    job_id: uuid.UUID
+    title: str
+    company: str
+    fit_score: float | None
+    confidence: float
+    # Teky didn't have the job until this send.
+    created: bool
+    description_saved: bool
+    has_description: bool
+    # Already found the job's ATS listing, so Teky fills the company's form itself.
+    ats_linked: bool
+    # One the job already has; the send asks for no other.
+    application_id: uuid.UUID | None
+    application_status: ApplicationStatus | None
     rescore_queued: bool
 
 

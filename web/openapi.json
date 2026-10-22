@@ -3644,6 +3644,81 @@
         ]
       }
     },
+    "/api/copilot/jobs": {
+      "post": {
+        "tags": ["copilot"],
+        "summary": "Send Job",
+        "description": "The page the user sent with one click. A board's listing makes the job if Teky didn't\nhave it, then asks for an application, whatever its fit score. The company's apply page for\na job sent before ties that page to it, for Teky to look up its ATS listing by.",
+        "operationId": "send_job_api_copilot_jobs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SentListing"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSent"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/copilot/jobs/{job_id}/description": {
       "put": {
         "tags": ["copilot"],
@@ -4818,6 +4893,34 @@
           "form"
         ],
         "title": "ApplicationSubject"
+      },
+      "ApplyButton": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ApplyKind"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": ["kind"],
+        "title": "ApplyButton",
+        "description": "What the listing's apply button does, as the extension read it without clicking it."
+      },
+      "ApplyKind": {
+        "type": "string",
+        "enum": ["easy_apply", "external"],
+        "title": "ApplyKind"
       },
       "AtsAccountOut": {
         "properties": {
@@ -6267,6 +6370,11 @@
             "title": "Applied",
             "default": 0
           },
+          "requested": {
+            "type": "integer",
+            "title": "Requested",
+            "default": 0
+          },
           "over_cap": {
             "type": "integer",
             "title": "Over Cap",
@@ -6631,6 +6739,100 @@
           "platforms"
         ],
         "title": "JobOut"
+      },
+      "JobSent": {
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/SendOutcome"
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "company": {
+            "type": "string",
+            "title": "Company"
+          },
+          "fit_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit Score"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "created": {
+            "type": "boolean",
+            "title": "Created"
+          },
+          "description_saved": {
+            "type": "boolean",
+            "title": "Description Saved"
+          },
+          "has_description": {
+            "type": "boolean",
+            "title": "Has Description"
+          },
+          "ats_linked": {
+            "type": "boolean",
+            "title": "Ats Linked"
+          },
+          "application_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Application Id"
+          },
+          "application_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApplicationStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rescore_queued": {
+            "type": "boolean",
+            "title": "Rescore Queued"
+          }
+        },
+        "type": "object",
+        "required": [
+          "outcome",
+          "job_id",
+          "title",
+          "company",
+          "fit_score",
+          "confidence",
+          "created",
+          "description_saved",
+          "has_description",
+          "ats_linked",
+          "application_id",
+          "application_status",
+          "rescore_queued"
+        ],
+        "title": "JobSent"
       },
       "JobSource": {
         "type": "string",
@@ -8810,6 +9012,100 @@
         "type": "string",
         "enum": ["finished", "skipped", "failed"],
         "title": "RunStatus"
+      },
+      "SendOutcome": {
+        "type": "string",
+        "enum": ["sent", "linked", "confirm"],
+        "title": "SendOutcome"
+      },
+      "SentListing": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Url"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "company": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30000,
+                "minLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "apply": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApplyButton"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": ["url"],
+        "title": "SentListing",
+        "description": "The page the user sent with \"Send this job to Teky\": a board's listing, or the company's\napply page that listing's Apply button led to."
       },
       "SentOut": {
         "properties": {

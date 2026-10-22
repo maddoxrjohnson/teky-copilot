@@ -23,6 +23,7 @@ from teky.api.schemas.copilot import (
     DescriptionSaved,
     FilledReport,
     JobMatchOut,
+    JobSent,
     LinkedInDraft,
     ListingDescription,
     MatchOut,
@@ -33,6 +34,7 @@ from teky.api.schemas.copilot import (
     PairingOut,
     QueuedApplication,
     QueuedJob,
+    SentListing,
     SentOut,
     SubmittedOut,
 )
@@ -42,6 +44,7 @@ from teky.domain.enums import DescriptionSource, EntityType
 from teky.services import copilot
 from teky.services.descriptions import set_description
 from teky.services.events import record_event
+from teky.services.listings import Listing, SendOutcome, send_listing
 from teky.worker.queue import enqueue_rescore
 
 router = APIRouter(prefix="/copilot", tags=["copilot"])
@@ -172,6 +175,55 @@ async def match_job(session: SessionDep, _: PairingDep, body: MatchRequest) -> J
         fit_score=job.fit_score,
         confidence=confidence,
     )
+
+
+@extension.post(
+    "/jobs",
+    responses={
+        status.HTTP_404_NOT_FOUND: {"model": ErrorBody},
+        status.HTTP_409_CONFLICT: {"model": ErrorBody},
+    },
+)
+async def send_job(
+    session: SessionDep, queue: QueueDep, pairing: PairingDep, body: SentListing
+) -> JobSent:
+    """The page the user sent with one click. A board's listing makes the job if Teky didn't
+    have it, then asks for an application, whatever its fit score. The company's apply page for
+    a job sent before ties that page to it, for Teky to look up its ATS listing by."""
+    listing = Listing(
+        url=body.url,
+        title=body.title,
+        company=body.company,
+        location=body.location,
+        text=body.text,
+        apply=body.apply.kind if body.apply else None,
+        apply_url=body.apply.url if body.apply else None,
+        job_id=body.job_id,
+        confirmed=body.confirmed,
+    )
+    sent = await send_listing(session, listing, pairing_id=pairing.id)
+    job, application = sent.job, sent.application
+    out = JobSent(
+        outcome=sent.outcome,
+        job_id=job.id,
+        title=job.title,
+        company=sent.company.name,
+        fit_score=job.fit_score,
+        confidence=sent.confidence,
+        created=sent.created,
+        description_saved=sent.description_saved,
+        has_description=job.has_description,
+        ats_linked=job.ats_job_id is not None,
+        application_id=application.id if application else None,
+        application_status=application.status if application else None,
+        rescore_queued=False,
+    )
+    if sent.outcome is SendOutcome.CONFIRM:
+        return out
+    # The rescore must find what was just saved, so it's committed before queueing.
+    await session.commit()
+    out.rescore_queued = await enqueue_rescore(queue, job.id)
+    return out
 
 
 @extension.put("/jobs/{job_id}/description")

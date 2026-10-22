@@ -123,7 +123,7 @@ async def _retire(session: AsyncSession, job: Job) -> None:
     await session.flush()
 
 
-async def _find_job(session: AsyncSession, posting: JobPosting) -> Job | None:
+async def find_job(session: AsyncSession, posting: JobPosting) -> Job | None:
     job = await _find_listing(session, posting)
     if job is not None:
         return job
@@ -176,7 +176,7 @@ async def _insert_job(
     )
     job = await session.scalar(stmt)
     if job is None:
-        job = await _find_job(session, posting)
+        job = await find_job(session, posting)
         assert job is not None
         return job
     payload: dict[str, Any] = {"source": posting.source}

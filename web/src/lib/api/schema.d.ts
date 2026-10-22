@@ -861,6 +861,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/copilot/jobs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send Job
+     * @description The page the user sent with one click. A board's listing makes the job if Teky didn't
+     *     have it, then asks for an application, whatever its fit score. The company's apply page for
+     *     a job sent before ties that page to it, for Teky to look up its ATS listing by.
+     */
+    post: operations["send_job_api_copilot_jobs_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/copilot/jobs/{job_id}/description": {
     parameters: {
       query?: never;
@@ -1215,6 +1237,20 @@ export interface components {
       resume_version_id: string | null;
       form: components["schemas"]["FormSummary"] | null;
     };
+    /**
+     * ApplyButton
+     * @description What the listing's apply button does, as the extension read it without clicking it.
+     */
+    ApplyButton: {
+      kind: components["schemas"]["ApplyKind"];
+      /** Url */
+      url?: string | null;
+    };
+    /**
+     * ApplyKind
+     * @enum {string}
+     */
+    ApplyKind: "easy_apply" | "external";
     /**
      * AtsAccountOut
      * @description An account Teky made on a company's ATS. The password is only ever sent on its own,
@@ -1849,6 +1885,11 @@ export interface components {
        */
       applied: number;
       /**
+       * Requested
+       * @default 0
+       */
+      requested: number;
+      /**
        * Over Cap
        * @default 0
        */
@@ -1963,6 +2004,36 @@ export interface components {
       created_at: string;
       /** Platforms */
       platforms: components["schemas"]["JobSource"][];
+    };
+    /** JobSent */
+    JobSent: {
+      outcome: components["schemas"]["SendOutcome"];
+      /**
+       * Job Id
+       * Format: uuid
+       */
+      job_id: string;
+      /** Title */
+      title: string;
+      /** Company */
+      company: string;
+      /** Fit Score */
+      fit_score: number | null;
+      /** Confidence */
+      confidence: number;
+      /** Created */
+      created: boolean;
+      /** Description Saved */
+      description_saved: boolean;
+      /** Has Description */
+      has_description: boolean;
+      /** Ats Linked */
+      ats_linked: boolean;
+      /** Application Id */
+      application_id: string | null;
+      application_status: components["schemas"]["ApplicationStatus"] | null;
+      /** Rescore Queued */
+      rescore_queued: boolean;
     };
     /**
      * JobSource
@@ -2854,6 +2925,36 @@ export interface components {
      * @enum {string}
      */
     RunStatus: "finished" | "skipped" | "failed";
+    /**
+     * SendOutcome
+     * @enum {string}
+     */
+    SendOutcome: "sent" | "linked" | "confirm";
+    /**
+     * SentListing
+     * @description The page the user sent with "Send this job to Teky": a board's listing, or the company's
+     *     apply page that listing's Apply button led to.
+     */
+    SentListing: {
+      /** Url */
+      url: string;
+      /** Title */
+      title?: string | null;
+      /** Company */
+      company?: string | null;
+      /** Location */
+      location?: string | null;
+      /** Text */
+      text?: string | null;
+      apply?: components["schemas"]["ApplyButton"] | null;
+      /** Job Id */
+      job_id?: string | null;
+      /**
+       * Confirmed
+       * @default false
+       */
+      confirmed: boolean;
+    };
     /** SentOut */
     SentOut: {
       /**
@@ -5676,6 +5777,66 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["JobMatchOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  send_job_api_copilot_jobs_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SentListing"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobSent"];
         };
       };
       /** @description Unauthorized */

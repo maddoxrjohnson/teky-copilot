@@ -48,6 +48,14 @@ from teky.preferences import Preferences
 from teky.resume.models import MasterResume
 from teky.services.descriptions import described
 from teky.services.events import record_event
+from teky.services.listings import (
+    APPLY_PAGE_CHECKED,
+    apply_requested,
+    carry_request,
+    move_to_ats,
+    pending_requests,
+    relink_due,
+)
 from teky.services.scoring import describe_candidate, excluded_title, prefilter, score_fit
 from teky.services.workflow import (
     channel_for,
@@ -112,6 +120,8 @@ class IngestionCounts:
     needs_description: int = 0
     jobs_failed: int = 0
     applied: int = 0
+    # Applications for jobs the user sent from the extension, whatever their score.
+    requested: int = 0
     over_cap: int = 0
     tailor_enqueued: int = 0
 
@@ -223,10 +233,14 @@ async def rescore_described(
 
 
 def _unfinished() -> ColumnElement[bool]:
-    # Unscored, or scored without the description it has now.
+    # Unscored, scored without the description it has now, or sent an apply page to look up.
     return and_(
         Job.closed_at.is_(None),
-        or_(Job.fit_score.is_(None), and_(Job.fit_provisional.is_(True), described())),
+        or_(
+            Job.fit_score.is_(None),
+            and_(Job.fit_provisional.is_(True), described()),
+            relink_due(),
+        ),
     )
 
 
@@ -331,7 +345,9 @@ class _Run:
     async def _process(self, job_id: uuid.UUID) -> None:
         async with self.sessionmaker() as session:
             job = await session.get_one(Job, job_id, options=_JOB_WITH_SOURCES)
-        # A job scored before is back only because a description came in; its lookup is done.
+            relink = await session.scalar(select(Job.id).where(Job.id == job_id, relink_due()))
+        # A job scored before is back because a description came in, its lookup done, or because
+        # the user sent the company's apply page for it, which is worth looking up again.
         previous = job.fit_score
         # Checked before the ATS lookup as well, so a role ruled out by its title costs no
         # requests; the description the ATS adds can still rule it out afterwards.
@@ -339,7 +355,9 @@ class _Run:
         # The lookup is rate-limited and retried, so it runs with no transaction open.
         lookup = (
             await self._lookup(job)
-            if rejection is None and job.ats_job_id is None and previous is None
+            if rejection is None
+            and job.ats_job_id is None
+            and (previous is None or relink is not None)
             else None
         )
 
@@ -347,15 +365,24 @@ class _Run:
             job = await session.get_one(
                 Job, job_id, options=_JOB_WITH_SOURCES, with_for_update=True
             )
+            outcome = Linked.UNMATCHED
+            if relink is not None:
+                record_event(session, EntityType.JOB, job.id, APPLY_PAGE_CHECKED)
             if lookup is not None:
                 outcome, match = await self._link(session, job, lookup)
                 if outcome is Linked.MERGED:
                     self.counts.duplicates_merged += 1
                     return
+                if relink is not None and outcome is Linked.LINKED:
+                    await move_to_ats(session, job)
                 rejection = prefilter(self.prefs, job)
                 # The alert's title can leave out what the ATS spells out, like "Senior".
                 if rejection is None and match and (ats := excluded_title(self.prefs, match.title)):
                     rejection = f"ATS {ats}"
+            # The apply page led nowhere new, and the score already read the description.
+            relinked_only = relink is not None and previous is not None and not job.fit_provisional
+            if relinked_only and outcome is not Linked.LINKED:
+                return
             if rejection is not None:
                 job.fit_score = 0.0
                 job.fit_provisional = False
@@ -554,6 +581,8 @@ class _Run:
             self.report.add_error("apply", exc)
 
     async def _create_applications(self) -> None:
+        # Before the ones Teky picks, so a job the user sent goes on the channel they chose.
+        await self._apply_requested()
         now = datetime.now(UTC)
         start_of_day = day_start(now, self.prefs.zone)
         async with self.sessionmaker() as session:
@@ -592,6 +621,22 @@ class _Run:
             except Exception as exc:
                 log.exception("ingest.application_failed", job_id=str(job_id))
                 self.report.add_error(f"applying to job {job_id}", exc)
+
+    async def _apply_requested(self) -> None:
+        async with self.sessionmaker() as session:
+            pending = await pending_requests(session)
+        for job_id, payload in pending:
+            try:
+                async with self.sessionmaker() as session, session.begin():
+                    app = await apply_requested(
+                        session, job_id, payload, min_fit_score=self.prefs.min_fit_score
+                    )
+            except Exception as exc:
+                log.exception("ingest.requested_failed", job_id=str(job_id))
+                self.report.add_error(f"applying to sent job {job_id}", exc)
+                continue
+            if app is not None:
+                self.counts.requested += 1
 
     async def _apply_to(self, session: AsyncSession, job_id: uuid.UUID) -> None:
         job = await session.get_one(Job, job_id)
@@ -649,6 +694,7 @@ async def _merge(session: AsyncSession, duplicate: Job, keeper: Job) -> bool:
         .values(job_id=keeper.id)
     )
     record_event(session, EntityType.JOB, keeper.id, "merged", {"duplicate_id": str(duplicate.id)})
+    await carry_request(session, duplicate.id, keeper.id)
     # A bulk delete: deleting through the ORM would null out the sources it still has loaded.
     await session.execute(delete(Job).where(Job.id == duplicate.id))
     return True

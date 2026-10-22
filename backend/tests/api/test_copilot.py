@@ -7,11 +7,13 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
 
 from teky.apply.answers import DraftAnswer, DraftAnswers
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import (
     Application,
+    Company,
     Contact,
     CopilotPairing,
     Job,
@@ -21,10 +23,12 @@ from teky.db.models import (
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import (
     ApplicationChannel,
+    AtsProvider,
     DescriptionSource,
     JobSource,
     OutreachChannel,
     ReviewStatus,
+    Workplace,
 )
 from teky.domain.outreach import OutreachStatus
 from teky.llm.base import LLMUnavailable
@@ -370,6 +374,297 @@ class TestSendingAJob:
         ).status_code == 401
         match = await client.post("/api/copilot/jobs/match", json={"url": body["page_url"]})
         assert match.status_code == 401
+
+
+NEW_ID = "4055555555"
+NEW_LISTING = f"https://www.linkedin.com/jobs/view/{NEW_ID}/"
+
+
+def sent_page(**overrides: Any) -> dict[str, Any]:
+    """What the popup sends from a LinkedIn listing the user has open."""
+    return {
+        "url": f"https://www.linkedin.com/jobs/search/?currentJobId={NEW_ID}",
+        "title": "Backend Engineer, New Grad",
+        "company": "Quillon Labs",
+        "location": "Columbus, OH (Hybrid)",
+        "text": DESCRIPTION,
+        "apply": {"kind": "easy_apply", "url": None},
+    } | overrides
+
+
+async def requests_for(db: AsyncSession, job_id: uuid.UUID) -> list[dict[str, Any]]:
+    return [e.payload for e in await events_for(db, job_id) if e.kind == "sent_from_extension"]
+
+
+class TestSendingAJobTekyLacks:
+    """ "Send this job to Teky" on a listing, whether or not Teky had the job."""
+
+    async def test_an_unknown_listing_becomes_a_job_asked_for(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str, queue: FakeQueue
+    ) -> None:
+        resp = await client.post("/api/copilot/jobs", headers=auth(token), json=sent_page())
+
+        assert resp.status_code == 200
+        body = resp.json()
+        job = await db.get_one(Job, uuid.UUID(body["job_id"]), options=[selectinload(Job.sources)])
+        assert body == {
+            "outcome": "sent",
+            "job_id": str(job.id),
+            "title": "Backend Engineer, New Grad",
+            "company": "Quillon Labs",
+            "fit_score": None,
+            "confidence": 1.0,
+            "created": True,
+            "description_saved": True,
+            "has_description": True,
+            "ats_linked": False,
+            "application_id": None,
+            "application_status": None,
+            "rescore_queued": True,
+        }
+        assert (job.location, job.workplace) == ("Columbus, OH", Workplace.HYBRID)
+        assert (job.description, job.description_source) == (
+            DESCRIPTION,
+            DescriptionSource.EXTENSION,
+        )
+        # Keyed by its LinkedIn id, the way the alert for it would have been.
+        [source] = job.sources
+        assert (source.source, source.external_id, source.url) == (
+            JobSource.LINKEDIN,
+            NEW_ID,
+            NEW_LISTING,
+        )
+        assert job.apply_url == NEW_LISTING
+        pairing = await db.scalar(select(CopilotPairing.id))
+        assert await requests_for(db, job.id) == [
+            {
+                "pairing_id": str(pairing),
+                "page_url": sent_page()["url"],
+                "apply": "easy_apply",
+                "apply_url": None,
+            }
+        ]
+        assert queue.jobs == {f"rescore:{job.id}": ("rescore_job", (str(job.id),))}
+
+    async def test_a_job_from_an_alert_is_found_by_its_listing_id(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        alert = await board_job(db, external_id=NEW_ID, url=NEW_LISTING, title="Backend Eng")
+        alert.fit_score, alert.fit_provisional = 0.4, True
+        await db.flush()
+
+        resp = await client.post("/api/copilot/jobs", headers=auth(token), json=sent_page())
+
+        assert resp.status_code == 200
+        assert resp.json()["job_id"] == str(alert.id)
+        assert (resp.json()["created"], resp.json()["description_saved"]) == (False, True)
+        assert await db.scalar(select(func.count()).select_from(Job)) == 1
+        await db.refresh(alert)
+        # The alert's title stays; the page only fills what it left out.
+        assert (alert.title, alert.description) == ("Backend Eng", DESCRIPTION)
+        assert alert.fit_provisional
+        assert len(await requests_for(db, alert.id)) == 1
+
+    async def test_a_job_known_from_its_ats_is_found_by_company_title_and_place(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        ats = await upsert_job_from_source(
+            db,
+            posting(
+                company_name="Quillon Labs, Inc.",
+                title="Backend Engineer, New Grad",
+                location="Columbus, OH",
+                ats_provider=AtsProvider.GREENHOUSE,
+                ats_job_id="1",
+                description=DESCRIPTION.upper(),
+            ),
+        )
+
+        resp = await client.post("/api/copilot/jobs", headers=auth(token), json=sent_page())
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert (body["job_id"], body["created"], body["ats_linked"]) == (str(ats.id), False, True)
+        # The ATS's own text beats the page's.
+        assert body["description_saved"] is False
+        await db.refresh(ats)
+        assert ats.description == DESCRIPTION.upper()
+        assert len(await requests_for(db, ats.id)) == 1
+
+    async def test_an_external_apply_link_on_the_page_points_teky_at_the_ats(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        board = "https://job-boards.greenhouse.io/quillon/jobs/4400?gh_src=linkedin"
+        apply = {"kind": "external", "url": board}
+
+        resp = await client.post(
+            "/api/copilot/jobs", headers=auth(token), json=sent_page(apply=apply)
+        )
+
+        assert resp.status_code == 200
+        job = await db.get_one(Job, uuid.UUID(resp.json()["job_id"]))
+        company = await db.get_one(Company, job.company_id)
+        assert job.apply_url == board
+        assert (company.ats_provider, company.ats_slug) == (AtsProvider.GREENHOUSE, "quillon")
+        [request] = await requests_for(db, job.id)
+        assert (request["apply"], request["apply_url"]) == ("external", board)
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://www.linkedin.com/jobs/view/externalApply/4055555555",
+            "https://www.indeed.com/viewjob?jk=0123456789abcdef",
+            "javascript:alert(1)",
+        ],
+    )
+    async def test_an_apply_link_to_a_board_teky_never_opens_is_dropped(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str, url: str
+    ) -> None:
+        apply = {"kind": "external", "url": url}
+
+        resp = await client.post(
+            "/api/copilot/jobs", headers=auth(token), json=sent_page(apply=apply)
+        )
+
+        assert resp.status_code == 200
+        job = await db.get_one(Job, uuid.UUID(resp.json()["job_id"]))
+        assert job.apply_url == NEW_LISTING
+        [request] = await requests_for(db, job.id)
+        assert request["apply_url"] is None
+
+    async def test_a_job_with_an_application_is_not_asked_for_again(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        job = await board_job(db, external_id=NEW_ID, url=NEW_LISTING)
+        job.description = DESCRIPTION
+        app = await make_application(db, job, ApplicationStatus.SUBMITTED)
+
+        resp = await client.post("/api/copilot/jobs", headers=auth(token), json=sent_page())
+
+        assert resp.status_code == 200
+        assert resp.json()["application_id"] == str(app.id)
+        assert resp.json()["application_status"] == "submitted"
+        assert await requests_for(db, job.id) == []
+
+    async def test_a_new_job_needs_its_description(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str, queue: FakeQueue
+    ) -> None:
+        resp = await client.post(
+            "/api/copilot/jobs", headers=auth(token), json=sent_page(text=None)
+        )
+
+        assert resp.status_code == 422
+        assert resp.json()["code"] == "description_too_short"
+        assert await db.scalar(select(func.count()).select_from(Job)) == 0
+        assert queue.jobs == {}
+
+    async def test_a_listing_without_a_title_or_company_only_finds_a_known_job(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        resp = await client.post(
+            "/api/copilot/jobs", headers=auth(token), json=sent_page(title=None)
+        )
+        assert resp.status_code == 422
+        assert resp.json()["code"] == "listing_unreadable"
+
+        job = await board_job(db, external_id=NEW_ID, url=NEW_LISTING)
+        resp = await client.post(
+            "/api/copilot/jobs", headers=auth(token), json=sent_page(title=None, company=None)
+        )
+        assert resp.status_code == 200
+        assert resp.json()["job_id"] == str(job.id)
+
+    async def test_it_needs_the_pairing_token(self, client: httpx.AsyncClient) -> None:
+        assert (await client.post("/api/copilot/jobs", json=sent_page())).status_code == 401
+
+
+class TestSendingTheApplyPage:
+    """The company's page LinkedIn's Apply button led to, sent to tie it to the job."""
+
+    APPLY_PAGE = "https://careers.quillon.example/jobs/backend-new-grad?src=linkedin"
+
+    async def sent(self, client: httpx.AsyncClient, db: AsyncSession, token: str) -> Job:
+        resp = await client.post(
+            "/api/copilot/jobs",
+            headers=auth(token),
+            json=sent_page(apply={"kind": "external", "url": None}),
+        )
+        assert resp.status_code == 200
+        return await db.get_one(Job, uuid.UUID(resp.json()["job_id"]))
+
+    async def test_the_tab_it_came_from_names_the_job(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str, queue: FakeQueue
+    ) -> None:
+        job = await self.sent(client, db, token)
+        queue.jobs.clear()
+
+        resp = await client.post(
+            "/api/copilot/jobs",
+            headers=auth(token),
+            json={
+                "url": self.APPLY_PAGE,
+                "title": "Backend Engineer, New Grad (Columbus)",
+                "company": None,
+                "job_id": str(job.id),
+            },
+        )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert (body["outcome"], body["job_id"], body["confidence"]) == ("linked", str(job.id), 1.0)
+        await db.refresh(job)
+        assert job.apply_url == self.APPLY_PAGE
+        company = await db.get_one(Company, job.company_id)
+        # No board in its address, so discovery starts again from the page itself.
+        assert (company.careers_url, company.ats_checked_at) == (self.APPLY_PAGE, None)
+        assert "apply_page_linked" in await event_kinds(db, job.id)
+        assert len(await requests_for(db, job.id)) == 2
+        assert queue.jobs == {f"rescore:{job.id}": ("rescore_job", (str(job.id),))}
+
+    async def test_without_a_hint_it_asks_before_linking(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        job = await self.sent(client, db, token)
+        page = {
+            "url": self.APPLY_PAGE,
+            "title": "Backend engineer new grad",
+            "company": "Quillon Labs Inc",
+        }
+
+        asked = await client.post("/api/copilot/jobs", headers=auth(token), json=page)
+
+        assert asked.status_code == 200
+        assert asked.json()["outcome"] == "confirm"
+        assert asked.json()["job_id"] == str(job.id)
+        assert asked.json()["confidence"] < 1.0
+        await db.refresh(job)
+        assert job.apply_url == NEW_LISTING
+
+        confirmed = await client.post(
+            "/api/copilot/jobs",
+            headers=auth(token),
+            json=page | {"job_id": str(job.id), "confirmed": True},
+        )
+        assert confirmed.json()["outcome"] == "linked"
+        await db.refresh(job)
+        assert job.apply_url == self.APPLY_PAGE
+
+    async def test_a_page_matching_no_job_is_a_404(
+        self, client: httpx.AsyncClient, token: str
+    ) -> None:
+        page = {"url": self.APPLY_PAGE, "title": "Barista", "company": "Somewhere Else"}
+        resp = await client.post("/api/copilot/jobs", headers=auth(token), json=page)
+        assert resp.status_code == 404
+        assert resp.json()["code"] == "no_job_for_page"
+
+    async def test_a_board_page_that_isnt_a_listing_is_refused(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        job = await self.sent(client, db, token)
+        page = {"url": "https://www.linkedin.com/feed/", "title": job.title, "job_id": str(job.id)}
+        resp = await client.post("/api/copilot/jobs", headers=auth(token), json=page)
+        assert resp.status_code == 422
+        assert resp.json()["code"] == "not_an_apply_page"
 
 
 class TestMatch:

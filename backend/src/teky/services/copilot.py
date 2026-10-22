@@ -241,10 +241,10 @@ def match_listing(
     if (key := listing_key(url)) is not None:
         # A page with a job id that isn't queued is another posting, however alike it reads.
         return next(((item, 1.0) for item in queued if key in item.keys), None)
-    return _closest(queued, lambda item: item.job, title, company)
+    return closest(queued, lambda item: item.job, title, company)
 
 
-def _closest[T](
+def closest[T](
     items: Sequence[T], job_of: Callable[[T], Job], title: str | None, company: str | None
 ) -> tuple[T, float] | None:
     if not title or not company or not items:
@@ -276,7 +276,7 @@ async def match_job(
     jobs = await jobs_needing_description(session)
     if (key := listing_key(url)) is not None:
         return next(((job, 1.0) for job in jobs if key in job_keys(job)), None)
-    return _closest(jobs, lambda job: job, title, company)
+    return closest(jobs, lambda job: job, title, company)
 
 
 async def answer_fields(
