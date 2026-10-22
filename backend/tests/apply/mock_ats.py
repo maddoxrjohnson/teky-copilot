@@ -51,8 +51,9 @@ class WorkdayTenant:
     extra_question: bool = False
     # CVS draws the progress bar a few seconds before the sign-in box under it.
     slow_sign_in: bool = False
-    # Answers a sign-in by drawing its Google, LinkedIn and email choices again, as CVS once did.
-    back_to_choices: bool = False
+    # A new account lands on the tenant's own sign-in page, out of the application, as at CVS;
+    # signing in there leads to the candidate's home page rather than back to the job.
+    own_sign_in_page: bool = False
     # Seconds the pages after it show Workday's spinner under their title before the
     # questions and footer are drawn; 0 draws them at once.
     slow_step: float = 0
@@ -84,7 +85,7 @@ class WorkdayTenant:
                 "captcha": self.captcha,
                 "extra_question": self.extra_question,
                 "slow_sign_in": self.slow_sign_in,
-                "back_to_choices": self.back_to_choices,
+                "own_sign_in_page": self.own_sign_in_page,
                 "slow_step": self.slow_step,
                 "review_title": self.review_title,
                 "submit_text": self.submit_text,

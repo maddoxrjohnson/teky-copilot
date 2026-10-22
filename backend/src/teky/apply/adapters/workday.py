@@ -122,6 +122,11 @@ _AUTH_TEXT_JS = """() => {
   return box ? box.innerText : null;
 }"""
 NO_ANSWER = "Workday gave no answer"
+# Workday's own sign-in page with its Google, LinkedIn and email choices.
+OWN_SIGN_IN = "Workday went back to its sign-in choices"
+# Signed in, on a page that's neither a sign-in nor the application.
+LEFT = "left"
+_GONE_S = 2.0
 _STEP_TITLE_JS = """el => {
   const labels = [...el.querySelectorAll("label")].map((l) => l.textContent.trim());
   const named = labels.filter((t) => t && !/^(current )?step \\d+ of \\d+$/i.test(t));
@@ -236,26 +241,32 @@ class WorkdayAdapter(GenericAdapter):
 
     async def open(self, page: Page, url: str) -> None:
         self._entry, self._waiting, self._problem = url, None, None
-        await self._goto(page, self.application_url(url))
+        if await self._enter(page):
+            await self._sign_in(page)
+
+    async def _enter(self, page: Page) -> bool:
+        """From the posting to the application's first page, whether that asks to sign in or
+        not; False when the posting stops it first."""
+        await self._goto(page, self.application_url(self._entry))
         apply, manual = page.locator(_APPLY), page.locator(_MANUAL)
         inside = page.locator(_AUTH).or_(page.locator(_STEP))
         stopped = page.get_by_text(CLOSED_POSTING).or_(page.get_by_text(_APPLIED_WORDS))
         if not await self._wait_for(apply.or_(manual).or_(inside).or_(stopped)):
-            return
+            return False
         if await apply.count() and not await inside.count():
             await self.pace()
             await apply.first.click()
             if not await self._wait_for(manual.or_(inside).or_(stopped)):
-                return
+                return False
         if await manual.count():
             await self.pace()
             await manual.first.click()
             if not await self._wait_for(inside):
-                return
+                return False
         if await self._at_sign_in_step(page):
             # The progress bar is drawn a few seconds before the sign-in box under it.
             await self._wait_for(page.locator(_AUTH))
-        await self._sign_in(page)
+        return True
 
     async def _wait_for(self, target: Locator) -> bool:
         try:
@@ -279,7 +290,13 @@ class WorkdayAdapter(GenericAdapter):
             if state == "exists":
                 # Made on an earlier run that never got as far as signing in.
                 state = await self._with_password(page, login)
+            if state == OWN_SIGN_IN:
+                # Where CVS sends a new account: its own sign-in page, out of the application.
+                state = await self._sign_in_on_own_page(page, login)
             await self._note(page, "answer")
+        if state == LEFT:
+            # Signed in, but on Workday's home page rather than the job's.
+            state = "in" if await self._back_to_application(page) else "Workday asked again"
         if state == "in":
             await self.accounts.used(login.tenant)
         elif state == "verify":
@@ -287,6 +304,20 @@ class WorkdayAdapter(GenericAdapter):
         elif state != "captcha":
             self._problem = f"{SIGN_IN_FAILED}: {state}"
         log.info("apply.workday_sign_in", tenant=login.tenant, state=state.split(":")[0])
+
+    async def _sign_in_on_own_page(self, page: Page, login: Login) -> str:
+        await self._note(page, "own-page")
+        await self.pace()
+        await page.locator(_EMAIL_SIGN_IN).first.click()
+        await page.locator(_EMAIL).first.wait_for(timeout=self.page_timeout_ms)
+        return await self._with_password(page, login)
+
+    async def _back_to_application(self, page: Page) -> bool:
+        if not await self._enter(page):
+            return False
+        with contextlib.suppress(StepError):
+            await self._step_ready(page)
+        return await self._on_step(page)
 
     async def _note(self, page: Page, name: str) -> None:
         # The trace is off while a password is on the page; this is what's left to go on.
@@ -351,7 +382,7 @@ class WorkdayAdapter(GenericAdapter):
         except TimeoutError:
             state = NO_ANSWER
         if state == NO_ANSWER and await self._shows(page, page.locator(_EMAIL_SIGN_IN)):
-            return "Workday went back to its sign-in choices"
+            return OWN_SIGN_IN
         return state
 
     async def _shows(self, page: Page, target: Locator) -> bool:
@@ -364,22 +395,20 @@ class WorkdayAdapter(GenericAdapter):
     async def _await_auth(self, page: Page) -> str:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.page_timeout_ms / 1000
+        gone_since: float | None = None
         while True:
             with contextlib.suppress(PlaywrightError):
                 if await self._on_step(page):
                     break
-                if (await read_signals(page)).captcha:
-                    return "captcha"
-                # Read in one go: the app redraws the sign-in box while it waits for an answer.
-                text = await page.evaluate(_AUTH_TEXT_JS)
-                if text is not None:
-                    if _VERIFY_WORDS.search(text):
-                        return "verify"
-                    errors = [clean(t) for t in await page.locator(_ERRORS).all_inner_texts()]
-                    if any(_EXISTS_WORDS.search(e) for e in errors):
-                        return "exists"
-                    if errors:
-                        return "; ".join(errors)
+                # No sign-in box and no application under it: signed in, somewhere else.
+                if await page.locator(_AUTH).count() or await page.locator(_STEP).count():
+                    gone_since = None
+                elif gone_since is None:
+                    gone_since = loop.time()
+                elif loop.time() - gone_since >= _GONE_S:
+                    return LEFT
+                if answer := await self._auth_answer(page):
+                    return answer
             if loop.time() >= deadline:
                 return NO_ANSWER
             await asyncio.sleep(0.25)
@@ -387,6 +416,23 @@ class WorkdayAdapter(GenericAdapter):
         with contextlib.suppress(StepError):
             await self._step_ready(page)
         return "in"
+
+    async def _auth_answer(self, page: Page) -> str | None:
+        """What the sign-in box says back, if it has said anything yet."""
+        if (await read_signals(page)).captcha:
+            return "captcha"
+        if await page.locator(_EMAIL_SIGN_IN).count():
+            return OWN_SIGN_IN
+        # Read in one go: the app redraws the sign-in box while it waits for an answer.
+        text = await page.evaluate(_AUTH_TEXT_JS)
+        if text is None:
+            return None
+        if _VERIFY_WORDS.search(text):
+            return "verify"
+        errors = [clean(t) for t in await page.locator(_ERRORS).all_inner_texts()]
+        if any(_EXISTS_WORDS.search(e) for e in errors):
+            return "exists"
+        return "; ".join(errors) or None
 
     async def email_check(self, page: Page) -> EmailCheck | None:
         return self._waiting

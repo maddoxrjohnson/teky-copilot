@@ -290,6 +290,50 @@
         step.querySelector("[data-automation-id=click_filter]").addEventListener("click", send);
       }
 
+      function renderOwnSignIn(form) {
+        app.innerHTML = `<div data-automation-id="signInPage"><div id="own"></div></div>`;
+        const box = app.querySelector("#own");
+        if (!form) {
+          box.innerHTML = `
+            <div data-automation-id="signInContent">
+              <h3>Sign In</h3>
+              <button type="button" data-automation-id="GoogleSignInButton">Sign in with Google</button>
+              <button data-automation-id="SignInWithEmailButton">Sign in with email</button>
+            </div>`;
+          box.querySelector("[data-automation-id=SignInWithEmailButton]").addEventListener("click", () =>
+            renderOwnSignIn(true),
+          );
+          return;
+        }
+        box.innerHTML = `
+          <div data-automation-id="signInContent">
+            <h3>Sign In</h3>
+            ${state.notice ? `<div data-automation-id="verifyNotice"><p>${esc(state.notice)}</p></div>` : ""}
+            <form>
+              <label for="own-email">Email Address</label><input id="own-email" type="text" data-automation-id="email">
+              <label for="own-password">Password</label><input id="own-password" type="password" data-automation-id="password">
+              ${errorList()}
+              <div data-automation-id="noCaptchaWrapper">
+                <div aria-label="Submit" role="button" tabindex="0" data-automation-id="click_filter"></div>
+                <button type="submit" data-automation-id="signInSubmitButton" tabindex="-2" aria-hidden="true">Sign In</button>
+              </div>
+            </form>
+          </div>`;
+        const send = async (event) => {
+          event.preventDefault();
+          const read = (aid) => box.querySelector(`[data-automation-id=${aid}]`).value;
+          const email = read("email");
+          const answer = await api("signin", { email, password: read("password") });
+          state.errors = answer.error ? [answer.error] : [];
+          if (answer.verify) state.notice = "Verify your account before you sign in.";
+          if (answer.error || answer.verify) return renderOwnSignIn(true);
+          sessionStorage.setItem("signedIn", email);
+          app.innerHTML = `<div data-automation-id="candidateHome"><h2>Welcome back</h2><p>Find your next job.</p></div>`;
+        };
+        box.querySelector("form").addEventListener("submit", send);
+        box.querySelector("[data-automation-id=click_filter]").addEventListener("click", send);
+      }
+
       function fail(errors) {
         state.errors = errors;
         renderFlow();
@@ -298,9 +342,10 @@
       async function signIn(route, body) {
         const answer = await api(route, body);
         state.errors = [];
-        if (state.config.back_to_choices) {
-          state.auth = "chooser";
-          return renderFlow();
+        if (route === "create" && state.config.own_sign_in_page && !answer.error) {
+          // CVS sends a new account to its own sign-in page, out of the application.
+          if (answer.verify) state.notice = "Verify your account. We sent a verification email. Click the link in it to verify your account, then sign in.";
+          return renderOwnSignIn(false);
         }
         if (answer.verify) {
           state.auth = "signin";
@@ -309,6 +354,7 @@
         }
         if (answer.error) return fail([answer.error]);
         state.email = body.email;
+        sessionStorage.setItem("signedIn", body.email);
         if (answer.applied) {
           app.innerHTML = `<div data-automation-id="alreadyApplied"><p>You've already applied for this job.</p></div>`;
           return;
@@ -510,7 +556,16 @@
         STEPS[5] = state.config.review_title;
         const activate = location.pathname.match(/\/activate\/([^/]+)$/);
         if (activate) return renderActivate(activate[1]);
-        if (location.pathname.endsWith("/apply/applyManually")) return renderFlow();
+        if (location.pathname.endsWith("/apply/applyManually")) {
+          // Signed in already in this tab, the way a Workday session lasts across its pages.
+          const email = sessionStorage.getItem("signedIn");
+          if (email) {
+            state.email = email;
+            state.values = (await api("draft", { email })).values || {};
+            state.step = 1;
+          }
+          return renderFlow();
+        }
         if (/\/apply\/\w+$/.test(location.pathname)) {
           app.innerHTML = `<p data-automation-id="otherWay">${esc(location.pathname.split("/").pop())}</p>`;
           return;

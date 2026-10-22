@@ -552,15 +552,42 @@ async def test_a_refused_sign_in_goes_to_a_person(tenant: Tenant) -> None:
     assert tenant.ats.workday.created == []
 
 
-async def test_a_sign_in_answered_with_the_choices_again_says_so(tenant: Tenant) -> None:
-    tenant.page_timeout_ms = 3000
-    tenant.ats.workday.slow_sign_in = True
-    tenant.ats.workday.back_to_choices = True
+@pytest.mark.parametrize("verify", [False, True])
+async def test_a_new_account_sent_to_workdays_own_sign_in_page_signs_in_there(
+    tenant: Tenant, verify: bool
+) -> None:
+    """CVS: making the account leads out of the application to the tenant's sign-in page, and
+    signing in there to its home page; Teky signs in, goes back to the job and fills it."""
+    workday = tenant.ats.workday
+    workday.own_sign_in_page, workday.verify = True, verify
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert workday.created == [EMAIL]
+    assert workday.sign_ins == [EMAIL]
+    assert len(tenant.checked) == int(verify)
+    assert tenant.social_clicks == [False]
+    fields, _ = await tenant.form()
+    assert {f.key.split(" :: ")[0] for f in fields.values()} == {
+        "My Information",
+        "My Experience",
+        "Application Questions",
+        "Voluntary Disclosures",
+    }
+    assert workday.submitted == []
+
+
+async def test_a_wrong_password_on_workdays_own_sign_in_page_goes_to_a_person(
+    tenant: Tenant,
+) -> None:
+    tenant.ats.workday.own_sign_in_page = True
+    tenant.ats.workday.verify = False
+    tenant.ats.workday.accounts[EMAIL] = {"password": "Someone-else's-1", "verified": True}
     await tenant.prepare()
 
     assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
     assert tenant.app.failure_reason == (
-        f"{SIGN_IN_FAILED}: Workday went back to its sign-in choices"
+        f"{SIGN_IN_FAILED}: Wrong email address or password. Try again."
     )
     assert tenant.ats.workday.submitted == []
 
