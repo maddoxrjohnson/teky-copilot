@@ -12,6 +12,7 @@ import {
   type Resume,
   type SentListing,
 } from "../types";
+import { isLinkedIn } from "../page/listing";
 import type { NoteTarget } from "../page/note";
 import "./popup.css";
 
@@ -62,7 +63,7 @@ const profilePath = (url: string | null | undefined) => {
   try {
     const parsed = new URL(url ?? "");
     const slug = /^\/in\/([^/]+)/.exec(parsed.pathname)?.[1];
-    return parsed.hostname.endsWith("linkedin.com") && slug ? slug.toLowerCase() : null;
+    return isLinkedIn(parsed.href) && slug ? slug.toLowerCase() : null;
   } catch {
     return null;
   }

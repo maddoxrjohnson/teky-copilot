@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
   answers: vi.fn(),
   filled: vi.fn(),
   sendListing: vi.fn(),
+  inserted: vi.fn(),
 }));
 
 vi.mock("../src/api", () => ({
@@ -45,20 +46,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const button = (id: string) => document.getElementById(id) as HTMLButtonElement;
 const select = (id: string) => document.getElementById(id) as HTMLSelectElement;
 
-beforeEach(async () => {
-  vi.resetModules();
-  document.body.innerHTML = /<body>([\s\S]*)<\/body>/.exec(read("../public/popup.html"))?.[1] ?? "";
-  api.me.mockResolvedValue({});
-  api.queue.mockResolvedValue([app("a1"), app("a2")]);
-  api.linkedinDrafts.mockResolvedValue([]);
-  api.match.mockResolvedValue(null);
-  api.filled.mockResolvedValue(undefined);
-  window.tekyCopilot = {
-    extract: () => [field],
-    fill: () => ({ filled: 1, flagged: 0, page_url: location.href }),
-  } as unknown as typeof window.tekyCopilot;
+let insertNote: ReturnType<typeof vi.fn>;
+
+async function open(url = "https://boards.example.com/job/1") {
   vi.stubGlobal("chrome", {
-    tabs: { query: async () => [{ id: 7, url: "https://boards.example.com/job/1" }] },
+    tabs: { query: async () => [{ id: 7, url }] },
     storage: { session: { get: async () => ({}), set: async () => undefined } },
     scripting: {
       executeScript: async ({ func, args }: { func?: (...a: unknown[]) => unknown; args?: [] }) =>
@@ -67,6 +59,22 @@ beforeEach(async () => {
   });
   await import("../src/popup/popup");
   await settle();
+}
+
+beforeEach(() => {
+  vi.resetModules();
+  document.body.innerHTML = /<body>([\s\S]*)<\/body>/.exec(read("../public/popup.html"))?.[1] ?? "";
+  api.me.mockResolvedValue({});
+  api.queue.mockResolvedValue([app("a1"), app("a2")]);
+  api.linkedinDrafts.mockResolvedValue([]);
+  api.match.mockResolvedValue(null);
+  api.filled.mockResolvedValue(undefined);
+  insertNote = vi.fn(() => ({ ok: true, target: "note" }));
+  window.tekyCopilot = {
+    extract: () => [field],
+    fill: () => ({ filled: 1, flagged: 0, page_url: location.href }),
+    insertNote,
+  } as unknown as typeof window.tekyCopilot;
 });
 
 afterEach(() => {
@@ -79,6 +87,7 @@ describe("popup", () => {
   it("runs one fill at a time, however the other controls are poked", async () => {
     let answer!: (sheet: AnswerSheet) => void;
     api.answers.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await open();
     const queue = select("queue");
     queue.value = "a1";
     queue.dispatchEvent(new Event("change"));
@@ -111,5 +120,32 @@ describe("popup", () => {
     expect(api.filled).toHaveBeenCalledWith("a1", expect.anything());
     expect(button("fill").disabled).toBe(false);
     expect(queue.disabled).toBe(false);
+  });
+
+  it.each([
+    ["https://www.linkedin.com/in/jordan-rivera/", true],
+    ["https://linkedin.com/in/jordan-rivera", true],
+    ["https://www.notlinkedin.com/in/jordan-rivera/", false],
+  ])("on %s, treats the tab as the contact's profile: %s", async (url, onProfile) => {
+    api.linkedinDrafts.mockResolvedValue([
+      {
+        draft_id: "d1",
+        body: "Hi Jordan",
+        note_fits: true,
+        contact: {
+          name: "Jordan Rivera",
+          title: null,
+          company: null,
+          profile_url: url.replace(/notlinkedin/, "linkedin"),
+        },
+      },
+    ]);
+    await open(url);
+    const drafts = select("drafts");
+    drafts.value = "d1";
+    drafts.dispatchEvent(new Event("change"));
+    button("insert").click();
+    await settle();
+    expect(insertNote).toHaveBeenCalledWith("Hi Jordan", expect.objectContaining({ onProfile }));
   });
 });

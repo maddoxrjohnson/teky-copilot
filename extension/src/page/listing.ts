@@ -19,7 +19,7 @@ const WORKPLACE = /^(remote|hybrid|on-?site)$/i;
 const APPLY =
   ".jobs-apply-button, [class*=jobs-apply-button] :is(button, a), [data-live-test-job-apply-button]";
 
-const isLinkedIn = (url: string) => {
+export const isLinkedIn = (url: string) => {
   try {
     const host = new URL(url).hostname;
     return host === "linkedin.com" || host.endsWith(".linkedin.com");
