@@ -85,6 +85,7 @@ _NEXT = (
     ' [data-automation-id="bottom-navigation-next-button"]:visible'
 )
 _SUBMIT = f'{_NEXT}, [data-automation-id="pageFooterSubmitButton"]:visible'
+_LOADING = '[data-automation-id="applyFlowLoadingPage"]:visible'
 # Entries Workday adds itself when it reads the resume.
 _ENTRIES = '[data-automation-id^="workExperience-"], [data-automation-id^="education-"]'
 _UPLOADED = (
@@ -331,7 +332,7 @@ class WorkdayAdapter(GenericAdapter):
         while True:
             with contextlib.suppress(PlaywrightError):
                 if await self._on_step(page):
-                    return "in"
+                    break
                 if (await read_signals(page)).captcha:
                     return "captcha"
                 # Read in one go: the app redraws the sign-in box while it waits for an answer.
@@ -347,6 +348,10 @@ class WorkdayAdapter(GenericAdapter):
             if loop.time() >= deadline:
                 return "Workday gave no answer"
             await asyncio.sleep(0.25)
+        # Signed in either way; if the first page never finishes drawing, fields() says so.
+        with contextlib.suppress(StepError):
+            await self._step_ready(page)
+        return "in"
 
     async def email_check(self, page: Page) -> EmailCheck | None:
         return self._waiting
@@ -375,6 +380,22 @@ class WorkdayAdapter(GenericAdapter):
         if not await page.locator(_STEP).count() or await page.locator(_AUTH).count():
             return False
         return not await self._at_sign_in_step(page)
+
+    async def _step_ready(self, page: Page) -> None:
+        """Waits for the page under the progress bar, which Workday draws seconds after it:
+        until then an empty page would read as one with no questions and no Next button."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.page_timeout_ms / 1000
+        while True:
+            with contextlib.suppress(PlaywrightError):
+                if await page.locator(_SUBMIT).count() and not await page.locator(_LOADING).count():
+                    return
+            if loop.time() >= deadline:
+                title = "its page"
+                with contextlib.suppress(PlaywrightError):
+                    title = await self._step_title(page)
+                raise StepError(f"Workday never finished drawing {title}")
+            await asyncio.sleep(0.25)
 
     async def _at_sign_in_step(self, page: Page) -> bool:
         if not await page.locator(_STEP).count():
@@ -413,6 +434,7 @@ class WorkdayAdapter(GenericAdapter):
     async def fields(self, page: Page) -> list[FormField]:
         if not await self._on_step(page):
             return []
+        await self._step_ready(page)
         step = await self._step_title(page)
         found: list[FormField] = []
         for item in await extract_fields(page):
@@ -552,7 +574,10 @@ class WorkdayAdapter(GenericAdapter):
         await close_menus(page, self.settle_ms)
 
     async def next_step(self, page: Page) -> bool:
-        if not await self._on_step(page) or await self._at_review(page):
+        if not await self._on_step(page):
+            return False
+        await self._step_ready(page)
+        if await self._at_review(page):
             return False
         button = page.locator(_NEXT)
         if not await button.count():
@@ -569,6 +594,7 @@ class WorkdayAdapter(GenericAdapter):
             await asyncio.sleep(0.25)
             with contextlib.suppress(PlaywrightError):
                 if await self._on_step(page) and await self._step_title(page) != title:
+                    await self._step_ready(page)
                     with contextlib.suppress(PlaywrightError):
                         await page.wait_for_load_state("networkidle", timeout=self.settle_ms)
                     return True

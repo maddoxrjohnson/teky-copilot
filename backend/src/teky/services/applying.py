@@ -391,16 +391,20 @@ async def _fill_form(
         reached = not blockers
         steps: list[_Step] = []
         while not blockers:
-            step = await _prepare_step(
-                adapter,
-                page,
-                profile,
-                target,
-                settings=settings,
-                master=master,
-                llm=llm,
-                earlier=earlier or {},
-            )
+            try:
+                step = await _prepare_step(
+                    adapter,
+                    page,
+                    profile,
+                    target,
+                    settings=settings,
+                    master=master,
+                    llm=llm,
+                    earlier=earlier or {},
+                )
+            except StepError as exc:
+                blockers.append(Blocker(reason="page", detail=str(exc)))
+                break
             steps.append(step)
             blockers += step.blockers
             # A required question with no answer keeps a paged form on its page anyway.
@@ -421,7 +425,7 @@ async def _fill_form(
             unanswered=[u for step in steps for u in step.sheet.unanswered],
         )
         report = FillReport(fields=[f for step in steps for f in step.report.fields])
-        if reached and not fields:
+        if reached and not fields and not blockers:
             blockers.append(Blocker(reason="page", detail="found no form to fill in"))
         screenshot = await workspace.screenshot("prepared")
     return _Prepared(adapter.name, fields, sheet, report if steps else None, blockers, screenshot)
@@ -881,7 +885,10 @@ async def _refill(
     missing = [f"{known[k].label}: still has no answer" for k in missing_required(stored, sheet)]
     seen: set[str] = set()
     while True:
-        current, report = await _refill_page(adapter, page, stored, sheet, documents)
+        try:
+            current, report = await _refill_page(adapter, page, stored, sheet, documents)
+        except StepError as exc:
+            return [*missing, str(exc)]
         seen |= {f.key for f in current} | {f.field_key for f in report.fields}
         problems = _refill_problems(stored, current, report)
         problems += await adapter.detect_blockers(page)
@@ -1151,8 +1158,8 @@ async def _fill_for_user(
 ) -> None:
     """Page by page up to the one with submit on it, which is the user's to click."""
     while True:
-        await _refill_page(adapter, page, reviewed, sheet, documents)
         try:
+            await _refill_page(adapter, page, reviewed, sheet, documents)
             if not await adapter.next_step(page):
                 return
         except StepError:

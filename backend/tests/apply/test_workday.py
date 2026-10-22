@@ -87,6 +87,7 @@ class Tenant:
     social_clicks: list[bool] = field(default_factory=list)
     # The wizard page each window was on when it closed.
     last_steps: list[str] = field(default_factory=list)
+    page_timeout_ms: float = 10_000
 
     @asynccontextmanager
     async def workspace(self, app_id: uuid.UUID) -> AsyncIterator[Workspace]:
@@ -108,7 +109,9 @@ class Tenant:
             self.last_steps.append(await step.inner_text() if await step.count() else "")
 
     def adapter_for(self, url: str) -> WorkdayAdapter:
-        return WorkdayAdapter(pace=no_pause, accounts=self.store, page_timeout_ms=10_000)
+        return WorkdayAdapter(
+            pace=no_pause, accounts=self.store, page_timeout_ms=self.page_timeout_ms
+        )
 
     async def inbox(self, tenant: str, since: datetime) -> str | None:
         # The applicant's mailbox: the newest link the tenant sent.
@@ -239,6 +242,39 @@ async def test_a_sign_in_box_drawn_after_the_progress_bar_is_waited_for(tenant: 
 
     assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
     assert tenant.ats.workday.created == [EMAIL]
+
+
+async def test_pages_drawn_after_their_title_are_waited_for(tenant: Tenant) -> None:
+    # Like CVS: the sign-in box and then every page come a moment after the progress bar.
+    tenant.ats.workday.slow_sign_in = True
+    tenant.ats.workday.slow_step = 1.5
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    fields, _ = await tenant.form()
+    assert {f.key.split(" :: ")[0] for f in fields.values()} == {
+        "My Information",
+        "My Experience",
+        "Application Questions",
+        "Voluntary Disclosures",
+    }
+    assert "Review" in tenant.last_steps[0]
+    assert tenant.ats.workday.submitted == []
+
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": False})
+    assert await tenant.submit() is SubmitOutcome.SUBMITTED, tenant.app.failure_reason
+    assert len(tenant.ats.workday.submitted) == 1
+
+
+async def test_a_page_that_never_finishes_drawing_goes_to_a_person(tenant: Tenant) -> None:
+    tenant.ats.workday.slow_step = 60
+    tenant.page_timeout_ms = 3000
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert tenant.app.failure_reason == "Workday never finished drawing My Information"
+    assert tenant.ats.workday.submitted == []
 
 
 async def test_a_dry_run_signs_in_again_and_stops_at_review(tenant: Tenant) -> None:

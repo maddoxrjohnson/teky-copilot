@@ -195,6 +195,15 @@
             state.authShown = true;
             renderAuth(step);
           }, 1500);
+        } else if (state.step > 0 && state.config.slow_step && state.drawn !== state.step) {
+          // Workday's spinner, then the page's questions and footer together.
+          step.innerHTML = `<div data-automation-id="applyFlowLoadingPage">Loading</div>`;
+          const waiting = state.step;
+          setTimeout(() => {
+            if (state.step !== waiting) return;
+            state.drawn = waiting;
+            renderFlow();
+          }, state.config.slow_step * 1000);
         } else if (state.step === 0) renderAuth(step);
         else if (state.step === 5) renderReview(step);
         else renderQuestions(step);

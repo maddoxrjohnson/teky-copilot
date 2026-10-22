@@ -51,6 +51,9 @@ class WorkdayTenant:
     extra_question: bool = False
     # CVS draws the progress bar a few seconds before the sign-in box under it.
     slow_sign_in: bool = False
+    # Seconds the pages after it show Workday's spinner under their title before the
+    # questions and footer are drawn; 0 draws them at once.
+    slow_step: float = 0
     # What the last page and its footer button say; tenants word them their own way.
     review_title: str = "Review"
     submit_text: str = "Submit"
@@ -75,6 +78,7 @@ class WorkdayTenant:
                 "captcha": self.captcha,
                 "extra_question": self.extra_question,
                 "slow_sign_in": self.slow_sign_in,
+                "slow_step": self.slow_step,
                 "review_title": self.review_title,
                 "submit_text": self.submit_text,
             }
