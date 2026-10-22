@@ -95,6 +95,7 @@ _DATE_WRAPPER = "[data-automation-id=dateInputWrapper]"
 _DATE_PARTS = "input[data-automation-id^=dateSection][data-automation-id$=-input]"
 
 _SUBMIT_TEXT = re.compile(r"submit( application)?", re.IGNORECASE)
+_SIGN_IN_STEP = re.compile(r"sign in|create account", re.IGNORECASE)
 _VERIFY_WORDS = re.compile(
     r"verify your (?:email|account)|verification (?:email|link|code)"
     r"|(?:activate|confirm) your (?:email|account)|(?:not|isn.t) (?:yet )?(?:been )?verified",
@@ -242,6 +243,9 @@ class WorkdayAdapter(GenericAdapter):
             await manual.first.click()
             if not await self._wait_for(inside):
                 return
+        if await self._at_sign_in_step(page):
+            # The progress bar is drawn a few seconds before the sign-in box under it.
+            await self._wait_for(page.locator(_AUTH))
         await self._sign_in(page)
 
     async def _wait_for(self, target: Locator) -> bool:
@@ -365,7 +369,14 @@ class WorkdayAdapter(GenericAdapter):
         await self.open(page, self._entry)
 
     async def _on_step(self, page: Page) -> bool:
-        return bool(await page.locator(_STEP).count()) and not await page.locator(_AUTH).count()
+        if not await page.locator(_STEP).count() or await page.locator(_AUTH).count():
+            return False
+        return not await self._at_sign_in_step(page)
+
+    async def _at_sign_in_step(self, page: Page) -> bool:
+        if not await page.locator(_STEP).count():
+            return False
+        return bool(_SIGN_IN_STEP.search(await self._step_title(page)))
 
     async def _step_title(self, page: Page) -> str:
         return clean(await page.locator(_STEP).first.evaluate(_STEP_TITLE_JS))

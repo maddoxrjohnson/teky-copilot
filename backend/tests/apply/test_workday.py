@@ -228,6 +228,14 @@ async def test_prepare_makes_an_account_confirms_it_and_fills_every_page(tenant:
     assert tenant.pages[0].url.endswith("/apply/applyManually")
 
 
+async def test_a_sign_in_box_drawn_after_the_progress_bar_is_waited_for(tenant: Tenant) -> None:
+    tenant.ats.workday.slow_sign_in = True
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert tenant.ats.workday.created == [EMAIL]
+
+
 async def test_a_dry_run_signs_in_again_and_stops_at_review(tenant: Tenant) -> None:
     await tenant.prepare()
     await tenant.approve()

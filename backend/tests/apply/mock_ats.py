@@ -49,6 +49,8 @@ class WorkdayTenant:
     captcha: bool = False
     # A required question nothing in the profile answers.
     extra_question: bool = False
+    # CVS draws the progress bar a few seconds before the sign-in box under it.
+    slow_sign_in: bool = False
     accounts: dict[str, dict[str, Any]] = field(default_factory=dict)
     # (email, path of the verification link) in the order they were sent.
     mail: list[tuple[str, str]] = field(default_factory=list)
@@ -66,7 +68,11 @@ class WorkdayTenant:
     def handle(self, method: str, path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         route = path.removeprefix("/workday/api/")
         if method == "GET" and route == "config":
-            return 200, {"captcha": self.captcha, "extra_question": self.extra_question}
+            return 200, {
+                "captcha": self.captcha,
+                "extra_question": self.extra_question,
+                "slow_sign_in": self.slow_sign_in,
+            }
         open_routes = {"create": self._create, "signin": self._sign_in, "verify": self._verify}
         if route in open_routes:
             return open_routes[route](body)
