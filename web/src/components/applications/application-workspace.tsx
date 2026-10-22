@@ -20,6 +20,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiError, apiUrl } from "@/lib/api/client";
+import { canHandOff, canWithdraw } from "@/lib/application-actions";
 import { formatDate, formatDateTime } from "@/lib/format";
 import type { Application } from "@/lib/api/types";
 import { useApplication, useHandoffApplication, usePreparedForm } from "@/lib/queries/applications";
@@ -33,17 +34,8 @@ import { JobSummary } from "./job-summary";
 import { OutcomeSelect } from "./outcome-select";
 import { ResumePanel } from "./resume-panel";
 import { ReviewActions } from "./review-actions";
-import { WithdrawButton, canWithdraw } from "./withdraw-button";
+import { WithdrawButton } from "./withdraw-button";
 import { StatusTimeline } from "./status-timeline";
-
-// A stuck ATS form the user can finish by hand, say past a CAPTCHA Teky won't solve.
-function isStuckForm(application: Application) {
-  return (
-    application.channel === "ats" &&
-    application.status === "needs_human" &&
-    application.submitted_at === null
-  );
-}
 
 /** Finishing in a window opens the prepared form, so with none yet, fill it in first. */
 function StuckFormAction({ application }: { application: Application }) {
@@ -174,7 +166,7 @@ function Workspace({ application }: { application: Application }) {
         >
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1">{application.failure_reason}</span>
-          {isStuckForm(application) && <StuckFormAction application={application} />}
+          {canHandOff(application) && <StuckFormAction application={application} />}
         </div>
       )}
 

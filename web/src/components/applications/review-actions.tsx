@@ -8,8 +8,9 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RejectDialog } from "@/components/review/reject-dialog";
 import { Button } from "@/components/ui/button";
 import type { Application } from "@/lib/api/types";
+import { canTailor } from "@/lib/application-actions";
 import { humanize } from "@/lib/format";
-import { TAILORABLE, useTailorApplication } from "@/lib/queries/applications";
+import { useTailorApplication } from "@/lib/queries/applications";
 import { useAppSettings } from "@/lib/queries/settings";
 import {
   useApproveReviewItem,
@@ -55,7 +56,7 @@ export function ReviewActions({ application, title }: { application: Application
         <Button
           variant="outline"
           onClick={() => tailor.mutate(application.id)}
-          disabled={!TAILORABLE.includes(application.status) || tailor.isPending}
+          disabled={!canTailor(application) || tailor.isPending}
         >
           <RefreshCwIcon aria-hidden className={tailor.isPending ? "animate-spin" : undefined} />
           Re-tailor

@@ -5,15 +5,8 @@ import { useState } from "react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
-import type { Application, ApplicationStatus } from "@/lib/api/types";
+import type { Application } from "@/lib/api/types";
 import { useWithdrawApplication } from "@/lib/queries/applications";
-
-// The statuses the API lets an application be withdrawn from.
-const WITHDRAWABLE: ApplicationStatus[] = ["matched", "needs_human", "submitted"];
-
-export function canWithdraw(application: Application) {
-  return WITHDRAWABLE.includes(application.status);
-}
 
 export function WithdrawButton({ application }: { application: Application }) {
   const withdraw = useWithdrawApplication(application.id);

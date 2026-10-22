@@ -15,7 +15,6 @@ import type {
   ApplicationCreate,
   ApplicationOutcome,
   ApplicationExists,
-  ApplicationStatus,
   PreparedForm,
   QueryOf,
 } from "@/lib/api/types";
@@ -36,13 +35,6 @@ export function invalidateApplication(queryClient: QueryClient, id: string) {
     queryClient.invalidateQueries({ queryKey: queryKeys.analytics.all }),
   ]);
 }
-
-/** Statuses the backend accepts POST /tailor from. */
-export const TAILORABLE: readonly ApplicationStatus[] = [
-  "matched",
-  "pending_review",
-  "needs_human",
-];
 
 export function useApplications(query: QueryOf<"/api/applications"> = {}) {
   return useQuery({
@@ -192,16 +184,6 @@ export function useTailorApplication() {
     onSettled: (_data, _error, id) => invalidateApplication(queryClient, id),
   });
 }
-
-/** Statuses the backend fills the form in from (POST /prepare). */
-export const PREPARABLE: readonly ApplicationStatus[] = [
-  "tailored",
-  "pending_review",
-  "needs_human",
-];
-
-/** Statuses whose prepared answers can still be edited (PATCH /answers). */
-export const ANSWERS_EDITABLE: readonly ApplicationStatus[] = ["pending_review", "needs_human"];
 
 /** The filled-in form, or null when it hasn't been prepared yet. */
 export function usePreparedForm(id: string) {

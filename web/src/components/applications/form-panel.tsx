@@ -37,10 +37,9 @@ import type {
   FormField,
   PreparedForm,
 } from "@/lib/api/types";
+import { canEditAnswers, canPrepare } from "@/lib/application-actions";
 import { formatDateTime, humanize, plural, timeAgo } from "@/lib/format";
 import {
-  ANSWERS_EDITABLE,
-  PREPARABLE,
   isWorking,
   screenshotUrl,
   useEditAnswers,
@@ -118,15 +117,15 @@ function NotPrepared({ application }: { application: Application }) {
       </p>
     );
   }
-  const canPrepare = PREPARABLE.includes(application.status);
+  const preparable = canPrepare(application);
   return (
     <div className="space-y-3 text-sm">
       <p className="text-muted-foreground">
-        {canPrepare
+        {preparable
           ? "Teky hasn’t filled in the application form yet."
           : "There’s no prepared form for this application."}
       </p>
-      {canPrepare && <PrepareButton application={application} label="Fill in the form" />}
+      {preparable && <PrepareButton application={application} label="Fill in the form" />}
     </div>
   );
 }
@@ -201,7 +200,7 @@ function Prepared({
   minConfidence: number;
 }) {
   const rows = rowsOf(form, minConfidence);
-  const editable = ANSWERS_EDITABLE.includes(application.status);
+  const editable = canEditAnswers(application);
   const flagged = rows.filter((row) => row.issues.length > 0).length;
   const version = form.edited_at ?? form.prepared_at;
 
@@ -232,7 +231,7 @@ function Prepared({
       </p>
       {/* A fill that stopped short (an account wall, say) can be run again; answers a person
           gave are kept. */}
-      {PREPARABLE.includes(application.status) && (
+      {canPrepare(application) && (
         <PrepareButton application={application} label="Fill in the form again" />
       )}
 
