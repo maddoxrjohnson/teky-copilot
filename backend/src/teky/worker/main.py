@@ -15,7 +15,7 @@ from arq import cron, func
 from arq.connections import RedisSettings
 from arq.cron import CronJob
 from arq.worker import Function
-from playwright.async_api import async_playwright
+from playwright.async_api import Browser, async_playwright
 from prometheus_client import start_http_server
 
 from teky.apply import windows_chrome
@@ -86,12 +86,23 @@ async def tailor(ctx: dict[str, Any], application_id: str) -> str | None:
 
 @asynccontextmanager
 async def _browsing(settings: Settings, kind: str) -> AsyncIterator[OpenWorkspace]:
-    # A browser per task, with a context of its own per application inside it.
-    async with open_browser(settings) as browser:
-        allowed = frozenset(h.lower() for h in settings.http_allowed_private_hosts)
-        yield lambda app_id: application_session(
-            browser, settings.artifacts_dir, app_id, kind=kind, allowed_hosts=allowed
-        )
+    # A browser per task, with a context of its own per application inside it. It's only
+    # started once a page is wanted: a submit skipped or over the cap never needs one.
+    allowed = frozenset(h.lower() for h in settings.http_allowed_private_hosts)
+    async with contextlib.AsyncExitStack() as stack:
+        browser: Browser | None = None
+
+        @asynccontextmanager
+        async def workspace(app_id: uuid.UUID) -> AsyncIterator[ApplySession]:
+            nonlocal browser
+            if browser is None:
+                browser = await stack.enter_async_context(open_browser(settings))
+            async with application_session(
+                browser, settings.artifacts_dir, app_id, kind=kind, allowed_hosts=allowed
+            ) as session:
+                yield session
+
+        yield workspace
 
 
 async def prepare_application(ctx: dict[str, Any], application_id: str) -> str | None:

@@ -83,3 +83,28 @@ async def test_the_sweep_queues_lost_work_and_hands_stuck_submits_to_a_person(
     }
     assert f"prepare:{fresh.id}" not in queue.jobs
     assert f"submit:{copilot.id}" not in queue.jobs
+
+
+@pytest.mark.db
+async def test_a_skipped_submit_never_starts_a_browser(
+    db: AsyncSession, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launched: list[Settings] = []
+
+    def open_browser(settings: Settings, **_: Any) -> Any:
+        launched.append(settings)
+        raise AssertionError("no browser for a submit with nothing to do")
+
+    monkeypatch.setattr(main, "open_browser", open_browser)
+    app = await make_application(db, status=ApplicationStatus.TAILORED)
+    ctx = {
+        "settings": settings.model_copy(
+            update={"preferences_path": REPO_ROOT / "preferences.example.yaml"}
+        ),
+        "sessionmaker": async_sessionmaker(
+            bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+        ),
+    }
+
+    assert await main.submit_application(ctx, str(app.id)) == "skipped"
+    assert launched == []
