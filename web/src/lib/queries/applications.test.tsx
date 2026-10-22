@@ -1,6 +1,6 @@
 import { act, waitFor } from "@testing-library/react";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeApplication, makePreparedForm, page } from "@/test/fixtures";
 import { mockApi } from "@/test/msw";
@@ -8,9 +8,12 @@ import { renderHookWithProviders } from "@/test/render";
 import { server } from "@/test/server";
 
 import {
+  isWorking,
+  useApplication,
   useEditAnswers,
   useHandoffApplication,
   usePrepareApplication,
+  useQueuedWork,
   useRecordOutcome,
   useTailorApplication,
   useWithdrawApplication,
@@ -124,5 +127,82 @@ describe("application mutations", () => {
 
     await expectRefreshed(queryClient);
     expect(invalidated(queryClient, queryKeys.copilot.waiting)).toBe(true);
+  });
+});
+
+describe("isWorking", () => {
+  const since = "2026-10-20T12:00:00Z";
+  const later = "2026-10-20T12:03:00Z";
+
+  it("keeps checking an approved or submitting ATS application", () => {
+    expect(isWorking(makeApplication({ status: "approved" }), null)).toBe(true);
+    expect(isWorking(makeApplication({ status: "submitting" }), null)).toBe(true);
+    expect(isWorking(makeApplication({ status: "approved", channel: "copilot" }), null)).toBe(
+      false,
+    );
+    expect(isWorking(makeApplication({ status: "needs_human" }), null)).toBe(false);
+  });
+
+  it("waits for a queued prepare until the application changes", () => {
+    const work = { kind: "prepare", since } as const;
+    const stuck = makeApplication({ status: "needs_human", updated_at: since });
+    expect(isWorking(stuck, work)).toBe(true);
+    // Stuck again on something else still counts as done.
+    expect(isWorking({ ...stuck, updated_at: later }, work)).toBe(false);
+    expect(isWorking({ ...stuck, status: "pending_review", updated_at: later }, work)).toBe(false);
+  });
+
+  it("waits through tailored, since the form is filled in next", () => {
+    const work = { kind: "tailor", since } as const;
+    const app = makeApplication({ status: "tailored", updated_at: later });
+    expect(isWorking(app, work)).toBe(true);
+    expect(isWorking({ ...app, status: "pending_review" }, work)).toBe(false);
+    expect(isWorking({ ...app, channel: "copilot", status: "pending_review" }, work)).toBe(false);
+  });
+
+  it("waits for a handed-off form to be submitted", () => {
+    const work = { kind: "handoff", since } as const;
+    const app = makeApplication({ status: "needs_human", handed_off_at: later, updated_at: later });
+    expect(isWorking(app, work)).toBe(true);
+    expect(isWorking({ ...app, status: "submitted" }, work)).toBe(false);
+  });
+});
+
+describe("useApplication polling", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("gives up on work the worker never picks up", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const stuck = makeApplication({ status: "needs_human" });
+    let polls = 0;
+    server.use(
+      mockApi.get("/api/applications/{application_id}", () => {
+        polls += 1;
+        return stuck;
+      }),
+      mockApi.post(
+        "/api/applications/{application_id}/prepare",
+        () => ({ application_id: stuck.id, queued: true }),
+        202,
+      ),
+    );
+    const { result } = renderHookWithProviders(() => ({
+      application: useApplication(stuck.id),
+      work: useQueuedWork(stuck.id),
+      prepare: usePrepareApplication(),
+    }));
+    await waitFor(() => expect(result.current.application.isSuccess).toBe(true));
+
+    act(() => result.current.prepare.mutate(stuck.id));
+    await waitFor(() => expect(result.current.work?.kind).toBe("prepare"));
+    const before = polls;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(polls).toBeGreaterThan(before + 5);
+
+    await act(() => vi.advanceTimersByTimeAsync(15 * 60_000));
+    expect(result.current.work).toBeNull();
+    const after = polls;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(polls).toBe(after);
   });
 });

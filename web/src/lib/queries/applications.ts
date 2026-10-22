@@ -1,9 +1,17 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 
 import { ApiError, api, apiUrl, unwrap } from "@/lib/api/client";
 import type {
   AnswerEdit,
+  Application,
   ApplicationCreate,
   ApplicationOutcome,
   ApplicationExists,
@@ -44,8 +52,53 @@ export function useApplications(query: QueryOf<"/api/applications"> = {}) {
   });
 }
 
+const POLL_MS = 5_000;
+// Tailoring or filling in a form takes minutes. Past this, a job the worker never picked up
+// stops the polling; refocusing the window still refreshes the page.
+const GIVE_UP_MS = 15 * 60_000;
+
+/** Work queued from the dashboard that the worker runs later, after the API has answered. */
+export type QueuedWork = {
+  kind: "tailor" | "prepare" | "handoff";
+  /** The application's updated_at when it was queued. */
+  since: string;
+};
+
+/** Whether Teky is still working on the application, so its page should keep checking. */
+export function isWorking(application: Application, work: QueuedWork | null) {
+  const { channel, status } = application;
+  // An approved copilot application waits on the user, not the worker.
+  if (channel === "ats" && (status === "approved" || status === "submitting")) return true;
+  if (!work) return false;
+  // Handing off sets handed_off_at right away; what's worth waiting for is the submit.
+  if (work.kind === "handoff") return status === "needs_human";
+  // A freshly tailored ATS application has its form filled in next.
+  if (channel === "ats" && status === "tailored") return true;
+  return application.updated_at === work.since;
+}
+
+function trackWork(queryClient: QueryClient, id: string, kind: QueuedWork["kind"]) {
+  const application = queryClient.getQueryData<Application>(queryKeys.applications.detail(id));
+  if (!application) return;
+  queryClient.setQueryData<QueuedWork>(queryKeys.queuedWork(id), {
+    kind,
+    since: application.updated_at,
+  });
+}
+
+/** The work this page is waiting on for the application, or null once it has settled. */
+export function useQueuedWork(id: string) {
+  const work = useQuery<QueuedWork | null>({
+    queryKey: queryKeys.queuedWork(id),
+    queryFn: skipToken,
+  });
+  return work.data ?? null;
+}
+
 export function useApplication(id: string) {
-  return useQuery({
+  const queryClient = useQueryClient();
+  const work = useQueuedWork(id);
+  const query = useQuery({
     queryKey: queryKeys.applications.detail(id),
     queryFn: ({ signal }) =>
       unwrap(
@@ -54,7 +107,45 @@ export function useApplication(id: string) {
           signal,
         }),
       ),
+    refetchInterval: (latest) =>
+      latest.state.data && isWorking(latest.state.data, work) ? POLL_MS : false,
   });
+  const application = query.data;
+  const settled = application !== undefined && work !== null && !isWorking(application, work);
+
+  useEffect(() => {
+    if (!work) return;
+    const forget = () => {
+      queryClient.setQueryData<QueuedWork | null>(queryKeys.queuedWork(id), (current) =>
+        current === work ? null : current,
+      );
+    };
+    if (settled) {
+      forget();
+      return;
+    }
+    const timer = setTimeout(forget, GIVE_UP_MS);
+    return () => clearTimeout(timer);
+  }, [work, settled, id, queryClient]);
+
+  // The worker moves the form, the review and the timeline along with the application, so
+  // when a poll (or a refocus) brings back a changed application, fetch those again too.
+  const updatedAt = application?.updated_at;
+  const seen = useRef(updatedAt);
+  useEffect(() => {
+    if (updatedAt === undefined) return;
+    const changed = seen.current !== undefined && seen.current !== updatedAt;
+    seen.current = updatedAt;
+    if (!changed) return;
+    void Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.applications.prepared(id) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.applications.lists }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.reviewItems.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.events.all }),
+    ]);
+  }, [updatedAt, id, queryClient]);
+
+  return query;
 }
 
 export function useCreateApplication() {
@@ -91,7 +182,8 @@ export function useTailorApplication() {
           params: { path: { application_id: id } },
         }),
       ),
-    onSuccess: ({ queued }) => {
+    onSuccess: ({ queued }, id) => {
+      trackWork(queryClient, id, "tailor");
       if (queued)
         toast.success("Re-tailoring queued", { description: "This takes a few minutes." });
       else toast.info("Already queued", { description: "A tailoring run is waiting to start." });
@@ -166,7 +258,8 @@ export function usePrepareApplication() {
           params: { path: { application_id: id } },
         }),
       ),
-    onSuccess: ({ queued }) => {
+    onSuccess: ({ queued }, id) => {
+      trackWork(queryClient, id, "prepare");
       if (queued)
         toast.success("Filling in the form", { description: "This takes a minute or two." });
       else toast.info("Already queued", { description: "The form is waiting to be filled in." });
@@ -207,7 +300,8 @@ export function useHandoffApplication() {
           params: { path: { application_id: id } },
         }),
       ),
-    onSuccess: ({ queued }) => {
+    onSuccess: ({ queued }, id) => {
+      trackWork(queryClient, id, "handoff");
       if (queued)
         toast.success("Opening a window on your screen", {
           description: "Solve the CAPTCHA and click submit there. Teky never submits it for you.",

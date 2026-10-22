@@ -40,10 +40,12 @@ import { formatDateTime, humanize, plural, timeAgo } from "@/lib/format";
 import {
   ANSWERS_EDITABLE,
   PREPARABLE,
+  isWorking,
   screenshotUrl,
   useEditAnswers,
   usePreparedForm,
   usePrepareApplication,
+  useQueuedWork,
 } from "@/lib/queries/applications";
 import { useAppSettings } from "@/lib/queries/settings";
 import { cn } from "@/lib/utils";
@@ -123,22 +125,25 @@ function NotPrepared({ application }: { application: Application }) {
           ? "Teky hasn’t filled in the application form yet."
           : "There’s no prepared form for this application."}
       </p>
-      {canPrepare && <PrepareButton applicationId={application.id} label="Fill in the form" />}
+      {canPrepare && <PrepareButton application={application} label="Fill in the form" />}
     </div>
   );
 }
 
-function PrepareButton({ applicationId, label }: { applicationId: string; label: string }) {
+function PrepareButton({ application, label }: { application: Application; label: string }) {
   const prepare = usePrepareApplication();
+  const work = useQueuedWork(application.id);
+  // Until the worker is done the page polls, so this flips back by itself.
+  const filling = work?.kind === "prepare" && isWorking(application, work);
   return (
     <Button
       variant="outline"
       size="sm"
-      disabled={prepare.isPending}
-      onClick={() => prepare.mutate(applicationId)}
+      disabled={prepare.isPending || filling}
+      onClick={() => prepare.mutate(application.id)}
     >
       <FileTextIcon aria-hidden />
-      {prepare.isPending ? "Queuing…" : label}
+      {prepare.isPending ? "Queuing…" : filling ? "Filling in the form…" : label}
     </Button>
   );
 }
@@ -230,7 +235,7 @@ function Prepared({
       {/* A fill that stopped short (an account wall, say) can be run again; answers a person
           gave are kept. */}
       {PREPARABLE.includes(application.status) && (
-        <PrepareButton applicationId={application.id} label="Fill in the form again" />
+        <PrepareButton application={application} label="Fill in the form again" />
       )}
 
       <FormBlockers form={form} rows={rows} />

@@ -17,6 +17,8 @@ export const queryKeys = {
     detail: (id: string) => ["applications", "detail", id] as const,
     prepared: (id: string) => ["applications", "prepared", id] as const,
   },
+  // Kept in the browser only: what this page queued for the worker and is waiting on.
+  queuedWork: (applicationId: string) => ["queued-work", applicationId] as const,
   jobs: {
     all: ["jobs"] as const,
     list: (query: QueryOf<"/api/jobs"> = {}) => ["jobs", "list", query] as const,
