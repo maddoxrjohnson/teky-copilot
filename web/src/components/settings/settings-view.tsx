@@ -11,6 +11,7 @@ import { formatDateTime, plural, timeAgo } from "@/lib/format";
 import type { AppSettings, GmailStatus, Preferences } from "@/lib/api/types";
 import { useAppSettings, usePreferences } from "@/lib/queries/settings";
 
+import { AtsAccountsCard } from "./ats-accounts-card";
 import { CopilotCard } from "./copilot-card";
 
 export function SettingsView() {
@@ -22,11 +23,12 @@ export function SettingsView() {
       >
         Preferences come from <code>preferences.yaml</code> and the rest from the backend’s{" "}
         <code>TEKY_*</code> environment variables, so change them there. Only the extension’s
-        pairings are managed here.
+        pairings and the accounts Teky made are managed here.
       </p>
       <PreferencesCard />
       <AppSettingsCards />
       <CopilotCard />
+      <AtsAccountsCard />
     </div>
   );
 }

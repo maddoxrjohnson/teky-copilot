@@ -14,5 +14,6 @@ export const handlers = [
   mockApi.get("/api/copilot/pairings", () => []),
   mockApi.get("/api/copilot/waiting", () => []),
   mockApi.get("/api/settings", () => makeAppSettings()),
+  mockApi.get("/api/settings/ats-accounts", () => []),
   mockApi.get("/api/analytics", () => makeAnalytics()),
 ];
