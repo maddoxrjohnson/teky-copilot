@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import {
   applyButton,
@@ -79,6 +79,40 @@ describe("applyButton", () => {
 });
 
 describe("listingTitleCompany", () => {
+  beforeEach(() => {
+    document.title = "";
+  });
+
+  it("takes the tab's title on a job's own page, where every link leads back to it", () => {
+    // As IBM's listing drew it, with another extension's banner on top.
+    const page = "https://www.linkedin.com/jobs/view/4470898831/";
+    const self = (text: string) => `<a href="${page}">${text}</a>`;
+    document.body.innerHTML = `<main>
+      <h1 style="font-size: 28px">Good Match, Continue to Make it Unmissable.</h1>
+      <h2>0 notifications</h2>
+      <div>${self("$100.8K/yr - $151.2K/yr")}${self("Hybrid")}${self("Full-time")}</div>
+      <h2 style="font-size: 20px">People you can reach out to</h2>${self("Show all")}
+      <h2 style="font-size: 20px">About the job</h2>${self("3 reactions")}
+    </main>`;
+    document.title = "(2) Entry Level Software Developer 2027 - Durham | IBM | LinkedIn";
+    expect(listingTitleCompany(page)).toEqual({
+      title: "Entry Level Software Developer 2027 - Durham",
+      company: "IBM",
+    });
+
+    document.title = "Engineer | Backend | IBM | LinkedIn";
+    expect(listingTitleCompany(page)).toEqual({ title: "Engineer | Backend", company: "IBM" });
+  });
+
+  it("never trusts the tab's title beside a search, where it can name the last job", () => {
+    document.body.innerHTML = `<div><a href="/company/ibm/">IBM</a>
+      <a href="/jobs/view/4012345678/">Data Engineer</a></div>`;
+    document.title = "Platform Engineer | Brindle Systems | LinkedIn";
+    expect(
+      listingTitleCompany("https://www.linkedin.com/jobs/search/?currentJobId=4012345678"),
+    ).toEqual({ title: "Data Engineer", company: "IBM" });
+  });
+
   const SEARCH = "https://www.linkedin.com/jobs/search/?currentJobId=4012345678&keywords=engineer";
 
   it("reads the job id from a listing or the job open beside a search", () => {

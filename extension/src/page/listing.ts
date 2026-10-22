@@ -140,10 +140,16 @@ function candidatesIn(el: Element): Candidate[] {
 }
 
 // Whatever LinkedIn calls its pieces, the job's title is the largest text among them.
-function titleElement(jobId: string | null): Candidate | null {
-  // The open job's own links, in the details pane and on its card in the list.
+function titleElement(jobId: string | null, pageUrl: string): Candidate | null {
+  // The open job's own links, in the details pane and on its card in the list. On the job's
+  // own page every pill and button links back to it, so a link to where it is says nothing.
+  const here = new URL(pageUrl).pathname.replace(/\/$/, "");
   const own = jobId
-    ? visible("a[href*='/jobs/view/']").filter((a) => jobIdIn(a.getAttribute("href")) === jobId)
+    ? visible("a[href*='/jobs/view/']").filter((a) => {
+        const href = a.getAttribute("href");
+        if (jobIdIn(href) !== jobId) return false;
+        return new URL(href ?? "", pageUrl).pathname.replace(/\/$/, "") !== here;
+      })
     : [];
   // Other extensions draw their own banners on the page; only the job's own links are sure.
   const tiers = [visible(TITLE), own, visible("h1")].map((els) => els.flatMap(candidatesIn));
@@ -183,10 +189,13 @@ function fromDocumentTitle(): { title: string; company: string } | null {
   const parts = clean(document.title.replace(/^\(\d+\+?\)\s*/, ""))
     .split(" | ")
     .map(clean);
-  if (parts.length < 3 || parts.at(-1) !== "LinkedIn" || !parts[1]) return null;
-  if (!parts[0] || !looksLikeTitle(parts[0])) return null;
-  return { title: parts[0], company: parts[1] };
+  const company = parts.at(-2);
+  const title = parts.slice(0, -2).join(" | ");
+  if (parts.length < 3 || parts.at(-1) !== "LinkedIn" || !company) return null;
+  return looksLikeTitle(title) ? { title, company } : null;
 }
+
+const onJobsOwnPage = (pageUrl: string) => /\/jobs\/view\//.test(new URL(pageUrl).pathname);
 
 // LinkedIn renames its classes, so this leans on what it can't: the job id in the address,
 // links to the job and the company's page, the logo's alt text and the tab's title.
@@ -196,11 +205,14 @@ export function listingTitleCompany(pageUrl = document.URL): {
 } {
   if (!isLinkedIn(pageUrl)) return { title: null, company: null };
   const jobId = linkedInJobId(pageUrl);
-  const heading = titleElement(jobId);
-  const fallback = fromDocumentTitle();
+  // On the job's own page the tab carries LinkedIn's own name for it. Beside a search it can
+  // still name the job looked at before.
+  const tab = fromDocumentTitle();
+  if (tab && onJobsOwnPage(pageUrl)) return tab;
+  const heading = titleElement(jobId, pageUrl);
   return {
-    title: heading?.title ?? fallback?.title ?? null,
-    company: (heading && companyNear(heading.el, jobId)) || fallback?.company || null,
+    title: heading?.title ?? tab?.title ?? null,
+    company: (heading && companyNear(heading.el, jobId)) || tab?.company || null,
   };
 }
 
