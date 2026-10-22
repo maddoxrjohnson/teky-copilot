@@ -619,6 +619,21 @@ class WorkdayAdapter(GenericAdapter):
         await buttons.nth(hits[0]).click()
         return await self._submitted(page)
 
+    async def confirmed(self, page: Page) -> bool:
+        # Pages of the wizard can thank the candidate for their interest; only a page outside
+        # it says the application went in.
+        if await page.locator(_STEP).count():
+            return False
+        text = await page.locator("body").inner_text()
+        # Workday shows "Application Submitted", or goes back to the candidate's home page
+        # with the application listed under My Applications. That heading alone isn't taken:
+        # a signed-in page's menu can have it too.
+        return bool(
+            (await read_signals(page)).confirmation
+            or _SUBMITTED_WORDS.search(text)
+            or "/userHome" in page.url
+        )
+
     async def _submitted(self, page: Page) -> SubmitResult:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.submit_timeout_s
@@ -626,19 +641,14 @@ class WorkdayAdapter(GenericAdapter):
         while True:
             with contextlib.suppress(PlaywrightError):
                 await page.wait_for_load_state()
-                signals = await read_signals(page)
-                text = await page.locator("body").inner_text()
-                left = not await page.locator(_STEP).count()
-                # Workday shows "Application Submitted", or goes back to the candidate's home
-                # page with the application listed under My Applications.
-                home = left and ("/userHome" in page.url or "My Applications" in text)
-                if signals.confirmation or (left and _SUBMITTED_WORDS.search(text)) or home:
+                if await self.confirmed(page):
+                    text = await page.locator("body").inner_text()
                     return SubmitResult(
                         confirmed=True,
                         confirmation_text=await _confirmation(page) or _summary(text),
                         url=page.url,
                     )
-                challenged = signals.captcha is not None
+                challenged = (await read_signals(page)).captcha is not None
             if loop.time() >= deadline:
                 blocker = CAPTCHA_AFTER_SUBMIT if challenged else None
                 return SubmitResult(confirmed=False, url=page.url, blocker=blocker)

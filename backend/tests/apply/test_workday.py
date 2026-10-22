@@ -89,6 +89,7 @@ class Tenant:
     # The wizard page each window was on when it closed.
     last_steps: list[str] = field(default_factory=list)
     page_timeout_ms: float = 10_000
+    submit_timeout_s: float = 20
     trace: bool = False
 
     @asynccontextmanager
@@ -117,7 +118,10 @@ class Tenant:
 
     def adapter_for(self, url: str) -> WorkdayAdapter:
         return WorkdayAdapter(
-            pace=no_pause, accounts=self.store, page_timeout_ms=self.page_timeout_ms
+            pace=no_pause,
+            accounts=self.store,
+            page_timeout_ms=self.page_timeout_ms,
+            submit_timeout_s=self.submit_timeout_s,
         )
 
     async def inbox(self, tenant: str, since: datetime) -> str | None:
@@ -382,6 +386,21 @@ async def test_an_approved_application_is_submitted_from_review(tenant: Tenant) 
     assert "Application Submitted" in form.confirmation_text
 
 
+async def test_thanks_on_the_review_page_is_no_confirmation(tenant: Tenant) -> None:
+    tenant.ats.workday.review_note = THANKS
+    await tenant.prepare()
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": False})
+    tenant.ats.workday.refuse_submit = True
+    tenant.submit_timeout_s = 3
+
+    assert await tenant.submit() is SubmitOutcome.NEEDS_HUMAN
+    assert tenant.ats.workday.submitted == []
+    assert tenant.app.failure_reason == (
+        "no confirmation after clicking submit; check whether it went through"
+    )
+
+
 async def test_a_captcha_on_create_account_goes_to_a_person(tenant: Tenant) -> None:
     tenant.ats.workday.captcha = True
     await tenant.prepare()
@@ -415,8 +434,14 @@ async def test_an_unknown_required_question_waits_for_a_person(tenant: Tenant) -
     assert (kept.value, kept.source) == ("No", "human")
 
 
-async def test_a_handed_off_wizard_is_filled_up_to_review(tenant: Tenant) -> None:
+THANKS = "Thank you for your interest in Acme Robotics. Please review your application."
+
+
+@pytest.mark.parametrize("note", ["", THANKS])
+async def test_a_handed_off_wizard_is_filled_up_to_review(tenant: Tenant, note: str) -> None:
     tenant.ats.workday.extra_question = True
+    # Thanks on the review page itself isn't the user having submitted.
+    tenant.ats.workday.review_note = note
     await tenant.prepare()
     fields, _ = await tenant.form()
     series7 = fields["Do you hold an active Series 7 license?"].key
@@ -451,6 +476,9 @@ async def test_a_handed_off_wizard_is_filled_up_to_review(tenant: Tenant) -> Non
     # the user; Teky clicks nothing there.
     assert "Review" in revealed[0]
     assert tenant.ats.workday.submitted == []
+    # Still watching for the user's click, whatever the page says.
+    await asyncio.sleep(1)
+    assert not handoff.done()
     await tenant.pages[-1].click("[data-automation-id=pageFooterNextButton]")
 
     assert await handoff is applying.HandoffOutcome.SUBMITTED

@@ -476,13 +476,15 @@
           .join("");
         step.innerHTML = `
           <h2>${esc(STEPS[5])}</h2>
+          ${state.config.review_note ? `<p>${esc(state.config.review_note)}</p>` : ""}
           <ul data-automation-id="reviewSummary">${rows}</ul>
           <div data-automation-id="pageFooter">
             <button type="button" data-automation-id="pageFooterBackButton">Back</button>
             <button type="button" data-automation-id="pageFooterNextButton">${esc(state.config.submit_text)}</button>
           </div>`;
         step.querySelector("[data-automation-id=pageFooterNextButton]").addEventListener("click", async () => {
-          await api("submit", { email: state.email, values: state.values });
+          const answer = await api("submit", { email: state.email, values: state.values });
+          if (answer.error) return fail([answer.error]);
           app.innerHTML = `
             <div role="dialog" data-automation-id="applicationSubmitted">
               <h2>Application Submitted</h2>

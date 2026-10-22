@@ -43,7 +43,7 @@ from teky.apply.answers import (
     map_answers,
 )
 from teky.apply.browser import artifacts_for
-from teky.apply.escalation import Reason, decide, read_signals
+from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, ProfileError, Schema, load_profile
 from teky.config import Settings
@@ -1123,14 +1123,17 @@ async def hand_off(
         await (reveal or Page.bring_to_front)(page)
         deadline = loop.time() + watch_s
         code_tried = False
+        # The page left for the user can already read like a confirmation ("thank you for your
+        # interest"), so that only counts once it has changed since: a new URL, or a look
+        # where it didn't read that way.
+        revealed_at = page.url
+        armed = not await _confirmed(adapter, page)
         while loop.time() < deadline:
             if page.is_closed():
                 return HandoffOutcome.CLOSED
-            try:
-                confirmed = (await read_signals(page)).confirmation
-            except PlaywrightError:
-                # Closed, or mid-navigation after the user's click; the next look tells which.
-                confirmed = False
+            seen = await _confirmed(adapter, page)
+            confirmed = seen and (armed or page.url != revealed_at)
+            armed = armed or not seen
             # The user's click brought up the emailed-code step: type it in for them, and leave
             # the resubmit to them like the first submit.
             if (
@@ -1155,6 +1158,14 @@ async def hand_off(
                 return HandoffOutcome.SUBMITTED
             await asyncio.sleep(poll_s)
     return HandoffOutcome.TIMED_OUT
+
+
+async def _confirmed(adapter: Adapter, page: Page) -> bool:
+    try:
+        return await adapter.confirmed(page)
+    except PlaywrightError:
+        # Closed, or mid-navigation after the user's click; the next look tells which.
+        return False
 
 
 @contextlib.asynccontextmanager

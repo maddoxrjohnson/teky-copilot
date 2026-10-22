@@ -106,6 +106,10 @@ class Adapter(Protocol):
 
     async def detect_blockers(self, page: Page) -> list[str]: ...
 
+    async def confirmed(self, page: Page) -> bool:
+        """Whether the page is the site's word that the application went in."""
+        ...
+
     async def next_step(self, page: Page) -> bool:
         """Move on to the form's next page; False on the last one, where only submit is left.
         Raises StepError when the site keeps the page."""

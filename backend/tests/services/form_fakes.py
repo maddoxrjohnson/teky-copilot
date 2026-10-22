@@ -127,6 +127,9 @@ class FakeAdapter:
     async def code_requested(self, page: Page) -> bool:
         return self.code_step
 
+    async def confirmed(self, page: Page) -> bool:
+        return False
+
     async def enter_code(self, page: Page, code: str) -> None:
         self.codes.append(code)
 

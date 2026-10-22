@@ -255,6 +255,9 @@ class GenericAdapter:
         await button.click()
         return await self._outcome(page, after_code=after_code)
 
+    async def confirmed(self, page: Page) -> bool:
+        return (await read_signals(page)).confirmation
+
     async def code_requested(self, page: Page) -> bool:
         if self.code_selector is None:
             return False
