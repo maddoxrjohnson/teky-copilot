@@ -10,6 +10,11 @@ DASHBOARD_ONLY = ("/api/copilot/pairings", "/api/copilot/waiting", "/api/setting
 _UNSAFE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
+def is_extension_route(path: str) -> bool:
+    """The routes the browser extension may call: the copilot's, minus the dashboard's own."""
+    return path.startswith("/api/copilot/") and not path.startswith(DASHBOARD_ONLY)
+
+
 class SecurityHeaders:
     """Headers for every response. JSON and PDFs only, so nothing needs sniffing, and only
     the dashboard may frame them (it shows the resume PDF in an iframe)."""
@@ -70,10 +75,8 @@ class SameOrigin:
 
     def _refuse(self, path: str, method: str, headers: Headers) -> tuple[int, str, str] | None:
         origin = headers.get("origin")
-        dashboard_only = path.startswith(DASHBOARD_ONLY)
-        extension_route = path.startswith("/api/copilot/") and not dashboard_only
         allowed = origin in (None, self.web_origin) or (
-            extension_route and self.extension.fullmatch(origin or "") is not None
+            is_extension_route(path) and self.extension.fullmatch(origin or "") is not None
         )
         if not allowed:
             return 403, "forbidden", "only the Teky dashboard can do this"
@@ -81,7 +84,8 @@ class SameOrigin:
             return None
         content_type = headers.get("content-type", "").split(";")[0].strip().lower()
         has_body = headers.get("content-length", "0") != "0" or "transfer-encoding" in headers
-        needs_json = bool(content_type) or has_body or (dashboard_only and method == "POST")
+        dashboard_post = path.startswith(DASHBOARD_ONLY) and method == "POST"
+        needs_json = bool(content_type) or has_body or dashboard_post
         if needs_json and content_type != "application/json":
             return 415, "unsupported_media_type", "send application/json"
         return None

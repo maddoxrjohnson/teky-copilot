@@ -12,7 +12,12 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from teky import __version__
 from teky.api.errors import register_error_handlers
 from teky.api.routes import api_router, health, metrics
-from teky.api.security import DASHBOARD_ONLY, SameOrigin, SecurityHeaders, extension_origins
+from teky.api.security import (
+    SameOrigin,
+    SecurityHeaders,
+    extension_origins,
+    is_extension_route,
+)
 from teky.config import Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
 from teky.llm import LLM
@@ -59,9 +64,8 @@ class SplitCORS:
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        path: str = scope.get("path", "")
-        for_extension = path.startswith("/api/copilot/") and not path.startswith(DASHBOARD_ONLY)
-        await (self.extension if for_extension else self.dashboard)(scope, receive, send)
+        cors = self.extension if is_extension_route(scope.get("path", "")) else self.dashboard
+        await cors(scope, receive, send)
 
 
 def _untraced(scope: MutableMapping[str, Any]) -> bool:

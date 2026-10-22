@@ -5,10 +5,29 @@ import pytest
 from fastapi import HTTPException
 
 from teky.api.files import artifact_file
+from teky.api.security import is_extension_route
 from teky.config import Settings
 from tests.clients import client_with
 
 EXTENSION = "chrome-extension://" + "a" * 32
+
+
+@pytest.mark.parametrize(
+    ("path", "extension"),
+    [
+        ("/api/copilot/me", True),
+        ("/api/copilot/applications/x/answers", True),
+        ("/api/copilot/jobs", True),
+        ("/api/copilot/pairings", False),
+        ("/api/copilot/pairings/x", False),
+        ("/api/copilot/waiting/x/submitted", False),
+        ("/api/settings/ats-accounts", False),
+        ("/api/jobs", False),
+        ("/api/copilotx/me", False),
+    ],
+)
+def test_extension_routes_are_the_copilots_own(path: str, extension: bool) -> None:
+    assert is_extension_route(path) is extension
 
 
 async def test_other_hosts_are_refused(settings: Settings) -> None:
