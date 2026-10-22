@@ -144,10 +144,11 @@ async def score_fit(
     company: str,
 ) -> FitScore:
     description = (job.description or "(the alert gave no description)")[:MAX_DESCRIPTION_CHARS]
-    posting = (
+    # The title and location come from the same stranger as the description.
+    posting = untrusted(
         f"Title: {job.title}\nCompany: {company}\n"
-        f"Location: {job.location or 'unknown'} ({job.workplace})\n\n"
-        + untrusted(description, source="job posting")
+        f"Location: {job.location or 'unknown'} ({job.workplace})\n\n{description}",
+        source="job posting",
     )
     return await llm.structured(
         system=SYSTEM.format(

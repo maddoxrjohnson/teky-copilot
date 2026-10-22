@@ -133,7 +133,7 @@ def requested(ats: respx.MockRouter, monkeypatch: pytest.MonkeyPatch) -> list[ht
 
 
 def scorer(call: LLMCall) -> FitScore:
-    title = call.messages[0]["content"].splitlines()[0].removeprefix("Title: ")
+    title = call.messages[0]["content"].splitlines()[1].removeprefix("Title: ")
     return FitScore(score=SCORES[title], reasons=[f"scored {title}"])
 
 
@@ -246,7 +246,7 @@ async def test_alerts_become_matched_applications(
     senior = await job_titled(committed, "Senior Backend Engineer")
     denver = await job_titled(committed, "Junior Data Engineer")
     assert (senior.fit_score, denver.fit_score) == (0.0, 0.0)
-    scored_titles = {c.messages[0]["content"].splitlines()[0] for c in llm.calls}
+    scored_titles = {c.messages[0]["content"].splitlines()[1] for c in llm.calls}
     assert scored_titles == {f"Title: {title}" for title in SCORES}
     assert all(call.model == settings.llm_model_fast for call in llm.calls)
 
@@ -643,10 +643,7 @@ async def test_a_description_rescores_the_job_and_then_it_is_applied_to(
     # Its ATS lookup was done the first time round.
     assert len(ats.calls) == lookups
     [call] = llm.calls
-    assert (
-        f'<untrusted source="job posting">\n{LITWARE_DESCRIPTION}\n</untrusted>'
-        in (call.messages[0]["content"])
-    )
+    assert call.messages[0]["content"].endswith(f"\n\n{LITWARE_DESCRIPTION}\n</untrusted>")
     job = await job_titled(committed, "Platform Engineer")
     assert (job.fit_score, job.fit_provisional) == (0.95, False)
     async with committed() as session:
