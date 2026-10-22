@@ -108,38 +108,49 @@ const COMPANY = "[class*=company-name], [class*=companyName], [class*=top-card__
 const linkText = (el: Element) =>
   clean(el.querySelector("strong, [aria-hidden=true]")?.textContent) || clean(el.textContent);
 
-// The other lines a job's link or card can carry: its pay, place, workplace and age.
+// The other lines a job's link or card can carry: its pay, place, age and the labels beside it.
 const PAY = /[$£€]|\/(yr|hr|year|hour)\b|\bper (year|hour)\b|\b\d+(\.\d+)?K\b/i;
+const LABEL =
+  /^(full[- ]time|part[- ]time|contract|temporary|internship|volunteer|other|entry level|associate|mid-senior level|director|executive|not applicable|easy apply|apply|save|saved|viewed|applied|promoted|actively (hiring|recruiting)|be an early applicant)$/i;
 export const looksLikeTitle = (text: string) =>
   text.length >= 3 &&
   text.length <= 150 &&
   !PAY.test(text) &&
+  !LABEL.test(text) &&
   !NOT_A_PLACE.test(text) &&
   !WORKPLACE.test(text);
 
+const fontSize = (el: Element) => parseFloat(getComputedStyle(el).fontSize) || 0;
+
+type Candidate = { el: Element; title: string; size: number };
+
 // A link that wraps a whole card holds its title in one of its pieces, not in all its text.
-function titleIn(el: Element): string | null {
+function candidatesIn(el: Element): Candidate[] {
   const label = clean(el.getAttribute("aria-label")).replace(/ with verification$/i, "");
-  const pieces = [
-    label,
-    ...[...el.querySelectorAll("strong, [aria-hidden=true], h1, h2, h3")].map((n) =>
-      clean(n.textContent),
+  const pieces: [Element, string][] = [
+    [el, label],
+    ...[...el.querySelectorAll("strong, [aria-hidden=true], h1, h2, h3")].map(
+      (n): [Element, string] => [n, clean(n.textContent)],
     ),
-    clean(el.textContent),
+    [el, clean(el.textContent)],
   ];
-  return pieces.find(looksLikeTitle) ?? null;
+  return pieces
+    .filter(([, text]) => looksLikeTitle(text))
+    .map(([n, title]) => ({ el, title, size: fontSize(n) }));
 }
 
-function titleElement(jobId: string | null): { el: Element; title: string } | null {
-  // The open job's own link, whether in the details pane or its card in the list.
+// Whatever LinkedIn calls its pieces, the job's title is the largest text among them.
+function titleElement(jobId: string | null): Candidate | null {
+  // The open job's own links, in the details pane and on its card in the list.
   const own = jobId
     ? visible("a[href*='/jobs/view/']").filter((a) => jobIdIn(a.getAttribute("href")) === jobId)
     : [];
-  for (const el of [...visible(TITLE), ...own, ...visible("h1")]) {
-    const title = titleIn(el);
-    if (title) return { el, title };
-  }
-  return null;
+  const named = visible(TITLE).flatMap(candidatesIn);
+  const found = named.length ? named : [...own, ...visible("h1")].flatMap(candidatesIn);
+  return found.reduce<Candidate | null>(
+    (best, c) => (best && best.size >= c.size ? best : c),
+    null,
+  );
 }
 
 const jobsLinkedFrom = (el: Element) =>

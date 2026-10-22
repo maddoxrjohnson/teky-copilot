@@ -49,14 +49,24 @@ LINK_WINDOW = timedelta(days=7)
 _MOVABLE = frozenset({ApplicationStatus.DISCOVERED, ApplicationStatus.MATCHED})
 
 _PARSERS = {parser.SOURCE: parser for parser in PARSERS}
-# "$100.8K/yr - $151.2K/yr": a listing's pay line, read in place of its title.
+# What an older extension could read in place of a listing's title: its pay line
+# ("$100.8K/yr - $151.2K/yr") or one of the labels beside it.
 _PAY_UNITS = re.compile(r"\b(?:yr|hr|year|hour|mo|month)\b|(?<=\d)k\b", re.IGNORECASE)
+_LABEL = re.compile(
+    r"full[- ]time|part[- ]time|contract|temporary|internship|volunteer|entry level|associate"
+    r"|mid-senior level|remote|hybrid|on-?site",
+    re.IGNORECASE,
+)
 
 
-def pay_only(title: str | None) -> bool:
-    if not title or not any(c.isdigit() for c in title):
+def not_a_title(title: str | None) -> bool:
+    if not title:
         return False
-    return not any(c.isalpha() for c in _PAY_UNITS.sub("", title))
+    if _LABEL.fullmatch(title.strip()):
+        return True
+    return any(c.isdigit() for c in title) and not any(
+        c.isalpha() for c in _PAY_UNITS.sub("", title)
+    )
 
 
 class ApplyKind(StrEnum):
@@ -157,7 +167,7 @@ async def _from_board(
         )
     )
     created = False
-    title = None if pay_only(listing.title) else listing.title
+    title = None if not_a_title(listing.title) else listing.title
     if title and listing.company:
         # The alert's own notes stay; the page only vouches for what the alert said.
         raw: dict[str, Any] = {"confidence": "high", **(record.raw if record else {})}
@@ -176,7 +186,7 @@ async def _from_board(
         known = known or await find_job(session, posting)
         job = await upsert_job_from_source(session, posting)
         created = known is None or known.id != job.id
-        if pay_only(job.title):
+        if not_a_title(job.title):
             job.title = title
     elif record is not None:
         job = await session.get_one(Job, record.job_id)

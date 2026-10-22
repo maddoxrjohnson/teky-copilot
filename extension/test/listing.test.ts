@@ -131,6 +131,25 @@ describe("listingTitleCompany", () => {
     expect(listingTitleCompany(SEARCH).title).toBe("Data Engineer");
   });
 
+  it("takes the largest text, never a label like Full-time", () => {
+    document.body.innerHTML = `<ul><li><div>
+        <a href="/jobs/view/4012345678/"><strong style="font-size: 14px">Full-time</strong>
+          <span aria-hidden="true" style="font-size: 16px">Software Developer</span></a>
+        <a href="/company/ibm/">IBM</a></div></li></ul>
+      <section><div><a href="/company/ibm/">IBM</a>
+        <div><a href="/jobs/view/4012345678/" style="font-size: 24px">Entry Level Software Developer 2027 - Durham</a></div>
+        <ul><li><span>Hybrid</span></li><li><strong>Full-time</strong></li><li><span>Entry level</span></li></ul>
+      </div></section>`;
+    expect(listingTitleCompany(SEARCH)).toEqual({
+      title: "Entry Level Software Developer 2027 - Durham",
+      company: "IBM",
+    });
+
+    document.body.innerHTML = `<div><a href="/company/ibm/">IBM</a>
+      <a href="/jobs/view/4012345678/"><strong>Full-time</strong><span aria-hidden="true">Data Engineer</span></a></div>`;
+    expect(listingTitleCompany(SEARCH).title).toBe("Data Engineer");
+  });
+
   it("never takes the company of another job in the list", () => {
     document.body.innerHTML = `<ul>
       <li><a href="/jobs/view/4099999999/">Data Analyst</a><a href="/company/other/">Other Co</a></li>
