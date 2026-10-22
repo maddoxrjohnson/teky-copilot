@@ -41,6 +41,8 @@ let drafts: OutreachDraft[] = [];
 let match: Match | null = null;
 // Chosen by refresh() when the page is a sure match; render() selects it once the options exist.
 let preselect: string | null = null;
+// One action at a time: two fills at once would write two applications into one form.
+let running = false;
 
 const say = (text: string, error = false) => {
   message.textContent = text;
@@ -79,15 +81,17 @@ async function inPage<A extends unknown[], R>(
 }
 
 async function busy(button: HTMLButtonElement, work: () => Promise<void>) {
+  if (running) return;
+  running = true;
   button.disabled = true;
+  render();
   say("");
   try {
     await work();
   } catch (error) {
     say(error instanceof Error ? error.message : String(error), true);
   } finally {
-    // render() decides the buttons that depend on state; the rest just come back.
-    button.disabled = false;
+    running = false;
     render();
   }
 }
@@ -118,9 +122,10 @@ function render() {
         ? `This page is ${describe(matched)}. Pick another below if it isn't.`
         : `This page might be ${describe(matched)} (${percent(match)} sure). Teky will ask before filling.`
       : "No queued application matches this page. Pick one below.";
-  sendJobButton.disabled = !connected || !onPage();
-  fillButton.disabled = !connected || !onPage();
-  submittedButton.disabled = !connected || !queueSelect.value;
+  queueSelect.disabled = running;
+  sendJobButton.disabled = running || !connected || !onPage();
+  fillButton.disabled = running || !connected || !onPage();
+  submittedButton.disabled = running || !connected || !queueSelect.value;
 
   const draftChosen = draftSelect.value;
   draftSelect.replaceChildren(
@@ -137,8 +142,10 @@ function render() {
     ? `${draft.body.length}/${NOTE_LIMIT} characters (200 on a free account)${draft.note_fits ? "" : " — too long for a connection note; fine for a message"}`
     : "";
   draftCount.className = draft && !draft.note_fits ? "error" : "muted";
-  insertButton.disabled = !connected || !draft || !onPage();
-  sentButton.disabled = !connected || !draft;
+  draftSelect.disabled = running;
+  saveButton.disabled = running;
+  insertButton.disabled = running || !connected || !draft || !onPage();
+  sentButton.disabled = running || !connected || !draft;
 }
 
 async function refresh() {
