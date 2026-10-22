@@ -156,6 +156,10 @@ class FakeWorkspace:
     def page(self) -> Page:
         return cast(Page, None)
 
+    @asynccontextmanager
+    async def untraced(self, *secrets: str) -> AsyncIterator[None]:
+        yield
+
     async def screenshot(self, name: str) -> Path:
         self.shots.append(name)
         path = self.artifacts / f"{len(self.shots):02d}-{name}.png"

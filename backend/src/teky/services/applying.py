@@ -80,6 +80,10 @@ class Workspace(Protocol):
 
     async def screenshot(self, name: str) -> Path: ...
 
+    def untraced(self, *secrets: str) -> AbstractAsyncContextManager[None]:
+        """Keeps what's typed and sent inside out of the session's trace."""
+        ...
+
 
 OpenWorkspace = Callable[[uuid.UUID], AbstractAsyncContextManager[Workspace]]
 # The security code an ATS emailed for a submit: (company, sent no earlier than) -> the code.
@@ -952,8 +956,10 @@ async def _refill_and_submit(
             # The applicant's own inbox, for an application they approved to go in.
             code = await code_source(target.job.company, clicked_at)
             if code is not None:
-                await adapter.enter_code(page, code)
-                result = await adapter.submit(page, after_code=True)
+                # The resubmit's request carries the code too.
+                async with workspace.untraced(code):
+                    await adapter.enter_code(page, code)
+                    result = await adapter.submit(page, after_code=True)
         shot = await workspace.screenshot("submitted" if result.confirmed else "after-submit")
 
     payload = result.model_dump(mode="json")

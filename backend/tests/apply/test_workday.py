@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import uuid
+import zipfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -17,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.apply.adapters.base import ALREADY_APPLIED, SIGN_IN_FAILED
 from teky.apply.adapters.workday import WorkdayAdapter
 from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers
-from teky.apply.browser import application_session
+from teky.apply.browser import application_session, artifacts_for
 from teky.config import Settings
 from teky.db.models import Application, AtsAccount, Job
 from teky.domain.applications import ApplicationStatus
@@ -88,11 +89,17 @@ class Tenant:
     # The wizard page each window was on when it closed.
     last_steps: list[str] = field(default_factory=list)
     page_timeout_ms: float = 10_000
+    trace: bool = False
 
     @asynccontextmanager
     async def workspace(self, app_id: uuid.UUID) -> AsyncIterator[Workspace]:
         async with application_session(
-            self.browser, self.settings.artifacts_dir, app_id, trace=False, allowed_hosts=LOCAL
+            self.browser,
+            self.settings.artifacts_dir,
+            app_id,
+            trace=self.trace,
+            kind="prepare",
+            allowed_hosts=LOCAL,
         ) as s:
             s.page.set_default_timeout(10_000)
             self.pages.append(s.page)
@@ -275,6 +282,27 @@ async def test_a_page_that_never_finishes_drawing_goes_to_a_person(tenant: Tenan
     assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
     assert tenant.app.failure_reason == "Workday never finished drawing My Information"
     assert tenant.ats.workday.submitted == []
+
+
+async def test_the_password_and_emailed_link_stay_out_of_the_trace(tenant: Tenant) -> None:
+    tenant.trace = True
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    password = tenant.ats.workday.accounts[EMAIL]["password"]
+    [(_, link)] = tenant.ats.workday.mail
+    token = link.rsplit("/", 1)[1]
+    traces = sorted(artifacts_for(tenant.settings.artifacts_dir, tenant.app.id).glob("trace-*"))
+    # Before the account was made, between making it and opening the link, and the wizard.
+    assert len(traces) == 3, traces
+    for trace in traces:
+        with zipfile.ZipFile(trace) as archive:
+            blob = b"".join(archive.read(name) for name in archive.namelist())
+        assert password.encode() not in blob, trace.name
+        assert json.dumps(password)[1:-1].encode() not in blob, trace.name
+        assert token.encode() not in blob, trace.name
+    # The wizard's pages were traced.
+    assert b"Voluntary Disclosures" in blob
 
 
 async def test_a_dry_run_signs_in_again_and_stops_at_review(tenant: Tenant) -> None:

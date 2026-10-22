@@ -1,3 +1,4 @@
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -631,7 +632,9 @@ async def test_a_session_refuses_blocked_platforms_and_keeps_evidence(
     ]
     assert shot == tmp_path / "applications" / "app-1" / "01-filled-form.png"
     assert shot.read_bytes().startswith(b"\x89PNG")
-    assert session.trace_path.stat().st_size > 0
+    [trace] = session.traces
+    assert re.fullmatch(r"trace-run-\d{8}T\d{12}Z\.zip", trace.name)
+    assert trace.stat().st_size > 0
 
 
 @pytest.mark.browser

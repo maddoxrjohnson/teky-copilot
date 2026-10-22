@@ -23,7 +23,7 @@ from teky.apply.adapters.base import (
     SubmitResult,
 )
 from teky.apply.answers import Answer, Documents, FileRef, pick_option
-from teky.apply.browser import pause
+from teky.apply.browser import pause, untraced
 from teky.apply.escalation import CONFIRMATION, read_signals
 from teky.apply.form import FormField, clean, close_menus, extract_fields
 
@@ -270,16 +270,17 @@ class GenericAdapter:
         splits it, the whole code otherwise."""
         if self.code_selector is None:
             raise FillError("this site has no code to enter")
-        boxes = page.locator(self.code_selector)
-        count = await boxes.count()
-        if count == len(code):
-            for index, char in enumerate(code):
-                await boxes.nth(index).fill(char)
-                await self.pace()
-        elif count >= 1:
-            await boxes.first.press_sequentially(code, delay=120)
-        else:
-            raise FillError("the code boxes are gone")
+        async with untraced(page, code):
+            boxes = page.locator(self.code_selector)
+            count = await boxes.count()
+            if count == len(code):
+                for index, char in enumerate(code):
+                    await boxes.nth(index).fill(char)
+                    await self.pace()
+            elif count >= 1:
+                await boxes.first.press_sequentially(code, delay=120)
+            else:
+                raise FillError("the code boxes are gone")
 
     async def next_step(self, page: Page) -> bool:
         return False

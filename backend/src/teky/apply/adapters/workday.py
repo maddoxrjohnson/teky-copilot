@@ -40,6 +40,7 @@ from teky.apply.adapters.generic import (
     _option,
 )
 from teky.apply.answers import Answer, Documents
+from teky.apply.browser import untraced
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField, clean, close_menus, extract_fields
 
@@ -267,12 +268,13 @@ class WorkdayAdapter(GenericAdapter):
             # Some tenants open on Google and LinkedIn buttons; only email is ever used.
             await page.locator(_EMAIL_SIGN_IN).first.click()
             await page.locator(_EMAIL).first.wait_for(timeout=self.page_timeout_ms)
-        state = await (
-            self._with_password(page, login) if login.known else self._create(page, login)
-        )
-        if state == "exists":
-            # Made on an earlier run that never got as far as signing in.
-            state = await self._with_password(page, login)
+        async with untraced(page, login.password):
+            state = await (
+                self._with_password(page, login) if login.known else self._create(page, login)
+            )
+            if state == "exists":
+                # Made on an earlier run that never got as far as signing in.
+                state = await self._with_password(page, login)
         if state == "in":
             await self.accounts.used(login.tenant)
         elif state == "verify":
@@ -360,21 +362,23 @@ class WorkdayAdapter(GenericAdapter):
         check = self._waiting
         if check is None or self.accounts is None:
             raise FillError("Workday isn't waiting for an emailed link")
-        if proof.startswith(("http://", "https://")):
-            # Only a link back to the tenant's own site is followed.
-            if tenant_key(proof).split("/")[0] != check.tenant.split("/")[0]:
-                raise FillError("the emailed link doesn't go to the company's Workday site")
-            await self._goto(page, proof)
-            await page.wait_for_load_state("load")
-        else:
-            box = page.locator(_CODE_BOX)
-            if not await box.count():
-                raise FillError("Workday shows no box for the emailed code")
-            await self._type(page, _CODE_BOX, proof)
-            await self._press(page, f"{_AUTH} button[type=submit]")
-            await page.wait_for_load_state("load")
-        await self.accounts.verified(check.tenant)
-        await self.open(page, self._entry)
+        async with untraced(page, proof):
+            if proof.startswith(("http://", "https://")):
+                # Only a link back to the tenant's own site is followed.
+                if tenant_key(proof).split("/")[0] != check.tenant.split("/")[0]:
+                    raise FillError("the emailed link doesn't go to the company's Workday site")
+                await self._goto(page, proof)
+                await page.wait_for_load_state("load")
+            else:
+                box = page.locator(_CODE_BOX)
+                if not await box.count():
+                    raise FillError("Workday shows no box for the emailed code")
+                await self._type(page, _CODE_BOX, proof)
+                await self._press(page, f"{_AUTH} button[type=submit]")
+                await page.wait_for_load_state("load")
+            await self.accounts.verified(check.tenant)
+            # Signing in again also moves off the link's page, which has its token in the URL.
+            await self.open(page, self._entry)
 
     async def _on_step(self, page: Page) -> bool:
         if not await page.locator(_STEP).count() or await page.locator(_AUTH).count():

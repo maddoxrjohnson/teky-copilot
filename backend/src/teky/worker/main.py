@@ -85,12 +85,12 @@ async def tailor(ctx: dict[str, Any], application_id: str) -> str | None:
 
 
 @asynccontextmanager
-async def _browsing(settings: Settings) -> AsyncIterator[OpenWorkspace]:
+async def _browsing(settings: Settings, kind: str) -> AsyncIterator[OpenWorkspace]:
     # A browser per task, with a context of its own per application inside it.
     async with open_browser(settings) as browser:
         allowed = frozenset(h.lower() for h in settings.http_allowed_private_hosts)
         yield lambda app_id: application_session(
-            browser, settings.artifacts_dir, app_id, allowed_hosts=allowed
+            browser, settings.artifacts_dir, app_id, kind=kind, allowed_hosts=allowed
         )
 
 
@@ -100,7 +100,7 @@ async def prepare_application(ctx: dict[str, Any], application_id: str) -> str |
         log.info("worker.demo_skips_browser", application_id=application_id)
         return None
     try:
-        async with _browsing(settings) as open_workspace:
+        async with _browsing(settings, "prepare") as open_workspace:
             form = await applying.prepare_application(
                 ctx["sessionmaker"],
                 uuid.UUID(application_id),
@@ -170,7 +170,7 @@ async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
     except PreferencesError as exc:
         log.error("worker.submit_not_configured", error=str(exc))
         return "not_configured"
-    async with _browsing(settings) as open_workspace:
+    async with _browsing(settings, "submit") as open_workspace:
         outcome = await applying.submit_application(
             ctx["sessionmaker"],
             uuid.UUID(application_id),
