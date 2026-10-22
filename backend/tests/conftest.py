@@ -91,9 +91,18 @@ async def client(
     app = create_app(api_settings, queue=queue, llm=llm)
 
     # A savepoint per request, so a failing request undoes its own work and not the test's setup.
+    # A request may commit partway (the copilot does, before a slow model call); that ends the
+    # savepoint, and what follows autobegins its own, as a real session would.
     async def session_override() -> AsyncIterator[AsyncSession]:
-        async with db.begin_nested():
+        nested = await db.begin_nested()
+        try:
             yield db
+        except Exception:
+            # After a commit partway, only what came after it is still this request's to undo.
+            await (nested.rollback() if nested.is_active else db.rollback())
+            raise
+        if nested.is_active:
+            await nested.commit()
 
     app.dependency_overrides[get_session] = session_override
     async with (

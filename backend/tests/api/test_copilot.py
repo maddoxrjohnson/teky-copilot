@@ -1,14 +1,19 @@
+import asyncio
 import uuid
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from asgi_lifespan import LifespanManager
+from pydantic import BaseModel
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
+from teky.api.app import create_app
 from teky.apply.answers import DraftAnswer, DraftAnswers
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import (
@@ -31,7 +36,7 @@ from teky.domain.enums import (
     Workplace,
 )
 from teky.domain.outreach import OutreachStatus
-from teky.llm.base import LLMUnavailable
+from teky.llm.base import LLMUnavailable, Message
 from teky.llm.fake import FakeLLM
 from teky.preferences import load_preferences
 from teky.services.applying import SubmitOutcome, due_for_submit, submit_application
@@ -154,6 +159,26 @@ class TestPairing:
         assert me.status_code == 200
         assert me.json() == {"ok": True, "pairing_id": pairing["id"]}
         assert (await client.get("/api/copilot/pairings")).json()[0]["last_used_at"] is not None
+
+    async def test_last_used_is_written_at_most_once_a_minute(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        assert (await client.get("/api/copilot/me", headers=auth(token))).status_code == 200
+        pairing = await db.scalar(select(CopilotPairing))
+        assert pairing is not None
+        first = pairing.last_used_at
+        assert first is not None
+
+        assert (await client.get("/api/copilot/me", headers=auth(token))).status_code == 200
+        await db.refresh(pairing)
+        assert pairing.last_used_at == first
+
+        pairing.last_used_at = first - timedelta(minutes=2)
+        await db.flush()
+        assert (await client.get("/api/copilot/me", headers=auth(token))).status_code == 200
+        await db.refresh(pairing)
+        assert pairing.last_used_at is not None
+        assert pairing.last_used_at >= first
 
     async def test_a_revoked_token_stops_working(
         self, client: httpx.AsyncClient, token: str
@@ -826,7 +851,80 @@ FIELDS = [
 ]
 
 
+class StalledLLM(FakeLLM):
+    """Holds every call until the test lets it go, like a slow smart model."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = asyncio.Event()
+        self.go = asyncio.Event()
+
+    async def structured[T: BaseModel](
+        self,
+        *,
+        system: str,
+        messages: Sequence[Message],
+        schema: type[T],
+        model: str,
+        cache_system: bool = False,
+    ) -> T:
+        self.started.set()
+        await self.go.wait()
+        return await super().structured(
+            system=system,
+            messages=messages,
+            schema=schema,
+            model=model,
+            cache_system=cache_system,
+        )
+
+
 class TestAnswers:
+    async def test_nothing_waits_on_the_pairing_while_the_model_answers(
+        self,
+        committed: async_sessionmaker[AsyncSession],
+        api_settings: Settings,
+        tmp_path: Path,
+    ) -> None:
+        async with committed() as db, db.begin():
+            app = await approved(db, tmp_path)
+        llm = StalledLLM()
+        llm.add(DraftAnswers, DraftAnswers(answers=[]))
+        api = create_app(api_settings, queue=FakeQueue(), llm=llm)
+        async with (
+            LifespanManager(api) as manager,
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=manager.app), base_url="http://localhost"
+            ) as client,
+        ):
+            created = await client.post("/api/copilot/pairings", json={"label": "laptop"})
+            token = created.json()["token"]
+            answering = asyncio.create_task(
+                client.post(
+                    f"/api/copilot/applications/{app.id}/answers",
+                    headers=auth(token),
+                    json={"fields": FIELDS},
+                )
+            )
+            await asyncio.wait_for(llm.started.wait(), 10)
+            try:
+                async with committed() as other, other.begin():
+                    # NOWAIT fails at once if the answering request still holds the row.
+                    await other.execute(select(CopilotPairing).with_for_update(nowait=True))
+                    idle = await other.scalar(
+                        text(
+                            "select count(*) from pg_stat_activity where datname ="
+                            " current_database() and state like 'idle in transaction%'"
+                        )
+                    )
+                assert idle == 0
+                me = await asyncio.wait_for(client.get("/api/copilot/me", headers=auth(token)), 5)
+                assert me.status_code == 200
+            finally:
+                llm.go.set()
+                resp = await answering
+        assert resp.status_code == 200
+
     async def test_fields_are_answered_from_the_profile_then_the_llm(
         self,
         client: httpx.AsyncClient,

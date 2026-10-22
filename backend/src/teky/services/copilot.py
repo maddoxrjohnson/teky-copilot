@@ -11,7 +11,7 @@ import secrets
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -60,6 +60,9 @@ BOARDS = frozenset({JobSource.LINKEDIN, JobSource.HANDSHAKE, JobSource.INDEED})
 FUZZY_MIN = 0.85
 # Text alone can't tell two postings of the same role apart the way a job id can.
 FUZZY_MAX_CONFIDENCE = 0.9
+# "Last used" only needs to be about right. Writing it on every request would have each
+# request with the token wait on the pairing's row until the one before it commits.
+LAST_USED_EVERY = timedelta(minutes=1)
 
 _LINKEDIN_VIEW = re.compile(r"/jobs/view/(?:[^/]*-)?(\d+)(?:/|$)")
 _HANDSHAKE_JOB = re.compile(r"/(?:jobs|job-search)/(\d+)(?:/|$)")
@@ -100,8 +103,11 @@ async def authenticate(session: AsyncSession, token: str) -> CopilotPairing | No
             CopilotPairing.token_hash == hash_token(token), CopilotPairing.revoked_at.is_(None)
         )
     )
-    if pairing is not None:
-        pairing.last_used_at = datetime.now(UTC)
+    if pairing is None:
+        return None
+    now = datetime.now(UTC)
+    if pairing.last_used_at is None or now - pairing.last_used_at >= LAST_USED_EVERY:
+        pairing.last_used_at = now
     return pairing
 
 
