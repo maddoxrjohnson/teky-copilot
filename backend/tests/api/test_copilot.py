@@ -160,6 +160,12 @@ class TestPairing:
         assert me.json() == {"ok": True, "pairing_id": pairing["id"]}
         assert (await client.get("/api/copilot/pairings")).json()[0]["last_used_at"] is not None
 
+    async def test_the_token_response_is_never_cached(self, client: httpx.AsyncClient) -> None:
+        resp = await client.post("/api/copilot/pairings", json={"label": "laptop"})
+
+        assert resp.status_code == 201
+        assert resp.headers["cache-control"] == "no-store"
+
     async def test_last_used_is_written_at_most_once_a_minute(
         self, client: httpx.AsyncClient, db: AsyncSession, token: str
     ) -> None:

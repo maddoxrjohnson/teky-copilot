@@ -80,8 +80,12 @@ extension = APIRouter(responses={status.HTTP_401_UNAUTHORIZED: {"model": ErrorBo
 
 
 @dashboard.post("/pairings", status_code=status.HTTP_201_CREATED)
-async def create_pairing(session: SessionDep, body: PairingCreate | None = None) -> PairingCreated:
+async def create_pairing(
+    session: SessionDep, response: Response, body: PairingCreate | None = None
+) -> PairingCreated:
     pairing, token = await copilot.create_pairing(session, body.label if body else None)
+    # The token is shown once; no cache gets to keep a copy.
+    response.headers["Cache-Control"] = "no-store"
     return PairingCreated(
         id=pairing.id, token=token, label=pairing.label, created_at=pairing.created_at
     )
