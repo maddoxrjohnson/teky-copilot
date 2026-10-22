@@ -5,7 +5,7 @@ import type { AnswerSheet, FormField, Resume } from "../types";
 import { extractDescription } from "./description";
 import { extractFields, findScope, pageContext, type Extraction } from "./extract";
 import { fill } from "./fill";
-import { applyButton, listingLocation } from "./listing";
+import { applyButton, listingLocation, listingTitleCompany } from "./listing";
 import { insertNote } from "./note";
 
 let last: Extraction | null = null;
@@ -23,12 +23,16 @@ const copilot = {
   insertNote,
   // The address, title, company, place, description and apply button of the listing open in
   // this tab; nothing else.
-  describeListing: () => ({
-    page: pageContext(),
-    location: listingLocation(),
-    description: extractDescription(),
-    apply: applyButton(),
-  }),
+  describeListing: () => {
+    const page = pageContext();
+    const found = listingTitleCompany(page.url);
+    return {
+      page: { ...page, title: found.title ?? page.title, company: found.company ?? page.company },
+      location: listingLocation(),
+      description: extractDescription(),
+      apply: applyButton(),
+    };
+  },
 };
 
 declare global {

@@ -86,6 +86,90 @@ function outsideLink(control: Element, pageUrl: string): string | null {
   return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
 }
 
+// /jobs/view/<id>, or the job open beside a search or collection: ?currentJobId=<id>.
+export function linkedInJobId(pageUrl: string): string | null {
+  try {
+    const url = new URL(pageUrl);
+    return (
+      jobIdIn(url.pathname) ?? url.searchParams.get("currentJobId")?.match(/^\d+$/)?.[0] ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
+const jobIdIn = (path: string | null | undefined) =>
+  path?.match(/\/jobs\/view\/(?:[^/?]*-)?(\d+)/)?.[1] ?? null;
+
+const TITLE = "[class*=top-card__job-title], [class*=top-card-layout__title]";
+const COMPANY = "[class*=company-name], [class*=companyName], [class*=top-card__company]";
+
+// A card's link often holds the title twice, once hidden for screen readers.
+const linkText = (el: Element) =>
+  clean(el.querySelector("strong, [aria-hidden=true]")?.textContent) || clean(el.textContent);
+
+function titleElement(jobId: string | null): Element | null {
+  const named = visible(TITLE)[0];
+  if (named) return named;
+  if (jobId) {
+    // The open job's own link, whether in the details pane or its card in the list.
+    const own = visible("a[href*='/jobs/view/']").find(
+      (a) => jobIdIn(a.getAttribute("href")) === jobId,
+    );
+    if (own) return own;
+  }
+  return visible("h1")[0] ?? null;
+}
+
+const jobsLinkedFrom = (el: Element) =>
+  new Set(
+    [...el.querySelectorAll("a[href*='/jobs/view/']")].map((a) => jobIdIn(a.getAttribute("href"))),
+  );
+
+// The company named closest to the title, never reaching into a box that holds other jobs.
+function companyNear(title: Element, jobId: string | null): string | null {
+  let node = title.parentElement;
+  for (let depth = 0; node && node !== document.body && depth < 10; depth++) {
+    const jobs = jobsLinkedFrom(node);
+    if (jobs.size > 1 || (jobId && jobs.size === 1 && !jobs.has(jobId))) break;
+    const named = visible(COMPANY, node)[0];
+    if (named) return linkText(named);
+    const link = visible("a[href*='/company/']", node).find((a) => linkText(a));
+    if (link) return linkText(link);
+    const logo = [...node.querySelectorAll("img[alt]")]
+      .map((img) => clean(img.getAttribute("alt")))
+      .find((alt) => / logo$/i.test(alt));
+    if (logo) return logo.replace(/ logo$/i, "") || null;
+    node = node.parentElement;
+  }
+  return null;
+}
+
+// "(3) Platform Engineer | Brindle Systems | LinkedIn" on a job's own page.
+function fromDocumentTitle(): { title: string; company: string } | null {
+  const parts = clean(document.title.replace(/^\(\d+\+?\)\s*/, ""))
+    .split(" | ")
+    .map(clean);
+  if (parts.length < 3 || parts.at(-1) !== "LinkedIn" || !parts[0] || !parts[1]) return null;
+  return { title: parts[0], company: parts[1] };
+}
+
+// LinkedIn renames its classes, so this leans on what it can't: the job id in the address,
+// links to the job and the company's page, the logo's alt text and the tab's title.
+export function listingTitleCompany(pageUrl = document.URL): {
+  title: string | null;
+  company: string | null;
+} {
+  if (!isLinkedIn(pageUrl)) return { title: null, company: null };
+  const jobId = linkedInJobId(pageUrl);
+  const heading = titleElement(jobId);
+  const fallback = fromDocumentTitle();
+  return {
+    title: (heading && linkText(heading)) || fallback?.title || null,
+    company: (heading && companyNear(heading, jobId)) || fallback?.company || null,
+  };
+}
+
 export function applyButton(pageUrl = document.URL): ApplyButton | null {
   if (!isLinkedIn(pageUrl)) return null;
   const control = applyControl();

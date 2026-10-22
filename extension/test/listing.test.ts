@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { applyButton, listingLocation } from "../src/page/listing";
+import {
+  applyButton,
+  linkedInJobId,
+  listingLocation,
+  listingTitleCompany,
+} from "../src/page/listing";
 import { load } from "./load";
 
 const LISTING = "https://www.linkedin.com/jobs/view/4012345678/";
@@ -70,5 +75,68 @@ describe("applyButton", () => {
     expect(applyButton("https://www.indeed.com/viewjob?jk=0123456789abcdef")).toBeNull();
     topCard("<p>You applied 2 days ago</p>");
     expect(applyButton(LISTING)).toBeNull();
+  });
+});
+
+describe("listingTitleCompany", () => {
+  const SEARCH = "https://www.linkedin.com/jobs/search/?currentJobId=4012345678&keywords=engineer";
+
+  it("reads the job id from a listing or the job open beside a search", () => {
+    expect(linkedInJobId(LISTING)).toBe("4012345678");
+    expect(
+      linkedInJobId("https://www.linkedin.com/jobs/view/platform-engineer-at-x-4012345678"),
+    ).toBe("4012345678");
+    expect(linkedInJobId(SEARCH)).toBe("4012345678");
+    expect(linkedInJobId("https://www.linkedin.com/feed/")).toBeNull();
+  });
+
+  it("reads LinkedIn's top card", () => {
+    load("linkedin-job-view");
+    expect(listingTitleCompany(LISTING)).toEqual({
+      title: "Platform Engineer, New Grad",
+      company: "Brindle Systems",
+    });
+  });
+
+  it("finds the open job beside a search without LinkedIn's class names", () => {
+    document.body.innerHTML = `<main>
+      <ul>
+        <li><a href="/jobs/view/4099999999/"><strong>Data Analyst</strong></a>
+          <span><a href="/company/other/">Other Co</a></span></li>
+        <li><a href="/jobs/view/4012345678/?trk=x"><span aria-hidden="true">Software Engineer</span>
+          <span class="visually-hidden">Software Engineer with verification</span></a>
+          <div><img alt="IBM logo"><span>IBM</span></div></li>
+      </ul>
+      <section><div class="x9f2a"><div><a href="/company/ibm/life/"><img alt="IBM logo"></a>
+        <a href="/company/ibm/">IBM</a></div>
+        <h1><a href="/jobs/view/4012345678/">Software Engineer</a></h1></div></section>
+    </main>`;
+    expect(listingTitleCompany(SEARCH)).toEqual({ title: "Software Engineer", company: "IBM" });
+  });
+
+  it("never takes the company of another job in the list", () => {
+    document.body.innerHTML = `<ul>
+      <li><a href="/jobs/view/4099999999/">Data Analyst</a><a href="/company/other/">Other Co</a></li>
+      <li><div><a href="/jobs/view/4012345678/">Software Engineer</a></div></li>
+    </ul>`;
+    document.title = "Software Engineer jobs | LinkedIn";
+    expect(listingTitleCompany(SEARCH)).toEqual({ title: "Software Engineer", company: null });
+  });
+
+  it("falls back on the logo, then on the tab's title", () => {
+    document.body.innerHTML = `<div><img alt="IBM logo"><h1>Software Engineer</h1></div>`;
+    expect(listingTitleCompany(LISTING).company).toBe("IBM");
+
+    document.body.innerHTML = "<main></main>";
+    document.title = "(3) Software Engineer | IBM | LinkedIn";
+    expect(listingTitleCompany(LISTING)).toEqual({ title: "Software Engineer", company: "IBM" });
+  });
+
+  it("reads nothing off pages that aren't LinkedIn's", () => {
+    document.body.innerHTML = "<h1>Software Engineer</h1>";
+    expect(listingTitleCompany("https://jobs.lever.co/x/1")).toEqual({
+      title: null,
+      company: null,
+    });
   });
 });
