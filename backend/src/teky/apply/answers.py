@@ -118,6 +118,29 @@ def _country(ctx: _Context, _: FormField) -> _Fact:
     return _Fact(country, aliases=_US if country in _US else ())
 
 
+US_STATES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
+    "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "DC": "District of Columbia",
+    "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho", "IL": "Illinois",
+    "IN": "Indiana", "IA": "Iowa", "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana",
+    "ME": "Maine", "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota",
+    "MS": "Mississippi", "MO": "Missouri", "MT": "Montana", "NE": "Nebraska", "NV": "Nevada",
+    "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico", "NY": "New York",
+    "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio", "OK": "Oklahoma",
+    "OR": "Oregon", "PA": "Pennsylvania", "RI": "Rhode Island", "SC": "South Carolina",
+    "SD": "South Dakota", "TN": "Tennessee", "TX": "Texas", "UT": "Utah", "VT": "Vermont",
+    "VA": "Virginia", "WA": "Washington", "WV": "West Virginia", "WI": "Wisconsin",
+    "WY": "Wyoming", "PR": "Puerto Rico",
+}  # fmt: skip
+
+
+def _state(ctx: _Context, _: FormField) -> _Fact:
+    # Dropdowns like Workday's spell the state out where the profile may say "OH".
+    state = ctx.profile.address.state
+    named = US_STATES.get(state.strip().upper())
+    return _Fact(state, aliases=(named,) if named else ())
+
+
 def _sponsorship(ctx: _Context, field: FormField) -> _Fact:
     auth = ctx.profile.work_authorization
     label = norm(field.label)
@@ -285,7 +308,7 @@ RULES: tuple[_Rule, ...] = (
     _Rule(("city", "town"), _profile(lambda p: p.address.city, "city"), exact=True),
     _Rule(
         ("state", "province", "state province", "state or province", "region"),
-        _profile(lambda p: p.address.state, "state"),
+        _state,
         choices=True,
         exact=True,
     ),

@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import dataclasses
+import functools
 import random
 import uuid
 from collections.abc import AsyncIterator
@@ -18,7 +19,7 @@ from playwright.async_api import async_playwright
 from prometheus_client import start_http_server
 
 from teky.apply import windows_chrome
-from teky.apply.adapters import adapter_for
+from teky.apply.adapters import Accounts, adapter_for
 from teky.apply.browser import (
     ApplySession,
     application_session,
@@ -27,13 +28,14 @@ from teky.apply.browser import (
     open_browser,
     show_window,
 )
+from teky.apply.profile import ProfileError, load_profile
 from teky.config import Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
 from teky.domain.state import InvalidTransition
 from teky.http import create_http_client
 from teky.ingest.gmail import GmailAuthError
 from teky.ingest.service import open_gmail
-from teky.ingest.tokens import TokenStoreError
+from teky.ingest.tokens import TokenCipher, TokenStoreError
 from teky.llm.factory import create_llm
 from teky.logging import configure_logging
 from teky.observability.tracing import configure_tracing, instrument_engine, traced_task
@@ -49,7 +51,8 @@ from teky.services import (
     security_codes,
     suggestions,
 )
-from teky.services.applying import OpenWorkspace, WrongChannel
+from teky.services.applying import AdapterFor, OpenWorkspace, WrongChannel
+from teky.services.ats_accounts import AccountStore
 from teky.services.gmail_access import queue_expiry_reminder
 from teky.services.ingestion import (
     IngestionReport,
@@ -105,7 +108,8 @@ async def prepare_application(ctx: dict[str, Any], application_id: str) -> str |
                 master=ctx["master"],
                 llm=ctx["llm"],
                 open_workspace=open_workspace,
-                adapter_for=adapter_for,
+                adapter_for=_adapters(ctx),
+                verify_source=_verify_source(ctx),
             )
     except (InvalidTransition, WrongChannel) as exc:
         log.info("worker.prepare_skipped", application_id=application_id, reason=str(exc))
@@ -126,6 +130,35 @@ def _code_source(ctx: dict[str, Any]) -> applying.CodeSource:
     return from_gmail
 
 
+def _verify_source(ctx: dict[str, Any]) -> applying.VerifySource:
+    async def from_gmail(tenant: str, since: datetime) -> str | None:
+        try:
+            async with open_gmail(ctx["sessionmaker"], ctx["settings"]) as gmail:
+                return await security_codes.wait_for_verification(
+                    gmail, tenant, since, timeout_s=120
+                )
+        except (GmailAuthError, TokenStoreError) as exc:
+            log.error("worker.verify_gmail_unavailable", error=str(exc))
+            return None
+
+    return from_gmail
+
+
+def _adapters(ctx: dict[str, Any]) -> AdapterFor:
+    """Adapters that can make and use Workday accounts, when there's a key to keep their
+    passwords with and a profile email to make them for."""
+    settings = ctx["settings"]
+    accounts: Accounts | None
+    try:
+        accounts = AccountStore(
+            ctx["sessionmaker"], TokenCipher(settings), load_profile(settings.profile_path).email
+        )
+    except (TokenStoreError, ProfileError) as exc:
+        log.warning("worker.no_ats_accounts", error=str(exc))
+        accounts = None
+    return functools.partial(adapter_for, accounts=accounts)
+
+
 async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
     settings = ctx["settings"]
     if settings.demo:
@@ -144,8 +177,9 @@ async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
             settings=settings,
             prefs=prefs,
             open_workspace=open_workspace,
-            adapter_for=adapter_for,
+            adapter_for=_adapters(ctx),
             code_source=_code_source(ctx),
+            verify_source=_verify_source(ctx),
         )
     log.info("worker.submit", application_id=application_id, outcome=outcome)
     return outcome.value
@@ -179,9 +213,10 @@ async def handoff_application(ctx: dict[str, Any], application_id: str) -> str:
             uuid.UUID(application_id),
             settings=settings,
             open_window=window,
-            adapter_for=adapter_for,
+            adapter_for=_adapters(ctx),
             reveal=show_window,
             code_source=_code_source(ctx),
+            verify_source=_verify_source(ctx),
         )
     except (InvalidTransition, WrongChannel, applying.NothingPrepared) as exc:
         log.info("worker.handoff_refused", application_id=application_id, reason=str(exc))

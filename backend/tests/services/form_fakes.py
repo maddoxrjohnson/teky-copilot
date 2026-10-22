@@ -8,7 +8,7 @@ from typing import ClassVar, cast
 from playwright.async_api import Page
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.apply.adapters.base import FieldFill, FillReport, SubmitResult
+from teky.apply.adapters.base import EmailCheck, FieldFill, FillReport, SubmitResult
 from teky.apply.answers import Answer, Documents, FileRef
 from teky.apply.form import FormField
 from teky.db.models import Application, ResumeVersion
@@ -51,6 +51,7 @@ class FakeAdapter:
     whatever the test set up."""
 
     name: ClassVar[str] = "fake"
+    steps: ClassVar[bool] = False
 
     pages: list[list[FormField]] = field(default_factory=lambda: [form()])
     blockers: list[str] = field(default_factory=list)
@@ -132,6 +133,18 @@ class FakeAdapter:
     async def detect_blockers(self, page: Page) -> list[str]:
         after = self.blockers_after_fill if self.filled_this_visit else []
         return [*self.blockers, *after]
+
+    async def next_step(self, page: Page) -> bool:
+        return False
+
+    def kept(self, field: FormField) -> bool:
+        return False
+
+    async def email_check(self, page: Page) -> EmailCheck | None:
+        return None
+
+    async def verify_email(self, page: Page, proof: str) -> None:
+        raise AssertionError("the fake site sends no email")
 
 
 @dataclass

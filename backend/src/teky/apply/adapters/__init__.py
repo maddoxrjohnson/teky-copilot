@@ -7,13 +7,15 @@ from teky.apply.adapters.base import (
     Pace,
     SubmitResult,
 )
-from teky.apply.adapters.boards import AshbyAdapter, GreenhouseAdapter, LeverAdapter, WorkdayAdapter
+from teky.apply.adapters.boards import AshbyAdapter, GreenhouseAdapter, LeverAdapter
 from teky.apply.adapters.generic import GenericAdapter
+from teky.apply.adapters.workday import Accounts, WorkdayAdapter
 from teky.apply.browser import pause
 
 __all__ = [
     "POSTING_CLOSED",
     "WORKDAY_ACCOUNT",
+    "Accounts",
     "Adapter",
     "AshbyAdapter",
     "FieldFill",
@@ -27,15 +29,18 @@ __all__ = [
 ]
 
 _BOARDS: tuple[type[GenericAdapter], ...] = (
-    WorkdayAdapter,
     GreenhouseAdapter,
     LeverAdapter,
     AshbyAdapter,
 )
 
 
-def adapter_for(url: str, *, pace: Pace = pause) -> Adapter:
-    """The adapter for the board hosting `url`, or the generic one for anything else."""
+def adapter_for(url: str, *, pace: Pace = pause, accounts: Accounts | None = None) -> Adapter:
+    """The adapter for the board hosting `url`, or the generic one for anything else.
+    `accounts` is where Workday accounts are kept; without it Workday stops at its sign-in."""
+    workday = WorkdayAdapter(pace=pace, accounts=accounts)
+    if workday.matches(url):
+        return workday
     for board in _BOARDS:
         adapter = board(pace=pace)
         if adapter.matches(url):

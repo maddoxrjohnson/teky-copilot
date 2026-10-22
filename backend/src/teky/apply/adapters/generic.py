@@ -16,6 +16,7 @@ from teky.apply.adapters.base import (
     CODE_REQUESTED,
     POSTING_CLOSED,
     WORKDAY_ACCOUNT,
+    EmailCheck,
     FieldFill,
     FillReport,
     Pace,
@@ -120,6 +121,9 @@ class GenericAdapter:
     # The application form, waited for after opening the page.
     form_selector: ClassVar[str | None] = None
     submit_selector: ClassVar[str | None] = None
+    steps: ClassVar[bool] = False
+    # Whether a type-ahead box only searches once Enter is pressed.
+    search_on_enter: ClassVar[bool] = False
 
     def matches(self, url: str) -> bool:
         return True
@@ -277,6 +281,18 @@ class GenericAdapter:
         else:
             raise FillError("the code boxes are gone")
 
+    async def next_step(self, page: Page) -> bool:
+        return False
+
+    def kept(self, field: FormField) -> bool:
+        return False
+
+    async def email_check(self, page: Page) -> EmailCheck | None:
+        return None
+
+    async def verify_email(self, page: Page, proof: str) -> None:
+        raise FillError("this site has no email to confirm")
+
     async def _submit_button(self, page: Page) -> Locator | str:
         if self.submit_selector:
             button = page.locator(self.submit_selector)
@@ -429,6 +445,8 @@ class GenericAdapter:
         control = page.locator(field.key)
         await close_menus(page, self.settle_ms)
         await control.fill(search)
+        if self.search_on_enter:
+            await control.press("Enter")
         options = (await _menu_for(page, control)).get_by_role("option")
         try:
             await options.first.wait_for(timeout=self.settle_ms)

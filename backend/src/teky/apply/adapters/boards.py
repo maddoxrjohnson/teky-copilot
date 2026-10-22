@@ -5,7 +5,6 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
-from teky.apply.adapters.base import WORKDAY_ACCOUNT, SubmitResult
 from teky.apply.adapters.generic import CLOSED_POSTING, SUBMITS_JS, GenericAdapter
 from teky.apply.form import FormField, clean
 
@@ -166,27 +165,3 @@ class AshbyAdapter(GenericAdapter):
             for f in fields
             if not await page.locator(f.key).first.evaluate(f"el => !!el.closest({_AUTOFILL!r})")
         ]
-
-
-class WorkdayAdapter(GenericAdapter):
-    """Workday wants an account per company before it shows a form. Making one is the
-    person's call, so this adapter only recognises the site and says so."""
-
-    name: ClassVar[str] = "workday"
-
-    def matches(self, url: str) -> bool:
-        host = _host(url)
-        return any(
-            host == d or host.endswith(f".{d}")
-            for d in ("myworkdayjobs.com", "myworkdaysite.com", "myworkday.com")
-        )
-
-    async def fields(self, page: Page) -> list[FormField]:
-        return []
-
-    async def detect_blockers(self, page: Page) -> list[str]:
-        blockers = await super().detect_blockers(page)
-        return blockers if WORKDAY_ACCOUNT in blockers else [*blockers, WORKDAY_ACCOUNT]
-
-    async def submit(self, page: Page, *, after_code: bool = False) -> SubmitResult:
-        return SubmitResult(confirmed=False, url=page.url, clicked=False, blocker=WORKDAY_ACCOUNT)

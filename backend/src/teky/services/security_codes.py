@@ -1,13 +1,17 @@
 """The security code an ATS emails mid-submit (Greenhouse: "Security code for your application
-to Affirm"), read from the applicant's own inbox for an application they approved.
+to Affirm"), read from the applicant's own inbox for an application they approved. Also the
+link Workday emails to confirm a new account's address.
 
-Only mail sent after the submit was clicked, from the ATS's sender and naming the company, is
-looked at; the code is never logged.
+Only mail sent after the submit was clicked (or the account was made), from the ATS's sender
+and naming the company, is looked at; neither the code nor the link is ever logged.
 """
 
 import asyncio
+import html
 import re
+from collections.abc import Callable
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 import structlog
 
@@ -46,19 +50,85 @@ async def wait_for_code(
     poll_s: float = 10.0,
 ) -> str | None:
     """The newest code for this company sent since `since`, waiting for it to arrive."""
+
+    def find(subject: str, text: str, _: str) -> str | None:
+        return code_in(subject, text, company)
+
+    code = await _wait(
+        mailbox, code_query(company, since), since, find, timeout_s=timeout_s, poll_s=poll_s
+    )
+    log.info(
+        "apply.security_code_found" if code else "apply.security_code_missing", company=company
+    )
+    return code
+
+
+# Workday tenants send as <tenant>@myworkday.com.
+WORKDAY_SENDERS = ("myworkday.com", "myworkdayjobs.com")
+_LINK = re.compile(r"https?://[^\s\"'<>]+")
+_VERIFY_PATH = re.compile(r"activat|verif|confirm", re.IGNORECASE)
+_VERIFY_CODE = re.compile(
+    r"\b(?:verification|confirmation) code\b[^:\n]{0,40}:\s*([A-Za-z0-9]{4,12})\b", re.IGNORECASE
+)
+
+
+def verification_query(since: datetime) -> str:
+    after = int((since - SLACK).timestamp())
+    return f"after:{after} from:({' OR '.join(WORKDAY_SENDERS)})"
+
+
+def verification_in(text: str, markup: str, tenant: str) -> str | None:
+    """The link back to the tenant's own site that confirms the address, or else a code."""
+    host = tenant.split("/", maxsplit=1)[0]
+    for raw in _LINK.findall(html.unescape(f"{markup} {text}")):
+        url = str(raw).rstrip(").,;")
+        parts = urlsplit(url)
+        if (parts.hostname or "").lower() == host and _VERIFY_PATH.search(url):
+            return url
+    match = _VERIFY_CODE.search(text or _TAGS.sub(" ", markup))
+    return str(match.group(1)) if match else None
+
+
+async def wait_for_verification(
+    mailbox: Mailbox,
+    tenant: str,
+    since: datetime,
+    *,
+    timeout_s: float = 120.0,
+    poll_s: float = 10.0,
+) -> str | None:
+    """The newest confirmation link (or code) Workday sent for this tenant since `since`."""
+
+    def find(_: str, text: str, markup: str) -> str | None:
+        return verification_in(text, markup, tenant)
+
+    found = await _wait(
+        mailbox, verification_query(since), since, find, timeout_s=timeout_s, poll_s=poll_s
+    )
+    log.info("apply.workday_verification", tenant=tenant, found=found is not None)
+    return found
+
+
+async def _wait(
+    mailbox: Mailbox,
+    query: str,
+    since: datetime,
+    find: Callable[[str, str, str], str | None],
+    *,
+    timeout_s: float,
+    poll_s: float,
+) -> str | None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_s
     while True:
         # Gmail lists the newest first.
-        for message_id in await mailbox.list_message_ids(code_query(company, since)):
+        for message_id in await mailbox.list_message_ids(query):
             message = await mailbox.get_message(message_id)
             if message.date is not None and message.date < since - SLACK:
                 continue
-            body = message.text or _TAGS.sub(" ", message.html or "")
-            if code := code_in(message.subject, body, company):
-                log.info("apply.security_code_found", company=company)
-                return code
+            text = message.text or _TAGS.sub(" ", message.html or "")
+            if found := find(message.subject, text, message.html or ""):
+                return found
         if loop.time() >= deadline:
-            log.info("apply.security_code_missing", company=company)
             return None
         await asyncio.sleep(poll_s)

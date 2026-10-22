@@ -51,7 +51,15 @@
       .join("");
     return selector || null;
   };
+  // Workday numbers its ids in render order (input-14), so they change from one visit to the
+  // next. Its data-automation-id attributes stay put.
+  const COUNTER_ID = /^input-\d+$/;
+  const automationSelector = (el) => {
+    const id = el.getAttribute("data-automation-id");
+    return id ? `[data-automation-id=${quote(id)}]` : null;
+  };
   const idSelector = (el) => {
+    if (COUNTER_ID.test(el.id)) return null;
     if (!UUID.test(el.id)) return `#${CSS.escape(el.id)}`;
     const around = attrSelector("id", el.id);
     return around && `${el.tagName.toLowerCase()}${around}`;
@@ -73,6 +81,11 @@
         parts.unshift(byId);
         return parts.join(" > ");
       }
+      const byAutomation = automationSelector(node);
+      if (byAutomation && isUnique(byAutomation)) {
+        parts.unshift(byAutomation);
+        return parts.join(" > ");
+      }
       const tag = node.tagName.toLowerCase();
       const same = [...node.parentElement.children].filter((c) => c.tagName === node.tagName);
       parts.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(node) + 1})` : tag);
@@ -87,6 +100,8 @@
     const nameSelector = name && attrSelector("name", name);
     const byName = nameSelector && `${el.tagName.toLowerCase()}${nameSelector}`;
     if (byName && isUnique(byName)) return byName;
+    const byAutomation = automationSelector(el);
+    if (byAutomation && isUnique(byAutomation)) return byAutomation;
     return cssPath(el);
   };
 
@@ -118,7 +133,9 @@
   // The closest ancestor that holds this field's controls and no others: its label-like text is
   // the question, the way Lever and Ashby lay out custom questions without <label for>.
   const questionContainer = (members) => {
-    const all = (node) => [...node.querySelectorAll(CONTROLS)].filter(usable);
+    // Workday's dropdowns are buttons, but they're questions of their own all the same.
+    const all = (node) =>
+      [...node.querySelectorAll(`${CONTROLS}, button[aria-haspopup=listbox]`)].filter(usable);
     let node = members[0].parentElement;
     for (let depth = 0; node && node !== document.body && depth < 6; depth++) {
       const controls = all(node).filter((c) => !members.some((m) => m === c || m.contains(c)));
@@ -175,6 +192,26 @@
     return single ? textOf(single) : el.value || null;
   };
 
+  // Workday's prompts: a search box that opens a list, with the picks shown as chips beside it.
+  const PROMPT =
+    "input[data-automation-id=searchBox], [data-automation-id=multiselectInputContainer] input";
+  const isPrompt = (el) => el.matches(PROMPT);
+  const promptValue = (el) => {
+    const field = el.closest("[data-automation-id^=formField-]") || el.parentElement.parentElement;
+    const chips = [...field.querySelectorAll("[data-automation-id=selectedItem]")].map(
+      (chip) => chip.getAttribute("data-automation-label") || textOf(chip),
+    );
+    return chips.filter(Boolean);
+  };
+  // Workday's date boxes: one input per part (month, day, year) in a wrapper.
+  const DATE_WRAPPER = "[data-automation-id=dateInputWrapper]";
+  const DATE_PARTS = "input[data-automation-id^=dateSection][data-automation-id$=-input]";
+
+  // Bots fill every box they find; a person never sees this one.
+  const isHoneypot = (el) =>
+    el.getAttribute("data-automation-id") === "beecatcher" ||
+    /for robots only/i.test(ownLabel(el).text);
+
   const comboOptions = (el) => {
     const id = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
     const box = id && document.getElementById(id);
@@ -195,7 +232,8 @@
     let labelNode = own.node;
     // Greenhouse labels its hidden file input with the word on the button next to it.
     const buttonWord = members[0].type === "file" && /^(attach|upload( file)?|browse)$/i.test(label);
-    if (!label || members.length > 1 || buttonWord) {
+    const ownGroupLabel = members.length > 1 && !!field.labelOverride?.text;
+    if (!label || (members.length > 1 && !ownGroupLabel) || buttonWord) {
       const fieldset = members[0].closest("fieldset");
       const onlyOurs =
         fieldset &&
@@ -234,14 +272,29 @@
   };
 
   const seenGroups = new Set();
+  const seenDates = new Set();
   for (const el of document.querySelectorAll(CONTROLS)) {
     const type = (el.getAttribute("type") || "text").toLowerCase();
     if (el.tagName === "INPUT" && SKIPPED_TYPES.has(type)) continue;
     // react-select mirrors each dropdown in an input like this only to block an empty submit.
     if (el.getAttribute("aria-hidden") === "true" && el.tabIndex === -1) continue;
-    if (!usable(el)) continue;
+    if (!usable(el) || isHoneypot(el)) continue;
 
-    if (el.tagName === "SELECT") {
+    const dateWrapper = el.matches(DATE_PARTS) && el.closest(DATE_WRAPPER);
+    if (dateWrapper) {
+      if (seenDates.has(dateWrapper)) continue;
+      seenDates.add(dateWrapper);
+      const parts = [...dateWrapper.querySelectorAll(DATE_PARTS)];
+      const values = parts.map((p) => p.value.trim());
+      const own = ownLabel(parts[0]);
+      push(parts, {
+        key: keyFor(dateWrapper),
+        kind: "date",
+        value: values.some(Boolean) ? values.join("/") : null,
+        // "Month" names the box, not the question.
+        labelOverride: own.node ? own : { text: "", node: null },
+      });
+    } else if (el.tagName === "SELECT") {
       const options = [...el.options].filter((o, i) => !o.disabled && !isPlaceholder(o, i));
       const chosen = options.filter((o) => o.selected).map(textOf);
       push([el], {
@@ -282,6 +335,14 @@
         value: type === "radio" ? checked[0] ?? null : checked,
         labelOverride: members.length > 1 ? { text: "", node: null } : undefined,
       });
+    } else if (isPrompt(el)) {
+      const picked = promptValue(el);
+      push([el], {
+        key: keyFor(el),
+        kind: "combobox",
+        options: [],
+        value: picked.length ? picked : null,
+      });
     } else if (el.getAttribute("role") === "combobox" || el.closest("[role=combobox]")) {
       push([el], {
         key: keyFor(el),
@@ -300,10 +361,23 @@
     }
   }
 
+  // Workday draws its dropdowns as a button that opens a list.
+  for (const button of document.querySelectorAll("button[aria-haspopup=listbox]")) {
+    if (!shown(button) || button.closest("[role=listbox]")) continue;
+    const shownText = textOf(button);
+    push([button], {
+      key: keyFor(button),
+      kind: "combobox",
+      options: comboOptions(button),
+      value: shownText && !PLACEHOLDER.test(shownText) ? shownText : null,
+    });
+  }
+
   // Yes/No and other choices drawn as plain buttons, the way Ashby does them.
   const groups = new Set();
   for (const button of document.querySelectorAll("button, [role=radio]")) {
     if (!shown(button) || button.closest("[role=listbox], form[role=search]")) continue;
+    if (button.matches("[aria-haspopup=listbox]")) continue;
     const parent = button.parentElement;
     if (groups.has(parent)) continue;
     // Ashby keeps the answer in a hidden checkbox next to its two buttons.

@@ -19,6 +19,7 @@ from teky.apply.adapters import (
 )
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED
 from teky.apply.adapters.generic import CLOSED_POSTING, _same
+from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.answers import Answer, Documents, FileRef, JobContext, map_answers
 from teky.apply.browser import application_session
 from teky.apply.form import FormField, extract_fields
@@ -445,12 +446,12 @@ async def test_a_plain_login_page_is_a_blocker(page: Page) -> None:
 
 
 @pytest.mark.browser
-async def test_workday_never_submits(page: Page, ats: MockATS) -> None:
+async def test_workday_submits_nothing_from_its_sign_in_page(page: Page, ats: MockATS) -> None:
     await page.goto(ats.url("login_wall"))
     adapter = WorkdayAdapter(pace=no_pause)
     assert await adapter.fields(page) == []
     result = await adapter.submit(page)
-    assert (result.clicked, result.blocker) == (False, WORKDAY_ACCOUNT)
+    assert (result.clicked, result.blocker) == (False, NOT_AT_REVIEW)
     assert ats.submissions == []
 
 

@@ -1,3 +1,5 @@
+import json
+import secrets
 import threading
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -5,6 +7,7 @@ from email.parser import BytesParser
 from email.policy import HTTP
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 PAGES = Path(__file__).parents[1] / "fixtures" / "ats_pages"
@@ -33,16 +36,104 @@ class Submission:
 
 
 @dataclass
+class WorkdayTenant:
+    """What sits behind fixtures/ats_pages/workday.html: one Workday tenant's candidate
+    accounts, the verification mail it "sends", saved drafts and submitted applications.
+
+    The page talks to it the way Workday's own app talks to its servers, with JSON under
+    /workday/api/. Tests switch on the variants they need before opening the page.
+    """
+
+    # New accounts must open an emailed link before they can sign in.
+    verify: bool = True
+    captcha: bool = False
+    # A required question nothing in the profile answers.
+    extra_question: bool = False
+    accounts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # (email, path of the verification link) in the order they were sent.
+    mail: list[tuple[str, str]] = field(default_factory=list)
+    drafts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    submitted: list[dict[str, Any]] = field(default_factory=list)
+    created: list[str] = field(default_factory=list)
+    sign_ins: list[str] = field(default_factory=list)
+    _tokens: dict[str, str] = field(default_factory=dict)
+
+    def reset(self) -> None:
+        fresh = WorkdayTenant()
+        for name in self.__dataclass_fields__:
+            setattr(self, name, getattr(fresh, name))
+
+    def handle(self, method: str, path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        route = path.removeprefix("/workday/api/")
+        if method == "GET" and route == "config":
+            return 200, {"captcha": self.captcha, "extra_question": self.extra_question}
+        open_routes = {"create": self._create, "signin": self._sign_in, "verify": self._verify}
+        if route in open_routes:
+            return open_routes[route](body)
+        email = body.get("email", "")
+        if email not in self.accounts:
+            return 401, {"error": "Sign in first."}
+        if route == "draft":
+            return 200, {"values": self.drafts.get(email, {})}
+        if route == "save":
+            self.drafts[email] = body["values"]
+        elif route == "submit":
+            self.submitted.append({"email": email, **body["values"]})
+        else:
+            return 404, {"error": "no such route"}
+        return 200, {"ok": True}
+
+    def _verify(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        email = self._tokens.pop(body.get("token", ""), None)
+        if email is None:
+            return 400, {"error": "This link has expired."}
+        self.accounts[email]["verified"] = True
+        return 200, {"ok": True}
+
+    def _create(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if body.get("website"):
+            return 400, {"error": "robot"}
+        email, password = body["email"], body["password"]
+        if email in self.accounts:
+            return 409, {"error": "An account with this email address already exists."}
+        self.accounts[email] = {
+            "password": password,
+            "verified": not self.verify,
+            "job_alerts": bool(body.get("alerts")),
+        }
+        self.created.append(email)
+        if self.verify:
+            token = secrets.token_urlsafe(12)
+            self._tokens[token] = email
+            self.mail.append((email, f"/workday/acme/activate/{token}"))
+            return 200, {"verify": True}
+        return 200, {"ok": True}
+
+    def _sign_in(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        account = self.accounts.get(body["email"])
+        if account is None or account["password"] != body["password"]:
+            return 401, {"error": "Wrong email address or password. Try again."}
+        if not account["verified"]:
+            return 403, {"verify": True}
+        self.sign_ins.append(body["email"])
+        applied = any(s["email"] == body["email"] for s in self.submitted)
+        return 200, {"ok": True, "applied": applied}
+
+
+@dataclass
 class MockATS:
     """Serves the pages under fixtures/ats_pages and records what their forms post.
 
     GET /<page>           the page, e.g. /greenhouse for greenhouse.html
     POST /submit/<board>  records a Submission, then 303s to /confirmation
     GET /redirect?to=URL  302s to URL, for testing what the browser refuses to follow
+    GET /workday/...      the mock Workday tenant's app, whatever the path; its JSON is
+                          under /workday/api/ (see WorkdayTenant)
     """
 
     root: Path = PAGES
     submissions: list[Submission] = field(default_factory=list)
+    workday: WorkdayTenant = field(default_factory=WorkdayTenant)
     _server: ThreadingHTTPServer | None = None
 
     @property
@@ -98,7 +189,11 @@ def _handler(ats: MockATS) -> type[BaseHTTPRequestHandler]:
             if url.path == "/redirect":
                 self._redirect(302, parse_qs(url.query)["to"][0])
                 return
-            name = url.path.strip("/") or "index"
+            if url.path.startswith("/workday/api/"):
+                self._json(*ats.workday.handle("GET", url.path, {}))
+                return
+            # Like Workday, one app answers every path on the tenant's site.
+            name = "workday" if url.path.startswith("/workday/") else url.path.strip("/") or "index"
             path = ats.root / (name if Path(name).suffix else f"{name}.html")
             if path.parent != ats.root or not path.is_file():
                 self.send_error(404)
@@ -112,6 +207,10 @@ def _handler(ats: MockATS) -> type[BaseHTTPRequestHandler]:
 
         def do_POST(self) -> None:
             url = urlsplit(self.path)
+            if url.path.startswith("/workday/api/"):
+                body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                self._json(*ats.workday.handle("POST", url.path, json.loads(body or b"{}")))
+                return
             if not url.path.startswith("/submit/"):
                 self.send_error(404)
                 return
@@ -120,6 +219,14 @@ def _handler(ats: MockATS) -> type[BaseHTTPRequestHandler]:
             board = url.path.removeprefix("/submit/")
             ats.submissions.append(Submission(board, fields, files))
             self._redirect(303, f"/confirmation?board={board}")
+
+        def _json(self, status: int, payload: dict[str, Any]) -> None:
+            body = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
         def _redirect(self, status: int, location: str) -> None:
             self.send_response(status)

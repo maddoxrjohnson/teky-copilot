@@ -1,0 +1,603 @@
+"""Workday: an account per company, then a form spread over several pages.
+
+The pages are filled one at a time and left with Workday's own Next button, so its checks run
+the way they do for a person. The fields of every page are kept under that page's title, which
+makes the whole wizard one form to review.
+"""
+
+import asyncio
+import contextlib
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+from typing import ClassVar, Protocol
+from urllib.parse import urlsplit
+
+import structlog
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Locator, Page
+
+from teky.apply.adapters.base import (
+    ALREADY_APPLIED,
+    CAPTCHA_AFTER_SUBMIT,
+    POSTING_CLOSED,
+    SIGN_IN_FAILED,
+    VERIFY_EMAIL,
+    WORKDAY_ACCOUNT,
+    EmailCheck,
+    FillReport,
+    StepError,
+    SubmitResult,
+)
+from teky.apply.adapters.generic import (
+    CLOSED_POSTING,
+    FillError,
+    GenericAdapter,
+    _confirmation,
+    _first,
+    _option,
+)
+from teky.apply.answers import Answer, Documents
+from teky.apply.escalation import read_signals
+from teky.apply.form import FormField, clean, close_menus, extract_fields
+
+log = structlog.get_logger()
+
+WORKDAY_HOSTS = ("myworkdayjobs.com", "myworkdaysite.com", "myworkday.com")
+# Between a page's title and the field's selector in a key: "My Information :: #input-3".
+STEP_SEPARATOR = " :: "
+NOT_AT_REVIEW = "not on Workday's review page, so there's nothing to submit yet"
+
+
+def _aid(*ids: str) -> str:
+    return ", ".join(f'[data-automation-id="{i}"]' for i in ids)
+
+
+_APPLY = '[data-automation-id="adventureButton"]:visible'
+# The only way in Teky takes. "Autofill with Resume" and "Use My Last Application" fill the
+# form from Workday's own guesses, and the LinkedIn and Indeed options are never used.
+_MANUAL = '[data-automation-id="applyManually"]:visible'
+_AUTH = '[data-automation-id="signInContent"]:visible'
+_STEP = '[data-automation-id="progressBarActiveStep"]:visible'
+_FLOW = _aid("applyFlowPage")
+_EMAIL_SIGN_IN = '[data-automation-id="SignInWithEmailButton"]:visible'
+_CREATE_LINK = '[data-automation-id="createAccountLink"]:visible'
+_SIGN_IN_LINK = '[data-automation-id="signInLink"]:visible'
+_EMAIL = f'{_AUTH} [data-automation-id="email"]'
+_PASSWORD = f'{_AUTH} [data-automation-id="password"]'
+_VERIFY_PASSWORD = f'{_AUTH} [data-automation-id="verifyPassword"]'
+# The account's own terms ("I Agree" under the privacy policy); no other box is ticked here.
+_TERMS = f'{_AUTH} [data-automation-id="createAccountCheckbox"]'
+# Workday lays a transparent click_filter over its auth buttons, which takes the click.
+_AUTH_SUBMIT = (
+    f'{_AUTH} [data-automation-id="noCaptchaWrapper"] [data-automation-id="click_filter"]'
+)
+_CREATE_BUTTON = f'{_AUTH} [data-automation-id="createAccountSubmitButton"]'
+_SIGN_IN_BUTTON = f'{_AUTH} [data-automation-id="signInSubmitButton"]'
+_CODE_BOX = (
+    f'{_AUTH} input[autocomplete="one-time-code"], {_AUTH} [data-automation-id="verificationCode"]'
+)
+_ERRORS = '[data-automation-id="errorMessage"]:visible'
+_NEXT = (
+    '[data-automation-id="pageFooterNextButton"]:visible,'
+    ' [data-automation-id="bottom-navigation-next-button"]:visible'
+)
+_SUBMIT = f'{_NEXT}, [data-automation-id="pageFooterSubmitButton"]:visible'
+# Entries Workday adds itself when it reads the resume.
+_ENTRIES = '[data-automation-id^="workExperience-"], [data-automation-id^="education-"]'
+_UPLOADED = (
+    '[data-automation-id^="file-upload-item"], [data-automation-id="file-upload-successful"]'
+)
+_UPLOADED_NAME = '[data-automation-id="file-upload-item-name"]'
+_DATE_WRAPPER = "[data-automation-id=dateInputWrapper]"
+_DATE_PARTS = "input[data-automation-id^=dateSection][data-automation-id$=-input]"
+
+_SUBMIT_TEXT = re.compile(r"submit( application)?", re.IGNORECASE)
+_VERIFY_WORDS = re.compile(
+    r"verify your (?:email|account)|verification (?:email|link|code)"
+    r"|(?:activate|confirm) your (?:email|account)|(?:not|isn.t) (?:yet )?(?:been )?verified",
+    re.IGNORECASE,
+)
+_EXISTS_WORDS = re.compile(
+    r"already (?:exists|in use|registered|has an account)|account with this email",
+    re.IGNORECASE,
+)
+_APPLIED_WORDS = re.compile(
+    r"already applied|you.ve applied for this|application (?:for this job )?already exists",
+    re.IGNORECASE,
+)
+_SUBMITTED_WORDS = re.compile(
+    r"application submitted|congratulations|thank(s| you) for applying", re.IGNORECASE
+)
+
+_AUTH_TEXT_JS = """() => {
+  const box = [...document.querySelectorAll("[data-automation-id=signInContent]")].find((el) =>
+    el.checkVisibility());
+  return box ? box.innerText : null;
+}"""
+_STEP_TITLE_JS = """el => {
+  const labels = [...el.querySelectorAll("label")].map((l) => l.textContent.trim());
+  const named = labels.filter((t) => t && !/^(current )?step \\d+ of \\d+$/i.test(t));
+  return named[named.length - 1] || el.textContent.trim();
+}"""
+# Whether the page says this itself, outside the posting's description.
+_SAYS_JS = """(source) => {
+  const pattern = new RegExp(source, "i");
+  return [...document.querySelectorAll("body *")].some(
+    (el) =>
+      !el.children.length &&
+      pattern.test(el.textContent || "") &&
+      !el.closest("[data-automation-id=jobPostingDescription]") &&
+      el.checkVisibility(),
+  );
+}"""
+_WHERE_JS = f"""el => ({{
+  outside: !!document.querySelector({_FLOW!r}) && !el.closest({_FLOW!r}),
+  entry: !!el.closest({_ENTRIES!r}),
+  split_date: el.matches({_DATE_WRAPPER!r}),
+}})"""
+
+
+@dataclass(frozen=True, slots=True)
+class Login:
+    tenant: str
+    email: str
+    password: str = field(repr=False)
+    # Teky signed in with it before, or Workday confirmed its email: sign in, don't create.
+    known: bool
+    created_at: datetime
+
+
+class Accounts(Protocol):
+    """Where the accounts Teky makes on Workday tenants are kept (services.ats_accounts)."""
+
+    async def login(self, tenant: str) -> Login: ...
+
+    async def verified(self, tenant: str) -> None: ...
+
+    async def used(self, tenant: str) -> None: ...
+
+
+def tenant_key(url: str) -> str:
+    """The tenant an account belongs to: its own host, or the host plus the tenant's name on
+    the shared myworkdaysite.com hosts (wd1.myworkdaysite.com/recruiting/acme/...)."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    path = [p for p in parts.path.split("/") if p]
+    if host.startswith("wd") and host.endswith("myworkdaysite.com") and "recruiting" in path:
+        index = path.index("recruiting")
+        if index + 1 < len(path):
+            return f"{host}/{path[index + 1].lower()}"
+    return host
+
+
+def _date_text(value: str, parts: Sequence[str]) -> str:
+    """The answer in the boxes Workday shows, like "05/2026" for a month and a year."""
+    value = value.strip()
+    day: int | None = None
+    if match := re.fullmatch(r"(\d{4})-(\d{1,2})(?:-(\d{1,2}))?", value):
+        year, month = int(match[1]), int(match[2])
+        day = int(match[3]) if match[3] else None
+    elif match := re.fullmatch(r"(\d{1,2})/(?:(\d{1,2})/)?(\d{4})", value):
+        month, year = int(match[1]), int(match[3])
+        day = int(match[2]) if match[2] else None
+    elif match := re.fullmatch(r"(\d{4})", value):
+        month, year = 1, int(match[1])
+    else:
+        try:
+            parsed = datetime.strptime(value.replace(",", ""), "%B %d %Y").date()
+        except ValueError:
+            try:
+                parsed = datetime.strptime(value, "%B %Y").date()
+            except ValueError as exc:
+                raise FillError(f"{value!r} isn't a date Workday's boxes can take") from exc
+        else:
+            day = parsed.day
+        year, month = parsed.year, parsed.month
+    try:
+        date(year, month, day or 1)
+    except ValueError as exc:
+        raise FillError(f"{value!r} isn't a real date") from exc
+    pieces = {"Month": f"{month:02d}", "Day": f"{day:02d}" if day else None, "Year": f"{year}"}
+    out = [pieces.get(p) for p in parts]
+    if any(p is None for p in out):
+        raise FillError(f"{value!r} has no day for Workday's day box")
+    return "/".join(p for p in out if p)
+
+
+@dataclass
+class WorkdayAdapter(GenericAdapter):
+    name: ClassVar[str] = "workday"
+    steps: ClassVar[bool] = True
+    search_on_enter: ClassVar[bool] = True
+    # Without a store Teky can't make or use an account, and stops at Workday's sign-in.
+    accounts: Accounts | None = None
+    page_timeout_ms: float = 30_000
+    _entry: str = field(default="", init=False, repr=False)
+    _waiting: EmailCheck | None = field(default=None, init=False, repr=False)
+    _problem: str | None = field(default=None, init=False, repr=False)
+    _kept: set[str] = field(default_factory=set, init=False, repr=False)
+
+    def matches(self, url: str) -> bool:
+        host = (urlsplit(url).hostname or "").lower()
+        return any(host == d or host.endswith(f".{d}") for d in WORKDAY_HOSTS)
+
+    async def open(self, page: Page, url: str) -> None:
+        self._entry, self._waiting, self._problem = url, None, None
+        await self._goto(page, self.application_url(url))
+        apply, manual = page.locator(_APPLY), page.locator(_MANUAL)
+        inside = page.locator(_AUTH).or_(page.locator(_STEP))
+        stopped = page.get_by_text(CLOSED_POSTING).or_(page.get_by_text(_APPLIED_WORDS))
+        if not await self._wait_for(apply.or_(manual).or_(inside).or_(stopped)):
+            return
+        if await apply.count() and not await inside.count():
+            await self.pace()
+            await apply.first.click()
+            if not await self._wait_for(manual.or_(inside).or_(stopped)):
+                return
+        if await manual.count():
+            await self.pace()
+            await manual.first.click()
+            if not await self._wait_for(inside):
+                return
+        await self._sign_in(page)
+
+    async def _wait_for(self, target: Locator) -> bool:
+        try:
+            await target.first.wait_for(timeout=self.page_timeout_ms)
+        except PlaywrightError:
+            return False
+        return True
+
+    async def _sign_in(self, page: Page) -> None:
+        if self.accounts is None or not await page.locator(_AUTH).count():
+            return
+        login = await self.accounts.login(tenant_key(page.url))
+        if await page.locator(_EMAIL_SIGN_IN).count():
+            # Some tenants open on Google and LinkedIn buttons; only email is ever used.
+            await page.locator(_EMAIL_SIGN_IN).first.click()
+            await page.locator(_EMAIL).first.wait_for(timeout=self.page_timeout_ms)
+        state = await (
+            self._with_password(page, login) if login.known else self._create(page, login)
+        )
+        if state == "exists":
+            # Made on an earlier run that never got as far as signing in.
+            state = await self._with_password(page, login)
+        if state == "in":
+            await self.accounts.used(login.tenant)
+        elif state == "verify":
+            self._waiting = EmailCheck(tenant=login.tenant, since=login.created_at)
+        elif state != "captcha":
+            self._problem = f"{SIGN_IN_FAILED}: {state}"
+        log.info("apply.workday_sign_in", tenant=login.tenant, state=state.split(":")[0])
+
+    async def _type(self, page: Page, selector: str, text: str) -> None:
+        box = page.locator(selector).first
+        await box.fill(text)
+        await self.pace()
+
+    async def _create(self, page: Page, login: Login) -> str:
+        if not await page.locator(_VERIFY_PASSWORD).count():
+            await page.locator(_CREATE_LINK).first.click()
+            await page.locator(_VERIFY_PASSWORD).first.wait_for(timeout=self.page_timeout_ms)
+        # Nothing gets typed into a page that wants a CAPTCHA solved; that's for a person.
+        if (await read_signals(page)).captcha:
+            return "captcha"
+        await self._type(page, _EMAIL, login.email)
+        await self._type(page, _PASSWORD, login.password)
+        await self._type(page, _VERIFY_PASSWORD, login.password)
+        terms = page.locator(_TERMS)
+        if await terms.count() and not await terms.first.is_checked():
+            try:
+                await terms.first.check(timeout=self.settle_ms)
+            except PlaywrightError:
+                # The box can sit under its styled stand-in; its label ticks it as well.
+                box_id = await terms.first.get_attribute("id")
+                await page.locator(f'label[for="{box_id}"]').first.click()
+            await self.pace()
+        await self._press(page, _CREATE_BUTTON)
+        return await self._auth_outcome(page)
+
+    async def _with_password(self, page: Page, login: Login) -> str:
+        if (
+            await page.locator(_VERIFY_PASSWORD).count()
+            or not await page.locator(_PASSWORD).count()
+        ):
+            await page.locator(_SIGN_IN_LINK).first.click()
+            await page.locator(_PASSWORD).first.wait_for(timeout=self.page_timeout_ms)
+        if (await read_signals(page)).captcha:
+            return "captcha"
+        await self._type(page, _EMAIL, login.email)
+        await self._type(page, _PASSWORD, login.password)
+        await self._press(page, _SIGN_IN_BUTTON)
+        return await self._auth_outcome(page)
+
+    async def _press(self, page: Page, button: str) -> None:
+        overlay = page.locator(_AUTH_SUBMIT)
+        await (overlay if await overlay.count() else page.locator(button)).first.click()
+
+    async def _auth_outcome(self, page: Page) -> str:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.page_timeout_ms / 1000
+        while True:
+            with contextlib.suppress(PlaywrightError):
+                if await self._on_step(page):
+                    return "in"
+                if (await read_signals(page)).captcha:
+                    return "captcha"
+                # Read in one go: the app redraws the sign-in box while it waits for an answer.
+                text = await page.evaluate(_AUTH_TEXT_JS)
+                if text is not None:
+                    if _VERIFY_WORDS.search(text):
+                        return "verify"
+                    errors = [clean(t) for t in await page.locator(_ERRORS).all_inner_texts()]
+                    if any(_EXISTS_WORDS.search(e) for e in errors):
+                        return "exists"
+                    if errors:
+                        return "; ".join(errors)
+            if loop.time() >= deadline:
+                return "Workday gave no answer"
+            await asyncio.sleep(0.25)
+
+    async def email_check(self, page: Page) -> EmailCheck | None:
+        return self._waiting
+
+    async def verify_email(self, page: Page, proof: str) -> None:
+        check = self._waiting
+        if check is None or self.accounts is None:
+            raise FillError("Workday isn't waiting for an emailed link")
+        if proof.startswith(("http://", "https://")):
+            # Only a link back to the tenant's own site is followed.
+            if tenant_key(proof).split("/")[0] != check.tenant.split("/")[0]:
+                raise FillError("the emailed link doesn't go to the company's Workday site")
+            await self._goto(page, proof)
+            await page.wait_for_load_state("load")
+        else:
+            box = page.locator(_CODE_BOX)
+            if not await box.count():
+                raise FillError("Workday shows no box for the emailed code")
+            await self._type(page, _CODE_BOX, proof)
+            await self._press(page, f"{_AUTH} button[type=submit]")
+            await page.wait_for_load_state("load")
+        await self.accounts.verified(check.tenant)
+        await self.open(page, self._entry)
+
+    async def _on_step(self, page: Page) -> bool:
+        return bool(await page.locator(_STEP).count()) and not await page.locator(_AUTH).count()
+
+    async def _step_title(self, page: Page) -> str:
+        return clean(await page.locator(_STEP).first.evaluate(_STEP_TITLE_JS))
+
+    async def _at_review(self, page: Page) -> bool:
+        if not await self._on_step(page):
+            return False
+        if (await self._step_title(page)).lower() == "review":
+            return True
+        buttons = [clean(t) for t in await page.locator(_SUBMIT).all_inner_texts()]
+        return any(_SUBMIT_TEXT.fullmatch(t) for t in buttons)
+
+    async def detect_blockers(self, page: Page) -> list[str]:
+        signals = await read_signals(page)
+        blockers = [f"{signals.captcha} challenge"] if signals.captcha else []
+        if await self._closed(page):
+            blockers.append(POSTING_CLOSED)
+        if await page.evaluate(_SAYS_JS, _APPLIED_WORDS.pattern):
+            blockers.append(ALREADY_APPLIED)
+        if await page.locator(_AUTH).count():
+            if self.accounts is None:
+                blockers.append(WORKDAY_ACCOUNT)
+            elif self._waiting is not None:
+                blockers.append(VERIFY_EMAIL)
+            elif not signals.captcha:
+                blockers.append(self._problem or SIGN_IN_FAILED)
+        elif not blockers and not await self._on_step(page):
+            blockers.append("Workday didn't open its application form")
+        return blockers
+
+    async def fields(self, page: Page) -> list[FormField]:
+        if not await self._on_step(page):
+            return []
+        step = await self._step_title(page)
+        found: list[FormField] = []
+        for item in await extract_fields(page):
+            where = await page.locator(item.key).first.evaluate(_WHERE_JS)
+            if where["outside"]:
+                continue
+            label = item.label
+            if item.kind == "file" and not re.search(r"resume|cv|cover", label, re.IGNORECASE):
+                # Workday's upload box is labelled "Select files"; its section says what for.
+                label = item.section or label
+            key = f"{step}{STEP_SEPARATOR}{item.key}"
+            if where["entry"] and item.current_value:
+                self._kept.add(key)
+            found.append(
+                item.model_copy(
+                    update={"key": key, "label": label, "section": item.section or step}
+                )
+            )
+        return found
+
+    def kept(self, field: FormField) -> bool:
+        return field.key in self._kept
+
+    async def fill(
+        self,
+        page: Page,
+        answers: Sequence[Answer],
+        files: Documents,
+        *,
+        fields: Sequence[FormField] | None = None,
+        exact: bool = False,
+    ) -> FillReport:
+        """Fills the page on screen with the answers given for it; the rest wait their turn."""
+        if not await self._on_step(page):
+            return FillReport(fields=[])
+        prefix = f"{await self._step_title(page)}{STEP_SEPARATOR}"
+        if fields is None:
+            fields = await self.fields(page)
+        here = [
+            f.model_copy(update={"key": f.key.removeprefix(prefix)})
+            for f in fields
+            if f.key.startswith(prefix)
+        ]
+        mine = [
+            a.model_copy(update={"field_key": a.field_key.removeprefix(prefix)})
+            for a in answers
+            if a.field_key.startswith(prefix)
+        ]
+        report = await super().fill(page, mine, files, fields=here, exact=exact)
+        return FillReport(
+            fields=[f.model_copy(update={"field_key": prefix + f.field_key}) for f in report.fields]
+        )
+
+    async def _fill_one(
+        self,
+        page: Page,
+        field: FormField,
+        answer: Answer,
+        files: Documents,
+        current: str | list[str] | None,
+        *,
+        exact: bool = False,
+    ) -> str | list[str]:
+        if field.kind == "date" and await self._split_date(page, field):
+            if not isinstance(answer.value, str):
+                raise FillError("a date takes text")
+            return await self._fill_date(page, field, answer.value, current)
+        if field.kind == "combobox" and field.options and isinstance(current, list):
+            # A pick already made stays: picking it again in a multi-select takes it back off.
+            if not isinstance(answer.value, str | list):
+                raise FillError(f"a {field.kind} field can't take a document")
+            option = _option(field, _first(answer.value), exact=exact)
+            if [clean(c) for c in current] == [option]:
+                return option
+        return await super()._fill_one(page, field, answer, files, current, exact=exact)
+
+    async def _split_date(self, page: Page, field: FormField) -> bool:
+        where = await page.locator(field.key).first.evaluate(_WHERE_JS)
+        return bool(where["split_date"])
+
+    async def _fill_date(
+        self, page: Page, field: FormField, value: str, current: str | list[str] | None
+    ) -> str:
+        boxes = page.locator(field.key).first.locator(_DATE_PARTS)
+        names = [
+            (await boxes.nth(i).get_attribute("data-automation-id") or "")
+            .removeprefix("dateSection")
+            .removesuffix("-input")
+            for i in range(await boxes.count())
+        ]
+        text = _date_text(value, names)
+        if current == text:
+            return text
+        for index, part in enumerate(text.split("/")):
+            box = boxes.nth(index)
+            await box.click()
+            await box.press("ControlOrMeta+a")
+            await box.press_sequentially(part, delay=60)
+        return text
+
+    async def _read_back(
+        self, page: Page, field: FormField, current: str | list[str] | None
+    ) -> str | list[str] | None:
+        if field.kind == "date" and await self._split_date(page, field):
+            return current if isinstance(current, str) else None
+        if field.kind == "file" and current is None:
+            # Workday empties the input once the file is up and lists it by name instead.
+            shown = page.locator(_UPLOADED_NAME)
+            if not await shown.count():
+                shown = page.locator(_UPLOADED)
+            if await shown.count():
+                return clean(await shown.first.inner_text()) or None
+        return await super()._read_back(page, field, current)
+
+    async def _attach(self, page: Page, field: FormField, path: Path) -> str:
+        # A draft from an earlier visit keeps its upload; a second copy would sit beside it.
+        if await page.locator(_UPLOADED).filter(has_text=path.name).count():
+            return path.name
+        await page.locator(field.key).set_input_files(path)
+        with contextlib.suppress(PlaywrightError):
+            await (
+                page.locator(_UPLOADED)
+                .filter(has_text=path.name)
+                .first.wait_for(timeout=self.settle_ms)
+            )
+        return path.name
+
+    async def upload_shown(self, page: Page, field: FormField, filename: str) -> bool:
+        shown = page.locator(_UPLOADED)
+        if not await shown.count():
+            return True
+        return bool(await shown.filter(has_text=filename).count())
+
+    async def _pick(self, page: Page, control: Locator, option: str) -> None:
+        await super()._pick(page, control, option)
+        # Multi-select prompts stay open after a pick, over the fields below them.
+        await close_menus(page, self.settle_ms)
+
+    async def next_step(self, page: Page) -> bool:
+        if not await self._on_step(page) or await self._at_review(page):
+            return False
+        button = page.locator(_NEXT)
+        if not await button.count():
+            return False
+        title = await self._step_title(page)
+        await self.pace()
+        await button.first.click()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.page_timeout_ms / 1000
+        while loop.time() < deadline:
+            await asyncio.sleep(0.25)
+            with contextlib.suppress(PlaywrightError):
+                if await self._on_step(page) and await self._step_title(page) != title:
+                    with contextlib.suppress(PlaywrightError):
+                        await page.wait_for_load_state("networkidle", timeout=self.settle_ms)
+                    return True
+                errors = [clean(t) for t in await page.locator(_ERRORS).all_inner_texts()]
+                if errors:
+                    raise StepError(f"Workday kept {title}: {'; '.join(errors)}"[:500])
+        raise StepError(f"Workday didn't move on from {title}")
+
+    async def submit(self, page: Page, *, after_code: bool = False) -> SubmitResult:
+        if not await self._at_review(page):
+            return SubmitResult(confirmed=False, url=page.url, clicked=False, blocker=NOT_AT_REVIEW)
+        buttons = page.locator(_SUBMIT)
+        texts = [clean(t) for t in await buttons.all_inner_texts()]
+        hits = [i for i, t in enumerate(texts) if _SUBMIT_TEXT.fullmatch(t)]
+        if len(hits) != 1:
+            blocker = f"no single clear submit button (found {texts})"
+            return SubmitResult(confirmed=False, url=page.url, clicked=False, blocker=blocker)
+        await buttons.nth(hits[0]).click()
+        return await self._submitted(page)
+
+    async def _submitted(self, page: Page) -> SubmitResult:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.submit_timeout_s
+        challenged = False
+        while True:
+            with contextlib.suppress(PlaywrightError):
+                await page.wait_for_load_state()
+                signals = await read_signals(page)
+                text = await page.locator("body").inner_text()
+                left = not await page.locator(_STEP).count()
+                # Workday shows "Application Submitted", or goes back to the candidate's home
+                # page with the application listed under My Applications.
+                home = left and ("/userHome" in page.url or "My Applications" in text)
+                if signals.confirmation or (left and _SUBMITTED_WORDS.search(text)) or home:
+                    return SubmitResult(
+                        confirmed=True,
+                        confirmation_text=await _confirmation(page) or _summary(text),
+                        url=page.url,
+                    )
+                challenged = signals.captcha is not None
+            if loop.time() >= deadline:
+                blocker = CAPTCHA_AFTER_SUBMIT if challenged else None
+                return SubmitResult(confirmed=False, url=page.url, blocker=blocker)
+            await asyncio.sleep(0.25)
+
+
+def _summary(text: str) -> str | None:
+    lines = [line.strip() for line in text.splitlines() if _SUBMITTED_WORDS.search(line)]
+    return " ".join(lines)[:500] or None

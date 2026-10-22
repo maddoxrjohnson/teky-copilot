@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable, Sequence
+from datetime import datetime
 from typing import ClassVar, Protocol
 
 from playwright.async_api import Page
@@ -10,6 +11,9 @@ from teky.apply.profile import Schema
 Pace = Callable[[], Awaitable[None]]
 
 WORKDAY_ACCOUNT = "workday requires an account"
+VERIFY_EMAIL = "workday wants the account's email address confirmed first"
+SIGN_IN_FAILED = "workday wouldn't sign in with the account Teky made for it"
+ALREADY_APPLIED = "workday says this job was already applied for"
 POSTING_CLOSED = "the posting is no longer accepting applications"
 
 
@@ -51,6 +55,16 @@ CAPTCHA_AFTER_SUBMIT = "a CAPTCHA came up after clicking submit"
 CODE_REQUESTED = "the site emailed a security code to enter before it takes the application"
 
 
+class StepError(Exception):
+    """The site wouldn't move on to the next step of its form."""
+
+
+class EmailCheck(Schema):
+    # Whose mail to look for (the tenant's host), and how far back.
+    tenant: str
+    since: datetime
+
+
 class SubmitResult(Schema):
     confirmed: bool
     confirmation_text: str | None = None
@@ -62,6 +76,8 @@ class SubmitResult(Schema):
 
 class Adapter(Protocol):
     name: ClassVar[str]
+    # A form spread over pages, each filled and left with Next before the last one submits.
+    steps: ClassVar[bool]
 
     def matches(self, url: str) -> bool: ...
 
@@ -89,3 +105,19 @@ class Adapter(Protocol):
     async def enter_code(self, page: Page, code: str) -> None: ...
 
     async def detect_blockers(self, page: Page) -> list[str]: ...
+
+    async def next_step(self, page: Page) -> bool:
+        """Move on to the form's next page; False on the last one, where only submit is left.
+        Raises StepError when the site keeps the page."""
+        ...
+
+    def kept(self, field: FormField) -> bool:
+        """Whether the site filled this in itself (Workday's read of the resume), so the
+        answer is left as the page has it."""
+        ...
+
+    async def email_check(self, page: Page) -> EmailCheck | None:
+        """The site wants a link or code it emailed before it goes on."""
+        ...
+
+    async def verify_email(self, page: Page, proof: str) -> None: ...

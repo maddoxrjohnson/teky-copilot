@@ -1,0 +1,382 @@
+import asyncio
+import json
+import re
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from playwright.async_api import Browser, Page
+from pydantic import SecretStr
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.apply.adapters.base import ALREADY_APPLIED, SIGN_IN_FAILED
+from teky.apply.adapters.workday import WorkdayAdapter
+from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers
+from teky.apply.browser import application_session
+from teky.config import Settings
+from teky.db.models import Application, AtsAccount, Job
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ReviewStatus
+from teky.ingest.tokens import TokenCipher
+from teky.llm.fake import FakeLLM, LLMCall
+from teky.preferences import Preferences
+from teky.resume.models import MasterResume
+from teky.services import applying
+from teky.services.applying import AnswerEdit, SubmitOutcome, Workspace, edit_answers, get_prepared
+from teky.services.ats_accounts import AccountStore, get_or_create, mark_used
+from teky.services.workflow import resolve_review
+from tests.apply.mock_ats import LOCAL, MockATS
+from tests.factories import reviews_for
+from tests.fakes import no_pause
+from tests.resume.canned import FIXTURES
+from tests.services.form_fakes import seed
+
+pytestmark = [pytest.mark.browser, pytest.mark.db]
+
+POSTING = "workday/acme/job/Columbus-OH/Software-Engineer_R123"
+EMAIL = "jordan.rivera@example.com"
+# What the stand-in model says to the questions the profile and answer bank leave open.
+DRAFTS = {
+    "Phone Device Type": "Mobile",
+    "Have you previously worked for Acme Robotics?": "No",
+    "From": "05/2024",
+}
+_FORM = re.compile(r'source="application form">\n(.*)\n</untrusted>', re.DOTALL)
+
+
+def drafts(call: LLMCall) -> DraftAnswers:
+    content = call.messages[0]["content"]
+    assert isinstance(content, str)
+    match = _FORM.search(content)
+    assert match is not None
+    return DraftAnswers(
+        answers=[
+            DraftAnswer(
+                field_key=q["key"],
+                value=DRAFTS.get(q["label"], NEEDS_HUMAN),
+                confidence=0.9,
+                rationale="from the test",
+            )
+            for q in json.loads(match[1])
+        ]
+    )
+
+
+@dataclass
+class Tenant:
+    """One application to the mock Workday tenant, and everything Teky needs to work on it."""
+
+    db: AsyncSession
+    ats: MockATS
+    browser: Browser
+    settings: Settings
+    master: MasterResume
+    app: Application
+    sessions: async_sessionmaker[AsyncSession]
+    store: AccountStore
+    checked: list[tuple[str, datetime]] = field(default_factory=list)
+    pages: list[Page] = field(default_factory=list)
+    # What every box on the page held when its window closed.
+    typed: list[list[str]] = field(default_factory=list)
+    social_clicks: list[bool] = field(default_factory=list)
+
+    @asynccontextmanager
+    async def workspace(self, app_id: uuid.UUID) -> AsyncIterator[Workspace]:
+        async with application_session(
+            self.browser, self.settings.artifacts_dir, app_id, trace=False, allowed_hosts=LOCAL
+        ) as s:
+            s.page.set_default_timeout(10_000)
+            self.pages.append(s.page)
+            yield s
+            self.typed.append(
+                await s.page.evaluate(
+                    "() => [...document.querySelectorAll('input')]"
+                    ".filter((i) => !['checkbox', 'radio'].includes(i.type))"
+                    ".map((i) => i.value).filter(Boolean)"
+                )
+            )
+            self.social_clicks.append(await s.page.evaluate("() => !!window.socialClicked"))
+
+    def adapter_for(self, url: str) -> WorkdayAdapter:
+        return WorkdayAdapter(pace=no_pause, accounts=self.store, page_timeout_ms=10_000)
+
+    async def inbox(self, tenant: str, since: datetime) -> str | None:
+        # The applicant's mailbox: the newest link the tenant sent.
+        self.checked.append((tenant, since))
+        return self.ats.url(self.ats.workday.mail[-1][1]) if self.ats.workday.mail else None
+
+    async def prepare(self) -> None:
+        llm = FakeLLM()
+        llm.add(DraftAnswers, *[drafts] * 10)
+        await applying.prepare_application(
+            self.sessions,
+            self.app.id,
+            settings=self.settings,
+            master=self.master,
+            llm=llm,
+            open_workspace=self.workspace,
+            adapter_for=self.adapter_for,
+            verify_source=self.inbox,
+        )
+        await self.db.refresh(self.app)
+
+    async def approve(self) -> None:
+        [item] = await reviews_for(self.db, self.app.id, ReviewStatus.PENDING)
+        await resolve_review(self.db, item, ReviewStatus.APPROVED)
+
+    async def submit(self) -> SubmitOutcome:
+        outcome = await applying.submit_application(
+            self.sessions,
+            self.app.id,
+            settings=self.settings,
+            prefs=Preferences(titles=["Engineer"]),
+            open_workspace=self.workspace,
+            adapter_for=self.adapter_for,
+            verify_source=self.inbox,
+        )
+        await self.db.refresh(self.app)
+        return outcome
+
+    async def form(self) -> tuple[dict[str, applying.FormField], applying.AnswerSheet]:
+        form = await get_prepared(self.db, self.app.id)
+        assert form is not None
+        await self.db.refresh(form)
+        return {f.label: f for f in applying.form_fields(form)}, applying.form_sheet(form)
+
+
+@pytest.fixture
+async def tenant(
+    db: AsyncSession,
+    *,
+    settings: Settings,
+    browser: Browser,
+    ats: MockATS,
+    master: MasterResume,
+    tmp_path: Path,
+) -> Tenant:
+    sessions = async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+    tuned = settings.model_copy(
+        update={
+            "artifacts_dir": tmp_path / "artifacts",
+            "profile_path": FIXTURES / "profile.yaml",
+            "secret_key": SecretStr("a test key that is long enough"),
+        }
+    )
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4 tailored resume")
+    app = await seed(db, resume)
+    job = await db.get_one(Job, app.job_id)
+    job.apply_url = ats.url(POSTING)
+    await db.flush()
+    store = AccountStore(sessions, TokenCipher(tuned), EMAIL)
+    return Tenant(db, ats, browser, tuned, master, app, sessions, store)
+
+
+async def test_prepare_makes_an_account_confirms_it_and_fills_every_page(tenant: Tenant) -> None:
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    workday = tenant.ats.workday
+    assert workday.created == [EMAIL]
+    # Only the account's own terms were agreed to, not the job alerts beside them.
+    assert workday.accounts[EMAIL]["job_alerts"] is False
+    # Signed in once the emailed link was opened, and never with Google or LinkedIn.
+    assert workday.sign_ins == [EMAIL]
+    assert tenant.social_clicks == [False]
+    [(checked_tenant, _)] = tenant.checked
+    assert checked_tenant == "127.0.0.1"
+    [account] = (await tenant.db.scalars(select(AtsAccount))).all()
+    assert account.email == EMAIL
+    assert account.verified_at is not None
+    assert account.last_used_at is not None
+    password = TokenCipher(tenant.settings).decrypt(account.encrypted_password)
+    assert workday.accounts[EMAIL]["password"] == password
+    assert password.encode() not in account.encrypted_password
+
+    fields, sheet = await tenant.form()
+    # Every page's questions, each under its page's title.
+    assert {f.key.split(" :: ")[0] for f in fields.values()} == {
+        "My Information",
+        "My Experience",
+        "Application Questions",
+        "Voluntary Disclosures",
+    }
+    assert fields["Resume/CV"].kind == "file"
+    assert fields["Desired Start Date"].kind == "date"
+    assert fields["Country"].options == ["Canada", "United States of America"]
+    # The honeypot is never a question.
+    assert not [label for label in fields if "robots" in label]
+    answers = {a.field_key: a for a in sheet.answers}
+    assert answers[fields["State"].key].value == "Ohio"
+    assert answers[fields["Desired Start Date"].key].value == "2026-06-01"
+    # Workday's read of the resume is left as it is; the empty date it needs is filled.
+    assert answers[fields["Job Title"].key].value == "Software Engineering Intern"
+    assert answers[fields["Job Title"].key].source == "resume"
+    assert answers[fields["From"].key].value == "05/2024"
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    assert all(f["ok"] for f in form.fill_report), [f for f in form.fill_report if not f["ok"]]
+    # Filled up to Review, and nothing sent.
+    assert workday.submitted == []
+    assert tenant.pages[0].url.endswith("/apply/applyManually")
+
+
+async def test_a_dry_run_signs_in_again_and_stops_at_review(tenant: Tenant) -> None:
+    await tenant.prepare()
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": True})
+
+    assert await tenant.submit() is SubmitOutcome.DRY_RUN, tenant.app.failure_reason
+    workday = tenant.ats.workday
+    # The account made on the first visit is the one signed in with on the second.
+    assert workday.created == [EMAIL]
+    assert workday.sign_ins == [EMAIL, EMAIL]
+    assert workday.submitted == []
+    assert tenant.app.applied_at is None
+
+
+async def test_an_approved_application_is_submitted_from_review(tenant: Tenant) -> None:
+    await tenant.prepare()
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": False})
+
+    assert await tenant.submit() is SubmitOutcome.SUBMITTED, tenant.app.failure_reason
+    [sent] = tenant.ats.workday.submitted
+    assert sent["email"] == EMAIL
+    assert (sent["firstName"], sent["lastName"]) == ("Jordan", "Rivera")
+    assert (sent["country"], sent["state"], sent["city"]) == (
+        "United States of America",
+        "Ohio",
+        "Columbus",
+    )
+    assert sent["source"] == ["Company Careers Page"]
+    assert sent["deviceType"] == "Mobile"
+    assert sent["phone"] == "(555) 014-2290"
+    assert (sent["authorized"], sent["sponsorship"]) == ("Yes", "No")
+    assert sent["startDate"] == "06/01/2026"
+    assert sent["veteran"] == "I am not a protected veteran"
+    assert sent["gender"] == "I do not wish to answer"
+    # Uploaded once: the draft already had it on the second visit.
+    assert sent["resume"] == "Jordan Rivera Resume.pdf"
+    assert (sent["jobTitle"], sent["from"]) == ("Software Engineering Intern", "05/2024")
+    assert tenant.ats.workday.created == [EMAIL]
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    await tenant.db.refresh(form)
+    assert form.confirmation_text
+    assert "Application Submitted" in form.confirmation_text
+
+
+async def test_a_captcha_on_create_account_goes_to_a_person(tenant: Tenant) -> None:
+    tenant.ats.workday.captcha = True
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert tenant.app.failure_reason == "hcaptcha challenge"
+    # Nothing was typed or sent past it.
+    assert tenant.ats.workday.created == []
+    assert tenant.typed == [[]]
+
+
+async def test_an_unknown_required_question_waits_for_a_person(tenant: Tenant) -> None:
+    tenant.ats.workday.extra_question = True
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    fields, sheet = await tenant.form()
+    series7 = fields["Do you hold an active Series 7 license?"]
+    assert applying.missing_required(list(fields.values()), sheet) == [series7.key]
+    # Workday wouldn't go past that page, so the later ones aren't known yet.
+    assert "Gender" not in fields
+
+    await edit_answers(tenant.db, tenant.app, [AnswerEdit(field_key=series7.key, value="No")])
+    await tenant.prepare()
+    # The answer given in review is kept for the next prepare, which gets to the end.
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    fields, sheet = await tenant.form()
+    assert "Gender" in fields
+    kept = sheet.answer_for(series7.key)
+    assert kept is not None
+    assert (kept.value, kept.source) == ("No", "human")
+
+
+async def test_a_handed_off_wizard_is_filled_up_to_review(tenant: Tenant) -> None:
+    tenant.ats.workday.extra_question = True
+    await tenant.prepare()
+    fields, _ = await tenant.form()
+    series7 = fields["Do you hold an active Series 7 license?"].key
+    await edit_answers(tenant.db, tenant.app, [AnswerEdit(field_key=series7, value="No")])
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+
+    revealed: list[str] = []
+
+    async def reveal(page: Page) -> None:
+        revealed.append(
+            await page.locator("[data-automation-id=progressBarActiveStep]").inner_text()
+        )
+
+    handoff = asyncio.create_task(
+        applying.hand_off(
+            tenant.sessions,
+            tenant.app.id,
+            settings=tenant.settings,
+            open_window=tenant.workspace,
+            adapter_for=tenant.adapter_for,
+            watch_s=60,
+            poll_s=0.1,
+            linger_s=0,
+            reveal=reveal,
+            verify_source=tenant.inbox,
+        )
+    )
+    while not revealed:
+        assert not handoff.done(), handoff
+        await asyncio.sleep(0.1)
+    # The answers reached the window only as far as the page that submits, which is left to
+    # the user; Teky clicks nothing there.
+    assert "Review" in revealed[0]
+    assert tenant.ats.workday.submitted == []
+    await tenant.pages[-1].click("[data-automation-id=pageFooterNextButton]")
+
+    assert await handoff is applying.HandoffOutcome.SUBMITTED
+    [sent] = tenant.ats.workday.submitted
+    assert sent["series7"] == "No"
+    await tenant.db.refresh(tenant.app)
+    assert tenant.app.status is ApplicationStatus.SUBMITTED
+
+
+async def test_a_refused_sign_in_goes_to_a_person(tenant: Tenant) -> None:
+    async with tenant.sessions() as session, session.begin():
+        await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+        await mark_used(session, "127.0.0.1")
+    tenant.ats.workday.accounts[EMAIL] = {"password": "Someone-else's-1", "verified": True}
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert tenant.app.failure_reason == (
+        f"{SIGN_IN_FAILED}: Wrong email address or password. Try again."
+    )
+    assert tenant.ats.workday.created == []
+
+
+async def test_a_job_already_applied_for_is_left_alone(tenant: Tenant) -> None:
+    tenant.ats.workday.verify = False
+    tenant.ats.workday.accounts[EMAIL] = {"password": "unused", "verified": True}
+    tenant.ats.workday.submitted.append({"email": EMAIL})
+    async with tenant.sessions() as session, session.begin():
+        account = await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+        tenant.ats.workday.accounts[EMAIL]["password"] = tenant.store.cipher.decrypt(
+            account.encrypted_password
+        )
+        await mark_used(session, "127.0.0.1")
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert tenant.app.failure_reason == ALREADY_APPLIED

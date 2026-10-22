@@ -1,7 +1,13 @@
 from datetime import UTC, datetime, timedelta
 
 from teky.ingest.message import MailMessage
-from teky.services.security_codes import code_in, code_query, wait_for_code
+from teky.services.security_codes import (
+    code_in,
+    code_query,
+    verification_in,
+    wait_for_code,
+    wait_for_verification,
+)
 from tests.ingest.samples import FakeMailbox
 
 CLICKED = datetime(2026, 10, 21, 17, 45, tzinfo=UTC)
@@ -54,3 +60,44 @@ async def test_no_code_in_time_is_none() -> None:
     mailbox = FakeMailbox()
     assert await wait_for_code(mailbox, "Affirm", CLICKED, timeout_s=0, poll_s=0) is None
     assert len(mailbox.queries) == 1
+
+
+WORKDAY_MAIL = (
+    "Please verify your email address by clicking the link below.\n"
+    "https://cvshealth.wd1.myworkdayjobs.com/en-US/CVS_Health_Careers/activate/"
+    "abc123?redirect=%2Fjob\n"
+    "Questions? Visit https://www.cvshealth.com/help"
+)
+
+
+def test_the_verification_link_is_the_one_back_to_the_tenant() -> None:
+    tenant = "cvshealth.wd1.myworkdayjobs.com"
+    assert verification_in(WORKDAY_MAIL, "", tenant) == (
+        "https://cvshealth.wd1.myworkdayjobs.com/en-US/CVS_Health_Careers/activate/"
+        "abc123?redirect=%2Fjob"
+    )
+    # A link to some other host is never taken, however it's worded.
+    assert verification_in(WORKDAY_MAIL, "", "initech.wd5.myworkdayjobs.com") is None
+    markup = '<a href="https://cvshealth.wd1.myworkdayjobs.com/x/verify?t=1&amp;u=2">Verify</a>'
+    assert verification_in("", markup, tenant) == (
+        "https://cvshealth.wd1.myworkdayjobs.com/x/verify?t=1&u=2"
+    )
+    assert verification_in("Your verification code is: 482913", "", tenant) == "482913"
+
+
+async def test_the_newest_verification_mail_is_used() -> None:
+    mailbox = FakeMailbox(
+        mail("Verify your candidate account", WORKDAY_MAIL, gmail_id="new"),
+        mail(
+            "Verify your candidate account",
+            WORKDAY_MAIL.replace("abc123", "old"),
+            at=CLICKED - timedelta(hours=2),
+            gmail_id="old",
+        ),
+    )
+    link = await wait_for_verification(
+        mailbox, "cvshealth.wd1.myworkdayjobs.com", CLICKED, timeout_s=0
+    )
+    assert link is not None
+    assert "abc123" in link
+    assert "from:(myworkday.com OR myworkdayjobs.com)" in mailbox.queries[0]

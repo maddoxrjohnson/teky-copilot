@@ -30,13 +30,22 @@ from teky.apply.adapters.base import (
     Adapter,
     FieldFill,
     FillReport,
+    StepError,
 )
 from teky.apply.adapters.generic import FillError
-from teky.apply.answers import Answer, AnswerSheet, Documents, JobContext, Unanswered, map_answers
+from teky.apply.answers import (
+    DETERMINISTIC_CONFIDENCE,
+    Answer,
+    AnswerSheet,
+    Documents,
+    JobContext,
+    Unanswered,
+    map_answers,
+)
 from teky.apply.browser import artifacts_for
-from teky.apply.escalation import decide, read_signals
+from teky.apply.escalation import Reason, decide, read_signals
 from teky.apply.form import FormField
-from teky.apply.profile import ProfileError, Schema, load_profile
+from teky.apply.profile import Profile, ProfileError, Schema, load_profile
 from teky.config import Settings
 from teky.db.locks import Lock
 from teky.db.models import Application, Company, Job, PreparedForm, ResumeVersion, ReviewItem
@@ -75,6 +84,8 @@ class Workspace(Protocol):
 OpenWorkspace = Callable[[uuid.UUID], AbstractAsyncContextManager[Workspace]]
 # The security code an ATS emailed for a submit: (company, sent no earlier than) -> the code.
 CodeSource = Callable[[str, datetime], Awaitable[str | None]]
+# The link (or code) Workday emails to confirm a new account: (tenant, sent no earlier than).
+VerifySource = Callable[[str, datetime], Awaitable[str | None]]
 AdapterFor = Callable[[str], Adapter]
 
 
@@ -228,6 +239,7 @@ async def prepare_application(
     llm: LLM | None,
     open_workspace: OpenWorkspace,
     adapter_for: AdapterFor,
+    verify_source: VerifySource | None = None,
 ) -> PreparedForm | None:
     """Fill the form without submitting it; None when it went to a person instead of review.
 
@@ -240,6 +252,7 @@ async def prepare_application(
         if app.status not in PREPARABLE:
             raise InvalidTransition(app.status, ApplicationStatus.PENDING_REVIEW)
         target = await _target(session, app, settings)
+        earlier = await _human_answers(session, app.id)
 
     try:
         async with asyncio.timeout(settings.apply_deadline):
@@ -251,6 +264,8 @@ async def prepare_application(
                 llm=llm,
                 open_workspace=open_workspace,
                 adapter_for=adapter_for,
+                verify_source=verify_source,
+                earlier=earlier,
             )
     except Exception as exc:
         log.exception("apply.prepare_crashed", application_id=str(application_id))
@@ -311,6 +326,47 @@ async def _moved_on(session: AsyncSession, app: Application, target: _Target) ->
     return True
 
 
+async def _human_answers(
+    session: AsyncSession, application_id: uuid.UUID
+) -> dict[str, tuple[FormField, Answer]]:
+    """What a person answered on the form prepared before, kept when it's prepared again and
+    the question is still the same. A Workday form shows its later pages only once the earlier
+    ones are answered, so it can take more than one prepare to see all of it."""
+    form = await get_prepared(session, application_id)
+    if form is None:
+        return {}
+    fields = {f.key: f for f in form_fields(form)}
+    return {
+        a.field_key: (fields[a.field_key], a)
+        for a in form_sheet(form).answers
+        if a.source == "human" and a.field_key in fields
+    }
+
+
+async def _open(adapter: Adapter, page: Page, url: str, verify_source: VerifySource | None) -> None:
+    await adapter.open(page, url)
+    check = await adapter.email_check(page)
+    if check is None or verify_source is None:
+        return
+    # The applicant's own inbox, for the account Teky made to apply with.
+    proof = await verify_source(check.tenant, check.since)
+    if proof is None:
+        return
+    try:
+        await adapter.verify_email(page, proof)
+    except (FillError, PlaywrightError) as exc:
+        # Left on the page that asks for it, which detect_blockers reports.
+        log.warning("apply.verify_failed", error=type(exc).__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class _Step:
+    fields: list[FormField]
+    sheet: AnswerSheet
+    report: FillReport
+    blockers: list[Blocker]
+
+
 async def _fill_form(
     application_id: uuid.UUID,
     target: _Target,
@@ -320,50 +376,143 @@ async def _fill_form(
     llm: LLM | None,
     open_workspace: OpenWorkspace,
     adapter_for: AdapterFor,
+    verify_source: VerifySource | None = None,
+    earlier: dict[str, tuple[FormField, Answer]] | None = None,
 ) -> _Prepared:
     profile = load_profile(settings.profile_path)
     adapter = adapter_for(target.url)
     async with open_workspace(application_id) as workspace:
         page = workspace.page
-        await adapter.open(page, target.url)
+        await _open(adapter, page, target.url, verify_source)
         blockers = [
             Blocker(reason="page", detail=text) for text in await adapter.detect_blockers(page)
         ]
-        fields: list[FormField] = []
-        sheet = AnswerSheet(answers=[], unanswered=[])
-        report = None
         # Past a login wall or a CAPTCHA the form isn't the real one yet, if there is one at all.
-        if not blockers:
-            fields = await adapter.fields(page)
-            sheet = await map_answers(
-                fields,
+        reached = not blockers
+        steps: list[_Step] = []
+        while not blockers:
+            step = await _prepare_step(
+                adapter,
+                page,
                 profile,
+                target,
+                settings=settings,
                 master=master,
-                documents=target.documents,
-                job=target.job,
                 llm=llm,
-                model=settings.llm_model_smart,
+                earlier=earlier or {},
             )
-            report = await adapter.fill(page, sheet.answers, target.documents, fields=fields)
-            verdict = decide(
-                fields,
-                sheet,
-                min_confidence=settings.apply_min_confidence,
-                failed_uploads=report.failed_uploads,
-            )
-            blockers += [
-                Blocker(reason=e.reason, detail=e.detail, field_key=e.field_key)
-                for e in verdict.reasons
-            ]
-            blockers += [_mismatch(f) for f in report.mismatches if f.kind != "file"]
-            # Filling can bring up a CAPTCHA or a sign-in prompt that wasn't there before.
+            steps.append(step)
+            blockers += step.blockers
+            # A required question with no answer keeps a paged form on its page anyway.
+            if any(b.reason in ("page", Reason.REQUIRED_UNANSWERED) for b in blockers):
+                break
+            try:
+                if not await adapter.next_step(page):
+                    break
+            except StepError as exc:
+                blockers.append(Blocker(reason="page", detail=str(exc)))
+                break
             blockers += [
                 Blocker(reason="page", detail=text) for text in await adapter.detect_blockers(page)
             ]
-            if not fields:
-                blockers.append(Blocker(reason="page", detail="found no form to fill in"))
+        fields = [f for step in steps for f in step.fields]
+        sheet = AnswerSheet(
+            answers=[a for step in steps for a in step.sheet.answers],
+            unanswered=[u for step in steps for u in step.sheet.unanswered],
+        )
+        report = FillReport(fields=[f for step in steps for f in step.report.fields])
+        if reached and not fields:
+            blockers.append(Blocker(reason="page", detail="found no form to fill in"))
         screenshot = await workspace.screenshot("prepared")
-    return _Prepared(adapter.name, fields, sheet, report, blockers, screenshot)
+    return _Prepared(adapter.name, fields, sheet, report if steps else None, blockers, screenshot)
+
+
+async def _prepare_step(
+    adapter: Adapter,
+    page: Page,
+    profile: Profile,
+    target: _Target,
+    *,
+    settings: Settings,
+    master: MasterResume | None,
+    llm: LLM | None,
+    earlier: dict[str, tuple[FormField, Answer]],
+) -> _Step:
+    """Answer and fill what's on screen: the whole form, or one page of a paged one."""
+
+    async def answer(fields: list[FormField]) -> AnswerSheet:
+        mapped = await map_answers(
+            [f for f in fields if not adapter.kept(f)],
+            profile,
+            master=master,
+            documents=target.documents,
+            job=target.job,
+            llm=llm,
+            model=settings.llm_model_smart,
+        )
+        return _with_kept_and_earlier(fields, mapped, adapter, earlier)
+
+    fields = await adapter.fields(page)
+    sheet = await answer(fields)
+    report = await adapter.fill(page, sheet.answers, target.documents, fields=fields)
+    if adapter.steps:
+        for _ in range(2):
+            # Workday can add questions as it reads what was put in, like the jobs on an
+            # uploaded resume; those get answered and filled as well.
+            known = {f.key for f in fields}
+            grown = [f for f in await adapter.fields(page) if f.key not in known]
+            if not grown:
+                break
+            more = await answer(grown)
+            filled = await adapter.fill(page, more.answers, target.documents, fields=grown)
+            fields += grown
+            sheet = AnswerSheet(
+                answers=[*sheet.answers, *more.answers],
+                unanswered=[*sheet.unanswered, *more.unanswered],
+            )
+            report = FillReport(fields=[*report.fields, *filled.fields])
+    verdict = decide(
+        fields,
+        sheet,
+        min_confidence=settings.apply_min_confidence,
+        failed_uploads=report.failed_uploads,
+    )
+    blockers = [
+        Blocker(reason=e.reason, detail=e.detail, field_key=e.field_key) for e in verdict.reasons
+    ]
+    blockers += [_mismatch(f) for f in report.mismatches if f.kind != "file"]
+    # Filling can bring up a CAPTCHA or a sign-in prompt that wasn't there before.
+    blockers += [
+        Blocker(reason="page", detail=text) for text in await adapter.detect_blockers(page)
+    ]
+    return _Step(fields, sheet, report, blockers)
+
+
+def _with_kept_and_earlier(
+    fields: Sequence[FormField],
+    mapped: AnswerSheet,
+    adapter: Adapter,
+    earlier: dict[str, tuple[FormField, Answer]],
+) -> AnswerSheet:
+    results: dict[str, Answer | Unanswered] = {a.field_key: a for a in mapped.answers}
+    results |= {u.field_key: u for u in mapped.unanswered}
+    for field in fields:
+        before = earlier.get(field.key)
+        if before is not None and _same_question(before[0], field):
+            results[field.key] = before[1]
+        elif adapter.kept(field) and field.current_value is not None:
+            results[field.key] = Answer(
+                field_key=field.key,
+                value=field.current_value,
+                source="resume",
+                confidence=DETERMINISTIC_CONFIDENCE,
+                rationale="the site filled this in from the uploaded resume",
+            )
+    ordered = [results[f.key] for f in fields if f.key in results]
+    return AnswerSheet(
+        answers=[r for r in ordered if isinstance(r, Answer)],
+        unanswered=[r for r in ordered if isinstance(r, Unanswered)],
+    )
 
 
 def _mismatch(fill: FieldFill) -> Blocker:
@@ -555,6 +704,7 @@ async def submit_application(
     adapter_for: AdapterFor,
     now: datetime | None = None,
     code_source: CodeSource | None = None,
+    verify_source: VerifySource | None = None,
 ) -> SubmitOutcome:
     now = now or datetime.now(UTC)
     async with sessionmaker() as session, session.begin():
@@ -583,6 +733,7 @@ async def submit_application(
                 open_workspace=open_workspace,
                 adapter_for=adapter_for,
                 code_source=code_source,
+                verify_source=verify_source,
             )
     except asyncio.CancelledError:
         # The worker cancels a job past its timeout or on shutdown. Left in submitting, the
@@ -666,12 +817,9 @@ def _same_question(a: FormField, b: FormField) -> bool:
 
 
 def _refill_problems(
-    stored: Sequence[FormField],
-    current: Sequence[FormField],
-    sheet: AnswerSheet,
-    report: FillReport,
+    stored: Sequence[FormField], current: Sequence[FormField], report: FillReport
 ) -> list[str]:
-    """What keeps the refilled form from being the one that was reviewed.
+    """What keeps the refilled page from being the one that was reviewed.
 
     Keys can come from a field's position on the page, so the same key holding a different
     question means the answers no longer line up.
@@ -685,9 +833,74 @@ def _refill_problems(
         for f in current
         if f.key in known and not _same_question(known[f.key], f)
     ]
-    problems += [f"{known[k].label}: still has no answer" for k in missing_required(stored, sheet)]
     problems += [_mismatch(f).detail for f in report.mismatches]
     return problems
+
+
+async def _refill_page(
+    adapter: Adapter,
+    page: Page,
+    stored: Sequence[FormField],
+    sheet: AnswerSheet,
+    documents: Documents,
+) -> tuple[list[FormField], FillReport]:
+    """Fill what's on screen from the reviewed answers, exactly as they were approved."""
+    current = with_reviewed_options(await adapter.fields(page), stored)
+    if not adapter.steps:
+        report = await adapter.fill(page, sheet.answers, documents, fields=current, exact=True)
+        return current, report
+
+    def on(fields: Sequence[FormField]) -> list[Answer]:
+        keys = {f.key for f in fields}
+        return [a for a in sheet.answers if a.field_key in keys]
+
+    report = await adapter.fill(page, on(current), documents, fields=current, exact=True)
+    for _ in range(2):
+        known = {f.key for f in current}
+        grown = with_reviewed_options(
+            [f for f in await adapter.fields(page) if f.key not in known], stored
+        )
+        if not grown:
+            break
+        filled = await adapter.fill(page, on(grown), documents, fields=grown, exact=True)
+        current += grown
+        report = FillReport(fields=[*report.fields, *filled.fields])
+    return current, report
+
+
+async def _refill(
+    adapter: Adapter,
+    page: Page,
+    stored: Sequence[FormField],
+    sheet: AnswerSheet,
+    documents: Documents,
+) -> list[str]:
+    """Fill every page of the form from the reviewed answers, up to the one that submits, and
+    say what keeps it from being the form that was approved."""
+    known = {f.key: f for f in stored}
+    missing = [f"{known[k].label}: still has no answer" for k in missing_required(stored, sheet)]
+    seen: set[str] = set()
+    while True:
+        current, report = await _refill_page(adapter, page, stored, sheet, documents)
+        seen |= {f.key for f in current} | {f.field_key for f in report.fields}
+        problems = _refill_problems(stored, current, report)
+        problems += await adapter.detect_blockers(page)
+        if problems:
+            return missing + problems
+        try:
+            if not await adapter.next_step(page):
+                break
+        except StepError as exc:
+            return [*missing, str(exc)]
+        if problems := await adapter.detect_blockers(page):
+            return missing + problems
+    gone = [
+        f"{known[a.field_key].label if a.field_key in known else a.field_key}: "
+        "no longer on the form"
+        for a in sheet.answers
+        if a.field_key not in seen
+    ]
+    return missing + gone
 
 
 async def _refill_and_submit(
@@ -701,19 +914,15 @@ async def _refill_and_submit(
     open_workspace: OpenWorkspace,
     adapter_for: AdapterFor,
     code_source: CodeSource | None = None,
+    verify_source: VerifySource | None = None,
 ) -> SubmitOutcome:
     adapter = adapter_for(target.url)
     async with open_workspace(application_id) as workspace:
         page = workspace.page
-        await adapter.open(page, target.url)
+        await _open(adapter, page, target.url, verify_source)
         problems = await adapter.detect_blockers(page)
         if not problems:
-            current = with_reviewed_options(await adapter.fields(page), fields)
-            report = await adapter.fill(
-                page, sheet.answers, target.documents, fields=current, exact=True
-            )
-            problems = _refill_problems(fields, current, sheet, report)
-            problems += await adapter.detect_blockers(page)
+            problems = await _refill(adapter, page, fields, sheet, target.documents)
         # A demo never submits, whatever was approved.
         dry_run = settings.demo or (settings.apply_dry_run and not target.live)
         if problems or dry_run:
@@ -867,6 +1076,7 @@ async def hand_off(
     linger_s: float = 60.0,
     reveal: Callable[[Page], Awaitable[None]] | None = None,
     code_source: CodeSource | None = None,
+    verify_source: VerifySource | None = None,
 ) -> HandoffOutcome:
     """Fill the reviewed form in a window the user can see, and leave the submit to them.
 
@@ -892,9 +1102,8 @@ async def hand_off(
     loop = asyncio.get_running_loop()
     async with open_window(application_id) as window:
         page = window.page
-        await adapter.open(page, target.url)
-        current = with_reviewed_options(await adapter.fields(page), reviewed)
-        await adapter.fill(page, sheet.answers, target.documents, fields=current, exact=True)
+        await _open(adapter, page, target.url, verify_source)
+        await _fill_for_user(adapter, page, reviewed, sheet, target.documents)
         # Shown only now, filled in, if the window was kept out of sight while Teky worked.
         await (reveal or Page.bring_to_front)(page)
         deadline = loop.time() + watch_s
@@ -931,6 +1140,24 @@ async def hand_off(
                 return HandoffOutcome.SUBMITTED
             await asyncio.sleep(poll_s)
     return HandoffOutcome.TIMED_OUT
+
+
+async def _fill_for_user(
+    adapter: Adapter,
+    page: Page,
+    reviewed: Sequence[FormField],
+    sheet: AnswerSheet,
+    documents: Documents,
+) -> None:
+    """Page by page up to the one with submit on it, which is the user's to click."""
+    while True:
+        await _refill_page(adapter, page, reviewed, sheet, documents)
+        try:
+            if not await adapter.next_step(page):
+                return
+        except StepError:
+            # The window shows why; the user takes it from there.
+            return
 
 
 async def _submitted_in_window(

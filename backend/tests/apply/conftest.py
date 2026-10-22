@@ -33,6 +33,7 @@ def ats_server() -> Iterator[MockATS]:
 @pytest.fixture
 def ats(ats_server: MockATS) -> MockATS:
     ats_server.submissions.clear()
+    ats_server.workday.reset()
     return ats_server
 
 
