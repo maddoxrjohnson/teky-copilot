@@ -624,6 +624,27 @@ async def test_a_submit_stuck_in_flight_holds_no_slot_on_later_days(harness: Har
     assert await harness.submit(app, cap=1) is SubmitOutcome.DRY_RUN
 
 
+async def test_a_form_teky_already_submitted_is_not_handed_over(harness: Harness) -> None:
+    app = await harness.application()
+    await harness.prepare(app)
+    # Where the sweep leaves a submit whose worker died after the click.
+    app.status = ApplicationStatus.NEEDS_HUMAN
+    app.applied_at = datetime.now(UTC)
+    await harness.db.flush()
+
+    with pytest.raises(applying.AlreadyClicked, match="submit was already clicked"):
+        await applying.hand_off(
+            harness.sessions,
+            app.id,
+            settings=harness.settings,
+            open_window=harness.browser.open,
+            adapter_for=harness.browser.adapter_for,
+        )
+    assert harness.adapter.opened == [FORM_URL]
+    await harness.db.refresh(app)
+    assert app.handed_off_at is None
+
+
 async def test_the_sweep_hands_stuck_submits_to_a_person(harness: Harness) -> None:
     now = datetime.now(UTC)
     stuck = await harness.application(ApplicationStatus.SUBMITTING)
