@@ -99,4 +99,4 @@ def _identify(job: ExtractedJob, message: MailMessage, links: dict[str, str]) ->
         return found, job.url
     key = "|".join((job.company, job.title, job.location or "")).casefold()
     external_id = "llm-" + hashlib.sha256(key.encode()).hexdigest()[:24]
-    return external_id, f"https://mail.google.com/mail/u/0/#all/{message.gmail_id}"
+    return external_id, message.gmail_url

@@ -7,7 +7,7 @@ from urllib.parse import quote
 import pytest
 
 from teky.domain.enums import JobSource, Workplace
-from teky.ingest.message import parse_rfc822
+from teky.ingest.message import MailMessage, parse_rfc822
 from teky.ingest.parsers import handshake, hiringcafe, indeed, linkedin, parser_for
 from teky.ingest.parsers.common import candidate_urls, clean, details, find_cards
 from tests.ingest.samples import EMAILS, load_email, mail
@@ -392,3 +392,18 @@ def test_details_split_company_and_location() -> None:
         "$120K/yr",
         ["Easy Apply"],
     )
+
+
+def test_plain_text_prefers_the_text_part_and_strips_tags_otherwise() -> None:
+    html_only = mail("a@b.com", "Hi", "<p>Thanks for <b>applying</b></p>")
+    assert html_only.plain_text.split() == ["Thanks", "for", "applying"]
+    both = MailMessage(
+        gmail_id="m2",
+        subject="Hi",
+        sender="a@b.com",
+        sender_name="",
+        date=None,
+        html="<p>ignored</p>",
+        text="the text part",
+    )
+    assert both.plain_text == "the text part"

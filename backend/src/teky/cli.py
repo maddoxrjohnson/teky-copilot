@@ -43,8 +43,8 @@ def main() -> None:
     secrets.add_argument(
         "action",
         choices=["rotate"],
-        help="re-encrypt stored tokens with TEKY_SECRET_KEY; the old key goes in "
-        "TEKY_PREVIOUS_SECRET_KEY",
+        help="re-encrypt stored tokens and ATS passwords with TEKY_SECRET_KEY; the old key goes "
+        "in TEKY_PREVIOUS_SECRET_KEY",
     )
     repair = sub.add_parser("repair", help="fix data left behind by older versions of teky")
     repair.add_argument(
@@ -163,9 +163,11 @@ async def _rotate_secrets(settings: Settings) -> None:
         sys.exit(f"teky: {exc}; nothing was changed")
     finally:
         await engine.dispose()
-    plural = "" if rotated == 1 else "s"
+    tokens = "" if rotated.tokens == 1 else "s"
+    passwords = "" if rotated.passwords == 1 else "s"
     sys.stdout.write(
-        f"Re-encrypted {rotated} stored token{plural}. TEKY_PREVIOUS_SECRET_KEY can go now.\n"
+        f"Re-encrypted {rotated.tokens} stored token{tokens} and {rotated.passwords} ATS "
+        f"password{passwords}. TEKY_PREVIOUS_SECRET_KEY can go now.\n"
     )
 
 

@@ -1,6 +1,7 @@
 import base64
 import hashlib
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
@@ -10,7 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.config import Settings
-from teky.db.models import OAuthCredential
+from teky.db.models import AtsAccount, OAuthCredential
 
 
 class TokenStoreError(Exception):
@@ -25,7 +26,8 @@ def _fernet(name: str, key: SecretStr | None) -> Fernet:
     passphrase = key.get_secret_value() if key else ""
     if not passphrase.strip():
         raise TokenStoreError(
-            f"{name} is not set; it encrypts OAuth tokens at rest. {_GENERATE} and put it in .env"
+            f"{name} is not set; it encrypts OAuth tokens and ATS passwords at rest. "
+            f"{_GENERATE} and put it in .env"
         )
     if len(passphrase.strip()) < MIN_KEY_CHARS:
         # Short passphrases fall to a brute force against a copy of the database.
@@ -62,11 +64,21 @@ class TokenCipher:
             raise TokenStoreError("stored token matches neither key") from exc
 
 
-async def rotate_tokens(session: AsyncSession, cipher: TokenCipher) -> int:
-    rows = (await session.scalars(select(OAuthCredential).with_for_update())).all()
-    for row in rows:
-        row.encrypted_token = cipher.rotate(row.encrypted_token)
-    return len(rows)
+@dataclass(frozen=True, slots=True)
+class Rotated:
+    tokens: int
+    passwords: int
+
+
+async def rotate_tokens(session: AsyncSession, cipher: TokenCipher) -> Rotated:
+    """Re-encrypt everything the key protects: OAuth tokens and the ATS account passwords."""
+    tokens = (await session.scalars(select(OAuthCredential).with_for_update())).all()
+    for token in tokens:
+        token.encrypted_token = cipher.rotate(token.encrypted_token)
+    accounts = (await session.scalars(select(AtsAccount).with_for_update())).all()
+    for account in accounts:
+        account.encrypted_password = cipher.rotate(account.encrypted_password)
+    return Rotated(tokens=len(tokens), passwords=len(accounts))
 
 
 async def save_token(

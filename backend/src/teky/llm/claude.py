@@ -108,8 +108,12 @@ class AnthropicLLM:
                 fallbacks="default",
             )
         except anthropic.APIError as exc:
-            LLM_CALLS.labels(model, "unavailable").inc()
-            raise LLMUnavailable(f"{model} request failed: {exc}") from exc
+            if _transient(exc):
+                LLM_CALLS.labels(model, "unavailable").inc()
+                raise LLMUnavailable(f"{model} request failed: {exc}") from exc
+            # The request itself is wrong (too long, a bad schema), so sending it again won't help.
+            LLM_CALLS.labels(model, "rejected").inc()
+            raise LLMError(f"{model} rejected the request: {exc}") from exc
 
         usage = response.usage
         log.info(
@@ -127,6 +131,18 @@ class AnthropicLLM:
             request_id=response._request_id,
         )
         return response
+
+
+def _transient(exc: anthropic.APIError) -> bool:
+    if isinstance(exc, anthropic.APIConnectionError):
+        # Timeouts too.
+        return True
+    if not isinstance(exc, anthropic.APIStatusError):
+        return False
+    status = exc.status_code
+    # A missing or revoked key fails every request until it's fixed, not just this one, so it
+    # counts as down rather than as an answer to give up on.
+    return status in (401, 403, 408, 409, 429) or status >= 500
 
 
 def _record(span: trace.Span, response: BetaMessage, schema: type[BaseModel]) -> None:

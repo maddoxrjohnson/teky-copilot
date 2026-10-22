@@ -6,12 +6,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from teky.config import Settings
 from teky.db.models import OAuthCredential
 from teky.ingest.tokens import (
+    Rotated,
     TokenCipher,
     TokenStoreError,
     load_token,
     rotate_tokens,
     save_token,
 )
+from teky.services.ats_accounts import get_or_create, reveal_password
 
 
 def keyed(settings: Settings, key: str = "correct horse battery staple") -> Settings:
@@ -78,9 +80,15 @@ async def test_rotating_reencrypts_every_stored_token(db: AsyncSession, settings
         update={"previous_secret_key": SecretStr("correct horse battery staple")}
     )
 
-    assert await rotate_tokens(db, TokenCipher(new)) == 1
+    account = await get_or_create(db, TokenCipher(keyed(settings)), "acme", email="j@example.com")
+    password = TokenCipher(keyed(settings)).decrypt(account.encrypted_password)
+
+    assert await rotate_tokens(db, TokenCipher(new)) == Rotated(tokens=1, passwords=1)
 
     only_new = TokenCipher(keyed(settings, "the replacement passphrase"))
     assert await load_token(db, only_new, "gmail") == "secret"
+    assert await reveal_password(db, only_new, account.id) == password
     with pytest.raises(TokenStoreError):
         await load_token(db, TokenCipher(keyed(settings)), "gmail")
+    with pytest.raises(TokenStoreError):
+        await reveal_password(db, TokenCipher(keyed(settings)), account.id)

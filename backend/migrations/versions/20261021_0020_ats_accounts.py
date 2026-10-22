@@ -8,7 +8,7 @@ Create Date: 2026-10-21
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
+from alembic import context, op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0020"
@@ -47,4 +47,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # The table holds the only copy of each generated password, so losing it locks Teky (and
+    # you) out of every Workday account it made.
+    forced = context.get_x_argument(as_dictionary=True).get("drop_ats_accounts") == "1"
+    if not forced and op.get_bind().scalar(sa.text("select exists (select from ats_accounts)")):
+        raise RuntimeError(
+            "ats_accounts holds the only copy of the ATS passwords Teky generated; note them from "
+            "Settings first, then downgrade with `-x drop_ats_accounts=1`"
+        )
     op.drop_table("ats_accounts")

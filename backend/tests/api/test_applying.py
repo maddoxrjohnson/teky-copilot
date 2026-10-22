@@ -234,6 +234,25 @@ async def test_a_handoff_needs_a_stuck_prepared_form_and_a_screen(
     assert queue.jobs == {}
 
 
+async def test_no_handoff_after_teky_clicked_submit(
+    client: httpx.AsyncClient,
+    db: AsyncSession,
+    queue: FakeQueue,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":0")
+    app = await prepared(db, tmp_path, ApplicationStatus.NEEDS_HUMAN)
+    app.applied_at = datetime.now(UTC)
+    await db.flush()
+
+    resp = await client.post(f"/api/applications/{app.id}/handoff")
+
+    assert resp.status_code == 409
+    assert "submit was already clicked" in resp.json()["detail"]
+    assert queue.jobs == {}
+
+
 async def _approve(client: httpx.AsyncClient, app: Application) -> httpx.Response:
     items = await client.get("/api/review-items", params={"subject_id": str(app.id)})
     [item] = items.json()["items"]

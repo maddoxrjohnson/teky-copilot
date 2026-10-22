@@ -82,7 +82,7 @@ def parse_text(message: MailMessage) -> list[JobPosting]:
             message,
             source=SOURCE,
             external_id=external_id,
-            url=f"https://mail.google.com/mail/u/0/#all/{message.gmail_id}",
+            url=message.gmail_url,
             title=title,
             found=found,
         )

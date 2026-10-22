@@ -27,7 +27,7 @@ from teky.ats import (
 )
 from teky.config import Settings, secret_value
 from teky.db.locks import Lock
-from teky.db.models import Application, Job, JobSourceRecord, holds_job
+from teky.db.models import Application, Event, Job, JobSourceRecord, holds_job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
 from teky.domain.enums import (
@@ -41,7 +41,7 @@ from teky.domain.jobs import JobPosting, usable_description
 from teky.http import RefusedHost
 from teky.ingest.gmail import Mailbox
 from teky.ingest.service import ingest_alerts
-from teky.llm.base import LLM
+from teky.llm.base import LLM, LLMError, LLMUnavailable
 from teky.network.search import result_urls
 from teky.observability.metrics import INGEST_ITEMS, INGEST_RUNS
 from teky.preferences import Preferences
@@ -68,6 +68,8 @@ from teky.worker.queue import JobQueue, enqueue_tailor
 log = structlog.get_logger()
 
 MAX_ERRORS = 50
+# Scoring a job that the model keeps turning away (not one it couldn't reach) stops after this.
+MAX_SCORE_ATTEMPTS = 3
 
 
 _JOB_WITH_SOURCES = [selectinload(Job.company), selectinload(Job.sources)]
@@ -237,10 +239,27 @@ def _unfinished() -> ColumnElement[bool]:
     return and_(
         Job.closed_at.is_(None),
         or_(
-            Job.fit_score.is_(None),
-            and_(Job.fit_provisional.is_(True), described()),
+            and_(
+                or_(Job.fit_score.is_(None), and_(Job.fit_provisional.is_(True), described())),
+                _score_failures() < MAX_SCORE_ATTEMPTS,
+            ),
             relink_due(),
         ),
+    )
+
+
+def _score_failures() -> ColumnElement[int]:
+    # Counted per description state, so a job the model kept refusing on its title alone is
+    # still tried again once a description comes in.
+    return (
+        select(func.count())
+        .where(
+            Event.entity_type == EntityType.JOB,
+            Event.entity_id == Job.id,
+            Event.kind == "fit_score_failed",
+            Event.payload["described"].as_boolean() == described(),
+        )
+        .scalar_subquery()
     )
 
 
@@ -407,14 +426,28 @@ class _Run:
         provisional = not usable_description(job.description)
         # The LLM call runs with no transaction open too; a failure leaves the job unscored for
         # the next run, while the ATS match above is already kept.
-        fit = await score_fit(
-            self.llm,
-            self.settings.llm_model_fast,
-            prefs=self.prefs,
-            candidate=self.candidate,
-            job=job,
-            company=job.company.name,
-        )
+        try:
+            fit = await score_fit(
+                self.llm,
+                self.settings.llm_model_fast,
+                prefs=self.prefs,
+                candidate=self.candidate,
+                job=job,
+                company=job.company.name,
+            )
+        except LLMUnavailable:
+            raise
+        except LLMError as exc:
+            # Most likely the same answer every time; after a few, the job is left unscored.
+            async with self.sessionmaker() as session, session.begin():
+                record_event(
+                    session,
+                    EntityType.JOB,
+                    job.id,
+                    "fit_score_failed",
+                    {"error": str(exc)[:500], "described": not provisional},
+                )
+            raise
         async with self.sessionmaker() as session, session.begin():
             # A description that came in while the LLM was busy waits for the next pass.
             stored = await session.scalar(

@@ -60,8 +60,9 @@ class Settings(BaseSettings):
     llm_model_fast: str = "claude-haiku-5-5"
     llm_max_retries: int = 3
 
-    # Encrypts stored OAuth tokens. To change it, move the old one to previous_secret_key and run
-    # `teky secrets rotate`; without that the stored tokens are lost and `teky auth gmail` reruns.
+    # Encrypts stored OAuth tokens and ATS passwords. To change it, move the old one to
+    # previous_secret_key and run `teky secrets rotate`; without that the tokens are lost (rerun
+    # `teky auth gmail`) and so are the ATS passwords (reset them on each tenant).
     secret_key: SecretStr | None = None
     previous_secret_key: SecretStr | None = None
     google_client_secrets: Path = REPO_ROOT / "secrets/google_client.json"

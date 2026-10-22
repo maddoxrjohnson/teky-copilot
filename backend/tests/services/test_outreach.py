@@ -17,6 +17,7 @@ from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import (
     ContactKind,
     EmailStatus,
+    EntityType,
     NotificationKind,
     OutreachChannel,
     ReviewStatus,
@@ -28,6 +29,7 @@ from teky.network.drafting import Writing
 from teky.preferences import DailyCaps, Outreach, Preferences
 from teky.resume.models import MasterResume, load_master
 from teky.services import outreach
+from teky.services.events import record_event
 from teky.services.outreach import (
     CannotDraft,
     DraftLocked,
@@ -36,7 +38,7 @@ from teky.services.outreach import (
     classify_message,
     draft_due_check_ins,
     draft_due_follow_ups,
-    draft_for_application,
+    draft_outside_transaction,
     due_check_ins,
     due_follow_ups,
     edit_draft,
@@ -145,16 +147,17 @@ class Harness:
         *replies: dict[str, object],
     ) -> OutreachDraft:
         llm = FakeLLM({"Writing": list(replies) or [writing(BODY.format(company=s.company))]})
-        return await draft_for_application(
-            self.db,
-            s.app,
-            s.contact,
+        draft_id = await draft_outside_transaction(
+            self.sessions,
+            s.app.id,
+            s.contact.id,
             kind,
             llm=llm,
             master=self.master,
             settings=self.settings,
             note_chars=NOTE_CHARS,
         )
+        return await self.db.get_one(OutreachDraft, draft_id)
 
     async def approve(self, draft: OutreachDraft, *, cap: int = 5) -> OutreachDraft:
         [item] = await reviews_for(self.db, draft.id, ReviewStatus.PENDING)
@@ -436,7 +439,13 @@ async def test_two_workers_sending_at_once_send_each_email_once_within_the_cap(
     gmail = FakeGmail()
     async with committed() as session, session.begin():
         await connect_gmail(session)
-        harness = Harness(session, committed, config, master, gmail)
+        # Drafting opens sessions of its own, which have to see this one's setup.
+        joined = async_sessionmaker(
+            bind=await session.connection(),
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        )
+        harness = Harness(session, joined, config, master, gmail)
         ids = [(await harness.scheduled()).id for _ in range(3)]
         await session.execute(update(OutreachDraft).values(scheduled_for=LATER))
 
@@ -792,6 +801,16 @@ CHECK_IN = (
 CHECK_IN_NOTE = "Ada said to apply for the June 2027 session and email her around March."
 
 
+def later_from(
+    db: AsyncSession, app: Application, contact: Contact, *, recorded_before: bool = False
+) -> None:
+    payload = {"sender": "Ada@acme.dev", "gmail_id": "l1"}
+    # Older events name only the sender.
+    if not recorded_before:
+        payload["contact_id"] = str(contact.id)
+    record_event(db, EntityType.APPLICATION, app.id, "later_from_email", payload)
+
+
 class TestCheckIns:
     async def check_in(self, h: Harness, at: datetime) -> tuple[list[uuid.UUID], FakeLLM]:
         llm = FakeLLM({"Writing": [writing(CHECK_IN, "Checking back in")]})
@@ -804,6 +823,7 @@ class TestCheckIns:
         s = await setup(h.db, check_in_on=date(2026, 10, 21), check_in_note=CHECK_IN_NOTE)
         s.app.status = ApplicationStatus.SUBMITTED
         s.app.submitted_at = NOW - timedelta(days=30)
+        later_from(h.db, s.app, s.contact)
         await h.db.flush()
         # Still the 20th in New York.
         evening = datetime(2026, 10, 21, 2, tzinfo=UTC)
@@ -829,6 +849,36 @@ class TestCheckIns:
         assert note.payload["draft_id"] == str(draft.id)
         # Drafted once; the date is used up.
         assert (await self.check_in(h, NOW + timedelta(days=2)))[0] == []
+
+    @pytest.mark.parametrize("recorded_before", [False, True])
+    async def test_the_check_in_is_about_the_role_their_email_was_about(
+        self, h: Harness, recorded_before: bool
+    ) -> None:
+        s = await setup(h.db, check_in_on=date(2026, 10, 21), check_in_note=CHECK_IN_NOTE)
+        s.app.status = ApplicationStatus.SUBMITTED
+        s.app.submitted_at = NOW - timedelta(days=30)
+        later_from(h.db, s.app, s.contact, recorded_before=recorded_before)
+        job = await make_job(h.db, "Data Engineer", company=s.company)
+        newer = await make_application(h.db, job, ApplicationStatus.SUBMITTED)
+        newer.submitted_at = NOW - timedelta(days=2)
+        await h.db.flush()
+
+        [draft_id], _ = await self.check_in(h, NOW + timedelta(days=1))
+
+        draft = await h.db.get_one(OutreachDraft, draft_id)
+        assert draft.application_id == s.app.id
+
+    async def test_a_check_in_from_an_email_about_no_known_role_names_none(
+        self, h: Harness
+    ) -> None:
+        s = await setup(h.db, check_in_on=date(2026, 10, 21), check_in_note=CHECK_IN_NOTE)
+        s.app.status = ApplicationStatus.SUBMITTED
+        s.app.submitted_at = NOW - timedelta(days=30)
+        await h.db.flush()
+
+        [draft_id], _ = await self.check_in(h, NOW + timedelta(days=1))
+
+        assert (await h.db.get_one(OutreachDraft, draft_id)).application_id is None
 
     async def test_a_check_in_needs_an_address(self, h: Harness) -> None:
         await setup(h.db, email=None, check_in_on=date(2026, 10, 1))

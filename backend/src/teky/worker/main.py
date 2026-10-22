@@ -218,7 +218,12 @@ async def handoff_application(ctx: dict[str, Any], application_id: str) -> str:
             code_source=_code_source(ctx),
             verify_source=_verify_source(ctx),
         )
-    except (InvalidTransition, WrongChannel, applying.NothingPrepared) as exc:
+    except (
+        InvalidTransition,
+        WrongChannel,
+        applying.NothingPrepared,
+        applying.AlreadyClicked,
+    ) as exc:
         log.info("worker.handoff_refused", application_id=application_id, reason=str(exc))
         return "refused"
     log.info("worker.handoff", application_id=application_id, outcome=outcome)

@@ -32,6 +32,7 @@ from teky.domain.enums import ApplicationChannel
 from teky.services.applying import (
     PREPARABLE,
     Blocker,
+    already_clicked,
     edit_answers,
     form_fields,
     form_sheet,
@@ -135,6 +136,8 @@ async def post_handoff(
         raise Conflict(f"application {app.id} is a {app.channel} application, with no form here")
     if app.status is not ApplicationStatus.NEEDS_HUMAN or app.submitted_at is not None:
         raise Conflict(f"application {app.id} is {app.status}; only a stuck one is handed over")
+    if clicked := already_clicked(app):
+        raise Conflict(clicked)
     if await get_prepared(session, app.id) is None:
         raise Conflict(f"application {app.id} has no prepared form yet")
     if settings.demo or not (windows_chrome.available() or has_display()):

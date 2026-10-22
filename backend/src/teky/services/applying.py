@@ -122,6 +122,22 @@ class NothingPrepared(Exception):
         self.app = app
 
 
+class AlreadyClicked(Exception):
+    def __init__(self, app: Application) -> None:
+        super().__init__(already_clicked(app))
+        self.app = app
+
+
+def already_clicked(app: Application) -> str | None:
+    """Why the form mustn't go out again: Teky clicked submit and never saw the result."""
+    if app.applied_at is None:
+        return None
+    return (
+        f"submit was already clicked at {app.applied_at.isoformat()}; check the company's "
+        "portal before applying again by hand"
+    )
+
+
 class HandoffOutcome(StrEnum):
     SUBMITTED = "submitted"
     # The window closed without a confirmation page; the ATS's email can still settle it.
@@ -652,11 +668,8 @@ async def _approved_in_review(session: AsyncSession, app: Application, form: Pre
 async def _not_ready(
     session: AsyncSession, app: Application, form: PreparedForm, settings: Settings
 ) -> str | None:
-    if app.applied_at is not None:
-        return (
-            f"submit was already clicked at {app.applied_at.isoformat()}; check the company's "
-            "portal before applying again by hand"
-        )
+    if clicked := already_clicked(app):
+        return clicked
     if form.resume_version_id != app.resume_version_id:
         return "the resume changed after the form was prepared; prepare it again"
     if not form.fields or not form.answers or any(b["reason"] == "page" for b in form.blockers):
@@ -1089,6 +1102,8 @@ async def hand_off(
             raise WrongChannel(app)
         if app.status is not ApplicationStatus.NEEDS_HUMAN or app.submitted_at is not None:
             raise InvalidTransition(app.status, ApplicationStatus.SUBMITTED)
+        if app.applied_at is not None:
+            raise AlreadyClicked(app)
         form = await get_prepared(session, app.id)
         if form is None:
             raise NothingPrepared(app)

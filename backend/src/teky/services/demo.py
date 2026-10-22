@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from pypdf import PdfWriter
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply.adapters.base import FieldFill
@@ -22,6 +22,7 @@ from teky.db.models import (
     Company,
     Contact,
     Job,
+    OAuthCredential,
     OutreachDraft,
     PreparedForm,
     ResumeVersion,
@@ -73,6 +74,10 @@ MARKER_COMPANY = "Halcyon Robotics"
 
 class DemoRefused(Exception):
     pass
+
+
+# Databases named like this are made to be thrown away (`teky demo`, the e2e suite, the tests).
+SCRATCH_SUFFIXES = ("_demo", "_e2e", "_test")
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,6 +250,15 @@ async def seed_demo(session: AsyncSession, settings: Settings) -> bool:
     # The seed holds an approved, scheduled email; next to a connected Gmail it would go out.
     if not settings.demo:
         raise DemoRefused("seed-demo only runs with TEKY_DEMO=1; `teky demo` sets that up")
+    # TEKY_DEMO is one variable away from a real .env, so check the database itself too.
+    database = await session.scalar(text("select current_database()")) or ""
+    if not database.endswith(SCRATCH_SUFFIXES) and await session.scalar(
+        select(OAuthCredential.id).limit(1)
+    ):
+        raise DemoRefused(
+            f"refusing to seed demo data into {database!r}: it has a connected mailbox. "
+            "Use a database whose name ends in _demo, or run `teky demo`"
+        )
     marker = normalize_company_name(MARKER_COMPANY)
     if await session.scalar(select(Company.id).where(Company.normalized_name == marker)):
         return False

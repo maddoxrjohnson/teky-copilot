@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from teky.config import Settings
-from teky.db.models import Application, Job, OutreachDraft, ReviewItem, holds_job, in_flight
+from teky.db.models import Application, Job, OutreachDraft, ReviewItem, in_flight
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus, application_machine
 from teky.domain.enums import (
     ApplicationChannel,
@@ -89,8 +89,9 @@ def may_auto_apply(*, now: datetime, settings: Settings) -> ColumnElement[bool]:
     # One the user withdrew holds nothing back: the role is theirs to try again.
     counts = Application.status != ApplicationStatus.WITHDRAWN
     blocking = or_(
-        # This very posting already had one, short of one shelved for want of a description.
-        and_(Application.job_id == Job.id, holds_job(), counts),
+        # This very posting already had one. A withdrawn one doesn't count, which covers those
+        # shelved for want of a description too.
+        and_(Application.job_id == Job.id, counts),
         in_flight(),
         and_(counts, rejected, Application.submitted_at >= since_rejection),
         and_(counts, ~rejected, Application.submitted_at >= since),
@@ -197,7 +198,9 @@ async def record_outcome(
     *,
     note: str | None = None,
     actor: str = "human",
+    at: datetime | None = None,
 ) -> Application:
+    """`at` is when the company answered, if not just now: an email's date, say."""
     await _lock(session, app)
     if app.status is not ApplicationStatus.SUBMITTED:
         raise NotSubmitted(app)
@@ -205,7 +208,7 @@ async def record_outcome(
     if src is outcome:
         return app
     app.outcome = outcome
-    app.outcome_at = None if outcome is ApplicationOutcome.NONE else datetime.now(UTC)
+    app.outcome_at = None if outcome is ApplicationOutcome.NONE else (at or datetime.now(UTC))
     record_event(
         session,
         EntityType.APPLICATION,

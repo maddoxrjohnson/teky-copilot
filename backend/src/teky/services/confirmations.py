@@ -5,7 +5,6 @@ finished the form in a window of their own. Only those applications are looked u
 from the ATS senders (or the company's own domain) naming the company is read.
 """
 
-import re
 import uuid
 from collections import Counter
 from dataclasses import dataclass
@@ -38,7 +37,6 @@ ATS_SENDERS = (
 LOOKBACK = timedelta(days=7)
 # The click and the email's timestamp can be a few minutes apart either way.
 SLACK = timedelta(minutes=10)
-_TAGS = re.compile(r"<[^>]+>")
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,7 +84,7 @@ def confirmation_query(waiting: Waiting) -> str:
 def confirms(message: MailMessage, waiting: Waiting, *, needs_title: bool) -> bool:
     if message.date is not None and message.date < waiting.since - SLACK:
         return False
-    body = message.text or _TAGS.sub(" ", message.html or "")
+    body = message.plain_text
     text = f"{message.subject}\n{body[:3000]}"
     if not CONFIRMATION.search(text) or not mentions(text, waiting.company):
         return False
