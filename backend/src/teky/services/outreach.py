@@ -217,25 +217,6 @@ def _new_draft(app: Application, contact: Contact, kind: OutreachKind) -> Outrea
     return draft
 
 
-async def draft_for_application(
-    session: AsyncSession,
-    app: Application,
-    contact: Contact,
-    kind: OutreachKind,
-    *,
-    llm: LLM,
-    master: MasterResume,
-    settings: Settings,
-    note_chars: int,
-) -> OutreachDraft:
-    await _check_draftable(session, app, contact, kind)
-    brief = await _brief(session, contact, kind, app=app, master=master, settings=settings)
-    result = await write_outreach(
-        llm, master, brief, model=settings.llm_model_smart, note_chars=note_chars
-    )
-    return await _store(session, _new_draft(app, contact, kind), result)
-
-
 async def draft_outside_transaction(
     sessionmaker: async_sessionmaker[AsyncSession],
     application_id: uuid.UUID,
@@ -245,21 +226,17 @@ async def draft_outside_transaction(
     llm: LLM,
     master: MasterResume,
     settings: Settings,
-    prefs: Preferences,
+    note_chars: int,
     event: tuple[str, dict[str, object]] | None = None,
 ) -> uuid.UUID:
-    # For the worker: the smart model can take a minute, and no transaction waits on it.
+    # The smart model can take a minute, and no transaction or row lock waits on it.
     async with sessionmaker() as session:
         app = await session.get_one(Application, application_id)
         contact = await session.get_one(Contact, contact_id)
         await _check_draftable(session, app, contact, kind)
         brief = await _brief(session, contact, kind, app=app, master=master, settings=settings)
     result = await write_outreach(
-        llm,
-        master,
-        brief,
-        model=settings.llm_model_smart,
-        note_chars=prefs.outreach.connection_note_chars,
+        llm, master, brief, model=settings.llm_model_smart, note_chars=note_chars
     )
     async with sessionmaker() as session, session.begin():
         app = await session.get_one(Application, application_id)

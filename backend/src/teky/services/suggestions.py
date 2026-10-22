@@ -132,7 +132,7 @@ async def suggest_outreach(
                 llm=llm,
                 master=master,
                 settings=settings,
-                prefs=prefs,
+                note_chars=prefs.outreach.connection_note_chars,
                 event=("suggested", {"application_id": str(application_id), "kind": kind}),
             )
         except Exception:

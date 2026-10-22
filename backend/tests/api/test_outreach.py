@@ -1,17 +1,20 @@
 import uuid
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.config import Settings
-from teky.db.models import Application, Contact, OAuthCredential
+from teky.db.models import Application, Contact, OAuthCredential, OutreachDraft
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ContactKind, EmailStatus, ReviewStatus
 from teky.ingest.gmail import SCOPES
 from teky.llm.fake import FakeLLM
-from teky.network.drafting import Writing
+from teky.network.drafting import DraftResult, Writing, write_outreach
+from teky.services import outreach
 from tests.factories import events_for, make_application, make_job, reviews_for
 from tests.resume.canned import FIXTURES, MASTER
 
@@ -289,3 +292,27 @@ async def test_drafts_can_be_listed_for_one_application(
     [only] = resp.json()["items"]
     assert only["id"] == out["id"]
     assert only["recipient"]["email_status"] == "likely"
+
+
+async def test_the_contact_is_checked_again_after_the_model_writes(
+    client: httpx.AsyncClient, llm: FakeLLM, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, person = await contact(db)
+    llm.add(Writing, Writing(subject="Hi", body=BODY, fact_ids=["exp.cobalt.1"]))
+
+    async def bounced_meanwhile(*args: Any, **kwargs: Any) -> DraftResult:
+        # No transaction of the request's is open now, so this doesn't wait on a lock.
+        await db.execute(
+            update(Contact).where(Contact.id == person.id).values(email_status=EmailStatus.INVALID)
+        )
+        return await write_outreach(*args, **kwargs)
+
+    monkeypatch.setattr(outreach, "write_outreach", bounced_meanwhile)
+    resp = await client.post(
+        f"/api/applications/{app.id}/outreach/draft",
+        json={"contact_id": str(person.id), "kind": "recruiter_email"},
+    )
+
+    assert resp.status_code == 409
+    assert "invalid" in resp.json()["detail"]
+    assert await db.scalar(select(func.count()).select_from(OutreachDraft)) == 0

@@ -12,7 +12,7 @@ from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from teky.api.app import create_app
-from teky.api.deps import get_session
+from teky.api.deps import get_session, get_sessionmaker
 from teky.config import Settings
 from teky.db.base import Base
 from teky.db.session import create_engine, create_sessionmaker
@@ -96,6 +96,10 @@ async def client(
             yield db
 
     app.dependency_overrides[get_session] = session_override
+    # Sessions of their own for routes that commit before a slow call, on the test's connection.
+    app.dependency_overrides[get_sessionmaker] = lambda: async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
     async with (
         LifespanManager(app) as manager,
         httpx.AsyncClient(

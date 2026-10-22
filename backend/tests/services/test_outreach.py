@@ -38,7 +38,7 @@ from teky.services.outreach import (
     classify_message,
     draft_due_check_ins,
     draft_due_follow_ups,
-    draft_for_application,
+    draft_outside_transaction,
     due_check_ins,
     due_follow_ups,
     edit_draft,
@@ -147,16 +147,17 @@ class Harness:
         *replies: dict[str, object],
     ) -> OutreachDraft:
         llm = FakeLLM({"Writing": list(replies) or [writing(BODY.format(company=s.company))]})
-        return await draft_for_application(
-            self.db,
-            s.app,
-            s.contact,
+        draft_id = await draft_outside_transaction(
+            self.sessions,
+            s.app.id,
+            s.contact.id,
             kind,
             llm=llm,
             master=self.master,
             settings=self.settings,
             note_chars=NOTE_CHARS,
         )
+        return await self.db.get_one(OutreachDraft, draft_id)
 
     async def approve(self, draft: OutreachDraft, *, cap: int = 5) -> OutreachDraft:
         [item] = await reviews_for(self.db, draft.id, ReviewStatus.PENDING)
@@ -438,7 +439,13 @@ async def test_two_workers_sending_at_once_send_each_email_once_within_the_cap(
     gmail = FakeGmail()
     async with committed() as session, session.begin():
         await connect_gmail(session)
-        harness = Harness(session, committed, config, master, gmail)
+        # Drafting opens sessions of its own, which have to see this one's setup.
+        joined = async_sessionmaker(
+            bind=await session.connection(),
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        )
+        harness = Harness(session, joined, config, master, gmail)
         ids = [(await harness.scheduled()).id for _ in range(3)]
         await session.execute(update(OutreachDraft).values(scheduled_for=LATER))
 
