@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import re
 from collections.abc import Sequence
@@ -97,6 +98,11 @@ CLOSED_POSTING = re.compile(
     r")\b[^\n]{0,40}$",
     re.IGNORECASE | re.MULTILINE,
 )
+# Boxes to fill in, not a site's search box. Ashby and others draw forms with no <form>.
+_FORM_CONTROLS = ", ".join(
+    f"{c}:not([type=search], [role=search] *, [type=hidden]):visible"
+    for c in ("input", "textarea", "select")
+)
 _FILLABLE = (
     "input:not([type=hidden], [type=submit], [type=button], [type=reset], [type=image]):visible,"
     " select:visible, textarea:visible"
@@ -122,6 +128,8 @@ class GenericAdapter:
     steps: ClassVar[bool] = False
     # Whether a type-ahead box only searches once Enter is pressed.
     search_on_enter: ClassVar[bool] = False
+    # How long a page drawn by its scripts gets to show its form after it has loaded.
+    form_timeout_ms: ClassVar[float] = 10_000
 
     def matches(self, url: str) -> bool:
         return True
@@ -135,9 +143,24 @@ class GenericAdapter:
             await page.locator(self.form_selector).first.wait_for(state="attached")
             return
         await page.wait_for_load_state("load")
+        await self._drawn(page)
         if await page.locator("form input:visible, form textarea:visible").count():
             return
         await self._follow_apply(page)
+
+    async def _drawn(self, page: Page) -> None:
+        """Waits for the page to show something to act on: a form, the posting closed, a
+        login, or an Apply control. Many careers pages only draw these from script."""
+        shown = (
+            page.locator(_FORM_CONTROLS)
+            .or_(page.locator("input[type=password]:visible"))
+            .or_(page.get_by_text(CLOSED_POSTING))
+            .or_(page.get_by_role("link", name=re.compile(_APPLY_WORDS, re.IGNORECASE)))
+            .or_(page.get_by_role("button", name=re.compile(_APPLY_WORDS, re.IGNORECASE)))
+            .or_(page.locator(_WORKDAY_SIGN_IN))
+        )
+        with contextlib.suppress(PlaywrightError):
+            await shown.first.wait_for(timeout=self.form_timeout_ms)
 
     async def _goto(self, page: Page, url: str) -> None:
         # The URL came from an email or a scraped page; file: or javascript: must never load.
@@ -151,6 +174,7 @@ class GenericAdapter:
         if await page.evaluate(_FIND_APPLY_JS, [_APPLY_MARK, _APPLY_WORDS]):
             await page.locator(f"[{_APPLY_MARK}]").click()
             await page.wait_for_load_state("load")
+            await self._drawn(page)
 
     async def fields(self, page: Page) -> list[FormField]:
         return await extract_fields(page)

@@ -866,3 +866,24 @@ async def test_a_dropdown_that_would_submit_its_form_is_not_picked_from(page: Pa
 
     assert not report.ok
     assert await page.evaluate("() => !!window.sent") is False
+
+
+@pytest.mark.browser
+async def test_generic_open_waits_for_a_form_drawn_by_script(page: Page, ats: MockATS) -> None:
+    # Fetched and drawn after the page has loaded, the way many careers sites do it.
+    body = (
+        "<form role=search><input type=search name=q aria-label=Search></form>"
+        "<h1>Platform Engineer</h1><div id=app>Loading</div><script>setTimeout(() => {"
+        "document.getElementById('app').innerHTML = '<form><label>Full name "
+        "<input name=name></label><label>Email <input type=email name=email></label></form>'"
+        "}, 1500)</script>"
+    )
+
+    async def careers(route: Route) -> None:
+        await route.fulfill(content_type="text/html", body=body)
+
+    await page.route("https://careers.acme-robotics.example/**", careers)
+    adapter = GenericAdapter(pace=no_pause)
+    await adapter.open(page, "https://careers.acme-robotics.example/jobs/1")
+
+    assert [f.label for f in await adapter.fields(page)][-2:] == ["Full name", "Email"]
