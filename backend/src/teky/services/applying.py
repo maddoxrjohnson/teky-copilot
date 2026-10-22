@@ -465,22 +465,15 @@ async def _prepare_step(
     fields = await adapter.fields(page)
     sheet = await answer(fields)
     report = await adapter.fill(page, sheet.answers, target.documents, fields=fields)
-    if adapter.steps:
-        for _ in range(2):
-            # Workday can add questions as it reads what was put in, like the jobs on an
-            # uploaded resume; those get answered and filled as well.
-            known = {f.key for f in fields}
-            grown = [f for f in await adapter.fields(page) if f.key not in known]
-            if not grown:
-                break
-            more = await answer(grown)
-            filled = await adapter.fill(page, more.answers, target.documents, fields=grown)
-            fields += grown
-            sheet = AnswerSheet(
-                answers=[*sheet.answers, *more.answers],
-                unanswered=[*sheet.unanswered, *more.unanswered],
-            )
-            report = FillReport(fields=[*report.fields, *filled.fields])
+    async for grown in _grown(adapter, page, fields):
+        more = await answer(grown)
+        filled = await adapter.fill(page, more.answers, target.documents, fields=grown)
+        fields += grown
+        sheet = AnswerSheet(
+            answers=[*sheet.answers, *more.answers],
+            unanswered=[*sheet.unanswered, *more.unanswered],
+        )
+        report = FillReport(fields=[*report.fields, *filled.fields])
     verdict = decide(
         fields,
         sheet,
@@ -496,6 +489,22 @@ async def _prepare_step(
         Blocker(reason="page", detail=text) for text in await adapter.detect_blockers(page)
     ]
     return _Step(fields, sheet, report, blockers)
+
+
+async def _grown(
+    adapter: Adapter, page: Page, fields: Sequence[FormField]
+) -> AsyncIterator[list[FormField]]:
+    """Questions a paged form adds as it reads what was put in, like the jobs Workday finds on
+    an uploaded resume, a batch at a time once the ones before are filled."""
+    if not adapter.steps:
+        return
+    known = {f.key for f in fields}
+    for _ in range(2):
+        grown = [f for f in await adapter.fields(page) if f.key not in known]
+        if not grown:
+            return
+        known |= {f.key for f in grown}
+        yield grown
 
 
 def _with_kept_and_earlier(
@@ -865,13 +874,8 @@ async def _refill_page(
         return [a for a in sheet.answers if a.field_key in keys]
 
     report = await adapter.fill(page, on(current), documents, fields=current, exact=True)
-    for _ in range(2):
-        known = {f.key for f in current}
-        grown = with_reviewed_options(
-            [f for f in await adapter.fields(page) if f.key not in known], stored
-        )
-        if not grown:
-            break
+    async for appeared in _grown(adapter, page, current):
+        grown = with_reviewed_options(appeared, stored)
         filled = await adapter.fill(page, on(grown), documents, fields=grown, exact=True)
         current += grown
         report = FillReport(fields=[*report.fields, *filled.fields])
