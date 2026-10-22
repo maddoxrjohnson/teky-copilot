@@ -1,0 +1,50 @@
+"""ats accounts
+
+Revision ID: 0020
+Revises: 0019
+Create Date: 2026-10-21
+"""
+
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+from alembic import op
+from sqlalchemy.dialects import postgresql
+
+revision: str = "0020"
+down_revision: str | None = "0019"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+ATS_PROVIDER = postgresql.ENUM(name="ats_provider", create_type=False)
+
+
+def upgrade() -> None:
+    op.create_table(
+        "ats_accounts",
+        sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
+        sa.Column("tenant", sa.String(length=255), nullable=False),
+        sa.Column("provider", ATS_PROVIDER, nullable=False),
+        sa.Column("email", sa.String(length=320), nullable=False),
+        sa.Column("encrypted_password", sa.LargeBinary(), nullable=False),
+        sa.Column("verified_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("last_used_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_ats_accounts")),
+        sa.UniqueConstraint("tenant", name=op.f("uq_ats_accounts_tenant")),
+    )
+
+
+def downgrade() -> None:
+    op.drop_table("ats_accounts")

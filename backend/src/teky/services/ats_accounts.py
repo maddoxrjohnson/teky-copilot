@@ -1,0 +1,123 @@
+"""Candidate accounts Teky makes on ATS tenants (Workday wants one per company).
+
+The password is generated here the first time a tenant needs an account and is stored only
+encrypted, with the key that encrypts the Gmail token. It never goes into logs or events.
+"""
+
+import secrets
+import string
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.apply.adapters.workday import Login
+from teky.db.models import AtsAccount
+from teky.domain.enums import AtsProvider
+from teky.ingest.tokens import TokenCipher
+
+PASSWORD_LENGTH = 24
+# Workday's own rules want an upper, a lower, a digit and a special character; these specials
+# are the ones every tenant seen so far accepts.
+_SPECIALS = "!@#$%^&*-_=+?"
+_POOLS = (string.ascii_uppercase, string.ascii_lowercase, string.digits, _SPECIALS)
+
+
+def generate_password(length: int = PASSWORD_LENGTH) -> str:
+    chars = [secrets.choice(pool) for pool in _POOLS]
+    everything = "".join(_POOLS)
+    chars += [secrets.choice(everything) for _ in range(length - len(chars))]
+    # The required kinds would otherwise always lead.
+    secrets.SystemRandom().shuffle(chars)
+    return "".join(chars)
+
+
+async def get_or_create(
+    session: AsyncSession,
+    cipher: TokenCipher,
+    tenant: str,
+    *,
+    email: str,
+    provider: AtsProvider = AtsProvider.WORKDAY,
+) -> AtsAccount:
+    """The tenant's account, made (with a new password) the first time it's asked for."""
+    await session.execute(
+        insert(AtsAccount)
+        .values(
+            tenant=tenant,
+            provider=provider,
+            email=email,
+            encrypted_password=cipher.encrypt(generate_password()),
+        )
+        .on_conflict_do_nothing(index_elements=[AtsAccount.tenant])
+    )
+    found = await session.execute(
+        select(AtsAccount)
+        .where(AtsAccount.tenant == tenant)
+        .execution_options(populate_existing=True)
+    )
+    return found.scalar_one()
+
+
+async def mark_verified(session: AsyncSession, tenant: str, now: datetime | None = None) -> None:
+    await session.execute(
+        update(AtsAccount)
+        .where(AtsAccount.tenant == tenant, AtsAccount.verified_at.is_(None))
+        .values(verified_at=now or datetime.now(UTC))
+    )
+
+
+async def mark_used(session: AsyncSession, tenant: str, now: datetime | None = None) -> None:
+    # Signing in at all means Workday took the email, so it counts as verified too.
+    moment = now or datetime.now(UTC)
+    await mark_verified(session, tenant, moment)
+    await session.execute(
+        update(AtsAccount).where(AtsAccount.tenant == tenant).values(last_used_at=moment)
+    )
+
+
+async def list_accounts(session: AsyncSession) -> list[AtsAccount]:
+    rows = await session.scalars(select(AtsAccount).order_by(AtsAccount.created_at))
+    return list(rows)
+
+
+async def reveal_password(
+    session: AsyncSession, cipher: TokenCipher, account_id: uuid.UUID
+) -> str | None:
+    blob = await session.scalar(
+        select(AtsAccount.encrypted_password).where(AtsAccount.id == account_id)
+    )
+    return None if blob is None else cipher.decrypt(blob)
+
+
+@dataclass(frozen=True, slots=True)
+class AccountStore:
+    """What the Workday adapter signs in with: one short transaction per call, so nothing is
+    held open while the browser works."""
+
+    sessionmaker: async_sessionmaker[AsyncSession]
+    cipher: TokenCipher
+    # The profile's email, which new accounts are made with.
+    email: str
+
+    async def login(self, tenant: str) -> Login:
+        async with self.sessionmaker() as session, session.begin():
+            account = await get_or_create(session, self.cipher, tenant, email=self.email)
+            return Login(
+                tenant=tenant,
+                email=account.email,
+                password=self.cipher.decrypt(account.encrypted_password),
+                known=account.verified_at is not None or account.last_used_at is not None,
+                created_at=account.created_at,
+            )
+
+    async def verified(self, tenant: str) -> None:
+        async with self.sessionmaker() as session, session.begin():
+            await mark_verified(session, tenant)
+
+    async def used(self, tenant: str) -> None:
+        async with self.sessionmaker() as session, session.begin():
+            await mark_used(session, tenant)

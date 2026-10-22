@@ -430,3 +430,19 @@ class CopilotPairing(UUIDPrimaryKey, TimestampMixin, Base):
     label: Mapped[str | None] = mapped_column(String(100))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AtsAccount(UUIDPrimaryKey, TimestampMixin, Base):
+    """A candidate account Teky made on a company's ATS (Workday wants one per tenant), with
+    the password it generated, encrypted the way OAuth tokens are."""
+
+    __tablename__ = "ats_accounts"
+
+    # The tenant's own host, like cvshealth.wd1.myworkdayjobs.com.
+    tenant: Mapped[str] = mapped_column(String(255), unique=True)
+    provider: Mapped[AtsProvider] = mapped_column(ats_provider_enum)
+    email: Mapped[str] = mapped_column(String(320))
+    encrypted_password: Mapped[bytes] = mapped_column(LargeBinary)
+    # When the ATS accepted the email as confirmed, or first let Teky sign in.
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
