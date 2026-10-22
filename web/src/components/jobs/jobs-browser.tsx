@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 
 import { ErrorState } from "@/components/error-state";
+import { ExternalLink } from "@/components/external-link";
 import { Pagination } from "@/components/pagination";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -247,11 +248,10 @@ export function JobsBrowser() {
                           <span className="text-muted-foreground text-xs">Needs description</span>
                           {/* A plain link: the user opens the listing; Teky never fetches it. */}
                           <Button variant="outline" size="xs" asChild>
-                            <a href={job.apply_url} target="_blank" rel="noreferrer">
+                            <ExternalLink href={job.apply_url}>
                               Open listing
                               <ExternalLinkIcon aria-hidden />
-                              <span className="sr-only">(opens in a new tab)</span>
-                            </a>
+                            </ExternalLink>
                           </Button>
                           <AddDescriptionDialog job={job} />
                         </div>

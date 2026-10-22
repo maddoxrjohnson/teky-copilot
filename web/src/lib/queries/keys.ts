@@ -12,10 +12,13 @@ export const queryKeys = {
   },
   applications: {
     all: ["applications"] as const,
+    lists: ["applications", "list"] as const,
     list: (query: QueryOf<"/api/applications"> = {}) => ["applications", "list", query] as const,
     detail: (id: string) => ["applications", "detail", id] as const,
     prepared: (id: string) => ["applications", "prepared", id] as const,
   },
+  // Kept in the browser only: what this page queued for the worker and is waiting on.
+  queuedWork: (applicationId: string) => ["queued-work", applicationId] as const,
   jobs: {
     all: ["jobs"] as const,
     list: (query: QueryOf<"/api/jobs"> = {}) => ["jobs", "list", query] as const,

@@ -4,6 +4,7 @@ import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import Link from "next/link";
 
 import { ErrorState } from "@/components/error-state";
+import { ExternalLink } from "@/components/external-link";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -67,14 +68,12 @@ function JobDetailContent({ job }: { job: JobDetail }) {
         description={
           <>
             {job.company.careers_url ? (
-              <a
+              <ExternalLink
                 href={job.company.careers_url}
-                target="_blank"
-                rel="noreferrer"
                 className="text-foreground font-medium hover:underline"
               >
                 {job.company.name}
-              </a>
+              </ExternalLink>
             ) : (
               <span className="text-foreground font-medium">{job.company.name}</span>
             )}
@@ -85,11 +84,10 @@ function JobDetailContent({ job }: { job: JobDetail }) {
         actions={
           <>
             <Button variant="outline" asChild>
-              <a href={job.apply_url} target="_blank" rel="noreferrer">
+              <ExternalLink href={job.apply_url}>
                 Open posting
                 <ExternalLinkIcon aria-hidden />
-                <span className="sr-only">(opens in a new tab)</span>
-              </a>
+              </ExternalLink>
             </Button>
             {job.has_description && (
               <CreateApplicationButton jobId={job.id} inFlightId={inFlight?.id} />
@@ -183,15 +181,11 @@ function JobDetailContent({ job }: { job: JobDetail }) {
                         </p>
                       </div>
                       <Button variant="ghost" size="sm" asChild>
-                        <a
-                          href={source.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          aria-label={`View on ${platformLabel(source.source)} (opens in a new tab)`}
-                        >
+                        <ExternalLink href={source.url}>
                           View
+                          <span className="sr-only"> on {platformLabel(source.source)}</span>
                           <ExternalLinkIcon aria-hidden />
-                        </a>
+                        </ExternalLink>
                       </Button>
                     </li>
                   ))}

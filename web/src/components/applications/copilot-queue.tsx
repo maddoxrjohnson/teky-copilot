@@ -4,17 +4,11 @@ import { ExternalLinkIcon, FileTextIcon } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorState } from "@/components/error-state";
+import { ExternalLink } from "@/components/external-link";
 import { PlatformBadge } from "@/components/jobs/platform-badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import type { CopilotQueued } from "@/lib/api/types";
 import { timeAgo } from "@/lib/format";
 import { apiUrl } from "@/lib/api/client";
@@ -80,18 +74,17 @@ function QueuedRow({ item }: { item: CopilotQueued }) {
       </div>
       <div className="flex flex-wrap gap-2">
         <Button asChild size="sm" variant="outline">
-          <a href={job.url} target="_blank" rel="noreferrer">
+          <ExternalLink href={job.url}>
             <ExternalLinkIcon aria-hidden />
             Open listing
-            <span className="sr-only"> (opens in a new tab)</span>
-          </a>
+          </ExternalLink>
         </Button>
         {item.resume_pdf_url && (
           <Button asChild size="sm" variant="outline">
-            <a href={apiUrl(item.resume_pdf_url)} target="_blank" rel="noreferrer">
+            <ExternalLink href={apiUrl(item.resume_pdf_url)}>
               <FileTextIcon aria-hidden />
               Resume PDF
-            </a>
+            </ExternalLink>
           </Button>
         )}
         <Button size="sm" disabled={submit.isPending} onClick={() => setConfirming(true)}>
@@ -99,30 +92,16 @@ function QueuedRow({ item }: { item: CopilotQueued }) {
         </Button>
       </div>
 
-      <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Did you submit it?</DialogTitle>
-            <DialogDescription>
-              Only mark {name} as submitted once you’ve pressed Submit on the site yourself.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirming(false)}>
-              Not yet
-            </Button>
-            <Button
-              autoFocus
-              onClick={() => {
-                setConfirming(false);
-                submit.mutate(item.application_id);
-              }}
-            >
-              I submitted it
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Did you submit it?"
+        description={`Only mark ${name} as submitted once you’ve pressed Submit on the site yourself.`}
+        confirmLabel="I submitted it"
+        cancelLabel="Not yet"
+        onConfirm={() => submit.mutate(item.application_id)}
+        pending={submit.isPending}
+      />
     </li>
   );
 }

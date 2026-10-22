@@ -73,6 +73,18 @@ describe("FormPanel", () => {
     );
   });
 
+  it("marks required questions in words for screen readers", async () => {
+    const { app } = seed();
+    renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    const cell = within(row("First Name")).getAllByRole("cell")[0];
+    expect(cell).toHaveTextContent("First Name * (required)");
+    expect(within(cell).getByText("*")).toHaveAttribute("aria-hidden", "true");
+    expect(within(cell).getByText("(required)")).toHaveClass("sr-only");
+    expect(within(row("Why Acme?")).queryByText("(required)")).not.toBeInTheDocument();
+  });
+
   it("shows the dry run and blockers banners", async () => {
     const { app } = seed();
     renderWithProviders(<FormPanel application={app} />);
@@ -99,11 +111,13 @@ describe("FormPanel", () => {
 
   it("edits an unanswered choice with the field's own options", async () => {
     const { app, prepared, patches } = seed();
+    let stored: PreparedForm | undefined;
     server.use(
+      mockApi.get("/api/applications/{application_id}/prepared", () => stored ?? prepared),
       mockApi.patch("/api/applications/{application_id}/answers", async ({ request }) => {
         const body = (await request.json()) as { answers: AnswerEdit[] };
         patches.push(body.answers);
-        return {
+        stored = {
           ...prepared,
           edited_at: "2026-10-20T12:05:00Z",
           answers: [
@@ -119,6 +133,7 @@ describe("FormPanel", () => {
           unanswered: [],
           missing_required: [],
         };
+        return stored;
       }),
     );
     const { user } = renderWithProviders(<FormPanel application={app} />);

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 
+import { ExternalLink } from "@/components/external-link";
 import { RejectDialog } from "@/components/review/reject-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -533,15 +534,9 @@ function RecipientCard({ recipient }: { recipient: Recipient }) {
             </a>
           )}
           {recipient.linkedin_url && (
-            <a
-              href={recipient.linkedin_url}
-              target="_blank"
-              rel="noreferrer"
-              className="hover:underline"
-            >
+            <ExternalLink href={recipient.linkedin_url} className="hover:underline">
               LinkedIn profile
-              <span className="sr-only"> (opens in a new tab)</span>
-            </a>
+            </ExternalLink>
           )}
         </p>
       )}

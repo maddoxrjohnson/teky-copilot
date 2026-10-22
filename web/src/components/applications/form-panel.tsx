@@ -12,6 +12,7 @@ import {
 import { useId, useState, type FormEvent } from "react";
 
 import { ErrorState } from "@/components/error-state";
+import { ExternalLink } from "@/components/external-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,14 +37,15 @@ import type {
   FormField,
   PreparedForm,
 } from "@/lib/api/types";
+import { canEditAnswers, canPrepare } from "@/lib/application-actions";
 import { formatDateTime, humanize, plural, timeAgo } from "@/lib/format";
 import {
-  ANSWERS_EDITABLE,
-  PREPARABLE,
+  isWorking,
   screenshotUrl,
   useEditAnswers,
   usePreparedForm,
   usePrepareApplication,
+  useQueuedWork,
 } from "@/lib/queries/applications";
 import { useAppSettings } from "@/lib/queries/settings";
 import { cn } from "@/lib/utils";
@@ -115,30 +117,33 @@ function NotPrepared({ application }: { application: Application }) {
       </p>
     );
   }
-  const canPrepare = PREPARABLE.includes(application.status);
+  const preparable = canPrepare(application);
   return (
     <div className="space-y-3 text-sm">
       <p className="text-muted-foreground">
-        {canPrepare
+        {preparable
           ? "Teky hasn’t filled in the application form yet."
           : "There’s no prepared form for this application."}
       </p>
-      {canPrepare && <PrepareButton applicationId={application.id} label="Fill in the form" />}
+      {preparable && <PrepareButton application={application} label="Fill in the form" />}
     </div>
   );
 }
 
-function PrepareButton({ applicationId, label }: { applicationId: string; label: string }) {
+export function PrepareButton({ application, label }: { application: Application; label: string }) {
   const prepare = usePrepareApplication();
+  const work = useQueuedWork(application.id);
+  // Until the worker is done the page polls, so this flips back by itself.
+  const filling = work?.kind === "prepare" && isWorking(application, work);
   return (
     <Button
       variant="outline"
       size="sm"
-      disabled={prepare.isPending}
-      onClick={() => prepare.mutate(applicationId)}
+      disabled={prepare.isPending || filling}
+      onClick={() => prepare.mutate(application.id)}
     >
       <FileTextIcon aria-hidden />
-      {prepare.isPending ? "Queuing…" : label}
+      {prepare.isPending ? "Queuing…" : filling ? "Filling in the form…" : label}
     </Button>
   );
 }
@@ -195,7 +200,7 @@ function Prepared({
   minConfidence: number;
 }) {
   const rows = rowsOf(form, minConfidence);
-  const editable = ANSWERS_EDITABLE.includes(application.status);
+  const editable = canEditAnswers(application);
   const flagged = rows.filter((row) => row.issues.length > 0).length;
   const version = form.edited_at ?? form.prepared_at;
 
@@ -216,21 +221,18 @@ function Prepared({
             </time>
           </span>
         )}
-        <a
+        <ExternalLink
           href={form.form_url}
-          target="_blank"
-          rel="noreferrer"
           className="hover:text-foreground inline-flex items-center gap-1 underline-offset-2 hover:underline"
         >
           Open the form
           <ExternalLinkIcon className="size-3" aria-hidden />
-          <span className="sr-only">(opens in a new tab)</span>
-        </a>
+        </ExternalLink>
       </p>
       {/* A fill that stopped short (an account wall, say) can be run again; answers a person
           gave are kept. */}
-      {PREPARABLE.includes(application.status) && (
-        <PrepareButton applicationId={application.id} label="Fill in the form again" />
+      {canPrepare(application) && (
+        <PrepareButton application={application} label="Fill in the form again" />
       )}
 
       <FormBlockers form={form} rows={rows} />
@@ -355,10 +357,13 @@ function AnswerRow({
           {field.label}
         </span>
         {field.required && (
-          <span className="text-muted-foreground" aria-label="required">
-            {" "}
-            *
-          </span>
+          <>
+            <span className="text-muted-foreground" aria-hidden>
+              {" "}
+              *
+            </span>
+            <span className="sr-only"> (required)</span>
+          </>
         )}
         {field.help_text && (
           <span className="text-muted-foreground block text-xs">{field.help_text}</span>

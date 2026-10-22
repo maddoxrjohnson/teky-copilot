@@ -3,6 +3,7 @@ import { toast } from "sonner";
 
 import { api, unwrap } from "@/lib/api/client";
 
+import { invalidateApplication } from "./applications";
 import { queryKeys } from "./keys";
 
 /** LinkedIn's limit for a connection note on a paid account; free accounts get 200. */
@@ -61,11 +62,10 @@ export function useMarkSubmitted() {
       ),
     onSuccess: () => toast.success("Marked as submitted"),
     onError: (error) => toast.error("Could not mark it submitted", { description: error.message }),
-    onSettled: () =>
+    onSettled: (_data, _error, id) =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.copilot.waiting }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.applications.all }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.events.all }),
+        invalidateApplication(queryClient, id),
       ]),
   });
 }

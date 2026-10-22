@@ -40,10 +40,9 @@ describe("CopilotQueue", () => {
     const listing = within(row).getByRole("link", { name: /Open listing/ });
     expect(listing).toHaveAttribute("href", "https://app.joinhandshake.com/jobs/123456");
     expect(listing).toHaveAttribute("target", "_blank");
-    expect(within(row).getByRole("link", { name: "Resume PDF" })).toHaveAttribute(
-      "href",
-      `${API_URL}/api/resume-versions/v1/pdf`,
-    );
+    expect(
+      within(row).getByRole("link", { name: /^Resume PDF ?\(opens in a new tab\)$/ }),
+    ).toHaveAttribute("href", `${API_URL}/api/resume-versions/v1/pdf`);
     expect(within(row).getByRole("link", { name: "Junior Python Developer" })).toHaveAttribute(
       "href",
       `/applications/${ID}`,
@@ -93,7 +92,7 @@ describe("CopilotQueue", () => {
     renderWithProviders(<CopilotQueue />);
 
     await screen.findByRole("heading", { name: "Copilot queue" });
-    expect(screen.queryByRole("link", { name: "Resume PDF" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Resume PDF/ })).not.toBeInTheDocument();
   });
 
   it("reports a failed load", async () => {

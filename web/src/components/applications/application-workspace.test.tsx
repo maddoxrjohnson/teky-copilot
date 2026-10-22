@@ -1,5 +1,5 @@
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Application } from "@/lib/api/types";
 import {
@@ -7,6 +7,7 @@ import {
   makeApplication,
   makeContact,
   makeEvent,
+  makeFormAnswer,
   makeJobDetail,
   makeMasterResume,
   makePreparedForm,
@@ -119,11 +120,14 @@ describe("ApplicationWorkspace", () => {
   it("records the company's response on a submitted application", async () => {
     const { application } = seed({ status: "submitted", submitted_at: "2026-10-19T12:00:00Z" });
     const sent: unknown[] = [];
+    let current = application;
     server.use(
+      mockApi.get("/api/applications/{application_id}", () => current),
       mockApi.patch("/api/applications/{application_id}/outcome", async ({ request }) => {
         const body = (await request.json()) as { outcome: Application["outcome"] };
         sent.push(body);
-        return { ...application, outcome: body.outcome, outcome_at: "2026-10-20T12:00:00Z" };
+        current = { ...application, outcome: body.outcome, outcome_at: "2026-10-20T12:00:00Z" };
+        return current;
       }),
     );
     const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
@@ -260,6 +264,35 @@ describe("ApplicationWorkspace", () => {
     await waitFor(() => expect(withdrawn).toBe(application.id));
   });
 
+  it("stops offering a decision once a stuck application is withdrawn", async () => {
+    const { application, item } = seed({ status: "needs_human" });
+    let withdrawn = false;
+    server.use(
+      mockApi.post("/api/applications/{application_id}/withdraw", () => {
+        withdrawn = true;
+        return { ...application, status: "withdrawn" as const };
+      }),
+      mockApi.get("/api/applications/{application_id}", () => ({
+        ...application,
+        status: withdrawn ? ("withdrawn" as const) : application.status,
+      })),
+      // The backend closes the open review along with the application.
+      mockApi.get("/api/review-items", () => page(withdrawn ? [] : [item])),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Withdraw" }));
+    const dialog = await screen.findByRole("dialog", { name: "Withdraw this application?" });
+    await user.click(within(dialog).getByRole("button", { name: "Withdraw" }));
+
+    expect(
+      await screen.findByText("Nothing waiting on you: this application is withdrawn."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeDisabled();
+  });
+
   it("rejects with a note", async () => {
     const { application, item } = seed();
     let rejected: { id: string; body: unknown } | undefined;
@@ -348,6 +381,9 @@ describe("ApplicationWorkspace", () => {
     });
     let handedOff: string | undefined;
     server.use(
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        makePreparedForm({ application_id: application.id }),
+      ),
       mockApi.post("/api/applications/{application_id}/handoff", ({ params }) => {
         handedOff = String(params.application_id);
         return { application_id: application.id, queued: true };
@@ -359,6 +395,36 @@ describe("ApplicationWorkspace", () => {
 
     await waitFor(() => expect(handedOff).toBe(application.id));
     expect(await screen.findByText("Opening a window on your screen")).toBeInTheDocument();
+  });
+
+  it("fills the form in first when there's none to finish in a window", async () => {
+    const { application } = seed({
+      status: "needs_human",
+      failure_reason: "the sign-in page didn't load",
+    });
+    let prepared: string | undefined;
+    server.use(
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        apiError(404, "not_found", "PreparedForm not found"),
+      ),
+      mockApi.post(
+        "/api/applications/{application_id}/prepare",
+        ({ params }) => {
+          prepared = String(params.application_id);
+          return { application_id: application.id, queued: true };
+        },
+        202,
+      ),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    const banner = (await screen.findByText("the sign-in page didn't load")).closest(
+      "[role=status]",
+    ) as HTMLElement;
+    await user.click(await within(banner).findByRole("button", { name: "Fill in the form" }));
+    expect(screen.queryByRole("button", { name: "Finish in a window" })).not.toBeInTheDocument();
+
+    await waitFor(() => expect(prepared).toBe(application.id));
   });
 
   it("opens a stuck application on its form", async () => {
@@ -390,5 +456,130 @@ describe("ApplicationWorkspace", () => {
     );
     renderWithProviders(<ApplicationWorkspace id="123" />);
     expect(await screen.findByText("This application doesn’t exist.")).toBeInTheDocument();
+  });
+});
+
+describe("ApplicationWorkspace while Teky works", () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  async function tick(ms = 5_000) {
+    await act(() => vi.advanceTimersByTimeAsync(ms));
+  }
+
+  it("updates by itself as a stuck form is filled in again", async () => {
+    const { application, item } = seed({
+      status: "needs_human",
+      failure_reason: "1 required question without an answer",
+    });
+    const stuck = makePreparedForm({ application_id: application.id });
+    const filled = makePreparedForm({
+      application_id: application.id,
+      prepared_at: "2026-10-20T12:03:00Z",
+      unanswered: [],
+      blockers: [],
+      missing_required: [],
+      answers: [
+        ...stuck.answers,
+        makeFormAnswer({ field_key: "#sponsorship", value: "No", source: "answer_bank" }),
+      ],
+    });
+    const review = makeReviewItem({ subject_id: application.id });
+    let done = false;
+    let polls = 0;
+    server.use(
+      mockApi.get("/api/settings", () => makeAppSettings()),
+      mockApi.get("/api/applications/{application_id}", () => {
+        polls += 1;
+        return done
+          ? {
+              ...application,
+              status: "pending_review" as const,
+              failure_reason: null,
+              updated_at: "2026-10-20T12:03:00Z",
+            }
+          : application;
+      }),
+      mockApi.get("/api/applications/{application_id}/prepared", () => (done ? filled : stuck)),
+      mockApi.get("/api/review-items", () => page(done ? [review] : [item])),
+      mockApi.post(
+        "/api/applications/{application_id}/prepare",
+        () => ({ application_id: application.id, queued: true }),
+        202,
+      ),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Fill in the form again" }));
+    expect(await screen.findByRole("button", { name: "Filling in the form…" })).toBeDisabled();
+
+    // The worker is still at it: the page keeps checking but nothing has changed.
+    await tick();
+    expect(screen.getByRole("region", { name: "Blockers" })).toBeInTheDocument();
+
+    done = true;
+    await tick();
+    expect(await screen.findByText("pending review")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Blockers" })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Fill in the form again" })).toBeEnabled();
+
+    // Settled, so the polling stops.
+    const settled = polls;
+    await tick(20_000);
+    expect(polls).toBe(settled);
+  });
+
+  it("follows an ATS approval through to submitted", async () => {
+    const { application, item } = seed();
+    const steps = ["approved", "submitting", "submitted"] as const;
+    let step = -1;
+    let polls = 0;
+    server.use(
+      mockApi.get("/api/applications/{application_id}", () => {
+        polls += 1;
+        const status = step < 0 ? application.status : steps[Math.min(step, steps.length - 1)];
+        return { ...application, status, updated_at: `2026-10-20T12:0${step + 1}:00Z` };
+      }),
+      mockApi.post("/api/review-items/{item_id}/approve", () => {
+        step = 0;
+        return makeReviewItem({ ...item, status: "approved" });
+      }),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    const dialog = await screen.findByRole("dialog", { name: "Approve this application?" });
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText("approved")).toBeInTheDocument();
+
+    step = 1;
+    await tick();
+    expect(await screen.findByText("submitting")).toBeInTheDocument();
+    step = 2;
+    await tick();
+    expect(await screen.findByText("submitted")).toBeInTheDocument();
+
+    const settled = polls;
+    await tick(20_000);
+    expect(polls).toBe(settled);
+  });
+
+  it("doesn't poll an approved copilot application, which waits on the user", async () => {
+    const { application } = seed({ status: "approved", channel: "copilot" });
+    let polls = 0;
+    server.use(
+      mockApi.get("/api/applications/{application_id}", () => {
+        polls += 1;
+        return application;
+      }),
+    );
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await screen.findByRole("heading", { level: 1, name: "Backend Engineer" });
+    await tick(20_000);
+    expect(polls).toBe(1);
   });
 });

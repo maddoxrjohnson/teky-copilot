@@ -11,6 +11,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { ErrorState } from "@/components/error-state";
+import { ExternalLink } from "@/components/external-link";
 import { PeopleSection } from "@/components/people/people-section";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -19,28 +20,31 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiError, apiUrl } from "@/lib/api/client";
+import { canHandOff, canWithdraw } from "@/lib/application-actions";
 import { formatDate, formatDateTime } from "@/lib/format";
 import type { Application } from "@/lib/api/types";
-import { useApplication, useHandoffApplication } from "@/lib/queries/applications";
+import { useApplication, useHandoffApplication, usePreparedForm } from "@/lib/queries/applications";
 import { useEvents } from "@/lib/queries/events";
 import { useJob } from "@/lib/queries/jobs";
 
 import { ApplicationStatusBadge } from "./application-status-badge";
 import { channelLabel } from "./channel";
-import { FormPanel } from "./form-panel";
+import { FormPanel, PrepareButton } from "./form-panel";
 import { JobSummary } from "./job-summary";
 import { OutcomeSelect } from "./outcome-select";
 import { ResumePanel } from "./resume-panel";
 import { ReviewActions } from "./review-actions";
-import { WithdrawButton, canWithdraw } from "./withdraw-button";
+import { WithdrawButton } from "./withdraw-button";
 import { StatusTimeline } from "./status-timeline";
 
-// A stuck ATS form the user can finish by hand, say past a CAPTCHA Teky won't solve.
-function canHandOff(application: Application) {
-  return (
-    application.channel === "ats" &&
-    application.status === "needs_human" &&
-    application.submitted_at === null
+/** Finishing in a window opens the prepared form, so with none yet, fill it in first. */
+function StuckFormAction({ application }: { application: Application }) {
+  const prepared = usePreparedForm(application.id);
+  if (prepared.data === undefined) return null;
+  return prepared.data ? (
+    <HandoffButton application={application} />
+  ) : (
+    <PrepareButton application={application} label="Fill in the form" />
   );
 }
 
@@ -126,15 +130,13 @@ function Workspace({ application }: { application: Application }) {
             <>
               {application.resume_version_id && (
                 <Button variant="outline" size="sm" asChild>
-                  <a
+                  <ExternalLink
                     href={apiUrl(`/api/resume-versions/${application.resume_version_id}/pdf`)}
-                    target="_blank"
-                    rel="noreferrer"
+                    newTabHint="(opens the PDF in a new tab)"
                   >
                     <FileTextIcon aria-hidden />
                     Resume
-                    <span className="sr-only">(opens the PDF in a new tab)</span>
-                  </a>
+                  </ExternalLink>
                 </Button>
               )}
               <ReviewActions application={application} title={`${title} at ${company_name}`} />
@@ -164,7 +166,7 @@ function Workspace({ application }: { application: Application }) {
         >
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1">{application.failure_reason}</span>
-          {canHandOff(application) && <HandoffButton application={application} />}
+          {canHandOff(application) && <StuckFormAction application={application} />}
         </div>
       )}
 
