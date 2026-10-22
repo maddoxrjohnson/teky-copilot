@@ -11,8 +11,13 @@ from teky.domain.enums import ApplicationChannel, ContactKind, EmailStatus, JobS
 from teky.ingest.message import MailMessage
 from teky.llm.base import LLMUnavailable
 from teky.llm.fake import FakeLLM
+from teky.services import outside_applications
 from teky.services.jobs import upsert_company
-from teky.services.outside_applications import ApplicationEmail, import_from_email
+from teky.services.outside_applications import (
+    MAX_READ_ATTEMPTS,
+    ApplicationEmail,
+    import_from_email,
+)
 from teky.services.workflow import record_outcome
 from tests.factories import events_for, make_application, make_job
 from tests.ingest.samples import FakeMailbox
@@ -509,8 +514,9 @@ async def test_a_not_now_but_later_email_saves_the_sender_to_check_in_with(
 
     await db.refresh(app)
     assert app.outcome is ApplicationOutcome.NONE
-    assert "later_from_email" in [e.kind for e in await events_for(db, app.id)]
     [contact] = await contacts(db)
+    [event] = [e for e in await events_for(db, app.id) if e.kind == "later_from_email"]
+    assert event.payload["contact_id"] == str(contact.id)
     assert (contact.full_name, contact.title, contact.kind) == (
         "Priya Shah",
         "People Partner",
@@ -630,3 +636,164 @@ async def test_a_contact_the_user_edited_is_only_filled_in(
     # The later reply already on record stays.
     assert contact.replied_at == SENT + timedelta(days=30)
     assert (contact.check_in_on, contact.check_in_note) == (date(2027, 3, 1), NOTE)
+
+
+async def test_a_failed_confirmation_holds_back_the_rejection_that_follows_it(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    mailbox = FakeMailbox(REJECTION, mail())
+    llm = FakeLLM({"ApplicationEmail": [LLMUnavailable("overloaded"), confirmed(), rejected()]})
+
+    assert await run(sessions, mailbox, llm, settings) == []
+    # Read now, it would find no application and be marked read for good.
+    assert mailbox.fetched == ["g1"]
+    assert await db.scalar(select(func.count()).select_from(IngestedEmail)) == 0
+
+    await run(sessions, mailbox, llm, settings)
+
+    [app] = await outside_apps(db)
+    assert app.outcome is ApplicationOutcome.REJECTED
+    # When the company answered, not when Teky got round to reading it.
+    assert app.outcome_at == REJECTION.date
+
+
+class FlakyMailbox(FakeMailbox):
+    def __init__(self, *messages: MailMessage, broken: str) -> None:
+        super().__init__(*messages)
+        self.broken = broken
+
+    async def get_message(self, message_id: str) -> MailMessage:
+        if message_id == self.broken:
+            self.fetched.append(message_id)
+            raise ValueError("malformed message")
+        return await super().get_message(message_id)
+
+
+async def test_an_email_that_never_reads_is_skipped_after_a_few_runs(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    mailbox = FlakyMailbox(REJECTION, mail(), broken="g1")
+    llm = FakeLLM({"ApplicationEmail": [rejected()]})
+
+    for _ in range(MAX_READ_ATTEMPTS - 1):
+        assert await run(sessions, mailbox, llm, settings) == []
+    assert mailbox.fetched == ["g1"] * (MAX_READ_ATTEMPTS - 1)
+    failed = await db.scalar(select(IngestedEmail).where(IngestedEmail.gmail_id == "g1"))
+    assert failed is not None
+    assert failed.error == "ValueError: malformed message"
+
+    # The last try gives up on it and goes on to the next one.
+    await run(sessions, mailbox, llm, settings)
+    assert mailbox.fetched[-2:] == ["g1", "r1"]
+    await run(sessions, mailbox, llm, settings)
+    assert mailbox.fetched.count("g1") == MAX_READ_ATTEMPTS
+
+
+async def test_an_email_that_reads_on_a_later_try_is_recorded(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    mailbox = FlakyMailbox(mail(), broken="g1")
+    llm = FakeLLM({"ApplicationEmail": [confirmed()]})
+    await run(sessions, mailbox, llm, settings)
+
+    mailbox.broken = ""
+    assert len(await run(sessions, mailbox, llm, settings)) == 1
+
+    seen = await db.scalar(select(IngestedEmail).where(IngestedEmail.gmail_id == "g1"))
+    assert seen is not None
+    assert (seen.parsed_count, seen.error) == (1, None)
+    assert await run(sessions, mailbox, llm, settings) == []
+
+
+async def test_a_store_failure_stops_the_run(
+    db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def down(*args: object, **kwargs: object) -> None:
+        raise ConnectionError("database went away")
+
+    monkeypatch.setattr(outside_applications, "_store", down)
+    mailbox = FakeMailbox(REJECTION, mail())
+
+    await run(sessions, mailbox, FakeLLM({"ApplicationEmail": [confirmed()]}), settings)
+
+    assert mailbox.fetched == ["g1"]
+
+
+async def test_a_title_only_matches_on_whole_words(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    app = await submitted(db, "Engineering Manager")
+    llm = FakeLLM({"ApplicationEmail": [rejected(title="Engineer")]})
+
+    assert await run(sessions, FakeMailbox(REJECTION), llm, settings) == []
+    await db.refresh(app)
+    assert app.outcome is ApplicationOutcome.NONE
+
+
+async def test_a_title_near_two_applications_is_left_alone(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    first = await submitted(db, "Software Engineer - Payments (Remote)")
+    second = await submitted(db, "Software Engineer - Lending (Remote)")
+    llm = FakeLLM({"ApplicationEmail": [rejected(title="Software Engineer")]})
+
+    assert await run(sessions, FakeMailbox(REJECTION), llm, settings) == []
+    for app in (first, second):
+        await db.refresh(app)
+        assert app.outcome is ApplicationOutcome.NONE
+
+
+async def test_a_title_near_one_application_still_finds_it(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    app = await submitted(db, f"{TITLE} - Affirm (Remote)")
+    await submitted(db, "Data Engineer")
+    llm = FakeLLM({"ApplicationEmail": [rejected()]})
+
+    assert await run(sessions, FakeMailbox(REJECTION), llm, settings) == [app.id]
+
+
+async def test_the_answer_goes_to_the_application_still_waiting_on_one(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    again = await submitted(db)
+    # The newer one was already turned down, on another posting of the role.
+    turned_down = await submitted(db)
+    turned_down.submitted_at = SENT + timedelta(days=1)
+    await record_outcome(db, turned_down, ApplicationOutcome.REJECTED)
+    llm = FakeLLM({"ApplicationEmail": [interview()]})
+
+    assert await run(sessions, FakeMailbox(INVITE), llm, settings) == [again.id]
+
+
+async def test_a_later_email_naming_another_role_is_tied_to_no_application(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    app = await submitted(db)
+    llm = FakeLLM({"ApplicationEmail": [later(job_title="Product Design Intern")]})
+
+    await run(sessions, FakeMailbox(later_mail()), llm, settings)
+
+    assert "later_from_email" not in [e.kind for e in await events_for(db, app.id)]
+    [contact] = await contacts(db)
+    assert contact.check_in_on == date(2027, 3, 1)
+
+
+async def test_a_form_the_user_sent_from_teky_s_window_is_not_counted_again(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    job = await make_job(db, "Software Engineer I (Req 4471)", company="Affirm")
+    own = await make_application(db, job, ApplicationStatus.NEEDS_HUMAN)
+    # They closed the window before the confirmation page showed.
+    own.handed_off_at = SENT - timedelta(minutes=10)
+    await db.flush()
+
+    recorded = await run(
+        sessions, FakeMailbox(mail()), FakeLLM({"ApplicationEmail": [confirmed()]}), settings
+    )
+
+    assert recorded == []
+    assert await outside_apps(db) == []

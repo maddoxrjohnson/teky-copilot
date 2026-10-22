@@ -197,7 +197,9 @@ async def record_outcome(
     *,
     note: str | None = None,
     actor: str = "human",
+    at: datetime | None = None,
 ) -> Application:
+    """`at` is when the company answered, if not just now: an email's date, say."""
     await _lock(session, app)
     if app.status is not ApplicationStatus.SUBMITTED:
         raise NotSubmitted(app)
@@ -205,7 +207,7 @@ async def record_outcome(
     if src is outcome:
         return app
     app.outcome = outcome
-    app.outcome_at = None if outcome is ApplicationOutcome.NONE else datetime.now(UTC)
+    app.outcome_at = None if outcome is ApplicationOutcome.NONE else (at or datetime.now(UTC))
     record_event(
         session,
         EntityType.APPLICATION,

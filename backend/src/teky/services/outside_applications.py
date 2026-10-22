@@ -70,6 +70,9 @@ PHRASES = (
 )
 # Each one read costs a model call; a backlog drains over the next runs.
 MAX_PER_RUN = 50
+# An email that can't be fetched or read stops the run, so nothing after it is read out of order;
+# after this many runs in a row it's taken for one that never will be, and skipped.
+MAX_READ_ATTEMPTS = 5
 # A confirmation this close to a submit already on the role is most likely about that one:
 # Teky's own submit, or the same application confirmed by the ATS and again by LinkedIn.
 SAME_APPLICATION = timedelta(days=30)
@@ -192,32 +195,74 @@ async def import_from_email(
     async with sessionmaker() as session:
         seen = set(
             await session.scalars(
-                select(IngestedEmail.gmail_id).where(IngestedEmail.gmail_id.in_(ids))
+                select(IngestedEmail.gmail_id).where(
+                    IngestedEmail.gmail_id.in_(ids),
+                    or_(
+                        IngestedEmail.parsed_count >= 0,
+                        IngestedEmail.parsed_count <= -MAX_READ_ATTEMPTS,
+                    ),
+                )
             )
         )
     recorded: list[uuid.UUID] = []
-    # Oldest first, so an application is on record before the answer to it is read.
+    # Oldest first, so an application is on record before the answer to it is read. Anything
+    # that leaves an email unread stops the run there for the same reason: a rejection read
+    # before its confirmation finds no application and is never read again.
     for gmail_id in [i for i in reversed(ids) if i not in seen][:MAX_PER_RUN]:
         try:
             message = await mailbox.get_message(gmail_id)
             read = await read_email(message, llm=llm, model=settings.llm_model_fast)
         except LLMUnavailable:
-            # Unrecorded, so the next run asks again.
             log.warning("outside.llm_unavailable", gmail_id=gmail_id)
-            continue
-        except Exception:
+            break
+        except Exception as exc:
             log.exception("outside.read_failed", gmail_id=gmail_id)
-            continue
+            if await _read_failed(sessionmaker, gmail_id, exc):
+                continue
+            break
         try:
             async with sessionmaker() as session, session.begin():
                 app_id = await _store(session, message, read, now=now)
         except Exception:
             # Most likely the database; the email stays unrecorded and is read again next run.
             log.exception("outside.store_failed", gmail_id=gmail_id)
-            continue
+            break
         if app_id is not None:
             recorded.append(app_id)
     return recorded
+
+
+async def _read_failed(
+    sessionmaker: async_sessionmaker[AsyncSession], gmail_id: str, exc: Exception
+) -> bool:
+    """Count one more failed read; True once the email is given up on."""
+    # A failed read is kept as a negative parsed_count, so it isn't taken for a read email.
+    stmt = insert(IngestedEmail).values(
+        gmail_id=gmail_id,
+        source=JobSource.MANUAL,
+        parsed_count=-1,
+        error=f"{type(exc).__name__}: {exc}"[:500],
+    )
+    try:
+        async with sessionmaker() as session, session.begin():
+            attempts = await session.scalar(
+                stmt.on_conflict_do_update(
+                    index_elements=[IngestedEmail.gmail_id],
+                    set_={
+                        "parsed_count": IngestedEmail.parsed_count - 1,
+                        "error": stmt.excluded.error,
+                        "updated_at": func.now(),
+                    },
+                    where=IngestedEmail.parsed_count < 0,
+                ).returning(IngestedEmail.parsed_count)
+            )
+    except Exception:
+        log.exception("outside.record_failed", gmail_id=gmail_id)
+        return False
+    if attempts is None or -attempts < MAX_READ_ATTEMPTS:
+        return False
+    log.warning("outside.skipped", gmail_id=gmail_id, attempts=-attempts)
+    return True
 
 
 async def read_email(
@@ -303,17 +348,28 @@ async def _store(
                         "sender": message.sender,
                         "gmail_id": message.gmail_id,
                         "check_in_on": read.check_in_on.isoformat() if read.check_in_on else None,
+                        # What a check-in with them is about.
+                        "contact_id": str(contact.id) if contact is not None else None,
                     },
                 )
+    stmt = insert(IngestedEmail).values(
+        gmail_id=message.gmail_id,
+        source=JobSource.MANUAL,
+        received_at=message.date,
+        parsed_count=int(app is not None or contact is not None),
+    )
     await session.execute(
-        insert(IngestedEmail)
-        .values(
-            gmail_id=message.gmail_id,
-            source=JobSource.MANUAL,
-            received_at=message.date,
-            parsed_count=int(app is not None or contact is not None),
+        stmt.on_conflict_do_update(
+            index_elements=[IngestedEmail.gmail_id],
+            set_={
+                "received_at": stmt.excluded.received_at,
+                "parsed_count": stmt.excluded.parsed_count,
+                "error": None,
+                "updated_at": func.now(),
+            },
+            # Only over a read that failed before; one already read stays as it was.
+            where=IngestedEmail.parsed_count < 0,
         )
-        .on_conflict_do_nothing(index_elements=[IngestedEmail.gmail_id])
     )
     return app.id if app is not None else None
 
@@ -402,7 +458,10 @@ async def _already_known(session: AsyncSession, job: Job, at: datetime) -> bool:
 
 
 async def _teky_submitted(session: AsyncSession, company: Company, at: datetime) -> bool:
-    clicked = func.coalesce(Application.applied_at, Application.submitted_at)
+    # A hand-off's submit is the user's click in Teky's window, so it counts as Teky's too.
+    clicked = func.coalesce(
+        Application.applied_at, Application.handed_off_at, Application.submitted_at
+    )
     known = await session.scalar(
         select(Application.id)
         .join(Job, Job.id == Application.job_id)
@@ -432,22 +491,16 @@ async def _hear(
         )
         .order_by(Application.submitted_at.desc())
     )
-    candidates = [(app, job) for app, job in rows]
-    title = normalize_text(heard.title)
-    named = _named(candidates, title)
     # An interview only moves one still waiting; a rejection ends anything short of an offer.
     movable = (
         (ApplicationOutcome.NONE,)
         if heard.outcome is ApplicationOutcome.INTERVIEW
         else (ApplicationOutcome.NONE, ApplicationOutcome.INTERVIEW)
     )
-    waiting = [app for app, _ in candidates if app.outcome in movable]
-    # Without the role named, only a lone waiting application at the company is surely the one.
-    app = named[0] if named else (waiting[0] if not title and len(waiting) == 1 else None)
+    waiting = [(app, job) for app, job in rows if app.outcome in movable]
+    app = _the_one(waiting, heard.title)
     if app is None:
         log.info("outside.answer_unmatched", gmail_id=message.gmail_id, company=company.name)
-        return None
-    if app.outcome not in movable:
         return None
     await record_outcome(
         session,
@@ -455,6 +508,7 @@ async def _hear(
         heard.outcome,
         note=f"from email: {message.subject}"[:300],
         actor="email",
+        at=at,
     )
     kind = "rejection" if heard.outcome is ApplicationOutcome.REJECTED else "interview"
     record_event(
@@ -468,17 +522,22 @@ async def _hear(
     return app
 
 
-def _named(candidates: list[tuple[Application, Job]], title: str) -> list[Application]:
-    if not title:
-        return []
-    exact = [app for app, job in candidates if normalize_text(job.title) == title]
-    # ATS titles carry extras like "- Quora (Remote)" that the email drops.
+def _the_one(candidates: list[tuple[Application, Job]], title: str | None) -> Application | None:
+    """The application an email is about, when it can be told apart from the others."""
+    if not title or not normalize_text(title):
+        # Without the role named, only a lone application at the company is surely the one.
+        return candidates[0][0] if len(candidates) == 1 else None
+    wanted = normalize_text(title)
+    exact = [app for app, job in candidates if normalize_text(job.title) == wanted]
+    # ATS titles carry extras like "- Quora (Remote)" that the email drops, so a title inside
+    # the other counts, but only on whole words: "Engineer" isn't in "Engineering Manager".
     near = [
-        app
-        for app, job in candidates
-        if title in normalize_text(job.title) or normalize_text(job.title) in title
+        app for app, job in candidates if mentions(job.title, wanted) or mentions(wanted, job.title)
     ]
-    return exact or near
+    for found in (exact, near):
+        if found:
+            return found[0] if len(found) == 1 else None
+    return None
 
 
 async def _later_application(
@@ -494,11 +553,7 @@ async def _later_application(
         )
         .order_by(Application.submitted_at.desc())
     )
-    candidates = [(app, job) for app, job in rows]
-    named = _named(candidates, normalize_text(later.title))
-    if named:
-        return named[0]
-    return candidates[0][0] if candidates else None
+    return _the_one([(app, job) for app, job in rows], later.title)
 
 
 def _company_domain(domain: str, company: Company) -> bool:
