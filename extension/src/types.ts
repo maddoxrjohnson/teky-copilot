@@ -78,6 +78,38 @@ export interface JobMatch {
   confidence: number;
 }
 
+export interface ApplyButton {
+  kind: "easy_apply" | "external";
+  url: string | null;
+}
+
+export interface SentListing {
+  url: string;
+  title: string | null;
+  company: string | null;
+  location: string | null;
+  text: string | null;
+  apply: ApplyButton | null;
+  job_id: string | null;
+  confirmed: boolean;
+}
+
+export interface JobSent {
+  outcome: "sent" | "linked" | "confirm";
+  job_id: string;
+  title: string;
+  company: string;
+  fit_score: number | null;
+  confidence: number;
+  created: boolean;
+  description_saved: boolean;
+  has_description: boolean;
+  ats_linked: boolean;
+  application_id: string | null;
+  application_status: string | null;
+  rescore_queued: boolean;
+}
+
 export interface DescriptionSaved {
   job_id: string;
   chars: number;

@@ -4,11 +4,13 @@ import type {
   FillSummary,
   FormField,
   JobMatch,
+  JobSent,
   Match,
   OutreachDraft,
   PageContext,
   QueuedApplication,
   Resume,
+  SentListing,
 } from "./types";
 
 export const DEFAULT_BASE_URL = "http://localhost:8000";
@@ -55,6 +57,7 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code: string | null = null,
   ) {
     super(message);
   }
@@ -82,7 +85,10 @@ export class Api {
     } catch {
       throw new ApiError(0, `Can't reach Teky at ${this.baseUrl}. Is it running?`);
     }
-    if (!response.ok) throw new ApiError(response.status, await errorMessage(response));
+    if (!response.ok) {
+      const { message, code } = await errorBody(response);
+      throw new ApiError(response.status, message, code);
+    }
     return response;
   }
 
@@ -120,6 +126,10 @@ export class Api {
       if (error instanceof ApiError && error.status === 404) return null;
       throw error;
     }
+  }
+
+  sendListing(listing: SentListing) {
+    return this.json<JobSent>("/api/copilot/jobs", listing);
   }
 
   sendDescription(jobId: string, text: string, pageUrl: string) {
@@ -165,15 +175,18 @@ export class Api {
   }
 }
 
-async function errorMessage(response: Response): Promise<string> {
-  if (response.status === 401) return "Teky rejected the pairing token. Pair again.";
+async function errorBody(response: Response): Promise<{ message: string; code: string | null }> {
+  if (response.status === 401) {
+    return { message: "Teky rejected the pairing token. Pair again.", code: null };
+  }
   try {
-    const body = (await response.json()) as { detail?: unknown };
-    if (typeof body.detail === "string") return body.detail;
+    const body = (await response.json()) as { detail?: unknown; code?: unknown };
+    const code = typeof body.code === "string" ? body.code : null;
+    if (typeof body.detail === "string") return { message: body.detail, code };
   } catch {
     // not JSON
   }
-  return `Teky answered ${response.status}.`;
+  return { message: `Teky answered ${response.status}.`, code: null };
 }
 
 // Starlette sends a non-ASCII-safe name (one with spaces, say) as RFC 5987 filename*.

@@ -61,6 +61,24 @@ describe("what the extension's code can do", () => {
     expect(source.match(/^import .*$/gm)).toEqual(['import { clean, shown } from "./extract";']);
   });
 
+  it("reads a listing's place and apply button without pressing or following either", () => {
+    const source = read("../src/page/listing.ts");
+    const banned = [
+      /\.value\b|\.checked\b|\.files\b/,
+      /document\.cookie|localStorage|sessionStorage|indexedDB/,
+      // Selectors name "location"; the page's own location object is what mustn't be touched.
+      /\blocation\s*[.=[]|document\.location|history\.|window\.open|\.href\s*=/,
+      /\.click\(|dispatchEvent|\.focus\(/,
+      /\bfetch\(|XMLHttpRequest|sendBeacon|import\(/,
+      /setTimeout|setInterval|MutationObserver|requestAnimationFrame/,
+    ];
+    for (const pattern of banned) expect(source, `uses ${pattern}`).not.toMatch(pattern);
+    expect(source.match(/^import .*$/gm)).toEqual([
+      'import type { ApplyButton } from "../types";',
+      'import { clean, shown } from "./extract";',
+    ]);
+  });
+
   it("sends a job's description only when its button is clicked", () => {
     const source = read("../src/popup/popup.ts");
     expect(source.match(/\bsendJob\b/g)).toHaveLength(2);

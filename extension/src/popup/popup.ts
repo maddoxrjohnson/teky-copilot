@@ -1,15 +1,16 @@
-import { Api, loadSettings, saveSettings } from "../api";
+import { Api, ApiError, loadSettings, saveSettings } from "../api";
 import {
   NOTE_LIMIT,
   type AnswerSheet,
   type FormField,
-  type JobMatch,
+  type JobSent,
   type Match,
   type NoteResult,
   type OutreachDraft,
   type PageContext,
   type QueuedApplication,
   type Resume,
+  type SentListing,
 } from "../types";
 import type { NoteTarget } from "../page/note";
 import "./popup.css";
@@ -213,24 +214,88 @@ async function fillForm() {
 
 // The API's minimum; anything shorter is a teaser line, not the posting.
 const DESCRIPTION_MIN = 200;
+// How long a sent job stays the one an apply page opened from its tab is tied to.
+const REMEMBER_MS = 6 * 60 * 60 * 1000;
 
-const describeJob = (job: JobMatch) => `${job.title} — ${job.company}`;
+const describeJob = (job: { title: string; company: string }) => `${job.title} — ${job.company}`;
+
+interface SentFromTab {
+  job_id: string;
+  at: number;
+}
+
+const tabKey = (id: number) => `sent:${id}`;
+
+// LinkedIn opens a company's Apply page in a new tab, whose opener is the listing's tab.
+async function sentFromTab(): Promise<string | null> {
+  const ids = [tab?.openerTabId, tab?.id].filter((id): id is number => id !== undefined);
+  const stored = await chrome.storage.session.get(ids.map(tabKey));
+  for (const id of ids) {
+    const sent = stored[tabKey(id)] as SentFromTab | undefined;
+    if (sent && Date.now() - sent.at < REMEMBER_MS) return sent.job_id;
+  }
+  return null;
+}
+
+function sentMessage(sent: JobSent): string {
+  const job = describeJob(sent);
+  if (sent.application_id) {
+    return `Teky already has an application for ${job} (${(sent.application_status ?? "").replace(/_/g, " ")}).`;
+  }
+  if (sent.outcome === "linked") {
+    if (sent.ats_linked)
+      return `${job} is already on its company's ATS; Teky fills that form itself.`;
+    const missing = sent.has_description ? "" : " It still needs the description from the listing.";
+    return `Tied this page to ${job}. Teky looks for its form here to fill in itself.${missing}`;
+  }
+  const start = sent.created ? `Added ${job} to Teky.` : `Sent ${job} to Teky.`;
+  const scored = " It scores and tailors it now, and applies even if it scores under your bar.";
+  return start + scored;
+}
 
 async function sendJob() {
   if (!api) return;
   const listing = await inPage(() => window.tekyCopilot?.describeListing());
   if (!listing) throw new Error("Teky couldn't read this page.");
-  const { page, description } = listing;
-  if (!description || description.text.length < DESCRIPTION_MIN) {
-    throw new Error("Couldn't find the job description on this page. Open the job's own listing.");
+  const { page, location, description, apply } = listing;
+  const text = description && description.text.length >= DESCRIPTION_MIN ? description.text : null;
+  const body: SentListing = {
+    url: page.url,
+    title: page.title,
+    company: page.company,
+    location,
+    text,
+    apply,
+    job_id: await sentFromTab(),
+    confirmed: false,
+  };
+  let sent: JobSent;
+  try {
+    sent = await api.sendListing(body);
+    if (sent.outcome === "confirm") {
+      if (!confirm(`Is this page for ${describeJob(sent)}?`)) return;
+      sent = await api.sendListing({ ...body, job_id: sent.job_id, confirmed: true });
+    }
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "description_too_short") {
+      throw new Error(
+        "Couldn't find the job description on this page. Open the job's own listing.",
+      );
+    }
+    throw error;
   }
-  const job = await api.matchJob(page);
-  if (!job) throw new Error("No job waiting for a description matches this page.");
-  if (!sure(job) && !confirm(`Send this description to ${describeJob(job)}?`)) return;
-  const saved = await api.sendDescription(job.job_id, description.text, page.url);
-  say(
-    `Sent ${saved.chars.toLocaleString()} characters for ${describeJob(job)}. Teky rescores it${saved.rescore_queued ? " now" : " on its next run"}.`,
-  );
+  if (sent.outcome === "sent" && tab?.id !== undefined) {
+    const remembered: SentFromTab = { job_id: sent.job_id, at: Date.now() };
+    await chrome.storage.session.set({ [tabKey(tab.id)]: remembered });
+  }
+  const easy = apply?.kind === "easy_apply" && !sent.application_id && sent.outcome === "sent";
+  const external = apply?.kind === "external" && !sent.application_id && sent.outcome === "sent";
+  const next = easy
+    ? " You apply with Easy Apply; the copilot fills it in once you approve the application."
+    : external && !sent.ats_linked
+      ? " If Teky can't find the company's form, click Apply here and send that page too."
+      : "";
+  say(sentMessage(sent) + next);
 }
 
 async function markSubmitted() {

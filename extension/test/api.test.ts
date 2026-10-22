@@ -62,6 +62,38 @@ describe("Api", () => {
     expect(new Headers(init.headers).get("Authorization")).toBe("Bearer secret");
   });
 
+  it("sends the page the user is on and keeps the error code Teky answers with", async () => {
+    const sent = { outcome: "sent", job_id: "j1" };
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(sent))
+      .mockResolvedValueOnce(
+        Response.json({ detail: "too short", code: "description_too_short" }, { status: 422 }),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const api = new Api("http://localhost:8000", "secret");
+    const listing = {
+      url: "https://www.linkedin.com/jobs/view/1/",
+      title: "Platform Engineer",
+      company: "Brindle Systems",
+      location: "Columbus, OH",
+      text: "The posting.",
+      apply: { kind: "external" as const, url: null },
+      job_id: null,
+      confirmed: false,
+    };
+
+    await expect(api.sendListing(listing)).resolves.toEqual(sent);
+    const [url, init] = fetch.mock.calls[0] as [URL, RequestInit];
+    expect(url.toString()).toBe("http://localhost:8000/api/copilot/jobs");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual(listing);
+    await expect(api.sendListing(listing)).rejects.toMatchObject({
+      status: 422,
+      code: "description_too_short",
+    });
+  });
+
   it("won't follow a resume link off the local API", async () => {
     vi.stubGlobal("fetch", vi.fn());
     const api = new Api("http://localhost:8000", "secret");

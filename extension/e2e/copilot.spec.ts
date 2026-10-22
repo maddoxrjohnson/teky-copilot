@@ -290,7 +290,8 @@ test("sends the description of the listing the user has open, only when they cli
   const popup = await pages.popup(tab);
   await connect(popup, token);
 
-  // Matched by title and company alone, so it asks first.
+  // Not a board's listing, so it's taken for the company's own page for a job Teky has, and
+  // matched by title and company alone, so it asks first.
   const asked = new Promise<string>((done) =>
     popup.once("dialog", (dialog) => {
       done(dialog.message());
@@ -298,8 +299,8 @@ test("sends the description of the listing the user has open, only when they cli
     }),
   );
   await popup.getByRole("button", { name: "Send this job to Teky" }).click();
-  expect(await asked).toBe(`Send this description to ${WAITING_JOB} — ${WAITING_COMPANY}?`);
-  await expect(popup.locator("#message")).toContainText(`for ${WAITING_JOB}`);
+  expect(await asked).toBe(`Is this page for ${WAITING_JOB} — ${WAITING_COMPANY}?`);
+  await expect(popup.locator("#message")).toContainText(`Tied this page to ${WAITING_JOB}`);
 
   const detail = await api<{ description: string | null; description_source: string | null }>(
     request,
