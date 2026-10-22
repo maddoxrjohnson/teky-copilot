@@ -290,7 +290,12 @@
         step.querySelector("[data-automation-id=click_filter]").addEventListener("click", send);
       }
 
-      function renderOwnSignIn(form) {
+      function renderOwnSignIn(form, loaded = false) {
+        if (!loaded) {
+          // CVS's page shows only its banner and a spinner for a few seconds first.
+          app.innerHTML = `<div class="banner"></div><div class="spinner"></div>`;
+          return setTimeout(() => renderOwnSignIn(form, true), 3000);
+        }
         app.innerHTML = `<div data-automation-id="signInPage"><div id="own"></div></div>`;
         const box = app.querySelector("#own");
         if (!form) {
@@ -301,7 +306,7 @@
               <button data-automation-id="SignInWithEmailButton">Sign in with email</button>
             </div>`;
           box.querySelector("[data-automation-id=SignInWithEmailButton]").addEventListener("click", () =>
-            renderOwnSignIn(true),
+            renderOwnSignIn(true, true),
           );
           return;
         }
@@ -326,7 +331,7 @@
           const answer = await api("signin", { email, password: read("password") });
           state.errors = answer.error ? [answer.error] : [];
           if (answer.verify) state.notice = "Verify your account before you sign in.";
-          if (answer.error || answer.verify) return renderOwnSignIn(true);
+          if (answer.error || answer.verify) return renderOwnSignIn(true, true);
           sessionStorage.setItem("signedIn", email);
           app.innerHTML = `<div data-automation-id="candidateHome"><h2>Welcome back</h2><p>Find your next job.</p></div>`;
         };

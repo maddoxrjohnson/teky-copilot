@@ -126,12 +126,29 @@ NO_ANSWER = "Workday gave no answer"
 OWN_SIGN_IN = "Workday went back to its sign-in choices"
 # Signed in, on a page that's neither a sign-in nor the application.
 LEFT = "left"
-_GONE_S = 2.0
+# Long enough for a page between two others, which can show a spinner for seconds.
+_GONE_S = 8.0
+_SPINNER = (
+    '[data-automation-id*="oading" i]:visible, [role="progressbar"]:visible, '
+    '[aria-busy="true"]:visible'
+)
 _STEP_TITLE_JS = """el => {
   const labels = [...el.querySelectorAll("label")].map((l) => l.textContent.trim());
   const named = labels.filter((t) => t && !/^(current )?step \\d+ of \\d+$/i.test(t));
   return named[named.length - 1] || el.textContent.trim();
 }"""
+# The active step's title, if any, and whether a sign-in box shows.
+_STEP_NOW_JS = (
+    """() => {
+  const shown = (sel) => [...document.querySelectorAll(sel)].find((el) => el.checkVisibility());
+  const step = shown('[data-automation-id="progressBarActiveStep"]');
+  const title = """
+    + _STEP_TITLE_JS
+    + """;
+  const auth = shown('[data-automation-id="signInContent"]');
+  return { title: step ? title(step) : null, auth: !!auth };
+}"""
+)
 # Whether the page says this itself: not in the posting's description, and not in a question
 # like "Have you already applied to us in the last six months?".
 _SAYS_JS = """(source) => {
@@ -398,10 +415,12 @@ class WorkdayAdapter(GenericAdapter):
         gone_since: float | None = None
         while True:
             with contextlib.suppress(PlaywrightError):
-                if await self._on_step(page):
+                # Signed in to a job already applied for counts too; fields() says so.
+                if await self._on_step(page) or await page.get_by_text(_APPLIED_WORDS).count():
                     break
-                # No sign-in box and no application under it: signed in, somewhere else.
-                if await page.locator(_AUTH).count() or await page.locator(_STEP).count():
+                # No sign-in box and no application under it, with nothing still loading:
+                # signed in, somewhere else.
+                if await page.locator(f"{_AUTH}, {_STEP}, {_SPINNER}").count():
                     gone_since = None
                 elif gone_since is None:
                     gone_since = loop.time()
@@ -413,8 +432,9 @@ class WorkdayAdapter(GenericAdapter):
                 return NO_ANSWER
             await asyncio.sleep(0.25)
         # Signed in either way; if the first page never finishes drawing, fields() says so.
-        with contextlib.suppress(StepError):
-            await self._step_ready(page)
+        with contextlib.suppress(StepError, PlaywrightError):
+            if await self._on_step(page):
+                await self._step_ready(page)
         return "in"
 
     async def _auth_answer(self, page: Page) -> str | None:
@@ -460,9 +480,11 @@ class WorkdayAdapter(GenericAdapter):
             await self.open(page, self._entry)
 
     async def _on_step(self, page: Page) -> bool:
-        if not await page.locator(_STEP).count() or await page.locator(_AUTH).count():
+        # Read in one go: Workday can swap the whole page between two separate looks at it.
+        seen = await page.evaluate(_STEP_NOW_JS)
+        if seen["title"] is None or seen["auth"]:
             return False
-        return not await self._at_sign_in_step(page)
+        return not _SIGN_IN_STEP.search(clean(seen["title"]))
 
     async def _step_ready(self, page: Page) -> None:
         """Waits for the page under the progress bar, which Workday draws seconds after it:
