@@ -607,6 +607,56 @@
         }
       }
     },
+    "/api/jobs/rescore": {
+      "post": {
+        "tags": ["jobs"],
+        "summary": "Post Rescore",
+        "description": "Score the open jobs again, say after editing profile.yaml or preferences.yaml.",
+        "operationId": "post_rescore_api_jobs_rescore_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RescoreQueued"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs/{job_id}": {
       "get": {
         "tags": ["jobs"],
@@ -8198,6 +8248,21 @@
           "company_name"
         ],
         "title": "RecipientOut"
+      },
+      "RescoreQueued": {
+        "properties": {
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          },
+          "queued": {
+            "type": "boolean",
+            "title": "Queued"
+          }
+        },
+        "type": "object",
+        "required": ["jobs", "queued"],
+        "title": "RescoreQueued"
       },
       "ResponseBucket": {
         "properties": {

@@ -76,3 +76,8 @@ class RecheckQueued(BaseModel):
     companies: int
     # False when an ingest run was already queued or running; it picks the jobs up all the same.
     queued: bool
+
+
+class RescoreQueued(BaseModel):
+    jobs: int
+    queued: bool

@@ -180,3 +180,16 @@ async def recheck_waiting(session: AsyncSession) -> tuple[int, int]:
     )
     await session.execute(update(Job).where(Job.id.in_(job_ids)).values(fit_score=None))
     return len(job_ids), len(companies.all())
+
+
+async def rescore_open(session: AsyncSession) -> int:
+    """Score every open job not applied to again on the next ingest, as after a change to the
+    profile or preferences the scorer reads. How many."""
+    job_ids = list(
+        await session.scalars(
+            select(Job.id).where(Job.closed_at.is_(None), Job.fit_score.is_not(None), unapplied())
+        )
+    )
+    if job_ids:
+        await session.execute(update(Job).where(Job.id.in_(job_ids)).values(fit_score=None))
+    return len(job_ids)

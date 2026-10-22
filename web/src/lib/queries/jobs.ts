@@ -51,3 +51,21 @@ export function useRecheckJobs() {
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.jobs.all }),
   });
 }
+
+/** Score every open job not applied to again, after a change to the profile or preferences. */
+export function useRescoreJobs() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/api/jobs/rescore")),
+    onSuccess: ({ jobs }) => {
+      if (jobs === 0) toast.info("No open job to rescore");
+      else
+        toast.success(`Rescoring ${jobs} ${jobs === 1 ? "job" : "jobs"}`, {
+          description: "New scores show up over the next few minutes.",
+        });
+    },
+    onError: (error) => toast.error("Couldn’t start the rescore", { description: error.message }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.jobs.all }),
+  });
+}

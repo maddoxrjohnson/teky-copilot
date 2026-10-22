@@ -229,4 +229,21 @@ describe("JobsBrowser", () => {
     await waitFor(() => expect(rechecked).toBe(true));
     expect(await screen.findByText("Re-checking 132 jobs")).toBeInTheDocument();
   });
+
+  it("rescores the open jobs on request", async () => {
+    serveJobs(1);
+    let rescored = false;
+    server.use(
+      mockApi.post("/api/jobs/rescore", () => {
+        rescored = true;
+        return { jobs: 197, queued: true };
+      }),
+    );
+    const { user } = renderWithProviders(<JobsBrowser />);
+
+    await user.click(await screen.findByRole("button", { name: "Rescore jobs" }));
+
+    await waitFor(() => expect(rescored).toBe(true));
+    expect(await screen.findByText("Rescoring 197 jobs")).toBeInTheDocument();
+  });
 });

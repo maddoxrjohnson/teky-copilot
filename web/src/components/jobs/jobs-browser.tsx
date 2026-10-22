@@ -31,7 +31,7 @@ import { formatDate } from "@/lib/format";
 import { usePageParam } from "@/lib/hooks/use-page-param";
 import { useSetSearchParams } from "@/lib/hooks/use-set-search-params";
 import { useCompanyNames } from "@/lib/queries/companies";
-import { useJobs, useRecheckJobs } from "@/lib/queries/jobs";
+import { useJobs, useRecheckJobs, useRescoreJobs } from "@/lib/queries/jobs";
 
 import { AddDescriptionDialog, needsDescription } from "./add-description";
 import { FitScore } from "./fit-score";
@@ -162,6 +162,7 @@ export function JobsBrowser() {
             Clear filters
           </Button>
         )}
+        <RescoreButton />
       </form>
 
       {waiting && (
@@ -326,6 +327,24 @@ function RecheckButton() {
     <Button variant="outline" onClick={() => recheck.mutate()} disabled={recheck.isPending}>
       <RefreshCwIcon aria-hidden className={recheck.isPending ? "animate-spin" : undefined} />
       Re-check company sites
+    </Button>
+  );
+}
+
+// For after an edit to profile.yaml or preferences.yaml: scores are only worked out once.
+function RescoreButton() {
+  const rescore = useRescoreJobs();
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      className="ml-auto"
+      onClick={() => rescore.mutate()}
+      disabled={rescore.isPending}
+      title="After you change your profile or preferences"
+    >
+      <RefreshCwIcon aria-hidden className={rescore.isPending ? "animate-spin" : undefined} />
+      Rescore jobs
     </Button>
   );
 }

@@ -10,10 +10,22 @@ from teky.api.deps import QueueDep, SessionDep
 from teky.api.errors import NotFound, get_or_404
 from teky.api.pagination import Limit, Offset, paginate
 from teky.api.schemas.common import Page
-from teky.api.schemas.jobs import DescriptionIn, JobDetail, JobOut, RecheckQueued, RoleApplication
+from teky.api.schemas.jobs import (
+    DescriptionIn,
+    JobDetail,
+    JobOut,
+    RecheckQueued,
+    RescoreQueued,
+    RoleApplication,
+)
 from teky.db.models import Job
 from teky.domain.enums import DescriptionSource
-from teky.services.descriptions import recheck_waiting, set_description, waiting_for_description
+from teky.services.descriptions import (
+    recheck_waiting,
+    rescore_open,
+    set_description,
+    waiting_for_description,
+)
 from teky.services.workflow import role_applications
 from teky.worker.queue import enqueue_ingest_now, enqueue_rescore
 
@@ -61,6 +73,15 @@ async def post_recheck(session: SessionDep, queue: QueueDep) -> RecheckQueued:
     await session.commit()
     queued = await enqueue_ingest_now(queue) if jobs else False
     return RecheckQueued(jobs=jobs, companies=companies, queued=queued)
+
+
+@router.post("/rescore", status_code=202)
+async def post_rescore(session: SessionDep, queue: QueueDep) -> RescoreQueued:
+    """Score the open jobs again, say after editing profile.yaml or preferences.yaml."""
+    jobs = await rescore_open(session)
+    await session.commit()
+    queued = await enqueue_ingest_now(queue) if jobs else False
+    return RescoreQueued(jobs=jobs, queued=queued)
 
 
 @router.get("/{job_id}")

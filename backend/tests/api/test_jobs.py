@@ -270,3 +270,23 @@ async def test_recheck_with_nothing_waiting_queues_nothing(
     resp = await client.post("/api/jobs/recheck")
     assert resp.json() == {"jobs": 0, "companies": 0, "queued": False}
     assert queue.jobs == {}
+
+
+async def test_rescore_scores_open_jobs_not_applied_to_again(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue
+) -> None:
+    scored = await make_job(db, "Platform Engineer", fit_score=0.4, description=DESCRIPTION)
+    waiting = await waiting_job(db, "Data Engineer")
+    applied = await make_job(db, "Backend Engineer", fit_score=0.9, description=DESCRIPTION)
+    await make_application(db, applied)
+    closed = await make_job(db, "SRE", fit_score=0.7, closed=True)
+
+    resp = await client.post("/api/jobs/rescore")
+
+    assert resp.status_code == 202
+    assert resp.json() == {"jobs": 2, "queued": True}
+    assert list(queue.jobs) == ["ingest_now"]
+    for job in (scored, waiting, applied, closed):
+        await db.refresh(job)
+    assert (scored.fit_score, waiting.fit_score) == (None, None)
+    assert (applied.fit_score, closed.fit_score) == (0.9, 0.7)
