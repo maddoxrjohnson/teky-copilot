@@ -244,6 +244,9 @@ describe("FormPanel", () => {
     expect(screen.queryByRole("button", { name: /Edit the answer/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(row("Why Acme?")).toHaveTextContent("I like rockets.");
+    expect(
+      screen.queryByRole("button", { name: "Fill in the form again" }),
+    ).not.toBeInTheDocument();
   });
 
   it("offers to fill in a form that hasn't been prepared", async () => {
@@ -267,5 +270,25 @@ describe("FormPanel", () => {
     await user.click(screen.getByRole("button", { name: "Fill in the form" }));
     await waitFor(() => expect(prepared).toBe(app.id));
     expect(await screen.findByText("Filling in the form")).toBeInTheDocument();
+  });
+
+  it("fills in a form that stopped short again", async () => {
+    const { app } = seed({ application: { status: "needs_human" } });
+    let prepared: string | undefined;
+    server.use(
+      mockApi.post(
+        "/api/applications/{application_id}/prepare",
+        ({ params }) => {
+          prepared = String(params.application_id);
+          return { application_id: prepared, queued: true };
+        },
+        202,
+      ),
+    );
+    const { user } = renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    await user.click(screen.getByRole("button", { name: "Fill in the form again" }));
+    await waitFor(() => expect(prepared).toBe(app.id));
   });
 });

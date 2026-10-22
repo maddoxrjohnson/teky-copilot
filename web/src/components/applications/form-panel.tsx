@@ -108,8 +108,6 @@ function DryRunBanner({ company }: { company: string }) {
 }
 
 function NotPrepared({ application }: { application: Application }) {
-  const prepare = usePrepareApplication();
-
   if (application.channel !== "ats") {
     return (
       <p className="text-muted-foreground text-sm">
@@ -125,18 +123,23 @@ function NotPrepared({ application }: { application: Application }) {
           ? "Teky hasn’t filled in the application form yet."
           : "There’s no prepared form for this application."}
       </p>
-      {canPrepare && (
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={prepare.isPending}
-          onClick={() => prepare.mutate(application.id)}
-        >
-          <FileTextIcon aria-hidden />
-          {prepare.isPending ? "Queuing…" : "Fill in the form"}
-        </Button>
-      )}
+      {canPrepare && <PrepareButton applicationId={application.id} label="Fill in the form" />}
     </div>
+  );
+}
+
+function PrepareButton({ applicationId, label }: { applicationId: string; label: string }) {
+  const prepare = usePrepareApplication();
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={prepare.isPending}
+      onClick={() => prepare.mutate(applicationId)}
+    >
+      <FileTextIcon aria-hidden />
+      {prepare.isPending ? "Queuing…" : label}
+    </Button>
   );
 }
 
@@ -224,6 +227,11 @@ function Prepared({
           <span className="sr-only">(opens in a new tab)</span>
         </a>
       </p>
+      {/* A fill that stopped short (an account wall, say) can be run again; answers a person
+          gave are kept. */}
+      {PREPARABLE.includes(application.status) && (
+        <PrepareButton applicationId={application.id} label="Fill in the form again" />
+      )}
 
       <FormBlockers form={form} rows={rows} />
       {form.blockers.length === 0 && flagged === 0 && application.status === "pending_review" && (
