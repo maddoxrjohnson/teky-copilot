@@ -4,8 +4,9 @@ import { ExternalLinkIcon, FileTextIcon } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
-import { ErrorState } from "@/components/error-state";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { ErrorState } from "@/components/error-state";
+import { ExternalLink } from "@/components/external-link";
 import { PlatformBadge } from "@/components/jobs/platform-badge";
 import { Button } from "@/components/ui/button";
 import type { CopilotQueued } from "@/lib/api/types";
@@ -73,18 +74,17 @@ function QueuedRow({ item }: { item: CopilotQueued }) {
       </div>
       <div className="flex flex-wrap gap-2">
         <Button asChild size="sm" variant="outline">
-          <a href={job.url} target="_blank" rel="noreferrer">
+          <ExternalLink href={job.url}>
             <ExternalLinkIcon aria-hidden />
             Open listing
-            <span className="sr-only"> (opens in a new tab)</span>
-          </a>
+          </ExternalLink>
         </Button>
         {item.resume_pdf_url && (
           <Button asChild size="sm" variant="outline">
-            <a href={apiUrl(item.resume_pdf_url)} target="_blank" rel="noreferrer">
+            <ExternalLink href={apiUrl(item.resume_pdf_url)}>
               <FileTextIcon aria-hidden />
               Resume PDF
-            </a>
+            </ExternalLink>
           </Button>
         )}
         <Button size="sm" disabled={submit.isPending} onClick={() => setConfirming(true)}>

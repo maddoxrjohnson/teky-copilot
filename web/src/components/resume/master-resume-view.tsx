@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { createContext, useContext, useId, useState, type ReactNode } from "react";
 
 import { ErrorState } from "@/components/error-state";
+import { ExternalLink } from "@/components/external-link";
 import { FactText } from "@/components/resume/fact-text";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Fact, MasterResume } from "@/lib/api/types";
@@ -83,15 +84,9 @@ function Resume({ resume }: { resume: MasterResume }) {
           {contact.phone && <span>{contact.phone}</span>}
           {contact.location && <span>{contact.location}</span>}
           {contact.links.map((link) => (
-            <a
-              key={link.url}
-              href={link.url}
-              target="_blank"
-              rel="noreferrer"
-              className="hover:underline"
-            >
+            <ExternalLink key={link.url} href={link.url} className="hover:underline">
               {link.label}
-            </a>
+            </ExternalLink>
           ))}
         </p>
       </header>
@@ -120,14 +115,9 @@ function Resume({ resume }: { resume: MasterResume }) {
               id={project.id}
               title={
                 project.link ? (
-                  <a
-                    href={project.link.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="hover:underline"
-                  >
+                  <ExternalLink href={project.link.url} className="hover:underline">
                     {project.name}
-                  </a>
+                  </ExternalLink>
                 ) : (
                   project.name
                 )

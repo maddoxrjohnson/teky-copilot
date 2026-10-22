@@ -3,6 +3,7 @@
 import { ExternalLinkIcon } from "lucide-react";
 import Link from "next/link";
 
+import { ExternalLink } from "@/components/external-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -51,11 +52,10 @@ export function ResumePanel({ versionId, events }: { versionId: string | null; e
           <Link href={`/resume?version=${versionId}`}>View on master resume</Link>
         </Button>
         <Button variant="ghost" size="sm" asChild>
-          <a href={pdfUrl} target="_blank" rel="noreferrer">
+          <ExternalLink href={pdfUrl}>
             <ExternalLinkIcon aria-hidden />
             Open PDF
-            <span className="sr-only">(opens in a new tab)</span>
-          </a>
+          </ExternalLink>
         </Button>
       </div>
 

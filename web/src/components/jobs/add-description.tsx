@@ -4,6 +4,7 @@ import { ExternalLinkIcon, FileTextIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 
+import { ExternalLink } from "@/components/external-link";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -64,16 +65,13 @@ export function AddDescriptionForm({ job, onSaved }: { job: Job; onSaved?: () =>
           <FitScore score={job.fit_score} />
         </div>
         {/* A plain link: the user opens the listing; Teky never fetches the board itself. */}
-        <a
+        <ExternalLink
           href={job.apply_url}
-          target="_blank"
-          rel="noreferrer"
           className="inline-flex items-center gap-1 font-medium underline underline-offset-3"
         >
           Open listing
           <ExternalLinkIcon aria-hidden className="size-3.5" />
-          <span className="sr-only">(opens in a new tab)</span>
-        </a>
+        </ExternalLink>
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor={id}>Job description</Label>

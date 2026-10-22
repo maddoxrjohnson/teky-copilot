@@ -1,5 +1,6 @@
 import { ExternalLinkIcon } from "lucide-react";
 
+import { ExternalLink } from "@/components/external-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { JobDetail } from "@/lib/api/types";
@@ -35,11 +36,10 @@ export function JobSummary({ job }: { job: JobDetail }) {
         )}
       </dl>
       <Button variant="outline" size="sm" asChild>
-        <a href={job.apply_url} target="_blank" rel="noreferrer">
+        <ExternalLink href={job.apply_url}>
           <ExternalLinkIcon aria-hidden />
           View posting
-          <span className="sr-only">(opens in a new tab)</span>
-        </a>
+        </ExternalLink>
       </Button>
       {job.description && (
         <details className="group text-sm">

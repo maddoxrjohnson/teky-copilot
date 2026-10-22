@@ -12,6 +12,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { ExternalLink } from "@/components/external-link";
 import { OutreachStatusBadge, kindLabels } from "@/components/outreach/badges";
 import { Button } from "@/components/ui/button";
 import {
@@ -197,26 +198,14 @@ function ContactRow({
           )}
           {contact.linkedin_url && (
             // Only a link for the user to open; Teky never fetches LinkedIn itself.
-            <a
-              href={contact.linkedin_url}
-              target="_blank"
-              rel="noreferrer"
-              className="hover:underline"
-            >
+            <ExternalLink href={contact.linkedin_url} className="hover:underline">
               LinkedIn
-              <span className="sr-only"> (opens in a new tab)</span>
-            </a>
+            </ExternalLink>
           )}
           {contact.source_url && (
-            <a
-              href={contact.source_url}
-              target="_blank"
-              rel="noreferrer"
-              className="hover:underline"
-            >
+            <ExternalLink href={contact.source_url} className="hover:underline">
               Source
-              <span className="sr-only"> (opens in a new tab)</span>
-            </a>
+            </ExternalLink>
           )}
         </p>
         {contact.check_in_on && (

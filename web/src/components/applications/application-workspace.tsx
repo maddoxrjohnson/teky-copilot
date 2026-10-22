@@ -11,6 +11,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { ErrorState } from "@/components/error-state";
+import { ExternalLink } from "@/components/external-link";
 import { PeopleSection } from "@/components/people/people-section";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -137,15 +138,13 @@ function Workspace({ application }: { application: Application }) {
             <>
               {application.resume_version_id && (
                 <Button variant="outline" size="sm" asChild>
-                  <a
+                  <ExternalLink
                     href={apiUrl(`/api/resume-versions/${application.resume_version_id}/pdf`)}
-                    target="_blank"
-                    rel="noreferrer"
+                    newTabHint="(opens the PDF in a new tab)"
                   >
                     <FileTextIcon aria-hidden />
                     Resume
-                    <span className="sr-only">(opens the PDF in a new tab)</span>
-                  </a>
+                  </ExternalLink>
                 </Button>
               )}
               <ReviewActions application={application} title={`${title} at ${company_name}`} />

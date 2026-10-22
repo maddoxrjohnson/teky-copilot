@@ -28,14 +28,13 @@ describe("JobDetailView", () => {
 
     expect(await screen.findByRole("heading", { name: "Platform Engineer" })).toBeInTheDocument();
     expect(screen.getByText("You will own the deploy pipeline.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Initech" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /^Initech ?\(opens in a new tab\)$/ })).toHaveAttribute(
       "href",
       "https://acme.example/careers",
     );
-    expect(screen.getByRole("link", { name: /View on LinkedIn/ })).toHaveAttribute(
-      "href",
-      "https://linkedin.com/jobs/view/123",
-    );
+    expect(
+      screen.getByRole("link", { name: /^View ?on LinkedIn ?\(opens in a new tab\)$/ }),
+    ).toHaveAttribute("href", "https://linkedin.com/jobs/view/123");
   });
 
   it("creates an application for the job", async () => {

@@ -12,6 +12,7 @@ import {
 import { useId, useState, type FormEvent } from "react";
 
 import { ErrorState } from "@/components/error-state";
+import { ExternalLink } from "@/components/external-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -221,16 +222,13 @@ function Prepared({
             </time>
           </span>
         )}
-        <a
+        <ExternalLink
           href={form.form_url}
-          target="_blank"
-          rel="noreferrer"
           className="hover:text-foreground inline-flex items-center gap-1 underline-offset-2 hover:underline"
         >
           Open the form
           <ExternalLinkIcon className="size-3" aria-hidden />
-          <span className="sr-only">(opens in a new tab)</span>
-        </a>
+        </ExternalLink>
       </p>
       {/* A fill that stopped short (an account wall, say) can be run again; answers a person
           gave are kept. */}
