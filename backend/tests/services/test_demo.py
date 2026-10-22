@@ -14,6 +14,7 @@ from teky.db.models import (
     Contact,
     Event,
     Job,
+    OAuthCredential,
     OutreachDraft,
     PreparedForm,
     ResumeVersion,
@@ -235,3 +236,27 @@ async def test_refuses_to_seed_prod(db: AsyncSession, demo_settings: Settings) -
     with pytest.raises(DemoRefused):
         await seed_demo(db, prod)
     assert await db.scalar(select(func.count()).select_from(Job)) == 0
+
+
+async def test_refuses_a_database_with_a_mailbox_unless_it_is_a_scratch_one(
+    db: AsyncSession, demo_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The test database ends in _test; pretend it's the real one.
+    monkeypatch.setattr(demo, "SCRATCH_SUFFIXES", ("_demo",))
+    db.add(OAuthCredential(provider="gmail", encrypted_token=b"token"))
+    await db.flush()
+
+    with pytest.raises(DemoRefused, match="connected mailbox"):
+        await seed_demo(db, demo_settings)
+    assert await db.scalar(select(func.count()).select_from(Job)) == 0
+
+    monkeypatch.setattr(demo, "SCRATCH_SUFFIXES", ("_demo", "_test"))
+    assert await seed_demo(db, demo_settings)
+
+
+async def test_seeds_a_database_that_holds_nothing_real(
+    db: AsyncSession, demo_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # compose.demo.yaml seeds a fresh database called plain "teky".
+    monkeypatch.setattr(demo, "SCRATCH_SUFFIXES", ("_demo",))
+    assert await seed_demo(db, demo_settings)
