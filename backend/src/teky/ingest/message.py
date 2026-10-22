@@ -23,6 +23,11 @@ class MailMessage:
         return self.sender.rpartition("@")[2].lower()
 
     @property
+    def gmail_url(self) -> str:
+        """The message in Gmail's web app, for a job with no link of its own."""
+        return f"https://mail.google.com/mail/u/0/#all/{self.gmail_id}"
+
+    @property
     def plain_text(self) -> str:
         """The text part, or the HTML one with its tags taken out when there's no text part."""
         return self.text or _TAGS.sub(" ", self.html or "")

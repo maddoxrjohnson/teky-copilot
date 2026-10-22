@@ -26,7 +26,7 @@ from teky.domain.applications import ApplicationOutcome, ApplicationStatus
 from teky.domain.contacts import contact_key
 from teky.domain.enums import ApplicationChannel, ContactKind, EmailStatus, EntityType, JobSource
 from teky.domain.jobs import JobPosting, normalize_company_name, normalize_text
-from teky.ingest.gmail import Mailbox
+from teky.ingest.gmail import Mailbox, quote_label
 from teky.ingest.message import MailMessage
 from teky.llm.base import LLM, LLMError, LLMUnavailable
 from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
@@ -168,14 +168,8 @@ class Later:
     note: str | None
 
 
-def mail_url(gmail_id: str) -> str:
-    return f"https://mail.google.com/mail/u/0/#all/{gmail_id}"
-
-
 def outside_query(settings: Settings, lookback_days: int) -> str:
-    label = settings.gmail_alert_label
-    if any(ch.isspace() for ch in label):
-        label = f'"{label}"'
+    label = quote_label(settings.gmail_alert_label)
     phrases = " OR ".join(f'"{phrase}"' for phrase in PHRASES)
     return f"newer_than:{lookback_days}d -label:{label} -from:me ({phrases})"
 
@@ -387,7 +381,7 @@ async def _record(
         log.info("outside.teky_submit", gmail_id=message.gmail_id, company_id=str(company.id))
         return None
     if job is None:
-        url = mail_url(message.gmail_id)
+        url = message.gmail_url
         job = await upsert_job_from_source(
             session,
             JobPosting(

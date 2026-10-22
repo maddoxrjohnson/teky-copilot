@@ -142,10 +142,13 @@ def backoff(attempt: int) -> float:
     return delay / 2 + random.uniform(0, delay / 2)
 
 
+def quote_label(label: str) -> str:
+    # Gmail search reads a bare space as the end of the label name.
+    return f'"{label}"' if any(ch.isspace() for ch in label) else label
+
+
 def alert_query(settings: Settings) -> str:
-    label = settings.gmail_alert_label
-    if any(ch.isspace() for ch in label):
-        label = f'"{label}"'
+    label = quote_label(settings.gmail_alert_label)
     return f"label:{label} newer_than:{settings.gmail_lookback_days}d"
 
 

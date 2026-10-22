@@ -109,7 +109,7 @@ def _parse_match(message: MailMessage, title: str, company: str) -> JobPosting |
         # A sponsored match links only through an ad click, so there's no job key to keep.
         ident = "|".join((company, title, found.location or "")).casefold()
         external_id = "match-" + hashlib.sha256(ident.encode()).hexdigest()[:24]
-        url = f"https://mail.google.com/mail/u/0/#all/{message.gmail_id}"
+        url = message.gmail_url
     return build_posting(
         message, source=SOURCE, external_id=external_id, url=url, title=title, found=found
     )

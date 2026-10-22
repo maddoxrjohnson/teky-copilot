@@ -17,6 +17,7 @@ from teky.services.outside_applications import (
     MAX_READ_ATTEMPTS,
     ApplicationEmail,
     import_from_email,
+    outside_query,
 )
 from teky.services.workflow import record_outcome
 from tests.factories import events_for, make_application, make_job
@@ -797,3 +798,8 @@ async def test_a_form_the_user_sent_from_teky_s_window_is_not_counted_again(
 
     assert recorded == []
     assert await outside_apps(db) == []
+
+
+def test_a_label_with_a_space_is_quoted_in_the_search(settings: Settings) -> None:
+    spaced = settings.model_copy(update={"gmail_alert_label": "job alerts"})
+    assert outside_query(spaced, 30).startswith('newer_than:30d -label:"job alerts" -from:me (')
