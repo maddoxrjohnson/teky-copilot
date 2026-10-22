@@ -37,5 +37,9 @@ declare global {
   }
 }
 
-// A second click reuses the first injection, so its highlights can still be cleared.
-window.tekyCopilot ??= copilot;
+// A second click reuses the first injection, so its highlights can still be cleared. An element
+// with id="tekyCopilot" also shows up as window.tekyCopilot, so only an object with our functions
+// counts, and ours goes on as an own property that shadows the element.
+if (typeof window.tekyCopilot?.extract !== "function") {
+  Object.defineProperty(window, "tekyCopilot", { value: copilot, configurable: true });
+}
