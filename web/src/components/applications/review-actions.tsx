@@ -4,16 +4,9 @@ import { CheckIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RejectDialog } from "@/components/review/reject-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import type { Application } from "@/lib/api/types";
 import { humanize } from "@/lib/format";
 import { TAILORABLE, useTailorApplication } from "@/lib/queries/applications";
@@ -95,61 +88,50 @@ export function ReviewActions({ application, title }: { application: Application
               : null)}
       </p>
 
-      <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent onCloseAutoFocus={keepFocusHere}>
-          <DialogHeader>
-            <DialogTitle>Approve this application?</DialogTitle>
-            <DialogDescription>
-              {application.channel === "copilot"
-                ? `This moves ${title} to the copilot queue. You fill it in with the extension and submit it yourself.`
-                : settings.data?.apply_dry_run === false || live
-                  ? `This clears ${title} to be submitted through the employer’s ATS, with the tailored resume and answers shown here.`
-                  : `Teky fills in ${title} on the employer’s ATS with the tailored resume and answers shown here, then stops before submitting (dry run).`}
-            </DialogDescription>
-          </DialogHeader>
-          {canGoLive && (
-            <label className="flex items-start gap-2 rounded-md border p-3 text-sm">
-              <input
-                type="checkbox"
-                checked={forReal}
-                onChange={(event) => setForReal(event.target.checked)}
-                className="accent-primary mt-0.5 size-4"
-              />
-              <span>
-                <span className="font-medium">Submit this one for real</span>
-                <span className="text-muted-foreground block text-xs">
-                  Dry run stays on for every other application. A submitted application can’t be
-                  taken back.
-                </span>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        onCloseAutoFocus={keepFocusHere}
+        title="Approve this application?"
+        description={
+          application.channel === "copilot"
+            ? `This moves ${title} to the copilot queue. You fill it in with the extension and submit it yourself.`
+            : settings.data?.apply_dry_run === false || live
+              ? `This clears ${title} to be submitted through the employer’s ATS, with the tailored resume and answers shown here.`
+              : `Teky fills in ${title} on the employer’s ATS with the tailored resume and answers shown here, then stops before submitting (dry run).`
+        }
+        confirmLabel={live ? "Approve and submit" : "Approve"}
+        pending={approve.isPending}
+        onConfirm={() => {
+          if (!item) return;
+          decided.current = true;
+          approve.mutate(
+            { id: item.id, submitForReal: live },
+            {
+              onSuccess: () =>
+                toast.success(live ? "Approved: submitting for real" : "Application approved"),
+            },
+          );
+        }}
+      >
+        {canGoLive && (
+          <label className="flex items-start gap-2 rounded-md border p-3 text-sm">
+            <input
+              type="checkbox"
+              checked={forReal}
+              onChange={(event) => setForReal(event.target.checked)}
+              className="accent-primary mt-0.5 size-4"
+            />
+            <span>
+              <span className="font-medium">Submit this one for real</span>
+              <span className="text-muted-foreground block text-xs">
+                Dry run stays on for every other application. A submitted application can’t be taken
+                back.
               </span>
-            </label>
-          )}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirming(false)}>
-              Cancel
-            </Button>
-            <Button
-              autoFocus
-              onClick={() => {
-                if (!item) return;
-                decided.current = true;
-                setConfirming(false);
-                approve.mutate(
-                  { id: item.id, submitForReal: live },
-                  {
-                    onSuccess: () =>
-                      toast.success(
-                        live ? "Approved: submitting for real" : "Application approved",
-                      ),
-                  },
-                );
-              }}
-            >
-              {live ? "Approve and submit" : "Approve"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            </span>
+          </label>
+        )}
+      </ConfirmDialog>
 
       <RejectDialog
         open={rejecting}

@@ -5,16 +5,9 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { ErrorState } from "@/components/error-state";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PlatformBadge } from "@/components/jobs/platform-badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import type { CopilotQueued } from "@/lib/api/types";
 import { timeAgo } from "@/lib/format";
 import { apiUrl } from "@/lib/api/client";
@@ -99,30 +92,16 @@ function QueuedRow({ item }: { item: CopilotQueued }) {
         </Button>
       </div>
 
-      <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Did you submit it?</DialogTitle>
-            <DialogDescription>
-              Only mark {name} as submitted once you’ve pressed Submit on the site yourself.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirming(false)}>
-              Not yet
-            </Button>
-            <Button
-              autoFocus
-              onClick={() => {
-                setConfirming(false);
-                submit.mutate(item.application_id);
-              }}
-            >
-              I submitted it
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Did you submit it?"
+        description={`Only mark ${name} as submitted once you’ve pressed Submit on the site yourself.`}
+        confirmLabel="I submitted it"
+        cancelLabel="Not yet"
+        onConfirm={() => submit.mutate(item.application_id)}
+        pending={submit.isPending}
+      />
     </li>
   );
 }
