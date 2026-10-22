@@ -171,6 +171,22 @@ job was lost. The text is stored as untrusted and only reaches a model fenced in
 `<untrusted>` block. Should tailoring still meet a job with no description, it withdraws the
 application before anything went out and the job waits for a description again.
 
+The extension's send now goes to `POST /api/copilot/jobs` with what it read off the page: title,
+company, place, description and, on LinkedIn, whether the Apply button is Easy Apply or the
+company's site (with the company's address when the page carries it in a link; nothing is clicked
+or followed). A board's listing is upserted like an alert's posting, keyed by its listing id and
+then by company, title and place, so a job Teky didn't have yet is made from the page. Each send
+records a `sent_from_extension` event, and once the job is scored with a description the apply
+step gives it an application whatever its score, daily cap or reapply wait, as the dashboard's
+"Create application" does; the reason on the move to `matched` notes a score
+under the bar. Easy Apply goes on the copilot channel; otherwise the channel follows the ATS
+lookup. A send from a page off the boards is taken for the company's apply page: it's tied to the
+job the same tab's opener sent last (or, with the user's confirmation, to one with a close title
+and company), becomes the job's `apply_url`, names the company's board when its address shows
+one, and records `apply_page_linked`, which brings the job back through the ATS lookup on the next
+pass even though it was scored. If that finds the listing, an application still at `matched` or
+earlier moves to the ATS channel; one tailored for the copilot stays there.
+
 A job has at most one application on its way (`applications.job_id` is unique among those not yet
 submitted, rejected, withdrawn or failed), and applying before never stops the user from applying
 again by hand. A posting of the same company, title and location that turns up after the old one

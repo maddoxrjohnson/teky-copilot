@@ -22,6 +22,10 @@ Teky never automates LinkedIn, Handshake, Indeed or Hiring Cafe.
    so it gets a provisional score from its title, company and location and waits under **Needs
    description** on the Jobs page. Paste the description there, or open the listing and click
    **Send this job to Teky** in the extension; Teky rescores it and applies if it clears the bar.
+   Sending a listing Teky never saw adds the job, and a job you send is applied to even under the
+   bar. On LinkedIn the extension also reads the Apply button: Easy Apply stays with you and the
+   copilot, while an external Apply sends Teky to the company's ATS. If Teky can't find it there,
+   click Apply and send the company's page too.
 4. **Tailor.** An LLM picks and rephrases facts from your master resume for the posting. A verifier
    checks every rewrite, Tectonic compiles the result, and the lowest-ranked bullets are dropped
    until it fits on one page.
