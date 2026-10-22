@@ -74,12 +74,14 @@ def test_already_escaped_text_is_left_alone() -> None:
 
 
 _COMMAND = re.compile(r"\\(?:[a-z]+\{\}|[&%$#_{}])|\$\\[a-z]+\$")
+# A `code span` comes out as \texttt{...} around its own escaped text.
+_CODE = re.compile(r"\\texttt\{((?:\\[a-z]+\{\}|\\[&%$#_{}]|\$\\[a-z]+\$|[^\\{}])*)\}")
 
 
 @given(st.text())
 def test_escaped_text_has_no_live_special_characters(raw: str) -> None:
     # Strip what the escaper emits on purpose; anything special left over would reach TeX raw.
-    remainder = _COMMAND.sub("", latex_escape(raw))
+    remainder = _COMMAND.sub("", _CODE.sub(r"\1", latex_escape(raw)))
     assert not set(remainder) & set("\\&%$#_{}^")
 
 

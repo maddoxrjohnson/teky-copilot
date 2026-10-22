@@ -130,14 +130,14 @@ async def send_listing(session: AsyncSession, listing: Listing, *, pairing_id: u
     return await _from_apply_page(session, listing, pairing_id=pairing_id)
 
 
-async def _titled_by_extension(session: AsyncSession, job: Job) -> bool:
+async def _titled_by_extension(session: AsyncSession, job: Job | None) -> bool:
     """Nothing but an earlier read of a listing page named this job, so a newer read wins."""
-    if job.ats_job_id is not None:
+    if job is None or job.ats_job_id is not None:
         return False
     raws = await session.scalars(
         select(JobSourceRecord.raw).where(JobSourceRecord.job_id == job.id)
     )
-    return all("gmail_id" not in raw for raw in raws)
+    return all(raw.get("via") == "extension" and "gmail_id" not in raw for raw in raws)
 
 
 def _board_listing(url: str) -> tuple[JobSource, str] | None:
@@ -194,9 +194,11 @@ async def _from_board(
         )
         known = await session.get(Job, record.job_id) if record else None
         known = known or await find_job(session, posting)
+        # Asked before the upsert marks this listing's record as the extension's too.
+        renamable = await _titled_by_extension(session, known)
         job = await upsert_job_from_source(session, posting)
         created = known is None or known.id != job.id
-        if not_a_title(job.title) or await _titled_by_extension(session, job):
+        if not_a_title(job.title) or (renamable and not created):
             job.title = title
     elif record is not None:
         job = await session.get_one(Job, record.job_id)
