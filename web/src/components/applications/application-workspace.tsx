@@ -21,13 +21,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiError, apiUrl } from "@/lib/api/client";
 import { formatDate, formatDateTime } from "@/lib/format";
 import type { Application } from "@/lib/api/types";
-import { useApplication, useHandoffApplication } from "@/lib/queries/applications";
+import { useApplication, useHandoffApplication, usePreparedForm } from "@/lib/queries/applications";
 import { useEvents } from "@/lib/queries/events";
 import { useJob } from "@/lib/queries/jobs";
 
 import { ApplicationStatusBadge } from "./application-status-badge";
 import { channelLabel } from "./channel";
-import { FormPanel } from "./form-panel";
+import { FormPanel, PrepareButton } from "./form-panel";
 import { JobSummary } from "./job-summary";
 import { OutcomeSelect } from "./outcome-select";
 import { ResumePanel } from "./resume-panel";
@@ -36,11 +36,22 @@ import { WithdrawButton, canWithdraw } from "./withdraw-button";
 import { StatusTimeline } from "./status-timeline";
 
 // A stuck ATS form the user can finish by hand, say past a CAPTCHA Teky won't solve.
-function canHandOff(application: Application) {
+function isStuckForm(application: Application) {
   return (
     application.channel === "ats" &&
     application.status === "needs_human" &&
     application.submitted_at === null
+  );
+}
+
+/** Finishing in a window opens the prepared form, so with none yet, fill it in first. */
+function StuckFormAction({ application }: { application: Application }) {
+  const prepared = usePreparedForm(application.id);
+  if (prepared.data === undefined) return null;
+  return prepared.data ? (
+    <HandoffButton application={application} />
+  ) : (
+    <PrepareButton application={application} label="Fill in the form" />
   );
 }
 
@@ -164,7 +175,7 @@ function Workspace({ application }: { application: Application }) {
         >
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1">{application.failure_reason}</span>
-          {canHandOff(application) && <HandoffButton application={application} />}
+          {isStuckForm(application) && <StuckFormAction application={application} />}
         </div>
       )}
 

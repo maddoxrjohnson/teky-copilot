@@ -381,6 +381,9 @@ describe("ApplicationWorkspace", () => {
     });
     let handedOff: string | undefined;
     server.use(
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        makePreparedForm({ application_id: application.id }),
+      ),
       mockApi.post("/api/applications/{application_id}/handoff", ({ params }) => {
         handedOff = String(params.application_id);
         return { application_id: application.id, queued: true };
@@ -392,6 +395,36 @@ describe("ApplicationWorkspace", () => {
 
     await waitFor(() => expect(handedOff).toBe(application.id));
     expect(await screen.findByText("Opening a window on your screen")).toBeInTheDocument();
+  });
+
+  it("fills the form in first when there's none to finish in a window", async () => {
+    const { application } = seed({
+      status: "needs_human",
+      failure_reason: "the sign-in page didn't load",
+    });
+    let prepared: string | undefined;
+    server.use(
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        apiError(404, "not_found", "PreparedForm not found"),
+      ),
+      mockApi.post(
+        "/api/applications/{application_id}/prepare",
+        ({ params }) => {
+          prepared = String(params.application_id);
+          return { application_id: application.id, queued: true };
+        },
+        202,
+      ),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    const banner = (await screen.findByText("the sign-in page didn't load")).closest(
+      "[role=status]",
+    ) as HTMLElement;
+    await user.click(await within(banner).findByRole("button", { name: "Fill in the form" }));
+    expect(screen.queryByRole("button", { name: "Finish in a window" })).not.toBeInTheDocument();
+
+    await waitFor(() => expect(prepared).toBe(application.id));
   });
 
   it("opens a stuck application on its form", async () => {

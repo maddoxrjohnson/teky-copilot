@@ -130,7 +130,7 @@ function NotPrepared({ application }: { application: Application }) {
   );
 }
 
-function PrepareButton({ application, label }: { application: Application; label: string }) {
+export function PrepareButton({ application, label }: { application: Application; label: string }) {
   const prepare = usePrepareApplication();
   const work = useQueuedWork(application.id);
   // Until the worker is done the page polls, so this flips back by itself.
