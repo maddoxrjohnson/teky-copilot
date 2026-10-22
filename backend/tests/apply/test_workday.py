@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from playwright.async_api import Browser, Page
@@ -15,10 +16,11 @@ from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.apply.adapters.base import ALREADY_APPLIED, SIGN_IN_FAILED
+from teky.apply.adapters.base import ALREADY_APPLIED, SIGN_IN_FAILED, Pace
 from teky.apply.adapters.workday import WorkdayAdapter
 from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers
 from teky.apply.browser import application_session, artifacts_for
+from teky.apply.form import FormField
 from teky.config import Settings
 from teky.db.models import Application, AtsAccount, Job
 from teky.domain.applications import ApplicationStatus
@@ -116,9 +118,12 @@ class Tenant:
             step = s.page.locator(_ACTIVE_STEP)
             self.last_steps.append(await step.inner_text() if await step.count() else "")
 
+    adapter_class: type[WorkdayAdapter] = WorkdayAdapter
+    pace: Pace = no_pause
+
     def adapter_for(self, url: str) -> WorkdayAdapter:
-        return WorkdayAdapter(
-            pace=no_pause,
+        return self.adapter_class(
+            pace=self.pace,
             accounts=self.store,
             page_timeout_ms=self.page_timeout_ms,
             submit_timeout_s=self.submit_timeout_s,
@@ -307,6 +312,43 @@ async def test_the_password_and_emailed_link_stay_out_of_the_trace(tenant: Tenan
         assert token.encode() not in blob, trace.name
     # The wizard's pages were traced.
     assert b"Voluntary Disclosures" in blob
+
+
+async def test_every_field_and_every_next_gets_a_pause_of_its_own(tenant: Tenant) -> None:
+    log: list[str] = []
+
+    async def pace() -> None:
+        log.append("pace")
+
+    class Logged(WorkdayAdapter):
+        async def _fill_one(self, page: Page, field: FormField, *args: Any, **kw: Any) -> Any:
+            log.append("fill")
+            return await super()._fill_one(page, field, *args, **kw)
+
+        async def _type(self, page: Page, selector: str, text: str) -> None:
+            log.append("type")
+            await super()._type(page, selector, text)
+
+        async def next_step(self, page: Page) -> bool:
+            log.append("next")
+            moved = await super().next_step(page)
+            log.append("moved" if moved else "stayed")
+            return moved
+
+    tenant.adapter_class, tenant.pace = Logged, pace
+    await tenant.prepare()
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+
+    # Each box filled or typed in is followed by a pause before anything else happens...
+    acts = [i for i, e in enumerate(log) if e in ("fill", "type")]
+    assert len(acts) > 20
+    assert all(log[i + 1] == "pace" for i in acts), log
+    # ...and each click on Next comes after one.
+    moves = [i for i, e in enumerate(log) if e == "moved"]
+    assert len(moves) == 4
+    for i in moves:
+        start = max(j for j in range(i) if log[j] == "next")
+        assert "pace" in log[start:i], log
 
 
 async def test_a_dry_run_signs_in_again_and_stops_at_review(tenant: Tenant) -> None:
