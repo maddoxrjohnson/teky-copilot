@@ -1,10 +1,14 @@
 import asyncio
-from dataclasses import dataclass
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from playwright.async_api import Page
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -37,7 +41,14 @@ from teky.services.applying import (
 from teky.services.workflow import resolve_review
 from tests.factories import events_for, reviews_for
 from tests.resume.canned import FIXTURES, MASTER
-from tests.services.form_fakes import FORM_URL, FakeAdapter, FakeBrowser, form, seed
+from tests.services.form_fakes import (
+    FORM_URL,
+    FakeAdapter,
+    FakeBrowser,
+    FakeWorkspace,
+    form,
+    seed,
+)
 
 pytestmark = pytest.mark.db
 
@@ -848,3 +859,105 @@ async def test_due_for_submit_fills_only_what_the_cap_leaves(harness: Harness) -
 
     assert due in ([first.id], [second.id])
     assert await applying.due_for_submit(harness.db, prefs=prefs(cap=1)) == []
+
+
+async def test_a_window_that_wont_open_isnt_recorded_as_handed_off(harness: Harness) -> None:
+    clearance = form()[0].model_copy(
+        update={"key": "#clearance", "label": "Describe your clearance", "kind": "textarea"}
+    )
+    harness.adapter.pages = [[*form(), clearance]]
+    app = await harness.application()
+    await harness.prepare(app)
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+
+    @asynccontextmanager
+    async def no_window(application_id: uuid.UUID) -> AsyncIterator[applying.Workspace]:
+        raise RuntimeError("Chrome on Windows didn't open its DevTools port")
+        yield  # pragma: no cover
+
+    outcome = await applying.hand_off(
+        harness.sessions,
+        app.id,
+        settings=harness.settings,
+        open_window=no_window,
+        adapter_for=harness.browser.adapter_for,
+    )
+
+    assert outcome is applying.HandoffOutcome.NO_WINDOW
+    await harness.db.refresh(app)
+    assert app.handed_off_at is None
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    kinds = await harness.event_kinds(app)
+    assert "handoff_failed" in kinds
+    assert "handed_off" not in kinds
+
+
+@dataclass
+class StubPage:
+    url: str = FORM_URL
+
+    def is_closed(self) -> bool:
+        return False
+
+
+@dataclass
+class StubWindow(FakeWorkspace):
+    stub: StubPage = field(default_factory=StubPage)
+
+    @property
+    def page(self) -> Page:
+        return cast(Page, self.stub)
+
+
+THANKS_URL = FORM_URL + "/thanks"
+
+
+@pytest.mark.parametrize(
+    ("looks", "outcome"),
+    [
+        # Reads like a confirmation from the start, on the same page: never taken as one.
+        ([(True, FORM_URL)], applying.HandoffOutcome.TIMED_OUT),
+        # ...until the user's click takes it to a new page.
+        ([(True, FORM_URL), (True, THANKS_URL)], applying.HandoffOutcome.SUBMITTED),
+        # Or a page that didn't read that way at first comes to.
+        ([(False, FORM_URL), (True, FORM_URL)], applying.HandoffOutcome.SUBMITTED),
+    ],
+)
+async def test_a_hand_off_only_takes_a_confirmation_the_page_came_to(
+    harness: Harness, looks: list[tuple[bool, str]], outcome: applying.HandoffOutcome
+) -> None:
+    clearance = form()[0].model_copy(
+        update={"key": "#clearance", "label": "Describe your clearance", "kind": "textarea"}
+    )
+    harness.adapter.pages = [[*form(), clearance]]
+    app = await harness.application()
+    await harness.prepare(app)
+    window = StubWindow(harness.browser.artifacts)
+
+    async def confirmed(_: object) -> bool:
+        # One look per call, the last one for good.
+        look, window.stub.url = looks.pop(0) if len(looks) > 1 else looks[0]
+        return look
+
+    harness.adapter.confirmed = confirmed  # type: ignore[method-assign]
+
+    @asynccontextmanager
+    async def open_window(application_id: uuid.UUID) -> AsyncIterator[applying.Workspace]:
+        yield window
+
+    async def reveal(_: object) -> None:
+        pass
+
+    result = await applying.hand_off(
+        harness.sessions,
+        app.id,
+        settings=harness.settings,
+        open_window=open_window,
+        adapter_for=harness.browser.adapter_for,
+        watch_s=0.5,
+        poll_s=0.01,
+        linger_s=0,
+        reveal=reveal,
+    )
+
+    assert result is outcome

@@ -21,8 +21,6 @@ from playwright.async_api import Locator, Page
 
 from teky.apply.adapters.base import (
     ALREADY_APPLIED,
-    CAPTCHA_AFTER_SUBMIT,
-    POSTING_CLOSED,
     SIGN_IN_FAILED,
     VERIFY_EMAIL,
     WORKDAY_ACCOUNT,
@@ -40,6 +38,7 @@ from teky.apply.adapters.generic import (
     _option,
 )
 from teky.apply.answers import Answer, Documents
+from teky.apply.browser import untraced
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField, clean, close_menus, extract_fields
 
@@ -85,6 +84,7 @@ _NEXT = (
     ' [data-automation-id="bottom-navigation-next-button"]:visible'
 )
 _SUBMIT = f'{_NEXT}, [data-automation-id="pageFooterSubmitButton"]:visible'
+_LOADING = '[data-automation-id="applyFlowLoadingPage"]:visible'
 # Entries Workday adds itself when it reads the resume.
 _ENTRIES = '[data-automation-id^="workExperience-"], [data-automation-id^="education-"]'
 _UPLOADED = (
@@ -94,7 +94,10 @@ _UPLOADED_NAME = '[data-automation-id="file-upload-item-name"]'
 _DATE_WRAPPER = "[data-automation-id=dateInputWrapper]"
 _DATE_PARTS = "input[data-automation-id^=dateSection][data-automation-id$=-input]"
 
-_SUBMIT_TEXT = re.compile(r"submit( application)?", re.IGNORECASE)
+# On Review the same footer button submits, so Next is only clicked when it says it goes on.
+_CONTINUE_TEXT = re.compile(r"next|continue|save (?:and|&) continue", re.IGNORECASE)
+_SUBMIT_TEXT = re.compile(r"\bsubmit\b", re.IGNORECASE)
+_REVIEW_TITLE = re.compile(r"\breview\b", re.IGNORECASE)
 _SIGN_IN_STEP = re.compile(r"sign in|create account", re.IGNORECASE)
 _VERIFY_WORDS = re.compile(
     r"verify your (?:email|account)|verification (?:email|link|code)"
@@ -123,14 +126,18 @@ _STEP_TITLE_JS = """el => {
   const named = labels.filter((t) => t && !/^(current )?step \\d+ of \\d+$/i.test(t));
   return named[named.length - 1] || el.textContent.trim();
 }"""
-# Whether the page says this itself, outside the posting's description.
+# Whether the page says this itself: not in the posting's description, and not in a question
+# like "Have you already applied to us in the last six months?".
 _SAYS_JS = """(source) => {
   const pattern = new RegExp(source, "i");
+  const asked =
+    "[data-automation-id=jobPostingDescription], label, legend, fieldset, button, select, " +
+    "[role=listbox], [data-automation-id^=formField]";
   return [...document.querySelectorAll("body *")].some(
     (el) =>
       !el.children.length &&
       pattern.test(el.textContent || "") &&
-      !el.closest("[data-automation-id=jobPostingDescription]") &&
+      !el.closest(asked) &&
       el.checkVisibility(),
   );
 }"""
@@ -221,7 +228,8 @@ class WorkdayAdapter(GenericAdapter):
     _problem: str | None = field(default=None, init=False, repr=False)
     _kept: set[str] = field(default_factory=set, init=False, repr=False)
 
-    def matches(self, url: str) -> bool:
+    @classmethod
+    def matches(cls, url: str) -> bool:
         host = (urlsplit(url).hostname or "").lower()
         return any(host == d or host.endswith(f".{d}") for d in WORKDAY_HOSTS)
 
@@ -263,12 +271,13 @@ class WorkdayAdapter(GenericAdapter):
             # Some tenants open on Google and LinkedIn buttons; only email is ever used.
             await page.locator(_EMAIL_SIGN_IN).first.click()
             await page.locator(_EMAIL).first.wait_for(timeout=self.page_timeout_ms)
-        state = await (
-            self._with_password(page, login) if login.known else self._create(page, login)
-        )
-        if state == "exists":
-            # Made on an earlier run that never got as far as signing in.
-            state = await self._with_password(page, login)
+        async with untraced(page, login.password):
+            state = await (
+                self._with_password(page, login) if login.known else self._create(page, login)
+            )
+            if state == "exists":
+                # Made on an earlier run that never got as far as signing in.
+                state = await self._with_password(page, login)
         if state == "in":
             await self.accounts.used(login.tenant)
         elif state == "verify":
@@ -328,7 +337,7 @@ class WorkdayAdapter(GenericAdapter):
         while True:
             with contextlib.suppress(PlaywrightError):
                 if await self._on_step(page):
-                    return "in"
+                    break
                 if (await read_signals(page)).captcha:
                     return "captcha"
                 # Read in one go: the app redraws the sign-in box while it waits for an answer.
@@ -344,6 +353,10 @@ class WorkdayAdapter(GenericAdapter):
             if loop.time() >= deadline:
                 return "Workday gave no answer"
             await asyncio.sleep(0.25)
+        # Signed in either way; if the first page never finishes drawing, fields() says so.
+        with contextlib.suppress(StepError):
+            await self._step_ready(page)
+        return "in"
 
     async def email_check(self, page: Page) -> EmailCheck | None:
         return self._waiting
@@ -352,26 +365,44 @@ class WorkdayAdapter(GenericAdapter):
         check = self._waiting
         if check is None or self.accounts is None:
             raise FillError("Workday isn't waiting for an emailed link")
-        if proof.startswith(("http://", "https://")):
-            # Only a link back to the tenant's own site is followed.
-            if tenant_key(proof).split("/")[0] != check.tenant.split("/")[0]:
-                raise FillError("the emailed link doesn't go to the company's Workday site")
-            await self._goto(page, proof)
-            await page.wait_for_load_state("load")
-        else:
-            box = page.locator(_CODE_BOX)
-            if not await box.count():
-                raise FillError("Workday shows no box for the emailed code")
-            await self._type(page, _CODE_BOX, proof)
-            await self._press(page, f"{_AUTH} button[type=submit]")
-            await page.wait_for_load_state("load")
-        await self.accounts.verified(check.tenant)
-        await self.open(page, self._entry)
+        async with untraced(page, proof):
+            if proof.startswith(("http://", "https://")):
+                # Only a link back to the tenant's own site is followed.
+                if tenant_key(proof).split("/")[0] != check.tenant.split("/")[0]:
+                    raise FillError("the emailed link doesn't go to the company's Workday site")
+                await self._goto(page, proof)
+                await page.wait_for_load_state("load")
+            else:
+                box = page.locator(_CODE_BOX)
+                if not await box.count():
+                    raise FillError("Workday shows no box for the emailed code")
+                await self._type(page, _CODE_BOX, proof)
+                await self._press(page, f"{_AUTH} button[type=submit]")
+                await page.wait_for_load_state("load")
+            await self.accounts.verified(check.tenant)
+            # Signing in again also moves off the link's page, which has its token in the URL.
+            await self.open(page, self._entry)
 
     async def _on_step(self, page: Page) -> bool:
         if not await page.locator(_STEP).count() or await page.locator(_AUTH).count():
             return False
         return not await self._at_sign_in_step(page)
+
+    async def _step_ready(self, page: Page) -> None:
+        """Waits for the page under the progress bar, which Workday draws seconds after it:
+        until then an empty page would read as one with no questions and no Next button."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.page_timeout_ms / 1000
+        while True:
+            with contextlib.suppress(PlaywrightError):
+                if await page.locator(_SUBMIT).count() and not await page.locator(_LOADING).count():
+                    return
+            if loop.time() >= deadline:
+                title = "its page"
+                with contextlib.suppress(PlaywrightError):
+                    title = await self._step_title(page)
+                raise StepError(f"Workday never finished drawing {title}")
+            await asyncio.sleep(0.25)
 
     async def _at_sign_in_step(self, page: Page) -> bool:
         if not await page.locator(_STEP).count():
@@ -384,16 +415,14 @@ class WorkdayAdapter(GenericAdapter):
     async def _at_review(self, page: Page) -> bool:
         if not await self._on_step(page):
             return False
-        if (await self._step_title(page)).lower() == "review":
+        if _REVIEW_TITLE.search(await self._step_title(page)):
             return True
         buttons = [clean(t) for t in await page.locator(_SUBMIT).all_inner_texts()]
-        return any(_SUBMIT_TEXT.fullmatch(t) for t in buttons)
+        return any(_SUBMIT_TEXT.search(t) for t in buttons)
 
     async def detect_blockers(self, page: Page) -> list[str]:
         signals = await read_signals(page)
-        blockers = [f"{signals.captcha} challenge"] if signals.captcha else []
-        if await self._closed(page):
-            blockers.append(POSTING_CLOSED)
+        blockers = await self._common_blockers(page, signals)
         if await page.evaluate(_SAYS_JS, _APPLIED_WORDS.pattern):
             blockers.append(ALREADY_APPLIED)
         if await page.locator(_AUTH).count():
@@ -410,6 +439,7 @@ class WorkdayAdapter(GenericAdapter):
     async def fields(self, page: Page) -> list[FormField]:
         if not await self._on_step(page):
             return []
+        await self._step_ready(page)
         step = await self._step_title(page)
         found: list[FormField] = []
         for item in await extract_fields(page):
@@ -549,12 +579,18 @@ class WorkdayAdapter(GenericAdapter):
         await close_menus(page, self.settle_ms)
 
     async def next_step(self, page: Page) -> bool:
-        if not await self._on_step(page) or await self._at_review(page):
+        if not await self._on_step(page):
+            return False
+        await self._step_ready(page)
+        if await self._at_review(page):
             return False
         button = page.locator(_NEXT)
         if not await button.count():
             return False
         title = await self._step_title(page)
+        text = clean(await button.first.inner_text())
+        if not _CONTINUE_TEXT.fullmatch(text):
+            raise StepError(f"Workday's button on {title} says {text!r}, so Teky left it alone")
         await self.pace()
         await button.first.click()
         loop = asyncio.get_running_loop()
@@ -563,6 +599,7 @@ class WorkdayAdapter(GenericAdapter):
             await asyncio.sleep(0.25)
             with contextlib.suppress(PlaywrightError):
                 if await self._on_step(page) and await self._step_title(page) != title:
+                    await self._step_ready(page)
                     with contextlib.suppress(PlaywrightError):
                         await page.wait_for_load_state("networkidle", timeout=self.settle_ms)
                     return True
@@ -576,37 +613,30 @@ class WorkdayAdapter(GenericAdapter):
             return SubmitResult(confirmed=False, url=page.url, clicked=False, blocker=NOT_AT_REVIEW)
         buttons = page.locator(_SUBMIT)
         texts = [clean(t) for t in await buttons.all_inner_texts()]
-        hits = [i for i, t in enumerate(texts) if _SUBMIT_TEXT.fullmatch(t)]
+        hits = [i for i, t in enumerate(texts) if _SUBMIT_TEXT.search(t)]
         if len(hits) != 1:
             blocker = f"no single clear submit button (found {texts})"
             return SubmitResult(confirmed=False, url=page.url, clicked=False, blocker=blocker)
         await buttons.nth(hits[0]).click()
-        return await self._submitted(page)
+        return await self._outcome(page)
 
-    async def _submitted(self, page: Page) -> SubmitResult:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.submit_timeout_s
-        challenged = False
-        while True:
-            with contextlib.suppress(PlaywrightError):
-                await page.wait_for_load_state()
-                signals = await read_signals(page)
-                text = await page.locator("body").inner_text()
-                left = not await page.locator(_STEP).count()
-                # Workday shows "Application Submitted", or goes back to the candidate's home
-                # page with the application listed under My Applications.
-                home = left and ("/userHome" in page.url or "My Applications" in text)
-                if signals.confirmation or (left and _SUBMITTED_WORDS.search(text)) or home:
-                    return SubmitResult(
-                        confirmed=True,
-                        confirmation_text=await _confirmation(page) or _summary(text),
-                        url=page.url,
-                    )
-                challenged = signals.captcha is not None
-            if loop.time() >= deadline:
-                blocker = CAPTCHA_AFTER_SUBMIT if challenged else None
-                return SubmitResult(confirmed=False, url=page.url, blocker=blocker)
-            await asyncio.sleep(0.25)
+    async def confirmed(self, page: Page) -> bool:
+        # Pages of the wizard can thank the candidate for their interest; only a page outside
+        # it says the application went in.
+        if await page.locator(_STEP).count():
+            return False
+        text = await page.locator("body").inner_text()
+        # Workday shows "Application Submitted", or goes back to the candidate's home page
+        # with the application listed under My Applications. That heading alone isn't taken:
+        # a signed-in page's menu can have it too.
+        return bool(
+            (await read_signals(page)).confirmation
+            or _SUBMITTED_WORDS.search(text)
+            or "/userHome" in page.url
+        )
+
+    async def _confirmation_text(self, page: Page) -> str | None:
+        return await _confirmation(page) or _summary(await page.locator("body").inner_text())
 
 
 def _summary(text: str) -> str | None:

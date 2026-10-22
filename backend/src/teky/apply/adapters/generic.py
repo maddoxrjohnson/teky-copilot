@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import re
 from collections.abc import Sequence
@@ -23,9 +24,9 @@ from teky.apply.adapters.base import (
     SubmitResult,
 )
 from teky.apply.answers import Answer, Documents, FileRef, pick_option
-from teky.apply.browser import pause
-from teky.apply.escalation import CONFIRMATION, read_signals
-from teky.apply.form import FormField, clean, close_menus, extract_fields
+from teky.apply.browser import pause, untraced
+from teky.apply.escalation import CONFIRMATION, PageSignals, read_signals
+from teky.apply.form import SUBMITS_JS, FormField, clean, close_menus, extract_fields
 
 log = structlog.get_logger()
 
@@ -97,12 +98,15 @@ CLOSED_POSTING = re.compile(
     r")\b[^\n]{0,40}$",
     re.IGNORECASE | re.MULTILINE,
 )
+# Boxes to fill in, not a site's search box. Ashby and others draw forms with no <form>.
+_FORM_CONTROLS = ", ".join(
+    f"{c}:not([type=search], [role=search] *, [type=hidden]):visible"
+    for c in ("input", "textarea", "select")
+)
 _FILLABLE = (
     "input:not([type=hidden], [type=submit], [type=button], [type=reset], [type=image]):visible,"
     " select:visible, textarea:visible"
 )
-# Clicking one of these sends the form it belongs to.
-SUBMITS_JS = "el => el.tagName === 'BUTTON' && el.type === 'submit' && !!el.form"
 
 
 @dataclass
@@ -124,8 +128,11 @@ class GenericAdapter:
     steps: ClassVar[bool] = False
     # Whether a type-ahead box only searches once Enter is pressed.
     search_on_enter: ClassVar[bool] = False
+    # How long a page drawn by its scripts gets to show its form after it has loaded.
+    form_timeout_ms: ClassVar[float] = 10_000
 
-    def matches(self, url: str) -> bool:
+    @classmethod
+    def matches(cls, url: str) -> bool:
         return True
 
     def application_url(self, url: str) -> str:
@@ -137,9 +144,24 @@ class GenericAdapter:
             await page.locator(self.form_selector).first.wait_for(state="attached")
             return
         await page.wait_for_load_state("load")
+        await self._drawn(page)
         if await page.locator("form input:visible, form textarea:visible").count():
             return
         await self._follow_apply(page)
+
+    async def _drawn(self, page: Page) -> None:
+        """Waits for the page to show something to act on: a form, the posting closed, a
+        login, or an Apply control. Many careers pages only draw these from script."""
+        shown = (
+            page.locator(_FORM_CONTROLS)
+            .or_(page.locator("input[type=password]:visible"))
+            .or_(page.get_by_text(CLOSED_POSTING))
+            .or_(page.get_by_role("link", name=re.compile(_APPLY_WORDS, re.IGNORECASE)))
+            .or_(page.get_by_role("button", name=re.compile(_APPLY_WORDS, re.IGNORECASE)))
+            .or_(page.locator(_WORKDAY_SIGN_IN))
+        )
+        with contextlib.suppress(PlaywrightError):
+            await shown.first.wait_for(timeout=self.form_timeout_ms)
 
     async def _goto(self, page: Page, url: str) -> None:
         # The URL came from an email or a scraped page; file: or javascript: must never load.
@@ -153,19 +175,25 @@ class GenericAdapter:
         if await page.evaluate(_FIND_APPLY_JS, [_APPLY_MARK, _APPLY_WORDS]):
             await page.locator(f"[{_APPLY_MARK}]").click()
             await page.wait_for_load_state("load")
+            await self._drawn(page)
 
     async def fields(self, page: Page) -> list[FormField]:
         return await extract_fields(page)
 
     async def detect_blockers(self, page: Page) -> list[str]:
         signals = await read_signals(page)
-        blockers = [f"{signals.captcha} challenge"] if signals.captcha else []
-        if await self._closed(page):
-            blockers.append(POSTING_CLOSED)
+        blockers = await self._common_blockers(page, signals)
         if await page.locator(_WORKDAY_SIGN_IN).count():
             blockers.append(WORKDAY_ACCOUNT)
         elif signals.login_wall:
             blockers.append("the form wants a login or a new account")
+        return blockers
+
+    async def _common_blockers(self, page: Page, signals: PageSignals) -> list[str]:
+        """What stops any site's form: a CAPTCHA to solve, or the posting closed."""
+        blockers = [f"{signals.captcha} challenge"] if signals.captcha else []
+        if await self._closed(page):
+            blockers.append(POSTING_CLOSED)
         return blockers
 
     async def _closed(self, page: Page) -> bool:
@@ -257,6 +285,9 @@ class GenericAdapter:
         await button.click()
         return await self._outcome(page, after_code=after_code)
 
+    async def confirmed(self, page: Page) -> bool:
+        return (await read_signals(page)).confirmation
+
     async def code_requested(self, page: Page) -> bool:
         if self.code_selector is None:
             return False
@@ -270,16 +301,17 @@ class GenericAdapter:
         splits it, the whole code otherwise."""
         if self.code_selector is None:
             raise FillError("this site has no code to enter")
-        boxes = page.locator(self.code_selector)
-        count = await boxes.count()
-        if count == len(code):
-            for index, char in enumerate(code):
-                await boxes.nth(index).fill(char)
-                await self.pace()
-        elif count >= 1:
-            await boxes.first.press_sequentially(code, delay=120)
-        else:
-            raise FillError("the code boxes are gone")
+        async with untraced(page, code):
+            boxes = page.locator(self.code_selector)
+            count = await boxes.count()
+            if count == len(code):
+                for index, char in enumerate(code):
+                    await boxes.nth(index).fill(char)
+                    await self.pace()
+            elif count >= 1:
+                await boxes.first.press_sequentially(code, delay=120)
+            else:
+                raise FillError("the code boxes are gone")
 
     async def next_step(self, page: Page) -> bool:
         return False
@@ -311,12 +343,13 @@ class GenericAdapter:
         while True:
             try:
                 await page.wait_for_load_state()
-                signals = await read_signals(page)
-                if signals.confirmation:
+                if await self.confirmed(page):
                     return SubmitResult(
-                        confirmed=True, confirmation_text=await _confirmation(page), url=page.url
+                        confirmed=True,
+                        confirmation_text=await self._confirmation_text(page),
+                        url=page.url,
                     )
-                challenged = signals.captcha is not None
+                challenged = (await read_signals(page)).captcha is not None
             except PlaywrightError:
                 # The page navigated away mid-read; look again once it has settled.
                 pass
@@ -329,6 +362,9 @@ class GenericAdapter:
                     blocker = CODE_REQUESTED
                 return SubmitResult(confirmed=False, url=page.url, blocker=blocker)
             await asyncio.sleep(0.25)
+
+    async def _confirmation_text(self, page: Page) -> str | None:
+        return await _confirmation(page)
 
     async def _current(self, page: Page) -> dict[str, str | list[str] | None]:
         return {f.key: f.current_value for f in await extract_fields(page, probe=False)}
@@ -425,6 +461,8 @@ class GenericAdapter:
             await control.click()
 
     async def _pick(self, page: Page, control: Locator, option: str) -> None:
+        if await control.evaluate(SUBMITS_JS):
+            raise FillError("opening it would send the form, so it's left to a person")
         await control.click()
         menu = _open_menu(page)
         try:

@@ -361,9 +361,11 @@
     }
   }
 
-  // Workday draws its dropdowns as a button that opens a list.
+  // Workday draws its dropdowns as a button that opens a list. One that would also submit
+  // its form (no type="button") is never opened, so it isn't offered as a question either.
   for (const button of document.querySelectorAll("button[aria-haspopup=listbox]")) {
     if (!shown(button) || button.closest("[role=listbox]")) continue;
+    if (button.type === "submit" && button.form) continue;
     const shownText = textOf(button);
     push([button], {
       key: keyFor(button),

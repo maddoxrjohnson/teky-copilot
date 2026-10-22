@@ -5,8 +5,8 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
-from teky.apply.adapters.generic import CLOSED_POSTING, SUBMITS_JS, GenericAdapter
-from teky.apply.form import FormField, clean
+from teky.apply.adapters.generic import CLOSED_POSTING, GenericAdapter
+from teky.apply.form import SUBMITS_JS, FormField, clean
 
 
 def _host(url: str) -> str:
@@ -31,7 +31,8 @@ class GreenhouseAdapter(GenericAdapter):
     # "A verification code was sent to ... enter the 8-character code": one box per character.
     code_selector: ClassVar[str | None] = "input[id^=security-input-]"
 
-    def matches(self, url: str) -> bool:
+    @classmethod
+    def matches(cls, url: str) -> bool:
         host = _host(url)
         return host == "greenhouse.io" or host.endswith(".greenhouse.io")
 
@@ -83,7 +84,8 @@ class LeverAdapter(GenericAdapter):
     form_selector: ClassVar[str | None] = "#application-form"
     submit_selector: ClassVar[str | None] = "#btn-submit"
 
-    def matches(self, url: str) -> bool:
+    @classmethod
+    def matches(cls, url: str) -> bool:
         return _host(url) in ("jobs.lever.co", "jobs.eu.lever.co")
 
     def application_url(self, url: str) -> str:
@@ -121,7 +123,8 @@ class AshbyAdapter(GenericAdapter):
     # The page is a script that fetches the posting before it draws anything.
     form_timeout_ms: ClassVar[float] = 30_000
 
-    def matches(self, url: str) -> bool:
+    @classmethod
+    def matches(cls, url: str) -> bool:
         return _host(url) == "jobs.ashbyhq.com"
 
     def application_url(self, url: str) -> str:

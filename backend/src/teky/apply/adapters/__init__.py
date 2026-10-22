@@ -38,11 +38,7 @@ _BOARDS: tuple[type[GenericAdapter], ...] = (
 def adapter_for(url: str, *, pace: Pace = pause, accounts: Accounts | None = None) -> Adapter:
     """The adapter for the board hosting `url`, or the generic one for anything else.
     `accounts` is where Workday accounts are kept; without it Workday stops at its sign-in."""
-    workday = WorkdayAdapter(pace=pace, accounts=accounts)
-    if workday.matches(url):
-        return workday
-    for board in _BOARDS:
-        adapter = board(pace=pace)
-        if adapter.matches(url):
-            return adapter
-    return GenericAdapter(pace=pace)
+    if WorkdayAdapter.matches(url):
+        return WorkdayAdapter(pace=pace, accounts=accounts)
+    board = next((b for b in _BOARDS if b.matches(url)), GenericAdapter)
+    return board(pace=pace)

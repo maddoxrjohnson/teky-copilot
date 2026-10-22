@@ -127,6 +127,9 @@ class FakeAdapter:
     async def code_requested(self, page: Page) -> bool:
         return self.code_step
 
+    async def confirmed(self, page: Page) -> bool:
+        return False
+
     async def enter_code(self, page: Page, code: str) -> None:
         self.codes.append(code)
 
@@ -155,6 +158,10 @@ class FakeWorkspace:
     @property
     def page(self) -> Page:
         return cast(Page, None)
+
+    @asynccontextmanager
+    async def untraced(self, *secrets: str) -> AsyncIterator[None]:
+        yield
 
     async def screenshot(self, name: str) -> Path:
         self.shots.append(name)

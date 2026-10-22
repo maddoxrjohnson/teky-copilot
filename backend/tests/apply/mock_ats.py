@@ -51,6 +51,16 @@ class WorkdayTenant:
     extra_question: bool = False
     # CVS draws the progress bar a few seconds before the sign-in box under it.
     slow_sign_in: bool = False
+    # Seconds the pages after it show Workday's spinner under their title before the
+    # questions and footer are drawn; 0 draws them at once.
+    slow_step: float = 0
+    # What the last page and its footer button say; tenants word them their own way.
+    review_title: str = "Review"
+    submit_text: str = "Submit"
+    # A line on the review page above the summary, like CVS's thanks for the candidate's interest.
+    review_note: str = ""
+    # Submit on the review page fails and leaves the candidate there.
+    refuse_submit: bool = False
     accounts: dict[str, dict[str, Any]] = field(default_factory=dict)
     # (email, path of the verification link) in the order they were sent.
     mail: list[tuple[str, str]] = field(default_factory=list)
@@ -72,6 +82,10 @@ class WorkdayTenant:
                 "captcha": self.captcha,
                 "extra_question": self.extra_question,
                 "slow_sign_in": self.slow_sign_in,
+                "slow_step": self.slow_step,
+                "review_title": self.review_title,
+                "submit_text": self.submit_text,
+                "review_note": self.review_note,
             }
         open_routes = {"create": self._create, "signin": self._sign_in, "verify": self._verify}
         if route in open_routes:
@@ -79,14 +93,22 @@ class WorkdayTenant:
         email = body.get("email", "")
         if email not in self.accounts:
             return 401, {"error": "Sign in first."}
-        if route == "draft":
-            return 200, {"values": self.drafts.get(email, {})}
-        if route == "save":
-            self.drafts[email] = body["values"]
-        elif route == "submit":
-            self.submitted.append({"email": email, **body["values"]})
-        else:
+        routes = {"draft": self._draft, "save": self._save, "submit": self._submit}
+        if route not in routes:
             return 404, {"error": "no such route"}
+        return routes[route](email, body)
+
+    def _draft(self, email: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        return 200, {"values": self.drafts.get(email, {})}
+
+    def _save(self, email: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        self.drafts[email] = body["values"]
+        return 200, {"ok": True}
+
+    def _submit(self, email: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if self.refuse_submit:
+            return 500, {"error": "Something went wrong. Try again later."}
+        self.submitted.append({"email": email, **body["values"]})
         return 200, {"ok": True}
 
     def _verify(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:

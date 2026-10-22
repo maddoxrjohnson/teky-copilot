@@ -9,7 +9,7 @@ import asyncio
 import contextlib
 import shutil
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -43,7 +43,7 @@ from teky.apply.answers import (
     map_answers,
 )
 from teky.apply.browser import artifacts_for
-from teky.apply.escalation import Reason, decide, read_signals
+from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, ProfileError, Schema, load_profile
 from teky.config import Settings
@@ -79,6 +79,10 @@ class Workspace(Protocol):
     def page(self) -> Page: ...
 
     async def screenshot(self, name: str) -> Path: ...
+
+    def untraced(self, *secrets: str) -> AbstractAsyncContextManager[None]:
+        """Keeps what's typed and sent inside out of the session's trace."""
+        ...
 
 
 OpenWorkspace = Callable[[uuid.UUID], AbstractAsyncContextManager[Workspace]]
@@ -143,6 +147,8 @@ class HandoffOutcome(StrEnum):
     # The window closed without a confirmation page; the ATS's email can still settle it.
     CLOSED = "closed"
     TIMED_OUT = "timed_out"
+    # The window couldn't be opened, so nothing was handed over.
+    NO_WINDOW = "no_window"
 
 
 class SubmitOutcome(StrEnum):
@@ -407,16 +413,20 @@ async def _fill_form(
         reached = not blockers
         steps: list[_Step] = []
         while not blockers:
-            step = await _prepare_step(
-                adapter,
-                page,
-                profile,
-                target,
-                settings=settings,
-                master=master,
-                llm=llm,
-                earlier=earlier or {},
-            )
+            try:
+                step = await _prepare_step(
+                    adapter,
+                    page,
+                    profile,
+                    target,
+                    settings=settings,
+                    master=master,
+                    llm=llm,
+                    earlier=earlier or {},
+                )
+            except StepError as exc:
+                blockers.append(Blocker(reason="page", detail=str(exc)))
+                break
             steps.append(step)
             blockers += step.blockers
             # A required question with no answer keeps a paged form on its page anyway.
@@ -437,7 +447,7 @@ async def _fill_form(
             unanswered=[u for step in steps for u in step.sheet.unanswered],
         )
         report = FillReport(fields=[f for step in steps for f in step.report.fields])
-        if reached and not fields:
+        if reached and not fields and not blockers:
             blockers.append(Blocker(reason="page", detail="found no form to fill in"))
         screenshot = await workspace.screenshot("prepared")
     return _Prepared(adapter.name, fields, sheet, report if steps else None, blockers, screenshot)
@@ -471,22 +481,15 @@ async def _prepare_step(
     fields = await adapter.fields(page)
     sheet = await answer(fields)
     report = await adapter.fill(page, sheet.answers, target.documents, fields=fields)
-    if adapter.steps:
-        for _ in range(2):
-            # Workday can add questions as it reads what was put in, like the jobs on an
-            # uploaded resume; those get answered and filled as well.
-            known = {f.key for f in fields}
-            grown = [f for f in await adapter.fields(page) if f.key not in known]
-            if not grown:
-                break
-            more = await answer(grown)
-            filled = await adapter.fill(page, more.answers, target.documents, fields=grown)
-            fields += grown
-            sheet = AnswerSheet(
-                answers=[*sheet.answers, *more.answers],
-                unanswered=[*sheet.unanswered, *more.unanswered],
-            )
-            report = FillReport(fields=[*report.fields, *filled.fields])
+    async for grown in _grown(adapter, page, fields):
+        more = await answer(grown)
+        filled = await adapter.fill(page, more.answers, target.documents, fields=grown)
+        fields += grown
+        sheet = AnswerSheet(
+            answers=[*sheet.answers, *more.answers],
+            unanswered=[*sheet.unanswered, *more.unanswered],
+        )
+        report = FillReport(fields=[*report.fields, *filled.fields])
     verdict = decide(
         fields,
         sheet,
@@ -502,6 +505,22 @@ async def _prepare_step(
         Blocker(reason="page", detail=text) for text in await adapter.detect_blockers(page)
     ]
     return _Step(fields, sheet, report, blockers)
+
+
+async def _grown(
+    adapter: Adapter, page: Page, fields: Sequence[FormField]
+) -> AsyncIterator[list[FormField]]:
+    """Questions a paged form adds as it reads what was put in, like the jobs Workday finds on
+    an uploaded resume, a batch at a time once the ones before are filled."""
+    if not adapter.steps:
+        return
+    known = {f.key for f in fields}
+    for _ in range(2):
+        grown = [f for f in await adapter.fields(page) if f.key not in known]
+        if not grown:
+            return
+        known |= {f.key for f in grown}
+        yield grown
 
 
 def _with_kept_and_earlier(
@@ -868,13 +887,8 @@ async def _refill_page(
         return [a for a in sheet.answers if a.field_key in keys]
 
     report = await adapter.fill(page, on(current), documents, fields=current, exact=True)
-    for _ in range(2):
-        known = {f.key for f in current}
-        grown = with_reviewed_options(
-            [f for f in await adapter.fields(page) if f.key not in known], stored
-        )
-        if not grown:
-            break
+    async for appeared in _grown(adapter, page, current):
+        grown = with_reviewed_options(appeared, stored)
         filled = await adapter.fill(page, on(grown), documents, fields=grown, exact=True)
         current += grown
         report = FillReport(fields=[*report.fields, *filled.fields])
@@ -894,7 +908,10 @@ async def _refill(
     missing = [f"{known[k].label}: still has no answer" for k in missing_required(stored, sheet)]
     seen: set[str] = set()
     while True:
-        current, report = await _refill_page(adapter, page, stored, sheet, documents)
+        try:
+            current, report = await _refill_page(adapter, page, stored, sheet, documents)
+        except StepError as exc:
+            return [*missing, str(exc)]
         seen |= {f.key for f in current} | {f.field_key for f in report.fields}
         problems = _refill_problems(stored, current, report)
         problems += await adapter.detect_blockers(page)
@@ -958,8 +975,10 @@ async def _refill_and_submit(
             # The applicant's own inbox, for an application they approved to go in.
             code = await code_source(target.job.company, clicked_at)
             if code is not None:
-                await adapter.enter_code(page, code)
-                result = await adapter.submit(page, after_code=True)
+                # The resubmit's request carries the code too.
+                async with workspace.untraced(code):
+                    await adapter.enter_code(page, code)
+                    result = await adapter.submit(page, after_code=True)
         shot = await workspace.screenshot("submitted" if result.confirmed else "after-submit")
 
     payload = result.model_dump(mode="json")
@@ -1110,12 +1129,12 @@ async def hand_off(
         target = await _target(session, app, settings)
         sheet = form_sheet(form)
         reviewed = form_fields(form)
-        app.handed_off_at = datetime.now(UTC)
-        record_event(session, EntityType.APPLICATION, app.id, "handed_off", {})
 
     adapter = adapter_for(target.url)
     loop = asyncio.get_running_loop()
-    async with open_window(application_id) as window:
+    async with _handoff_window(sessionmaker, application_id, open_window) as window:
+        if window is None:
+            return HandoffOutcome.NO_WINDOW
         page = window.page
         await _open(adapter, page, target.url, verify_source)
         await _fill_for_user(adapter, page, reviewed, sheet, target.documents)
@@ -1123,14 +1142,17 @@ async def hand_off(
         await (reveal or Page.bring_to_front)(page)
         deadline = loop.time() + watch_s
         code_tried = False
+        # The page left for the user can already read like a confirmation ("thank you for your
+        # interest"), so that only counts once it has changed since: a new URL, or a look
+        # where it didn't read that way.
+        revealed_at = page.url
+        armed = not await _confirmed(adapter, page)
         while loop.time() < deadline:
             if page.is_closed():
                 return HandoffOutcome.CLOSED
-            try:
-                confirmed = (await read_signals(page)).confirmation
-            except PlaywrightError:
-                # Closed, or mid-navigation after the user's click; the next look tells which.
-                confirmed = False
+            seen = await _confirmed(adapter, page)
+            confirmed = seen and (armed or page.url != revealed_at)
+            armed = armed or not seen
             # The user's click brought up the emailed-code step: type it in for them, and leave
             # the resubmit to them like the first submit.
             if (
@@ -1157,6 +1179,44 @@ async def hand_off(
     return HandoffOutcome.TIMED_OUT
 
 
+async def _confirmed(adapter: Adapter, page: Page) -> bool:
+    try:
+        return await adapter.confirmed(page)
+    except PlaywrightError:
+        # Closed, or mid-navigation after the user's click; the next look tells which.
+        return False
+
+
+@contextlib.asynccontextmanager
+async def _handoff_window(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    open_window: OpenWorkspace,
+) -> AsyncIterator[Workspace | None]:
+    """The hand-off's window, recorded as handed off only once it's open; None if it won't
+    open (Windows Chrome that didn't start, say), so the dashboard never says it was."""
+    async with contextlib.AsyncExitStack() as stack:
+        try:
+            window = await stack.enter_async_context(open_window(application_id))
+        except Exception as exc:
+            log.warning("apply.handoff_failed", application_id=str(application_id))
+            async with sessionmaker() as session, session.begin():
+                record_event(
+                    session,
+                    EntityType.APPLICATION,
+                    application_id,
+                    "handoff_failed",
+                    {"reason": f"{type(exc).__name__}: {exc}"[:500]},
+                )
+            window = None
+        else:
+            async with sessionmaker() as session, session.begin():
+                app = await session.get_one(Application, application_id, with_for_update=True)
+                app.handed_off_at = datetime.now(UTC)
+                record_event(session, EntityType.APPLICATION, app.id, "handed_off", {})
+        yield window
+
+
 async def _fill_for_user(
     adapter: Adapter,
     page: Page,
@@ -1166,8 +1226,8 @@ async def _fill_for_user(
 ) -> None:
     """Page by page up to the one with submit on it, which is the user's to click."""
     while True:
-        await _refill_page(adapter, page, reviewed, sheet, documents)
         try:
+            await _refill_page(adapter, page, reviewed, sheet, documents)
             if not await adapter.next_step(page):
                 return
         except StepError:

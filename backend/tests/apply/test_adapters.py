@@ -1,3 +1,4 @@
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -631,7 +632,9 @@ async def test_a_session_refuses_blocked_platforms_and_keeps_evidence(
     ]
     assert shot == tmp_path / "applications" / "app-1" / "01-filled-form.png"
     assert shot.read_bytes().startswith(b"\x89PNG")
-    assert session.trace_path.stat().st_size > 0
+    [trace] = session.traces
+    assert re.fullmatch(r"trace-run-\d{8}T\d{12}Z\.zip", trace.name)
+    assert trace.stat().st_size > 0
 
 
 @pytest.mark.browser
@@ -844,3 +847,43 @@ async def test_a_wrong_code_leaves_the_code_step_up(page: Page) -> None:
     await adapter.enter_code(page, "WRONGxx1")
     result = await adapter.submit(page, after_code=True)
     assert (result.confirmed, result.blocker) == (False, CODE_REQUESTED)
+
+
+@pytest.mark.browser
+async def test_a_dropdown_that_would_submit_its_form_is_not_picked_from(page: Page) -> None:
+    await page.set_content(
+        """<form onsubmit="window.sent = true; return false">
+          <label for=a>Country</label><button id=a aria-haspopup=listbox>Select One</button>
+        </form>"""
+    )
+    field = FormField(key="#a", label="Country", kind="combobox", options=["Canada"])
+    report = await GenericAdapter(pace=no_pause).fill(
+        page,
+        [Answer(field_key="#a", value="Canada", source="profile", confidence=1)],
+        Documents(),
+        fields=[field],
+    )
+
+    assert not report.ok
+    assert await page.evaluate("() => !!window.sent") is False
+
+
+@pytest.mark.browser
+async def test_generic_open_waits_for_a_form_drawn_by_script(page: Page, ats: MockATS) -> None:
+    # Fetched and drawn after the page has loaded, the way many careers sites do it.
+    body = (
+        "<form role=search><input type=search name=q aria-label=Search></form>"
+        "<h1>Platform Engineer</h1><div id=app>Loading</div><script>setTimeout(() => {"
+        "document.getElementById('app').innerHTML = '<form><label>Full name "
+        "<input name=name></label><label>Email <input type=email name=email></label></form>'"
+        "}, 1500)</script>"
+    )
+
+    async def careers(route: Route) -> None:
+        await route.fulfill(content_type="text/html", body=body)
+
+    await page.route("https://careers.acme-robotics.example/**", careers)
+    adapter = GenericAdapter(pace=no_pause)
+    await adapter.open(page, "https://careers.acme-robotics.example/jobs/1")
+
+    assert [f.label for f in await adapter.fields(page)][-2:] == ["Full name", "Email"]

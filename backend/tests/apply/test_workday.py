@@ -2,11 +2,13 @@ import asyncio
 import json
 import re
 import uuid
+import zipfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from playwright.async_api import Browser, Page
@@ -14,10 +16,11 @@ from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.apply.adapters.base import ALREADY_APPLIED, SIGN_IN_FAILED
+from teky.apply.adapters.base import ALREADY_APPLIED, SIGN_IN_FAILED, Pace
 from teky.apply.adapters.workday import WorkdayAdapter
 from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers
-from teky.apply.browser import application_session
+from teky.apply.browser import application_session, artifacts_for
+from teky.apply.form import FormField
 from teky.config import Settings
 from teky.db.models import Application, AtsAccount, Job
 from teky.domain.applications import ApplicationStatus
@@ -46,6 +49,7 @@ DRAFTS = {
     "Have you previously worked for Acme Robotics?": "No",
     "From": "05/2024",
 }
+_ACTIVE_STEP = "[data-automation-id=progressBarActiveStep]"
 _FORM = re.compile(r'source="application form">\n(.*)\n</untrusted>', re.DOTALL)
 
 
@@ -84,11 +88,21 @@ class Tenant:
     # What every box on the page held when its window closed.
     typed: list[list[str]] = field(default_factory=list)
     social_clicks: list[bool] = field(default_factory=list)
+    # The wizard page each window was on when it closed.
+    last_steps: list[str] = field(default_factory=list)
+    page_timeout_ms: float = 10_000
+    submit_timeout_s: float = 20
+    trace: bool = False
 
     @asynccontextmanager
     async def workspace(self, app_id: uuid.UUID) -> AsyncIterator[Workspace]:
         async with application_session(
-            self.browser, self.settings.artifacts_dir, app_id, trace=False, allowed_hosts=LOCAL
+            self.browser,
+            self.settings.artifacts_dir,
+            app_id,
+            trace=self.trace,
+            kind="prepare",
+            allowed_hosts=LOCAL,
         ) as s:
             s.page.set_default_timeout(10_000)
             self.pages.append(s.page)
@@ -101,9 +115,19 @@ class Tenant:
                 )
             )
             self.social_clicks.append(await s.page.evaluate("() => !!window.socialClicked"))
+            step = s.page.locator(_ACTIVE_STEP)
+            self.last_steps.append(await step.inner_text() if await step.count() else "")
+
+    adapter_class: type[WorkdayAdapter] = WorkdayAdapter
+    pace: Pace = no_pause
 
     def adapter_for(self, url: str) -> WorkdayAdapter:
-        return WorkdayAdapter(pace=no_pause, accounts=self.store, page_timeout_ms=10_000)
+        return self.adapter_class(
+            pace=self.pace,
+            accounts=self.store,
+            page_timeout_ms=self.page_timeout_ms,
+            submit_timeout_s=self.submit_timeout_s,
+        )
 
     async def inbox(self, tenant: str, since: datetime) -> str | None:
         # The applicant's mailbox: the newest link the tenant sent.
@@ -236,6 +260,97 @@ async def test_a_sign_in_box_drawn_after_the_progress_bar_is_waited_for(tenant: 
     assert tenant.ats.workday.created == [EMAIL]
 
 
+async def test_pages_drawn_after_their_title_are_waited_for(tenant: Tenant) -> None:
+    # Like CVS: the sign-in box and then every page come a moment after the progress bar.
+    tenant.ats.workday.slow_sign_in = True
+    tenant.ats.workday.slow_step = 1.5
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    fields, _ = await tenant.form()
+    assert {f.key.split(" :: ")[0] for f in fields.values()} == {
+        "My Information",
+        "My Experience",
+        "Application Questions",
+        "Voluntary Disclosures",
+    }
+    assert "Review" in tenant.last_steps[0]
+    assert tenant.ats.workday.submitted == []
+
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": False})
+    assert await tenant.submit() is SubmitOutcome.SUBMITTED, tenant.app.failure_reason
+    assert len(tenant.ats.workday.submitted) == 1
+
+
+async def test_a_page_that_never_finishes_drawing_goes_to_a_person(tenant: Tenant) -> None:
+    tenant.ats.workday.slow_step = 60
+    tenant.page_timeout_ms = 3000
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert tenant.app.failure_reason == "Workday never finished drawing My Information"
+    assert tenant.ats.workday.submitted == []
+
+
+async def test_the_password_and_emailed_link_stay_out_of_the_trace(tenant: Tenant) -> None:
+    tenant.trace = True
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    password = tenant.ats.workday.accounts[EMAIL]["password"]
+    [(_, link)] = tenant.ats.workday.mail
+    token = link.rsplit("/", 1)[1]
+    traces = sorted(artifacts_for(tenant.settings.artifacts_dir, tenant.app.id).glob("trace-*"))
+    # Before the account was made, between making it and opening the link, and the wizard.
+    assert len(traces) == 3, traces
+    for trace in traces:
+        with zipfile.ZipFile(trace) as archive:
+            blob = b"".join(archive.read(name) for name in archive.namelist())
+        assert password.encode() not in blob, trace.name
+        assert json.dumps(password)[1:-1].encode() not in blob, trace.name
+        assert token.encode() not in blob, trace.name
+    # The wizard's pages were traced.
+    assert b"Voluntary Disclosures" in blob
+
+
+async def test_every_field_and_every_next_gets_a_pause_of_its_own(tenant: Tenant) -> None:
+    log: list[str] = []
+
+    async def pace() -> None:
+        log.append("pace")
+
+    class Logged(WorkdayAdapter):
+        async def _fill_one(self, page: Page, field: FormField, *args: Any, **kw: Any) -> Any:
+            log.append("fill")
+            return await super()._fill_one(page, field, *args, **kw)
+
+        async def _type(self, page: Page, selector: str, text: str) -> None:
+            log.append("type")
+            await super()._type(page, selector, text)
+
+        async def next_step(self, page: Page) -> bool:
+            log.append("next")
+            moved = await super().next_step(page)
+            log.append("moved" if moved else "stayed")
+            return moved
+
+    tenant.adapter_class, tenant.pace = Logged, pace
+    await tenant.prepare()
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+
+    # Each box filled or typed in is followed by a pause before anything else happens...
+    acts = [i for i, e in enumerate(log) if e in ("fill", "type")]
+    assert len(acts) > 20
+    assert all(log[i + 1] == "pace" for i in acts), log
+    # ...and each click on Next comes after one.
+    moves = [i for i, e in enumerate(log) if e == "moved"]
+    assert len(moves) == 4
+    for i in moves:
+        start = max(j for j in range(i) if log[j] == "next")
+        assert "pace" in log[start:i], log
+
+
 async def test_a_dry_run_signs_in_again_and_stops_at_review(tenant: Tenant) -> None:
     await tenant.prepare()
     await tenant.approve()
@@ -248,6 +363,37 @@ async def test_a_dry_run_signs_in_again_and_stops_at_review(tenant: Tenant) -> N
     assert workday.sign_ins == [EMAIL, EMAIL]
     assert workday.submitted == []
     assert tenant.app.applied_at is None
+
+
+@pytest.mark.parametrize(
+    ("title", "button"),
+    [("Review and Submit", "Submit"), ("Review", "Submit My Application")],
+)
+async def test_a_differently_worded_review_page_is_not_submitted_by_prepare(
+    tenant: Tenant, title: str, button: str
+) -> None:
+    tenant.ats.workday.review_title, tenant.ats.workday.submit_text = title, button
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert tenant.ats.workday.submitted == []
+    assert title in tenant.last_steps[0]
+
+    # And once approved, that page's button is the one submit clicks.
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": False})
+    assert await tenant.submit() is SubmitOutcome.SUBMITTED, tenant.app.failure_reason
+    assert len(tenant.ats.workday.submitted) == 1
+
+
+async def test_a_footer_button_that_doesnt_say_next_is_left_alone(tenant: Tenant) -> None:
+    tenant.ats.workday.review_title, tenant.ats.workday.submit_text = "Summary", "Finish"
+    await tenant.prepare()
+
+    assert tenant.ats.workday.submitted == []
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert tenant.app.failure_reason is not None
+    assert "'Finish'" in tenant.app.failure_reason
 
 
 async def test_an_approved_application_is_submitted_from_review(tenant: Tenant) -> None:
@@ -280,6 +426,21 @@ async def test_an_approved_application_is_submitted_from_review(tenant: Tenant) 
     await tenant.db.refresh(form)
     assert form.confirmation_text
     assert "Application Submitted" in form.confirmation_text
+
+
+async def test_thanks_on_the_review_page_is_no_confirmation(tenant: Tenant) -> None:
+    tenant.ats.workday.review_note = THANKS
+    await tenant.prepare()
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": False})
+    tenant.ats.workday.refuse_submit = True
+    tenant.submit_timeout_s = 3
+
+    assert await tenant.submit() is SubmitOutcome.NEEDS_HUMAN
+    assert tenant.ats.workday.submitted == []
+    assert tenant.app.failure_reason == (
+        "no confirmation after clicking submit; check whether it went through"
+    )
 
 
 async def test_a_captcha_on_create_account_goes_to_a_person(tenant: Tenant) -> None:
@@ -315,8 +476,14 @@ async def test_an_unknown_required_question_waits_for_a_person(tenant: Tenant) -
     assert (kept.value, kept.source) == ("No", "human")
 
 
-async def test_a_handed_off_wizard_is_filled_up_to_review(tenant: Tenant) -> None:
+THANKS = "Thank you for your interest in Acme Robotics. Please review your application."
+
+
+@pytest.mark.parametrize("note", ["", THANKS])
+async def test_a_handed_off_wizard_is_filled_up_to_review(tenant: Tenant, note: str) -> None:
     tenant.ats.workday.extra_question = True
+    # Thanks on the review page itself isn't the user having submitted.
+    tenant.ats.workday.review_note = note
     await tenant.prepare()
     fields, _ = await tenant.form()
     series7 = fields["Do you hold an active Series 7 license?"].key
@@ -351,6 +518,9 @@ async def test_a_handed_off_wizard_is_filled_up_to_review(tenant: Tenant) -> Non
     # the user; Teky clicks nothing there.
     assert "Review" in revealed[0]
     assert tenant.ats.workday.submitted == []
+    # Still watching for the user's click, whatever the page says.
+    await asyncio.sleep(1)
+    assert not handoff.done()
     await tenant.pages[-1].click("[data-automation-id=pageFooterNextButton]")
 
     assert await handoff is applying.HandoffOutcome.SUBMITTED

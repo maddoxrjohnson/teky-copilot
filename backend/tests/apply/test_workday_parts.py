@@ -1,6 +1,8 @@
 import pytest
+from playwright.async_api import Page
 
 from teky.apply.adapters import WorkdayAdapter, adapter_for
+from teky.apply.adapters.base import ALREADY_APPLIED
 from teky.apply.adapters.generic import FillError
 from teky.apply.adapters.workday import _date_text, tenant_key
 
@@ -59,3 +61,33 @@ def test_workday_gets_the_account_store() -> None:
     )  # type: ignore[arg-type]
     assert isinstance(adapter, WorkdayAdapter)
     assert adapter.accounts is store
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("body", "applied"),
+    [
+        (
+            '<div data-automation-id="alreadyApplied"><p>You\'ve already applied for this job.</p>'
+            "</div>",
+            True,
+        ),
+        (
+            '<div data-automation-id="formField-q1"><label for=q>Have you already applied to '
+            "Acme Robotics in the last six months?</label><button id=q type=button "
+            "aria-haspopup=listbox>Select One</button></div>",
+            False,
+        ),
+        (
+            "<fieldset><legend><label>Have you already applied for this role?</label></legend>"
+            "<input type=radio name=r id=y><label for=y>Yes</label></fieldset>",
+            False,
+        ),
+    ],
+)
+async def test_only_the_page_itself_saying_so_is_already_applied(
+    page: Page, body: str, applied: bool
+) -> None:
+    await page.set_content(body)
+    blockers = await WorkdayAdapter().detect_blockers(page)
+    assert (ALREADY_APPLIED in blockers) is applied

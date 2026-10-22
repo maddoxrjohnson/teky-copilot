@@ -6,14 +6,15 @@ on it. Chrome there only listens on Windows' loopback, which WSL can't reach und
 networking, while Windows can reach WSL's. So a small Node relay on Windows dials into a bridge
 here and forwards to Chrome's DevTools port, and Playwright drives Chrome through that.
 
-The Chrome runs in a profile of its own, signed in to nothing, with the same host resolver rules
-as every other Teky browser, so the blocked platforms stay unreachable from it.
+Each window's Chrome runs in a fresh profile of its own, signed in to nothing, with the same
+host resolver rules as every other Teky browser, so the blocked platforms stay unreachable.
 """
 
 import asyncio
 import contextlib
 import shutil
 import subprocess
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from functools import cache
@@ -149,14 +150,16 @@ async def windows_chrome(playwright: Playwright) -> AsyncIterator[Browser]:
     windows_dir, here_dir = _local_app_data()
     here_dir.mkdir(parents=True, exist_ok=True)
     (here_dir / "relay.js").write_text(RELAY_JS)
-    port_file = here_dir / "chrome-profile" / "DevToolsActivePort"
-    port_file.unlink(missing_ok=True)
+    # A second chrome.exe on a profile already in use hands its window to the Chrome running
+    # there and exits, which would leave this one waiting on a port file that never comes.
+    profile = f"chrome-profile-{uuid.uuid4().hex[:12]}"
+    port_file = here_dir / profile / "DevToolsActivePort"
 
     process = await asyncio.create_subprocess_exec(
         *[
             str(chrome),
             "--remote-debugging-port=0",
-            rf"--user-data-dir={windows_dir}\chrome-profile",
+            rf"--user-data-dir={windows_dir}\{profile}",
             "--no-first-run",
             "--no-default-browser-check",
             # The window fills while minimized; Playwright's own launches set these too.
@@ -211,3 +214,7 @@ async def windows_chrome(playwright: Playwright) -> AsyncIterator[Browser]:
                 with contextlib.suppress(ProcessLookupError):
                     child.terminate()
         await bridge.close()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(process.wait(), 5)
+        # Chrome on Windows can hold its files a moment longer; a leftover is only disk space.
+        shutil.rmtree(here_dir / profile, ignore_errors=True)

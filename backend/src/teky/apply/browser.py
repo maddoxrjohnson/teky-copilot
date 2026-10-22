@@ -5,8 +5,9 @@ import random
 import re
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -20,6 +21,7 @@ from playwright.async_api import (
     Route,
     async_playwright,
 )
+from playwright.async_api import Error as PlaywrightError
 
 from teky import http
 from teky.config import Settings
@@ -185,6 +187,76 @@ def artifacts_for(artifacts_dir: Path, application_id: uuid.UUID | str) -> Path:
     return artifacts_dir / "applications" / str(application_id)
 
 
+# Whether anything typed in an untraced() block is still in one of the page's inputs: a
+# password left in a sign-in box that didn't take it, or an emailed code split over boxes.
+_SHOWS_JS = """(secrets) => {
+  const values = [...document.querySelectorAll("input, textarea")].map((el) => el.value);
+  const joined = values.join("");
+  return secrets.some((s) => joined.includes(s));
+}"""
+
+
+@dataclass
+class _Trace:
+    """A session's Playwright trace, recorded in parts around what must stay out of it."""
+
+    context: BrowserContext
+    stem: Path
+    parts: list[Path] = field(default_factory=list)
+    recording: bool = False
+    depth: int = 0
+    secrets: list[str] = field(default_factory=list)
+
+    async def pause(self) -> None:
+        if self.recording:
+            part = f"-{len(self.parts) + 1}" if self.parts else ""
+            path = self.stem.with_name(f"{self.stem.name}{part}.zip")
+            await self.context.tracing.stop(path=path)
+            self.parts.append(path)
+            self.recording = False
+
+    async def resume(self, page: Page) -> None:
+        # A trace part starts with a snapshot of the page as it is, inputs and all.
+        if self.recording or page.is_closed():
+            return
+        try:
+            if await page.evaluate(_SHOWS_JS, self.secrets):
+                log.info("apply.trace_left_off")
+                return
+        except PlaywrightError:
+            return
+        await self.start()
+
+    async def start(self) -> None:
+        # A new trace rather than a new chunk of the old one: a chunk still carries the
+        # network requests made while it was paused, sign-in POST bodies included.
+        await self.context.tracing.start(screenshots=True, snapshots=True)
+        self.recording = True
+
+
+_TRACES: dict[int, _Trace] = {}
+
+
+@asynccontextmanager
+async def untraced(page: Page, *secrets: str) -> AsyncIterator[None]:
+    """Keeps a block out of the session's trace: a password typed in, an emailed code, and
+    the requests that carry them. Tracing picks up again afterwards only once none of
+    `secrets` is left in the page's inputs."""
+    trace = _TRACES.get(id(page.context))
+    if trace is None:
+        yield
+        return
+    trace.secrets += [s for s in secrets if s]
+    await trace.pause()
+    trace.depth += 1
+    try:
+        yield
+    finally:
+        trace.depth -= 1
+        if trace.depth == 0:
+            await trace.resume(page)
+
+
 @dataclass
 class ApplySession:
     """One application's browser context and page, and where its evidence goes."""
@@ -194,10 +266,8 @@ class ApplySession:
     artifacts: Path
     blocked: list[str] = field(default_factory=list)
     screenshots: list[Path] = field(default_factory=list)
-
-    @property
-    def trace_path(self) -> Path:
-        return self.artifacts / "trace.zip"
+    # The trace's parts, in order; empty when the session isn't traced.
+    traces: list[Path] = field(default_factory=list)
 
     async def screenshot(self, name: str) -> Path:
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "page"
@@ -205,6 +275,9 @@ class ApplySession:
         await self.page.screenshot(path=path, full_page=True)
         self.screenshots.append(path)
         return path
+
+    def untraced(self, *secrets: str) -> AbstractAsyncContextManager[None]:
+        return untraced(self.page, *secrets)
 
 
 @asynccontextmanager
@@ -214,26 +287,38 @@ async def application_session(
     application_id: uuid.UUID | str,
     *,
     trace: bool = True,
+    kind: str = "run",
     allowed_hosts: frozenset[str] = frozenset(),
 ) -> AsyncIterator[ApplySession]:
     """A context of its own for one application, closed with its trace saved on the way out.
 
     The trace is kept whether or not the attempt worked: a "submitted" the company never
-    received is exactly when it's wanted.
+    received is exactly when it's wanted. Each run's is its own, named by `kind` and the time.
     """
     artifacts = artifacts_for(artifacts_dir, application_id)
     artifacts.mkdir(parents=True, exist_ok=True)
     blocked: list[str] = []
     context = await new_context(browser, blocked=blocked, allowed_hosts=allowed_hosts)
+    recorder: _Trace | None = None
     try:
         if trace:
-            await context.tracing.start(screenshots=True, snapshots=True)
-        session = ApplySession(context, await context.new_page(), artifacts, blocked)
+            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+            recorder = _Trace(context, artifacts / f"trace-{kind}-{stamp}")
+            await recorder.start()
+            _TRACES[id(context)] = recorder
+        session = ApplySession(
+            context,
+            await context.new_page(),
+            artifacts,
+            blocked,
+            traces=recorder.parts if recorder else [],
+        )
         try:
             yield session
         finally:
-            if trace:
-                await context.tracing.stop(path=session.trace_path)
+            if recorder is not None:
+                _TRACES.pop(id(context), None)
+                await recorder.pause()
     finally:
         await context.close()
         if blocked:

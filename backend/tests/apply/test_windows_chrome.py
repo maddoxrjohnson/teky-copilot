@@ -1,7 +1,9 @@
 import asyncio
 from pathlib import Path
+from typing import cast
 
 import pytest
+from playwright.async_api import Playwright
 
 from teky.apply import windows_chrome
 from teky.apply.windows_chrome import Bridge, devtools_endpoint
@@ -68,3 +70,41 @@ async def test_the_bridge_pairs_a_client_with_the_relay_that_dialed_in() -> None
             task.cancel()
         await bridge.close()
         devtools.close()
+
+
+async def test_each_window_gets_a_profile_of_its_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A second chrome.exe on a profile in use hands off to the running Chrome and exits.
+    launched: list[str] = []
+
+    class Process:
+        returncode: int | None = None
+
+        def terminate(self) -> None:
+            self.returncode = 0
+
+        async def wait(self) -> int:
+            return 0
+
+    async def exec_(*args: str, **_: object) -> Process:
+        [profile] = [a.split("\\")[-1] for a in args if a.startswith("--user-data-dir=")]
+        launched.append(profile)
+        (tmp_path / "Teky" / profile).mkdir(parents=True)
+        return Process()
+
+    monkeypatch.setattr(windows_chrome, "available", lambda: True)
+    monkeypatch.setattr(windows_chrome, "chrome_exe", lambda: Path("chrome.exe"))
+    monkeypatch.setattr(windows_chrome, "_local_app_data", lambda: (r"C:\T", tmp_path / "Teky"))
+    monkeypatch.setattr(windows_chrome, "_START_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", exec_)
+
+    for _ in range(2):
+        with pytest.raises(windows_chrome.WindowsChromeUnavailable):
+            async with windows_chrome.windows_chrome(cast(Playwright, None)):
+                pass
+
+    assert len(set(launched)) == 2
+    assert all(p.startswith("chrome-profile-") for p in launched)
+    # Cleared away once the window is done with.
+    assert not [p for p in (tmp_path / "Teky").iterdir() if p.is_dir()]

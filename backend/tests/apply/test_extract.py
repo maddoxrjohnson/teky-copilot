@@ -192,3 +192,19 @@ async def test_keys_survive_ids_that_change_on_every_load(page: Page, ats: MockA
         keys.append([f.key for f in fields])
     assert keys[0] == keys[1]
     assert keys[0][0] == 'input[type=radio][name$="__systemfield_eeoc_gender"]'
+
+
+async def test_a_dropdown_button_that_would_submit_its_form_is_never_opened(page: Page) -> None:
+    # Without type="button", a button in a form is that form's submit.
+    await page.set_content(
+        """<form onsubmit="window.sent = (window.sent || 0) + 1; return false">
+          <label for=a>Country</label><button id=a aria-haspopup=listbox>Select One</button>
+          <label for=b>State</label>
+          <button id=b type=button aria-haspopup=listbox>Select One</button>
+          <label>Name <input name=name></label>
+        </form>"""
+    )
+    fields = await extract_fields(page)
+
+    assert [f.label for f in fields] == ["State", "Name"]
+    assert await page.evaluate("() => window.sent || 0") == 0
