@@ -1,5 +1,7 @@
 FROM node:22-alpine AS base
-RUN corepack enable
+# The plain JavaScript pnpm from npm, not corepack's per-platform binary, which comes from a
+# second package npm sometimes can't serve.
+RUN npm install --global pnpm@12.14.0
 WORKDIR /app
 
 FROM base AS deps
