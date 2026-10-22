@@ -72,3 +72,18 @@ async def test_an_unknown_account_has_no_password(client: httpx.AsyncClient) -> 
         headers=DASHBOARD,
     )
     assert missing.status_code == 404
+
+
+async def test_a_password_under_an_old_key_points_at_rotate_not_gmail(
+    client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings
+) -> None:
+    old = api_settings.model_copy(update={"secret_key": SecretStr("the key from last year")})
+    account = await get_or_create(db, TokenCipher(old), "acme", email="j@example.com")
+
+    shown = await client.post(
+        f"/api/settings/ats-accounts/{account.id}/password", headers=DASHBOARD
+    )
+
+    assert shown.status_code == 409
+    assert "teky secrets rotate" in shown.text
+    assert "auth gmail" not in shown.text

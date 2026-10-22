@@ -72,9 +72,17 @@ async def post_ats_password(
     session: SessionDep, settings: SettingsDep, account_id: uuid.UUID, response: Response
 ) -> AtsPasswordOut:
     try:
-        password = await reveal_password(session, TokenCipher(settings), account_id)
+        cipher = TokenCipher(settings)
     except TokenStoreError as exc:
         raise Conflict(str(exc)) from exc
+    try:
+        password = await reveal_password(session, cipher, account_id)
+    except TokenStoreError as exc:
+        # The token's message points at `teky auth gmail`, which can't bring a password back.
+        raise Conflict(
+            "the stored password can't be decrypted; TEKY_SECRET_KEY changed? set the old one "
+            "as TEKY_PREVIOUS_SECRET_KEY and run `teky secrets rotate`"
+        ) from exc
     if password is None:
         raise NotFound("AtsAccount", account_id)
     response.headers["Cache-Control"] = "no-store"

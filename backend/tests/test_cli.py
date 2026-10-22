@@ -14,6 +14,7 @@ from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel
 from teky.ingest.gmail import SCOPES, load_credentials
 from teky.ingest.tokens import TokenCipher, load_token, save_token
+from teky.services.ats_accounts import get_or_create, reveal_password
 from teky.services.descriptions import LEGACY_NO_DESCRIPTION
 from teky.services.workflow import transition_application
 from tests.factories import make_application, make_job
@@ -128,6 +129,8 @@ async def test_rotate_reencrypts_stored_tokens(
     old = settings.model_copy(update={"secret_key": SecretStr("the key from last year")})
     async with committed() as session, session.begin():
         await save_token(session, TokenCipher(old), "gmail", "refresh", ["scope"])
+        account = await get_or_create(session, TokenCipher(old), "acme", email="j@example.com")
+        password = TokenCipher(old).decrypt(account.encrypted_password)
     new = settings.model_copy(
         update={
             "secret_key": SecretStr("the key for this year"),
@@ -139,10 +142,11 @@ async def test_rotate_reencrypts_stored_tokens(
 
     await asyncio.to_thread(main)
 
-    assert capsys.readouterr().out.startswith("Re-encrypted 1 stored token.")
+    assert capsys.readouterr().out.startswith("Re-encrypted 1 stored token and 1 ATS password.")
     only_new = new.model_copy(update={"previous_secret_key": None})
     async with committed() as session:
         assert await load_token(session, TokenCipher(only_new), "gmail") == "refresh"
+        assert await reveal_password(session, TokenCipher(only_new), account.id) == password
 
 
 @pytest.mark.db
