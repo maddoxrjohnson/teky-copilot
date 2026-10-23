@@ -251,6 +251,9 @@ async def test_prepare_makes_an_account_confirms_it_and_fills_every_page(tenant:
         "Cobalt Labs",
     )
     assert (sent["work1_from"], sent["work1_to"]) == ("05/2025", "08/2025")
+    # Each job's own place, never the candidate's home address, though CVS numbers its entries
+    # 6, 15 and 24 and heads them with no number.
+    assert (sent["work1_location"], sent["work2_location"]) == ("Chicago, IL", "Cleveland, OH")
     assert sent["work1_description"].startswith("• Built a rate-limiting service")
     assert sent["work3_company"] == "Northfield State University, Systems Lab"
     assert (sent["education1_school"], sent["education1_degree"]) == (
@@ -352,13 +355,13 @@ async def test_workdays_read_of_the_resume_is_left_as_it_is(tenant: Tenant) -> N
     tenant.master = tenant.master.model_copy(update={"experience": []})
     await tenant.prepare()
 
-    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
     fields, sheet = await tenant.form()
     answers = {a.field_key: a for a in sheet.answers}
     assert answers[fields["Job Title"].key].value == "Software Engineering Intern"
     assert answers[fields["Job Title"].key].source == "resume"
-    # The empty date it needs is filled.
-    assert answers[fields["From"].key].value == "05/2024"
+    # The date it left empty is no job on the resume's, so it waits for a person.
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert fields["From"].key in applying.missing_required(list(fields.values()), sheet)
 
 
 async def test_a_section_left_short_stops_the_run(

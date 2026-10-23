@@ -139,8 +139,14 @@
             options: ["1 - Beginner", "3 - Advanced", "5 - Native or Bilingual"] },
         ] },
       ];
+      // CVS numbers its entries with ids of its own, not 1, 2, 3, and heads them with no number.
+      const INTERNAL = { work: 6, education: 28, language: 29 };
+      const internalId = (section, n) => INTERNAL[section.kind] + 9 * (n - 1);
       const entryQuestions = (section, n) =>
-        section.fields.map((q) => ({ ...q, name: `${section.kind}${n}_${q.f}`, wrapper: `${section.aid}-${n}--${q.f}` }));
+        section.fields.map((q) => {
+          const own = `${section.aid}-${internalId(section, n)}--${q.f}`;
+          return { ...q, name: `${section.kind}${n}_${q.f}`, wrapper: own, domId: own };
+        });
       const allEntries = () =>
         SECTIONS.flatMap((section) =>
           Array.from({ length: state.entries[section.kind] || 0 }, (_, i) => entryQuestions(section, i + 1)).flat());
@@ -448,7 +454,7 @@
 
       function widget(q) {
         if (q.heading) return `<h3>${esc(q.heading)}</h3>`;
-        const id = nextId();
+        const id = q.domId || nextId();
         const wrapper = `formField-${q.wrapper || q.name}`;
         const value = state.values[q.name];
         const required = q.required ? ` aria-required="true"` : "";
@@ -517,7 +523,7 @@
             const n = state.entries[section.kind] || 0;
             const head = `${section.title.replace(/ /g, "-")}-section`;
             const each = Array.from({ length: n }, (_, i) =>
-              `<div data-automation-id="${section.aid}-${i + 1}"><h4>${section.entry} ${i + 1}</h4>${entryQuestions(section, i + 1).map(widget).join("")}</div>`).join("");
+              `<div data-automation-id="${section.aid}-${internalId(section, i + 1)}">${entryQuestions(section, i + 1).map(widget).join("")}</div>`).join("");
             return `<div role="group" aria-labelledby="${head}"><h4 id="${head}">${section.title}</h4>${each}<button type="button" data-automation-id="add-button" data-add="${section.kind}">${n ? "Add Another" : "Add"}</button></div>`;
           }).join("");
         }
@@ -643,8 +649,7 @@
         step.querySelectorAll("[data-automation-id=searchBox]").forEach((input) => {
           const q = questionsFor(state.step).find((x) => x.name === input.dataset.name);
           const choices = q.name === "skills" ? SKILLS : q.options;
-          const open = (filter) =>
-            openList(input, choices.filter((o) => o.toLowerCase().includes(filter.toLowerCase())), (option) => {
+          const pick = (option) => {
               const picked = state.values[q.name] || [...(q.default || [])];
               if (!picked.includes(option)) picked.push(option);
               state.values[q.name] = picked;
@@ -653,7 +658,27 @@
                 .map((v) => `<li><div data-automation-id="selectedItem" role="option" aria-selected="true" data-automation-label="${esc(v)}">${esc(v)}</div></li>`)
                 .join("");
               // Like Workday's, the list stays open after a pick.
+            };
+          const open = (filter) => {
+            const found = choices.filter((o) => o.toLowerCase().includes(filter.toLowerCase()));
+            if (q.name !== "skills") return openList(input, found, pick);
+            // CVS's skills list sits in the field itself: open while the box has focus, deaf to
+            // Escape, and gone once focus leaves.
+            input.parentElement.querySelector("[data-automation-id=activeListContainer]")?.remove();
+            const list = document.createElement("ul");
+            list.setAttribute("role", "listbox");
+            list.setAttribute("data-automation-id", "activeListContainer");
+            list.innerHTML = found.length
+              ? found.map((o) => `<li role="option" data-automation-label="${esc(o)}">${esc(o)}</li>`).join("")
+              : `<li>No Items.</li>`;
+            list.querySelectorAll("[role=option]").forEach((item, i) => {
+              item.addEventListener("mousedown", (event) => event.preventDefault());
+              item.addEventListener("click", () => pick(found[i]));
             });
+            input.after(list);
+          };
+          input.addEventListener("blur", () =>
+            input.parentElement.querySelector("[data-automation-id=activeListContainer]")?.remove());
           input.addEventListener("click", () => open(""));
           input.addEventListener("keydown", (event) => {
             if (event.key === "Enter") open(input.value);

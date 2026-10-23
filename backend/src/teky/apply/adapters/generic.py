@@ -551,7 +551,7 @@ class GenericAdapter:
         for value in values:
             if norm(value) in {norm(p) for p in picked}:
                 continue
-            await close_menus(page, self.settle_ms)
+            # The list follows each new search; Workday's sits in the box and won't close here.
             await control.fill(value)
             if self.search_on_enter:
                 await control.press("Enter")
@@ -570,6 +570,8 @@ class GenericAdapter:
                 picked.append(texts[same])
             await self.pace()
         await control.fill("")
+        # Its list closes once the box loses focus.
+        await control.blur()
         await close_menus(page, self.settle_ms)
         return picked
 

@@ -197,6 +197,34 @@ _WHERE_JS = f"""el => ({{
 }})"""
 
 
+_ENTRY_ID = re.compile(r"\b(workExperience|education|language)-(\d+)--")
+_ENTRY_NAMES = {
+    "workExperience": "Work Experience",
+    "education": "Education",
+    "language": "Language",
+}
+
+
+def _numbered(fields: list[FormField]) -> list[FormField]:
+    """Each entry's fields under "Work Experience 2" and the like, by the entry's place on the
+    page: CVS ids its entries 6, 15 and so on, and heads them with no number at all."""
+    seen: dict[str, list[str]] = {}
+    for f in fields:
+        if found := _ENTRY_ID.search(f.key):
+            ids = seen.setdefault(found.group(1), [])
+            if found.group(2) not in ids:
+                ids.append(found.group(2))
+    numbered: list[FormField] = []
+    for f in fields:
+        if found := _ENTRY_ID.search(f.key):
+            place = seen[found.group(1)].index(found.group(2)) + 1
+            section = f"{_ENTRY_NAMES[found.group(1)]} {place}"
+            numbered.append(f.model_copy(update={"section": section}))
+        else:
+            numbered.append(f)
+    return numbered
+
+
 @dataclass(frozen=True, slots=True)
 class Login:
     tenant: str
@@ -640,7 +668,7 @@ class WorkdayAdapter(GenericAdapter):
                     update={"key": key, "label": label, "section": item.section or step}
                 )
             )
-        return found
+        return _numbered(found)
 
     def kept(self, field: FormField) -> bool:
         return field.key in self._kept

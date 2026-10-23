@@ -49,8 +49,10 @@ def test_each_work_experience_is_the_job_of_its_number(
     description = value(field("Role Description", first, "textarea"), profile, master)
     assert isinstance(description, str)
     assert description.startswith("• ")
-    # An entry past the resume's jobs, one the site added itself, is left to the other answers.
-    assert entry_answer(field("Job Title", "Work Experience 4"), profile, master) is None
+    # An entry past the resume's jobs, one the site added itself, is for a person: no other
+    # rule's guess, like the home address for its Location, goes in it.
+    fourth = entry_answer(field("Location", "Work Experience 4"), profile, master)
+    assert isinstance(fourth, Unanswered)
 
 
 def test_a_job_held_twice_is_two_entries(profile: Profile, master: MasterResume) -> None:

@@ -222,10 +222,11 @@ def entry_answer(
     if where is None:
         return None
     kind, number = where
-    # An entry the site added itself, past what the resume has, is left to the rest.
+    # Past what the resume has, as an entry the site added itself: nobody's guess, a person's.
     have = {"work": len(jobs(profile, master)), "education": len(schools(profile, master))}
     if number > have.get(kind, len(profile.languages)):
-        return None
+        reason = f"{SECTIONS[kind]} {number} is more than the resume and profile have"
+        return Unanswered(field_key=field.key, reason=reason)
     if kind == "work":
         return _job_answer(field, label, number, jobs(profile, master))
     if kind == "education":

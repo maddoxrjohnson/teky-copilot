@@ -176,6 +176,8 @@ async def _settled_options(control: Locator, timeout_ms: float) -> list[str]:
         await asyncio.sleep(0.25)
 
 
+# A menu that's going to close on Escape does so at once; one that won't isn't worth waiting on.
+_CLOSE_MS = 1500
 # Workday's own popup, whose list doesn't always count as an open listbox.
 _POPUP = "[data-behavior-click-outside-close][data-popper-placement]:visible"
 _FOCUS_IN_JS = "m => (m.matches('[tabindex]') ? m : m.querySelector('[tabindex]') || m).focus()"
@@ -194,7 +196,7 @@ async def close_menus(page: Page, timeout_ms: float) -> None:
             await menu.evaluate(_FOCUS_IN_JS)
         await page.keyboard.press("Escape")
         try:
-            await menu.wait_for(state="hidden", timeout=timeout_ms)
+            await menu.wait_for(state="hidden", timeout=min(timeout_ms, _CLOSE_MS))
             return
         except PlaywrightError:
             continue
