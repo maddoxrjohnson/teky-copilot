@@ -54,8 +54,9 @@
               "irishjobs", "LinkedIn", "Monster", "ZipRecruiter"] }, redraws: true },
           { name: "previousWorker", kind: "radio", required: true,
             label: "Have you previously worked for Acme Robotics?", options: ["Yes", "No"] },
+          // Like CVS's, its list shows "Select One" at once and the countries a moment later.
           { name: "country", kind: "dropdown", label: "Country", required: true, aid: "countryDropdown",
-            options: ["Canada", "United States of America"] },
+            options: ["Canada", "United States of America"], slow: true },
           { heading: "Legal Name" },
           { name: "firstName", kind: "text", label: "First Name", required: true,
             aid: "legalNameSection_firstName" },
@@ -507,13 +508,25 @@
         });
         step.querySelectorAll("button[aria-haspopup=listbox]").forEach((button) => {
           const q = [...questionsFor(state.step), ...ENTRY, EXTRA].find((x) => x.name === button.dataset.name);
-          const open = () =>
-            openList(button, q.options, (option) => {
-              state.values[q.name] = option;
-              button.textContent = option;
-              closeLists();
-              if (q.redraws) renderFlow();
-            }, { automationId: "dropdownOption" });
+          const pick = (option) => {
+            state.values[q.name] = option;
+            button.textContent = option;
+            closeLists();
+            if (q.redraws) renderFlow();
+          };
+          const open = () => {
+            if (!q.slow) return openList(button, q.options, pick, { automationId: "dropdownOption" });
+            const list = openList(button, ["Select One"], pick, { automationId: "dropdownOption" });
+            setTimeout(() => {
+              for (const option of q.options) {
+                const item = document.createElement("li");
+                item.setAttribute("role", "option");
+                item.innerHTML = `<div data-automation-id="dropdownOption">${esc(option)}</div>`;
+                item.addEventListener("click", () => pick(option));
+                list.append(item);
+              }
+            }, 600);
+          };
           button.addEventListener("click", () => {
             if (document.querySelector("body > [role=listbox]")) closeLists();
             else open();

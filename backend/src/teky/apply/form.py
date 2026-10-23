@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import re
 from functools import cache
@@ -5,7 +6,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Page
+from playwright.async_api import Locator, Page
 from pydantic import Field
 
 from teky.apply.profile import Schema
@@ -143,20 +144,36 @@ async def _probe_options(page: Page, key: str, timeout_ms: float) -> list[str]:
             # A click on the input doesn't always open react-select's menu; the arrow key does.
             await control.press("ArrowDown")
             await shown.wait_for(timeout=timeout_ms)
-        options: list[str] = await control.evaluate(
-            """(el, open) => {
-                const id = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
-                const box = (id && document.getElementById(id)) ||
-                    [...document.querySelectorAll(open)].filter((b) => b.checkVisibility()).pop();
-                return [...box.querySelectorAll("[role=option]")].map(o => o.textContent);
-            }""",
-            OPEN_MENU.removesuffix(":visible"),
-        )
+        options = await _settled_options(control, timeout_ms)
     except PlaywrightError:
         options = []
     finally:
         await close_menus(page, timeout_ms)
     return [o for o in map(clean, options) if o]
+
+
+_OPTIONS_JS = """(el, open) => {
+  const id = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
+  const box = (id && document.getElementById(id)) ||
+    [...document.querySelectorAll(open)].filter((b) => b.checkVisibility()).pop();
+  return [...box.querySelectorAll("[role=option]")].map(o => o.textContent);
+}"""
+_PROMPT = re.compile(r"^[-\s]*(?:select|choose|pick)\b|^-+$", re.IGNORECASE)
+
+
+async def _settled_options(control: Locator, timeout_ms: float) -> list[str]:
+    """The options once the list stops growing: CVS's Country list shows "Select One" at once
+    and the countries a moment later."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_ms / 1000
+    before: list[str] | None = None
+    while True:
+        options: list[str] = await control.evaluate(_OPTIONS_JS, OPEN_MENU.removesuffix(":visible"))
+        real = [o for o in options if clean(o) and not _PROMPT.search(clean(o))]
+        if (options == before and real) or loop.time() >= deadline:
+            return options
+        before = options
+        await asyncio.sleep(0.25)
 
 
 # Workday's own popup, whose list doesn't always count as an open listbox.

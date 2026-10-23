@@ -235,7 +235,8 @@ async def test_prepare_makes_an_account_confirms_it_and_fills_every_page(tenant:
     }
     assert fields["Resume/CV"].kind == "file"
     assert fields["Desired Start Date"].kind == "date"
-    assert fields["Country"].options == ["Canada", "United States of America"]
+    # Read once the slow list has its countries, not just its "Select One".
+    assert fields["Country"].options == ["Select One", "Canada", "United States of America"]
     # The honeypot is never a question.
     assert not [label for label in fields if "robots" in label]
     answers = {a.field_key: a for a in sheet.answers}
