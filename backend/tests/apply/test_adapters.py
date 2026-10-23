@@ -1,6 +1,7 @@
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
 from playwright.async_api import Browser, Page, Route
@@ -887,3 +888,14 @@ async def test_generic_open_waits_for_a_form_drawn_by_script(page: Page, ats: Mo
     await adapter.open(page, "https://careers.acme-robotics.example/jobs/1")
 
     assert [f.label for f in await adapter.fields(page)][-2:] == ["Full name", "Email"]
+
+
+async def test_a_menu_answer_already_chosen_is_left_as_it_is() -> None:
+    # CVS kept an earlier run's pick, its pill over the menu, so its choices couldn't be read.
+    path = "Job Boards > Internet - Job Boards/Search Engines"
+    field = FormField(key="#source--source", label="How Did You Hear About Us?", kind="combobox")
+    shown = ["Internet - Job Boards/Search Engines"]
+    # Nothing on the page is touched, so there's no page to give it.
+    picked = await GenericAdapter()._search_and_pick(cast(Page, None), field, path, shown)
+    assert picked == shown[0]
+    assert _same(field, path, shown)

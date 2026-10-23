@@ -212,6 +212,9 @@ async def _from_board(
     extra = {"pairing_id": str(pairing_id), "page_url": listing.url}
     saved = await _describe(session, job, listing.text, extra)
     application = await _holding(session, job)
+    company_page = listing.apply is ApplyKind.EXTERNAL and outside_page(job.apply_url) is not None
+    if application is not None and company_page:
+        await _hand_to_teky(session, application)
     if application is None:
         # Nothing to score or tailor against without it.
         if not usable_description(job.description):
@@ -433,9 +436,7 @@ async def apply_requested(
     fit score, the daily cap and the wait after an earlier application don't hold it back: the
     dashboard's "Create application" doesn't either. Review still comes before anything is sent."""
     job = await session.get_one(Job, job_id)
-    easy = payload.get("apply") == ApplyKind.EASY_APPLY
-    channel = ApplicationChannel.COPILOT if easy else channel_for(job)
-    application = await create_application(session, job, channel)
+    application = await create_application(session, job, _channel_for_send(job, payload))
     if application is None:
         return None
     score = job.fit_score or 0.0
@@ -446,6 +447,51 @@ async def apply_requested(
         session, application, ApplicationStatus.MATCHED, reason=reason, actor="ingest"
     )
     return application
+
+
+def _channel_for_send(job: Job, payload: dict[str, Any]) -> ApplicationChannel:
+    """Easy Apply is LinkedIn's own form, left to the user. Any other Apply that led to the
+    company's own page is Teky's to fill there, whatever system the page runs on."""
+    if payload.get("apply") == ApplyKind.EASY_APPLY:
+        return ApplicationChannel.COPILOT
+    if payload.get("apply") == ApplyKind.EXTERNAL and outside_page(job.apply_url):
+        return ApplicationChannel.ATS
+    return channel_for(job)
+
+
+# A copilot application nobody has approved yet, which a send can still hand to Teky.
+_HANDABLE = frozenset(
+    {
+        ApplicationStatus.DISCOVERED,
+        ApplicationStatus.MATCHED,
+        ApplicationStatus.TAILORED,
+        ApplicationStatus.PENDING_REVIEW,
+    }
+)
+
+
+async def _hand_to_teky(session: AsyncSession, application: Application) -> None:
+    """The job was sent again from a listing whose Apply leads to the company's page, so Teky
+    fills the form there rather than the user. A resume already tailored is kept; the form is
+    filled before it comes back for review."""
+    if application.channel is not ApplicationChannel.COPILOT or application.status not in _HANDABLE:
+        return
+    application.channel = ApplicationChannel.ATS
+    record_event(
+        session,
+        EntityType.APPLICATION,
+        application.id,
+        "channel_changed",
+        {"from": ApplicationChannel.COPILOT, "to": ApplicationChannel.ATS},
+    )
+    if application.status is ApplicationStatus.PENDING_REVIEW:
+        await transition_application(
+            session,
+            application,
+            ApplicationStatus.TAILORED,
+            reason="sent again with the company's apply page, so Teky fills the form there",
+            actor="ingest",
+        )
 
 
 async def move_to_ats(session: AsyncSession, job: Job) -> Application | None:

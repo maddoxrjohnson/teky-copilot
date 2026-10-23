@@ -501,6 +501,9 @@ class GenericAdapter:
     ) -> str:
         """A search-as-you-type dropdown, like a city lookup: type the start of the answer and
         take the suggestion that matches it."""
+        # A menu whose choices couldn't be read for the one already chosen over it: what shows
+        # there is the path's last step.
+        value = value.rsplit(PATH, 1)[-1]
         search = value.split(",", maxsplit=1)[0].strip()
         if isinstance(current, str) and pick_option([current], [value, search]):
             return current

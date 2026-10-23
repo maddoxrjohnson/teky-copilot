@@ -594,6 +594,47 @@ class TestSendingAJobTekyLacks:
         assert (request["apply"], request["apply_url"]) == ("external", board)
 
     @pytest.mark.parametrize(
+        ("status", "apply", "moved"),
+        [
+            (ApplicationStatus.PENDING_REVIEW, "external", True),
+            (ApplicationStatus.MATCHED, "external", True),
+            (ApplicationStatus.PENDING_REVIEW, "easy_apply", False),
+            (ApplicationStatus.APPROVED, "external", False),
+        ],
+    )
+    async def test_sending_again_with_the_company_page_hands_the_job_to_teky(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        status: ApplicationStatus,
+        apply: str,
+        moved: bool,
+    ) -> None:
+        """IBM's first send left it with the user; sent again, its Apply leads to IBM's own
+        site, so Teky fills the form there, keeping the resume it tailored."""
+        job = await board_job(db, external_id=NEW_ID, url=NEW_LISTING)
+        job.description = DESCRIPTION
+        app = await make_application(db, job, status, channel=ApplicationChannel.COPILOT)
+        await db.commit()
+        page = "https://ibmglobal.avature.net/en_US/careers/JobDetail?jobId=133630"
+        sent = sent_page(apply={"kind": apply, "url": page if apply == "external" else None})
+
+        resp = await client.post("/api/copilot/jobs", headers=auth(token), json=sent)
+
+        assert resp.status_code == 200
+        await db.refresh(app)
+        if moved:
+            assert app.channel is ApplicationChannel.ATS
+            # One waiting for review goes back to tailored, for its form to be filled on the
+            # company's site first; one not yet tailored carries on as it was.
+            reviewing = status is ApplicationStatus.PENDING_REVIEW
+            assert app.status is (ApplicationStatus.TAILORED if reviewing else status)
+        else:
+            assert (app.channel, app.status) == (ApplicationChannel.COPILOT, status)
+
+    @pytest.mark.parametrize(
         "url",
         [
             "https://www.linkedin.com/jobs/view/externalApply/4055555555",

@@ -81,6 +81,28 @@ async def test_easy_apply_stays_with_the_user_even_with_an_ats_listing(db: Async
     assert on_ats.channel is ApplicationChannel.ATS
 
 
+async def test_an_external_apply_on_any_company_site_is_teky_s_to_fill(db: AsyncSession) -> None:
+    # IBM's careers site runs on Avature, which Teky has no adapter or board lookup for.
+    job = await scored(db)
+    job.apply_url = "https://ibmglobal.avature.net/en_US/careers/JobDetail?jobId=133630"
+    no_page = await scored(db)
+    # Where the link the page gave was dropped, the job applies on its own listing.
+    no_page.apply_url = "https://www.linkedin.com/jobs/view/4055555555/"
+
+    on_site = await apply_requested(
+        db, job.id, asked(db, job, ApplyKind.EXTERNAL), min_fit_score=0.6
+    )
+    # An external Apply that left no company page Teky may open stays with the user.
+    on_board = await apply_requested(
+        db, no_page.id, asked(db, no_page, ApplyKind.EXTERNAL), min_fit_score=0.6
+    )
+
+    assert on_site is not None
+    assert on_board is not None
+    assert on_site.channel is ApplicationChannel.ATS
+    assert on_board.channel is ApplicationChannel.COPILOT
+
+
 async def test_only_an_untailored_copilot_application_moves_to_the_ats(db: AsyncSession) -> None:
     early, tailored = await scored(db), await scored(db)
     moving = await make_application(
