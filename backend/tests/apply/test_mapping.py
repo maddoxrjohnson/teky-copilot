@@ -402,3 +402,23 @@ def test_a_phones_other_boxes_never_get_the_number(profile: Profile, master: Mas
     assert answer(device, profile, master).value == "Mobile"
     # A code box Teky couldn't read the choices of is typed into, so it gets the country too.
     assert answer(field("Country Phone Code", "combobox"), profile, master).value != profile.phone
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "I am a spouse or partner of someone who serves/served in the U.S. Military",
+        "Have you ever been employed by a federal, state or local government entity "
+        "(e.g., Military, Civil Service, VA Hospital)?",
+    ],
+)
+def test_a_yes_no_question_about_the_military_isnt_the_veteran_question(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    # As CVS asks them; the veteran question's own options say "protected veteran".
+    f = field(label, "combobox", ["Yes", "No", "I do not wish to answer"])
+    assert deterministic_answer(f, profile, master=master) is None
+    veteran = field(
+        "Veteran Status", "combobox", ["I am not a protected veteran", "I do not wish to answer"]
+    )
+    assert answer(veteran, profile, master).value == "I am not a protected veteran"

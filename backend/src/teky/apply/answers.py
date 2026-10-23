@@ -405,6 +405,11 @@ def _eeo_answer(field: FormField, profile: Profile) -> Answer | Unanswered | Non
     attr = next((a for a, phrases in _EEO_QUESTIONS if _has(label, phrases)), None)
     if attr is None or not field.is_choice:
         return None
+    # "I am a spouse of someone who served in the U.S. Military", answered Yes or No, isn't the
+    # veteran question: that one's options say "protected veteran" and the like.
+    known = [p for phrases, _ in _EEO_OPTIONS[attr].values() for p in phrases]
+    if not any(_has(norm(o), known) for o in field.options):
+        return None
     choice: str = getattr(profile.eeo, attr)
     phrases, excluded = (_DECLINE, ()) if choice == "decline" else _EEO_OPTIONS[attr][choice]
     fitting = [o for o in field.options if _has(norm(o), phrases) and not _has(norm(o), excluded)]
