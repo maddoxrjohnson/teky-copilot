@@ -16,6 +16,9 @@ from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 from teky.resume.models import MasterResume, plain_text
 from teky.resume.tailor import master_prompt
 
+# Between the steps of an answer down a menu's nested lists.
+PATH = " > "
+
 Source = Literal["profile", "resume", "answer_bank", "llm", "default", "human"]
 NEEDS_HUMAN = "needs_human"
 
@@ -512,10 +515,12 @@ def bank_answer(field: FormField, bank: Sequence[BankAnswer]) -> Answer | None:
     score, entry = max(scored, key=lambda pair: pair[0])
     value: str | list[str] = entry.answer
     if field.is_choice:
-        option = pick_option(field.options, [entry.answer])
+        # "Job Boards > LinkedIn" for a menu whose choice opens another list.
+        first, *rest = entry.answer.split(PATH)
+        option = pick_option(field.options, [first])
         if option is None:
             return None
-        value = [option] if field.kind == "checkbox" else option
+        value = [option] if field.kind == "checkbox" else PATH.join([option, *rest])
     return Answer(
         field_key=field.key,
         value=value,

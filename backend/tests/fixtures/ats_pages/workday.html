@@ -44,8 +44,10 @@
       ];
       const QUESTIONS = {
         1: [
-          { name: "source", kind: "prompt", label: "How Did You Hear About Us?",
-            options: ["Company Careers Page", "Job Board", "Referral", "Social Media"] },
+          // As CVS asks it: a menu whose "Job Boards" opens a second list of boards.
+          { name: "source", kind: "menu", label: "How Did You Hear About Us?",
+            options: ["Advertising", "Company Careers Page", "Job Boards"],
+            more: { "Job Boards": ["Indeed", "LinkedIn"] }, redraws: true },
           { name: "previousWorker", kind: "radio", required: true,
             label: "Have you previously worked for Acme Robotics?", options: ["Yes", "No"] },
           { name: "country", kind: "dropdown", label: "Country", required: true, aid: "countryDropdown",
@@ -400,6 +402,9 @@
           const aid = q.aid ? ` data-automation-id="${q.aid}"` : "";
           return `<div data-automation-id="${wrapper}">${label(q, id)}<div><input type="text" id="${id}"${aid}${required} value="${esc(value || "")}" data-name="${q.name}"></div></div>`;
         }
+        if (q.kind === "menu") {
+          return `<div data-automation-id="${wrapper}">${label(q, id)}<div><button type="button" id="${id}" aria-haspopup="listbox" data-menu="${q.name}">${esc(value || "Select One")}</button></div></div>`;
+        }
         if (q.kind === "checkbox") {
           return `<div data-automation-id="${wrapper}"><input type="checkbox" id="${id}" data-name="${q.name}"${value ? " checked" : ""}><label for="${id}">${esc(q.label)}</label></div>`;
         }
@@ -416,7 +421,8 @@
         if (q.kind === "radio") {
           const options = q.options
             .map((option) => {
-              const optionId = nextId();
+              // Short random ids like CVS's "dic21i", new on every redraw.
+              const optionId = `r${Math.random().toString(36).slice(2, 7)}`;
               const checked = value === option ? " checked" : "";
               return `<div><input type="radio" id="${optionId}" name="${q.name}" value="${esc(option)}"${checked}><label for="${optionId}">${esc(option)}</label></div>`;
             })
@@ -494,6 +500,35 @@
           });
           button.addEventListener("keydown", (event) => {
             if (event.key === "ArrowDown") open();
+          });
+        });
+        step.querySelectorAll("button[data-menu]").forEach((button) => {
+          const q = questionsFor(state.step).find((x) => x.name === button.dataset.menu);
+          // Workday's menu items: labelled "X not checked", with a chevron where a second list opens.
+          const show = (items) => {
+            closeLists();
+            const list = document.createElement("div");
+            list.setAttribute("role", "listbox");
+            list.id = `listbox-${++counter}`;
+            list.innerHTML = items
+              .map((o) => `<div role="option" data-automation-id="menuItem" aria-label="${esc(o)} not checked"><div data-automation-id="promptOption" data-automation-label="${esc(o)}">${esc(o)}</div>${q.more[o] ? '<span class="wd-icon-chevron-right-small"></span>' : ""}</div>`)
+              .join("");
+            list.querySelectorAll("[role=option]").forEach((item, i) =>
+              item.addEventListener("click", () => {
+                const picked = items[i];
+                if (q.more[picked]) return show(q.more[picked]);
+                state.values[q.name] = picked;
+                button.textContent = picked;
+                closeLists();
+                // The radios under it come back with new ids, as CVS's did.
+                if (q.redraws) renderFlow();
+              }),
+            );
+            document.body.append(list);
+          };
+          button.addEventListener("click", () => {
+            if (document.querySelector("body > [role=listbox]")) closeLists();
+            else show(q.options);
           });
         });
         step.querySelectorAll("[data-automation-id=searchBox]").forEach((input) => {

@@ -23,7 +23,7 @@ from teky.apply.adapters.base import (
     Pace,
     SubmitResult,
 )
-from teky.apply.answers import Answer, Documents, FileRef, pick_option
+from teky.apply.answers import PATH, Answer, Documents, FileRef, pick_option
 from teky.apply.browser import pause, untraced
 from teky.apply.escalation import CONFIRMATION, PageSignals, read_signals
 from teky.apply.form import OPEN_MENU, SUBMITS_JS, FormField, clean, close_menus, extract_fields
@@ -447,11 +447,11 @@ class GenericAdapter:
         if sorted(current or []) == sorted(wanted):
             return wanted
         for option in field.options:
-            await _option_control(page, field, option).set_checked(option in wanted)
+            await (await _option_control(page, field, option)).set_checked(option in wanted)
         return wanted
 
     async def _choose(self, page: Page, field: FormField, option: str) -> None:
-        control = _option_control(page, field, option)
+        control = await _option_control(page, field, option)
         if await control.evaluate(SUBMITS_JS):
             raise FillError("its buttons would send the form, so it's left to a person")
         if await control.evaluate("el => el.tagName") == "INPUT":
@@ -471,7 +471,28 @@ class GenericAdapter:
         except PlaywrightError:
             # A click on the input doesn't always open react-select's menu; the arrow key does.
             await control.press("ArrowDown")
-        await menu.get_by_role("option", name=option, exact=True).first.click()
+        try:
+            await self._walk(menu, option)
+        except (PlaywrightError, FillError):
+            # Left open, the menu would sit over the next fields and take their clicks.
+            await close_menus(page, self.settle_ms)
+            raise
+
+    async def _walk(self, menu: Locator, option: str) -> None:
+        """Clicks the choice, and down "Job Boards > LinkedIn" one list at a time where a
+        choice opens another, the way Workday's menus do."""
+        steps = option.split(PATH)
+        for i, step in enumerate(steps):
+            item = _choice_in(menu, step)
+            opens_more = await item.locator(_MORE).count() > 0
+            await item.click(timeout=self.settle_ms * 3)
+            if opens_more and i == len(steps) - 1:
+                await menu.locator("[role=option]").first.wait_for(timeout=self.settle_ms)
+                more = [clean(t) for t in await menu.locator("[role=option]").all_inner_texts()]
+                raise FillError(
+                    f"{step!r} opens more choices: {', '.join(more)}; save one as "
+                    f"'{option}{PATH}<choice>'"
+                )
 
     async def _search_and_pick(
         self, page: Page, field: FormField, value: str, current: str | list[str] | None
@@ -525,16 +546,33 @@ def _first(value: str | list[str]) -> str:
     return value[0]
 
 
-def _option_control(page: Page, field: FormField, option: str) -> Locator:
+# A menu choice that opens another list instead of being chosen, as Workday draws it.
+_MORE = '.wd-icon-chevron-right-small, [data-uxi-multiselectlistitem-hassidecharm="true"]'
+
+
+def _choice_in(menu: Locator, name: str) -> Locator:
+    # Workday names its menu items "Job Boards not checked"; the label alone is the choice.
+    labelled = menu.locator(f"[role=option]:has([data-automation-label={json.dumps(name)}])")
+    return labelled.or_(menu.get_by_role("option", name=name, exact=True)).first
+
+
+async def _option_control(page: Page, field: FormField, option: str) -> Locator:
     index = field.options.index(option)
     if field.option_keys:
-        return page.locator(field.option_keys[index])
+        keyed = page.locator(field.option_keys[index])
+        # Workday redraws a group under new ids; it keeps the order, so its place still holds.
+        if await keyed.count():
+            return keyed
     return page.locator(field.key).nth(index)
 
 
 def _option(field: FormField, value: str, *, exact: bool = False) -> str:
     if value in field.options:
         return value
+    if PATH in value:
+        # "Job Boards > LinkedIn": only the first step is among the options read off the page.
+        first, rest = value.split(PATH, 1)
+        return f"{_option(field, first, exact=exact)}{PATH}{rest}"
     if exact:
         raise FillError("the reviewed answer isn't among the options any more")
     option = pick_option(field.options, [value])
@@ -552,6 +590,9 @@ def _same(field: FormField, expected: str | list[str], actual: str | list[str] |
         return sorted(expected) == sorted(actual or [])
     if field.kind in TEXT_KINDS:
         return expected == actual
+    if isinstance(expected, str) and PATH in expected:
+        # The menu shows only the last step once it's chosen.
+        expected = expected.rsplit(PATH, 1)[1]
     if isinstance(actual, list) and isinstance(expected, str):
         # A multi-select dropdown answered with one choice reads back as a list of it.
         return [clean(a) for a in actual] == [expected]

@@ -276,6 +276,42 @@ async def test_a_box_redrawn_under_a_new_id_is_skipped_not_waited_for(
     assert asyncio.get_running_loop().time() - started < 60
 
 
+def answering_source(tenant: Tenant, tmp_path: Path, answer: str) -> None:
+    profile = (FIXTURES / "profile.yaml").read_text()
+    assert "answer: Company careers page" in profile
+    path = tmp_path / "profile.yaml"
+    path.write_text(profile.replace("answer: Company careers page", f"answer: {answer}"))
+    tenant.settings = tenant.settings.model_copy(update={"profile_path": path})
+
+
+async def test_a_menu_answer_goes_down_its_nested_list(tenant: Tenant, tmp_path: Path) -> None:
+    """CVS's "How Did You Hear About Us?": Job Boards opens a list of the boards themselves."""
+    answering_source(tenant, tmp_path, "Job Boards > LinkedIn")
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [source] = [r for r in form.fill_report if r["label"] == "How Did You Hear About Us?"]
+    assert source["ok"], source
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == "LinkedIn"
+
+
+async def test_a_menu_choice_that_opens_more_says_what_they_are(
+    tenant: Tenant, tmp_path: Path
+) -> None:
+    answering_source(tenant, tmp_path, "Job Boards")
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [source] = [r for r in form.fill_report if r["label"] == "How Did You Hear About Us?"]
+    assert "'Job Boards' opens more choices: Indeed, LinkedIn" in source["error"]
+    # The menu was closed again, so the questions under it still took their answers.
+    assert [r["label"] for r in form.fill_report if not r["ok"]] == ["How Did You Hear About Us?"]
+
+
 async def test_a_sign_in_box_drawn_after_the_progress_bar_is_waited_for(tenant: Tenant) -> None:
     tenant.ats.workday.slow_sign_in = True
     await tenant.prepare()
@@ -442,7 +478,7 @@ async def test_an_approved_application_is_submitted_from_review(tenant: Tenant) 
         "Ohio",
         "Columbus",
     )
-    assert sent["source"] == ["Company Careers Page"]
+    assert sent["source"] == "Company Careers Page"
     assert sent["deviceType"] == "Mobile"
     assert sent["phone"] == "(555) 014-2290"
     assert (sent["authorized"], sent["sponsorship"]) == ("Yes", "No")
