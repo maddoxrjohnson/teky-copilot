@@ -359,6 +359,22 @@ async def test_pages_drawn_after_their_title_are_waited_for(tenant: Tenant) -> N
     assert len(tenant.ats.workday.submitted) == 1
 
 
+async def test_workdays_something_went_wrong_page_is_refreshed_once(tenant: Tenant) -> None:
+    tenant.ats.workday.went_wrong = 1
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert tenant.ats.workday.submitted == []
+
+
+async def test_something_going_wrong_twice_goes_to_a_person(tenant: Tenant) -> None:
+    tenant.ats.workday.went_wrong = 2
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert "something went wrong, even after a refresh" in (tenant.app.failure_reason or "")
+
+
 async def test_a_page_that_never_finishes_drawing_goes_to_a_person(tenant: Tenant) -> None:
     tenant.ats.workday.slow_step = 60
     tenant.page_timeout_ms = 3000

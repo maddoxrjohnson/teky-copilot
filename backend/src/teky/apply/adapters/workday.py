@@ -121,6 +121,8 @@ _AUTH_TEXT_JS = """() => {
     el.checkVisibility());
   return box ? box.innerText : null;
 }"""
+# "Something went wrong. Please refresh the page and then try again." with an error code.
+_WENT_WRONG = re.compile(r"something went wrong", re.IGNORECASE)
 NO_ANSWER = "Workday gave no answer"
 # Workday's own sign-in page with its Google, LinkedIn and email choices.
 OWN_SIGN_IN = "Workday went back to its sign-in choices"
@@ -250,6 +252,7 @@ class WorkdayAdapter(GenericAdapter):
     _waiting: EmailCheck | None = field(default=None, init=False, repr=False)
     _problem: str | None = field(default=None, init=False, repr=False)
     _kept: set[str] = field(default_factory=set, init=False, repr=False)
+    _refreshed: bool = field(default=False, init=False, repr=False)
 
     @classmethod
     def matches(cls, url: str) -> bool:
@@ -258,6 +261,7 @@ class WorkdayAdapter(GenericAdapter):
 
     async def open(self, page: Page, url: str) -> None:
         self._entry, self._waiting, self._problem = url, None, None
+        self._refreshed = False
         if await self._enter(page):
             await self._sign_in(page)
 
@@ -495,12 +499,25 @@ class WorkdayAdapter(GenericAdapter):
             with contextlib.suppress(PlaywrightError):
                 if await page.locator(_SUBMIT).count() and not await page.locator(_LOADING).count():
                     return
+                if await page.get_by_text(_WENT_WRONG).count():
+                    await self._refresh(page)
+                    deadline = loop.time() + self.page_timeout_ms / 1000
+                    continue
             if loop.time() >= deadline:
                 title = "its page"
                 with contextlib.suppress(PlaywrightError):
                     title = await self._step_title(page)
                 raise StepError(f"Workday never finished drawing {title}")
             await asyncio.sleep(0.25)
+
+    async def _refresh(self, page: Page) -> None:
+        # Workday's own hiccup, which asks to be refreshed; once per run, and no more.
+        if self._refreshed:
+            raise StepError("Workday said something went wrong, even after a refresh")
+        self._refreshed = True
+        log.info("apply.workday_refresh")
+        await self.pace()
+        await page.reload(wait_until="load")
 
     async def _at_sign_in_step(self, page: Page) -> bool:
         if not await page.locator(_STEP).count():

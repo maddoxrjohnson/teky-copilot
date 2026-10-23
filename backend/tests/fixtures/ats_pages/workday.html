@@ -209,6 +209,13 @@
             <div id="step"></div>
           </div>`;
         const step = app.querySelector("#step");
+        const wentWrong = Number(sessionStorage.getItem("wentWrong") || 0);
+        if (state.step === 1 && wentWrong < state.config.went_wrong) {
+          // Workday's own error page, which a refresh gets past.
+          sessionStorage.setItem("wentWrong", String(wentWrong + 1));
+          step.innerHTML = `<h2>Something went wrong</h2><p>Please refresh the page and then try again.</p><p>Error Code: VPS|0e977b06</p>`;
+          return;
+        }
         if (state.step === 0 && state.config.slow_sign_in && !state.authShown) {
           step.innerHTML = `<div class="loading"></div>`;
           setTimeout(() => {

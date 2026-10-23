@@ -57,6 +57,9 @@ class WorkdayTenant:
     # Seconds the pages after it show Workday's spinner under their title before the
     # questions and footer are drawn; 0 draws them at once.
     slow_step: float = 0
+    # Times the first page shows Workday's "Something went wrong" before it draws, as CVS once
+    # did right after signing in.
+    went_wrong: int = 0
     # What the last page and its footer button say; tenants word them their own way.
     review_title: str = "Review"
     submit_text: str = "Submit"
@@ -87,6 +90,7 @@ class WorkdayTenant:
                 "slow_sign_in": self.slow_sign_in,
                 "own_sign_in_page": self.own_sign_in_page,
                 "slow_step": self.slow_step,
+                "went_wrong": self.went_wrong,
                 "review_title": self.review_title,
                 "submit_text": self.submit_text,
                 "review_note": self.review_note,
