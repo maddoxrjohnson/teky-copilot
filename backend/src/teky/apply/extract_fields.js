@@ -109,6 +109,8 @@
   // File inputs are usually hidden behind a styled "Attach" button, so their wrapper decides.
   const usable = (el) => (el.type === "file" ? shown(el.parentElement) : shown(el));
 
+  // Workday's dropdowns say "Select One Required" for a label, and the question sits in a legend.
+  const PROMPT_WORDS = /\b(?:select one|required)\b/gi;
   const ownLabel = (el) => {
     const labelledBy = el.getAttribute("aria-labelledby");
     if (byIds(labelledBy)) {
@@ -124,7 +126,7 @@
       const node = caption && textOf(caption) ? caption : wrapping;
       if (textOf(node)) return { text: textOf(node), node };
     }
-    return { text: clean(el.getAttribute("aria-label")), node: null };
+    return { text: clean((el.getAttribute("aria-label") || "").replace(PROMPT_WORDS, "")), node: null };
   };
 
   const LABELISH = "label, legend, [class*=label], [class*=Label], [class*=question], [class*=title]";

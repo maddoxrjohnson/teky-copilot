@@ -82,9 +82,11 @@
           { name: "resume", kind: "file", required: true },
         ],
         3: [
-          { name: "authorized", kind: "dropdown", required: true, wrapper: "q1",
+          // Laid out as CVS's are: the question in a legend, the button labelled only "Select One
+          // Required".
+          { name: "authorized", kind: "dropdown", required: true, wrapper: "q1", legend: true,
             label: "Are you legally authorized to work in the United States?", options: ["Yes", "No"] },
-          { name: "sponsorship", kind: "dropdown", required: true, wrapper: "q2",
+          { name: "sponsorship", kind: "dropdown", required: true, wrapper: "q2", legend: true,
             label: "Will you now or in the future require sponsorship for employment visa status?",
             options: ["Yes", "No"] },
           { name: "startDate", kind: "date", parts: ["Month", "Day", "Year"], required: true,
@@ -412,6 +414,9 @@
         }
         if (q.kind === "checkbox") {
           return `<div data-automation-id="${wrapper}"><input type="checkbox" id="${id}" data-name="${q.name}"${value ? " checked" : ""}><label for="${id}">${esc(q.label)}</label></div>`;
+        }
+        if (q.kind === "dropdown" && q.legend) {
+          return `<div data-automation-id="${wrapper}"><fieldset><legend><div data-automation-id="richText"><p><b>${esc(q.label)}<abbr title="required" class="requiredAsterisk">*</abbr></b></p></div></legend><div><button type="button" id="${id}" aria-haspopup="listbox" aria-label=" Select One Required" data-name="${q.name}">${esc(value || "Select One")}</button></div></fieldset></div>`;
         }
         if (q.kind === "dropdown") {
           const aid = q.aid ? ` data-automation-id="${q.aid}"` : "";

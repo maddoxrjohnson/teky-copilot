@@ -94,6 +94,9 @@ interface LabelRef {
   node: Element | null;
 }
 
+// Workday's dropdowns say "Select One Required" for a label, and the question sits in a legend.
+const PROMPT_WORDS = /\b(?:select one|required)\b/gi;
+
 const ownLabel = (el: Element): LabelRef => {
   const labelledBy = el.getAttribute("aria-labelledby");
   if (labelledBy && byIds(labelledBy)) {
@@ -108,7 +111,10 @@ const ownLabel = (el: Element): LabelRef => {
     const node = caption && textOf(caption) ? caption : wrapping;
     if (textOf(node)) return { text: textOf(node), node };
   }
-  return { text: clean(el.getAttribute("aria-label")), node: null };
+  return {
+    text: clean((el.getAttribute("aria-label") ?? "").replace(PROMPT_WORDS, "")),
+    node: null,
+  };
 };
 
 const LABELISH = "label, legend, [class*=label], [class*=Label], [class*=question], [class*=title]";
