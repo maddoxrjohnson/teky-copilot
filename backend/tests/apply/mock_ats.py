@@ -74,6 +74,8 @@ class WorkdayTenant:
     submitted: list[dict[str, Any]] = field(default_factory=list)
     created: list[str] = field(default_factory=list)
     sign_ins: list[str] = field(default_factory=list)
+    # Clicks on the account Settings menu in the header, outside the application.
+    settings_clicks: int = 0
     _tokens: dict[str, str] = field(default_factory=dict)
 
     def reset(self) -> None:
@@ -95,6 +97,9 @@ class WorkdayTenant:
                 "submit_text": self.submit_text,
                 "review_note": self.review_note,
             }
+        if route == "settings":
+            self.settings_clicks += 1
+            return 200, {"ok": True}
         open_routes = {"create": self._create, "signin": self._sign_in, "verify": self._verify}
         if route in open_routes:
             return open_routes[route](body)

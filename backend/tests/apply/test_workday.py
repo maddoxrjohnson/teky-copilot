@@ -251,6 +251,8 @@ async def test_prepare_makes_an_account_confirms_it_and_fills_every_page(tenant:
     # Filled up to Review, and nothing sent.
     assert workday.submitted == []
     assert tenant.pages[0].url.endswith("/apply/applyManually")
+    # The site's own Settings menu, outside the application, was never opened to read it.
+    assert workday.settings_clicks == 0
 
 
 async def test_a_box_redrawn_under_a_new_id_is_skipped_not_waited_for(

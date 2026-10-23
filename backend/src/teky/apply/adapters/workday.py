@@ -557,7 +557,7 @@ class WorkdayAdapter(GenericAdapter):
         await self._step_ready(page)
         step = await self._step_title(page)
         found: list[FormField] = []
-        for item in await extract_fields(page):
+        for item in await extract_fields(page, probe_within=_FLOW):
             try:
                 where = await page.locator(item.key).first.evaluate(_WHERE_JS, timeout=2000)
             except PlaywrightError:

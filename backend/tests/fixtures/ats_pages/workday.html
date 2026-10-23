@@ -29,6 +29,9 @@
     <div data-automation-id="header">
       <div data-automation-id="utilityButtonBar">
         <button data-automation-id="utilityButtonSignIn">Sign In</button>
+        <!-- CVS's account menu, a dropdown of its own outside the application. -->
+        <button type="button" id="settingsSelectorButton" aria-haspopup="listbox"
+          onclick="fetch('/workday/api/settings', { method: 'POST', body: '{}' })">Settings</button>
       </div>
     </div>
     <main id="app"></main>

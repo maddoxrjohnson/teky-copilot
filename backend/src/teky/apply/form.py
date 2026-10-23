@@ -184,12 +184,27 @@ async def close_menus(page: Page, timeout_ms: float) -> None:
 
 
 async def extract_fields(
-    page: Page, *, probe: bool = True, probe_timeout_ms: float = 2000
+    page: Page,
+    *,
+    probe: bool = True,
+    probe_timeout_ms: float = 2000,
+    probe_within: str | None = None,
 ) -> list[FormField]:
     """The form's fields as they stand. `probe=False` skips opening closed dropdowns, for when
-    only the current values matter."""
+    only the current values matter; `probe_within` opens only those inside it, so a site's own
+    menus, like Workday's account Settings, are never clicked."""
     raw: list[dict[str, Any]] = await page.evaluate(_script())
     for item in raw:
-        if probe and item["kind"] == "combobox" and not item["options"]:
-            item["options"] = await _probe_options(page, item["key"], probe_timeout_ms)
+        if not probe or item["kind"] != "combobox" or item["options"]:
+            continue
+        if probe_within and not await _inside(page, item["key"], probe_within):
+            continue
+        item["options"] = await _probe_options(page, item["key"], probe_timeout_ms)
     return normalize_fields(raw)
+
+
+async def _inside(page: Page, key: str, within: str) -> bool:
+    try:
+        return bool(await page.locator(key).first.evaluate("(el, w) => !!el.closest(w)", within))
+    except PlaywrightError:
+        return False
