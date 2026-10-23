@@ -121,11 +121,6 @@ _AUTH_TEXT_JS = """() => {
     el.checkVisibility());
   return box ? box.innerText : null;
 }"""
-_IN_VIEW_JS = """el => {
-  el.scrollIntoView({ block: "center" });
-  const r = el.getBoundingClientRect();
-  return r.width > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
-}"""
 _ADD = '[data-automation-id="add-button"], button:text-matches("^add( another)?$", "i")'
 # Each of My Experience's sections, as {name, id, entries}: the group its heading labels, and how
 # many entries it has, by their "Work Experience 2" headings or their numbered field ids.
@@ -753,12 +748,9 @@ class WorkdayAdapter(GenericAdapter):
             return text
         for index, part in enumerate(text.split("/")):
             box = boxes.nth(index)
-            # CVS keeps the real boxes out of view under the ones it draws; a click can't land
-            # there, but typing into the box it would have focused does the same.
-            if await box.evaluate(_IN_VIEW_JS):
-                await box.click()
-            else:
-                await box.focus()
+            # CVS keeps the real boxes clipped out of sight under the ones it draws, where no
+            # click lands; typing into the box a click would have focused does the same.
+            await box.focus()
             await box.press("ControlOrMeta+a")
             await box.press_sequentially(part, delay=60)
         return text

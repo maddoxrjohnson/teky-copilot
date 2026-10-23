@@ -504,7 +504,8 @@
               const partId = index === 0 ? id : nextId();
               const width = part === "Year" ? 4 : 2;
               // An entry's boxes are kept out of view under what's drawn, as on CVS.
-              const hidden = q.domId ? ` style="position: fixed; left: -10000px"` : "";
+              // Clipped to nothing inside its box, as CVS's are: on the page, but no click lands.
+              const hidden = q.domId ? ` style="width: 0; height: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%)"` : "";
               const shown = q.domId ? `<span data-automation-id="dateSection${part}-display">${esc(parts[index] || part[0].repeat(width))}</span>` : "";
               return `${shown}<input type="text" id="${partId}" data-automation-id="dateSection${part}-input" aria-label="${part}" role="spinbutton" maxlength="${width}" size="${width}" value="${esc(parts[index] || "")}" data-name="${q.name}"${hidden}>`;
             })

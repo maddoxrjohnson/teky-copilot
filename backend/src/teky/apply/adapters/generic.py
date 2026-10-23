@@ -531,8 +531,10 @@ class GenericAdapter:
         texts = [clean(t) for t in await options.all_inner_texts()]
         choice = pick_option(texts, [value, search])
         if choice is None:
-            await page.keyboard.press("Escape")
-            raise FillError(f"none of the suggestions for {search!r} fit {value!r}: {texts}")
+            # CVS's school search can say "No Items." and take the school on Enter all the same;
+            # what the box shows afterwards is what decides.
+            await close_menus(page, self.settle_ms)
+            return value
         await options.nth(texts.index(choice)).click()
         # Workday's search lists stay open after a pick, over the questions below.
         await close_menus(page, self.settle_ms)
