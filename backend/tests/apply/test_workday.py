@@ -242,10 +242,25 @@ async def test_prepare_makes_an_account_confirms_it_and_fills_every_page(tenant:
     answers = {a.field_key: a for a in sheet.answers}
     assert answers[fields["State"].key].value == "Ohio"
     assert answers[fields["Desired Start Date"].key].value == "2026-06-01"
-    # Workday's read of the resume is left as it is; the empty date it needs is filled.
-    assert answers[fields["Job Title"].key].value == "Software Engineering Intern"
-    assert answers[fields["Job Title"].key].source == "resume"
-    assert answers[fields["From"].key].value == "05/2024"
+    # My Experience's sections, empty to begin with: an entry for each job and school on the
+    # resume, and its skills where Workday's list has them.
+    sent = workday.drafts[EMAIL]
+    assert sent["entries"] == {"work": 3, "education": 1}
+    assert (sent["work1_jobTitle"], sent["work1_company"]) == (
+        "Software Engineering Intern, Platform",
+        "Cobalt Labs",
+    )
+    assert (sent["work1_from"], sent["work1_to"]) == ("05/2025", "08/2025")
+    assert sent["work1_description"].startswith("• Built a rate-limiting service")
+    assert sent["work3_company"] == "Northfield State University, Systems Lab"
+    assert (sent["education1_school"], sent["education1_degree"]) == (
+        "Northfield State University",
+        "Bachelor's Degree",
+    )
+    assert (sent["education1_field"], sent["education1_gpa"]) == ("Computer Science", "3.78")
+    assert "Python" in sent["skills"]
+    assert "Go" in sent["skills"]
+    assert "Google Ads" not in sent["skills"]
     form = await get_prepared(tenant.db, tenant.app.id)
     assert form is not None
     assert all(f["ok"] for f in form.fill_report), [f for f in form.fill_report if not f["ok"]]
@@ -329,6 +344,56 @@ async def test_a_menu_choice_that_opens_more_says_what_they_are(
     ) in source["error"]
     # The menu was closed again, so the questions under it still took their answers.
     assert [r["label"] for r in form.fill_report if not r["ok"]] == ["How Did You Hear About Us?"]
+
+
+async def test_workdays_read_of_the_resume_is_left_as_it_is(tenant: Tenant) -> None:
+    # A resume with no jobs for Teky to add, on a tenant that reads one into an entry itself.
+    tenant.ats.workday.parses_resume = True
+    tenant.master = tenant.master.model_copy(update={"experience": []})
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    fields, sheet = await tenant.form()
+    answers = {a.field_key: a for a in sheet.answers}
+    assert answers[fields["Job Title"].key].value == "Software Engineering Intern"
+    assert answers[fields["Job Title"].key].source == "resume"
+    # The empty date it needs is filled.
+    assert answers[fields["From"].key].value == "05/2024"
+
+
+async def test_a_section_left_short_stops_the_run(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An entry the resume has and the page won't take is never passed over in silence."""
+
+    async def adds_nothing(*_: object) -> int | None:
+        return None
+
+    monkeypatch.setattr(WorkdayAdapter, "_entries_after", adds_nothing)
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert "Work Experience has 0 of the 3 on the resume" in (tenant.app.failure_reason or "")
+
+
+async def test_languages_and_a_gpa_kept_back(tenant: Tenant, tmp_path: Path) -> None:
+    profile = (FIXTURES / "profile.yaml").read_text()
+    path = tmp_path / "profile.yaml"
+    path.write_text(
+        profile.replace('  gpa: "3.78"\n', '  gpa: "3.78"\n  gpa_only_when_required: true\n')
+        + "languages:\n  - name: English\n    native: true\n"
+    )
+    tenant.settings = tenant.settings.model_copy(update={"profile_path": path})
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    sent = tenant.ats.workday.drafts[EMAIL]
+    assert sent["entries"]["language"] == 1
+    assert sent["language1_language"] == "English"
+    assert sent["language1_fluent"] is True
+    assert sent["language1_reading"] == "5 - Native or Bilingual"
+    # The GPA box is optional here, so it's left empty.
+    assert not sent.get("education1_gpa")
 
 
 async def test_a_sign_in_box_drawn_after_the_progress_bar_is_waited_for(tenant: Tenant) -> None:
@@ -522,7 +587,10 @@ async def test_an_approved_application_is_submitted_from_review(tenant: Tenant) 
     assert sent["gender"] == "I do not wish to answer"
     # Uploaded once: the draft already had it on the second visit.
     assert sent["resume"] == "Jordan Rivera Resume.pdf"
-    assert (sent["jobTitle"], sent["from"]) == ("Software Engineering Intern", "05/2024")
+    assert (sent["work1_jobTitle"], sent["work1_from"]) == (
+        "Software Engineering Intern, Platform",
+        "05/2025",
+    )
     assert tenant.ats.workday.created == [EMAIL]
     form = await get_prepared(tenant.db, tenant.app.id)
     assert form is not None

@@ -1,0 +1,130 @@
+from datetime import date
+
+from teky.apply.entries import entry_answer, entry_of, jobs, schools, wanted
+from teky.apply.form import FieldKind, FormField
+from teky.apply.profile import Language, Profile, WorkPeriod
+from teky.apply.sheet import Answer, Unanswered
+from teky.resume.models import MasterResume
+
+
+def field(
+    label: str,
+    section: str,
+    kind: FieldKind = "text",
+    options: list[str] | None = None,
+    *,
+    required: bool = False,
+) -> FormField:
+    return FormField(
+        key=f"#{section}-{label}",
+        label=label,
+        kind=kind,
+        options=options or [],
+        section=section,
+        required=required,
+    )
+
+
+def value(f: FormField, profile: Profile, master: MasterResume) -> object:
+    found = entry_answer(f, profile, master)
+    assert isinstance(found, Answer), found
+    return found.value
+
+
+def test_each_work_experience_is_the_job_of_its_number(
+    profile: Profile, master: MasterResume
+) -> None:
+    first, third = "Work Experience 1", "Work Experience 3"
+    assert (
+        value(field("Job Title", first), profile, master) == "Software Engineering Intern, Platform"
+    )
+    assert value(field("Company", first), profile, master) == "Cobalt Labs"
+    assert value(field("From", first, "date"), profile, master) == "2025-05"
+    assert value(field("To", first, "date"), profile, master) == "2025-08"
+    current = field("I currently work here", first, "checkbox", ["I currently work here"])
+    assert value(current, profile, master) == []
+    assert value(field("Company", third), profile, master) == (
+        "Northfield State University, Systems Lab"
+    )
+    description = value(field("Role Description", first, "textarea"), profile, master)
+    assert isinstance(description, str)
+    assert description.startswith("• ")
+    # An entry past the resume's jobs, one the site added itself, is left to the other answers.
+    assert entry_answer(field("Job Title", "Work Experience 4"), profile, master) is None
+
+
+def test_a_job_held_twice_is_two_entries(profile: Profile, master: MasterResume) -> None:
+    # A summer internship returned to, as at Acme Web.
+    split = profile.model_copy(
+        update={
+            "work_history": [
+                WorkPeriod(entry="cobalt", start=date(2025, 5, 1), end=date(2025, 8, 1)),
+                WorkPeriod(entry="cobalt", start=date(2026, 5, 1), end=None),
+            ]
+        }
+    )
+    assert [(j.org, j.start, j.current) for j in jobs(split, master)] == [
+        ("Cobalt Labs", date(2025, 5, 1), False),
+        ("Cobalt Labs", date(2026, 5, 1), True),
+    ]
+    second = "Work Experience 2"
+    current = field("I currently work here", second, "checkbox", ["I currently work here"])
+    assert value(current, split, master) == ["I currently work here"]
+    assert isinstance(entry_answer(field("To", second, "date"), split, master), Unanswered)
+    assert wanted(split, master)["Work Experience"] == 2
+
+
+def test_education_takes_the_degree_options_the_form_offers(
+    profile: Profile, master: MasterResume
+) -> None:
+    edu = "Education 1"
+    degree = field("Degree", edu, "combobox", ["High School Diploma", "Bachelor's Degree"])
+    assert value(degree, profile, master) == "Bachelor's Degree"
+    assert value(field("Field of Study", edu), profile, master) == "Computer Science"
+    assert value(field("School or University", edu), profile, master) == (
+        "Northfield State University"
+    )
+    assert value(field("To (Actual or Expected)", edu, "date"), profile, master) == "2026-05"
+
+
+def test_a_gpa_given_only_where_required(profile: Profile, master: MasterResume) -> None:
+    assert profile.education is not None
+    shy = profile.model_copy(
+        update={"education": profile.education.model_copy(update={"gpa_only_when_required": True})}
+    )
+    optional = field("Overall Result (GPA)", "Education 1")
+    assert isinstance(entry_answer(optional, shy, master), Unanswered)
+    required = field("Overall Result (GPA)", "Education 1", required=True)
+    assert value(required, shy, master) == "3.78"
+    assert [s.gpa for s in schools(shy, master)] == ["3.78"]
+
+
+def test_a_native_language_takes_the_highest_level(profile: Profile, master: MasterResume) -> None:
+    speaker = profile.model_copy(update={"languages": [Language(name="English", native=True)]})
+    lang = "Languages 1"
+    name = field("Language", lang, "combobox", ["English", "French", "Spanish"])
+    assert value(name, speaker, master) == "English"
+    fluent = field("I am fluent in this language.", lang, "checkbox", ["I am fluent"])
+    assert value(fluent, speaker, master) == ["I am fluent"]
+    reading = field(
+        "Reading", lang, "combobox", ["1 - Beginner", "3 - Advanced", "5 - Native or Bilingual"]
+    )
+    assert value(reading, speaker, master) == "5 - Native or Bilingual"
+    assert wanted(speaker, master)["Languages"] == 1
+
+
+def test_skills_are_the_resumes(profile: Profile, master: MasterResume) -> None:
+    box = FormField(key="#skills", label="Type to Add Skills", kind="combobox")
+    found = value(box, profile, master)
+    assert isinstance(found, list)
+    assert "Python" in found
+    assert len(found) == len(set(found))
+
+
+def test_an_entry_is_known_by_its_heading_or_its_key() -> None:
+    by_heading = FormField(key="#x", label="Job Title", kind="text", section="Work Experience 2")
+    by_key = FormField(key="#workExperience-3--jobTitle", label="Job Title", kind="text")
+    plain = FormField(key="#city", label="City", kind="text", section="Address")
+    assert entry_of(by_heading) == ("work", 2)
+    assert entry_of(by_key) == ("work", 3)
+    assert entry_of(plain) is None

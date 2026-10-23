@@ -2,19 +2,10 @@ from pathlib import Path
 
 import pytest
 
-from teky.apply.answers import (
-    Answer,
-    Documents,
-    FileRef,
-    JobContext,
-    Unanswered,
-    bank_answer,
-    deterministic_answer,
-    pick_option,
-    posted_pay_range,
-)
+from teky.apply.answers import bank_answer, deterministic_answer, posted_pay_range
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import EEO, Profile
+from teky.apply.sheet import Answer, Documents, FileRef, JobContext, Unanswered, pick_option
 from teky.resume.models import MasterResume
 
 RESUME = Path("/tmp/resume.pdf")

@@ -5,8 +5,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from teky.api.schemas.common import ORMModel
-from teky.apply.answers import Answer, Unanswered
 from teky.apply.form import FormField
+from teky.apply.sheet import Answer, Unanswered
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import JobSource
 from teky.domain.jobs import DESCRIPTION_MAX_CHARS, DESCRIPTION_MIN_CHARS

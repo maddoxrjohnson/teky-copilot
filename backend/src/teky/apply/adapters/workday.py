@@ -8,11 +8,11 @@ makes the whole wizard one form to review.
 import asyncio
 import contextlib
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import ClassVar, Protocol
+from typing import Any, ClassVar, Protocol
 from urllib.parse import urlsplit
 
 import structlog
@@ -37,10 +37,10 @@ from teky.apply.adapters.generic import (
     _first,
     _option,
 )
-from teky.apply.answers import Answer, Documents
 from teky.apply.browser import masked_screenshot, untraced
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField, clean, close_menus, extract_fields
+from teky.apply.sheet import Answer, Documents
 
 log = structlog.get_logger()
 
@@ -120,6 +120,30 @@ _AUTH_TEXT_JS = """() => {
   const box = [...document.querySelectorAll("[data-automation-id=signInContent]")].find((el) =>
     el.checkVisibility());
   return box ? box.innerText : null;
+}"""
+_ADD = '[data-automation-id="add-button"], button:text-matches("^add( another)?$", "i")'
+# Each of My Experience's sections, as {name, id, entries}: the group its heading labels, and how
+# many entries it has, by their "Work Experience 2" headings or their numbered field ids.
+_SECTIONS_JS = """(names) => {
+  const out = [];
+  for (const group of document.querySelectorAll("[role=group][aria-labelledby]")) {
+    const id = group.getAttribute("aria-labelledby");
+    const head = document.getElementById(id.split(/\\s+/)[0]);
+    const title = (head ? head.textContent : "").trim().toLowerCase();
+    const name = names.find((n) => n.toLowerCase() === title);
+    if (!name) continue;
+    const word = name.replace(/s$/i, "");
+    const numbered = new RegExp("^" + word + "s? +[0-9]+$", "i");
+    const headings = [...group.querySelectorAll("h3, h4, h5, legend, [role=heading]")]
+      .filter((h) => numbered.test(h.textContent.trim())).length;
+    const ids = new Set();
+    for (const el of group.querySelectorAll("[id], [data-fkit-id]")) {
+      const m = (el.getAttribute("data-fkit-id") || el.id).match(/^[a-z]+-(\\d+)--/i);
+      if (m) ids.add(m[1]);
+    }
+    out.push({ name, id, entries: Math.max(headings, ids.size) });
+  }
+  return out;
 }"""
 # "Something went wrong. Please refresh the page and then try again." with an error code.
 _WENT_WRONG = re.compile(r"something went wrong", re.IGNORECASE)
@@ -510,6 +534,44 @@ class WorkdayAdapter(GenericAdapter):
                 raise StepError(f"Workday never finished drawing {title}")
             await asyncio.sleep(0.25)
 
+    async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:
+        """My Experience's sections start empty, an Add button each: one click per job, school
+        or language, so every entry the resume has gets a form of its own."""
+        if not await self._on_step(page):
+            return []
+        short: list[str] = []
+        for section in await self._sections(page, list(wanted)):
+            need = wanted[section["name"]]
+            have = section["entries"]
+            while have < need:
+                group = page.locator(f'[role=group][aria-labelledby="{section["id"]}"]')
+                add = group.locator(_ADD).first
+                if not await add.count():
+                    break
+                await self.pace()
+                await add.click()
+                have = await self._entries_after(page, section, have)
+                if have is None:
+                    break
+            if (have or 0) < need:
+                short.append(f"{section['name']} has {have or 0} of the {need} on the resume")
+        return short
+
+    async def _sections(self, page: Page, names: list[str]) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = await page.evaluate(_SECTIONS_JS, names)
+        return found
+
+    async def _entries_after(self, page: Page, section: dict[str, Any], had: int) -> int | None:
+        """The section's entries once the one just added is drawn; None if it never is."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.page_timeout_ms / 1000
+        while loop.time() < deadline:
+            now = {s["id"]: s["entries"] for s in await self._sections(page, [section["name"]])}
+            if now.get(section["id"], 0) > had:
+                return int(now[section["id"]])
+            await asyncio.sleep(0.25)
+        return None
+
     async def _refresh(self, page: Page) -> None:
         # Workday's own hiccup, which asks to be refreshed; once per run, and no more.
         if self._refreshed:
@@ -627,7 +689,9 @@ class WorkdayAdapter(GenericAdapter):
             if not isinstance(answer.value, str):
                 raise FillError("a date takes text")
             return await self._fill_date(page, field, answer.value, current)
-        if field.kind == "combobox" and field.options and isinstance(current, list):
+        # Several answers, like skills, pass over those already picked themselves.
+        one = not (isinstance(answer.value, list) and len(answer.value) > 1)
+        if field.kind == "combobox" and field.options and isinstance(current, list) and one:
             # A pick already made stays: picking it again in a multi-select takes it back off.
             if not isinstance(answer.value, str | list):
                 raise FillError(f"a {field.kind} field can't take a document")

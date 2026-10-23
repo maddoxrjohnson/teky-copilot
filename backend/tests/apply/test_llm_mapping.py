@@ -3,17 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from teky.apply.answers import (
-    NEEDS_HUMAN,
-    Documents,
-    DraftAnswer,
-    DraftAnswers,
-    FileRef,
-    JobContext,
-    map_answers,
-)
+from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers, map_answers
 from teky.apply.form import FormField
 from teky.apply.profile import Profile
+from teky.apply.sheet import Documents, FileRef, JobContext
 from teky.llm.base import LLMUnavailable
 from teky.llm.fake import FakeLLM
 from teky.resume.models import MasterResume

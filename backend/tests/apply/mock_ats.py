@@ -60,6 +60,8 @@ class WorkdayTenant:
     # Times the first page shows Workday's "Something went wrong" before it draws, as CVS once
     # did right after signing in.
     went_wrong: int = 0
+    # Reads an uploaded resume into a Work Experience of its own, where there's none yet.
+    parses_resume: bool = False
     # What the last page and its footer button say; tenants word them their own way.
     review_title: str = "Review"
     submit_text: str = "Submit"
@@ -93,6 +95,7 @@ class WorkdayTenant:
                 "own_sign_in_page": self.own_sign_in_page,
                 "slow_step": self.slow_step,
                 "went_wrong": self.went_wrong,
+                "parses_resume": self.parses_resume,
                 "review_title": self.review_title,
                 "submit_text": self.submit_text,
                 "review_note": self.review_note,

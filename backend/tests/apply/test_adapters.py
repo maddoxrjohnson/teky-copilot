@@ -22,10 +22,11 @@ from teky.apply.adapters import (
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED
 from teky.apply.adapters.generic import CLOSED_POSTING, _same
 from teky.apply.adapters.workday import NOT_AT_REVIEW
-from teky.apply.answers import Answer, Documents, FileRef, JobContext, map_answers
+from teky.apply.answers import map_answers
 from teky.apply.browser import application_session
 from teky.apply.form import FormField, extract_fields
 from teky.apply.profile import Profile
+from teky.apply.sheet import Answer, Documents, FileRef, JobContext
 from teky.resume.models import MasterResume
 from tests.apply.mock_ats import LOCAL, PAGES, MockATS
 from tests.fakes import no_pause

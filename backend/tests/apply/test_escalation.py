@@ -1,6 +1,6 @@
-from teky.apply.answers import Answer, AnswerSheet, Unanswered
 from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
+from teky.apply.sheet import Answer, AnswerSheet, Unanswered
 
 NAME = FormField(key="#name", label="Name", kind="text", required=True)
 WHY = FormField(key="#why", label="Why us?", kind="textarea", required=True)

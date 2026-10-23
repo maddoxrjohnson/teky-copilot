@@ -13,10 +13,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED, SubmitResult
-from teky.apply.answers import FileRef
 from teky.apply.browser import artifacts_for
 from teky.apply.form import FormField
 from teky.apply.profile import load_profile
+from teky.apply.sheet import FileRef
 from teky.config import Settings
 from teky.db.models import Application, Notification, PreparedForm
 from teky.domain.applications import ApplicationStatus

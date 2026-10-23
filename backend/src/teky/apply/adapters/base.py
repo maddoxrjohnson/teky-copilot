@@ -1,12 +1,12 @@
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
 from typing import ClassVar, Protocol
 
 from playwright.async_api import Page
 
-from teky.apply.answers import Answer, Documents
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import Schema
+from teky.apply.sheet import Answer, Documents
 
 Pace = Callable[[], Awaitable[None]]
 
@@ -118,6 +118,11 @@ class Adapter(Protocol):
     def kept(self, field: FormField) -> bool:
         """Whether the site filled this in itself (Workday's read of the resume), so the
         answer is left as the page has it."""
+        ...
+
+    async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:
+        """Adds an entry to each section on the page, like Workday's Work Experience, until it
+        has as many as `wanted` says; what's still short, as reasons."""
         ...
 
     async def email_check(self, page: Page) -> EmailCheck | None:

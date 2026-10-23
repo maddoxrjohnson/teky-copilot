@@ -2,7 +2,7 @@ import asyncio
 import contextlib
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
@@ -23,10 +23,11 @@ from teky.apply.adapters.base import (
     Pace,
     SubmitResult,
 )
-from teky.apply.answers import PATH, Answer, Documents, FileRef, pick_option
+from teky.apply.answers import PATH
 from teky.apply.browser import pause, untraced
 from teky.apply.escalation import CONFIRMATION, PageSignals, read_signals
 from teky.apply.form import OPEN_MENU, SUBMITS_JS, FormField, clean, close_menus, extract_fields
+from teky.apply.sheet import Answer, Documents, FileRef, norm, pick_option
 
 log = structlog.get_logger()
 
@@ -319,6 +320,9 @@ class GenericAdapter:
     def kept(self, field: FormField) -> bool:
         return False
 
+    async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:
+        return []
+
     async def email_check(self, page: Page) -> EmailCheck | None:
         return None
 
@@ -407,8 +411,9 @@ class GenericAdapter:
             return text
         if field.kind == "checkbox":
             return await self._check(page, field, value, current, exact=exact)
-        if field.kind == "combobox" and not field.options:
-            return await self._search_and_pick(page, field, _first(value), current)
+        several = isinstance(value, list) and len(value) > 1
+        if field.kind == "combobox" and (not field.options or several):
+            return await self._type_ahead(page, field, value, current)
 
         option = _option(field, _first(value), exact=exact)
         if current == option:
@@ -529,6 +534,50 @@ class GenericAdapter:
         await options.nth(texts.index(choice)).click()
         return choice
 
+    async def _type_ahead(
+        self, page: Page, field: FormField, value: str | list[str], current: str | list[str] | None
+    ) -> str | list[str]:
+        if isinstance(value, list) and len(value) > 1:
+            return await self._pick_each(page, field, value, current)
+        return await self._search_and_pick(page, field, _first(value), current)
+
+    async def _pick_each(
+        self, page: Page, field: FormField, values: list[str], current: str | list[str] | None
+    ) -> list[str]:
+        """Several answers for one search box, like Workday's skills: each looked up and taken
+        only where a suggestion is the very same thing. The rest are left out, not guessed."""
+        picked = [clean(c) for c in (current if isinstance(current, list) else [])]
+        control = page.locator(field.key)
+        for value in values:
+            if norm(value) in {norm(p) for p in picked}:
+                continue
+            await close_menus(page, self.settle_ms)
+            await control.fill(value)
+            if self.search_on_enter:
+                await control.press("Enter")
+            menu = await _menu_for(page, control)
+            options = menu.get_by_role("option")
+            try:
+                # Workday says "No Items." for a skill its list doesn't have.
+                found = options.or_(menu.get_by_text(_NOTHING_FOUND))
+                await found.first.wait_for(timeout=min(self.settle_ms, _SEARCH_MS))
+            except PlaywrightError:
+                continue
+            texts = [clean(t) for t in await options.all_inner_texts()]
+            same = next((i for i, t in enumerate(texts) if norm(t) == norm(value)), None)
+            if same is not None:
+                await options.nth(same).click()
+                picked.append(texts[same])
+            await self.pace()
+        await control.fill("")
+        await close_menus(page, self.settle_ms)
+        return picked
+
+
+_NOTHING_FOUND = re.compile(r"^\s*no (items|results|matches)", re.IGNORECASE)
+# How long a search box gets to suggest something for each of several answers.
+_SEARCH_MS = 2500
+
 
 async def _menu_for(page: Page, control: Locator) -> Locator:
     owned = await control.get_attribute("aria-controls") or await control.get_attribute("aria-owns")
@@ -631,6 +680,9 @@ def _same(field: FormField, expected: str | list[str], actual: str | list[str] |
         return sorted(expected) == sorted(actual or [])
     if field.kind in TEXT_KINDS:
         return expected == actual
+    if isinstance(expected, list) and isinstance(actual, list):
+        # A search box taking several: what was picked has to be among what it shows.
+        return {clean(e) for e in expected} <= {clean(a) for a in actual}
     if isinstance(expected, str) and PATH in expected:
         # The menu shows only the step it stopped at once it's chosen.
         shown = actual[0] if isinstance(actual, list) and len(actual) == 1 else actual

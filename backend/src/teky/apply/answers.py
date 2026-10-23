@@ -3,14 +3,26 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
-from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
 from rapidfuzz import fuzz
 
+from teky.apply.entries import entry_answer
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer, Profile, ProfileEducation, Schema, resolve_education
+from teky.apply.sheet import (
+    DETERMINISTIC_CONFIDENCE,
+    Answer,
+    AnswerSheet,
+    Documents,
+    FileRef,
+    JobContext,
+    Source,
+    Unanswered,
+    norm,
+    pick_option,
+)
+from teky.apply.sheet import has as _has
 from teky.llm.base import LLM
 from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 from teky.resume.models import MasterResume, plain_text
@@ -19,80 +31,9 @@ from teky.resume.tailor import master_prompt
 # Between the steps of an answer down a menu's nested lists.
 PATH = " > "
 
-Source = Literal["profile", "resume", "answer_bank", "llm", "default", "human"]
 NEEDS_HUMAN = "needs_human"
-
-DETERMINISTIC_CONFIDENCE = 0.95
 ESSAY_MAX_CONFIDENCE = 0.6
 BANK_MIN_SCORE = 86
-
-
-class FileRef(Schema):
-    kind: Literal["resume", "cover_letter"]
-    path: Path
-
-
-class Answer(Schema):
-    field_key: str
-    value: str | list[str] | FileRef
-    source: Source
-    confidence: float = Field(ge=0.0, le=1.0)
-    rationale: str = ""
-
-
-class Unanswered(Schema):
-    field_key: str
-    reason: str
-
-
-class AnswerSheet(Schema):
-    answers: list[Answer]
-    unanswered: list[Unanswered]
-
-    def answer_for(self, key: str) -> Answer | None:
-        return next((a for a in self.answers if a.field_key == key), None)
-
-
-@dataclass(frozen=True, slots=True)
-class Documents:
-    resume: Path | None = None
-    cover_letter: Path | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class JobContext:
-    title: str
-    company: str
-    description: str
-
-
-def norm(text: str) -> str:
-    return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
-
-
-def _has(text: str, phrases: Sequence[str]) -> bool:
-    padded = f" {text} "
-    return any(f" {phrase} " in padded for phrase in phrases)
-
-
-def pick_option(options: Sequence[str], candidates: Sequence[str]) -> str | None:
-    """The option that says what one of the candidates says: equal, then word prefix, then
-    close spelling. Candidates come first in preference order."""
-    normed = [(option, norm(option)) for option in options]
-    for candidate in map(norm, candidates):
-        if hit := next((o for o, n in normed if n == candidate), None):
-            return hit
-    for candidate in map(norm, candidates):
-        words = candidate.split()
-        hits = [o for o, n in normed if n.split()[: len(words)] == words]
-        # "No" starts both "No, I won't need sponsorship" and "No, but I will later".
-        if len(hits) == 1:
-            return hits[0]
-    for candidate in map(norm, candidates):
-        scored = [(fuzz.ratio(candidate, n), o) for o, n in normed]
-        if scored and (best := max(scored))[0] >= 90:
-            return best[1]
-    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +142,9 @@ def _education(attr: str) -> Callable[[_Context, FormField], _Fact]:
     def resolve(ctx: _Context, field: FormField) -> _Fact:
         source: Source = "profile" if ctx.profile.education else "resume"
         value = getattr(ctx.education, attr, None) if ctx.education else None
+        only_required = ctx.education and ctx.education.gpa_only_when_required
+        if attr == "gpa" and only_required and not field.required:
+            return _Fact(None, missing="the GPA is given only where it's required")
         if value is None:
             return _Fact(None, missing=f"neither the profile nor the resume gives a {attr}")
         if attr == "graduation" and field.kind != "date":
@@ -461,6 +405,8 @@ def deterministic_answer(
     job: JobContext | None = None,
 ) -> Answer | Unanswered | None:
     """None when no rule knows the question; Unanswered when one does but has nothing to say."""
+    if (entry := entry_answer(field, profile, master)) is not None:
+        return entry
     if eeo := _eeo_answer(field, profile):
         return eeo
     rule = _rule_for(field)

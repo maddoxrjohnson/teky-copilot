@@ -33,19 +33,20 @@ from teky.apply.adapters.base import (
     StepError,
 )
 from teky.apply.adapters.generic import FillError
-from teky.apply.answers import (
+from teky.apply.answers import map_answers
+from teky.apply.browser import artifacts_for
+from teky.apply.entries import wanted
+from teky.apply.escalation import Reason, decide
+from teky.apply.form import FormField
+from teky.apply.profile import Profile, ProfileError, Schema, load_profile
+from teky.apply.sheet import (
     DETERMINISTIC_CONFIDENCE,
     Answer,
     AnswerSheet,
     Documents,
     JobContext,
     Unanswered,
-    map_answers,
 )
-from teky.apply.browser import artifacts_for
-from teky.apply.escalation import Reason, decide
-from teky.apply.form import FormField
-from teky.apply.profile import Profile, ProfileError, Schema, load_profile
 from teky.config import Settings
 from teky.db.locks import Lock
 from teky.db.models import Application, Company, Job, PreparedForm, ResumeVersion, ReviewItem
@@ -482,6 +483,9 @@ async def _prepare_step(
         )
         return _with_kept_and_earlier(fields, mapped, adapter, earlier)
 
+    # Sections that start empty, like Workday's Work Experience, get an entry for each the resume
+    # has before anything is read; one left short is never passed over in silence.
+    short = await adapter.add_entries(page, wanted(profile, master))
     fields = await adapter.fields(page)
     sheet = await answer(fields)
     report = await adapter.fill(page, sheet.answers, target.documents, fields=fields)
@@ -504,6 +508,7 @@ async def _prepare_step(
         Blocker(reason=e.reason, detail=e.detail, field_key=e.field_key) for e in verdict.reasons
     ]
     blockers += [_mismatch(f) for f in report.mismatches if f.kind != "file"]
+    blockers += [Blocker(reason="page", detail=text) for text in short]
     # Filling can bring up a CAPTCHA or a sign-in prompt that wasn't there before.
     blockers += [
         Blocker(reason="page", detail=text) for text in await adapter.detect_blockers(page)

@@ -4,9 +4,9 @@ from enum import StrEnum
 
 from playwright.async_api import Page
 
-from teky.apply.answers import AnswerSheet
 from teky.apply.form import FormField
 from teky.apply.profile import Schema
+from teky.apply.sheet import AnswerSheet
 
 
 class Reason(StrEnum):

@@ -5,8 +5,8 @@ from pydantic import AliasPath, BaseModel, ConfigDict, Field
 
 from teky.api.schemas.common import ErrorBody, ORMModel
 from teky.apply.adapters.base import FieldFill
-from teky.apply.answers import Answer, Unanswered
 from teky.apply.form import FormField
+from teky.apply.sheet import Answer, Unanswered
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus
 from teky.domain.enums import ApplicationChannel
 from teky.services.applying import AnswerEdit, Blocker

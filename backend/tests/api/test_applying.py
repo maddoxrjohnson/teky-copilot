@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply import windows_chrome
-from teky.apply.answers import Answer, FileRef, Unanswered
+from teky.apply.sheet import Answer, FileRef, Unanswered
 from teky.db.models import Application, PreparedForm
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel

@@ -7,11 +7,12 @@ from playwright.async_api import Browser, BrowserContext, FilePayload, Page
 from playwright.async_api import Error as PlaywrightError
 
 from teky.apply import browser
-from teky.apply.answers import Documents, DraftAnswer, DraftAnswers, JobContext, map_answers
+from teky.apply.answers import DraftAnswer, DraftAnswers, map_answers
 from teky.apply.browser import new_context, resolver_rules, show_window
 from teky.apply.escalation import PageSignals, Reason, decide, read_signals
 from teky.apply.form import extract_fields
 from teky.apply.profile import Profile
+from teky.apply.sheet import Documents, JobContext
 from teky.http import BLOCKED_DOMAINS, BLOCKED_IN_ANY_COUNTRY
 from teky.llm.fake import FakeLLM
 from teky.resume.models import MasterResume

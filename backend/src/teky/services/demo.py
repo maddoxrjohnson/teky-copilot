@@ -13,9 +13,9 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply.adapters.base import FieldFill
-from teky.apply.answers import Answer, FileRef, Unanswered
 from teky.apply.escalation import Reason
 from teky.apply.form import FormField
+from teky.apply.sheet import Answer, FileRef, Unanswered
 from teky.config import Settings
 from teky.db.models import (
     Application,

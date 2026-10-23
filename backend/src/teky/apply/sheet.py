@@ -1,0 +1,84 @@
+"""What a form's answers are made of, and how a value is matched to one of a field's options."""
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+from rapidfuzz import fuzz
+
+from teky.apply.profile import Schema
+
+Source = Literal["profile", "resume", "answer_bank", "llm", "default", "human"]
+
+DETERMINISTIC_CONFIDENCE = 0.95
+
+
+class FileRef(Schema):
+    kind: Literal["resume", "cover_letter"]
+    path: Path
+
+
+class Answer(Schema):
+    field_key: str
+    value: str | list[str] | FileRef
+    source: Source
+    confidence: float = Field(ge=0.0, le=1.0)
+    rationale: str = ""
+
+
+class Unanswered(Schema):
+    field_key: str
+    reason: str
+
+
+class AnswerSheet(Schema):
+    answers: list[Answer]
+    unanswered: list[Unanswered]
+
+    def answer_for(self, key: str) -> Answer | None:
+        return next((a for a in self.answers if a.field_key == key), None)
+
+
+@dataclass(frozen=True, slots=True)
+class Documents:
+    resume: Path | None = None
+    cover_letter: Path | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class JobContext:
+    title: str
+    company: str
+    description: str
+
+
+def norm(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
+
+
+def has(text: str, phrases: Sequence[str]) -> bool:
+    padded = f" {text} "
+    return any(f" {phrase} " in padded for phrase in phrases)
+
+
+def pick_option(options: Sequence[str], candidates: Sequence[str]) -> str | None:
+    """The option that says what one of the candidates says: equal, then word prefix, then
+    close spelling. Candidates come first in preference order."""
+    normed = [(option, norm(option)) for option in options]
+    for candidate in map(norm, candidates):
+        if hit := next((o for o, n in normed if n == candidate), None):
+            return hit
+    for candidate in map(norm, candidates):
+        words = candidate.split()
+        hits = [o for o, n in normed if n.split()[: len(words)] == words]
+        # "No" starts both "No, I won't need sponsorship" and "No, but I will later".
+        if len(hits) == 1:
+            return hits[0]
+    for candidate in map(norm, candidates):
+        scored = [(fuzz.ratio(candidate, n), o) for o, n in normed]
+        if scored and (best := max(scored))[0] >= 90:
+            return best[1]
+    return None

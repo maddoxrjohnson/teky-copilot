@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -9,8 +9,8 @@ from playwright.async_api import Page
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply.adapters.base import EmailCheck, FieldFill, FillReport, SubmitResult
-from teky.apply.answers import Answer, Documents, FileRef
 from teky.apply.form import FormField
+from teky.apply.sheet import Answer, Documents, FileRef
 from teky.db.models import Application, ResumeVersion
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel
@@ -142,6 +142,9 @@ class FakeAdapter:
 
     def kept(self, field: FormField) -> bool:
         return False
+
+    async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:
+        return []
 
     async def email_check(self, page: Page) -> EmailCheck | None:
         return None

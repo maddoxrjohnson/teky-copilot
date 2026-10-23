@@ -73,7 +73,26 @@ class ProfileEducation(Schema):
     degree: str
     major: str | None = None
     gpa: str | None = None
+    # Given only where a form requires it; an optional GPA box is left empty.
+    gpa_only_when_required: bool = False
+    start: date | None = None
     graduation: date | None = None
+
+
+class Language(Schema):
+    name: str
+    fluent: bool = True
+    native: bool = False
+
+
+class WorkPeriod(Schema):
+    """One stretch at a job on the master resume, for forms that want a From and To per entry:
+    a summer internship held twice is two."""
+
+    entry: str
+    start: date
+    # None while it's the current job.
+    end: date | None = None
 
 
 Gender = Literal["male", "female", "non_binary", "decline"]
@@ -122,6 +141,9 @@ class Profile(Schema):
     salary_expectation: SalaryRange | None = None
     # Left out, it comes from the first school in the master resume.
     education: ProfileEducation | None = None
+    # Left out, each job on the master resume is one entry, its dates read off the resume.
+    work_history: list[WorkPeriod] = []
+    languages: list[Language] = []
     eeo: EEO = EEO()
     answer_bank: list[BankAnswer] = []
 

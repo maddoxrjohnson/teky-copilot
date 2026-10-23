@@ -1,0 +1,325 @@
+"""The repeated entries a form asks for one at a time, Workday's way: a Work Experience, an
+Education and a Language for each one there is, and a box to add skills to. Each is answered
+from the master resume and the profile, by its number: Work Experience 2 is the second job.
+"""
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Literal
+
+from teky.apply.form import FormField
+from teky.apply.profile import Language, Profile, resolve_education
+from teky.apply.sheet import (
+    DETERMINISTIC_CONFIDENCE,
+    Answer,
+    Source,
+    Unanswered,
+    has,
+    norm,
+    pick_option,
+)
+from teky.resume.models import MasterResume
+
+Kind = Literal["work", "education", "language"]
+
+# What a section is called on the page, for its entries' headings and its Add button.
+SECTIONS: dict[Kind, str] = {
+    "work": "Work Experience",
+    "education": "Education",
+    "language": "Languages",
+}
+_HEADING = re.compile(r"^(work experience|education|languages?)\s+(\d+)$", re.IGNORECASE)
+_KEY = re.compile(r"\b(workExperience|education|language)-(\d+)-", re.IGNORECASE)
+_KINDS: dict[str, Kind] = {
+    "work experience": "work",
+    "workexperience": "work",
+    "education": "education",
+    "language": "language",
+    "languages": "language",
+}
+_MONTH = re.compile(
+    r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{4})\b", re.IGNORECASE
+)
+_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+
+@dataclass(frozen=True, slots=True)
+class Job:
+    org: str
+    role: str
+    location: str | None
+    start: date | None
+    end: date | None
+    current: bool
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class School:
+    name: str
+    other_names: tuple[str, ...]
+    degree: str
+    major: str | None
+    gpa: str | None
+    gpa_only_when_required: bool
+    start: date | None
+    end: date | None
+
+
+def _month(text: str | None, *, last: bool = False) -> date | None:
+    found = _MONTH.findall(text or "")
+    if not found:
+        return None
+    name, year = found[-1] if last else found[0]
+    return date(int(year), _MONTHS.index(name.lower()[:3]) + 1, 1)
+
+
+def jobs(profile: Profile, master: MasterResume | None) -> list[Job]:
+    """One per stretch of work: the profile's work history where it splits a job, else each job
+    on the resume with the dates it shows."""
+    entries = {e.id: e for e in (master.experience if master else [])}
+
+    def described(entry_id: str) -> str:
+        return "\n".join(f"• {b.text}" for b in entries[entry_id].bullets)
+
+    if profile.work_history:
+        return [
+            Job(
+                org=entries[p.entry].org,
+                role=entries[p.entry].role,
+                location=entries[p.entry].location,
+                start=p.start,
+                end=p.end,
+                current=p.end is None,
+                description=described(p.entry),
+            )
+            for p in profile.work_history
+            if p.entry in entries
+        ]
+    return [
+        Job(
+            org=e.org,
+            role=e.role,
+            location=e.location,
+            start=_month(e.start),
+            end=_month(e.end, last=True),
+            current=e.end.strip().lower() == "present",
+            description=described(e.id),
+        )
+        for e in entries.values()
+    ]
+
+
+def schools(profile: Profile, master: MasterResume | None) -> list[School]:
+    resumed = master.education if master else []
+    own = resolve_education(profile, master)
+    found: list[School] = []
+    for i, e in enumerate(resumed):
+        # The profile speaks for the first school, the one being attended or last finished.
+        mine = own if i == 0 else None
+        major = (mine.major if mine else None) or _major(e.degree)
+        found.append(
+            School(
+                name=e.school,
+                other_names=(mine.school,) if mine and mine.school != e.school else (),
+                degree=e.degree,
+                major=major,
+                gpa=(mine.gpa if mine else None) or e.gpa,
+                gpa_only_when_required=bool(mine and mine.gpa_only_when_required),
+                start=(mine.start if mine else None) or _month(e.start),
+                end=(mine.graduation if mine else None) or _month(e.end, last=True),
+            )
+        )
+    return found
+
+
+def _major(degree: str) -> str | None:
+    found = re.search(r"\bin\s+(.+?)(?:,|$)", degree)
+    return found.group(1).strip() if found else None
+
+
+# Enough to show the range without padding the application; the resume lists its strongest first.
+MAX_SKILLS = 20
+
+
+def skills(master: MasterResume | None) -> list[str]:
+    groups = master.skills.values() if master else []
+    return list(dict.fromkeys(s for group in groups for s in group))[:MAX_SKILLS]
+
+
+def wanted(profile: Profile, master: MasterResume | None) -> dict[str, int]:
+    """How many entries of each section the resume and profile fill."""
+    return {
+        SECTIONS["work"]: len(jobs(profile, master)),
+        SECTIONS["education"]: len(schools(profile, master)),
+        SECTIONS["language"]: len(profile.languages),
+    }
+
+
+def entry_of(field: FormField) -> tuple[Kind, int] | None:
+    """Which entry a field belongs to, by its heading ("Work Experience 2") or its key."""
+    if field.section and (found := _HEADING.match(field.section.strip())):
+        return _KINDS[found.group(1).lower()], int(found.group(2))
+    if found := _KEY.search(field.key):
+        return _KINDS[found.group(1).lower()], int(found.group(2))
+    return None
+
+
+def _ym(when: date | None) -> str | None:
+    return f"{when:%Y-%m}" if when else None
+
+
+def _answer(
+    field: FormField,
+    value: str | list[str] | None,
+    *,
+    source: Source,
+    why: str,
+    aliases: Sequence[str] = (),
+    missing: str = "",
+) -> Answer | Unanswered:
+    if value is None or value == "":
+        return Unanswered(field_key=field.key, reason=missing or f"nothing on record for {why}")
+    if isinstance(value, str) and field.is_choice:
+        option = pick_option(field.options, [value, *aliases])
+        if option is None:
+            return Unanswered(field_key=field.key, reason=f"{value!r} isn't one of {field.options}")
+        value = [option] if field.kind == "checkbox" else option
+    return Answer(
+        field_key=field.key,
+        value=value,
+        source=source,
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale=why,
+    )
+
+
+def _ticked(field: FormField, on: bool, why: str) -> Answer:
+    return Answer(
+        field_key=field.key,
+        value=field.options[:1] if on else [],
+        source="profile",
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale=why,
+    )
+
+
+def _is(label: str, *phrases: str) -> bool:
+    return has(label, phrases)
+
+
+def entry_answer(
+    field: FormField, profile: Profile, master: MasterResume | None
+) -> Answer | Unanswered | None:
+    """None when the field isn't part of an entry, or a skills box."""
+    label = norm(field.label)
+    if _is(label, "skills", "skill") and not entry_of(field) and field.kind != "checkbox":
+        found = skills(master)
+        return _answer(field, found or None, source="resume", why="the resume's skills")
+    where = entry_of(field)
+    if where is None:
+        return None
+    kind, number = where
+    # An entry the site added itself, past what the resume has, is left to the rest.
+    have = {"work": len(jobs(profile, master)), "education": len(schools(profile, master))}
+    if number > have.get(kind, len(profile.languages)):
+        return None
+    if kind == "work":
+        return _job_answer(field, label, number, jobs(profile, master))
+    if kind == "education":
+        return _school_answer(field, label, number, schools(profile, master))
+    return _language_answer(field, label, number, profile.languages)
+
+
+def _job_answer(field: FormField, label: str, number: int, held: list[Job]) -> Answer | Unanswered:
+    job = held[number - 1]
+    why = f"job {number} on the resume, at {job.org}"
+    if field.kind == "checkbox" and _is(label, "currently work here", "current", "currently"):
+        return _ticked(field, job.current, why)
+    if job.current and _is(label, "to", "end date", "end"):
+        return Unanswered(field_key=field.key, reason="it's the current job")
+    parts: list[tuple[tuple[str, ...], str | None]] = [
+        (("job title", "title", "position"), job.role),
+        (("company", "employer", "organization"), job.org),
+        (("location",), job.location),
+        (("from", "start date", "start"), _ym(job.start)),
+        (("to", "end date", "end"), _ym(job.end)),
+        (("role description", "description", "responsibilities"), job.description),
+    ]
+    for phrases, value in parts:
+        if _is(label, *phrases):
+            return _answer(field, value, source="resume", why=why)
+    return Unanswered(field_key=field.key, reason=f"no part of a job answers {field.label!r}")
+
+
+_BACHELOR = ("Bachelor's Degree", "Bachelor's", "Bachelors", "Bachelor of Science", "BS", "B.S.")
+_MASTER = ("Master's Degree", "Master's", "Masters", "Master of Science", "MS", "M.S.")
+
+
+def _degree_aliases(degree: str) -> tuple[str, ...]:
+    text = norm(degree)
+    if re.match(r"(b s|bs|b a|ba|bachelor)\b", text):
+        return _BACHELOR
+    if re.match(r"(m s|ms|m a|ma|master)\b", text):
+        return _MASTER
+    return ()
+
+
+def _school_answer(
+    field: FormField, label: str, number: int, attended: list[School]
+) -> Answer | Unanswered:
+    school = attended[number - 1]
+    why = f"school {number} on the resume, {school.name}"
+    gpa = _is(label, "gpa", "overall result", "grade average", "grade point average")
+    if gpa and school.gpa_only_when_required and not field.required:
+        return Unanswered(field_key=field.key, reason="the GPA is given only where it's required")
+    degree = _degree_aliases(school.degree)
+    # Each part: the words that ask for it, its value, and other ways an option may spell it.
+    parts: list[tuple[tuple[str, ...], str | None, tuple[str, ...]]] = [
+        (
+            ("school or university", "school", "university", "institution", "college"),
+            school.name,
+            school.other_names,
+        ),
+        (
+            ("degree",),
+            degree[0] if degree and field.is_choice else school.degree,
+            (school.degree, *degree),
+        ),
+        (("field of study", "major", "discipline"), school.major, ()),
+        (("gpa", "overall result", "grade average", "grade point average"), school.gpa, ()),
+        (("from", "first year attended", "start"), _ym(school.start), ()),
+        (
+            ("to", "last year attended", "actual or expected", "end", "graduation"),
+            _ym(school.end),
+            (),
+        ),
+    ]
+    for phrases, value, aliases in parts:
+        if _is(label, *phrases):
+            return _answer(field, value, source="profile", why=why, aliases=aliases)
+    return Unanswered(field_key=field.key, reason=f"no part of a school answers {field.label!r}")
+
+
+# Best first, for a language spoken natively or fluently.
+_FLUENT_LEVELS = ("native", "bilingual", "fluent", "expert", "advanced", "proficient", "5", "4")
+
+
+def _language_answer(
+    field: FormField, label: str, number: int, spoken: list[Language]
+) -> Answer | Unanswered:
+    language = spoken[number - 1]
+    why = f"language {number} in the profile, {language.name}"
+    if field.kind == "checkbox" and _is(label, "fluent", "native"):
+        return _ticked(field, language.fluent or language.native, why)
+    if _is(label, "language"):
+        return _answer(field, language.name, source="profile", why=why)
+    if field.is_choice and (language.fluent or language.native):
+        # Reading, Speaking, Writing and the like: the highest level the list offers.
+        levels = _FLUENT_LEVELS if language.native else _FLUENT_LEVELS[2:]
+        for level in levels:
+            if hit := next((o for o in field.options if _is(norm(o), level)), None):
+                return _answer(field, hit, source="profile", why=why)
+    return Unanswered(field_key=field.key, reason=f"the profile doesn't say {field.label!r}")

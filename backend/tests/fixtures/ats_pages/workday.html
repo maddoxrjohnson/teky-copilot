@@ -82,6 +82,7 @@
           { name: "sms", kind: "checkbox", label: "SMS Opt-in" },
         ],
         2: [
+          { name: "skills", kind: "prompt", label: "Type to Add Skills", options: [] },
           { heading: "Resume/CV" },
           { name: "resume", kind: "file", required: true },
         ],
@@ -109,17 +110,48 @@
       };
       const EXTRA = { name: "series7", kind: "radio", required: true, wrapper: "q4",
         label: "Do you hold an active Series 7 license?", options: ["Yes", "No"] };
-      const ENTRY = [
-        { name: "jobTitle", kind: "text", label: "Job Title", required: true, wrapper: "jobTitle" },
-        { name: "company", kind: "text", label: "Company", required: true, wrapper: "company" },
-        { name: "from", kind: "date", parts: ["Month", "Year"], required: true, wrapper: "from",
-          label: "From" },
+      // My Experience's sections, as CVS draws them: each starts empty, with an Add button, and
+      // every Add brings a numbered entry of these fields.
+      const SECTIONS = [
+        { kind: "work", title: "Work Experience", entry: "Work Experience", aid: "workExperience", fields: [
+          { f: "jobTitle", kind: "text", label: "Job Title", required: true },
+          { f: "company", kind: "text", label: "Company", required: true },
+          { f: "location", kind: "text", label: "Location" },
+          { f: "current", kind: "checkbox", label: "I currently work here" },
+          { f: "from", kind: "date", parts: ["Month", "Year"], label: "From", required: true },
+          { f: "to", kind: "date", parts: ["Month", "Year"], label: "To" },
+          { f: "description", kind: "textarea", label: "Role Description" },
+        ] },
+        { kind: "education", title: "Education", entry: "Education", aid: "education", fields: [
+          { f: "school", kind: "text", label: "School or University", required: true },
+          { f: "degree", kind: "dropdown", label: "Degree", required: true,
+            options: ["High School Diploma", "Associate's Degree", "Bachelor's Degree", "Master's Degree"] },
+          { f: "field", kind: "text", label: "Field of Study" },
+          { f: "gpa", kind: "text", label: "Overall Result (GPA)" },
+          { f: "from", kind: "date", parts: ["Year"], label: "From" },
+          { f: "to", kind: "date", parts: ["Year"], label: "To (Actual or Expected)" },
+        ] },
+        { kind: "language", title: "Languages", entry: "Language", aid: "language", fields: [
+          { f: "language", kind: "dropdown", label: "Language", required: true,
+            options: ["English", "French", "Spanish"] },
+          { f: "fluent", kind: "checkbox", label: "I am fluent in this language." },
+          { f: "reading", kind: "dropdown", label: "Reading",
+            options: ["1 - Beginner", "3 - Advanced", "5 - Native or Bilingual"] },
+        ] },
       ];
+      const entryQuestions = (section, n) =>
+        section.fields.map((q) => ({ ...q, name: `${section.kind}${n}_${q.f}`, wrapper: `${section.aid}-${n}--${q.f}` }));
+      const allEntries = () =>
+        SECTIONS.flatMap((section) =>
+          Array.from({ length: state.entries[section.kind] || 0 }, (_, i) => entryQuestions(section, i + 1)).flat());
+      // Workday's skills taxonomy, or a little of it; "Go" must not be taken for "Google Ads".
+      const SKILLS = ["C", "Docker", "FastAPI", "Go", "Golang", "Google Ads", "Java", "Node.js", "Python",
+        "React", "Rust", "SQL", "TypeScript"];
 
       const app = document.getElementById("app");
       const job = location.pathname.replace(/\/apply(\/.*)?$/, "");
       const state = { config: {}, email: null, step: 0, auth: "chooser", notice: null, errors: [],
-        values: {} };
+        values: {}, entries: {} };
       let counter = 0;
       const nextId = () => `input-${++counter}`;
       const esc = (text) => String(text).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -152,6 +184,8 @@
         const list = document.createElement("ul");
         list.setAttribute("role", "listbox");
         list.id = `listbox-${++counter}`;
+        // A search that matches nothing says so, as Workday's does.
+        if (!options.length) list.innerHTML = `<li data-automation-id="noItems">No Items.</li>`;
         // Workday's buttons point at the list they open, as CVS's do.
         if (anchor.tagName === "BUTTON") anchor.setAttribute("aria-controls", list.id);
         const box = anchor.getBoundingClientRect();
@@ -396,6 +430,7 @@
           return;
         }
         state.values = (await api("draft", { email: state.email })).values || {};
+        state.entries = state.values.entries || {};
         state.step = 1;
         renderFlow();
       }
@@ -403,6 +438,7 @@
       function questionsFor(step) {
         const list = [...QUESTIONS[step]];
         if (step === 3 && state.config.extra_question) list.push(EXTRA);
+        if (step === 2) list.push(...allEntries());
         return list;
       }
 
@@ -461,6 +497,9 @@
             .join(" / ");
           return `<div data-automation-id="${wrapper}">${label(q, id)}<div data-automation-id="dateInputWrapper">${inputs}</div></div>`;
         }
+        if (q.kind === "textarea") {
+          return `<div data-automation-id="${wrapper}">${label(q, id)}<div><textarea id="${id}" data-name="${q.name}">${esc(value || "")}</textarea></div></div>`;
+        }
         if (q.kind === "file") {
           const uploaded = value
             ? `<div data-automation-id="file-upload-item"><span data-automation-id="file-upload-item-name">${esc(value)}</span> Successfully Uploaded</div>`
@@ -473,13 +512,19 @@
       function renderQuestions(step) {
         const questions = questionsFor(state.step);
         let entries = "";
-        if (state.step === 2 && state.values.parsed) {
-          entries = `<h3>Work Experience</h3><div data-automation-id="workExperience-1"><h4>Work Experience 1</h4>${ENTRY.map(widget).join("")}</div>`;
+        if (state.step === 2) {
+          entries = SECTIONS.map((section) => {
+            const n = state.entries[section.kind] || 0;
+            const head = `${section.title.replace(/ /g, "-")}-section`;
+            const each = Array.from({ length: n }, (_, i) =>
+              `<div data-automation-id="${section.aid}-${i + 1}"><h4>${section.entry} ${i + 1}</h4>${entryQuestions(section, i + 1).map(widget).join("")}</div>`).join("");
+            return `<div role="group" aria-labelledby="${head}"><h4 id="${head}">${section.title}</h4>${each}<button type="button" data-automation-id="add-button" data-add="${section.kind}">${n ? "Add Another" : "Add"}</button></div>`;
+          }).join("");
         }
         step.innerHTML = `
           <h2>${STEPS[state.step]}</h2>
           ${state.errors.length ? `<div data-automation-id="errorBanner"><h3>Errors Found</h3>${errorList()}</div>` : ""}
-          ${questions.map(widget).join("")}
+          ${QUESTIONS[state.step] ? [...QUESTIONS[state.step], ...(state.step === 3 && state.config.extra_question ? [EXTRA] : [])].map(widget).join("") : ""}
           ${entries}
           <div data-automation-id="pageFooter">
             <button type="button" data-automation-id="pageFooterBackButton">Back</button>
@@ -500,6 +545,15 @@
             }
           });
         });
+        step.querySelectorAll("[data-add]").forEach((button) => {
+          button.addEventListener("click", () => {
+            state.entries[button.dataset.add] = (state.entries[button.dataset.add] || 0) + 1;
+            renderFlow();
+          });
+        });
+        step.querySelectorAll("textarea[data-name]").forEach((area) => {
+          area.addEventListener("input", () => (state.values[area.dataset.name] = area.value));
+        });
         step.querySelectorAll("input[type=checkbox][data-name]").forEach((box) => {
           box.addEventListener("change", () => (state.values[box.dataset.name] = box.checked));
         });
@@ -507,7 +561,7 @@
           radio.addEventListener("change", () => (state.values[radio.name] = radio.value));
         });
         step.querySelectorAll("button[aria-haspopup=listbox]").forEach((button) => {
-          const q = [...questionsFor(state.step), ...ENTRY, EXTRA].find((x) => x.name === button.dataset.name);
+          const q = [...questionsFor(state.step), EXTRA].find((x) => x.name === button.dataset.name);
           const pick = (option) => {
             state.values[q.name] = option;
             button.textContent = option;
@@ -588,8 +642,9 @@
         });
         step.querySelectorAll("[data-automation-id=searchBox]").forEach((input) => {
           const q = questionsFor(state.step).find((x) => x.name === input.dataset.name);
+          const choices = q.name === "skills" ? SKILLS : q.options;
           const open = (filter) =>
-            openList(input, q.options.filter((o) => o.toLowerCase().includes(filter.toLowerCase())), (option) => {
+            openList(input, choices.filter((o) => o.toLowerCase().includes(filter.toLowerCase())), (option) => {
               const picked = state.values[q.name] || [...(q.default || [])];
               if (!picked.includes(option)) picked.push(option);
               state.values[q.name] = picked;
@@ -611,9 +666,10 @@
             file.value = "";
             state.values.resume = name;
             const parsed = await api("draft", { email: state.email });
-            // Workday reads the resume and adds the jobs on it as entries.
-            if (parsed.status === 200 && !state.values.parsed) {
-              Object.assign(state.values, { parsed: true, jobTitle: "Software Engineering Intern", company: "Initech" });
+            // Workday reads the resume into a job of its own, where there are none yet.
+            if (parsed.status === 200 && state.config.parses_resume && !state.entries.work) {
+              state.entries.work = 1;
+              Object.assign(state.values, { work1_jobTitle: "Software Engineering Intern", work1_company: "Initech" });
             }
             renderFlow();
           });
@@ -622,7 +678,7 @@
       }
 
       async function next() {
-        const missing = [...questionsFor(state.step), ...(state.step === 2 && state.values.parsed ? ENTRY : [])]
+        const missing = questionsFor(state.step)
           .filter((q) => {
             const v = state.values[q.name] ?? q.default;
             return q.required && !(Array.isArray(v) ? v.length : v);
@@ -630,6 +686,8 @@
           .map((q) => `Error: The field ${q.label || "Resume/CV"} is required and must have a value.`);
         if (missing.length) return fail(missing);
         state.errors = [];
+        // Workday keeps the entries added with the draft.
+        state.values.entries = state.entries;
         await api("save", { email: state.email, values: state.values });
         state.step += 1;
         renderFlow();
@@ -637,7 +695,6 @@
 
       function renderReview(step) {
         const rows = Object.entries(state.values)
-          .filter(([name]) => name !== "parsed")
           .map(([name, value]) => `<li>${esc(name)}: ${esc(Array.isArray(value) ? value.join(", ") : value)}</li>`)
           .join("");
         step.innerHTML = `
@@ -678,6 +735,7 @@
           if (email) {
             state.email = email;
             state.values = (await api("draft", { email })).values || {};
+            state.entries = state.values.entries || {};
             state.step = 1;
           }
           return renderFlow();

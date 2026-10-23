@@ -21,9 +21,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from teky.apply.answers import AnswerSheet, Documents, JobContext, map_answers
+from teky.apply.answers import map_answers
 from teky.apply.form import FormField
 from teky.apply.profile import load_profile
+from teky.apply.sheet import AnswerSheet, Documents, JobContext
 from teky.config import Settings
 from teky.db.models import (
     Application,
