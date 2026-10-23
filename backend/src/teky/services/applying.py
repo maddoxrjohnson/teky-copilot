@@ -473,7 +473,7 @@ async def _prepare_step(
 
     async def answer(fields: list[FormField]) -> AnswerSheet:
         mapped = await map_answers(
-            [f for f in fields if not adapter.kept(f)],
+            fields,
             profile,
             master=master,
             documents=target.documents,
@@ -544,7 +544,13 @@ def _with_kept_and_earlier(
         before = earlier.get(field.key)
         if before is not None and _same_question(before[0], field):
             results[field.key] = before[1]
-        elif adapter.kept(field) and field.current_value is not None:
+        # What the site read off the resume stands where the resume itself says nothing, and
+        # gives way where it does: an earlier run's mistake looks the same as the site's read.
+        elif (
+            adapter.kept(field)
+            and field.current_value is not None
+            and not isinstance(results.get(field.key), Answer)
+        ):
             results[field.key] = Answer(
                 field_key=field.key,
                 value=field.current_value,

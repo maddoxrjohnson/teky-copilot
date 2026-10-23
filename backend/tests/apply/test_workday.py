@@ -364,6 +364,19 @@ async def test_workdays_read_of_the_resume_is_left_as_it_is(tenant: Tenant) -> N
     assert fields["From"].key in applying.missing_required(list(fields.values()), sheet)
 
 
+async def test_a_wrong_value_left_in_an_entry_is_put_right(tenant: Tenant) -> None:
+    """CVS's draft kept an earlier run's mistakes: "No" for the company, the home address for
+    the location. The resume's own values take their place."""
+    await tenant.prepare()
+    draft = tenant.ats.workday.drafts[EMAIL]
+    draft |= {"work1_company": "No", "work1_location": "Columbus, OH"}
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    fixed = tenant.ats.workday.drafts[EMAIL]
+    assert (fixed["work1_company"], fixed["work1_location"]) == ("Cobalt Labs", "Chicago, IL")
+
+
 async def test_a_section_left_short_stops_the_run(
     tenant: Tenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
