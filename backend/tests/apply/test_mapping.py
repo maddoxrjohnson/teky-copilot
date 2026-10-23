@@ -422,3 +422,21 @@ def test_a_yes_no_question_about_the_military_isnt_the_veteran_question(
         "Veteran Status", "combobox", ["I am not a protected veteran", "I do not wish to answer"]
     )
     assert answer(veteran, profile, master).value == "I am not a protected veteran"
+
+
+def test_not_a_veteran_is_never_a_veteran_who_isnt_protected(
+    profile: Profile, master: MasterResume
+) -> None:
+    # CVS's options, in its order.
+    f = field(
+        "Please select the veteran status which most accurately describes how you identify.",
+        "combobox",
+        [
+            "I identify as one or more of the classifications of protected veterans listed above",
+            "I identify as a veteran, just not a protected veteran",
+            "I am not a veteran",
+            "I do not wish to self-identify",
+        ],
+    )
+    assert profile.eeo.veteran == "not_veteran"
+    assert answer(f, profile, master).value == "I am not a veteran"

@@ -386,7 +386,8 @@ _EEO_OPTIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
         "two_or_more": (("two or more",), ()),
     },
     "veteran": {
-        "not_veteran": (("not a protected veteran", "not a veteran", "i am not"), ()),
+        # "I identify as a veteran, just not a protected veteran" is a veteran all the same.
+        "not_veteran": (("not a protected veteran", "not a veteran", "i am not"), ("identify as",)),
         "protected_veteran": (("protected veteran", "identify as one or more"), ("not",)),
     },
     "disability": {"yes": (("yes",), ()), "no": (("no",), ())},
