@@ -160,8 +160,10 @@ def wanted(profile: Profile, master: MasterResume | None) -> dict[str, int]:
 
 def entry_of(field: FormField) -> tuple[Kind, int] | None:
     """Which entry a field belongs to, by its heading ("Work Experience 2") or its key."""
-    if field.section and (found := _HEADING.match(field.section.strip())):
-        return _KINDS[found.group(1).lower()], int(found.group(2))
+    # CVS labels an entry's "I currently work here" box with the entry's own heading.
+    for text in (field.section, field.label):
+        if text and (found := _HEADING.match(text.strip())):
+            return _KINDS[found.group(1).lower()], int(found.group(2))
     if found := _KEY.search(field.key):
         return _KINDS[found.group(1).lower()], int(found.group(2))
     return None
@@ -184,8 +186,10 @@ def _answer(
         return Unanswered(field_key=field.key, reason=missing or f"nothing on record for {why}")
     if isinstance(value, str) and field.is_choice:
         option = pick_option(field.options, [value, *aliases])
-        if option is None:
+        if option is None and field.kind != "combobox":
             return Unanswered(field_key=field.key, reason=f"{value!r} isn't one of {field.options}")
+        # A long dropdown's rows past those read are looked for when it's filled.
+        option = option or value
         value = [option] if field.kind == "checkbox" else option
     return Answer(
         field_key=field.key,
@@ -237,7 +241,8 @@ def entry_answer(
 def _job_answer(field: FormField, label: str, number: int, held: list[Job]) -> Answer | Unanswered:
     job = held[number - 1]
     why = f"job {number} on the resume, at {job.org}"
-    if field.kind == "checkbox" and _is(label, "currently work here", "current", "currently"):
+    said = " ".join([label, *map(norm, field.options)])
+    if field.kind == "checkbox" and _is(said, "currently work here", "current", "currently"):
         return _ticked(field, job.current, why)
     if job.current and _is(label, "to", "end date", "end"):
         return Unanswered(field_key=field.key, reason="it's the current job")

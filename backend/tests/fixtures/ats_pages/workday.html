@@ -123,10 +123,15 @@
           { f: "description", kind: "textarea", label: "Role Description" },
         ] },
         { kind: "education", title: "Education", entry: "Education", aid: "education", fields: [
-          { f: "school", kind: "text", label: "School or University", required: true },
+          // A search that finds nothing until something's typed, as CVS's does.
+          { f: "school", kind: "prompt", label: "School or University", required: true, searchOnly: true,
+            options: ["Northfield State University", "Ohio State University", "Westfield College and State University"] },
           { f: "degree", kind: "dropdown", label: "Degree", required: true,
             options: ["High School Diploma", "Associate's Degree", "Bachelor's Degree", "Master's Degree"] },
-          { f: "field", kind: "text", label: "Field of Study" },
+          // A long list that draws a few rows at a time, so its first read sees only those.
+          { f: "field", kind: "menu", label: "Field of Study", more: {},
+            options: ["Accounting", "AI", "Anesthesiology", "Biology", "Chemistry", "Computer Engineering",
+              "Computer Science", "Economics", "Mathematics", "Physics"] },
           { f: "gpa", kind: "text", label: "Overall Result (GPA)" },
           { f: "from", kind: "date", parts: ["Year"], label: "From" },
           { f: "to", kind: "date", parts: ["Year"], label: "To (Actual or Expected)" },
@@ -191,7 +196,7 @@
         list.setAttribute("role", "listbox");
         list.id = `listbox-${++counter}`;
         // A search that matches nothing says so, as Workday's does.
-        if (!options.length) list.innerHTML = `<li data-automation-id="noItems">No Items.</li>`;
+        if (!options.length) list.innerHTML = `<li role="option" data-automation-id="noItems">No Items.</li>`;
         // Workday's buttons point at the list they open, as CVS's do.
         if (anchor.tagName === "BUTTON") anchor.setAttribute("aria-controls", list.id);
         const box = anchor.getBoundingClientRect();
@@ -498,7 +503,10 @@
             .map((part, index) => {
               const partId = index === 0 ? id : nextId();
               const width = part === "Year" ? 4 : 2;
-              return `<input type="text" id="${partId}" data-automation-id="dateSection${part}-input" aria-label="${part}" role="spinbutton" maxlength="${width}" size="${width}" value="${esc(parts[index] || "")}" data-name="${q.name}">`;
+              // An entry's boxes are kept out of view under what's drawn, as on CVS.
+              const hidden = q.domId ? ` style="position: fixed; left: -10000px"` : "";
+              const shown = q.domId ? `<span data-automation-id="dateSection${part}-display">${esc(parts[index] || part[0].repeat(width))}</span>` : "";
+              return `${shown}<input type="text" id="${partId}" data-automation-id="dateSection${part}-input" aria-label="${part}" role="spinbutton" maxlength="${width}" size="${width}" value="${esc(parts[index] || "")}" data-name="${q.name}"${hidden}>`;
             })
             .join(" / ");
           return `<div data-automation-id="${wrapper}">${label(q, id)}<div data-automation-id="dateInputWrapper">${inputs}</div></div>`;
@@ -660,7 +668,9 @@
               // Like Workday's, the list stays open after a pick.
             };
           const open = (filter) => {
-            const found = choices.filter((o) => o.toLowerCase().includes(filter.toLowerCase()));
+            const found = q.searchOnly && !filter
+              ? []
+              : choices.filter((o) => o.toLowerCase().includes(filter.toLowerCase()));
             if (q.name !== "skills") return openList(input, found, pick);
             // CVS's skills list sits in the field itself: open while the box has focus, deaf to
             // Escape, and gone once focus leaves.

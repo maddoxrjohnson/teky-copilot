@@ -130,3 +130,26 @@ def test_an_entry_is_known_by_its_heading_or_its_key() -> None:
     assert entry_of(by_heading) == ("work", 2)
     assert entry_of(by_key) == ("work", 3)
     assert entry_of(plain) is None
+
+
+def test_cvss_checkbox_named_for_its_entry_is_still_the_current_job_one(
+    profile: Profile, master: MasterResume
+) -> None:
+    # CVS labels "I currently work here" with the entry's heading, in a section with no number.
+    box = FormField(
+        key='input[type=checkbox][name="currentlyWorkHere"]',
+        label="Work Experience 1",
+        kind="checkbox",
+        options=["I currently work here"],
+        section="Work Experience",
+    )
+    assert value(box, profile, master) == []
+
+
+def test_a_long_list_read_only_in_part_still_takes_the_answer(
+    profile: Profile, master: MasterResume
+) -> None:
+    # Only the first rows of CVS's Field of Study list are drawn when it's read.
+    first_rows = ["Accounting", "AI", "Anesthesiology"]
+    study = field("Field of Study", "Education 1", "combobox", first_rows)
+    assert value(study, profile, master) == "Computer Science"

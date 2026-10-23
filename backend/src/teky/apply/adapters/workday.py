@@ -121,6 +121,11 @@ _AUTH_TEXT_JS = """() => {
     el.checkVisibility());
   return box ? box.innerText : null;
 }"""
+_IN_VIEW_JS = """el => {
+  el.scrollIntoView({ block: "center" });
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+}"""
 _ADD = '[data-automation-id="add-button"], button:text-matches("^add( another)?$", "i")'
 # Each of My Experience's sections, as {name, id, entries}: the group its heading labels, and how
 # many entries it has, by their "Work Experience 2" headings or their numbered field ids.
@@ -297,6 +302,7 @@ class WorkdayAdapter(GenericAdapter):
     name: ClassVar[str] = "workday"
     steps: ClassVar[bool] = True
     search_on_enter: ClassVar[bool] = True
+    partial_lists: ClassVar[bool] = True
     # Without a store Teky can't make or use an account, and stops at Workday's sign-in.
     accounts: Accounts | None = None
     page_timeout_ms: float = 30_000
@@ -723,7 +729,7 @@ class WorkdayAdapter(GenericAdapter):
             # A pick already made stays: picking it again in a multi-select takes it back off.
             if not isinstance(answer.value, str | list):
                 raise FillError(f"a {field.kind} field can't take a document")
-            option = _option(field, _first(answer.value), exact=exact)
+            option = _option(field, _first(answer.value), exact=exact, partial=True)
             if [clean(c) for c in current] == [option]:
                 return option
         return await super()._fill_one(page, field, answer, files, current, exact=exact)
@@ -747,7 +753,12 @@ class WorkdayAdapter(GenericAdapter):
             return text
         for index, part in enumerate(text.split("/")):
             box = boxes.nth(index)
-            await box.click()
+            # CVS keeps the real boxes out of view under the ones it draws; a click can't land
+            # there, but typing into the box it would have focused does the same.
+            if await box.evaluate(_IN_VIEW_JS):
+                await box.click()
+            else:
+                await box.focus()
             await box.press("ControlOrMeta+a")
             await box.press_sequentially(part, delay=60)
         return text

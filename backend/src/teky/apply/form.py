@@ -158,6 +158,7 @@ _OPTIONS_JS = """(el, open) => {
     [...document.querySelectorAll(open)].filter((b) => b.checkVisibility()).pop();
   return [...box.querySelectorAll("[role=option]")].map(o => o.textContent);
 }"""
+_NOTHING = re.compile(r"^no (items|results|matches)\b", re.IGNORECASE)
 _PROMPT = re.compile(r"^[-\s]*(?:select|choose|pick)\b|^-+$", re.IGNORECASE)
 
 
@@ -169,6 +170,8 @@ async def _settled_options(control: Locator, timeout_ms: float) -> list[str]:
     before: list[str] | None = None
     while True:
         options: list[str] = await control.evaluate(_OPTIONS_JS, OPEN_MENU.removesuffix(":visible"))
+        # CVS's school search, empty, lists "No Items." as if it were one.
+        options = [o for o in options if not _NOTHING.search(clean(o))]
         real = [o for o in options if clean(o) and not _PROMPT.search(clean(o))]
         if (options == before and real) or loop.time() >= deadline:
             return options

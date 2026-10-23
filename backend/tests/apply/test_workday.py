@@ -256,10 +256,9 @@ async def test_prepare_makes_an_account_confirms_it_and_fills_every_page(tenant:
     assert (sent["work1_location"], sent["work2_location"]) == ("Chicago, IL", "Cleveland, OH")
     assert sent["work1_description"].startswith("• Built a rate-limiting service")
     assert sent["work3_company"] == "Northfield State University, Systems Lab"
-    assert (sent["education1_school"], sent["education1_degree"]) == (
-        "Northfield State University",
-        "Bachelor's Degree",
-    )
+    # The school found by searching for it, and the field of study past the rows first drawn.
+    assert sent["education1_school"] == ["Northfield State University"]
+    assert sent["education1_degree"] == "Bachelor's Degree"
     assert (sent["education1_field"], sent["education1_gpa"]) == ("Computer Science", "3.78")
     assert "Python" in sent["skills"]
     assert "Go" in sent["skills"]

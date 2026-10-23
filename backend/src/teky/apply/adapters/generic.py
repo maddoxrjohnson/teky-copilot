@@ -121,6 +121,8 @@ class GenericAdapter:
     code_selector: ClassVar[str | None] = None
     # How long the page gets to react to an action: type-ahead suggestions, an upload's name.
     settle_ms: float = 5000
+    # Whether a dropdown's long list may hold more than the rows drawn when it was read.
+    partial_lists: ClassVar[bool] = False
 
     name: ClassVar[str] = "generic"
     # The application form, waited for after opening the page.
@@ -415,7 +417,7 @@ class GenericAdapter:
         if field.kind == "combobox" and (not field.options or several):
             return await self._type_ahead(page, field, value, current)
 
-        option = _option(field, _first(value), exact=exact)
+        option = _option(field, _first(value), exact=exact, partial=self.partial_lists)
         if current == option:
             return option
         if field.kind == "select":
@@ -532,6 +534,8 @@ class GenericAdapter:
             await page.keyboard.press("Escape")
             raise FillError(f"none of the suggestions for {search!r} fit {value!r}: {texts}")
         await options.nth(texts.index(choice)).click()
+        # Workday's search lists stay open after a pick, over the questions below.
+        await close_menus(page, self.settle_ms)
         return choice
 
     async def _type_ahead(
@@ -658,19 +662,23 @@ async def _option_control(page: Page, field: FormField, option: str) -> Locator:
     return page.locator(field.key).nth(index)
 
 
-def _option(field: FormField, value: str, *, exact: bool = False) -> str:
+def _option(field: FormField, value: str, *, exact: bool = False, partial: bool = False) -> str:
     if value in field.options:
         return value
     if PATH in value:
         # "Job Boards > LinkedIn": only the first step is among the options read off the page.
         first, rest = value.split(PATH, 1)
         return f"{_option(field, first, exact=exact)}{PATH}{rest}"
+    option = None if exact else pick_option(field.options, [value])
+    if option is not None:
+        return option
+    if partial and field.kind == "combobox":
+        # A long list draws only the rows in view, so what was read of it isn't all it holds:
+        # the pick scrolls it for the rest.
+        return value
     if exact:
         raise FillError("the reviewed answer isn't among the options any more")
-    option = pick_option(field.options, [value])
-    if option is None:
-        raise FillError(f"{value!r} isn't one of {field.options}")
-    return option
+    raise FillError(f"{value!r} isn't one of {field.options}")
 
 
 def _wanted(value: str | list[str] | FileRef) -> str | list[str]:
