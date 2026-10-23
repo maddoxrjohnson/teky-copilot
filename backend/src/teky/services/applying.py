@@ -442,8 +442,12 @@ async def _fill_form(
                 Blocker(reason="page", detail=text) for text in await adapter.detect_blockers(page)
             ]
         fields = [f for step in steps for f in step.fields]
+        # Answers a person gave for pages this run never reached wait for the next one.
+        seen = {f.key for f in fields}
+        unreached = [pair for key, pair in (earlier or {}).items() if key not in seen]
+        fields += [f for f, _ in unreached]
         sheet = AnswerSheet(
-            answers=[a for step in steps for a in step.sheet.answers],
+            answers=[a for step in steps for a in step.sheet.answers] + [a for _, a in unreached],
             unanswered=[u for step in steps for u in step.sheet.unanswered],
         )
         report = FillReport(fields=[f for step in steps for f in step.report.fields])

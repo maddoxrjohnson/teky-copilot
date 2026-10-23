@@ -569,6 +569,14 @@ async def test_an_unknown_required_question_waits_for_a_person(tenant: Tenant) -
     assert "Gender" not in fields
 
     await edit_answers(tenant.db, tenant.app, [AnswerEdit(field_key=series7.key, value="No")])
+    # A run that never gets as far as that page, as when CVS's own error page stopped one,
+    # still keeps the answer for the run after it.
+    tenant.ats.workday.went_wrong = 2
+    await tenant.prepare()
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    _, sheet = await tenant.form()
+    assert sheet.answer_for(series7.key) is not None
+    tenant.ats.workday.went_wrong = 0
     await tenant.prepare()
     # The answer given in review is kept for the next prepare, which gets to the end.
     assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
@@ -577,6 +585,14 @@ async def test_an_unknown_required_question_waits_for_a_person(tenant: Tenant) -
     kept = sheet.answer_for(series7.key)
     assert kept is not None
     assert (kept.value, kept.source) == ("No", "human")
+
+    # Once answered and saved, CVS-style dropdowns say "Yes Required"; the question is still read
+    # from its legend on the run after.
+    await tenant.prepare()
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    fields, _ = await tenant.form()
+    assert "Are you legally authorized to work in the United States?" in fields
+    assert "Yes" not in fields
 
 
 THANKS = "Thank you for your interest in Acme Robotics. Please review your application."

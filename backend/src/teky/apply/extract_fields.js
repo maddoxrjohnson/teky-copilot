@@ -111,6 +111,13 @@
 
   // Workday's dropdowns say "Select One Required" for a label, and the question sits in a legend.
   const PROMPT_WORDS = /\b(?:select one|required)\b/gi;
+  // Once answered, the same dropdown says "No Required": its own value is no question either.
+  const ariaLabel = (el) => {
+    let text = (el.getAttribute("aria-label") || "").replace(PROMPT_WORDS, "");
+    const shows = clean(el.value || el.textContent);
+    if (shows) text = text.split(shows).join(" ");
+    return clean(text);
+  };
   const ownLabel = (el) => {
     const labelledBy = el.getAttribute("aria-labelledby");
     if (byIds(labelledBy)) {
@@ -126,7 +133,7 @@
       const node = caption && textOf(caption) ? caption : wrapping;
       if (textOf(node)) return { text: textOf(node), node };
     }
-    return { text: clean((el.getAttribute("aria-label") || "").replace(PROMPT_WORDS, "")), node: null };
+    return { text: ariaLabel(el), node: null };
   };
 
   const LABELISH = "label, legend, [class*=label], [class*=Label], [class*=question], [class*=title]";
