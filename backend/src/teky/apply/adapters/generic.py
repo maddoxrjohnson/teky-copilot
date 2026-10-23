@@ -483,15 +483,17 @@ class GenericAdapter:
         choice opens another, the way Workday's menus do."""
         steps = option.split(PATH)
         for i, step in enumerate(steps):
-            item = _choice_in(menu, step)
+            item = await _scrolled_to(menu, step)
             opens_more = await item.locator(_MORE).count() > 0
             await item.click(timeout=self.settle_ms * 3)
-            if opens_more and i == len(steps) - 1:
+            if not opens_more:
+                # A plain choice ends the path, as where "Job Boards" has no list of its own.
+                return
+            if i == len(steps) - 1:
                 await menu.locator("[role=option]").first.wait_for(timeout=self.settle_ms)
-                more = [clean(t) for t in await menu.locator("[role=option]").all_inner_texts()]
                 raise FillError(
-                    f"{step!r} opens more choices: {', '.join(more)}; save one as "
-                    f"'{option}{PATH}<choice>'"
+                    f"{step!r} opens more choices: {', '.join(await _all_choices(menu))}; "
+                    f"save one as '{option}{PATH}<choice>'"
                 )
 
     async def _search_and_pick(
@@ -550,6 +552,42 @@ def _first(value: str | list[str]) -> str:
 _MORE = '.wd-icon-chevron-right-small, [data-uxi-multiselectlistitem-hassidecharm="true"]'
 
 
+# Scrolls a list on by most of its height; false once it's at the end.
+_SCROLL_JS = """(el, top) => {
+  const box = [el, ...el.querySelectorAll("*")].find(
+    (n) => n.scrollHeight > n.clientHeight + 4 && getComputedStyle(n).overflowY !== "visible");
+  if (!box) return false;
+  const before = box.scrollTop;
+  box.scrollTop = top ? 0 : before + Math.max(box.clientHeight * 0.8, 20);
+  return box.scrollTop !== before;
+}"""
+# Workday draws only the rows of a long list that are in view.
+_MAX_SCROLLS = 60
+
+
+async def _scrolled_to(menu: Locator, name: str) -> Locator:
+    item = _choice_in(menu, name)
+    for _ in range(_MAX_SCROLLS):
+        if await item.count():
+            break
+        if not await menu.evaluate(_SCROLL_JS, False):
+            break
+        await asyncio.sleep(0.1)
+    return item
+
+
+async def _all_choices(menu: Locator) -> list[str]:
+    seen: dict[str, None] = {}
+    await menu.evaluate(_SCROLL_JS, True)
+    for _ in range(_MAX_SCROLLS):
+        await asyncio.sleep(0.1)
+        for text in await menu.locator("[role=option]").all_inner_texts():
+            seen.setdefault(clean(text), None)
+        if not await menu.evaluate(_SCROLL_JS, False):
+            break
+    return [t for t in seen if t]
+
+
 def _choice_in(menu: Locator, name: str) -> Locator:
     # Workday names its menu items "Job Boards not checked"; the label alone is the choice.
     labelled = menu.locator(f"[role=option]:has([data-automation-label={json.dumps(name)}])")
@@ -591,8 +629,9 @@ def _same(field: FormField, expected: str | list[str], actual: str | list[str] |
     if field.kind in TEXT_KINDS:
         return expected == actual
     if isinstance(expected, str) and PATH in expected:
-        # The menu shows only the last step once it's chosen.
-        expected = expected.rsplit(PATH, 1)[1]
+        # The menu shows only the step it stopped at once it's chosen.
+        shown = actual[0] if isinstance(actual, list) and len(actual) == 1 else actual
+        return isinstance(shown, str) and clean(shown) in expected.split(PATH)
     if isinstance(actual, list) and isinstance(expected, str):
         # A multi-select dropdown answered with one choice reads back as a list of it.
         return [clean(a) for a in actual] == [expected]

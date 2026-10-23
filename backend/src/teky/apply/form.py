@@ -1,3 +1,4 @@
+import contextlib
 import re
 from functools import cache
 from pathlib import Path
@@ -158,13 +159,22 @@ async def _probe_options(page: Page, key: str, timeout_ms: float) -> list[str]:
     return [o for o in map(clean, options) if o]
 
 
+# Workday's own popup, whose list doesn't always count as an open listbox.
+_POPUP = "[data-behavior-click-outside-close][data-popper-placement]:visible"
+_FOCUS_IN_JS = "m => (m.matches('[tabindex]') ? m : m.querySelector('[tabindex]') || m).focus()"
+
+
 async def close_menus(page: Page, timeout_ms: float) -> None:
     """A slow menu can open after the Escape; keep closing it so it can't cover other fields,
     or pass its options off as the next dropdown's."""
-    menu = page.locator(OPEN_MENU).first
+    menu = page.locator(f"{OPEN_MENU}, {_POPUP}").first
+    # Three tries: a second list inside Workday's menu steps back out to the first on Escape.
     for _ in range(3):
         if await menu.count() == 0:
             return
+        with contextlib.suppress(PlaywrightError):
+            # Workday's popups hear Escape only with focus inside them.
+            await menu.evaluate(_FOCUS_IN_JS)
         await page.keyboard.press("Escape")
         try:
             await menu.wait_for(state="hidden", timeout=timeout_ms)

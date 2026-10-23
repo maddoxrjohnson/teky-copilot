@@ -47,7 +47,8 @@
           // As CVS asks it: a menu whose "Job Boards" opens a second list of boards.
           { name: "source", kind: "menu", label: "How Did You Hear About Us?",
             options: ["Advertising", "Company Careers Page", "Job Boards"],
-            more: { "Job Boards": ["Indeed", "LinkedIn"] }, redraws: true },
+            more: { "Job Boards": ["Glassdoor", "IndeedEasyApply", "Internet - Job Boards/Search Engines",
+              "irishjobs", "LinkedIn", "Monster", "ZipRecruiter"] }, redraws: true },
           { name: "previousWorker", kind: "radio", required: true,
             label: "Have you previously worked for Acme Robotics?", options: ["Yes", "No"] },
           { name: "country", kind: "dropdown", label: "Country", required: true, aid: "countryDropdown",
@@ -129,11 +130,15 @@
 
       // Only the popups; a picker's chosen items are a listbox too, and stay.
       function closeLists() {
-        document.querySelectorAll("body > [role=listbox]").forEach((list) => list.remove());
+        document.querySelectorAll("body > [role=listbox], body > [data-behavior-click-outside-close]")
+          .forEach((list) => list.remove());
         document.querySelectorAll("[aria-controls^=listbox-]").forEach((b) => b.removeAttribute("aria-controls"));
       }
+      // The plain lists close on Escape from anywhere; the menus only with focus inside them.
       document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") closeLists();
+        if (event.key === "Escape") {
+          document.querySelectorAll("body > [role=listbox]").forEach((list) => list.remove());
+        }
       });
 
       function openList(anchor, options, onPick, { automationId = "promptOption" } = {}) {
@@ -504,30 +509,52 @@
         });
         step.querySelectorAll("button[data-menu]").forEach((button) => {
           const q = questionsFor(state.step).find((x) => x.name === button.dataset.menu);
-          // Workday's menu items: labelled "X not checked", with a chevron where a second list opens.
-          const show = (items) => {
+          // Like CVS's: a popup that hears Escape only with focus inside it, where Escape steps
+          // back out of a second list before it closes, and a list that draws only the rows in
+          // view. Its items are labelled "X not checked", with a chevron where a list opens.
+          const ROW = 25;
+          const show = (items, parent) => {
             closeLists();
-            const list = document.createElement("div");
-            list.setAttribute("role", "listbox");
-            list.id = `listbox-${++counter}`;
-            list.innerHTML = items
-              .map((o) => `<div role="option" data-automation-id="menuItem" aria-label="${esc(o)} not checked"><div data-automation-id="promptOption" data-automation-label="${esc(o)}">${esc(o)}</div>${q.more[o] ? '<span class="wd-icon-chevron-right-small"></span>' : ""}</div>`)
-              .join("");
-            list.querySelectorAll("[role=option]").forEach((item, i) =>
-              item.addEventListener("click", () => {
-                const picked = items[i];
-                if (q.more[picked]) return show(q.more[picked]);
-                state.values[q.name] = picked;
-                button.textContent = picked;
-                closeLists();
-                // The radios under it come back with new ids, as CVS's did.
-                if (q.redraws) renderFlow();
-              }),
-            );
-            document.body.append(list);
+            const popup = document.createElement("div");
+            popup.setAttribute("data-behavior-click-outside-close", "topmost");
+            popup.setAttribute("data-popper-placement", "bottom");
+            const box = button.getBoundingClientRect();
+            popup.style.cssText = `position:absolute;z-index:30;width:420px;left:${box.left + window.scrollX}px;top:${box.bottom + window.scrollY}px;background:#fff`;
+            popup.innerHTML = `<div role="listbox" tabindex="-1" id="listbox-${++counter}" style="height:${4 * ROW}px;overflow-y:auto;position:relative"><div style="height:${items.length * ROW}px"></div></div>`;
+            const list = popup.firstElementChild;
+            const draw = () => {
+              list.querySelectorAll("[role=option]").forEach((row) => row.remove());
+              const first = Math.floor(list.scrollTop / ROW);
+              items.slice(first, first + 4).forEach((o, i) => {
+                const row = document.createElement("div");
+                row.setAttribute("role", "option");
+                row.setAttribute("data-automation-id", "menuItem");
+                row.setAttribute("aria-label", `${o} not checked`);
+                row.style.cssText = `position:absolute;top:${(first + i) * ROW}px;height:${ROW}px;width:100%`;
+                row.innerHTML = `<div data-automation-id="promptOption" data-automation-label="${esc(o)}">${esc(o)}</div>${q.more[o] ? '<span class="wd-icon-chevron-right-small"></span>' : ""}`;
+                row.addEventListener("click", () => {
+                  if (q.more[o]) return show(q.more[o], items);
+                  state.values[q.name] = o;
+                  button.textContent = o;
+                  closeLists();
+                  // The radios under it come back with new ids, as CVS's did.
+                  if (q.redraws) renderFlow();
+                });
+                list.append(row);
+              });
+            };
+            list.addEventListener("scroll", draw);
+            popup.addEventListener("keydown", (event) => {
+              if (event.key !== "Escape") return;
+              event.stopPropagation();
+              if (parent) show(parent);
+              else closeLists();
+            });
+            document.body.append(popup);
+            draw();
           };
           button.addEventListener("click", () => {
-            if (document.querySelector("body > [role=listbox]")) closeLists();
+            if (document.querySelector("body > [data-behavior-click-outside-close]")) closeLists();
             else show(q.options);
           });
         });

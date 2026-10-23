@@ -285,7 +285,8 @@ def answering_source(tenant: Tenant, tmp_path: Path, answer: str) -> None:
 
 
 async def test_a_menu_answer_goes_down_its_nested_list(tenant: Tenant, tmp_path: Path) -> None:
-    """CVS's "How Did You Hear About Us?": Job Boards opens a list of the boards themselves."""
+    """CVS's "How Did You Hear About Us?": Job Boards opens a list of the boards themselves,
+    drawn a few rows at a time, so LinkedIn is only there once the list is scrolled."""
     answering_source(tenant, tmp_path, "Job Boards > LinkedIn")
     await tenant.prepare()
 
@@ -295,6 +296,17 @@ async def test_a_menu_answer_goes_down_its_nested_list(tenant: Tenant, tmp_path:
     [source] = [r for r in form.fill_report if r["label"] == "How Did You Hear About Us?"]
     assert source["ok"], source
     assert tenant.ats.workday.drafts[EMAIL]["source"] == "LinkedIn"
+
+
+async def test_a_path_ends_where_a_menu_has_no_list_under_its_choice(
+    tenant: Tenant, tmp_path: Path
+) -> None:
+    # Saved for CVS, given where "Company Careers Page" is a plain choice.
+    answering_source(tenant, tmp_path, "Company Careers Page > CVS Careers")
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == "Company Careers Page"
 
 
 async def test_a_menu_choice_that_opens_more_says_what_they_are(
@@ -307,7 +319,11 @@ async def test_a_menu_choice_that_opens_more_says_what_they_are(
     form = await get_prepared(tenant.db, tenant.app.id)
     assert form is not None
     [source] = [r for r in form.fill_report if r["label"] == "How Did You Hear About Us?"]
-    assert "'Job Boards' opens more choices: Indeed, LinkedIn" in source["error"]
+    # All of them, though the list draws only four at a time.
+    assert (
+        "'Job Boards' opens more choices: Glassdoor, IndeedEasyApply, Internet - Job Boards/Search "
+        "Engines, irishjobs, LinkedIn, Monster, ZipRecruiter"
+    ) in source["error"]
     # The menu was closed again, so the questions under it still took their answers.
     assert [r["label"] for r in form.fill_report if not r["ok"]] == ["How Did You Hear About Us?"]
 
