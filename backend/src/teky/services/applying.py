@@ -301,8 +301,19 @@ async def prepare_application(
             app = await session.get_one(Application, application_id, with_for_update=True)
             if await _moved_on(session, app, target):
                 return None
-            # A stale form must not be what a later approval submits.
-            if (form := await get_prepared(session, app.id)) is not None:
+            # A stale form must not be what a later approval submits, but what a person answered
+            # on it waits for the next run, as it would for pages a run never reached.
+            if (form := await get_prepared(session, app.id)) is not None and earlier:
+                kept = _Prepared(
+                    form.adapter,
+                    [f for f, _ in earlier.values()],
+                    AnswerSheet(answers=[a for _, a in earlier.values()], unanswered=[]),
+                    None,
+                    [Blocker(reason="page", detail=reason)],
+                    None,
+                )
+                await _store(session, app, target, kept)
+            elif form is not None:
                 await session.delete(form)
             record_event(
                 session, EntityType.APPLICATION, app.id, "prepare_failed", {"reason": reason}

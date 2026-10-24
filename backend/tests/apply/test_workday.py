@@ -391,6 +391,22 @@ async def test_a_section_left_short_stops_the_run(
     assert "Work Experience has 0 of the 3 on the resume" in (tenant.app.failure_reason or "")
 
 
+async def test_a_page_workday_keeps_says_what_it_said(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CVS lists a page's errors under "Errors Found" and by each field, not as errorMessage."""
+
+    async def takes_nothing(_: WorkdayAdapter, page: Page, field: FormField, *__: object) -> str:
+        return "05/2024"
+
+    monkeypatch.setattr(WorkdayAdapter, "_fill_date", takes_nothing)
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert "Workday kept My Experience: " in (tenant.app.failure_reason or "")
+    assert "The field From is required and must have a value." in (tenant.app.failure_reason or "")
+
+
 async def test_languages_and_a_gpa_kept_back(tenant: Tenant, tmp_path: Path) -> None:
     profile = (FIXTURES / "profile.yaml").read_text()
     path = tmp_path / "profile.yaml"

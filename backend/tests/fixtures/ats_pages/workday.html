@@ -291,6 +291,18 @@
           .join("");
       }
 
+      // CVS lists a page's errors under "Errors Found" and puts each under its own field, with no
+      // errorMessage anywhere.
+      function stepErrors() {
+        const items = state.errors
+          .map((e, i) => `<li value="${i + 1}"><button type="button"><span>Error</span><div aria-hidden="true">-</div></button><div>${esc(e)}</div></li>`)
+          .join("");
+        const alerts = state.errors
+          .map((e) => `<p data-automation-id="inputAlert"><span>Error: </span>${esc(e)}</p>`)
+          .join("");
+        return `<div role="alert"><h3>Errors Found</h3><div data-automation-id="errorHeading"><ol>${items}</ol></div></div>${alerts}`;
+      }
+
       function renderAuth(step) {
         const creating = state.auth === "create";
         if (state.auth === "chooser") {
@@ -538,7 +550,7 @@
         }
         step.innerHTML = `
           <h2>${STEPS[state.step]}</h2>
-          ${state.errors.length ? `<div data-automation-id="errorBanner"><h3>Errors Found</h3>${errorList()}</div>` : ""}
+          ${state.errors.length ? stepErrors() : ""}
           ${QUESTIONS[state.step] ? [...QUESTIONS[state.step], ...(state.step === 3 && state.config.extra_question ? [EXTRA] : [])].map(widget).join("") : ""}
           ${entries}
           <div data-automation-id="pageFooter">
@@ -719,7 +731,7 @@
             const v = state.values[q.name] ?? q.default;
             return q.required && !(Array.isArray(v) ? v.length : v);
           })
-          .map((q) => `Error: The field ${q.label || "Resume/CV"} is required and must have a value.`);
+          .map((q) => `The field ${q.label || "Resume/CV"} is required and must have a value.`);
         if (missing.length) return fail(missing);
         state.errors = [];
         // Workday keeps the entries added with the draft.

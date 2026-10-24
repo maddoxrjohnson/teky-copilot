@@ -79,6 +79,8 @@ _CODE_BOX = (
     f'{_AUTH} input[autocomplete="one-time-code"], {_AUTH} [data-automation-id="verificationCode"]'
 )
 _ERRORS = '[data-automation-id="errorMessage"]:visible'
+# CVS lists a page's errors by each field instead, under its "Errors Found" banner.
+_STEP_ERRORS = f'{_ERRORS}, [data-automation-id="inputAlert"]:visible'
 _NEXT = (
     '[data-automation-id="pageFooterNextButton"]:visible,'
     ' [data-automation-id="bottom-navigation-next-button"]:visible'
@@ -818,7 +820,7 @@ class WorkdayAdapter(GenericAdapter):
                     with contextlib.suppress(PlaywrightError):
                         await page.wait_for_load_state("networkidle", timeout=self.settle_ms)
                     return True
-                errors = [clean(t) for t in await page.locator(_ERRORS).all_inner_texts()]
+                errors = [clean(t) for t in await page.locator(_STEP_ERRORS).all_inner_texts()]
                 if errors:
                     raise StepError(f"Workday kept {title}: {'; '.join(errors)}"[:500])
         raise StepError(f"Workday didn't move on from {title}")

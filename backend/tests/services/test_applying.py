@@ -265,6 +265,25 @@ async def test_a_crash_while_preparing_needs_a_human_and_drops_the_old_form(
     assert "prepare_failed" in await harness.event_kinds(app)
 
 
+async def test_a_crash_while_preparing_keeps_what_a_person_answered(harness: Harness) -> None:
+    """A run that timed out once took the pay a person had picked with it."""
+    app = await harness.application()
+    await harness.prepare(app)
+    await edit_answers(harness.db, app, [AnswerEdit(field_key="#heard", value="Referral")])
+    harness.adapter.fail_open = RuntimeError("net::ERR_CONNECTION_RESET")
+
+    assert await harness.prepare(app) is None
+
+    stored = await harness.form(app)
+    assert [(a["field_key"], a["value"]) for a in stored.answers] == [("#heard", "Referral")]
+    # Nothing on it was filled in this time, so it can't be what an approval sends.
+    assert [b["reason"] for b in stored.blockers] == ["page"]
+    harness.adapter.fail_open = None
+    await harness.prepare(app)
+    refilled = {a.field_key: a for a in harness.adapter.fills[-1]}
+    assert (refilled["#heard"].value, refilled["#heard"].source) == ("Referral", "human")
+
+
 async def test_preparing_again_replaces_the_form_in_review(harness: Harness) -> None:
     app = await harness.application()
     first = await harness.prepare(app)
