@@ -694,6 +694,24 @@ async def test_an_unknown_required_question_waits_for_a_person(tenant: Tenant) -
     assert "Yes" not in fields
 
 
+async def test_answered_questions_are_read_by_their_legend(tenant: Tenant) -> None:
+    await tenant.prepare()
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    # The draft now holds answers, so CVS draws each button with its saved value, the value's
+    # id in the button's own value, and "No Required" for an aria-label.
+    await tenant.prepare()
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    fields, _ = await tenant.form()
+    questions = {label: f for label, f in fields.items() if f.section == "Application Questions"}
+    for label in (
+        "Are you legally authorized to work in the United States?",
+        "Will you now or in the future require sponsorship for employment visa status?",
+    ):
+        assert label in questions, list(questions)
+        assert questions[label].required is True, label
+    assert not {"Yes", "No"} & fields.keys()
+
+
 THANKS = "Thank you for your interest in Acme Robotics. Please review your application."
 
 

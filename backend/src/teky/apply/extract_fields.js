@@ -114,7 +114,8 @@
   // Once answered, the same dropdown says "No Required": its own value is no question either.
   const ariaLabel = (el) => {
     let text = (el.getAttribute("aria-label") || "").replace(PROMPT_WORDS, "");
-    const shows = clean(el.value || el.textContent);
+    // A button shows its text; CVS keeps the answer's id in its value.
+    const shows = clean(el.tagName === "BUTTON" ? el.textContent : el.value || el.textContent);
     if (shows) text = text.split(shows).join(" ");
     return clean(text);
   };

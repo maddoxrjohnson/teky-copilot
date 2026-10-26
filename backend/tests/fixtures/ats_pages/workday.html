@@ -486,7 +486,10 @@
           return `<div data-automation-id="${wrapper}"><input type="checkbox" id="${id}" data-name="${q.name}"${value ? " checked" : ""}><label for="${id}">${esc(q.label)}</label></div>`;
         }
         if (q.kind === "dropdown" && q.legend) {
-          return `<div data-automation-id="${wrapper}"><fieldset><legend><div data-automation-id="richText"><p><b>${esc(q.label)}<abbr title="required" class="requiredAsterisk">*</abbr></b></p></div></legend><div><button type="button" id="${id}" aria-haspopup="listbox" aria-label="${esc(value || "Select One")} Required" data-name="${q.name}">${esc(value || "Select One")}</button></div></fieldset></div>`;
+          // As CVS draws a saved answer: the button's own value is the answer's id, not its text,
+          // and a hidden input beside it holds the same id.
+          const saved = value ? `answer${q.options.indexOf(value)}` : "";
+          return `<div data-automation-id="${wrapper}"><fieldset><legend><div data-automation-id="richText"><p><b>${esc(q.label)}<abbr title="required" class="requiredAsterisk">*</abbr></b></p></div></legend><div><button type="button" id="${id}" aria-haspopup="listbox" value="${saved}" name="${q.name}" aria-label=" ${esc(value || "Select One")} Required" data-name="${q.name}">${esc(value || "Select One")}</button><input type="text" style="display: none" value="${saved}"></div></fieldset></div>`;
         }
         if (q.kind === "dropdown") {
           const aid = q.aid ? ` data-automation-id="${q.aid}"` : "";
