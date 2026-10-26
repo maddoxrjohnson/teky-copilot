@@ -79,7 +79,8 @@
             default: ["United States of America (+1)"] },
           { name: "phone", kind: "text", label: "Phone Number", required: true, aid: "phone-number" },
           { name: "extension", kind: "text", label: "Phone Extension", aid: "phone-extension" },
-          { name: "sms", kind: "checkbox", label: "SMS Opt-in" },
+          // CVS gives this box a new random id (eas51, oet66) on every visit.
+          { name: "sms", kind: "checkbox", label: "SMS Opt-in", aid: "phone-sms-opt-in", randomId: true },
         ],
         2: [
           { name: "skills", kind: "prompt", label: "Type to Add Skills", options: [] },
@@ -165,6 +166,9 @@
         values: {}, entries: {} };
       let counter = 0;
       const nextId = () => `input-${++counter}`;
+      const randomId = () =>
+        [...Array(3)].map(() => "abcdefghijklmnopqrstuvwxyz"[Math.floor(Math.random() * 26)]).join("") +
+        String(Math.floor(Math.random() * 90) + 10);
       const esc = (text) => String(text).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
       window.socialClicked = false;
 
@@ -471,7 +475,7 @@
 
       function widget(q) {
         if (q.heading) return `<h3>${esc(q.heading)}</h3>`;
-        const id = q.domId || nextId();
+        const id = q.domId || (q.randomId ? randomId() : nextId());
         const wrapper = `formField-${q.wrapper || q.name}`;
         const value = state.values[q.name];
         const required = q.required ? ` aria-required="true"` : "";
@@ -483,7 +487,8 @@
           return `<div data-automation-id="${wrapper}">${label(q, id)}<div><button type="button" id="${id}" aria-haspopup="listbox" data-menu="${q.name}">${esc(value || "Select One")}</button></div></div>`;
         }
         if (q.kind === "checkbox") {
-          return `<div data-automation-id="${wrapper}"><input type="checkbox" id="${id}" data-name="${q.name}"${value ? " checked" : ""}><label for="${id}">${esc(q.label)}</label></div>`;
+          const aid = q.aid ? ` data-automation-id="${q.aid}"` : "";
+          return `<div data-automation-id="${wrapper}"><input type="checkbox" id="${id}"${aid} data-name="${q.name}"${value ? " checked" : ""}><label for="${id}">${esc(q.label)}</label></div>`;
         }
         if (q.kind === "dropdown" && q.legend) {
           // As CVS draws a saved answer: the button's own value is the answer's id, not its text,

@@ -192,11 +192,20 @@ _SAYS_JS = """(source) => {
       el.checkVisibility(),
   );
 }"""
-_WHERE_JS = f"""el => ({{
-  outside: !!document.querySelector({_FLOW!r}) && !el.closest({_FLOW!r}),
-  entry: !!el.closest({_ENTRIES!r}),
-  split_date: el.matches({_DATE_WRAPPER!r}),
-}})"""
+# Some of CVS's boxes get a new random id (eas51, then oet66) on every visit, so a key made
+# from one never matches the reviewed form. Workday's own ids have "--" in them and stay put.
+_WHERE_JS = f"""el => {{
+  const aid = el.getAttribute("data-automation-id");
+  const byAid = aid && `[data-automation-id=${{JSON.stringify(aid)}}]`;
+  const random = !!el.id && !el.id.includes("--");
+  return {{
+    outside: !!document.querySelector({_FLOW!r}) && !el.closest({_FLOW!r}),
+    entry: !!el.closest({_ENTRIES!r}),
+    split_date: el.matches({_DATE_WRAPPER!r}),
+    by_id: el.id ? `#${{CSS.escape(el.id)}}` : null,
+    stable: random && byAid && document.querySelectorAll(byAid).length === 1 ? byAid : null,
+  }};
+}}"""
 
 
 _ENTRY_ID = re.compile(r"\b(workExperience|education|language)-(\d+)--")
@@ -663,7 +672,10 @@ class WorkdayAdapter(GenericAdapter):
             if item.kind == "file" and not re.search(r"resume|cv|cover", label, re.IGNORECASE):
                 # Workday's upload box is labelled "Select files"; its section says what for.
                 label = item.section or label
-            key = f"{step}{STEP_SEPARATOR}{item.key}"
+            selector = item.key
+            if where["stable"] and selector == where["by_id"]:
+                selector = where["stable"]
+            key = f"{step}{STEP_SEPARATOR}{selector}"
             if where["entry"] and item.current_value:
                 self._kept.add(key)
             found.append(

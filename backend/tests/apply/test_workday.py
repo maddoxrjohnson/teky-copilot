@@ -564,6 +564,17 @@ async def test_a_dry_run_signs_in_again_and_stops_at_review(tenant: Tenant) -> N
     assert tenant.app.applied_at is None
 
 
+async def test_a_box_with_a_new_random_id_each_visit_is_the_same_question(tenant: Tenant) -> None:
+    # The mock's SMS Opt-in, like CVS's, has a new random id every time it's drawn.
+    await tenant.prepare()
+    fields, _ = await tenant.form()
+    assert fields["SMS Opt-in"].key.endswith('[data-automation-id="phone-sms-opt-in"]')
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": True})
+
+    assert await tenant.submit() is SubmitOutcome.DRY_RUN, tenant.app.failure_reason
+
+
 @pytest.mark.parametrize(
     ("title", "button"),
     [("Review and Submit", "Submit"), ("Review", "Submit My Application")],
