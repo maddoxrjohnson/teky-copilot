@@ -34,6 +34,9 @@ PATH = " > "
 NEEDS_HUMAN = "needs_human"
 ESSAY_MAX_CONFIDENCE = 0.6
 BANK_MIN_SCORE = 86
+# The same words in much the same order and length too: a long question that only contains a
+# saved one's words ("...how did you investigate the problem...") is a different question.
+BANK_MIN_SHAPE = 50
 
 
 @dataclass(frozen=True, slots=True)
@@ -460,6 +463,7 @@ def bank_answer(field: FormField, bank: Sequence[BankAnswer]) -> Answer | None:
         (fuzz.token_set_ratio(norm(pattern), label), entry)
         for entry in bank
         for pattern in entry.patterns
+        if fuzz.token_sort_ratio(norm(pattern), label) >= BANK_MIN_SHAPE
     ]
     scored = [(score, entry) for score, entry in scored if score >= BANK_MIN_SCORE]
     if not scored or field.kind == "file":

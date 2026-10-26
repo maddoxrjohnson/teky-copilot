@@ -358,6 +358,14 @@ def test_answer_bank(
         ("Why do you want to work here?", "textarea", None),
         ("Are you a veteran?", "radio", YES_NO),
         ("How did you hear about this job?", "select", ["LinkedIn", "Referral"]),
+        (
+            "Tell us about a specific problem you encountered while building or modifying "
+            "software. What were you trying to accomplish, how did you investigate the problem, "
+            "and how did you verify that your solution worked? Be clear about your own "
+            "contribution. (200 words max)",
+            "textarea",
+            None,
+        ),
     ],
 )
 def test_answer_bank_misses(
