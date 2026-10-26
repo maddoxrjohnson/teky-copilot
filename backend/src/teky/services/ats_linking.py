@@ -1,0 +1,244 @@
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any
+
+import httpx
+import structlog
+from sqlalchemy import delete, exists, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
+
+from teky.ats import (
+    AtsJob,
+    Found,
+    WebSearch,
+    discover_ats,
+    discovery_due,
+    fetch_jobs,
+    known_ats,
+    record_discovery,
+    resolve,
+    with_description,
+)
+from teky.config import Settings, secret_value
+from teky.db.models import Application, Job, JobSourceRecord
+from teky.domain.enums import AtsProvider, DescriptionSource, EntityType, JobSource
+from teky.domain.jobs import JobPosting
+from teky.http import RefusedHost
+from teky.network.search import result_urls
+from teky.services.events import record_event
+from teky.services.listings import carry_request
+
+log = structlog.get_logger()
+
+JOB_WITH_SOURCES = [selectinload(Job.company), selectinload(Job.sources)]
+
+
+@dataclass(slots=True)
+class Lookup:
+    """What the network said about a job's ATS listing, to be recorded in one transaction."""
+
+    # Set when the company's careers page and boards were probed this run.
+    checked_at: datetime | None = None
+    found: Found | None = None
+    # Set once a board was searched; match is the listing it resolved to, if any.
+    payload: dict[str, Any] | None = None
+    match: AtsJob | None = None
+
+
+class Linked(StrEnum):
+    UNMATCHED = "unmatched"
+    LINKED = "linked"
+    MERGED = "merged"
+    # Its listing belongs to another job that already has an application, so neither changes.
+    KEPT_APART = "kept_apart"
+
+
+type BoardKey = tuple[AtsProvider, str, str | None]
+
+
+class AtsLinker:
+    # One per ingestion run, so the board caches and the web search budget last that run.
+    def __init__(
+        self,
+        sessionmaker: async_sessionmaker[AsyncSession],
+        *,
+        http: httpx.AsyncClient,
+        settings: Settings,
+    ) -> None:
+        self.sessionmaker = sessionmaker
+        self.http = http
+        self.settings = settings
+        self.boards: dict[BoardKey, list[AtsJob]] = {}
+        # Per company, so its other jobs this run don't each search the web for its board.
+        self.discovered: dict[uuid.UUID, Found | None] = {}
+        self.web_searches_left = settings.ats_web_searches_per_run
+
+    def _web_search(self) -> WebSearch | None:
+        key = secret_value(self.settings.brave_api_key)
+        if key is None or self.web_searches_left <= 0:
+            return None
+
+        async def search(query: str) -> list[str]:
+            self.web_searches_left -= 1
+            return await result_urls(self.http, key, query)
+
+        return search
+
+    async def lookup(self, job: Job) -> Lookup:
+        lookup = Lookup()
+        now = datetime.now(UTC)
+        company = job.company
+        if discovery_due(company, settings=self.settings, now=now):
+            lookup.checked_at = now
+            if company.id not in self.discovered:
+                self.discovered[company.id] = await discover_ats(
+                    self.http,
+                    company.name,
+                    company.careers_url,
+                    prefer=company.ats_provider,
+                    domain=company.domain,
+                    postings=await self._postings(job),
+                    threshold=self.settings.ats_match_threshold,
+                    fetched=self.boards,
+                    web_search=self._web_search(),
+                )
+            found = lookup.found = self.discovered[company.id]
+        else:
+            found = known_ats(company)
+        if found is None or found[0] is AtsProvider.OTHER:
+            return lookup
+        provider, slug = found
+        candidates = await self._board(provider, slug, job.title)
+        if not candidates:
+            return lookup
+
+        # A company or title the LLM read out of an alert may be made up, so only an exact
+        # id or URL may tie it to a listing.
+        threshold = 1.0 if _guessed(job) else self.settings.ats_match_threshold
+        resolution = resolve(_as_posting(job), candidates, threshold=threshold)
+        lookup.payload = {
+            "provider": provider,
+            "slug": slug,
+            "ats_job_id": resolution.job.job_id if resolution.job else None,
+            "confidence": resolution.confidence,
+            "reasons": list(resolution.reasons),
+        }
+        if resolution.job is not None:
+            lookup.match = await self._described(resolution.job)
+        return lookup
+
+    async def _postings(self, job: Job) -> list[JobPosting]:
+        # What a board has to list to show it's this company's: its jobs not yet tied to one,
+        # this one first. Guessed ones are left out, since they'd vouch for a stranger's board.
+        async with self.sessionmaker() as session:
+            others = await session.scalars(
+                select(Job)
+                .where(
+                    Job.company_id == job.company_id,
+                    Job.id != job.id,
+                    Job.ats_job_id.is_(None),
+                    Job.closed_at.is_(None),
+                )
+                .options(*JOB_WITH_SOURCES)
+                .order_by(Job.created_at.desc(), Job.id)
+                .limit(10)
+            )
+            jobs = [job, *others]
+        return [_as_posting(j) for j in jobs if not _guessed(j)]
+
+    async def link(
+        self, session: AsyncSession, job: Job, lookup: Lookup
+    ) -> tuple[Linked, AtsJob | None]:
+        if lookup.checked_at is not None:
+            record_discovery(job.company, lookup.found, lookup.checked_at)
+        # Linked by someone else while the lookup ran, so what it found is already moot.
+        if lookup.payload is None or job.ats_job_id is not None:
+            return Linked.UNMATCHED, None
+        payload, match = lookup.payload, lookup.match
+        if match is None:
+            record_event(
+                session, EntityType.JOB, job.id, "ats_resolved", payload | {"outcome": "unmatched"}
+            )
+            return Linked.UNMATCHED, None
+
+        twin = await session.scalar(
+            select(Job).where(
+                Job.ats_provider == match.provider, Job.ats_job_id == match.job_id, Job.id != job.id
+            )
+        )
+        if twin is None:
+            outcome, owner = Linked.LINKED, job.id
+            job.ats_provider = match.provider
+            job.ats_job_id = match.job_id
+            job.apply_url = match.apply_url
+            if match.description_text:
+                job.description = match.description_text
+                job.description_source = DescriptionSource.ATS
+            job.posted_at = job.posted_at or match.posted_at
+            await session.flush()
+        elif await _merge(session, job, twin):
+            outcome, owner = Linked.MERGED, twin.id
+        else:
+            outcome, owner = Linked.KEPT_APART, job.id
+            payload["duplicate_of"] = str(twin.id)
+        record_event(session, EntityType.JOB, owner, "ats_resolved", payload | {"outcome": outcome})
+        return outcome, match
+
+    async def _board(self, provider: AtsProvider, slug: str, title: str) -> list[AtsJob]:
+        # Workday boards are searched per title instead of being listed in full.
+        search = title if provider is AtsProvider.WORKDAY else None
+        key = (provider, slug, search)
+        if key not in self.boards:
+            try:
+                self.boards[key] = await fetch_jobs(self.http, provider, slug, search=search)
+            except Exception as exc:
+                # Treated as no match: the job still goes through the platform, it just isn't
+                # linked to the ATS. Cached so a broken board costs one request per run.
+                log.warning("ingest.board_failed", provider=provider, slug=slug, error=str(exc))
+                self.boards[key] = []
+        return self.boards[key]
+
+    async def _described(self, match: AtsJob) -> AtsJob:
+        try:
+            return await with_description(self.http, match)
+        except (httpx.HTTPError, RefusedHost) as exc:
+            log.warning("ingest.description_failed", ats_job_id=match.job_id, error=str(exc))
+            return match
+
+
+def _guessed(job: Job) -> bool:
+    return bool(job.sources) and all(s.raw.get("confidence") == "low" for s in job.sources)
+
+
+def _as_posting(job: Job) -> JobPosting:
+    seen = job.sources[0] if job.sources else None
+    return JobPosting(
+        company_name=job.company.name,
+        title=job.title,
+        apply_url=job.apply_url,
+        source=seen.source if seen else JobSource.MANUAL,
+        external_id=seen.external_id if seen else str(job.id),
+        url=seen.url if seen else job.apply_url,
+        location=job.location,
+        workplace=job.workplace,
+        posted_at=job.posted_at,
+    )
+
+
+async def _merge(session: AsyncSession, duplicate: Job, keeper: Job) -> bool:
+    # The ATS says both rows are one listing, e.g. alerts that spelled the title differently.
+    if await session.scalar(select(exists().where(Application.job_id == duplicate.id))):
+        return False
+    await session.execute(
+        update(JobSourceRecord)
+        .where(JobSourceRecord.job_id == duplicate.id)
+        .values(job_id=keeper.id)
+    )
+    record_event(session, EntityType.JOB, keeper.id, "merged", {"duplicate_id": str(duplicate.id)})
+    await carry_request(session, duplicate.id, keeper.id)
+    # A bulk delete: deleting through the ORM would null out the sources it still has loaded.
+    await session.execute(delete(Job).where(Job.id == duplicate.id))
+    return True
