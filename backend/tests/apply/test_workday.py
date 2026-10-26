@@ -427,6 +427,25 @@ async def test_languages_and_a_gpa_kept_back(tenant: Tenant, tmp_path: Path) -> 
     assert not sent.get("education1_gpa")
 
 
+async def test_a_language_level_slow_to_list_its_choices_is_still_answered(
+    tenant: Tenant, tmp_path: Path
+) -> None:
+    """CVS's Speaking list once showed only "Select One" for seconds after it first opened."""
+    path = tmp_path / "profile.yaml"
+    languages = "languages:\n  - name: English\n    native: true\n"
+    path.write_text((FIXTURES / "profile.yaml").read_text() + languages)
+    tenant.settings = tenant.settings.model_copy(update={"profile_path": path})
+    tenant.ats.workday.slow_levels = 3
+    await tenant.prepare()
+
+    fields, sheet = await tenant.form()
+    [reading] = [f for f in fields.values() if f.key.endswith("--reading")]
+    assert "5 - Native or Bilingual" in reading.options
+    assert reading.key not in {u.field_key for u in sheet.unanswered}, sheet.unanswered
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert tenant.ats.workday.drafts[EMAIL]["language1_reading"] == "5 - Native or Bilingual"
+
+
 async def test_a_sign_in_box_drawn_after_the_progress_bar_is_waited_for(tenant: Tenant) -> None:
     tenant.ats.workday.slow_sign_in = True
     await tenant.prepare()

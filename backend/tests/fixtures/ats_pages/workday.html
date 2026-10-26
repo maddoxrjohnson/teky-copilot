@@ -163,7 +163,7 @@
       const app = document.getElementById("app");
       const job = location.pathname.replace(/\/apply(\/.*)?$/, "");
       const state = { config: {}, email: null, step: 0, auth: "chooser", notice: null, errors: [],
-        values: {}, entries: {} };
+        values: {}, entries: {}, fetched: {} };
       let counter = 0;
       const nextId = () => `input-${++counter}`;
       const randomId = () =>
@@ -613,9 +613,12 @@
             if (q.redraws) renderFlow();
           };
           const open = () => {
-            if (!q.slow) return openList(button, q.options, pick, { automationId: "dropdownOption" });
+            // CVS fetches each language list's levels on its own; one took five seconds to come.
+            const levels = q.f === "reading" && state.config.slow_levels && !state.fetched[q.name];
+            if (!q.slow && !levels) return openList(button, q.options, pick, { automationId: "dropdownOption" });
             const list = openList(button, ["Select One"], pick, { automationId: "dropdownOption" });
             setTimeout(() => {
+              state.fetched[q.name] = true;
               for (const option of q.options) {
                 const item = document.createElement("li");
                 item.setAttribute("role", "option");
@@ -623,7 +626,7 @@
                 item.addEventListener("click", () => pick(option));
                 list.append(item);
               }
-            }, 600);
+            }, levels ? state.config.slow_levels * 1000 : 600);
           };
           button.addEventListener("click", () => {
             if (document.querySelector("body > [role=listbox]")) closeLists();

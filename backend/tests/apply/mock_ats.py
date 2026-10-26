@@ -57,6 +57,9 @@ class WorkdayTenant:
     # Seconds the pages after it show Workday's spinner under their title before the
     # questions and footer are drawn; 0 draws them at once.
     slow_step: float = 0
+    # Seconds a language's Reading list shows only "Select One" the first time it opens, as
+    # CVS's Speaking list did while its levels were slow to arrive; 0 lists them at once.
+    slow_levels: float = 0
     # Times the first page shows Workday's "Something went wrong" before it draws, as CVS once
     # did right after signing in.
     went_wrong: int = 0
@@ -94,6 +97,7 @@ class WorkdayTenant:
                 "slow_sign_in": self.slow_sign_in,
                 "own_sign_in_page": self.own_sign_in_page,
                 "slow_step": self.slow_step,
+                "slow_levels": self.slow_levels,
                 "went_wrong": self.went_wrong,
                 "parses_resume": self.parses_resume,
                 "review_title": self.review_title,

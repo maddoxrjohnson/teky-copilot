@@ -160,12 +160,16 @@ _OPTIONS_JS = """(el, open) => {
 }"""
 _NOTHING = re.compile(r"^no (items|results|matches)\b", re.IGNORECASE)
 _PROMPT = re.compile(r"^[-\s]*(?:select|choose|pick)\b|^-+$", re.IGNORECASE)
+# How long a list showing only "Select One" is given to fill. CVS once took five seconds to
+# fetch a language's levels, and a field read without its choices isn't read again.
+_PROMPT_ONLY_MS = 10_000
 
 
 async def _settled_options(control: Locator, timeout_ms: float) -> list[str]:
     """The options once the list stops growing: CVS's Country list shows "Select One" at once
     and the countries a moment later."""
     loop = asyncio.get_running_loop()
+    give_up = loop.time() + max(timeout_ms, _PROMPT_ONLY_MS) / 1000
     deadline = loop.time() + timeout_ms / 1000
     before: list[str] | None = None
     while True:
@@ -173,7 +177,12 @@ async def _settled_options(control: Locator, timeout_ms: float) -> list[str]:
         # CVS's school search, empty, lists "No Items." as if it were one.
         options = [o for o in options if not _NOTHING.search(clean(o))]
         real = [o for o in options if clean(o) and not _PROMPT.search(clean(o))]
-        if (options == before and real) or loop.time() >= deadline:
+        if options and not real:
+            if loop.time() >= give_up:
+                return options
+            # The choices get their own time to settle once they start to arrive.
+            deadline = loop.time() + timeout_ms / 1000
+        elif (options == before and real) or loop.time() >= deadline:
             return options
         before = options
         await asyncio.sleep(0.25)

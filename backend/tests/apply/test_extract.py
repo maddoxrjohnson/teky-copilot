@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from playwright.async_api import FilePayload, Page
 
@@ -208,3 +210,19 @@ async def test_a_dropdown_button_that_would_submit_its_form_is_never_opened(page
 
     assert [f.label for f in fields] == ["State", "Name"]
     assert await page.evaluate("() => window.sent || 0") == 0
+
+
+async def test_a_dropdown_that_only_ever_says_select_one_is_given_up_on(page: Page) -> None:
+    await page.set_content(
+        """<label for=a>Speaking</label>
+        <button id=a type=button aria-haspopup=listbox onclick="document.body.insertAdjacentHTML(
+          'beforeend', '<ul role=listbox><li role=option>Select One</li></ul>')">Select One</button>
+        <script>addEventListener("keydown", (e) =>
+          e.key === "Escape" && document.querySelector("ul").remove());</script>"""
+    )
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    [field] = await extract_fields(page)
+
+    assert field.options == ["Select One"]
+    assert 9 < loop.time() - start < 13
