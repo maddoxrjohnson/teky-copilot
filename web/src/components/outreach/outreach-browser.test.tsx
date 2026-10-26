@@ -329,4 +329,72 @@ describe("OutreachBrowser", () => {
       "Can’t send yet: the Gmail connection wasn't allowed to send mail.",
     );
   });
+
+  it("says when the contact's address has changed since the draft took it", async () => {
+    const draft = makeOutreachDraft({
+      status: "pending_review",
+      to_email: "old@acme.example",
+      recipient: { ...makeOutreachDraft().recipient, email: "new@acme.example" },
+    });
+    server.use(
+      mockApi.get("/api/outreach-drafts", () => page([draft])),
+      mockApi.get("/api/outreach-drafts/{draft_id}/thread", () =>
+        makeThreadStatus({ draft_id: draft.id, status: "pending_review", sent_at: null }),
+      ),
+    );
+    memoryRouter.reset(`/outreach?draft=${draft.id}`);
+    renderWithProviders(<OutreachBrowser />);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Sends to old@acme.example");
+    expect(dialog).toHaveTextContent(
+      "The contact’s address is now new@acme.example. Save the draft to send there instead.",
+    );
+  });
+
+  it("makes the reviewer accept an unverified address before approving, without starting on Approve", async () => {
+    const base = makeOutreachDraft();
+    const draft = makeOutreachDraft({
+      status: "pending_review",
+      subject: "Platform role",
+      recipient: { ...base.recipient, email_status: "unverified" },
+    });
+    const review = makeReviewItem({ kind: "outreach", subject_id: draft.id });
+    let approved: unknown;
+    server.use(
+      mockApi.get("/api/outreach-drafts", () => page([draft])),
+      mockApi.get("/api/review-items", () => page([review])),
+      mockApi.get("/api/outreach-drafts/{draft_id}/thread", () =>
+        makeThreadStatus({ draft_id: draft.id, status: "pending_review", sent_at: null }),
+      ),
+      mockApi.post("/api/review-items/{item_id}/approve", async ({ request }) => {
+        approved = await request.json();
+        return makeReviewItem({ ...review, status: "approved" });
+      }),
+    );
+    const { user } = renderWithProviders(<OutreachBrowser />);
+
+    await user.click(await screen.findByRole("button", { name: "Platform role" }));
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    const confirm = await screen.findByRole("dialog", { name: "Approve this outreach?" });
+    const send = within(confirm).getByRole("button", { name: "Approve" });
+    expect(send).toBeDisabled();
+
+    // Focus lands on the first thing you can act on, the box, never on Approve.
+    const box = within(confirm).getByRole("checkbox", {
+      name: "The address is an unverified guess. Send to it anyway.",
+    });
+    expect(box).toHaveFocus();
+    expect(send).not.toHaveFocus();
+    await user.click(box);
+    expect(send).toBeEnabled();
+    await user.click(box);
+    expect(send).toBeDisabled();
+    await user.click(box);
+    await user.click(send);
+
+    await waitFor(() =>
+      expect(approved).toEqual({ notes: null, acknowledge_warnings: true, submit_for_real: false }),
+    );
+  });
 });

@@ -22,6 +22,7 @@ export function ConfirmDialog({
   cancelLabel = "Cancel",
   onConfirm,
   pending = false,
+  disabled = false,
   focusCancel = false,
   onCloseAutoFocus,
   children,
@@ -34,6 +35,8 @@ export function ConfirmDialog({
   cancelLabel?: ReactNode;
   onConfirm: () => void;
   pending?: boolean;
+  /** Keep the confirm button off until something else is decided, such as a ticked box. */
+  disabled?: boolean;
   /** Start on Cancel rather than the confirm button, for what can't be taken back. */
   focusCancel?: boolean;
   onCloseAutoFocus?: (event: Event) => void;
@@ -54,7 +57,7 @@ export function ConfirmDialog({
           </Button>
           <Button
             autoFocus={!focusCancel}
-            disabled={pending}
+            disabled={pending || disabled}
             onClick={() => {
               onOpenChange(false);
               onConfirm();

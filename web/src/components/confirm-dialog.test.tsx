@@ -51,6 +51,12 @@ describe("ConfirmDialog", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 
+  it("keeps confirm off while disabled", () => {
+    render(<Harness disabled />);
+    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  });
+
   it("starts on the confirm button, or on Cancel when asked", () => {
     const { unmount } = render(<Harness />);
     expect(screen.getByRole("button", { name: "Delete" })).toHaveFocus();
