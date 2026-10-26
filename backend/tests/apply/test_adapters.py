@@ -20,7 +20,8 @@ from teky.apply.adapters import (
     adapter_for,
 )
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED
-from teky.apply.adapters.generic import CLOSED_POSTING, _same
+from teky.apply.adapters.choices import same_value
+from teky.apply.adapters.generic import CLOSED_POSTING
 from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.answers import map_answers
 from teky.apply.browser import application_session
@@ -796,9 +797,9 @@ async def test_greenhouse_reads_back_its_newer_widgets(page: Page) -> None:
 
 def test_one_choice_in_a_multi_select_matches_its_answer() -> None:
     race = FormField(key="#race", label="How do you identify?", kind="combobox", options=[])
-    assert _same(race, "White", ["White"])
-    assert not _same(race, "White", ["White", "Asian"])
-    assert not _same(race, "White", [])
+    assert same_value(race, "White", ["White"])
+    assert not same_value(race, "White", ["White", "Asian"])
+    assert not same_value(race, "White", [])
 
 
 # Greenhouse's emailed-code step: the first submit asks for 8 characters, one box each, and the
@@ -899,4 +900,4 @@ async def test_a_menu_answer_already_chosen_is_left_as_it_is() -> None:
     # Nothing on the page is touched, so there's no page to give it.
     picked = await GenericAdapter()._search_and_pick(cast(Page, None), field, path, shown)
     assert picked == shown[0]
-    assert _same(field, path, shown)
+    assert same_value(field, path, shown)

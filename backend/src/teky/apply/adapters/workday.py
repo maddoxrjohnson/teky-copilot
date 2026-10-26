@@ -29,16 +29,13 @@ from teky.apply.adapters.base import (
     StepError,
     SubmitResult,
 )
+from teky.apply.adapters.choices import FillError, first_choice, matching_lines, option_for
 from teky.apply.adapters.generic import (
     CLOSED_POSTING,
-    FillError,
     GenericAdapter,
-    _confirmation,
-    _first,
-    _option,
 )
 from teky.apply.browser import masked_screenshot, untraced
-from teky.apply.escalation import read_signals
+from teky.apply.escalation import CONFIRMATION, read_signals
 from teky.apply.form import FormField, clean, close_menus, extract_fields
 from teky.apply.sheet import Answer, Documents
 
@@ -759,7 +756,7 @@ class WorkdayAdapter(GenericAdapter):
             # A pick already made stays: picking it again in a multi-select takes it back off.
             if not isinstance(answer.value, str | list):
                 raise FillError(f"a {field.kind} field can't take a document")
-            option = _option(field, _first(answer.value), exact=exact, partial=True)
+            option = option_for(field, first_choice(answer.value), exact=exact, partial=True)
             if [clean(c) for c in current] == [option]:
                 return option
         return await super()._fill_one(page, field, answer, files, current, exact=exact)
@@ -886,7 +883,9 @@ class WorkdayAdapter(GenericAdapter):
         )
 
     async def _confirmation_text(self, page: Page) -> str | None:
-        return await _confirmation(page) or _summary(await page.locator("body").inner_text())
+        return matching_lines(await page.locator("body").inner_text(), CONFIRMATION) or _summary(
+            await page.locator("body").inner_text()
+        )
 
 
 def _padded(date: str) -> str:
@@ -895,5 +894,4 @@ def _padded(date: str) -> str:
 
 
 def _summary(text: str) -> str | None:
-    lines = [line.strip() for line in text.splitlines() if _SUBMITTED_WORDS.search(line)]
-    return " ".join(lines)[:500] or None
+    return matching_lines(text, _SUBMITTED_WORDS)

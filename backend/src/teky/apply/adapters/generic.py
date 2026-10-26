@@ -1,6 +1,5 @@
 import asyncio
 import contextlib
-import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -23,21 +22,30 @@ from teky.apply.adapters.base import (
     Pace,
     SubmitResult,
 )
+from teky.apply.adapters.choices import (
+    _MORE,
+    _NOTHING_FOUND,
+    TEXT_KINDS,
+    FillError,
+    all_choices,
+    first_choice,
+    matching_lines,
+    menu_for,
+    option_control,
+    option_for,
+    same_value,
+    scrolled_to,
+)
 from teky.apply.answers import PATH
 from teky.apply.browser import pause, untraced
 from teky.apply.escalation import CONFIRMATION, PageSignals, read_signals
-from teky.apply.form import OPEN_MENU, SUBMITS_JS, FormField, clean, close_menus, extract_fields
+from teky.apply.form import SUBMITS_JS, FormField, clean, close_menus, extract_fields
 from teky.apply.sheet import Answer, Documents, FileRef, norm, pick_option
 
 log = structlog.get_logger()
 
-TEXT_KINDS = frozenset({"text", "textarea", "email", "tel", "url", "date"})
 _YES = frozenset({"yes", "true", "y", "i agree", "agree", "checked"})
 _SUBMIT_MARK = "data-teky-submit"
-
-
-class FillError(Exception):
-    pass
 
 
 # Marks the one button that would send the application, if there is exactly one. Buttons that
@@ -255,7 +263,7 @@ class GenericAdapter:
         for field, expected, fill_error in planned:
             actual = await self._read_back(page, field, current.get(field.key))
             error = fill_error
-            if error is None and not _same(field, expected, actual):
+            if error is None and not same_value(field, expected, actual):
                 error = f"shows {actual!r}"
             if (
                 error is None
@@ -417,7 +425,7 @@ class GenericAdapter:
         if field.kind == "combobox" and (not field.options or several):
             return await self._type_ahead(page, field, value, current)
 
-        option = _option(field, _first(value), exact=exact, partial=self.partial_lists)
+        option = option_for(field, first_choice(value), exact=exact, partial=self.partial_lists)
         if current == option:
             return option
         if field.kind == "select":
@@ -450,15 +458,15 @@ class GenericAdapter:
                 else []
             )
         else:
-            wanted = [_option(field, v, exact=exact) for v in values]
+            wanted = [option_for(field, v, exact=exact) for v in values]
         if sorted(current or []) == sorted(wanted):
             return wanted
         for option in field.options:
-            await (await _option_control(page, field, option)).set_checked(option in wanted)
+            await (await option_control(page, field, option)).set_checked(option in wanted)
         return wanted
 
     async def _choose(self, page: Page, field: FormField, option: str) -> None:
-        control = await _option_control(page, field, option)
+        control = await option_control(page, field, option)
         if await control.evaluate(SUBMITS_JS):
             raise FillError("its buttons would send the form, so it's left to a person")
         if await control.evaluate("el => el.tagName") == "INPUT":
@@ -472,7 +480,7 @@ class GenericAdapter:
             raise FillError("opening it would send the form, so it's left to a person")
         await control.click()
         # Read once it's open: Workday's buttons only point at their list while it shows.
-        menu = await _menu_for(page, control)
+        menu = await menu_for(page, control)
         try:
             await menu.wait_for(timeout=self.settle_ms)
         except PlaywrightError:
@@ -490,7 +498,7 @@ class GenericAdapter:
         choice opens another, the way Workday's menus do."""
         steps = option.split(PATH)
         for i, step in enumerate(steps):
-            item = await _scrolled_to(menu, step)
+            item = await scrolled_to(menu, step)
             opens_more = await item.locator(_MORE).count() > 0
             await item.click(timeout=self.settle_ms * 3)
             if not opens_more:
@@ -499,7 +507,7 @@ class GenericAdapter:
             if i == len(steps) - 1:
                 await menu.locator("[role=option]").first.wait_for(timeout=self.settle_ms)
                 raise FillError(
-                    f"{step!r} opens more choices: {', '.join(await _all_choices(menu))}; "
+                    f"{step!r} opens more choices: {', '.join(await all_choices(menu))}; "
                     f"save one as '{option}{PATH}<choice>'"
                 )
 
@@ -523,7 +531,7 @@ class GenericAdapter:
         await control.fill(search)
         if self.search_on_enter:
             await control.press("Enter")
-        options = (await _menu_for(page, control)).get_by_role("option")
+        options = (await menu_for(page, control)).get_by_role("option")
         try:
             await options.first.wait_for(timeout=self.settle_ms)
         except PlaywrightError as exc:
@@ -545,7 +553,7 @@ class GenericAdapter:
     ) -> str | list[str]:
         if isinstance(value, list) and len(value) > 1:
             return await self._pick_each(page, field, value, current)
-        return await self._search_and_pick(page, field, _first(value), current)
+        return await self._search_and_pick(page, field, first_choice(value), current)
 
     async def _pick_each(
         self, page: Page, field: FormField, values: list[str], current: str | list[str] | None
@@ -561,7 +569,7 @@ class GenericAdapter:
             await control.fill(value)
             if self.search_on_enter:
                 await control.press("Enter")
-            menu = await _menu_for(page, control)
+            menu = await menu_for(page, control)
             options = menu.get_by_role("option")
             try:
                 # Workday says "No Items." for a skill its list doesn't have.
@@ -582,130 +590,13 @@ class GenericAdapter:
         return picked
 
 
-_NOTHING_FOUND = re.compile(r"^\s*no (items|results|matches)", re.IGNORECASE)
 # How long a search box gets to suggest something for each of several answers.
 _SEARCH_MS = 2500
-
-
-async def _menu_for(page: Page, control: Locator) -> Locator:
-    owned = await control.get_attribute("aria-controls") or await control.get_attribute("aria-owns")
-    if owned:
-        return page.locator(f"[id={json.dumps(owned)}]")
-    return _open_menu(page)
-
-
-def _open_menu(page: Page) -> Locator:
-    # Not every combobox points at its menu with aria-controls; the open menu is the one shown,
-    # and a popup opened last sits last on the page.
-    return page.locator(OPEN_MENU).last
-
-
-def _first(value: str | list[str]) -> str:
-    if isinstance(value, str):
-        return value
-    if len(value) != 1:
-        raise FillError(f"expected one choice, got {value}")
-    return value[0]
-
-
-# A menu choice that opens another list instead of being chosen, as Workday draws it.
-_MORE = '.wd-icon-chevron-right-small, [data-uxi-multiselectlistitem-hassidecharm="true"]'
-
-
-# Scrolls a list on by most of its height; false once it's at the end.
-_SCROLL_JS = """(el, top) => {
-  const box = [el, ...el.querySelectorAll("*")].find(
-    (n) => n.scrollHeight > n.clientHeight + 4 && getComputedStyle(n).overflowY !== "visible");
-  if (!box) return false;
-  const before = box.scrollTop;
-  box.scrollTop = top ? 0 : before + Math.max(box.clientHeight * 0.8, 20);
-  return box.scrollTop !== before;
-}"""
-# Workday draws only the rows of a long list that are in view.
-_MAX_SCROLLS = 60
-
-
-async def _scrolled_to(menu: Locator, name: str) -> Locator:
-    item = _choice_in(menu, name)
-    for _ in range(_MAX_SCROLLS):
-        if await item.count():
-            break
-        if not await menu.evaluate(_SCROLL_JS, False):
-            break
-        await asyncio.sleep(0.1)
-    return item
-
-
-async def _all_choices(menu: Locator) -> list[str]:
-    seen: dict[str, None] = {}
-    await menu.evaluate(_SCROLL_JS, True)
-    for _ in range(_MAX_SCROLLS):
-        await asyncio.sleep(0.1)
-        for text in await menu.locator("[role=option]").all_inner_texts():
-            seen.setdefault(clean(text), None)
-        if not await menu.evaluate(_SCROLL_JS, False):
-            break
-    return [t for t in seen if t]
-
-
-def _choice_in(menu: Locator, name: str) -> Locator:
-    # Workday names its menu items "Job Boards not checked"; the label alone is the choice.
-    labelled = menu.locator(f"[role=option]:has([data-automation-label={json.dumps(name)}])")
-    return labelled.or_(menu.get_by_role("option", name=name, exact=True)).first
-
-
-async def _option_control(page: Page, field: FormField, option: str) -> Locator:
-    index = field.options.index(option)
-    if field.option_keys:
-        keyed = page.locator(field.option_keys[index])
-        # Workday redraws a group under new ids; it keeps the order, so its place still holds.
-        if await keyed.count():
-            return keyed
-    return page.locator(field.key).nth(index)
-
-
-def _option(field: FormField, value: str, *, exact: bool = False, partial: bool = False) -> str:
-    if value in field.options:
-        return value
-    if PATH in value:
-        # "Job Boards > LinkedIn": only the first step is among the options read off the page.
-        first, rest = value.split(PATH, 1)
-        return f"{_option(field, first, exact=exact)}{PATH}{rest}"
-    option = None if exact else pick_option(field.options, [value])
-    if option is not None:
-        return option
-    if partial and field.kind == "combobox":
-        # A long list draws only the rows in view, so what was read of it isn't all it holds:
-        # the pick scrolls it for the rest.
-        return value
-    if exact:
-        raise FillError("the reviewed answer isn't among the options any more")
-    raise FillError(f"{value!r} isn't one of {field.options}")
 
 
 def _wanted(value: str | list[str] | FileRef) -> str | list[str]:
     return value.path.name if isinstance(value, FileRef) else value
 
 
-def _same(field: FormField, expected: str | list[str], actual: str | list[str] | None) -> bool:
-    if field.kind == "checkbox":
-        return sorted(expected) == sorted(actual or [])
-    if field.kind in TEXT_KINDS:
-        return expected == actual
-    if isinstance(expected, list) and isinstance(actual, list):
-        # A search box taking several: what was picked has to be among what it shows.
-        return {clean(e) for e in expected} <= {clean(a) for a in actual}
-    if isinstance(expected, str) and PATH in expected:
-        # The menu shows only the step it stopped at once it's chosen.
-        shown = actual[0] if isinstance(actual, list) and len(actual) == 1 else actual
-        return isinstance(shown, str) and clean(shown) in expected.split(PATH)
-    if isinstance(actual, list) and isinstance(expected, str):
-        # A multi-select dropdown answered with one choice reads back as a list of it.
-        return [clean(a) for a in actual] == [expected]
-    return isinstance(actual, str) and isinstance(expected, str) and clean(actual) == expected
-
-
 async def _confirmation(page: Page) -> str | None:
-    text = await page.locator("body").inner_text()
-    lines = [line.strip() for line in text.splitlines() if CONFIRMATION.search(line)]
-    return " ".join(lines)[:500] or None
+    return matching_lines(await page.locator("body").inner_text(), CONFIRMATION)

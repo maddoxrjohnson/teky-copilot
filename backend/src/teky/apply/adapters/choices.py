@@ -1,0 +1,137 @@
+import asyncio
+import json
+import re
+
+from playwright.async_api import Locator, Page
+
+from teky.apply.answers import PATH
+from teky.apply.form import OPEN_MENU, FormField, clean
+from teky.apply.sheet import pick_option
+
+TEXT_KINDS = frozenset({"text", "textarea", "email", "tel", "url", "date"})
+
+
+class FillError(Exception):
+    pass
+
+
+_NOTHING_FOUND = re.compile(r"^\s*no (items|results|matches)", re.IGNORECASE)
+
+
+async def menu_for(page: Page, control: Locator) -> Locator:
+    owned = await control.get_attribute("aria-controls") or await control.get_attribute("aria-owns")
+    if owned:
+        return page.locator(f"[id={json.dumps(owned)}]")
+    return _open_menu(page)
+
+
+def _open_menu(page: Page) -> Locator:
+    # Not every combobox points at its menu with aria-controls; the open menu is the one shown,
+    # and a popup opened last sits last on the page.
+    return page.locator(OPEN_MENU).last
+
+
+def first_choice(value: str | list[str]) -> str:
+    if isinstance(value, str):
+        return value
+    if len(value) != 1:
+        raise FillError(f"expected one choice, got {value}")
+    return value[0]
+
+
+# A menu choice that opens another list instead of being chosen, as Workday draws it.
+_MORE = '.wd-icon-chevron-right-small, [data-uxi-multiselectlistitem-hassidecharm="true"]'
+
+
+# Scrolls a list on by most of its height; false once it's at the end.
+_SCROLL_JS = """(el, top) => {
+  const box = [el, ...el.querySelectorAll("*")].find(
+    (n) => n.scrollHeight > n.clientHeight + 4 && getComputedStyle(n).overflowY !== "visible");
+  if (!box) return false;
+  const before = box.scrollTop;
+  box.scrollTop = top ? 0 : before + Math.max(box.clientHeight * 0.8, 20);
+  return box.scrollTop !== before;
+}"""
+# Workday draws only the rows of a long list that are in view.
+_MAX_SCROLLS = 60
+
+
+async def scrolled_to(menu: Locator, name: str) -> Locator:
+    item = _choice_in(menu, name)
+    for _ in range(_MAX_SCROLLS):
+        if await item.count():
+            break
+        if not await menu.evaluate(_SCROLL_JS, False):
+            break
+        await asyncio.sleep(0.1)
+    return item
+
+
+async def all_choices(menu: Locator) -> list[str]:
+    seen: dict[str, None] = {}
+    await menu.evaluate(_SCROLL_JS, True)
+    for _ in range(_MAX_SCROLLS):
+        await asyncio.sleep(0.1)
+        for text in await menu.locator("[role=option]").all_inner_texts():
+            seen.setdefault(clean(text), None)
+        if not await menu.evaluate(_SCROLL_JS, False):
+            break
+    return [t for t in seen if t]
+
+
+def _choice_in(menu: Locator, name: str) -> Locator:
+    # Workday names its menu items "Job Boards not checked"; the label alone is the choice.
+    labelled = menu.locator(f"[role=option]:has([data-automation-label={json.dumps(name)}])")
+    return labelled.or_(menu.get_by_role("option", name=name, exact=True)).first
+
+
+async def option_control(page: Page, field: FormField, option: str) -> Locator:
+    index = field.options.index(option)
+    if field.option_keys:
+        keyed = page.locator(field.option_keys[index])
+        # Workday redraws a group under new ids; it keeps the order, so its place still holds.
+        if await keyed.count():
+            return keyed
+    return page.locator(field.key).nth(index)
+
+
+def option_for(field: FormField, value: str, *, exact: bool = False, partial: bool = False) -> str:
+    if value in field.options:
+        return value
+    if PATH in value:
+        # "Job Boards > LinkedIn": only the first step is among the options read off the page.
+        first, rest = value.split(PATH, 1)
+        return f"{option_for(field, first, exact=exact)}{PATH}{rest}"
+    option = None if exact else pick_option(field.options, [value])
+    if option is not None:
+        return option
+    if partial and field.kind == "combobox":
+        # A long list draws only the rows in view, so what was read of it isn't all it holds:
+        # the pick scrolls it for the rest.
+        return value
+    if exact:
+        raise FillError("the reviewed answer isn't among the options any more")
+    raise FillError(f"{value!r} isn't one of {field.options}")
+
+
+def same_value(field: FormField, expected: str | list[str], actual: str | list[str] | None) -> bool:
+    if field.kind == "checkbox":
+        return sorted(expected) == sorted(actual or [])
+    if field.kind in TEXT_KINDS:
+        return expected == actual
+    if isinstance(expected, list) and isinstance(actual, list):
+        # A search box taking several: what was picked has to be among what it shows.
+        return {clean(e) for e in expected} <= {clean(a) for a in actual}
+    if isinstance(expected, str) and PATH in expected:
+        # The menu shows only the step it stopped at once it's chosen.
+        shown = actual[0] if isinstance(actual, list) and len(actual) == 1 else actual
+        return isinstance(shown, str) and clean(shown) in expected.split(PATH)
+    if isinstance(actual, list) and isinstance(expected, str):
+        # A multi-select dropdown answered with one choice reads back as a list of it.
+        return [clean(a) for a in actual] == [expected]
+    return isinstance(actual, str) and isinstance(expected, str) and clean(actual) == expected
+
+
+def matching_lines(text: str, pattern: re.Pattern[str]) -> str | None:
+    lines = [line.strip() for line in text.splitlines() if pattern.search(line)]
+    return " ".join(lines)[:500] or None
