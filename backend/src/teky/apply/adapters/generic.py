@@ -69,9 +69,10 @@ _SUBMIT_WORDS = r"^(submit|send)( (my|your))?( application)?$|^apply( now)?$"
 _APPLY_WORDS = r"^\s*apply( now| for this (job|position|role))?\s*$"
 _APPLY_MARK = "data-teky-apply"
 
-# Marks the lone "Apply" control that opens the form, if it can't be the one that sends it: a
-# real link, or a button outside any form on a page with nothing to fill in yet. An "Apply"
-# button on a form is usually that form's submit.
+# Marks the "Apply" control that opens the form, if it can't be the one that sends it: a real
+# link, or a button outside any form on a page with nothing to fill in yet. An "Apply" button
+# on a form is usually that form's submit. Postings often repeat the control at the top and
+# bottom, so copies of one (links to the same page, or buttons with the same words) count once.
 _FIND_APPLY_JS = """([mark, words]) => {
   const shown = (el) => el.checkVisibility({ visibilityProperty: true }) && !el.disabled;
   const pattern = new RegExp(words, "i");
@@ -79,14 +80,19 @@ _FIND_APPLY_JS = """([mark, words]) => {
   document.querySelectorAll(`[${mark}]`).forEach((el) => el.removeAttribute(mark));
   const found = [...document.querySelectorAll("a[href], button, [role=button], [role=link]")]
     .filter((el) => shown(el) && pattern.test(text(el)));
-  if (found.length !== 1) return false;
-  const [el] = found;
-  const link = el.tagName === "A" && !/^\\s*(javascript:|#)/i.test(el.getAttribute("href"));
+  if (!found.length) return false;
+  const link = (el) =>
+    el.tagName === "A" && !/^\\s*(javascript:|#)/i.test(el.getAttribute("href"));
+  const same = (el) => link(el) === link(found[0]) && (link(el)
+    ? el.href === found[0].href
+    : text(el).toLowerCase() === text(found[0]).toLowerCase());
+  if (!found.every(same)) return false;
   const fillable = [...document.querySelectorAll(
     "input:not([type=hidden], [type=submit], [type=button], [type=reset], [type=image]), " +
       "select, textarea, [role=combobox], [contenteditable=true]"
   )].some(shown);
-  if (!link && (fillable || el.closest("form") || el.form)) return false;
+  const [el] = found;
+  if (!link(el) && (fillable || found.some((b) => b.closest("form") || b.form))) return false;
   el.setAttribute(mark, "");
   return true;
 }"""

@@ -526,6 +526,38 @@ async def test_generic_open_follows_a_lone_apply_link(page: Page, ats: MockATS) 
 
 
 @pytest.mark.browser
+async def test_generic_open_follows_an_apply_link_repeated_down_the_posting(
+    page: Page, ats: MockATS
+) -> None:
+    link = f'<a href="{ats.url("ashby")}">Apply now</a>'
+
+    async def careers(route: Route) -> None:
+        await route.fulfill(
+            content_type="text/html", body=f"<h1>Platform Engineer</h1>{link}<p>About</p>{link}"
+        )
+
+    await page.route("https://careers.acme-robotics.example/**", careers)
+    await GenericAdapter(pace=no_pause).open(page, "https://careers.acme-robotics.example/jobs/1")
+    assert page.url == ats.url("ashby")
+
+
+@pytest.mark.browser
+async def test_generic_open_leaves_apply_links_that_go_to_different_places(
+    page: Page, ats: MockATS
+) -> None:
+    async def careers(route: Route) -> None:
+        await route.fulfill(
+            content_type="text/html",
+            body=f'<h1>Platform Engineer</h1><a href="{ats.url("ashby")}">Apply</a>'
+            f'<a href="{ats.url("greenhouse")}">Apply</a>',
+        )
+
+    await page.route("https://careers.acme-robotics.example/**", careers)
+    await GenericAdapter(pace=no_pause).open(page, "https://careers.acme-robotics.example/jobs/1")
+    assert page.url == "https://careers.acme-robotics.example/jobs/1"
+
+
+@pytest.mark.browser
 async def test_lever_opens_the_apply_page(page: Page) -> None:
     async def lever(route: Route) -> None:
         await route.fulfill(content_type="text/html", body=(PAGES / "lever.html").read_text())
@@ -671,6 +703,22 @@ async def test_opening_clicks_an_apply_button_that_only_reveals_the_form(
     await page.set_content(
         "<h1>Platform Engineer</h1>"
         "<button onclick=\"document.querySelector('form').hidden = false\">Apply</button>"
+        f'<form hidden action="{ats.url("submit/careers")}" method="post">'
+        "<label>Name <input name=name></label><button>Submit</button></form>"
+    )
+    await GenericAdapter(pace=no_pause)._follow_apply(page)
+    assert await page.locator("input[name=name]").is_visible()
+    assert ats.submissions == []
+
+
+@pytest.mark.browser
+async def test_opening_clicks_apply_buttons_repeated_at_the_top_and_bottom(
+    page: Page, ats: MockATS
+) -> None:
+    # Recruitee's postings: the same Apply button in the header and after the description.
+    reveal = "<button onclick=\"document.querySelector('form').hidden = false\">Apply</button>"
+    await page.set_content(
+        f"<h1>Platform Engineer</h1>{reveal}<p>About the role</p>{reveal}"
         f'<form hidden action="{ats.url("submit/careers")}" method="post">'
         "<label>Name <input name=name></label><button>Submit</button></form>"
     )
