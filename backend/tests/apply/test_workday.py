@@ -575,6 +575,35 @@ async def test_a_box_with_a_new_random_id_each_visit_is_the_same_question(tenant
     assert await tenant.submit() is SubmitOutcome.DRY_RUN, tenant.app.failure_reason
 
 
+async def test_a_box_with_a_random_id_is_checked_and_unchecked_as_answered(
+    tenant: Tenant,
+) -> None:
+    async def answer_sms(value: list[str]) -> None:
+        fields, _ = await tenant.form()
+        key = fields["SMS Opt-in"].key
+        await edit_answers(tenant.db, tenant.app, [AnswerEdit(field_key=key, value=value)])
+        await tenant.prepare()
+        assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+        form = await get_prepared(tenant.db, tenant.app.id)
+        assert form is not None
+        [sms] = [r for r in form.fill_report if r["label"] == "SMS Opt-in"]
+        assert sms["ok"], sms
+
+    await tenant.prepare()
+    await answer_sms(["SMS Opt-in"])
+    assert tenant.ats.workday.drafts[EMAIL]["sms"] is True
+    # Left unchecked, a box the draft already has checked is unchecked.
+    await answer_sms([])
+    assert tenant.ats.workday.drafts[EMAIL]["sms"] is False
+
+    await answer_sms(["SMS Opt-in"])
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": False})
+    assert await tenant.submit() is SubmitOutcome.SUBMITTED, tenant.app.failure_reason
+    [sent] = tenant.ats.workday.submitted
+    assert sent["sms"] is True
+
+
 @pytest.mark.parametrize(
     ("title", "button"),
     [("Review and Submit", "Submit"), ("Review", "Submit My Application")],

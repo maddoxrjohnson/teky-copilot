@@ -207,6 +207,16 @@ _WHERE_JS = f"""el => {{
   }};
 }}"""
 
+_WHERE_ALL_JS = f"""keys => Object.fromEntries(
+  keys.map(key => [key, document.querySelector(key)])
+    .filter(([, el]) => el)
+    .map(([key, el]) => [key, ({_WHERE_JS})(el)])
+)"""
+
+
+def _stable(key: str, where: Mapping[str, Any]) -> str:
+    return where["stable"] if where["stable"] and key == where["by_id"] else key
+
 
 _ENTRY_ID = re.compile(r"\b(workExperience|education|language)-(\d+)--")
 _ENTRY_NAMES = {
@@ -672,10 +682,7 @@ class WorkdayAdapter(GenericAdapter):
             if item.kind == "file" and not re.search(r"resume|cv|cover", label, re.IGNORECASE):
                 # Workday's upload box is labelled "Select files"; its section says what for.
                 label = item.section or label
-            selector = item.key
-            if where["stable"] and selector == where["by_id"]:
-                selector = where["stable"]
-            key = f"{step}{STEP_SEPARATOR}{selector}"
+            key = f"{step}{STEP_SEPARATOR}{_stable(item.key, where)}"
             if where["entry"] and item.current_value:
                 self._kept.add(key)
             found.append(
@@ -684,6 +691,17 @@ class WorkdayAdapter(GenericAdapter):
                 )
             )
         return _numbered(found)
+
+    async def _current(self, page: Page) -> dict[str, str | list[str] | None]:
+        # Keyed the way fields() keys them, so a box with a random id is read back too.
+        found = await extract_fields(page, probe=False)
+        by_id = [f.key for f in found if f.key.startswith("#") and "--" not in f.key]
+        # One look, without waiting: a box redrawn under a new id is just left out.
+        where = await page.evaluate(_WHERE_ALL_JS, by_id)
+        return {
+            _stable(f.key, where[f.key]) if f.key in where else f.key: f.current_value
+            for f in found
+        }
 
     def kept(self, field: FormField) -> bool:
         return field.key in self._kept
