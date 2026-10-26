@@ -23,6 +23,30 @@ def _open_menu(page: Page) -> Locator:
     return page.locator(OPEN_MENU).last
 
 
+_DIGITS = re.compile(r"\D")
+# A box hidden from view (clipped to nothing, or 1px) behind a label drawn in its place, the way
+# Recruitee styles its radios: a click can't land on it, but one on its label does.
+_DRAWN_BY_LABEL_JS = """(el) => {
+  const box = el.getBoundingClientRect();
+  return (box.width <= 1 || box.height <= 1) && el.labels.length > 0;
+}"""
+
+
+async def set_checked(control: Locator, checked: bool) -> None:
+    if await control.is_checked() == checked:
+        return
+    if await control.evaluate(_DRAWN_BY_LABEL_JS):
+        label = control.locator("xpath=ancestor::label")
+        if not await label.count():
+            label = control.page.locator(
+                f"label[for={json.dumps(await control.get_attribute('id'))}]"
+            )
+        await label.first.click()
+        if await control.is_checked() == checked:
+            return
+    await control.set_checked(checked)
+
+
 def first_choice(value: str | list[str]) -> str:
     if isinstance(value, str):
         return value
@@ -106,7 +130,7 @@ def same_value(field: FormField, expected: str | list[str], actual: str | list[s
     if field.kind == "checkbox":
         return sorted(expected) == sorted(actual or [])
     if field.kind in TEXT_KINDS:
-        return expected == actual
+        return _same_text(field, expected, actual)
     if isinstance(expected, list) and isinstance(actual, list):
         # A search box taking several: what was picked has to be among what it shows.
         return {clean(e) for e in expected} <= {clean(a) for a in actual}
@@ -118,6 +142,13 @@ def same_value(field: FormField, expected: str | list[str], actual: str | list[s
         # A multi-select dropdown answered with one choice reads back as a list of it.
         return [clean(a) for a in actual] == [expected]
     return isinstance(actual, str) and isinstance(expected, str) and clean(actual) == expected
+
+
+def _same_text(field: FormField, expected: str | list[str], actual: str | list[str] | None) -> bool:
+    if field.kind == "tel" and isinstance(expected, str) and isinstance(actual, str):
+        # Phone boxes reformat what's typed into them: "(555) 555-0100" shows as "(555) 555-0100".
+        return _DIGITS.sub("", expected) == _DIGITS.sub("", actual)
+    return expected == actual
 
 
 def matching_lines(text: str, pattern: re.Pattern[str]) -> str | None:

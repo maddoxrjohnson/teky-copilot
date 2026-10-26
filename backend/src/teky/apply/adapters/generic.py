@@ -33,6 +33,7 @@ from teky.apply.adapters.choices import (
     option_for,
     same_value,
     scrolled_to,
+    set_checked,
 )
 from teky.apply.answers import PATH
 from teky.apply.browser import pause, untraced
@@ -68,6 +69,7 @@ _FIND_SUBMIT_JS = """([mark, words]) => {
 _SUBMIT_WORDS = r"^(submit|send)( (my|your))?( application)?$|^apply( now)?$"
 _APPLY_WORDS = r"^\s*apply( now| for this (job|position|role))?\s*$"
 _APPLY_MARK = "data-teky-apply"
+_DIAL_CODE = re.compile(r"\+\d{1,4}")
 
 # Marks the "Apply" control that opens the form, if it can't be the one that sends it: a real
 # link, or a button outside any form on a page with nothing to fill in yet. An "Apply" button
@@ -421,7 +423,9 @@ class GenericAdapter:
             raise FillError(f"a {field.kind} field can't take a document")
 
         if field.kind in TEXT_KINDS:
-            text = value if isinstance(value, str) else ", ".join(value)
+            text = _with_dial_code(
+                field, value if isinstance(value, str) else ", ".join(value), current
+            )
             control = page.locator(field.key)
             if await control.input_value() != text:
                 await control.fill(text)
@@ -469,7 +473,7 @@ class GenericAdapter:
         if sorted(current or []) == sorted(wanted):
             return wanted
         for option in field.options:
-            await (await option_control(page, field, option)).set_checked(option in wanted)
+            await set_checked(await option_control(page, field, option), option in wanted)
         return wanted
 
     async def _choose(self, page: Page, field: FormField, option: str) -> None:
@@ -477,7 +481,7 @@ class GenericAdapter:
         if await control.evaluate(SUBMITS_JS):
             raise FillError("its buttons would send the form, so it's left to a person")
         if await control.evaluate("el => el.tagName") == "INPUT":
-            await control.check()
+            await set_checked(control, True)
         else:
             # A row of buttons standing in for radios, the way Ashby draws Yes/No.
             await control.click()
@@ -603,6 +607,19 @@ _SEARCH_MS = 2500
 
 def _wanted(value: str | list[str] | FileRef) -> str | list[str]:
     return value.path.name if isinstance(value, FileRef) else value
+
+
+def _with_dial_code(field: FormField, text: str, current: str | list[str] | None) -> str:
+    """A phone box that starts at the country's code ("+1") reads whatever follows as the rest
+    of an international number, so the code stays in front."""
+    if (
+        field.kind == "tel"
+        and isinstance(current, str)
+        and _DIAL_CODE.fullmatch(current)
+        and not text.lstrip().startswith("+")
+    ):
+        return f"{current} {text}"
+    return text
 
 
 async def _confirmation(page: Page) -> str | None:

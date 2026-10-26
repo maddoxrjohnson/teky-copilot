@@ -36,9 +36,15 @@ def test_the_code_is_read_from_greenhouses_email() -> None:
     assert code_in(subject, "Thanks for applying!", "Affirm") is None
 
 
+def test_the_company_is_matched_without_its_legal_suffix() -> None:
+    subject = "Security code for your application to Datacor"
+    assert code_in(subject, GREENHOUSE, "Datacor, Inc.") == "gukTkqh1"
+    assert '"security code" "datacor"' in code_query("Datacor, Inc.", CLICKED)
+
+
 def test_the_query_asks_only_for_this_companys_codes_since_the_click() -> None:
     query = code_query("Affirm", CLICKED)
-    assert '"security code" "Affirm"' in query
+    assert '"security code" "affirm"' in query
     assert "from:(greenhouse-mail.io OR greenhouse.io)" in query
     assert f"after:{int((CLICKED - timedelta(minutes=2)).timestamp())}" in query
 

@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import structlog
 
+from teky.domain.jobs import normalize_company_name
 from teky.ingest.gmail import Mailbox
 from teky.network.search import mentions
 
@@ -30,12 +31,11 @@ SLACK = timedelta(minutes=2)
 
 def code_query(company: str, since: datetime) -> str:
     after = int((since - SLACK).timestamp())
-    company = company.replace('"', "")
-    return f'after:{after} from:({" OR ".join(SENDERS)}) "security code" "{company}"'
+    return f'after:{after} from:({" OR ".join(SENDERS)}) "security code" "{_named(company)}"'
 
 
 def code_in(subject: str, body: str, company: str) -> str | None:
-    if not mentions(f"{subject} {body}", company):
+    if not mentions(f"{subject} {body}", _named(company)):
         return None
     match = CODE.search(body)
     return match.group(1) if match else None
@@ -61,6 +61,11 @@ async def wait_for_code(
         "apply.security_code_found" if code else "apply.security_code_missing", company=company
     )
     return code
+
+
+def _named(company: str) -> str:
+    # Greenhouse names the company without its "Inc." or "LLC": "your application to Datacor".
+    return normalize_company_name(company).replace('"', "")
 
 
 # Workday tenants send as <tenant>@myworkday.com.

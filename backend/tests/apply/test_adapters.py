@@ -920,6 +920,44 @@ async def test_a_dropdown_that_would_submit_its_form_is_not_picked_from(page: Pa
 
 
 @pytest.mark.browser
+async def test_a_radio_hidden_behind_its_label_is_picked_through_the_label(page: Page) -> None:
+    # Recruitee clips the real radios to nothing and draws a label in their place.
+    hidden = "position:absolute;width:1px;height:1px;clip:rect(0,0,0,0);overflow:hidden"
+    await page.set_content(
+        "<p>Will you require sponsorship?</p>"
+        + "".join(
+            f'<div style="position:relative"><input type=radio name=sponsor id=s{i} '
+            f'value={v} style="{hidden}"><label for=s{i}><span></span>{v}</label></div>'
+            for i, v in enumerate(["Yes", "No"])
+        )
+    )
+    [field] = [f for f in await extract_fields(page) if f.kind == "radio"]
+    report = await GenericAdapter(pace=no_pause).fill(
+        page, [answer(field.key, "No")], Documents(), fields=[field]
+    )
+
+    assert report.ok, report.fields
+    assert await page.locator("#s1").is_checked()
+
+
+@pytest.mark.browser
+async def test_a_phone_box_that_starts_at_the_dialing_code_keeps_it(page: Page) -> None:
+    # The box reads anything after "+" as one international number, so clearing the code turns
+    # "(555) 555-0100" into "+(555) 555-0100".
+    await page.set_content(
+        "<label for=p>Phone number</label><input type=tel id=p value=+1 "
+        "oninput=\"this.value = '+' + this.value.replace(/\\D/g, '')\">"
+    )
+    field = FormField(key="#p", label="Phone number", kind="tel", current_value="+1")
+    report = await GenericAdapter(pace=no_pause).fill(
+        page, [answer("#p", "(555) 555-0100")], Documents(), fields=[field]
+    )
+
+    assert report.ok, report.fields
+    assert await page.locator("#p").input_value() == "+1(555) 555-0100"
+
+
+@pytest.mark.browser
 async def test_generic_open_waits_for_a_form_drawn_by_script(page: Page, ats: MockATS) -> None:
     # Fetched and drawn after the page has loaded, the way many careers sites do it.
     body = (
