@@ -746,7 +746,7 @@ class WorkdayAdapter(GenericAdapter):
             for i in range(await boxes.count())
         ]
         text = _date_text(value, names)
-        if current == text:
+        if isinstance(current, str) and _padded(current) == text:
             return text
         for index, part in enumerate(text.split("/")):
             box = boxes.nth(index)
@@ -761,7 +761,7 @@ class WorkdayAdapter(GenericAdapter):
         self, page: Page, field: FormField, current: str | list[str] | None
     ) -> str | list[str] | None:
         if field.kind == "date" and await self._split_date(page, field):
-            return current if isinstance(current, str) else None
+            return _padded(current) if isinstance(current, str) else None
         if field.kind == "file" and current is None:
             # Workday empties the input once the file is up and lists it by name instead.
             shown = page.locator(_UPLOADED_NAME)
@@ -854,6 +854,11 @@ class WorkdayAdapter(GenericAdapter):
 
     async def _confirmation_text(self, page: Page) -> str | None:
         return await _confirmation(page) or _summary(await page.locator("body").inner_text())
+
+
+def _padded(date: str) -> str:
+    # CVS shows a month typed as "05" as "5" once focus leaves it.
+    return "/".join(p.zfill(2) if p.isdigit() else p for p in date.split("/"))
 
 
 def _summary(text: str) -> str | None:

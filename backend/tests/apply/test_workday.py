@@ -250,7 +250,7 @@ async def test_prepare_makes_an_account_confirms_it_and_fills_every_page(tenant:
         "Software Engineering Intern, Platform",
         "Cobalt Labs",
     )
-    assert (sent["work1_from"], sent["work1_to"]) == ("05/2025", "08/2025")
+    assert (sent["work1_from"], sent["work1_to"]) == ("5/2025", "8/2025")
     # Each job's own place, never the candidate's home address, though CVS numbers its entries
     # 6, 15 and 24 and heads them with no number.
     assert (sent["work1_location"], sent["work2_location"]) == ("Chicago, IL", "Cleveland, OH")
@@ -613,14 +613,14 @@ async def test_an_approved_application_is_submitted_from_review(tenant: Tenant) 
     assert sent["deviceType"] == "Mobile"
     assert sent["phone"] == "(555) 014-2290"
     assert (sent["authorized"], sent["sponsorship"]) == ("Yes", "No")
-    assert sent["startDate"] == "06/01/2026"
+    assert sent["startDate"] == "6/1/2026"
     assert sent["veteran"] == "I am not a protected veteran"
     assert sent["gender"] == "I do not wish to answer"
     # Uploaded once: the draft already had it on the second visit.
     assert sent["resume"] == "Jordan Rivera Resume.pdf"
     assert (sent["work1_jobTitle"], sent["work1_from"]) == (
         "Software Engineering Intern, Platform",
-        "05/2025",
+        "5/2025",
     )
     assert tenant.ats.workday.created == [EMAIL]
     form = await get_prepared(tenant.db, tenant.app.id)

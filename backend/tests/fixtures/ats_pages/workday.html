@@ -572,6 +572,15 @@
             }
           });
         });
+        // CVS shows "5", not "05", for a month or day once it's left.
+        step.querySelectorAll("[data-automation-id=dateInputWrapper] input").forEach((input) => {
+          input.addEventListener("blur", () => {
+            if (!/^(Month|Day)$/.test(input.getAttribute("aria-label")) || !/^\d+$/.test(input.value)) return;
+            input.value = String(Number(input.value));
+            const parts = [...input.closest("[data-automation-id=dateInputWrapper]").querySelectorAll("input")];
+            if (parts.every((p) => p.value)) state.values[input.dataset.name] = parts.map((p) => p.value).join("/");
+          });
+        });
         step.querySelectorAll("[data-add]").forEach((button) => {
           button.addEventListener("click", () => {
             state.entries[button.dataset.add] = (state.entries[button.dataset.add] || 0) + 1;
