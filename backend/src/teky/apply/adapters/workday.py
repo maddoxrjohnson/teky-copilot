@@ -884,9 +884,10 @@ class WorkdayAdapter(GenericAdapter):
         )
 
     async def _confirmation_text(self, page: Page) -> str | None:
-        return matching_lines(await page.locator("body").inner_text(), CONFIRMATION) or _summary(
-            await page.locator("body").inner_text()
-        )
+        lines = matching_lines(await page.locator("body").inner_text(), CONFIRMATION)
+        if lines:
+            return lines
+        return _summary(await page.locator("body").inner_text())
 
 
 def _padded(date: str) -> str:

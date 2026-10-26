@@ -9,8 +9,6 @@ from teky.apply.answers import PATH
 from teky.apply.form import OPEN_MENU, FormField, clean
 from teky.apply.sheet import pick_option
 
-_NOTHING_FOUND = re.compile(r"^\s*no (items|results|matches)", re.IGNORECASE)
-
 
 async def menu_for(page: Page, control: Locator) -> Locator:
     owned = await control.get_attribute("aria-controls") or await control.get_attribute("aria-owns")
@@ -31,10 +29,6 @@ def first_choice(value: str | list[str]) -> str:
     if len(value) != 1:
         raise FillError(f"expected one choice, got {value}")
     return value[0]
-
-
-# A menu choice that opens another list instead of being chosen, as Workday draws it.
-_MORE = '.wd-icon-chevron-right-small, [data-uxi-multiselectlistitem-hassidecharm="true"]'
 
 
 # Scrolls a list on by most of its height; false once it's at the end.

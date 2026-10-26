@@ -57,11 +57,13 @@ async def test_discovery_gets_the_sessionmaker_and_the_users_school(
 
 
 async def test_suggest_outreach_does_nothing_without_preferences(
-    settings: Settings, tmp_path: Path
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ctx = {"settings": settings.model_copy(update={"preferences_path": tmp_path / "nope.yaml"})}
-    with structlog.testing.capture_logs() as logs:
-        assert await main.suggest_outreach(ctx, str(uuid.uuid4())) == 0
-    [entry] = [e for e in logs if e["event"] == "worker.suggest_not_configured"]
-    assert entry["log_level"] == "error"
-    assert entry["error"]
+    # Not capture_logs(): configure_logging caches the logger on first use, which hides it there.
+    cap = structlog.testing.CapturingLogger()
+    monkeypatch.setattr(main, "log", cap)
+    assert await main.suggest_outreach(ctx, str(uuid.uuid4())) == 0
+    [entry] = cap.calls
+    assert (entry.method_name, entry.args) == ("error", ("worker.suggest_not_configured",))
+    assert entry.kwargs["error"]

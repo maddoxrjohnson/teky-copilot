@@ -91,11 +91,13 @@ def test_no_job_keeps_a_result_that_would_block_its_next_run() -> None:
 
 
 async def test_rescore_job_does_nothing_without_preferences(
-    settings: Settings, tmp_path: Path
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ctx = {"settings": settings.model_copy(update={"preferences_path": tmp_path / "nope.yaml"})}
-    with structlog.testing.capture_logs() as logs:
-        assert await main.rescore_job(ctx, str(uuid.uuid4())) == {}
-    [entry] = [e for e in logs if e["event"] == "worker.rescore_not_configured"]
-    assert entry["log_level"] == "error"
-    assert entry["error"]
+    # Not capture_logs(): configure_logging caches the logger on first use, which hides it there.
+    cap = structlog.testing.CapturingLogger()
+    monkeypatch.setattr(main, "log", cap)
+    assert await main.rescore_job(ctx, str(uuid.uuid4())) == {}
+    [entry] = cap.calls
+    assert (entry.method_name, entry.args) == ("error", ("worker.rescore_not_configured",))
+    assert entry.kwargs["error"]

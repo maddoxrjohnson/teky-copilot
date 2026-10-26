@@ -420,8 +420,10 @@ describe("ApplicationWorkspace", () => {
       "[role=status]",
     ) as HTMLElement;
     await user.click(await within(banner).findByRole("button", { name: "Fill in the form" }));
-    expect((await screen.findAllByText("Already queued")).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("The form is waiting to be filled in.").length).toBeGreaterThan(0);
+    // An earlier test's toast can linger in sonner's global store, so look at prepare's own.
+    const description = await screen.findByText("The form is waiting to be filled in.");
+    const toast = description.closest("[data-sonner-toast]") as HTMLElement;
+    expect(within(toast).getByText("Already queued")).toBeInTheDocument();
   });
 
   it("disables decisions when nothing is waiting for review", async () => {

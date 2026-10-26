@@ -25,8 +25,6 @@ from teky.apply.adapters.base import (
     SubmitResult,
 )
 from teky.apply.adapters.choices import (
-    _MORE,
-    _NOTHING_FOUND,
     all_choices,
     first_choice,
     matching_lines,
@@ -46,6 +44,9 @@ log = structlog.get_logger()
 
 _YES = frozenset({"yes", "true", "y", "i agree", "agree", "checked"})
 _SUBMIT_MARK = "data-teky-submit"
+_NOTHING_FOUND = re.compile(r"^\s*no (items|results|matches)", re.IGNORECASE)
+# A menu choice that opens another list instead of being chosen, as Workday draws it.
+_MORE = '.wd-icon-chevron-right-small, [data-uxi-multiselectlistitem-hassidecharm="true"]'
 
 
 # Marks the one button that would send the application, if there is exactly one. Buttons that
