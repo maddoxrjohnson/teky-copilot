@@ -1,7 +1,9 @@
 import uuid
+from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog.testing
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
@@ -52,3 +54,14 @@ async def test_discovery_gets_the_sessionmaker_and_the_users_school(
     assert call["application_id"] is None
     assert call["school"] == "Northfield State University"
     assert (call["http"], call["llm"]) == ("h", "l")
+
+
+async def test_suggest_outreach_does_nothing_without_preferences(
+    settings: Settings, tmp_path: Path
+) -> None:
+    ctx = {"settings": settings.model_copy(update={"preferences_path": tmp_path / "nope.yaml"})}
+    with structlog.testing.capture_logs() as logs:
+        assert await main.suggest_outreach(ctx, str(uuid.uuid4())) == 0
+    [entry] = [e for e in logs if e["event"] == "worker.suggest_not_configured"]
+    assert entry["log_level"] == "error"
+    assert entry["error"]

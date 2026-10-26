@@ -1,7 +1,9 @@
+import uuid
 from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog.testing
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -86,3 +88,14 @@ def test_no_job_keeps_a_result_that_would_block_its_next_run() -> None:
     # A result under a job id stops the same id being queued again, failed runs included.
     assert main.WorkerSettings.keep_result == 0
     assert all(f.keep_result_s == 0 for f in main.WorkerSettings.functions)
+
+
+async def test_rescore_job_does_nothing_without_preferences(
+    settings: Settings, tmp_path: Path
+) -> None:
+    ctx = {"settings": settings.model_copy(update={"preferences_path": tmp_path / "nope.yaml"})}
+    with structlog.testing.capture_logs() as logs:
+        assert await main.rescore_job(ctx, str(uuid.uuid4())) == {}
+    [entry] = [e for e in logs if e["event"] == "worker.rescore_not_configured"]
+    assert entry["log_level"] == "error"
+    assert entry["error"]

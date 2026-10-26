@@ -39,7 +39,7 @@ from teky.ingest.tokens import TokenCipher, TokenStoreError
 from teky.llm.factory import create_llm
 from teky.logging import configure_logging
 from teky.observability.tracing import configure_tracing, instrument_engine, traced_task
-from teky.preferences import PreferencesError, load_preferences
+from teky.preferences import Preferences, PreferencesError, load_preferences
 from teky.resume.models import load_master
 from teky.services import (
     applying,
@@ -170,16 +170,21 @@ def _adapters(ctx: dict[str, Any]) -> AdapterFor:
     return functools.partial(adapter_for, accounts=accounts)
 
 
+def _preferences(settings: Settings, event: str) -> Preferences | None:
+    try:
+        return load_preferences(settings.preferences_path)
+    except PreferencesError as exc:
+        log.error(event, error=str(exc))
+        return None
+
+
 async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
     settings = ctx["settings"]
     if settings.demo:
         log.info("worker.demo_skips_browser", application_id=application_id)
         return "demo"
-    try:
-        # Reread every run, like ingest, so a changed daily cap applies right away.
-        prefs = load_preferences(settings.preferences_path)
-    except PreferencesError as exc:
-        log.error("worker.submit_not_configured", error=str(exc))
+    # Reread every run, like ingest, so a changed daily cap applies right away.
+    if (prefs := _preferences(settings, "worker.submit_not_configured")) is None:
         return "not_configured"
     async with _browsing(settings, "submit") as open_workspace:
         outcome = await applying.submit_application(
@@ -275,10 +280,7 @@ async def sweep_applications(ctx: dict[str, Any]) -> dict[str, int]:
 async def send_outreach(ctx: dict[str, Any]) -> dict[str, Any]:
     settings = ctx["settings"]
     sessionmaker = ctx["sessionmaker"]
-    try:
-        prefs = load_preferences(settings.preferences_path)
-    except PreferencesError as exc:
-        log.error("worker.outreach_not_configured", error=str(exc))
+    if (prefs := _preferences(settings, "worker.outreach_not_configured")) is None:
         return {}
     try:
         async with open_gmail(sessionmaker, settings) as gmail:
@@ -295,10 +297,7 @@ async def send_outreach(ctx: dict[str, Any]) -> dict[str, Any]:
 async def track_outreach(ctx: dict[str, Any]) -> dict[str, int]:
     settings = ctx["settings"]
     sessionmaker = ctx["sessionmaker"]
-    try:
-        prefs = load_preferences(settings.preferences_path)
-    except PreferencesError as exc:
-        log.error("worker.outreach_not_configured", error=str(exc))
+    if (prefs := _preferences(settings, "worker.outreach_not_configured")) is None:
         return {}
     async with sessionmaker() as session, session.begin():
         counts = {"recovered": len(await outreach.recover_stuck_sends(session))}
@@ -421,10 +420,7 @@ async def ingest_now(ctx: dict[str, Any]) -> dict[str, Any]:
 
 async def rescore_job(ctx: dict[str, Any], job_id: str) -> dict[str, Any]:
     settings = ctx["settings"]
-    try:
-        prefs = load_preferences(settings.preferences_path)
-    except PreferencesError as exc:
-        log.error("worker.rescore_not_configured", error=str(exc))
+    if (prefs := _preferences(settings, "worker.rescore_not_configured")) is None:
         return {}
     report = await rescore_described(
         ctx["sessionmaker"],
@@ -456,10 +452,7 @@ async def discover_contacts(
 
 async def suggest_outreach(ctx: dict[str, Any], application_id: str) -> int:
     settings = ctx["settings"]
-    try:
-        prefs = load_preferences(settings.preferences_path)
-    except PreferencesError as exc:
-        log.error("worker.suggest_not_configured", error=str(exc))
+    if (prefs := _preferences(settings, "worker.suggest_not_configured")) is None:
         return 0
     drafted = await suggestions.suggest_outreach(
         ctx["sessionmaker"],
