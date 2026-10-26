@@ -32,13 +32,33 @@ async def test_create_application(client: httpx.AsyncClient, db: AsyncSession) -
     assert [(e["kind"], e["payload"]) for e in events] == [("created", {"job_id": str(job.id)})]
 
 
-async def test_a_job_with_no_ats_posting_goes_to_the_copilot(
+@pytest.mark.parametrize(
+    "apply_url",
+    [
+        "https://www.linkedin.com/jobs/view/4478132678/",
+        "https://www.indeed.com/viewjob?jk=abc123",
+        "https://mail.google.com/mail/u/0/#all/1a15baa263bafb04",
+    ],
+)
+async def test_a_job_only_on_a_board_or_in_an_email_goes_to_the_copilot(
+    client: httpx.AsyncClient, db: AsyncSession, apply_url: str
+) -> None:
+    job = await make_job(db, description=DESCRIPTION)
+    job.apply_url = apply_url
+    await db.flush()
+    resp = await client.post("/api/applications", json={"job_id": str(job.id)})
+    assert resp.json()["channel"] == "copilot"
+
+
+async def test_a_job_on_the_companys_own_page_is_teky_to_fill_without_an_ats_posting(
     client: httpx.AsyncClient, db: AsyncSession
 ) -> None:
     job = await make_job(db, description=DESCRIPTION)
+    job.apply_url = "https://constructivedialogue.recruitee.com/o/software-engineer-early-career"
+    await db.flush()
     assert job.ats_job_id is None
     resp = await client.post("/api/applications", json={"job_id": str(job.id)})
-    assert resp.json()["channel"] == "copilot"
+    assert resp.json()["channel"] == "ats"
 
 
 async def test_a_job_without_a_description_cannot_be_applied_to(

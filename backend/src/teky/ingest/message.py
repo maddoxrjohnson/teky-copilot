@@ -6,6 +6,8 @@ from email.message import EmailMessage
 from email.utils import parseaddr, parsedate_to_datetime
 
 _TAGS = re.compile(r"<[^>]+>")
+# Where a job read from an email with no link of its own points: the message, not a form.
+GMAIL_HOST = "mail.google.com"
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,7 +27,7 @@ class MailMessage:
     @property
     def gmail_url(self) -> str:
         """The message in Gmail's web app, for a job with no link of its own."""
-        return f"https://mail.google.com/mail/u/0/#all/{self.gmail_id}"
+        return f"https://{GMAIL_HOST}/mail/u/0/#all/{self.gmail_id}"
 
     @property
     def plain_text(self) -> str:

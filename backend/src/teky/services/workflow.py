@@ -3,6 +3,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, assert_never
+from urllib.parse import urlsplit
 
 from sqlalchemy import ColumnElement, and_, exists, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
@@ -20,6 +21,8 @@ from teky.domain.enums import (
     ReviewStatus,
 )
 from teky.domain.outreach import OutreachStatus, outreach_machine
+from teky.http import is_blocked_host
+from teky.ingest.message import GMAIL_HOST
 from teky.observability.metrics import (
     APPLICATION_OUTCOMES,
     APPLICATION_TRANSITIONS,
@@ -54,9 +57,21 @@ class ReviewAlreadyResolved(Exception):
 
 
 def channel_for(job: Job) -> ApplicationChannel:
-    # Only a confident ATS match sets ats_job_id. Everything else is applied to on the board it
-    # was found on, with the user driving, since Teky never automates those boards.
-    return ApplicationChannel.ATS if job.ats_job_id else ApplicationChannel.COPILOT
+    # A confident ATS match, or an apply link to the company's own page, is Teky's to fill
+    # whatever system the page runs on. A job only on a board Teky never automates (or only in
+    # an email) is applied to there, with the user driving.
+    if job.ats_job_id or company_page(job.apply_url):
+        return ApplicationChannel.ATS
+    return ApplicationChannel.COPILOT
+
+
+def company_page(url: str | None) -> bool:
+    """Whether the apply link leads to a form Teky may fill: not a board, not an email."""
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in ("http", "https") or not host:
+        return False
+    return host != GMAIL_HOST and not is_blocked_host(host)
 
 
 # ON CONFLICT names the unique index by its predicate, which can't take bound parameters.
