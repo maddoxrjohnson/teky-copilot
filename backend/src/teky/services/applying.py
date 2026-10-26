@@ -490,18 +490,18 @@ async def _prepare_step(
     # Sections that start empty, like Workday's Work Experience, get an entry for each the resume
     # has before anything is read; one left short is never passed over in silence.
     short = await adapter.add_entries(page, wanted(profile, master))
-    fields = await adapter.fields(page)
-    sheet = await answer(fields)
-    report = await adapter.fill(page, sheet.answers, target.documents, fields=fields)
-    async for grown in _grown(adapter, page, fields):
-        more = await answer(grown)
-        filled = await adapter.fill(page, more.answers, target.documents, fields=grown)
-        fields += grown
+    sheet = AnswerSheet(answers=[], unanswered=[])
+
+    async def fill(batch: list[FormField]) -> tuple[list[FormField], FillReport]:
+        nonlocal sheet
+        more = await answer(batch)
         sheet = AnswerSheet(
             answers=[*sheet.answers, *more.answers],
             unanswered=[*sheet.unanswered, *more.unanswered],
         )
-        report = FillReport(fields=[*report.fields, *filled.fields])
+        return batch, await adapter.fill(page, more.answers, target.documents, fields=batch)
+
+    fields, report = await _fill_growing(adapter, page, await adapter.fields(page), fill)
     verdict = decide(
         fields,
         sheet,
@@ -516,6 +516,22 @@ async def _prepare_step(
     # Filling can bring up a CAPTCHA or a sign-in prompt that wasn't there before.
     blockers += await _detected(adapter, page)
     return _Step(fields, sheet, report, blockers)
+
+
+async def _fill_growing(
+    adapter: Adapter,
+    page: Page,
+    fields: list[FormField],
+    fill_batch: Callable[[list[FormField]], Awaitable[tuple[list[FormField], FillReport]]],
+) -> tuple[list[FormField], FillReport]:
+    """Fill what's there, then each batch of questions that fills brings up."""
+    batch, report = await fill_batch(fields)
+    filled = list(batch)
+    async for grown in _grown(adapter, page, fields):
+        batch, more = await fill_batch(grown)
+        filled += batch
+        report = FillReport(fields=[*report.fields, *more.fields])
+    return filled, report
 
 
 async def _grown(
@@ -913,8 +929,9 @@ async def _refill_page(
     documents: Documents,
 ) -> tuple[list[FormField], FillReport]:
     """Fill what's on screen from the reviewed answers, exactly as they were approved."""
-    current = with_reviewed_options(await adapter.fields(page), stored)
+    fields = await adapter.fields(page)
     if not adapter.steps:
+        current = with_reviewed_options(fields, stored)
         report = await adapter.fill(page, sheet.answers, documents, fields=current, exact=True)
         return current, report
 
@@ -922,13 +939,13 @@ async def _refill_page(
         keys = {f.key for f in fields}
         return [a for a in sheet.answers if a.field_key in keys]
 
-    report = await adapter.fill(page, on(current), documents, fields=current, exact=True)
-    async for appeared in _grown(adapter, page, current):
-        grown = with_reviewed_options(appeared, stored)
-        filled = await adapter.fill(page, on(grown), documents, fields=grown, exact=True)
-        current += grown
-        report = FillReport(fields=[*report.fields, *filled.fields])
-    return current, report
+    async def fill(batch: list[FormField]) -> tuple[list[FormField], FillReport]:
+        reviewed = with_reviewed_options(batch, stored)
+        return reviewed, await adapter.fill(
+            page, on(reviewed), documents, fields=reviewed, exact=True
+        )
+
+    return await _fill_growing(adapter, page, fields, fill)
 
 
 async def _refill(
