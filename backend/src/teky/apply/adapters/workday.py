@@ -25,11 +25,12 @@ from teky.apply.adapters.base import (
     VERIFY_EMAIL,
     WORKDAY_ACCOUNT,
     EmailCheck,
+    FillError,
     FillReport,
     StepError,
     SubmitResult,
 )
-from teky.apply.adapters.choices import FillError, first_choice, matching_lines, option_for
+from teky.apply.adapters.choices import first_choice, matching_lines, option_for
 from teky.apply.adapters.generic import (
     CLOSED_POSTING,
     GenericAdapter,

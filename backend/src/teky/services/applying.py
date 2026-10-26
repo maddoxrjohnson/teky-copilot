@@ -29,10 +29,10 @@ from teky.apply.adapters.base import (
     CODE_REQUESTED,
     Adapter,
     FieldFill,
+    FillError,
     FillReport,
     StepError,
 )
-from teky.apply.adapters.choices import FillError
 from teky.apply.answers import map_answers
 from teky.apply.browser import artifacts_for
 from teky.apply.entries import wanted

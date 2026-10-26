@@ -4,16 +4,10 @@ import re
 
 from playwright.async_api import Locator, Page
 
+from teky.apply.adapters.base import TEXT_KINDS, FillError
 from teky.apply.answers import PATH
 from teky.apply.form import OPEN_MENU, FormField, clean
 from teky.apply.sheet import pick_option
-
-TEXT_KINDS = frozenset({"text", "textarea", "email", "tel", "url", "date"})
-
-
-class FillError(Exception):
-    pass
-
 
 _NOTHING_FOUND = re.compile(r"^\s*no (items|results|matches)", re.IGNORECASE)
 

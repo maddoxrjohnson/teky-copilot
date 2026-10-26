@@ -2,8 +2,7 @@ import pytest
 from playwright.async_api import Page
 
 from teky.apply.adapters import WorkdayAdapter, adapter_for
-from teky.apply.adapters.base import ALREADY_APPLIED
-from teky.apply.adapters.choices import FillError
+from teky.apply.adapters.base import ALREADY_APPLIED, FillError
 from teky.apply.adapters.workday import _date_text, tenant_key
 
 

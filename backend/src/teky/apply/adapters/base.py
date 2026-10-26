@@ -16,6 +16,12 @@ SIGN_IN_FAILED = "workday wouldn't sign in with the account Teky made for it"
 ALREADY_APPLIED = "workday says this job was already applied for"
 POSTING_CLOSED = "the posting is no longer accepting applications"
 
+TEXT_KINDS = frozenset({"text", "textarea", "email", "tel", "url", "date"})
+
+
+class FillError(Exception):
+    pass
+
 
 class FieldFill(Schema):
     field_key: str
