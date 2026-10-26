@@ -9,7 +9,7 @@ import asyncio
 import contextlib
 import shutil
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -418,9 +418,7 @@ async def _fill_form(
     async with open_workspace(application_id) as workspace:
         page = workspace.page
         await _open(adapter, page, target.url, verify_source)
-        blockers = [
-            Blocker(reason="page", detail=text) for text in await adapter.detect_blockers(page)
-        ]
+        blockers = await _detected(adapter, page)
         # Past a login wall or a CAPTCHA the form isn't the real one yet, if there is one at all.
         reached = not blockers
         steps: list[_Step] = []
@@ -444,15 +442,10 @@ async def _fill_form(
             # A required question with no answer keeps a paged form on its page anyway.
             if any(b.reason in ("page", Reason.REQUIRED_UNANSWERED) for b in blockers):
                 break
-            try:
-                if not await adapter.next_step(page):
-                    break
-            except StepError as exc:
-                blockers.append(Blocker(reason="page", detail=str(exc)))
+            moved, problems = await _advance(adapter, page)
+            blockers += _page_blockers(problems)
+            if not moved:
                 break
-            blockers += [
-                Blocker(reason="page", detail=text) for text in await adapter.detect_blockers(page)
-            ]
         fields = [f for step in steps for f in step.fields]
         # Answers a person gave for pages this run never reached wait for the next one.
         seen = {f.key for f in fields}
@@ -519,11 +512,9 @@ async def _prepare_step(
         Blocker(reason=e.reason, detail=e.detail, field_key=e.field_key) for e in verdict.reasons
     ]
     blockers += [_mismatch(f) for f in report.mismatches if f.kind != "file"]
-    blockers += [Blocker(reason="page", detail=text) for text in short]
+    blockers += _page_blockers(short)
     # Filling can bring up a CAPTCHA or a sign-in prompt that wasn't there before.
-    blockers += [
-        Blocker(reason="page", detail=text) for text in await adapter.detect_blockers(page)
-    ]
+    blockers += await _detected(adapter, page)
     return _Step(fields, sheet, report, blockers)
 
 
@@ -583,6 +574,25 @@ def _mismatch(fill: FieldFill) -> Blocker:
     return Blocker(
         reason="fill_mismatch", detail=f"{fill.label}: {detail}", field_key=fill.field_key
     )
+
+
+def _page_blockers(texts: Iterable[str]) -> list[Blocker]:
+    return [Blocker(reason="page", detail=text) for text in texts]
+
+
+async def _detected(adapter: Adapter, page: Page) -> list[Blocker]:
+    return _page_blockers(await adapter.detect_blockers(page))
+
+
+async def _advance(adapter: Adapter, page: Page) -> tuple[bool, list[str]]:
+    """Go to the next page: whether it moved, and what stands in the way (a step that
+    failed, or a sign-in or CAPTCHA on the page it reached)."""
+    try:
+        if not await adapter.next_step(page):
+            return False, []
+    except StepError as exc:
+        return False, [str(exc)]
+    return True, await adapter.detect_blockers(page)
 
 
 async def _store(
@@ -943,13 +953,11 @@ async def _refill(
         problems += await adapter.detect_blockers(page)
         if problems:
             return missing + problems
-        try:
-            if not await adapter.next_step(page):
-                break
-        except StepError as exc:
-            return [*missing, str(exc)]
-        if problems := await adapter.detect_blockers(page):
+        moved, problems = await _advance(adapter, page)
+        if problems:
             return missing + problems
+        if not moved:
+            break
     gone = [
         f"{known[a.field_key].label if a.field_key in known else a.field_key}: "
         "no longer on the form"
