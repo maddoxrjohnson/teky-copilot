@@ -209,9 +209,11 @@ async def _check_draftable(
     _check_reachable(contact, kind)
 
 
-def _new_draft(app: Application, contact: Contact, kind: OutreachKind) -> OutreachDraft:
+def _new_draft(
+    application_id: uuid.UUID | None, contact: Contact, kind: OutreachKind
+) -> OutreachDraft:
     draft = OutreachDraft(
-        contact_id=contact.id, application_id=app.id, channel=channel_for(kind), kind=kind
+        contact_id=contact.id, application_id=application_id, channel=channel_for(kind), kind=kind
     )
     _address(draft, contact)
     return draft
@@ -235,18 +237,24 @@ async def draft_outside_transaction(
         contact = await session.get_one(Contact, contact_id)
         await _check_draftable(session, app, contact, kind)
         brief = await _brief(session, contact, kind, app=app, master=master, settings=settings)
-    result = await write_outreach(
-        llm, master, brief, model=settings.llm_model_smart, note_chars=note_chars
-    )
+    result = await _write(llm, master, brief, settings, note_chars)
     async with sessionmaker() as session, session.begin():
         app = await session.get_one(Application, application_id)
         contact = await session.get_one(Contact, contact_id, with_for_update=True)
         # The contact may have changed (a bounce, an edit) while the model was writing.
         await _check_draftable(session, app, contact, kind)
-        draft = await _store(session, _new_draft(app, contact, kind), result)
+        draft = await _store(session, _new_draft(app.id, contact, kind), result)
         if event is not None:
             record_event(session, EntityType.OUTREACH, draft.id, event[0], event[1])
         return draft.id
+
+
+async def _write(
+    llm: LLM, master: MasterResume, brief: Brief, settings: Settings, note_chars: int
+) -> DraftResult:
+    return await write_outreach(
+        llm, master, brief, model=settings.llm_model_smart, note_chars=note_chars
+    )
 
 
 def _address(draft: OutreachDraft, contact: Contact) -> None:
@@ -875,6 +883,12 @@ async def _store_message_id(
         draft.rfc_message_id = draft.rfc_message_id or message_id
 
 
+async def _mark_failed(session: AsyncSession, draft: OutreachDraft, reason: str) -> None:
+    draft.failure_reason = reason
+    await transition_outreach(session, draft, OutreachStatus.FAILED, reason=reason)
+    await _attention(session, draft, reason, dedupe_key=f"outreach-failed:{draft.id}")
+
+
 async def _failed(
     sessionmaker: async_sessionmaker[AsyncSession], draft_id: uuid.UUID, error: str
 ) -> None:
@@ -885,9 +899,7 @@ async def _failed(
         draft = await session.get_one(OutreachDraft, draft_id, with_for_update=True)
         if draft.status is not OutreachStatus.SENDING:
             return
-        draft.failure_reason = reason
-        await transition_outreach(session, draft, OutreachStatus.FAILED, reason=reason)
-        await _attention(session, draft, reason, dedupe_key=f"outreach-failed:{draft.id}")
+        await _mark_failed(session, draft, reason)
 
 
 async def recover_stuck_sends(
@@ -906,9 +918,7 @@ async def recover_stuck_sends(
     moved = []
     for draft in list(stuck):
         reason = "the worker stopped mid-send; check Gmail's Sent folder before sending by hand"
-        draft.failure_reason = reason
-        await transition_outreach(session, draft, OutreachStatus.FAILED, reason=reason)
-        await _attention(session, draft, reason, dedupe_key=f"outreach-failed:{draft.id}")
+        await _mark_failed(session, draft, reason)
         moved.append(draft.id)
     return moved
 
@@ -1183,13 +1193,7 @@ async def draft_follow_up(
             earlier=Earlier(original.subject, original.body),
         )
     # The LLM call runs with no transaction open.
-    result = await write_outreach(
-        llm,
-        master,
-        brief,
-        model=settings.llm_model_smart,
-        note_chars=prefs.outreach.connection_note_chars,
-    )
+    result = await _write(llm, master, brief, settings, prefs.outreach.connection_note_chars)
     async with sessionmaker() as session, session.begin():
         original = await session.get_one(OutreachDraft, original_id, with_for_update=True)
         if original.status is not OutreachStatus.SENT:
@@ -1313,13 +1317,7 @@ async def draft_check_in(
             settings=settings,
             earlier=Earlier(None, contact.check_in_note) if contact.check_in_note else None,
         )
-    result = await write_outreach(
-        llm,
-        master,
-        brief,
-        model=settings.llm_model_smart,
-        note_chars=prefs.outreach.connection_note_chars,
-    )
+    result = await _write(llm, master, brief, settings, prefs.outreach.connection_note_chars)
     async with sessionmaker() as session, session.begin():
         contact = await session.get_one(Contact, contact_id, with_for_update=True)
         # Moved or cleared while the model was writing.
@@ -1327,14 +1325,9 @@ async def draft_check_in(
             return None
         _check_reachable(contact, kind)
         contact.check_in_on = None
-        draft = OutreachDraft(
-            contact_id=contact.id,
-            application_id=app.id if app is not None else None,
-            channel=channel_for(kind),
-            kind=kind,
+        draft = await _store(
+            session, _new_draft(app.id if app is not None else None, contact, kind), result
         )
-        _address(draft, contact)
-        draft = await _store(session, draft, result)
         company = await session.get_one(Company, contact.company_id)
         reason = (
             f"it's time to get back in touch with {contact.full_name} at {company.name}, as they "
