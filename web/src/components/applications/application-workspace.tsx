@@ -29,9 +29,10 @@ import { useJob } from "@/lib/queries/jobs";
 
 import { ApplicationStatusBadge } from "./application-status-badge";
 import { channelLabel } from "./channel";
-import { FormPanel, PrepareButton } from "./form-panel";
+import { FormPanel } from "./form-panel";
 import { JobSummary } from "./job-summary";
 import { OutcomeSelect } from "./outcome-select";
+import { PrepareButton } from "./prepare-button";
 import { ResumePanel } from "./resume-panel";
 import { ReviewActions } from "./review-actions";
 import { WithdrawButton } from "./withdraw-button";
