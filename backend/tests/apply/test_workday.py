@@ -503,6 +503,15 @@ async def test_a_page_that_never_finishes_drawing_goes_to_a_person(tenant: Tenan
     assert tenant.ats.workday.submitted == []
 
 
+async def test_an_emailed_link_slow_to_verify_is_waited_for(tenant: Tenant) -> None:
+    # Signing in again before the link's page has heard back finds the account unverified.
+    tenant.ats.workday.slow_verify = 2
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert tenant.ats.workday.accounts[EMAIL]["verified"]
+
+
 async def test_the_password_and_emailed_link_stay_out_of_the_trace(tenant: Tenant) -> None:
     tenant.trace = True
     await tenant.prepare()

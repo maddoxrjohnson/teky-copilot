@@ -553,6 +553,9 @@ class WorkdayAdapter(GenericAdapter):
                 await self._type(page, _CODE_BOX, proof)
                 await self._press(page, f"{_AUTH} button[type=submit]")
                 await page.wait_for_load_state("load")
+            # The app sends the proof on only after the page has loaded; leaving first loses it.
+            with contextlib.suppress(PlaywrightError):
+                await page.wait_for_load_state("networkidle", timeout=self.page_timeout_ms)
             await self.accounts.verified(check.tenant)
             # Signing in again also moves off the link's page, which has its token in the URL.
             await self.open(page, self._entry)

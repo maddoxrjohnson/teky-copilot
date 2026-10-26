@@ -1,6 +1,7 @@
 import json
 import secrets
 import threading
+import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from email.parser import BytesParser
@@ -63,6 +64,9 @@ class WorkdayTenant:
     # Times the first page shows Workday's "Something went wrong" before it draws, as CVS once
     # did right after signing in.
     went_wrong: int = 0
+    # Seconds the emailed link's page takes to hear back that the account is verified; the
+    # page loads first and asks after, as Workday's own app does.
+    slow_verify: float = 0
     # Reads an uploaded resume into a Work Experience of its own, where there's none yet.
     parses_resume: bool = False
     # What the last page and its footer button say; tenants word them their own way.
@@ -132,6 +136,7 @@ class WorkdayTenant:
         return 200, {"ok": True}
 
     def _verify(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        time.sleep(self.slow_verify)
         email = self._tokens.pop(body.get("token", ""), None)
         if email is None:
             return 400, {"error": "This link has expired."}
