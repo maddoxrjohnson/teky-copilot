@@ -361,6 +361,69 @@ describe("ApplicationWorkspace", () => {
     expect(await screen.findByText("Could not re-tailor")).toBeInTheDocument();
   });
 
+  it("says so when tailoring is already queued", async () => {
+    const { application } = seed();
+    server.use(
+      mockApi.post(
+        "/api/applications/{application_id}/tailor",
+        () => ({ application_id: application.id, queued: false }),
+        202,
+      ),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Re-tailor" }));
+    expect(await screen.findByText("Already queued")).toBeInTheDocument();
+    expect(screen.getByText("A tailoring run is waiting to start.")).toBeInTheDocument();
+  });
+
+  it("says so when a hand-off window is already open", async () => {
+    const { application } = seed({
+      status: "needs_human",
+      failure_reason: "a CAPTCHA came up after clicking submit, so it didn't go through",
+    });
+    server.use(
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        makePreparedForm({ application_id: application.id }),
+      ),
+      mockApi.post(
+        "/api/applications/{application_id}/handoff",
+        () => ({ application_id: application.id, queued: false }),
+        202,
+      ),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Finish in a window" }));
+    expect(await screen.findByText("A window is already open")).toBeInTheDocument();
+    expect(screen.getByText("Look for it on your taskbar.")).toBeInTheDocument();
+  });
+
+  it("says so when the form is already waiting to be filled in", async () => {
+    const { application } = seed({
+      status: "needs_human",
+      failure_reason: "the sign-in page didn't load",
+    });
+    server.use(
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        apiError(404, "not_found", "PreparedForm not found"),
+      ),
+      mockApi.post(
+        "/api/applications/{application_id}/prepare",
+        () => ({ application_id: application.id, queued: false }),
+        202,
+      ),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    const banner = (await screen.findByText("the sign-in page didn't load")).closest(
+      "[role=status]",
+    ) as HTMLElement;
+    await user.click(await within(banner).findByRole("button", { name: "Fill in the form" }));
+    expect((await screen.findAllByText("Already queued")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("The form is waiting to be filled in.").length).toBeGreaterThan(0);
+  });
+
   it("disables decisions when nothing is waiting for review", async () => {
     const { application } = seed({ status: "submitted" });
     server.use(mockApi.get("/api/review-items", () => page([])));

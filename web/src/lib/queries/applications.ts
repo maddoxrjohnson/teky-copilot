@@ -164,25 +164,48 @@ export function applicationConflict(error: unknown): { existingId: string | null
   return { existingId: body?.application_id ?? null };
 }
 
-export function useTailorApplication() {
+type QueueToasts = {
+  queued: [title: string, description: string];
+  alreadyQueued: [title: string, description: string];
+  error: string;
+};
+
+// The three "queue some work" actions only differ in the request and the words.
+function useQueueWork(
+  kind: QueuedWork["kind"],
+  post: (id: string) => Promise<{ queued: boolean }>,
+  toasts: QueueToasts,
+) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (id: string) =>
+    mutationFn: post,
+    onSuccess: ({ queued }, id) => {
+      trackWork(queryClient, id, kind);
+      const [title, description] = queued ? toasts.queued : toasts.alreadyQueued;
+      if (queued) toast.success(title, { description });
+      else toast.info(title, { description });
+    },
+    onError: (error) => toast.error(toasts.error, { description: error.message }),
+    onSettled: (_data, _error, id) => invalidateApplication(queryClient, id),
+  });
+}
+
+export function useTailorApplication() {
+  return useQueueWork(
+    "tailor",
+    (id) =>
       unwrap(
         api.POST("/api/applications/{application_id}/tailor", {
           params: { path: { application_id: id } },
         }),
       ),
-    onSuccess: ({ queued }, id) => {
-      trackWork(queryClient, id, "tailor");
-      if (queued)
-        toast.success("Re-tailoring queued", { description: "This takes a few minutes." });
-      else toast.info("Already queued", { description: "A tailoring run is waiting to start." });
+    {
+      queued: ["Re-tailoring queued", "This takes a few minutes."],
+      alreadyQueued: ["Already queued", "A tailoring run is waiting to start."],
+      error: "Could not re-tailor",
     },
-    onError: (error) => toast.error("Could not re-tailor", { description: error.message }),
-    onSettled: (_data, _error, id) => invalidateApplication(queryClient, id),
-  });
+  );
 }
 
 /** The filled-in form, or null when it hasn't been prepared yet. */
@@ -231,24 +254,20 @@ export function useEditAnswers(id: string) {
 }
 
 export function usePrepareApplication() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (id: string) =>
+  return useQueueWork(
+    "prepare",
+    (id) =>
       unwrap(
         api.POST("/api/applications/{application_id}/prepare", {
           params: { path: { application_id: id } },
         }),
       ),
-    onSuccess: ({ queued }, id) => {
-      trackWork(queryClient, id, "prepare");
-      if (queued)
-        toast.success("Filling in the form", { description: "This takes a minute or two." });
-      else toast.info("Already queued", { description: "The form is waiting to be filled in." });
+    {
+      queued: ["Filling in the form", "This takes a minute or two."],
+      alreadyQueued: ["Already queued", "The form is waiting to be filled in."],
+      error: "Could not prepare the form",
     },
-    onError: (error) => toast.error("Could not prepare the form", { description: error.message }),
-    onSettled: (_data, _error, id) => invalidateApplication(queryClient, id),
-  });
+  );
 }
 
 export function useRecordOutcome(id: string) {
@@ -273,26 +292,23 @@ export function useRecordOutcome(id: string) {
 
 /** Open the reviewed form, filled in, in a window on the user's screen for them to finish. */
 export function useHandoffApplication() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (id: string) =>
+  return useQueueWork(
+    "handoff",
+    (id) =>
       unwrap(
         api.POST("/api/applications/{application_id}/handoff", {
           params: { path: { application_id: id } },
         }),
       ),
-    onSuccess: ({ queued }, id) => {
-      trackWork(queryClient, id, "handoff");
-      if (queued)
-        toast.success("Opening a window on your screen", {
-          description: "Solve the CAPTCHA and click submit there. Teky never submits it for you.",
-        });
-      else toast.info("A window is already open", { description: "Look for it on your taskbar." });
+    {
+      queued: [
+        "Opening a window on your screen",
+        "Solve the CAPTCHA and click submit there. Teky never submits it for you.",
+      ],
+      alreadyQueued: ["A window is already open", "Look for it on your taskbar."],
+      error: "Could not open a window",
     },
-    onError: (error) => toast.error("Could not open a window", { description: error.message }),
-    onSettled: (_data, _error, id) => invalidateApplication(queryClient, id),
-  });
+  );
 }
 
 /** Take an application back; Teky never counts a withdrawn one against applying again. */
