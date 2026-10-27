@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import (
     Application,
+    Company,
     Event,
     Job,
     JobSourceRecord,
@@ -20,8 +21,9 @@ from teky.db.models import (
     ResumeVersion,
     holds_job,
 )
-from teky.domain.applications import ApplicationOutcome, ApplicationStatus
+from teky.domain.applications import ApplicationOutcome, ApplicationStatus, InterviewKind
 from teky.domain.enums import ApplicationChannel, EntityType
+from teky.services.workflow import INTERVIEW_EVENT
 
 S = ApplicationStatus
 SUBMITTED = frozenset({S.SUBMITTED, S.WITHDRAWN})
@@ -32,6 +34,8 @@ STAGES: list[tuple[str, frozenset[ApplicationStatus]]] = [
     ("approved", SUBMITTED | {S.APPROVED, S.SUBMITTING}),
 ]
 # Upper bounds in days; the last bucket takes everything slower.
+UNSPECIFIED = "unspecified"
+OLD_INTERVIEW_EVENT = "interview_from_email"
 RESPONSE_BUCKETS = [("≤ 3 days", 3), ("4-7 days", 7), ("1-2 weeks", 14), ("2-4 weeks", 28)]
 SLOWEST_BUCKET = "4+ weeks"
 
@@ -82,6 +86,30 @@ class Kpis(BaseModel):
     outreach_reply_rate: float | None
 
 
+class InterviewStage(BaseModel):
+    # An InterviewKind, or "unspecified" for an interview recorded without its stage.
+    kind: str
+    at: datetime | None
+    subject: str | None = None
+    gmail_id: str | None = None
+
+
+class ApplicationDetail(BaseModel):
+    """One application behind the numbers, so each count can be opened to what it's made of."""
+
+    id: uuid.UUID
+    title: str
+    company: str
+    platform: str
+    resume: str
+    # The funnel stages it reached, by the names `funnel` uses.
+    stages: list[str]
+    submitted_at: datetime | None
+    outcome: ApplicationOutcome
+    outcome_at: datetime | None
+    interviews: list[InterviewStage]
+
+
 class Analytics(BaseModel):
     start: date
     end: date
@@ -92,11 +120,14 @@ class Analytics(BaseModel):
     by_outreach_kind: list[RateRow]
     time_to_response: TimeToResponse
     weekly: list[WeekActivity]
+    applications: list[ApplicationDetail]
 
 
 @dataclass(slots=True)
 class _App:
     id: uuid.UUID
+    title: str
+    company: str
     status: ApplicationStatus
     platform: str
     resume: str
@@ -104,6 +135,7 @@ class _App:
     outcome_at: datetime | None
     submitted_at: datetime | None
     reached: set[ApplicationStatus] = field(default_factory=set)
+    interviews: list[InterviewStage] = field(default_factory=list)
 
     def reached_stage(self, statuses: frozenset[ApplicationStatus]) -> bool:
         return bool(self.reached & statuses)
@@ -174,6 +206,27 @@ async def build_analytics(session: AsyncSession, start: date, end: date) -> Anal
         by_outreach_kind=_rates((s.kind, s.replied_at is not None) for s in sent),
         time_to_response=_time_to_response(responded, replied),
         weekly=_weekly(start, end, discovered, submitted, sent),
+        applications=[_detail(a) for a in apps],
+    )
+
+
+def _detail(app: _App) -> ApplicationDetail:
+    stages = [name for name, statuses in STAGES if app.reached_stage(statuses)]
+    stages += ["submitted"] * app.submitted + ["response"] * (app.submitted and app.responded)
+    interviews = app.interviews
+    if not interviews and app.outcome is ApplicationOutcome.INTERVIEW:
+        interviews = [InterviewStage(kind=UNSPECIFIED, at=app.outcome_at)]
+    return ApplicationDetail(
+        id=app.id,
+        title=app.title,
+        company=app.company,
+        platform=app.platform,
+        resume=app.resume,
+        stages=stages,
+        submitted_at=app.submitted_at,
+        outcome=app.outcome,
+        outcome_at=app.outcome_at,
+        interviews=sorted(interviews, key=lambda i: i.at or datetime.min.replace(tzinfo=UTC)),
     )
 
 
@@ -186,7 +239,9 @@ async def _applications(session: AsyncSession, since: datetime, until: datetime)
         .subquery()
     )
     rows = await session.execute(
-        select(Application, first_source.c.source, ResumeVersion.tailored)
+        select(Application, Job.title, Company.name, first_source.c.source, ResumeVersion.tailored)
+        .join(Job, Job.id == Application.job_id)
+        .join(Company, Company.id == Job.company_id)
         .outerjoin(first_source, first_source.c.job_id == Application.job_id)
         .outerjoin(ResumeVersion, ResumeVersion.id == Application.resume_version_id)
         # One withdrawn for want of a description never got near the company.
@@ -195,6 +250,8 @@ async def _applications(session: AsyncSession, since: datetime, until: datetime)
     apps = {
         app.id: _App(
             id=app.id,
+            title=title,
+            company=company,
             status=app.status,
             platform=source or "unknown",
             resume=_resume(app, snapshot),
@@ -203,7 +260,7 @@ async def _applications(session: AsyncSession, since: datetime, until: datetime)
             submitted_at=app.submitted_at,
             reached={app.status},
         )
-        for app, source, snapshot in rows
+        for app, title, company, source, snapshot in rows
     }
     if not apps:
         return []
@@ -217,7 +274,28 @@ async def _applications(session: AsyncSession, since: datetime, until: datetime)
     for app_id, to in moves:
         if to in S:
             apps[app_id].reached.add(S(to))
+    stages = await session.execute(
+        select(Event.entity_id, Event.kind, Event.payload, Event.created_at).where(
+            Event.entity_type == EntityType.APPLICATION,
+            Event.kind.in_((INTERVIEW_EVENT, OLD_INTERVIEW_EVENT)),
+            Event.entity_id.in_(apps),
+        )
+    )
+    for app_id, kind, payload, created_at in stages:
+        apps[app_id].interviews.append(_stage(kind, payload, created_at))
     return list(apps.values())
+
+
+def _stage(kind: str, payload: dict[str, Any], created_at: datetime) -> InterviewStage:
+    # Before stages had kinds, an interview from an email was only noted, with its email.
+    stage = payload.get("kind") if kind == INTERVIEW_EVENT else InterviewKind.OTHER
+    at = payload.get("at")
+    return InterviewStage(
+        kind=str(stage or UNSPECIFIED),
+        at=datetime.fromisoformat(at) if at else created_at,
+        subject=payload.get("subject"),
+        gmail_id=payload.get("gmail_id"),
+    )
 
 
 def _resume(app: Application, snapshot: dict[str, Any] | None) -> str:

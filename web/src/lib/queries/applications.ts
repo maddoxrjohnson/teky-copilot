@@ -15,6 +15,7 @@ import type {
   ApplicationCreate,
   ApplicationOutcome,
   ApplicationExists,
+  InterviewKind,
   PreparedForm,
   QueryOf,
 } from "@/lib/api/types";
@@ -286,6 +287,28 @@ export function useRecordOutcome(id: string) {
       toast.success("Outcome saved");
     },
     onError: (error) => toast.error("Could not save the outcome", { description: error.message }),
+    onSettled: () => invalidateApplication(queryClient, id),
+  });
+}
+
+/** A stage of interviewing recorded by hand: an online assessment, a phone screen, and so on. */
+export function useRecordInterview(id: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (kind: InterviewKind) =>
+      unwrap(
+        api.POST("/api/applications/{application_id}/interviews", {
+          params: { path: { application_id: id } },
+          body: { kind },
+        }),
+      ),
+    onSuccess: (application) => {
+      queryClient.setQueryData(queryKeys.applications.detail(id), application);
+      toast.success("Interview stage recorded");
+    },
+    onError: (error) =>
+      toast.error("Could not record the interview", { description: error.message }),
     onSettled: () => invalidateApplication(queryClient, id),
   });
 }

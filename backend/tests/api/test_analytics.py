@@ -6,11 +6,12 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Application, Job, JobSourceRecord, OutreachDraft, ResumeVersion
-from teky.domain.applications import ApplicationOutcome, ApplicationStatus
+from teky.domain.applications import ApplicationOutcome, ApplicationStatus, InterviewKind
 from teky.domain.enums import ApplicationChannel, EntityType, JobSource
 from teky.domain.outreach import OutreachKind, OutreachStatus
 from teky.services.events import record_event
 from teky.services.jobs import upsert_company
+from teky.services.workflow import InterviewEmail, record_interview
 from tests.factories import make_application, make_draft
 
 pytestmark = pytest.mark.db
@@ -178,6 +179,20 @@ async def test_analytics_from_seeded_history(client: httpx.AsyncClient, db: Asyn
         "outreach_sent": 0,
         "replies": 0,
     }
+    # Every count opens to the applications it's made of.
+    details = body["applications"]
+    assert len(details) == 5
+    assert sum("submitted" in a["stages"] for a in details) == 3
+    assert sum("response" in a["stages"] for a in details) == 2
+    for stage in body["funnel"][1:]:
+        assert sum(stage["stage"] in a["stages"] for a in details) == stage["count"]
+    [interviewing] = [a for a in details if a["outcome"] == "interview"]
+    # Recorded by hand without its stage.
+    assert [i["kind"] for i in interviewing["interviews"]] == ["unspecified"]
+    assert {a["platform"] for a in details if "submitted" in a["stages"]} == {
+        "greenhouse",
+        "linkedin",
+    }
     assert weeks["2025-05-05"]["submitted"] == 3
     assert weeks["2025-05-05"]["responses"] == 1
     assert weeks["2025-05-05"]["outreach_sent"] == 1
@@ -238,3 +253,26 @@ async def test_analytics_rejects_bad_ranges(
 ) -> None:
     resp = await client.get("/api/analytics", params=params)
     assert resp.status_code == 422
+
+
+async def test_interview_stages_carry_their_emails(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await make_application(db, status=ApplicationStatus.SUBMITTED)
+    app.submitted_at = datetime(2025, 5, 2, tzinfo=UTC)
+    app.created_at = datetime(2025, 5, 1, tzinfo=UTC)
+    await db.flush()
+    sent = datetime(2025, 5, 3, tzinfo=UTC)
+    email = InterviewEmail(gmail_id="18c2f0a", subject="Coding Assessment", sender="t@example.com")
+    await record_interview(db, app, InterviewKind.ONLINE_ASSESSMENT, at=sent, email=email)
+    await record_interview(db, app, InterviewKind.PHONE_SCREEN, at=sent + timedelta(days=5))
+
+    body = (await client.get("/api/analytics", params=MAY)).json()
+
+    assert body["kpis"]["interviews"] == 1
+    assert body["kpis"]["response_rate"] == 1.0
+    [detail] = body["applications"]
+    assert [(i["kind"], i["gmail_id"], i["subject"]) for i in detail["interviews"]] == [
+        ("online_assessment", "18c2f0a", "Coding Assessment"),
+        ("phone_screen", None, None),
+    ]

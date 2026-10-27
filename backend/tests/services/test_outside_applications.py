@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
 from teky.db.models import Application, Contact, IngestedEmail, Job, JobSourceRecord
-from teky.domain.applications import ApplicationOutcome, ApplicationStatus
+from teky.domain.applications import ApplicationOutcome, ApplicationStatus, InterviewKind
 from teky.domain.enums import ApplicationChannel, ContactKind, EmailStatus, JobSource
 from teky.ingest.message import MailMessage
 from teky.llm.base import LLMUnavailable
@@ -19,7 +19,7 @@ from teky.services.outside_applications import (
     import_from_email,
     outside_query,
 )
-from teky.services.workflow import record_outcome
+from teky.services.workflow import InterviewEmail, record_interview, record_outcome
 from tests.factories import events_for, make_application, make_job
 from tests.ingest.samples import FakeMailbox
 
@@ -421,7 +421,51 @@ async def test_an_interview_invitation_moves_the_application_on(
 
     await db.refresh(app)
     assert app.outcome is ApplicationOutcome.INTERVIEW
-    assert "interview_from_email" in [e.kind for e in await events_for(db, app.id)]
+    [stage] = [e for e in await events_for(db, app.id) if e.kind == "interview"]
+    assert stage.payload["kind"] == "other"
+    assert stage.payload["gmail_id"] == "i1"
+    assert stage.payload["subject"] == "Phone Screen Request"
+
+
+async def test_each_stage_of_interviewing_is_kept_once(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    app = await submitted(db)
+    assessment = mail(
+        "Action Required: Coding Assessment",
+        text="Please complete this coding assessment on HackerRank within 7 days.",
+        gmail_id="oa1",
+        at=SENT + timedelta(days=1),
+    )
+    llm = FakeLLM(
+        {
+            "ApplicationEmail": [
+                ApplicationEmail(kind="interview", company="Affirm", interview_kind="phone_screen"),
+                ApplicationEmail(
+                    kind="interview", company="Affirm", interview_kind="online_assessment"
+                ),
+            ]
+        }
+    )
+
+    # The assessment, then the phone screen after it (read newest first); one already counted
+    # isn't counted again.
+    await run(sessions, FakeMailbox(assessment, INVITE), llm, settings)
+
+    stages = [e.payload for e in await events_for(db, app.id) if e.kind == "interview"]
+    assert sorted((s["kind"], s["gmail_id"]) for s in stages) == [
+        ("online_assessment", "oa1"),
+        ("phone_screen", "i1"),
+    ]
+    async with sessions() as session, session.begin():
+        again = await session.get_one(Application, app.id)
+        recorded = await record_interview(
+            session,
+            again,
+            InterviewKind.PHONE_SCREEN,
+            email=InterviewEmail(gmail_id="i1", subject="Phone Screen Request", sender="x"),
+        )
+    assert not recorded
 
 
 async def test_an_interview_never_undoes_a_rejection(

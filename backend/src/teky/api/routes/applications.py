@@ -17,6 +17,7 @@ from teky.api.schemas.applications import (
     ApplicationExists,
     ApplicationOut,
     HandoffQueued,
+    InterviewIn,
     OutcomePatch,
     PreparedFormOut,
     PrepareQueued,
@@ -44,6 +45,7 @@ from teky.services.descriptions import NeedsDescription
 from teky.services.workflow import (
     channel_for,
     create_application,
+    record_interview,
     record_outcome,
     transition_application,
 )
@@ -158,6 +160,16 @@ async def post_chrome(session: SessionDep, application_id: uuid.UUID) -> Applica
         await send_to_chrome(session, app)
     except NotQueued as exc:
         raise Conflict(str(exc)) from exc
+    return await _out(session, app.id)
+
+
+@router.post("/{application_id}/interviews")
+async def post_interview(
+    session: SessionDep, application_id: uuid.UUID, body: InterviewIn
+) -> ApplicationOut:
+    """Record a stage of interviewing (an online assessment, a phone screen...) by hand."""
+    app = await get_or_404(session, Application, application_id)
+    await record_interview(session, app, body.kind, note=body.note)
     return await _out(session, app.id)
 
 

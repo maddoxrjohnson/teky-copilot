@@ -7,7 +7,7 @@ from teky.api.schemas.common import ErrorBody, ORMModel
 from teky.apply.adapters.base import FieldFill
 from teky.apply.form import FormField
 from teky.apply.sheet import Answer, Unanswered
-from teky.domain.applications import ApplicationOutcome, ApplicationStatus
+from teky.domain.applications import ApplicationOutcome, ApplicationStatus, InterviewKind
 from teky.domain.enums import ApplicationChannel
 from teky.services.applying import AnswerEdit, Blocker
 
@@ -94,6 +94,11 @@ class PreparedFormOut(BaseModel):
 
 class AnswersPatch(BaseModel):
     answers: list[AnswerEdit] = Field(min_length=1)
+
+
+class InterviewIn(BaseModel):
+    kind: InterviewKind
+    note: str | None = Field(None, max_length=500)
 
 
 class OutcomePatch(BaseModel):

@@ -5,14 +5,20 @@ from enum import StrEnum
 from typing import Any, assert_never
 from urllib.parse import urlsplit
 
+from pydantic import BaseModel
 from sqlalchemy import ColumnElement, and_, exists, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from teky.config import Settings
-from teky.db.models import Application, Job, OutreachDraft, ReviewItem, in_flight
-from teky.domain.applications import ApplicationOutcome, ApplicationStatus, application_machine
+from teky.db.models import Application, Event, Job, OutreachDraft, ReviewItem, in_flight
+from teky.domain.applications import (
+    ApplicationOutcome,
+    ApplicationStatus,
+    InterviewKind,
+    application_machine,
+)
 from teky.domain.enums import (
     ApplicationChannel,
     EntityType,
@@ -206,6 +212,15 @@ async def transition_outreach(
     return draft
 
 
+INTERVIEW_EVENT = "interview"
+
+
+class InterviewEmail(BaseModel):
+    gmail_id: str
+    subject: str
+    sender: str
+
+
 async def record_outcome(
     session: AsyncSession,
     app: Application,
@@ -234,6 +249,54 @@ async def record_outcome(
     APPLICATION_OUTCOMES.labels(outcome).inc()
     await session.flush()
     return app
+
+
+async def record_interview(
+    session: AsyncSession,
+    app: Application,
+    kind: InterviewKind,
+    *,
+    at: datetime | None = None,
+    actor: str = "human",
+    note: str | None = None,
+    email: InterviewEmail | None = None,
+) -> bool:
+    """One stage of interviewing, like an online assessment or a phone screen; the first one
+    moves a waiting application to interviewing. False when that email was recorded already."""
+    await _lock(session, app)
+    if app.status is not ApplicationStatus.SUBMITTED:
+        raise NotSubmitted(app)
+    if email is not None:
+        seen = await session.scalar(
+            select(Event.id).where(
+                Event.entity_type == EntityType.APPLICATION,
+                Event.entity_id == app.id,
+                Event.kind == INTERVIEW_EVENT,
+                Event.payload["gmail_id"].astext == email.gmail_id,
+            )
+        )
+        if seen is not None:
+            return False
+    when = at or datetime.now(UTC)
+    if app.outcome is ApplicationOutcome.NONE:
+        await record_outcome(
+            session, app, ApplicationOutcome.INTERVIEW, note=note, actor=actor, at=when
+        )
+    record_event(
+        session,
+        EntityType.APPLICATION,
+        app.id,
+        INTERVIEW_EVENT,
+        {
+            "kind": kind,
+            "at": when.isoformat(),
+            "actor": actor,
+            "note": note,
+            **(email.model_dump() if email else {}),
+        },
+    )
+    await session.flush()
+    return True
 
 
 async def resolve_review(

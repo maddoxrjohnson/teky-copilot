@@ -45,6 +45,45 @@ describe("AnalyticsView", () => {
     ).toHaveTextContent("3 of 8 replied");
   });
 
+  it("opens interviews by stage, each with its email", async () => {
+    serve();
+    const { user } = renderWithProviders(<AnalyticsView />);
+
+    await user.click(await screen.findByRole("button", { name: "Interviews" }));
+
+    const drawer = await screen.findByRole("dialog");
+    const assessments = within(drawer).getByRole("region", { name: "Online assessment" });
+    expect(assessments).toHaveTextContent("Entry Level Software Developer");
+    expect(within(assessments).getByRole("link", { name: /open email/i })).toHaveAttribute(
+      "href",
+      "https://mail.google.com/mail/u/0/#all/19a2b3c4d5",
+    );
+    const unknown = within(drawer).getByRole("region", { name: "Stage not recorded" });
+    expect(unknown).toHaveTextContent("Platform Engineer");
+    expect(within(unknown).queryByRole("link", { name: /open email/i })).not.toBeInTheDocument();
+  });
+
+  it("opens what a funnel stage or a platform is made of", async () => {
+    serve();
+    const { user } = renderWithProviders(<AnalyticsView />);
+
+    await user.click(await screen.findByRole("button", { name: "Show Submitted" }));
+    let drawer = await screen.findByRole("dialog");
+    expect(within(drawer).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(drawer).getByRole("link", { name: "Backend Engineer" })).toHaveAttribute(
+      "href",
+      "/applications/a3",
+    );
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Show Greenhouse" }));
+    drawer = await screen.findByRole("dialog");
+    expect(within(drawer).getByText("Submitted · Greenhouse")).toBeInTheDocument();
+    expect(within(drawer).getAllByRole("listitem")).toHaveLength(1);
+    // Jobs discovered aren't applications, so there's nothing to open.
+    expect(screen.queryByRole("button", { name: "Show Jobs discovered" })).not.toBeInTheDocument();
+  });
+
   it("shows a week's numbers on hover and as a table", async () => {
     serve();
     renderWithProviders(<AnalyticsView />);

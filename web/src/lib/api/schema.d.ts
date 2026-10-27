@@ -321,6 +321,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/applications/{application_id}/interviews": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Post Interview
+     * @description Record a stage of interviewing (an online assessment, a phone screen...) by hand.
+     */
+    post: operations["post_interview_api_applications__application_id__interviews_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/applications/{application_id}/outcome": {
     parameters: {
       query?: never;
@@ -1098,6 +1118,8 @@ export interface components {
       time_to_response: components["schemas"]["TimeToResponse"];
       /** Weekly */
       weekly: components["schemas"]["WeekActivity"][];
+      /** Applications */
+      applications: components["schemas"]["ApplicationDetail"][];
     };
     /** Answer */
     Answer: {
@@ -1157,6 +1179,34 @@ export interface components {
        * Format: uuid
        */
       job_id: string;
+    };
+    /**
+     * ApplicationDetail
+     * @description One application behind the numbers, so each count can be opened to what it's made of.
+     */
+    ApplicationDetail: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Title */
+      title: string;
+      /** Company */
+      company: string;
+      /** Platform */
+      platform: string;
+      /** Resume */
+      resume: string;
+      /** Stages */
+      stages: string[];
+      /** Submitted At */
+      submitted_at: string | null;
+      outcome: components["schemas"]["ApplicationOutcome"];
+      /** Outcome At */
+      outcome_at: string | null;
+      /** Interviews */
+      interviews: components["schemas"]["InterviewStage"][];
     };
     /** ApplicationExists */
     ApplicationExists: {
@@ -1920,6 +1970,30 @@ export interface components {
        * @default 0
        */
       tailor_enqueued: number;
+    };
+    /** InterviewIn */
+    InterviewIn: {
+      kind: components["schemas"]["InterviewKind"];
+      /** Note */
+      note?: string | null;
+    };
+    /**
+     * InterviewKind
+     * @description A stage of interviewing; an application can go through several.
+     * @enum {string}
+     */
+    InterviewKind:
+      "online_assessment" | "phone_screen" | "technical" | "behavioral" | "onsite" | "other";
+    /** InterviewStage */
+    InterviewStage: {
+      /** Kind */
+      kind: string;
+      /** At */
+      at: string | null;
+      /** Subject */
+      subject?: string | null;
+      /** Gmail Id */
+      gmail_id?: string | null;
     };
     /** JobDetail */
     JobDetail: {
@@ -4069,6 +4143,59 @@ export interface operations {
       cookie?: never;
     };
     requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApplicationOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  post_interview_api_applications__application_id__interviews_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        application_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["InterviewIn"];
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {

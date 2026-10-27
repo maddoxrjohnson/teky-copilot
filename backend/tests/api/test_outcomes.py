@@ -51,3 +51,21 @@ async def test_outcome_rejects_unknown_values(client: httpx.AsyncClient, db: Asy
     app = await make_application(db, status=ApplicationStatus.SUBMITTED)
     resp = await client.patch(f"/api/applications/{app.id}/outcome", json={"outcome": "ghosted"})
     assert resp.status_code == 422
+
+
+async def test_an_interview_stage_is_recorded_by_hand(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await make_application(db, status=ApplicationStatus.SUBMITTED)
+
+    resp = await client.post(
+        f"/api/applications/{app.id}/interviews", json={"kind": "online_assessment"}
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["outcome"] == "interview"
+    [stage] = [e.payload for e in await events_for(db, app.id) if e.kind == "interview"]
+    assert (stage["kind"], stage["actor"]) == ("online_assessment", "human")
+    pending = await make_application(db, status=ApplicationStatus.PENDING_REVIEW)
+    resp = await client.post(f"/api/applications/{pending.id}/interviews", json={"kind": "other"})
+    assert resp.status_code == 409

@@ -1307,6 +1307,78 @@
         }
       }
     },
+    "/api/applications/{application_id}/interviews": {
+      "post": {
+        "tags": ["applications"],
+        "summary": "Post Interview",
+        "description": "Record a stage of interviewing (an online assessment, a phone screen...) by hand.",
+        "operationId": "post_interview_api_applications__application_id__interviews_post",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterviewIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
     "/api/applications/{application_id}/outcome": {
       "patch": {
         "tags": ["applications"],
@@ -4537,6 +4609,13 @@
             },
             "type": "array",
             "title": "Weekly"
+          },
+          "applications": {
+            "items": {
+              "$ref": "#/components/schemas/ApplicationDetail"
+            },
+            "type": "array",
+            "title": "Applications"
           }
         },
         "type": "object",
@@ -4549,7 +4628,8 @@
           "by_resume",
           "by_outreach_kind",
           "time_to_response",
-          "weekly"
+          "weekly",
+          "applications"
         ],
         "title": "Analytics"
       },
@@ -4696,6 +4776,87 @@
         "required": ["job_id"],
         "title": "ApplicationCreate",
         "description": "The channel comes from the job, so no client can send a board-only job down the ATS path."
+      },
+      "ApplicationDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "company": {
+            "type": "string",
+            "title": "Company"
+          },
+          "platform": {
+            "type": "string",
+            "title": "Platform"
+          },
+          "resume": {
+            "type": "string",
+            "title": "Resume"
+          },
+          "stages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Stages"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ApplicationOutcome"
+          },
+          "outcome_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome At"
+          },
+          "interviews": {
+            "items": {
+              "$ref": "#/components/schemas/InterviewStage"
+            },
+            "type": "array",
+            "title": "Interviews"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "company",
+          "platform",
+          "resume",
+          "stages",
+          "submitted_at",
+          "outcome",
+          "outcome_at",
+          "interviews"
+        ],
+        "title": "ApplicationDetail",
+        "description": "One application behind the numbers, so each count can be opened to what it's made of."
       },
       "ApplicationExists": {
         "properties": {
@@ -6450,6 +6611,79 @@
         },
         "type": "object",
         "title": "IngestionCounts"
+      },
+      "InterviewIn": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/InterviewKind"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": ["kind"],
+        "title": "InterviewIn"
+      },
+      "InterviewKind": {
+        "type": "string",
+        "enum": ["online_assessment", "phone_screen", "technical", "behavioral", "onsite", "other"],
+        "title": "InterviewKind",
+        "description": "A stage of interviewing; an application can go through several."
+      },
+      "InterviewStage": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "gmail_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gmail Id"
+          }
+        },
+        "type": "object",
+        "required": ["kind", "at"],
+        "title": "InterviewStage"
       },
       "JobDetail": {
         "properties": {

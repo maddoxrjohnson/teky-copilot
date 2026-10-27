@@ -142,6 +142,24 @@ describe("ApplicationWorkspace", () => {
     expect(await screen.findByText(/Recorded/)).toBeInTheDocument();
   });
 
+  it("records a stage of interviewing by hand", async () => {
+    const { application } = seed({ status: "submitted", submitted_at: "2026-10-19T12:00:00Z" });
+    const sent: unknown[] = [];
+    server.use(
+      mockApi.post("/api/applications/{application_id}/interviews", async ({ request }) => {
+        sent.push(await request.json());
+        return { ...application, outcome: "interview" as const };
+      }),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("combobox", { name: "Add interview stage" }));
+    await user.click(screen.getByRole("option", { name: "Online assessment" }));
+
+    await waitFor(() => expect(sent).toEqual([{ kind: "online_assessment" }]));
+    expect(await screen.findByText("Interview stage recorded")).toBeInTheDocument();
+  });
+
   it("shows an application the user sent themselves, with no resume or form", async () => {
     const { application } = seed({
       status: "submitted",

@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.apply.escalation import CONFIRMATION
 from teky.config import Settings
 from teky.db.models import Application, Company, Contact, IngestedEmail, Job, in_flight
-from teky.domain.applications import ApplicationOutcome, ApplicationStatus
+from teky.domain.applications import ApplicationOutcome, ApplicationStatus, InterviewKind
 from teky.domain.contacts import contact_key
 from teky.domain.enums import ApplicationChannel, ContactKind, EmailStatus, EntityType, JobSource
 from teky.domain.jobs import JobPosting, normalize_company_name, normalize_text
@@ -33,7 +33,7 @@ from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 from teky.network.search import mentions
 from teky.services.events import record_event
 from teky.services.jobs import upsert_job_from_source
-from teky.services.workflow import record_outcome
+from teky.services.workflow import InterviewEmail, record_interview, record_outcome
 
 log = structlog.get_logger()
 
@@ -46,10 +46,14 @@ PHRASES = (
     "application submitted",
     "thank you for your application",
     "submitting your application",
-    # Good news: an interview, a phone screen, an assessment after a review.
+    # Good news: an interview, a phone screen, an assessment.
     "interview",
     "phone screen",
     "next step",
+    "assessment",
+    "coding challenge",
+    "hackerrank",
+    "codesignal",
     # Rejections. "Move forward" also catches good news, which the model sorts out.
     "other candidates",
     "not moving forward",
@@ -81,7 +85,7 @@ OWN_SUBMIT = timedelta(days=1)
 # LinkedIn's Easy Apply notice, which the ATS wording doesn't cover.
 _SENT = re.compile(r"your application was sent|submitting your application", re.IGNORECASE)
 PROGRESS = re.compile(
-    r"\binterview|phone screen|next step|reviewed your application"
+    r"\binterview|phone screen|next step|reviewed your application|assessment|coding challenge"
     r"|move you (?:forward|to the next)",
     re.IGNORECASE,
 )
@@ -114,14 +118,19 @@ You read one email from the user's inbox and say what it is about one of their j
 - "rejection": the company tells the user it won't go ahead with their application (moving forward
   with other candidates, the role was filled, not selected, removed from consideration).
 - "interview": the company moves the application forward: an invitation to an interview or phone
-  screen, a scheduling or booking confirmation for one, or an assessment sent after someone
-  reviewed the application. An assessment every applicant gets automatically is "other".
+  screen, a scheduling or booking confirmation for one, or an assessment to take now (an online
+  or coding assessment, a HackerRank or CodeSignal test, a recorded video interview), even one
+  every applicant gets. An email that only says assessments may come later is "other".
 - "later": a person at the company writes back themselves, likes the application, but it can't
   go ahead now (the user is still in school, the program starts too soon, the next cohort or
   session is a better fit) and asks the user to apply again or get back in touch later.
 - "other": anything else, including offers, job alerts, job recommendations and newsletters.
 Give the company and the job title as the email names them, or null for either one it doesn't
-name. Give sender_title from the sender's signature, or null.
+name. For "interview" only, interview_kind is the stage: "online_assessment" (any test or
+recorded video to take online), "phone_screen" (a short first call, often with a recruiter),
+"technical" (a coding or technical interview with engineers), "behavioral", "onsite" (a final
+round or onsite loop, in person or virtual), or "other". Give sender_title from the sender's
+signature, or null.
 For "later" only: check_in_on is the day the user should get back in touch, from what the email
 says: the first of the month it names ("around March" next year is YYYY-03-01), a little before
 any application window it gives, or null if it gives no time. note is two or three sentences on
@@ -133,6 +142,7 @@ about the sender in the third person.
 
 class ApplicationEmail(BaseModel):
     kind: Literal["confirmation", "rejection", "interview", "later", "other"]
+    interview_kind: InterviewKind | None = None
     company: str | None = None
     job_title: str | None = None
     sender_title: str | None = None
@@ -155,6 +165,8 @@ class Heard:
     title: str | None
     outcome: ApplicationOutcome
     sender_title: str | None = None
+    # The stage, when it's a move to interviews.
+    interview_kind: InterviewKind | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,7 +308,14 @@ async def read_email(
             if found.kind == "rejection"
             else ApplicationOutcome.INTERVIEW
         )
-        return Heard(company, title or None, outcome, sender_title=sender_title)
+        kind = found.interview_kind or InterviewKind.OTHER
+        return Heard(
+            company,
+            title or None,
+            outcome,
+            sender_title=sender_title,
+            interview_kind=kind if outcome is ApplicationOutcome.INTERVIEW else None,
+        )
     if found.kind == "later":
         check_in_on = found.check_in_on
         written = (message.date or datetime.now(UTC)).date()
@@ -484,17 +503,28 @@ async def _hear(
         )
         .order_by(Application.submitted_at.desc())
     )
-    # An interview only moves one still waiting; a rejection ends anything short of an offer.
-    movable = (
-        (ApplicationOutcome.NONE,)
-        if heard.outcome is ApplicationOutcome.INTERVIEW
-        else (ApplicationOutcome.NONE, ApplicationOutcome.INTERVIEW)
-    )
+    # Interviewing goes on through several stages; a rejection ends anything short of an offer.
+    movable = (ApplicationOutcome.NONE, ApplicationOutcome.INTERVIEW)
     waiting = [(app, job) for app, job in rows if app.outcome in movable]
     app = _the_one(waiting, heard.title)
     if app is None:
         log.info("outside.answer_unmatched", gmail_id=message.gmail_id, company=company.name)
         return None
+    if heard.outcome is ApplicationOutcome.INTERVIEW:
+        email = InterviewEmail(
+            gmail_id=message.gmail_id, subject=message.subject[:300], sender=message.sender
+        )
+        await record_interview(
+            session,
+            app,
+            heard.interview_kind or InterviewKind.OTHER,
+            at=at,
+            actor="email",
+            note=f"from email: {message.subject}"[:300],
+            email=email,
+        )
+        log.info("outside.answer_recorded", application_id=str(app.id), outcome=heard.outcome)
+        return app
     await record_outcome(
         session,
         app,
@@ -503,12 +533,11 @@ async def _hear(
         actor="email",
         at=at,
     )
-    kind = "rejection" if heard.outcome is ApplicationOutcome.REJECTED else "interview"
     record_event(
         session,
         EntityType.APPLICATION,
         app.id,
-        f"{kind}_from_email",
+        "rejection_from_email",
         {"subject": message.subject, "sender": message.sender, "gmail_id": message.gmail_id},
     )
     log.info("outside.answer_recorded", application_id=str(app.id), outcome=heard.outcome)

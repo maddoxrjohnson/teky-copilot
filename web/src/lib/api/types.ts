@@ -56,6 +56,10 @@ export type CopilotQueued = Schemas["QueuedApplication"];
 export type Analytics = Schemas["Analytics"];
 export type RateRow = Schemas["RateRow"];
 export type WeekActivity = Schemas["WeekActivity"];
+export type ApplicationDetail = Schemas["ApplicationDetail"];
+export type InterviewStage = Schemas["InterviewStage"];
+export type InterviewKind = Schemas["InterviewKind"];
+export type InterviewIn = Schemas["InterviewIn"];
 
 export type Page<T> = { items: T[]; total: number; limit: number; offset: number };
 

@@ -19,32 +19,79 @@ const STAGE_LABELS: Record<string, string> = {
   response: "Heard back",
 };
 
-export function FunnelChart({ funnel }: { funnel: Analytics["funnel"] }) {
+export function stageLabel(stage: string) {
+  return STAGE_LABELS[stage] ?? humanize(stage);
+}
+
+/** A row that opens what it's made of when there's somewhere to open it. */
+function Row({
+  onSelect,
+  label,
+  className,
+  children,
+}: {
+  onSelect?: () => void;
+  label: string;
+  className: string;
+  children: React.ReactNode;
+}) {
+  if (!onSelect) return <div className={className}>{children}</div>;
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-label={`Show ${label}`}
+      className={cn(
+        className,
+        "hover:bg-muted/60 -mx-1.5 w-[calc(100%+0.75rem)] rounded-md px-1.5 py-0.5 text-left",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function FunnelChart({
+  funnel,
+  onSelect,
+}: {
+  funnel: Analytics["funnel"];
+  /** Stages made of applications open to them; jobs discovered aren't applications. */
+  onSelect?: (stage: string) => void;
+}) {
   const widest = Math.max(1, ...funnel.map((s) => s.count));
   return (
     <ol className="space-y-2.5" aria-label="Funnel">
       {funnel.map((stage, i) => {
         const previous = i > 0 ? funnel[i - 1].count : null;
         const kept = previous ? stage.count / previous : null;
+        const select =
+          onSelect && stage.stage !== "discovered" ? () => onSelect(stage.stage) : undefined;
         return (
-          <li key={stage.stage} className="grid grid-cols-[7.5rem_minmax(0,1fr)_5.5rem] gap-3">
-            <span className="text-muted-foreground truncate text-sm">
-              {STAGE_LABELS[stage.stage] ?? humanize(stage.stage)}
-            </span>
-            <span className="bg-muted relative h-5 overflow-hidden rounded-sm">
-              <span
-                className="bg-series-1 absolute inset-y-0 left-0 rounded-r-sm"
-                style={{ width: `${(stage.count / widest) * 100}%` }}
-              />
-            </span>
-            <span className="text-sm tabular-nums">
-              <span className="font-medium">{stage.count}</span>
-              {kept !== null && (
-                <span className="text-muted-foreground ml-1.5 text-xs" title="Of the stage above">
-                  {percent(kept)}
-                </span>
-              )}
-            </span>
+          <li key={stage.stage}>
+            <Row
+              onSelect={select}
+              label={stageLabel(stage.stage)}
+              className="grid grid-cols-[7.5rem_minmax(0,1fr)_5.5rem] gap-3"
+            >
+              <span className="text-muted-foreground truncate text-sm">
+                {stageLabel(stage.stage)}
+              </span>
+              <span className="bg-muted relative h-5 overflow-hidden rounded-sm">
+                <span
+                  className="bg-series-1 absolute inset-y-0 left-0 rounded-r-sm"
+                  style={{ width: `${(stage.count / widest) * 100}%` }}
+                />
+              </span>
+              <span className="text-sm tabular-nums">
+                <span className="font-medium">{stage.count}</span>
+                {kept !== null && (
+                  <span className="text-muted-foreground ml-1.5 text-xs" title="Of the stage above">
+                    {percent(kept)}
+                  </span>
+                )}
+              </span>
+            </Row>
           </li>
         );
       })}
@@ -63,33 +110,41 @@ export function RateBars({
   empty,
   noun = "responded",
   name = sentenceCase,
+  onSelect,
 }: {
   rows: RateRow[];
   label: string;
   empty: string;
   noun?: string;
   name?: (key: string) => string;
+  onSelect?: (key: string) => void;
 }) {
   if (!rows.length) return <p className="text-muted-foreground text-sm">{empty}</p>;
   return (
     <ul className="space-y-3" aria-label={label}>
       {rows.map((row) => (
-        <li key={row.key} className="space-y-1">
-          <div className="flex items-baseline justify-between gap-2 text-sm">
-            <span className="truncate">{name(row.key)}</span>
-            <span className="tabular-nums">
-              <span className="font-medium">{percent(row.rate)}</span>
-              <span className="text-muted-foreground ml-1.5 text-xs">
-                {row.responded} of {row.total} {noun}
+        <li key={row.key}>
+          <Row
+            onSelect={onSelect && (() => onSelect(row.key))}
+            label={name(row.key)}
+            className="block space-y-1"
+          >
+            <div className="flex items-baseline justify-between gap-2 text-sm">
+              <span className="truncate">{name(row.key)}</span>
+              <span className="tabular-nums">
+                <span className="font-medium">{percent(row.rate)}</span>
+                <span className="text-muted-foreground ml-1.5 text-xs">
+                  {row.responded} of {row.total} {noun}
+                </span>
               </span>
-            </span>
-          </div>
-          <div className="bg-muted h-2 overflow-hidden rounded-full">
-            <div
-              className="bg-series-1 h-full rounded-full"
-              style={{ width: `${(row.rate ?? 0) * 100}%` }}
-            />
-          </div>
+            </div>
+            <div className="bg-muted h-2 overflow-hidden rounded-full">
+              <div
+                className="bg-series-1 h-full rounded-full"
+                style={{ width: `${(row.rate ?? 0) * 100}%` }}
+              />
+            </div>
+          </Row>
         </li>
       ))}
     </ul>

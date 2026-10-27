@@ -15,10 +15,18 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { Analytics } from "@/lib/api/types";
+import type { Analytics, ApplicationDetail } from "@/lib/api/types";
 import { useAnalytics } from "@/lib/queries/analytics";
 
-import { FunnelChart, RateBars, ResponseTimeChart, WeeklyChart, percent } from "./charts";
+import { BreakdownSheet, type Breakdown } from "./breakdown-sheet";
+import {
+  FunnelChart,
+  RateBars,
+  ResponseTimeChart,
+  WeeklyChart,
+  percent,
+  stageLabel,
+} from "./charts";
 import { plural } from "@/lib/format";
 
 const RANGES = [
@@ -89,20 +97,39 @@ function isEmpty({ kpis }: Analytics) {
 
 function Report({ data }: { data: Analytics }) {
   const { kpis, time_to_response: timing } = data;
+  const [breakdown, setBreakdown] = useState<Breakdown | null>(null);
+  const reached = (stage: string) => data.applications.filter((a) => a.stages.includes(stage));
+  const submitted = reached("submitted");
+  const show = (title: string, applications: ApplicationDetail[], byInterview = false) =>
+    setBreakdown({ title, applications, byInterview });
   return (
     <>
+      <BreakdownSheet breakdown={breakdown} onOpenChange={(open) => !open && setBreakdown(null)} />
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Kpi
           label="Submitted"
           value={kpis.submitted}
           detail={`of ${kpis.applications} applications`}
+          onSelect={() => show("Submitted", submitted)}
         />
         <Kpi
           label="Response rate"
           value={percent(kpis.response_rate)}
           detail={`${kpis.responses} heard back`}
+          onSelect={() => show("Heard back", reached("response"))}
         />
-        <Kpi label="Interviews" value={kpis.interviews} detail={plural(kpis.offers, "offer")} />
+        <Kpi
+          label="Interviews"
+          value={kpis.interviews}
+          detail={plural(kpis.offers, "offer")}
+          onSelect={() =>
+            show(
+              "Interviews",
+              data.applications.filter((a) => a.outcome === "interview"),
+              true,
+            )
+          }
+        />
         <Kpi
           label="Outreach replies"
           value={percent(kpis.outreach_reply_rate)}
@@ -119,7 +146,10 @@ function Report({ data }: { data: Analytics }) {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Section title="Funnel">
-          <FunnelChart funnel={data.funnel} />
+          <FunnelChart
+            funnel={data.funnel}
+            onSelect={(stage) => show(stageLabel(stage), reached(stage))}
+          />
         </Section>
         <Section title="Weekly activity">
           <WeeklyChart weeks={data.weekly} />
@@ -130,6 +160,12 @@ function Report({ data }: { data: Analytics }) {
             label="By platform"
             empty="Nothing submitted in this range."
             name={platformName}
+            onSelect={(key) =>
+              show(
+                `Submitted · ${platformName(key)}`,
+                submitted.filter((a) => a.platform === key),
+              )
+            }
           />
         </Section>
         <Section title="Response rate by resume">
@@ -138,6 +174,12 @@ function Report({ data }: { data: Analytics }) {
             label="By resume"
             empty="Nothing submitted in this range."
             name={(key) => RESUMES[key] ?? key}
+            onSelect={(key) =>
+              show(
+                `Submitted · ${RESUMES[key] ?? key}`,
+                submitted.filter((a) => a.resume === key),
+              )
+            }
           />
         </Section>
         <Section title="Outreach replies by kind">
@@ -163,10 +205,33 @@ function Report({ data }: { data: Analytics }) {
   );
 }
 
-function Kpi({ label, value, detail }: { label: string; value: ReactNode; detail: string }) {
+function Kpi({
+  label,
+  value,
+  detail,
+  onSelect,
+}: {
+  label: string;
+  value: ReactNode;
+  detail: string;
+  onSelect?: () => void;
+}) {
   return (
-    <div className="bg-card ring-foreground/10 rounded-xl p-4 ring-1">
-      <dt className="text-muted-foreground text-xs">{label}</dt>
+    <div className="bg-card ring-foreground/10 has-[button:hover]:bg-muted/40 relative rounded-xl p-4 ring-1">
+      <dt className="text-muted-foreground text-xs">
+        {onSelect ? (
+          // The whole card is the target; the button's box is stretched over it.
+          <button
+            type="button"
+            onClick={onSelect}
+            className="after:focus-visible:ring-ring after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none after:focus-visible:ring-2"
+          >
+            {label}
+          </button>
+        ) : (
+          label
+        )}
+      </dt>
       <dd className="mt-1 text-2xl font-semibold tabular-nums">{value}</dd>
       <dd className="text-muted-foreground mt-0.5 text-xs">{detail}</dd>
     </div>

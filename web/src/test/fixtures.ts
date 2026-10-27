@@ -2,6 +2,7 @@ import type {
   Analytics,
   AppSettings,
   Application,
+  ApplicationDetail,
   ApplicationSubject,
   Company,
   Event,
@@ -530,6 +531,7 @@ export function makeAnalytics(overrides: Partial<Analytics> = {}): Analytics {
     by_platform: [],
     by_resume: [],
     by_outreach_kind: [],
+    applications: [],
     time_to_response: {
       application_median_days: null,
       outreach_median_days: null,
@@ -553,6 +555,25 @@ export function makeAnalytics(overrides: Partial<Analytics> = {}): Analytics {
         replies: 0,
       },
     ],
+    ...overrides,
+  };
+}
+
+export function makeApplicationDetail(
+  overrides: Partial<ApplicationDetail> = {},
+): ApplicationDetail {
+  const responded = overrides.outcome !== undefined && overrides.outcome !== "none";
+  return {
+    id: "app-detail",
+    title: "Software Engineer",
+    company: "Acme",
+    platform: "linkedin",
+    resume: "tailored",
+    stages: ["matched", "tailored", "approved", "submitted", ...(responded ? ["response"] : [])],
+    submitted_at: "2026-10-10T15:00:00Z",
+    outcome: "none",
+    outcome_at: null,
+    interviews: [],
     ...overrides,
   };
 }
@@ -589,6 +610,32 @@ export function makeBusyAnalytics(): Analytics {
       { key: "master", total: 1, responded: 0, rate: 0 },
     ],
     by_outreach_kind: [{ key: "recruiter_email", total: 8, responded: 3, rate: 0.375 }],
+    applications: [
+      makeApplicationDetail({
+        id: "a1",
+        title: "Entry Level Software Developer",
+        company: "IBM",
+        outcome: "interview",
+        outcome_at: "2026-10-14T17:42:00Z",
+        interviews: [
+          {
+            kind: "online_assessment",
+            at: "2026-10-14T17:42:00Z",
+            subject: "Action Required: IBM Coding Assessment",
+            gmail_id: "19a2b3c4d5",
+          },
+        ],
+      }),
+      makeApplicationDetail({
+        id: "a2",
+        title: "Platform Engineer",
+        company: "Lumen Freight",
+        platform: "greenhouse",
+        outcome: "interview",
+        interviews: [{ kind: "unspecified", at: "2026-10-15T12:00:00Z" }],
+      }),
+      makeApplicationDetail({ id: "a3", title: "Backend Engineer", company: "Acme" }),
+    ],
     time_to_response: {
       application_median_days: 9.5,
       outreach_median_days: 2,

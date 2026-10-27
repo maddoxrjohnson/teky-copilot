@@ -25,6 +25,17 @@ class ApplicationOutcome(StrEnum):
     OFFER = "offer"
 
 
+class InterviewKind(StrEnum):
+    """A stage of interviewing; an application can go through several."""
+
+    ONLINE_ASSESSMENT = "online_assessment"
+    PHONE_SCREEN = "phone_screen"
+    TECHNICAL = "technical"
+    BEHAVIORAL = "behavioral"
+    ONSITE = "onsite"
+    OTHER = "other"
+
+
 APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] = {
     ApplicationStatus.DISCOVERED: frozenset(
         {ApplicationStatus.MATCHED, ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.REJECTED}
