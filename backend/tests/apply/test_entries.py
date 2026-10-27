@@ -56,7 +56,7 @@ def test_each_work_experience_is_the_job_of_its_number(
 
 
 def test_a_job_held_twice_is_two_entries(profile: Profile, master: MasterResume) -> None:
-    # A summer internship returned to, as at Acme Web.
+    # A summer internship returned to, as many students do.
     split = profile.model_copy(
         update={
             "work_history": [

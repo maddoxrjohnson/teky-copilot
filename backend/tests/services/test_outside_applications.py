@@ -282,7 +282,7 @@ async def test_a_linkedin_easy_apply_counts_too(
     db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
 ) -> None:
     easy = mail(
-        "Maddox, your application was sent to Affirm",
+        "Jordan, your application was sent to Affirm",
         text=f"Your application was sent to Affirm\n{TITLE}\nAffirm · San Francisco, CA",
         sender="jobs-noreply@linkedin.com",
         gmail_id="li1",
@@ -513,7 +513,7 @@ async def test_a_shorter_company_name_still_finds_the_application(
 
 
 LATER_TEXT = (
-    "Hi Maddox, I reviewed your resume and your background could be a great fit for our "
+    "Hi Jordan, I reviewed your resume and your background could be a great fit for our "
     "Software Engineering Internship. Since you graduate in 2028, please apply for the June 2027 "
     "session instead. Email me around March and I'll make sure the team sees it.\n\n"
     "Priya Shah\nPeople Partner, Affirm"

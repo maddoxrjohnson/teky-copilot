@@ -146,7 +146,7 @@ def same_value(field: FormField, expected: str | list[str], actual: str | list[s
 
 def _same_text(field: FormField, expected: str | list[str], actual: str | list[str] | None) -> bool:
     if field.kind == "tel" and isinstance(expected, str) and isinstance(actual, str):
-        # Phone boxes reformat what's typed into them: "(555) 555-0100" shows as "(555) 555-0100".
+        # Phone boxes reformat what's typed into them: "(540) 555-0187" shows as "540 555 0187".
         return _DIGITS.sub("", expected) == _DIGITS.sub("", actual)
     return expected == actual
 

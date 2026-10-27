@@ -273,13 +273,13 @@ describe("fill", () => {
 
     const summary = fill(
       found.fields,
-      sheet([answer("#phone", "(555) 555-0100"), answer("#work", "(555) 555-0100")]),
+      sheet([answer("#phone", "(540) 555-0187"), answer("#work", "(540) 555-0187")]),
       null,
       found,
     );
 
     expect(summary.filled).toBe(1);
-    expect($<HTMLInputElement>("#phone").value).toBe("+1 (555) 555-0100");
+    expect($<HTMLInputElement>("#phone").value).toBe("+1 (540) 555-0187");
     // A whole number already there is the user's.
     expect($<HTMLInputElement>("#work").value).toBe("+1 540 555 0100");
   });

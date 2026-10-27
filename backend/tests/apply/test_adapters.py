@@ -816,7 +816,7 @@ GREENHOUSE_FILLED = """
   </button>
   <div role="group" aria-labelledby="upload-label-resume" class="file-upload">
     <div id="upload-label-resume">Resume/CV</div>
-    <div class="file-upload__filename"><p>Maddox Johnson Resume.pdf</p></div>
+    <div class="file-upload__filename"><p>Jordan Rivera Resume.pdf</p></div>
   </div>
   <label id="race-label" for="race">How do you identify?</label>
   <div class="select__control"><div class="select__multi-value css-1-multiValue">
@@ -834,8 +834,8 @@ async def test_greenhouse_reads_back_its_newer_widgets(page: Page) -> None:
     resume = FormField(key="#resume", label="Resume/CV", kind="file")
 
     assert await adapter._read_back(page, country, "+1") == "United States +1"
-    assert await adapter._read_back(page, resume, None) == "Maddox Johnson Resume.pdf"
-    assert await adapter.upload_shown(page, resume, "Maddox Johnson Resume.pdf")
+    assert await adapter._read_back(page, resume, None) == "Jordan Rivera Resume.pdf"
+    assert await adapter.upload_shown(page, resume, "Jordan Rivera Resume.pdf")
     assert not await adapter.upload_shown(page, resume, "Other.pdf")
 
     current = {f.label: f.current_value for f in await extract_fields(page, probe=False)}
@@ -943,18 +943,18 @@ async def test_a_radio_hidden_behind_its_label_is_picked_through_the_label(page:
 @pytest.mark.browser
 async def test_a_phone_box_that_starts_at_the_dialing_code_keeps_it(page: Page) -> None:
     # The box reads anything after "+" as one international number, so clearing the code turns
-    # "(555) 555-0100" into "+(555) 555-0100".
+    # "(540) 555-0187" into "+5405550187".
     await page.set_content(
         "<label for=p>Phone number</label><input type=tel id=p value=+1 "
         "oninput=\"this.value = '+' + this.value.replace(/\\D/g, '')\">"
     )
     field = FormField(key="#p", label="Phone number", kind="tel", current_value="+1")
     report = await GenericAdapter(pace=no_pause).fill(
-        page, [answer("#p", "(555) 555-0100")], Documents(), fields=[field]
+        page, [answer("#p", "(540) 555-0187")], Documents(), fields=[field]
     )
 
     assert report.ok, report.fields
-    assert await page.locator("#p").input_value() == "+1(555) 555-0100"
+    assert await page.locator("#p").input_value() == "+15405550187"
 
 
 @pytest.mark.browser

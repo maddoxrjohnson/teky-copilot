@@ -10,6 +10,15 @@ repos:
         language: script
         pass_filenames: false
         always_run: true
+      # The user's phone, address, zip and GPA from profile.yaml, pasted into a file.
+      - id: personal-data
+        name: block your own details
+        entry: python scripts/check-personal-data.py
+        language: python
+        additional_dependencies: [pyyaml]
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit, pre-push]
       - id: ruff
         name: ruff
         entry: bash -c 'cd backend && uv run ruff check --fix . && uv run ruff format .'
