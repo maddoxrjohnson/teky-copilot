@@ -1,0 +1,310 @@
+#!/usr/bin/env bash
+# Runs the jobs in .github/workflows locally (Actions is off for this repo), picking them by
+# what changed. Default: working tree and commits since origin/main. See README "Local CI".
+set -uo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: scripts/ci-local.sh [--fast | --full] [--plan] [<git range>]
+
+  (default)  checks for the changed areas; scoped backend tests, or the full suite when a
+             change can reach everything (conftest, migrations, config, unmapped files)
+  --fast     what the pre-push hook runs: lint, types and tests for the changed areas, minus
+             browser and LaTeX tests (~2 min for all the rest); no builds, e2e or audits
+  --full     every job: full backend suite, web and extension builds, both e2e suites,
+             audits, image builds and gitleaks over all history
+  --plan     print the plan and exit
+  <range>    e.g. origin/main..HEAD or HEAD~3 (anything `git diff --name-only` takes)
+
+  TEKY_CI_DB  database name the tests derive <name>_test from (default teky_fix)
+EOF
+}
+
+mode=default plan_only=0 range=""
+for arg in "$@"; do
+  case "$arg" in
+    --fast) mode=fast ;;
+    --full) mode=full ;;
+    --plan) plan_only=1 ;;
+    -h | --help) usage; exit 0 ;;
+    -*) usage >&2; exit 2 ;;
+    *) range=$arg ;;
+  esac
+done
+
+root=$(git rev-parse --show-toplevel)
+cd "$root" || exit 2
+export PATH="$HOME/.local/bin:$PATH"
+
+if [[ -n "$range" ]]; then
+  files=$(git diff --name-only "$range") || exit 2
+  log_range=$range
+elif [[ -n "${PRE_COMMIT_FROM_REF:-}" && -n "${PRE_COMMIT_TO_REF:-}" ]]; then
+  # Set by pre-commit's pre-push stage: exactly what is being pushed.
+  files=$(git diff --name-only "$PRE_COMMIT_FROM_REF" "$PRE_COMMIT_TO_REF") || exit 2
+  log_range="$PRE_COMMIT_FROM_REF..$PRE_COMMIT_TO_REF"
+else
+  upstream=origin/main
+  git rev-parse -q --verify "$upstream" >/dev/null || upstream=main
+  base=$(git merge-base "$upstream" HEAD) || exit 2
+  files=$(git diff --name-only "$base"; git ls-files --others --exclude-standard)
+  log_range="$base..HEAD"
+fi
+files=$(sort -u <<<"$files" | sed '/^$/d')
+
+declare -A why=()
+declare -A tests=()
+note() { [[ -n "${why[$1]:-}" ]] || why[$1]=$2; }
+full_suite() { note backend_full "$1"; }
+
+while IFS= read -r f; do
+  [[ -n "$f" ]] || continue
+  case "$f" in
+    backend/src/teky/*)
+      note backend_lint "$f"
+      note openapi "$f"
+      rel=${f#backend/src/teky/}
+      case "$rel" in
+        api/*) tests[tests/api]=1; tests[tests/security]=1 ;;
+        apply/extract_fields.js) tests[tests/apply]=1; note extension "$f (parity with extension/src/page/extract.ts)" ;;
+        apply/*) tests[tests/apply]=1 ;;
+        ats/*) tests[tests/ats]=1 ;;
+        domain/*) tests[tests/domain]=1; tests[tests/services]=1 ;;
+        ingest/*) tests[tests/ingest]=1; tests[tests/worker]=1 ;;
+        llm/*) tests[tests/llm]=1 ;;
+        network/*) tests[tests/network]=1 ;;
+        observability/*) tests[tests/observability]=1 ;;
+        resume/*) tests[tests/resume]=1 ;;
+        services/*) tests[tests/services]=1; tests[tests/api]=1 ;;
+        worker/*) tests[tests/worker]=1 ;;
+        redaction.py) tests[tests/security]=1 ;;
+        preferences.py) tests[tests/test_preferences.py]=1 ;;
+        cli.py) tests[tests/test_cli.py]=1 ;;
+        http.py) tests[tests/ats]=1; tests[tests/network]=1 ;;
+        *) full_suite "$f" ;;
+      esac
+      ;;
+    backend/tests/conftest.py | backend/tests/fixtures/*) note backend_lint "$f"; full_suite "$f" ;;
+    backend/tests/test_*.py) note backend_lint "$f"; tests[${f#backend/}]=1 ;;
+    backend/tests/*/*)
+      note backend_lint "$f"
+      pkg=${f#backend/tests/}
+      tests[tests/${pkg%%/*}]=1
+      ;;
+    backend/Dockerfile) note images "$f" ;;
+    backend/pyproject.toml | backend/uv.lock) note backend_lint "$f"; note audit_python "$f"; full_suite "$f" ;;
+    backend/*) note backend_lint "$f"; full_suite "$f" ;;
+    resume/*) tests[tests/resume]=1; tests[tests/api]=1; note images "$f" ;;
+    profile.example.yaml | preferences.example.yaml) full_suite "$f"; note e2e "$f" ;;
+    web/openapi.json) note openapi "$f"; note web "$f" ;;
+    web/Dockerfile) note images "$f" ;;
+    web/e2e/* | web/playwright.config.ts) note web "$f"; note e2e "$f" ;;
+    web/package.json | web/pnpm-lock.yaml | web/pnpm-workspace.yaml) note web "$f"; note audit_node "$f" ;;
+    web/*) note web "$f" ;;
+    extension/e2e/* | extension/playwright.config.ts) note extension "$f"; note e2e "$f" ;;
+    extension/package.json | extension/pnpm-lock.yaml | extension/pnpm-workspace.yaml) note extension "$f"; note audit_node "$f" ;;
+    extension/*) note extension "$f" ;;
+    scripts/check-openapi.sh) note openapi "$f" ;;
+    scripts/e2e-api.sh) note e2e "$f" ;;
+  esac
+done <<<"$files"
+
+[[ -n "${why[backend_full]:-}" ]] && tests=()
+
+if [[ $mode == full ]]; then
+  for job in backend_lint openapi backend_full web extension e2e audit_python audit_node images; do
+    note "$job" "--full"
+  done
+  tests=()
+fi
+
+# Browser and LaTeX tests are ~140 of the suite's tests but nearly all of its 23 minutes, so
+# without them even "everything" runs in about two.
+skipped=()
+if [[ $mode == fast ]]; then
+  [[ -n "${why[backend_full]:-}${tests[*]}" ]] && skipped+=("browser and LaTeX tests")
+  [[ -n "${why[e2e]:-}" ]] && skipped+=("e2e (${why[e2e]})")
+  [[ -n "${why[images]:-}" ]] && skipped+=("image builds (${why[images]})")
+  [[ -n "${why[audit_python]:-}${why[audit_node]:-}" ]] && skipped+=("dependency audits")
+  unset 'why[e2e]' 'why[images]' 'why[audit_python]' 'why[audit_node]'
+elif [[ $mode == default ]]; then
+  [[ -n "${why[e2e]:-}" ]] && skipped+=("e2e (${why[e2e]}); run with --full")
+  unset 'why[e2e]'
+fi
+
+test_paths=$(printf '%s\n' "${!tests[@]}" | sed '/^$/d' | sort)
+pytest_marks=()
+[[ $mode == fast ]] && pytest_marks=(-m "not browser and not tectonic")
+
+n_files=$(grep -c . <<<"$files")
+echo "ci-local ($mode): $n_files changed file(s) in ${range:-$log_range}"
+echo "plan:"
+echo "  hygiene        forbidden files, assistant trailers, gitleaks ($([[ $mode == full ]] && echo "all history" || echo "$log_range"))"
+[[ -n "${why[backend_lint]:-}" ]] && echo "  backend        ruff format --check, ruff check, mypy  <- ${why[backend_lint]}"
+[[ -n "${why[openapi]:-}" ]] && echo "  openapi        scripts/check-openapi.sh  <- ${why[openapi]}"
+if [[ -n "${why[backend_full]:-}" && $mode == fast ]]; then
+  echo "  pytest         all tests but browser/tectonic (~2 min)  <- ${why[backend_full]}"
+elif [[ -n "${why[backend_full]:-}" ]]; then
+  echo "  pytest         full suite (~23 min)  <- ${why[backend_full]}"
+elif [[ -n "$test_paths" ]]; then
+  echo "  pytest         $(tr '\n' ' ' <<<"$test_paths")${pytest_marks[*]:+(not browser/tectonic)}"
+fi
+[[ -n "${why[web]:-}" ]] && echo "  web            format:check, lint, typecheck, test$([[ $mode == full ]] && echo ", build")  <- ${why[web]}"
+[[ -n "${why[extension]:-}" ]] && echo "  extension      format:check, lint, typecheck, test$([[ $mode == full ]] && echo ", build")  <- ${why[extension]}"
+[[ -n "${why[e2e]:-}" ]] && echo "  e2e            web and extension Playwright suites  <- ${why[e2e]}"
+[[ -n "${why[audit_python]:-}" ]] && echo "  audit          pip-audit on backend/uv.lock  <- ${why[audit_python]}"
+[[ -n "${why[audit_node]:-}" ]] && echo "  audit          pnpm audit --audit-level high  <- ${why[audit_node]}"
+[[ -n "${why[images]:-}" ]] && echo "  images         docker build backend and web  <- ${why[images]}"
+for s in "${skipped[@]}"; do echo "  skipped        $s"; done
+[[ $mode == full ]] && echo "  not run        CodeQL (needs GitHub; run the codeql workflow by hand)"
+((plan_only)) && exit 0
+
+failed=()
+summary=()
+step() {
+  local name=$1
+  shift
+  echo
+  echo "==> $name"
+  local start=$SECONDS
+  "$@"
+  local status=$?
+  local took=$((SECONDS - start))
+  if ((status == 0)); then
+    summary+=("ok    ${took}s  $name")
+  else
+    summary+=("FAIL  ${took}s  $name (exit $status)")
+    failed+=("$name")
+  fi
+}
+in_dir() { (cd "$1" && shift && "$@"); }
+
+env_file=$root/.env
+if [[ ! -f "$env_file" ]]; then
+  # A worktree has no .env of its own; the main checkout's sits beside the shared .git.
+  env_file="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.env"
+fi
+db_base() {
+  local url
+  url=$(grep '^TEKY_DATABASE_URL=' "$env_file" 2>/dev/null | cut -d= -f2-)
+  if [[ -z "$url" ]]; then
+    echo "no TEKY_DATABASE_URL in $env_file" >&2
+    return 1
+  fi
+  echo "${url%/*}"
+}
+
+gitleaks_run() {
+  local args=(git --redact --no-banner)
+  [[ $mode == full ]] || args+=(--log-opts="$log_range")
+  if command -v gitleaks >/dev/null; then
+    gitleaks "${args[@]}" .
+  elif command -v docker >/dev/null; then
+    # A worktree's .git points into the main checkout's, so that has to be mounted too.
+    local common
+    common=$(git rev-parse --path-format=absolute --git-common-dir)
+    docker run --rm --user "$(id -u):$(id -g)" -v "$root:$root" -v "$common:$common" -w "$root" \
+      ghcr.io/gitleaks/gitleaks:v8.28.0 "${args[@]}" "$root"
+  else
+    echo "gitleaks not found (install it or Docker)" >&2
+    return 1
+  fi
+}
+
+pytest_run() {
+  local base
+  base=$(db_base) || return 1
+  (
+    cd backend || exit 1
+    export TEKY_DATABASE_URL="$base/${TEKY_CI_DB:-teky_fix}"
+    export TEKY_TEST_DB=1
+    if [[ $mode != fast ]]; then
+      export TEKY_REQUIRE_BROWSER=1
+      export LD_LIBRARY_PATH="$HOME/.cache/teky-libs/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+    uv run --frozen pytest -q "${pytest_marks[@]}" "$@"
+  )
+}
+
+e2e_run() {
+  local base
+  base=$(db_base) || return 1
+  (
+    cd "$1" || exit 1
+    export E2E_DATABASE_URL="$base/$2"
+    export LD_LIBRARY_PATH="$HOME/.cache/teky-libs/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    pnpm e2e
+  )
+}
+
+pip_audit() {
+  local req
+  req=$(mktemp)
+  (cd backend && uv export --frozen --no-emit-project -o "$req" >/dev/null) &&
+    uvx pip-audit --disable-pip --require-hashes -r "$req"
+  local status=$?
+  rm -f "$req"
+  return $status
+}
+
+node_checks() {
+  local dir=$1
+  step "$dir: install" in_dir "$dir" pnpm install --frozen-lockfile --prefer-offline --reporter=silent
+  step "$dir: format:check" in_dir "$dir" pnpm format:check
+  step "$dir: lint" in_dir "$dir" pnpm lint
+  step "$dir: typecheck" in_dir "$dir" pnpm typecheck
+  step "$dir: test" in_dir "$dir" pnpm test
+  [[ $mode == full ]] && step "$dir: build" in_dir "$dir" pnpm build
+}
+
+started=$SECONDS
+
+step "hygiene: forbidden files" scripts/check-forbidden-files.sh --all
+step "hygiene: gitleaks" gitleaks_run
+
+if [[ -n "${why[backend_lint]:-}${why[openapi]:-}${why[backend_full]:-}$test_paths" ]]; then
+  step "backend: uv sync" in_dir backend uv sync --frozen --quiet
+fi
+if [[ -n "${why[backend_lint]:-}" ]]; then
+  step "backend: ruff format --check" in_dir backend uv run --frozen ruff format --check .
+  step "backend: ruff check" in_dir backend uv run --frozen ruff check .
+  step "backend: mypy" in_dir backend uv run --frozen mypy
+fi
+[[ -n "${why[openapi]:-}" ]] && step "backend: check-openapi" scripts/check-openapi.sh
+if [[ -n "${why[backend_full]:-}" ]]; then
+  step "backend: pytest (all${pytest_marks[*]:+, $mode})" pytest_run
+elif [[ -n "$test_paths" ]]; then
+  mapfile -t paths <<<"$test_paths"
+  step "backend: pytest ${paths[*]}" pytest_run "${paths[@]}"
+fi
+
+[[ -n "${why[web]:-}" ]] && node_checks web
+[[ -n "${why[extension]:-}" ]] && node_checks extension
+
+if [[ -n "${why[e2e]:-}" ]]; then
+  [[ -n "${why[web]:-}" ]] || step "web: install" in_dir web pnpm install --frozen-lockfile --prefer-offline --reporter=silent
+  [[ -n "${why[extension]:-}" ]] || step "extension: install" in_dir extension pnpm install --frozen-lockfile --prefer-offline --reporter=silent
+  [[ $mode == full ]] || step "extension: build" in_dir extension pnpm build
+  step "web: e2e" e2e_run web teky_e2e
+  step "extension: e2e" e2e_run extension teky_extension_e2e
+fi
+
+[[ -n "${why[audit_python]:-}" ]] && step "audit: pip-audit" pip_audit
+if [[ -n "${why[audit_node]:-}" ]]; then
+  step "audit: web" in_dir web pnpm audit --audit-level high
+  step "audit: extension" in_dir extension pnpm audit --audit-level high
+fi
+
+if [[ -n "${why[images]:-}" ]]; then
+  step "images: backend" docker buildx build --build-context resume=./resume backend
+  step "images: web" docker buildx build web
+fi
+
+echo
+echo "summary ($((SECONDS - started))s):"
+printf '  %s\n' "${summary[@]}"
+if ((${#failed[@]})); then
+  echo "ci-local: ${#failed[@]} failed" >&2
+  exit 1
+fi
+echo "ci-local: all passed"

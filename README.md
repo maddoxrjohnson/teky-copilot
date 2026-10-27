@@ -360,7 +360,32 @@ missing, and `TEKY_REQUIRE_BROWSER=1` turns a missing browser into a failure, as
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs a hygiene job (gitleaks plus a
 check for local-only files), the backend suite against Postgres with a migration drift check, the
 web and extension checks, both Playwright suites, and the Docker image builds. Separate workflows
-run `pip-audit` and `pnpm audit` and CodeQL on pushes to main, pull requests and a weekly schedule.
+run `pip-audit` and `pnpm audit` and CodeQL. The workflows only start by hand (`workflow_dispatch`);
+the same checks run locally.
+
+### Local CI
+
+[`scripts/ci-local.sh`](scripts/ci-local.sh) runs the CI jobs that the changed files call for, by
+default the working tree and commits since `origin/main` (or pass a range such as `HEAD~3`). It
+prints its plan first and exits nonzero if any check fails. Postgres has to be running, and the
+backend tests use `<name>_test`, derived from `TEKY_DATABASE_URL` in `.env` with the database
+renamed to `teky_fix` (set `TEKY_CI_DB` for another name). A worktree uses the main checkout's
+`.env`.
+
+```sh
+scripts/ci-local.sh --plan     # what would run, and why
+scripts/ci-local.sh            # changed areas; full backend suite only for conftest, config, migrations
+scripts/ci-local.sh --fast     # pre-push: lint, types, tests minus browser/LaTeX ones (a few minutes)
+scripts/ci-local.sh --full     # everything: full suite, builds, both e2e suites, audits, images
+```
+
+A backend change runs ruff, mypy, the OpenAPI drift check and the test packages for the code it
+touched (`src/teky/apply` runs `tests/apply`, `services` runs `tests/services` and `tests/api`).
+Web and extension changes run `format:check`, `lint`, `typecheck` and `test`; builds and e2e wait
+for `--full`. CodeQL has no local equivalent.
+
+`pre-commit install` also installs a pre-push hook that runs `--fast` on the commits being pushed.
+In an emergency, `git push --no-verify` skips it. Run `--full` before merging to `main`.
 
 ## Project layout
 

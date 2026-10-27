@@ -1,11 +1,8 @@
 name: codeql
 
+# Off GitHub (no Actions minutes): scripts/ci-local.sh runs these checks. Run by hand if needed.
 on:
-  push:
-    branches: [main]
-  pull_request:
-  schedule:
-    - cron: "41 5 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
