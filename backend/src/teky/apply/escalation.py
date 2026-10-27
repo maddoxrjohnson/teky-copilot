@@ -68,7 +68,9 @@ _SIGNALS_JS = """() => {
 
 CONFIRMATION = re.compile(
     r"thank(s| you) for (applying|your application|your interest)"
-    r"|application (has been |was )?(submitted|received)"
+    r"|application (has been |was )?(successfully )?(submitted|received)"
+    # IBM: "You have successfully submitted your IBM job application".
+    r"|successfully (submitted|applied)"
     # Any apostrophe, straight or curly.
     r"|we(.ve| have) received your application",
     re.IGNORECASE,

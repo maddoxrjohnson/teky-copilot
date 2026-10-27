@@ -9,6 +9,7 @@ from teky.apply.adapters.base import (
 )
 from teky.apply.adapters.boards import AshbyAdapter, GreenhouseAdapter, LeverAdapter
 from teky.apply.adapters.generic import GenericAdapter
+from teky.apply.adapters.ibm import IbmAdapter, SignIns
 from teky.apply.adapters.workday import Accounts, WorkdayAdapter
 from teky.apply.browser import pause
 
@@ -22,7 +23,9 @@ __all__ = [
     "FillReport",
     "GenericAdapter",
     "GreenhouseAdapter",
+    "IbmAdapter",
     "LeverAdapter",
+    "SignIns",
     "SubmitResult",
     "WorkdayAdapter",
     "adapter_for",
@@ -35,10 +38,19 @@ _BOARDS: tuple[type[GenericAdapter], ...] = (
 )
 
 
-def adapter_for(url: str, *, pace: Pace = pause, accounts: Accounts | None = None) -> Adapter:
+def adapter_for(
+    url: str,
+    *,
+    pace: Pace = pause,
+    accounts: Accounts | None = None,
+    sign_ins: SignIns | None = None,
+) -> Adapter:
     """The adapter for the board hosting `url`, or the generic one for anything else.
-    `accounts` is where Workday accounts are kept; without it Workday stops at its sign-in."""
+    `accounts` is where Workday accounts are kept; without it Workday stops at its sign-in.
+    `sign_ins` holds the Google login IBM is reached with."""
     if WorkdayAdapter.matches(url):
         return WorkdayAdapter(pace=pace, accounts=accounts)
+    if IbmAdapter.matches(url):
+        return IbmAdapter(pace=pace, sign_ins=sign_ins)
     board = next((b for b in _BOARDS if b.matches(url)), GenericAdapter)
     return board(pace=pace)

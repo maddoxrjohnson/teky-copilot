@@ -7,9 +7,12 @@ from pathlib import Path
 import uvicorn
 from alembic import command
 from alembic.config import Config
+from playwright.async_api import async_playwright
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
+from teky.apply.browser import has_display
+from teky.apply.sign_in import SIGN_IN_WAIT_S, google_sign_in, sign_in_window
 from teky.config import Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
 from teky.ingest.gmail import GmailAuthError, run_consent_flow, save_credentials
@@ -18,6 +21,7 @@ from teky.resume.models import load_master
 from teky.resume.render import render
 from teky.services.demo import DemoRefused, seed_demo
 from teky.services.descriptions import repair_platform_applications
+from teky.services.sign_ins import SignInStore
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 
@@ -36,6 +40,10 @@ def main() -> None:
     render_resume.add_argument("--template", type=Path, default=settings.resume_template)
     auth = sub.add_parser("auth", help="connect the Gmail account teky reads and sends from")
     auth.add_argument("provider", choices=["gmail"])
+    sign_in = sub.add_parser(
+        "sign-in", help="sign in once in a window, for sites Teky reaches through that login"
+    )
+    sign_in.add_argument("provider", choices=["google"])
     sub.add_parser("seed-demo", help="fill the database with fictional demo data")
     demo = sub.add_parser("demo", help="serve the API on fictional data, in a database of its own")
     demo.add_argument("--port", type=int, default=8000)
@@ -61,6 +69,8 @@ def main() -> None:
         sys.stdout.write(render(load_master(args.master), None, args.template))
     elif args.command == "auth":
         asyncio.run(_auth_gmail(settings))
+    elif args.command == "sign-in":
+        asyncio.run(_sign_in_google(settings))
     elif args.command == "seed-demo":
         asyncio.run(_seed_demo(settings))
     elif args.command == "demo":
@@ -91,6 +101,28 @@ async def _auth_gmail(settings: Settings) -> None:
     finally:
         await engine.dispose()
     sys.stdout.write("Gmail connected.\n")
+
+
+async def _sign_in_google(settings: Settings) -> None:
+    if settings.demo:
+        sys.exit("teky: demo mode never signs in anywhere")
+    if not has_display():
+        sys.exit("teky: this needs a window on the screen to sign in with")
+    try:
+        store = SignInStore(settings.sign_ins_dir, TokenCipher(settings))
+    except TokenStoreError as exc:
+        sys.exit(f"teky: {exc}")
+    sys.stdout.write("Sign in to Google in the window that opens. It closes by itself after.\n")
+    async with async_playwright() as playwright:
+        browser = await sign_in_window(playwright)
+        try:
+            cookies = await google_sign_in(await browser.new_context(), timeout_s=SIGN_IN_WAIT_S)
+        finally:
+            await browser.close()
+    if not cookies:
+        sys.exit("teky: the sign-in didn't finish; nothing was saved")
+    store.save("google", cookies)
+    sys.stdout.write("Google sign-in saved.\n")
 
 
 async def _seed_demo(settings: Settings) -> None:
@@ -163,11 +195,17 @@ async def _rotate_secrets(settings: Settings) -> None:
         sys.exit(f"teky: {exc}; nothing was changed")
     finally:
         await engine.dispose()
+    try:
+        sign_ins = SignInStore(settings.sign_ins_dir, cipher).rotate()
+    except TokenStoreError as exc:
+        sys.exit(f"teky: kept sign-ins: {exc}; run `teky sign-in google` again")
     tokens = "" if rotated.tokens == 1 else "s"
     passwords = "" if rotated.passwords == 1 else "s"
+    logins = "" if sign_ins == 1 else "s"
     sys.stdout.write(
-        f"Re-encrypted {rotated.tokens} stored token{tokens} and {rotated.passwords} ATS "
-        f"password{passwords}. TEKY_PREVIOUS_SECRET_KEY can go now.\n"
+        f"Re-encrypted {rotated.tokens} stored token{tokens}, {rotated.passwords} ATS "
+        f"password{passwords} and {sign_ins} kept sign-in{logins}. TEKY_PREVIOUS_SECRET_KEY "
+        "can go now.\n"
     )
 
 

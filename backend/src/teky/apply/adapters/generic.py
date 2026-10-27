@@ -121,7 +121,7 @@ _FORM_CONTROLS = ", ".join(
     f"{c}:not([type=search], [role=search] *, [type=hidden]):visible"
     for c in ("input", "textarea", "select")
 )
-_FILLABLE = (
+FILLABLE = (
     "input:not([type=hidden], [type=submit], [type=button], [type=reset], [type=image]):visible,"
     " select:visible, textarea:visible"
 )
@@ -218,7 +218,7 @@ class GenericAdapter:
 
     async def _closed(self, page: Page) -> bool:
         # A form still on the page means the wording is about some other posting.
-        if await page.locator(_FILLABLE).count():
+        if await page.locator(FILLABLE).count():
             return False
         return bool(CLOSED_POSTING.search(await page.locator("body").inner_text()))
 

@@ -142,7 +142,9 @@ async def test_rotate_reencrypts_stored_tokens(
 
     await asyncio.to_thread(main)
 
-    assert capsys.readouterr().out.startswith("Re-encrypted 1 stored token and 1 ATS password.")
+    assert capsys.readouterr().out.startswith(
+        "Re-encrypted 1 stored token, 1 ATS password and 0 kept sign-ins."
+    )
     only_new = new.model_copy(update={"previous_secret_key": None})
     async with committed() as session:
         assert await load_token(session, TokenCipher(only_new), "gmail") == "refresh"

@@ -244,6 +244,9 @@ def _job_answer(field: FormField, label: str, number: int, held: list[Job]) -> A
     said = " ".join([label, *map(norm, field.options)])
     if field.kind == "checkbox" and _is(said, "currently work here", "current", "currently"):
         return _ticked(field, job.current, why)
+    # IBM asks "Is current position?" with a Yes/No dropdown.
+    if field.is_choice and _is(norm(field.label), "current position", "currently work here"):
+        return _answer(field, "Yes" if job.current else "No", source="resume", why=why)
     if job.current and _is(label, "to", "end date", "end"):
         return Unanswered(field_key=field.key, reason="it's the current job")
     parts: list[tuple[tuple[str, ...], str | None]] = [
@@ -264,7 +267,7 @@ _BACHELOR = ("Bachelor's Degree", "Bachelor's", "Bachelors", "Bachelor of Scienc
 _MASTER = ("Master's Degree", "Master's", "Masters", "Master of Science", "MS", "M.S.")
 
 
-def _degree_aliases(degree: str) -> tuple[str, ...]:
+def degree_aliases(degree: str) -> tuple[str, ...]:
     text = norm(degree)
     if re.match(r"(b s|bs|b a|ba|bachelor)\b", text):
         return _BACHELOR
@@ -281,7 +284,7 @@ def _school_answer(
     gpa = _is(label, "gpa", "overall result", "grade average", "grade point average")
     if gpa and school.gpa_only_when_required and not field.required:
         return Unanswered(field_key=field.key, reason="the GPA is given only where it's required")
-    degree = _degree_aliases(school.degree)
+    degree = degree_aliases(school.degree)
     # Each part: the words that ask for it, its value, and other ways an option may spell it.
     parts: list[tuple[tuple[str, ...], str | None, tuple[str, ...]]] = [
         (

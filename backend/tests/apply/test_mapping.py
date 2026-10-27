@@ -439,3 +439,50 @@ def test_not_a_veteran_is_never_a_veteran_who_isnt_protected(
     )
     assert profile.eeo.veteran == "not_veteran"
     assert answer(f, profile, master).value == "I am not a veteran"
+
+
+@pytest.mark.parametrize(("hispanic", "expected"), [("no", "Non-Hispanic"), ("yes", "Hispanic")])
+def test_ibms_ethnicity_is_the_hispanic_question(
+    profile: Profile, master: MasterResume, hispanic: str, expected: str
+) -> None:
+    sharing = profile.model_copy(update={"eeo": EEO(hispanic_latino=hispanic, race="white")})  # type: ignore[arg-type]
+    f = field("Ethnicity", "radio", ["Hispanic", "Non-Hispanic"])
+    assert answer(f, sharing, master).value == expected
+
+
+@pytest.mark.parametrize("label", ["Are you a veteran?", "Are you a protected veteran?"])
+def test_ibms_yes_no_veteran_questions(profile: Profile, master: MasterResume, label: str) -> None:
+    f = field(label, "radio", ["I do not wish to answer", "No", "Yes"])
+    assert profile.eeo.veteran == "not_veteran"
+    assert answer(f, profile, master).value == "No"
+
+
+def test_non_veteran_in_a_veteran_status_list(profile: Profile, master: MasterResume) -> None:
+    f = field(
+        "Veteran status",
+        "combobox",
+        ["Armed forces service medal veteran", "Newly separated veteran", "Non-Veteran"],
+    )
+    assert answer(f, profile, master).value == "Non-Veteran"
+
+
+def test_education_questions_ibm_asks(profile: Profile, master: MasterResume) -> None:
+    attended = field(
+        "Attended university or higher education degree program?", "radio", ["Yes", "No"]
+    )
+    assert answer(attended, profile, master).value == "Yes"
+    level = field(
+        "Degree obtained or currently in progress",
+        "combobox",
+        ["Associate's Degree/College Diploma", "Bachelor's Degree", "Master's Degree"],
+    )
+    assert answer(level, profile, master).value == "Bachelor's Degree"
+    school = field(
+        "Please select the university or higher-education institution where you obtained or "
+        "are pursuing your degree",
+        "combobox",
+    )
+    assert answer(school, profile, master).value == profile.education.school  # type: ignore[union-attr]
+    assert answer(
+        field("Study/Specialization of Degree obtained", "combobox"), profile, master
+    ).value == ("Computer Science")

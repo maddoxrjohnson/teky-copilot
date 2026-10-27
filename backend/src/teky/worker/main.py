@@ -62,6 +62,7 @@ from teky.services.ingestion import (
     run_ingestion,
 )
 from teky.services.notifications import batch_window, has_due, open_notifier, schedule_digest
+from teky.services.sign_ins import SignInStore
 from teky.services.tailoring import tailor_application
 from teky.worker.queue import enqueue_prepare, enqueue_submit, enqueue_suggest_outreach
 
@@ -156,18 +157,24 @@ def _verify_source(ctx: dict[str, Any]) -> applying.VerifySource:
 
 
 def _adapters(ctx: dict[str, Any]) -> AdapterFor:
-    """Adapters that can make and use Workday accounts, when there's a key to keep their
-    passwords with and a profile email to make them for."""
+    """Adapters that can make and use Workday accounts and kept sign-ins (IBM's Google login),
+    when there's a key to keep them with and, for Workday, a profile email to make them for."""
     settings = ctx["settings"]
     accounts: Accounts | None
     try:
+        cipher = TokenCipher(settings)
+    except TokenStoreError as exc:
+        log.warning("worker.no_ats_accounts", error=str(exc))
+        return functools.partial(adapter_for, accounts=None)
+    sign_ins = SignInStore(settings.sign_ins_dir, cipher)
+    try:
         accounts = AccountStore(
-            ctx["sessionmaker"], TokenCipher(settings), load_profile(settings.profile_path).email
+            ctx["sessionmaker"], cipher, load_profile(settings.profile_path).email
         )
-    except (TokenStoreError, ProfileError) as exc:
+    except ProfileError as exc:
         log.warning("worker.no_ats_accounts", error=str(exc))
         accounts = None
-    return functools.partial(adapter_for, accounts=accounts)
+    return functools.partial(adapter_for, accounts=accounts, sign_ins=sign_ins)
 
 
 def _preferences(settings: Settings, event: str) -> Preferences | None:

@@ -72,6 +72,17 @@ def test_a_job_held_twice_is_two_entries(profile: Profile, master: MasterResume)
     second = "Work Experience 2"
     current = field("I currently work here", second, "checkbox", ["I currently work here"])
     assert value(current, split, master) == ["I currently work here"]
+    # IBM asks with a Yes/No dropdown.
+    asked = field("Is current position?", second, "combobox", ["Yes", "No"])
+    assert value(asked, split, master) == "Yes"
+    assert (
+        value(
+            field("Is current position?", "Work Experience 1", "combobox", ["Yes", "No"]),
+            split,
+            master,
+        )
+        == "No"
+    )
     assert isinstance(entry_answer(field("To", second, "date"), split, master), Unanswered)
     assert wanted(split, master)["Work Experience"] == 2
 

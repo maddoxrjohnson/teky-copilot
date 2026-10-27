@@ -107,3 +107,22 @@ async def test_the_newest_verification_mail_is_used() -> None:
     assert link is not None
     assert "abc123" in link
     assert "from:(myworkday.com OR myworkdayjobs.com)" in mailbox.queries[0]
+
+
+IBM_MAIL = (
+    "IBM verify code Please use the following verification code: V5331-482913 "
+    "You can only use it once and it will expire after 20min."
+)
+
+
+def test_ibm_wants_only_the_digits_after_the_prefix_it_shows() -> None:
+    assert verification_in(IBM_MAIL, "", "login.ibm.com") == "482913"
+    assert verification_in("", f"<p>{IBM_MAIL}</p>", "login.ibm.com") == "482913"
+    # A Workday-style code is not IBM's.
+    assert verification_in("Your verification code is: 482913", "", "login.ibm.com") is None
+
+
+async def test_ibm_codes_are_read_from_ibm_mail() -> None:
+    mailbox = FakeMailbox(mail("Verify your identity", IBM_MAIL))
+    assert await wait_for_verification(mailbox, "login.ibm.com", CLICKED, timeout_s=0) == "482913"
+    assert "from:(iam.ibm.com)" in mailbox.queries[0]

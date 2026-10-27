@@ -31,6 +31,7 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
             "database_url": test_url.render_as_string(hide_password=False),
             # The API only serves files from here, and every test's tmp_path is inside it.
             "artifacts_dir": tmp_path_factory.getbasetemp(),
+            "sign_ins_dir": tmp_path_factory.mktemp("sign-ins"),
         }
     )
 

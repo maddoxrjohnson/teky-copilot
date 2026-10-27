@@ -77,13 +77,24 @@ _VERIFY_CODE = re.compile(
 )
 
 
-def verification_query(since: datetime) -> str:
+# IBMid's sign-in code: "Please use the following verification code: V5331-123456". The
+# page shows the "V5331-" part itself and wants only the digits after it.
+IBM_TENANT = "login.ibm.com"
+IBM_SENDERS = ("iam.ibm.com",)
+_IBM_CODE = re.compile(r"\b[A-Z]\d{4}-(\d{6})\b")
+
+
+def verification_query(since: datetime, tenant: str = "") -> str:
     after = int((since - SLACK).timestamp())
-    return f"after:{after} from:({' OR '.join(WORKDAY_SENDERS)})"
+    senders = IBM_SENDERS if tenant == IBM_TENANT else WORKDAY_SENDERS
+    return f"after:{after} from:({' OR '.join(senders)})"
 
 
 def verification_in(text: str, markup: str, tenant: str) -> str | None:
     """The link back to the tenant's own site that confirms the address, or else a code."""
+    if tenant == IBM_TENANT:
+        match = _IBM_CODE.search(text or _TAGS.sub(" ", markup))
+        return str(match.group(1)) if match else None
     host = tenant.split("/", maxsplit=1)[0]
     for raw in _LINK.findall(html.unescape(f"{markup} {text}")):
         url = str(raw).rstrip(").,;")
@@ -102,15 +113,16 @@ async def wait_for_verification(
     timeout_s: float = 120.0,
     poll_s: float = 10.0,
 ) -> str | None:
-    """The newest confirmation link (or code) Workday sent for this tenant since `since`."""
+    """The newest confirmation link (or code) Workday sent for this tenant since `since`, or
+    the code IBMid sent to finish signing in."""
 
     def find(_: str, text: str, markup: str) -> str | None:
         return verification_in(text, markup, tenant)
 
     found = await _wait(
-        mailbox, verification_query(since), since, find, timeout_s=timeout_s, poll_s=poll_s
+        mailbox, verification_query(since, tenant), since, find, timeout_s=timeout_s, poll_s=poll_s
     )
-    log.info("apply.workday_verification", tenant=tenant, found=found is not None)
+    log.info("apply.email_verification", tenant=tenant, found=found is not None)
     return found
 
 

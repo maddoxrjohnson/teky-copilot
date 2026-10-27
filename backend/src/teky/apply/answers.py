@@ -7,7 +7,7 @@ from typing import Literal
 
 from rapidfuzz import fuzz
 
-from teky.apply.entries import entry_answer
+from teky.apply.entries import degree_aliases, entry_answer
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer, Profile, ProfileEducation, Schema, resolve_education
 from teky.apply.sheet import (
@@ -152,6 +152,9 @@ def _education(attr: str) -> Callable[[_Context, FormField], _Fact]:
             return _Fact(None, missing=f"neither the profile nor the resume gives a {attr}")
         if attr == "graduation" and field.kind != "date":
             value = str(value.year) if _has(norm(field.label), ("year",)) else f"{value:%B %Y}"
+        # "B.S. in Computer Science" is "Bachelor's Degree" in a list of degree levels.
+        if attr == "degree" and isinstance(value, str):
+            return _Fact(value, source, aliases=degree_aliases(value))
         return _Fact(value, source)
 
     return resolve
@@ -292,7 +295,22 @@ RULES: tuple[_Rule, ...] = (
         _education("graduation"),
     ),
     _Rule(("gpa", "grade point average"), _education("gpa")),
-    _Rule(("major", "field of study", "discipline", "area of study"), _education("major")),
+    _Rule(
+        ("major", "field of study", "discipline", "area of study", "specialization"),
+        _education("major"),
+    ),
+    # IBM: "Attended university or higher education degree program?", Yes or No.
+    _Rule(
+        ("attended university", "attended college", "attended a university"),
+        lambda ctx, _: _Fact(True) if ctx.education else _Fact(None, missing="no education"),
+        choices=True,
+    ),
+    # IBM: "Please select the university or higher-education institution where you ... degree".
+    _Rule(
+        ("higher education institution", "institution where you"),
+        _education("school"),
+        choices=True,
+    ),
     _Rule(("degree",), _education("degree"), choices=True),
     _Rule(("school", "university", "college", "institution"), _education("school"), choices=True),
     _Rule(
@@ -321,7 +339,11 @@ _EEO_OPTIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
         "female": (("female", "woman"), ()),
         "non_binary": (("non binary", "nonbinary", "genderqueer"), ()),
     },
-    "hispanic_latino": {"yes": (("yes",), ()), "no": (("no",), ())},
+    # Yes/No, or IBM's "Ethnicity: Hispanic / Non-Hispanic".
+    "hispanic_latino": {
+        "yes": (("yes", "hispanic", "latino", "hispanic or latino"), ("non", "not")),
+        "no": (("no", "non hispanic", "not hispanic", "not hispanic or latino"), ()),
+    },
     "race": {
         "american_indian": (("american indian", "alaska native"), ()),
         "asian": (("asian",), ()),
@@ -334,11 +356,15 @@ _EEO_OPTIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
     },
     "veteran": {
         # "I identify as a veteran, just not a protected veteran" is a veteran all the same.
-        "not_veteran": (("not a protected veteran", "not a veteran", "i am not"), ("identify as",)),
+        "not_veteran": (
+            ("not a protected veteran", "not a veteran", "i am not", "non veteran"),
+            ("identify as",),
+        ),
         "protected_veteran": (("protected veteran", "identify as one or more"), ("not",)),
     },
     "disability": {"yes": (("yes",), ()), "no": (("no",), ())},
 }
+_ASKS_VETERAN = ("are you a veteran", "are you a protected veteran")
 _EEO_QUESTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("gender", ("gender", "sex", "gender identity")),
     ("hispanic_latino", ("hispanic", "latino", "latinx")),
@@ -353,13 +379,20 @@ def _eeo_answer(field: FormField, profile: Profile) -> Answer | Unanswered | Non
     attr = next((a for a, phrases in _EEO_QUESTIONS if _has(label, phrases)), None)
     if attr is None or not field.is_choice:
         return None
+    # "Ethnicity" offering only Hispanic and Non-Hispanic asks the Hispanic question.
+    if attr == "race" and all(_has(norm(o), ("hispanic", "latino")) for o in field.options):
+        attr = "hispanic_latino"
+    choice: str = getattr(profile.eeo, attr)
+    options = _EEO_OPTIONS[attr]
+    if attr == "veteran" and _has(label, _ASKS_VETERAN):
+        # IBM asks "Are you a veteran?" and "Are you a protected veteran?" with Yes and No.
+        options = {"not_veteran": (("no",), ()), "protected_veteran": (("yes",), ())}
     # "I am a spouse of someone who served in the U.S. Military", answered Yes or No, isn't the
     # veteran question: that one's options say "protected veteran" and the like.
-    known = [p for phrases, _ in _EEO_OPTIONS[attr].values() for p in phrases]
+    known = [p for phrases, _ in options.values() for p in phrases]
     if not any(_has(norm(o), known) for o in field.options):
         return None
-    choice: str = getattr(profile.eeo, attr)
-    phrases, excluded = (_DECLINE, ()) if choice == "decline" else _EEO_OPTIONS[attr][choice]
+    phrases, excluded = (_DECLINE, ()) if choice == "decline" else options[choice]
     fitting = [o for o in field.options if _has(norm(o), phrases) and not _has(norm(o), excluded)]
     option = next((o for o in fitting if norm(o) in phrases), fitting[0] if fitting else None)
     if option is None:
