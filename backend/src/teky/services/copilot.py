@@ -9,7 +9,7 @@ import hashlib
 import re
 import secrets
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -24,7 +24,7 @@ from sqlalchemy.orm import selectinload
 from teky.apply.answers import map_answers
 from teky.apply.form import FormField
 from teky.apply.profile import load_profile
-from teky.apply.sheet import AnswerSheet, Documents, JobContext
+from teky.apply.sheet import Answer, AnswerSheet, Documents, JobContext
 from teky.config import Settings
 from teky.db.models import (
     Application,
@@ -48,6 +48,7 @@ from teky.domain.outreach import OutreachStatus
 from teky.ingest.parsers import hiringcafe
 from teky.llm.base import LLM, LLMError
 from teky.resume.models import load_master
+from teky.services.applying import form_sheet, get_prepared
 from teky.services.descriptions import waiting_for_description
 from teky.services.events import record_event
 from teky.services.workflow import transition_application, transition_outreach
@@ -294,7 +295,11 @@ async def answer_fields(
     settings: Settings,
     llm: LLM | None,
     pairing_id: uuid.UUID,
+    reviewed: Mapping[str, Answer] | None = None,
 ) -> AnswerSheet:
+    """`reviewed`: what the user approved on the dashboard for an ATS application sent here
+    (`reviewed_answers`), kept for each field the page they have open still has."""
+    reviewed = reviewed or {}
     profile = load_profile(settings.profile_path)
     master = load_master(settings.resume_path) if settings.resume_path.is_file() else None
     job = queued.job
@@ -303,9 +308,12 @@ async def answer_fields(
     )
     documents = Documents(resume=Path(queued.pdf_path) if queued.pdf_path else None)
 
+    kept = [reviewed[f.key] for f in fields if f.key in reviewed]
+    fresh = [f for f in fields if f.key not in reviewed]
+
     async def answer(with_llm: LLM | None) -> AnswerSheet:
         return await map_answers(
-            fields,
+            fresh,
             profile,
             master=master,
             documents=documents,
@@ -320,6 +328,7 @@ async def answer_fields(
         # The user is looking at the form right now; the profile's answers still help.
         log.exception("copilot.llm_failed", application_id=str(queued.app.id))
         sheet = await answer(None)
+    sheet = AnswerSheet(answers=[*kept, *sheet.answers], unanswered=sheet.unanswered)
     record_event(
         session,
         EntityType.APPLICATION,
@@ -333,6 +342,32 @@ async def answer_fields(
         },
     )
     return sheet
+
+
+async def reviewed_answers(session: AsyncSession, application_id: uuid.UUID) -> dict[str, Answer]:
+    prepared = await get_prepared(session, application_id)
+    return {a.field_key: a for a in form_sheet(prepared).answers} if prepared else {}
+
+
+async def send_to_chrome(session: AsyncSession, app: Application) -> Application:
+    """A stuck ATS application handed to the extension, for the user to finish in their own
+    Chrome: for a site whose CAPTCHA keeps turning Teky's window away."""
+    await session.refresh(app, with_for_update=True)
+    stuck = app.status is ApplicationStatus.NEEDS_HUMAN and app.submitted_at is None
+    if app.channel is not ApplicationChannel.ATS or not stuck:
+        raise NotQueued(
+            f"application {app.id} is a {app.status} {app.channel} one, not a stuck form"
+        )
+    app.channel = ApplicationChannel.COPILOT
+    record_event(session, EntityType.APPLICATION, app.id, "sent_to_chrome", {})
+    await transition_application(
+        session,
+        app,
+        ApplicationStatus.APPROVED,
+        reason="sent to the user's Chrome to finish with the extension",
+        actor="human",
+    )
+    return app
 
 
 async def confirm_submitted(

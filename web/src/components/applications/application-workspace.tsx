@@ -4,6 +4,7 @@ import {
   AppWindowIcon,
   ArrowLeftIcon,
   FileTextIcon,
+  GlobeIcon,
   MailCheckIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -23,7 +24,12 @@ import { ApiError, apiUrl } from "@/lib/api/client";
 import { canHandOff, canWithdraw } from "@/lib/application-actions";
 import { formatDate, formatDateTime } from "@/lib/format";
 import type { Application } from "@/lib/api/types";
-import { useApplication, useHandoffApplication, usePreparedForm } from "@/lib/queries/applications";
+import {
+  useApplication,
+  useFinishInChrome,
+  useHandoffApplication,
+  usePreparedForm,
+} from "@/lib/queries/applications";
 import { useEvents } from "@/lib/queries/events";
 import { useJob } from "@/lib/queries/jobs";
 
@@ -43,9 +49,24 @@ function StuckFormAction({ application }: { application: Application }) {
   const prepared = usePreparedForm(application.id);
   if (prepared.data === undefined) return null;
   return prepared.data ? (
-    <HandoffButton application={application} />
+    <span className="flex flex-wrap items-start justify-end gap-2">
+      <ChromeButton application={application} />
+      <HandoffButton application={application} />
+    </span>
   ) : (
     <PrepareButton application={application} label="Fill in the form" />
+  );
+}
+
+/** For a site whose CAPTCHA turns Teky's window away: the extension fills it in the user's own
+ * Chrome instead. */
+function ChromeButton({ application }: { application: Application }) {
+  const chrome = useFinishInChrome(application.id);
+  return (
+    <Button size="sm" variant="outline" onClick={() => chrome.mutate()} disabled={chrome.isPending}>
+      <GlobeIcon aria-hidden />
+      Finish in my Chrome
+    </Button>
   );
 }
 

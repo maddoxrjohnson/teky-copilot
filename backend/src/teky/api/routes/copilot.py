@@ -262,10 +262,17 @@ async def answers(
     body: AnswersRequest,
 ) -> AnswersOut:
     item = await copilot.queued_application(session, application_id)
+    reviewed = await copilot.reviewed_answers(session, application_id)
     # The smart model can take a while; no transaction or connection waits on it.
     await session.commit()
     sheet = await copilot.answer_fields(
-        session, item, body.fields, settings=settings, llm=llm, pairing_id=pairing.id
+        session,
+        item,
+        body.fields,
+        settings=settings,
+        llm=llm,
+        pairing_id=pairing.id,
+        reviewed=reviewed,
     )
     return AnswersOut(answers=sheet.answers, unanswered=sheet.unanswered)
 

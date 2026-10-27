@@ -39,6 +39,7 @@ from teky.services.applying import (
     get_prepared,
     missing_required,
 )
+from teky.services.copilot import NotQueued, send_to_chrome
 from teky.services.descriptions import NeedsDescription
 from teky.services.workflow import (
     channel_for,
@@ -144,6 +145,20 @@ async def post_handoff(
         raise Conflict("Teky can't open a window on this machine's screen")
     queued = await enqueue_handoff(queue, app.id)
     return HandoffQueued(application_id=app.id, queued=queued)
+
+
+@router.post("/{application_id}/chrome")
+async def post_chrome(session: SessionDep, application_id: uuid.UUID) -> ApplicationOut:
+    """Hand a stuck form to the Chrome extension, for the user to finish in their own browser
+    where a site's CAPTCHA doesn't turn them away."""
+    app = await get_or_404(session, Application, application_id)
+    if clicked := already_clicked(app):
+        raise Conflict(clicked)
+    try:
+        await send_to_chrome(session, app)
+    except NotQueued as exc:
+        raise Conflict(str(exc)) from exc
+    return await _out(session, app.id)
 
 
 @router.patch("/{application_id}/outcome")

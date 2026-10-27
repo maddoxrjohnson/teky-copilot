@@ -462,6 +462,34 @@ describe("ApplicationWorkspace", () => {
     expect(await screen.findByText("Opening a window on your screen")).toBeInTheDocument();
   });
 
+  it("sends a stuck form to the Chrome extension", async () => {
+    const { application } = seed({
+      status: "needs_human",
+      failure_reason: "a CAPTCHA came up after clicking submit, so it didn't go through",
+    });
+    let sent: string | undefined;
+    server.use(
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        makePreparedForm({ application_id: application.id }),
+      ),
+      mockApi.post("/api/applications/{application_id}/chrome", ({ params }) => {
+        sent = String(params.application_id);
+        return {
+          ...application,
+          status: "approved" as const,
+          channel: "copilot" as const,
+          failure_reason: null,
+        };
+      }),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Finish in my Chrome" }));
+
+    await waitFor(() => expect(sent).toBe(application.id));
+    expect(await screen.findByText("Ready in your Chrome")).toBeInTheDocument();
+  });
+
   it("fills the form in first when there's none to finish in a window", async () => {
     const { application } = seed({
       status: "needs_human",

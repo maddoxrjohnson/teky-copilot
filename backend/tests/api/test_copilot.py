@@ -23,6 +23,7 @@ from teky.db.models import (
     CopilotPairing,
     Job,
     OutreachDraft,
+    PreparedForm,
     ResumeVersion,
 )
 from teky.domain.applications import ApplicationStatus
@@ -1531,3 +1532,81 @@ async def test_a_rebound_host_is_refused(client: httpx.AsyncClient, host: str) -
 @pytest.mark.parametrize("host", ["localhost:8000", "127.0.0.1:8000", "[::1]:8000"])
 async def test_loopback_hosts_are_served(client: httpx.AsyncClient, host: str) -> None:
     assert (await client.get("/health", headers={"Host": host})).status_code == 200
+
+
+class TestFinishingInChrome:
+    async def stuck(self, db: AsyncSession, tmp_path: Path) -> Application:
+        """An ATS application whose form Teky prepared but a site's CAPTCHA keeps stopping."""
+        app = await make_application(db, status=ApplicationStatus.TAILORED)
+        await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN)
+        db.add(
+            PreparedForm(
+                application_id=app.id,
+                resume_version_id=app.resume_version_id,
+                adapter="generic",
+                form_url="https://acme.recruitee.com/o/engineer",
+                fields=FIELDS,
+                answers=[
+                    {
+                        "field_key": "#why",
+                        "value": "The reviewed answer.",
+                        "source": "human",
+                        "confidence": 1.0,
+                    }
+                ],
+                unanswered=[],
+                blockers=[],
+                fill_report=[],
+                screenshot_path=str(tmp_path / "prepared.png"),
+                prepared_at=datetime.now(UTC),
+            )
+        )
+        await db.flush()
+        return app
+
+    async def test_a_stuck_form_joins_the_extensions_queue(
+        self,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        tmp_path: Path,
+        llm: FakeLLM,
+    ) -> None:
+        app = await self.stuck(db, tmp_path)
+
+        resp = await client.post(f"/api/applications/{app.id}/chrome")
+
+        assert resp.status_code == 200
+        assert (resp.json()["status"], resp.json()["channel"]) == ("approved", "copilot")
+        queue = await client.get("/api/copilot/queue", headers=auth(token))
+        assert [q["application_id"] for q in queue.json()] == [str(app.id)]
+        # The answers reviewed on the dashboard go to the page; only the rest is worked out.
+        llm.add(DraftAnswers, DraftAnswers(answers=[]))
+        answers = await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": FIELDS},
+        )
+        by_key = {a["field_key"]: a for a in answers.json()["answers"]}
+        assert by_key["#why"]["value"] == "The reviewed answer."
+        assert by_key["#first"]["value"] == "Jordan"
+        [call] = llm.calls_for(DraftAnswers)
+        assert "Why do you want to work here?" not in call.messages[0]["content"]
+
+    async def test_only_a_stuck_ats_form_that_was_never_clicked_goes(
+        self, client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+    ) -> None:
+        in_review = await make_application(db, status=ApplicationStatus.PENDING_REVIEW)
+        clicked = await self.stuck(db, tmp_path)
+        clicked.applied_at = datetime.now(UTC)
+        await db.flush()
+
+        assert (await client.post(f"/api/applications/{in_review.id}/chrome")).status_code == 409
+        resp = await client.post(f"/api/applications/{clicked.id}/chrome")
+        assert resp.status_code == 409
+        assert "submit was already clicked" in resp.json()["detail"]
+        await db.refresh(clicked)
+        assert (clicked.status, clicked.channel) == (
+            ApplicationStatus.NEEDS_HUMAN,
+            ApplicationChannel.ATS,
+        )

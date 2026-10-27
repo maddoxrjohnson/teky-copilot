@@ -311,6 +311,29 @@ export function useHandoffApplication() {
   );
 }
 
+/** Hand a stuck form to the Chrome extension, to finish in the user's own browser. */
+export function useFinishInChrome(id: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.POST("/api/applications/{application_id}/chrome", {
+          params: { path: { application_id: id } },
+        }),
+      ),
+    onSuccess: (application) => {
+      queryClient.setQueryData(queryKeys.applications.detail(id), application);
+      toast.success("Ready in your Chrome", {
+        description:
+          "Open the posting in Chrome and click the Teky extension to fill it. Solve the CAPTCHA and submit there yourself.",
+      });
+    },
+    onError: (error) => toast.error("Could not send it to Chrome", { description: error.message }),
+    onSettled: () => invalidateApplication(queryClient, id),
+  });
+}
+
 /** Take an application back; Teky never counts a withdrawn one against applying again. */
 export function useWithdrawApplication(id: string) {
   const queryClient = useQueryClient();
