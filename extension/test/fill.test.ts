@@ -261,4 +261,26 @@ describe("fill", () => {
       "Kept what's there · Teky has: Python",
     ]);
   });
+
+  it("fills a phone box that only holds its dialing code, keeping the code in front", () => {
+    // Recruitee's phone box starts at "+1"; typed over, it reads the rest as a new number.
+    document.body.innerHTML = `
+      <form>
+        <label for="phone">Phone number</label><input id="phone" type="tel" value="+1" />
+        <label for="work">Work phone</label><input id="work" type="tel" value="+1 540 555 0100" />
+      </form>`;
+    const found = scan();
+
+    const summary = fill(
+      found.fields,
+      sheet([answer("#phone", "(555) 555-0100"), answer("#work", "(555) 555-0100")]),
+      null,
+      found,
+    );
+
+    expect(summary.filled).toBe(1);
+    expect($<HTMLInputElement>("#phone").value).toBe("+1 (555) 555-0100");
+    // A whole number already there is the user's.
+    expect($<HTMLInputElement>("#work").value).toBe("+1 540 555 0100");
+  });
 });

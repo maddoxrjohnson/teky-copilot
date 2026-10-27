@@ -68,6 +68,15 @@ function outlineTarget(elements: Element[], field: FormField): HTMLElement | nul
   return first;
 }
 
+// Recruitee's phone box starts out holding the country's dialing code ("+1"); that alone is
+// still an empty box, not something the user typed.
+const DIAL_CODE = /^\+\d{1,4}$/;
+
+function onlyDialCode(field: FormField, now: FormField["current_value"]): string | null {
+  const shown = typeof now === "string" ? now.trim() : "";
+  return field.kind === "tel" && DIAL_CODE.test(shown) ? shown : null;
+}
+
 const SOURCE_NAMES: Record<Answer["source"], string> = {
   profile: "profile",
   resume: "resume",
@@ -103,7 +112,8 @@ function apply(
   const skip = (text: string): Outcome => ({ tone: "warn", text, filled: false });
 
   if (!first) return skip("Couldn't find this field");
-  if (hasValue(now)) {
+  const dialCode = onlyDialCode(field, now);
+  if (hasValue(now) && !dialCode) {
     return sameValue(now, answer.value)
       ? { tone: "ok", text: "Already filled", filled: false }
       : skip(`Kept what's there · Teky has: ${asText(answer.value) || "a file"}`);
@@ -152,7 +162,9 @@ function apply(
       if (!(first instanceof HTMLInputElement || first instanceof HTMLTextAreaElement)) {
         return skip("Fill this yourself");
       }
-      setValue(first, asText(answer.value));
+      const text = asText(answer.value);
+      // The code stays in front: typed over, the box reads the rest as a new international number.
+      setValue(first, dialCode && !text.trimStart().startsWith("+") ? `${dialCode} ${text}` : text);
       return done();
     }
   }
