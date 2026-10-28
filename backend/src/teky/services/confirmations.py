@@ -1,8 +1,9 @@
 """Confirming a submit from the ATS's own "thanks for applying" email.
 
-For the submits Teky couldn't watch go through: a CAPTCHA came up after the click, or the user
-finished the form in a window of their own. Only those applications are looked up, and only mail
-from the ATS senders (or the company's own domain) naming the company is read.
+For the submits Teky couldn't watch go through: a CAPTCHA came up after the click, the user
+finished the form in a window of their own, or the extension filled it in their Chrome. Only
+those applications are looked up, and only mail from the ATS senders (or the company's own
+domain) naming the company is read.
 """
 
 import uuid
@@ -15,7 +16,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.escalation import CONFIRMATION
-from teky.db.models import Application, Company, Job
+from teky.db.models import Application, Company, Event, Job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, EntityType
 from teky.ingest.gmail import Mailbox
@@ -51,7 +52,7 @@ class Waiting:
 async def awaiting_confirmation(session: AsyncSession, *, now: datetime) -> list[Waiting]:
     started = func.coalesce(Application.applied_at, Application.handed_off_at)
     rows = await session.execute(
-        select(Application, Job, Company)
+        select(Application, Job, Company, started)
         .join(Job, Job.id == Application.job_id)
         .join(Company, Company.id == Job.company_id)
         .where(
@@ -62,15 +63,33 @@ async def awaiting_confirmation(session: AsyncSession, *, now: datetime) -> list
             started >= now - LOOKBACK,
         )
     )
+    # The extension filled it in the user's Chrome; they may never come back to say they sent it.
+    filled = (
+        select(Event.entity_id, func.min(Event.created_at).label("at"))
+        .where(Event.kind == "copilot_filled", Event.created_at >= now - LOOKBACK)
+        .group_by(Event.entity_id)
+        .subquery()
+    )
+    copilot = await session.execute(
+        select(Application, Job, Company, filled.c.at)
+        .join(filled, filled.c.entity_id == Application.id)
+        .join(Job, Job.id == Application.job_id)
+        .join(Company, Company.id == Job.company_id)
+        .where(
+            Application.channel == ApplicationChannel.COPILOT,
+            Application.status == ApplicationStatus.APPROVED,
+            Application.submitted_at.is_(None),
+        )
+    )
     return [
         Waiting(
             application_id=app.id,
             company=company.name,
             domain=company.domain,
             title=job.title,
-            since=min(t for t in (app.applied_at, app.handed_off_at) if t is not None),
+            since=since,
         )
-        for app, job, company in rows
+        for app, job, company, since in [*rows, *copilot]
     ]
 
 
@@ -118,15 +137,16 @@ async def _record(
 ) -> bool:
     async with sessionmaker() as session, session.begin():
         app = await session.get_one(Application, application_id, with_for_update=True)
+        reason = f"confirmed by email: {message.subject}"
         # Something else may have settled it since the lookup.
-        if app.status is not ApplicationStatus.NEEDS_HUMAN or app.submitted_at is not None:
+        if app.submitted_at is not None:
             return False
-        await transition_application(
-            session,
-            app,
-            ApplicationStatus.SUBMITTED,
-            reason=f"confirmed by email: {message.subject}",
-        )
+        if app.channel is ApplicationChannel.COPILOT and app.status is ApplicationStatus.APPROVED:
+            app.applied_at = message.date or datetime.now(UTC)
+            await transition_application(session, app, ApplicationStatus.SUBMITTING, reason=reason)
+        elif app.status is not ApplicationStatus.NEEDS_HUMAN:
+            return False
+        await transition_application(session, app, ApplicationStatus.SUBMITTED, reason=reason)
         record_event(
             session,
             EntityType.APPLICATION,

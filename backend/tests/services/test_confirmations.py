@@ -4,8 +4,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.db.models import Application
+from teky.db.models import Application, Event
 from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ApplicationChannel, EntityType
 from teky.ingest.message import MailMessage
 from teky.services.confirmations import Waiting, confirm_by_email, confirmation_query
 from tests.factories import events_for, make_application, make_job
@@ -84,6 +85,46 @@ async def test_a_window_the_user_finished_is_confirmed_the_same_way(
 
     mailbox = FakeMailbox(mail("We've received your application", text="Thanks from Runpod."))
     assert await confirm_by_email(sessions, mailbox, now=NOW) == [app.id]
+
+
+async def test_a_form_the_extension_filled_in_chrome_is_confirmed_too(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    app = await make_application(
+        db,
+        await make_job(db, company="Agile Defense"),
+        ApplicationStatus.APPROVED,
+        channel=ApplicationChannel.COPILOT,
+    )
+    waiting = await make_application(
+        db,
+        await make_job(db, company="Quora"),
+        ApplicationStatus.APPROVED,
+        channel=ApplicationChannel.COPILOT,
+    )
+    db.add(
+        Event(
+            entity_type=EntityType.APPLICATION,
+            entity_id=app.id,
+            kind="copilot_filled",
+            payload={},
+            created_at=CLICKED,
+        )
+    )
+    await db.flush()
+
+    mailbox = FakeMailbox(
+        mail("Agile Defense - thanks for applying!", sender="no-reply@hire.lever.co")
+    )
+    assert await confirm_by_email(sessions, mailbox, now=NOW) == [app.id]
+
+    await db.refresh(app)
+    assert app.status is ApplicationStatus.SUBMITTED
+    assert app.applied_at == CLICKED + timedelta(minutes=4)
+    # Never filled by the extension, so nothing to look up for it.
+    assert len(mailbox.queries) == 1
+    await db.refresh(waiting)
+    assert waiting.status is ApplicationStatus.APPROVED
 
 
 @pytest.mark.parametrize(
