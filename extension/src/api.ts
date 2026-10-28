@@ -1,5 +1,5 @@
 import type {
-  AnswerSheet,
+  CopilotAnswers,
   DescriptionSaved,
   FillSummary,
   FormField,
@@ -140,9 +140,10 @@ export class Api {
     );
   }
 
-  answers(applicationId: string, fields: FormField[]) {
-    return this.json<AnswerSheet>(`/api/copilot/applications/${applicationId}/answers`, {
+  answers(applicationId: string, fields: FormField[], pageUrl: string | null) {
+    return this.json<CopilotAnswers>(`/api/copilot/applications/${applicationId}/answers`, {
       fields,
+      page_url: pageUrl,
     });
   }
 

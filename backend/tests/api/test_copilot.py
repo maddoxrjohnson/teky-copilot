@@ -1026,7 +1026,7 @@ class TestAnswers:
                 resp = await answering
         assert resp.status_code == 200
 
-    async def test_fields_are_answered_from_the_profile_then_the_llm(
+    async def test_a_new_form_is_saved_for_approval_before_anything_is_filled(
         self,
         client: httpx.AsyncClient,
         db: AsyncSession,
@@ -1058,11 +1058,24 @@ class TestAnswers:
         resp = await client.post(
             f"/api/copilot/applications/{app.id}/answers",
             headers=auth(token),
-            json={"fields": FIELDS},
+            json={"fields": FIELDS, "page_url": "https://jobs.lever.co/lumen/1/apply"},
         )
 
         assert resp.status_code == 200
-        body = resp.json()
+        assert resp.json() == {
+            "answers": [],
+            "unanswered": [],
+            "needs_review": True,
+            "review_url": f"http://localhost:3000/applications/{app.id}",
+        }
+        await db.refresh(app)
+        assert app.status is ApplicationStatus.PENDING_REVIEW
+        assert await reviews_for(db, app.id, ReviewStatus.PENDING)
+        form = await client.get(f"/api/applications/{app.id}/prepared")
+        body = form.json()
+        assert body["adapter"] == "extension"
+        assert body["form_url"] == "https://jobs.lever.co/lumen/1/apply"
+        assert [f["key"] for f in body["fields"]] == ["#first", "#resume", "#why", "#clearance"]
         by_key = {a["field_key"]: a for a in body["answers"]}
         assert by_key["#first"]["value"] == "Jordan"
         assert by_key["#first"]["source"] == "profile"
@@ -1077,9 +1090,49 @@ class TestAnswers:
         assert "Lumen Freight" in call.messages[0]["content"]
         [event] = [e for e in await events_for(db, app.id) if e.kind == "copilot_answers"]
         assert event.payload["answered"] == 3
-        assert event.payload["unanswered"] == 1
+        assert event.payload["for_review"] is True
 
-    async def test_an_llm_outage_still_returns_the_profile_answers(
+    async def test_once_approved_the_reviewed_answers_are_filled(
+        self,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        tmp_path: Path,
+        llm: FakeLLM,
+    ) -> None:
+        app = await approved(db, tmp_path)
+        llm.add(DraftAnswers, DraftAnswers(answers=[]))
+        await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": FIELDS},
+        )
+        edited = await client.patch(
+            f"/api/applications/{app.id}/answers",
+            json={"answers": [{"field_key": "#why", "value": "My own words."}]},
+        )
+        assert edited.status_code == 200
+        [item] = await reviews_for(db, app.id, ReviewStatus.PENDING)
+        await resolve_review(db, item, ReviewStatus.APPROVED)
+
+        # The page made up new ids on reload; the questions are the same.
+        reloaded = [{**f, "key": f"{f['key']}-2"} for f in FIELDS]
+        resp = await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": reloaded},
+        )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["needs_review"] is False
+        by_key = {a["field_key"]: a for a in body["answers"]}
+        assert by_key["#why-2"]["value"] == "My own words."
+        assert by_key["#first-2"]["value"] == "Jordan"
+        assert {u["field_key"] for u in body["unanswered"]} == {"#clearance-2"}
+        assert len(llm.calls_for(DraftAnswers)) == 1
+
+    async def test_an_llm_outage_still_saves_the_profile_answers(
         self,
         client: httpx.AsyncClient,
         db: AsyncSession,
@@ -1097,7 +1150,8 @@ class TestAnswers:
         )
 
         assert resp.status_code == 200
-        body = resp.json()
+        assert resp.json()["needs_review"] is True
+        body = (await client.get(f"/api/applications/{app.id}/prepared")).json()
         assert {a["field_key"] for a in body["answers"]} == {"#first", "#resume"}
         assert {u["field_key"] for u in body["unanswered"]} == {"#why", "#clearance"}
 
@@ -1580,18 +1634,25 @@ class TestFinishingInChrome:
         assert (resp.json()["status"], resp.json()["channel"]) == ("approved", "copilot")
         queue = await client.get("/api/copilot/queue", headers=auth(token))
         assert [q["application_id"] for q in queue.json()] == [str(app.id)]
-        # The answers reviewed on the dashboard go to the page; only the rest is worked out.
+        # The page asks one question the dashboard never showed: only that one is worked out,
+        # and the form goes back for approval with the reviewed answers kept.
         llm.add(DraftAnswers, DraftAnswers(answers=[]))
+        page = [
+            *FIELDS,
+            {"key": "#proud", "label": "A project you are proud of?", "kind": "textarea"},
+        ]
         answers = await client.post(
             f"/api/copilot/applications/{app.id}/answers",
             headers=auth(token),
-            json={"fields": FIELDS},
+            json={"fields": page},
         )
-        by_key = {a["field_key"]: a for a in answers.json()["answers"]}
-        assert by_key["#why"]["value"] == "The reviewed answer."
-        assert by_key["#first"]["value"] == "Jordan"
+        assert answers.json()["needs_review"] is True
         [call] = llm.calls_for(DraftAnswers)
         assert "Why do you want to work here?" not in call.messages[0]["content"]
+        body = (await client.get(f"/api/applications/{app.id}/prepared")).json()
+        assert [f["key"] for f in body["fields"]][-1] == "#proud"
+        by_key = {a["field_key"]: a for a in body["answers"]}
+        assert by_key["#why"]["value"] == "The reviewed answer."
 
     async def test_only_a_stuck_ats_form_that_was_never_clicked_goes(
         self, client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path

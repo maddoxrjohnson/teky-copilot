@@ -4722,6 +4722,22 @@
             },
             "type": "array",
             "title": "Unanswered"
+          },
+          "needs_review": {
+            "type": "boolean",
+            "title": "Needs Review",
+            "default": false
+          },
+          "review_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Url"
           }
         },
         "type": "object",
@@ -4752,6 +4768,18 @@
             "type": "array",
             "maxItems": 500,
             "title": "Fields"
+          },
+          "page_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Url"
           }
         },
         "type": "object",

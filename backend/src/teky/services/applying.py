@@ -187,7 +187,7 @@ def missing_required(fields: Sequence[FormField], sheet: AnswerSheet) -> list[st
     return [f.key for f in fields if f.required and sheet.answer_for(f.key) is None]
 
 
-def _dump(items: Sequence[Schema]) -> list[dict[str, Any]]:
+def dump_items(items: Sequence[Schema]) -> list[dict[str, Any]]:
     return [item.model_dump(mode="json") for item in items]
 
 
@@ -335,7 +335,7 @@ async def prepare_application(
                 "adapter": prepared.adapter,
                 "fields": len(prepared.fields),
                 "answered": len(prepared.sheet.answers),
-                "blockers": _dump(prepared.blockers),
+                "blockers": dump_items(prepared.blockers),
             },
         )
         if prepared.blockers:
@@ -621,11 +621,11 @@ async def _store(
     form.resume_version_id = target.resume_version_id
     form.adapter = prepared.adapter
     form.form_url = target.url
-    form.fields = _dump(prepared.fields)
-    form.answers = _dump(prepared.sheet.answers)
-    form.unanswered = _dump(prepared.sheet.unanswered)
-    form.blockers = _dump(prepared.blockers)
-    form.fill_report = _dump(prepared.report.fields) if prepared.report else []
+    form.fields = dump_items(prepared.fields)
+    form.answers = dump_items(prepared.sheet.answers)
+    form.unanswered = dump_items(prepared.sheet.unanswered)
+    form.blockers = dump_items(prepared.blockers)
+    form.fill_report = dump_items(prepared.report.fields) if prepared.report else []
     form.screenshot_path = str(prepared.screenshot) if prepared.screenshot else None
     form.final_screenshot_path = None
     form.confirmation_text = None
@@ -687,8 +687,8 @@ async def edit_answers(
     order = list(fields)
     kept: list[Answer] = sorted(answers.values(), key=lambda a: order.index(a.field_key))
     left: list[Unanswered] = sorted(unanswered.values(), key=lambda u: order.index(u.field_key))
-    form.answers = _dump(kept)
-    form.unanswered = _dump(left)
+    form.answers = dump_items(kept)
+    form.unanswered = dump_items(left)
     form.edited_at = datetime.now(UTC)
     record_event(
         session,

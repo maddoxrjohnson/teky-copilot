@@ -60,8 +60,9 @@ APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] =
     ApplicationStatus.PENDING_REVIEW: frozenset(
         {ApplicationStatus.APPROVED, ApplicationStatus.REJECTED, ApplicationStatus.TAILORED}
     ),
+    # Back to review when the extension reads a form whose answers nobody has approved yet.
     ApplicationStatus.APPROVED: frozenset(
-        {ApplicationStatus.SUBMITTING, ApplicationStatus.REJECTED}
+        {ApplicationStatus.SUBMITTING, ApplicationStatus.PENDING_REVIEW, ApplicationStatus.REJECTED}
     ),
     ApplicationStatus.SUBMITTING: frozenset(
         {ApplicationStatus.SUBMITTED, ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.FAILED}

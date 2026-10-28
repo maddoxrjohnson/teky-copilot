@@ -1153,6 +1153,13 @@ export interface components {
       answers: components["schemas"]["Answer"][];
       /** Unanswered */
       unanswered: components["schemas"]["Unanswered"][];
+      /**
+       * Needs Review
+       * @default false
+       */
+      needs_review: boolean;
+      /** Review Url */
+      review_url?: string | null;
     };
     /** AnswersPatch */
     AnswersPatch: {
@@ -1163,6 +1170,8 @@ export interface components {
     AnswersRequest: {
       /** Fields */
       fields: components["schemas"]["PageField"][];
+      /** Page Url */
+      page_url?: string | null;
     };
     /**
      * ApplicationChannel

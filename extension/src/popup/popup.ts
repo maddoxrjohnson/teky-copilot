@@ -21,6 +21,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const status = $<HTMLSpanElement>("status");
 const settings = $<HTMLDetailsElement>("settings");
 const baseUrlInput = $<HTMLInputElement>("base-url");
+const reviewLink = $<HTMLAnchorElement>("review-link");
 const tokenInput = $<HTMLInputElement>("token");
 const saveButton = $<HTMLButtonElement>("save");
 const matchLine = $<HTMLParagraphElement>("match");
@@ -200,7 +201,21 @@ async function fillForm() {
   const fields = await inPage(() => window.tekyCopilot?.extract());
   if (!fields) throw new Error("Open the application form first, then click Fill again.");
   if (!fields.length) throw new Error("The open form has no fields Teky can fill.");
-  const sheet = await api.answers(applicationId, fields);
+  reviewLink.hidden = true;
+  say("Teky is working out the answers. This can take half a minute.");
+  const sheet = await api.answers(applicationId, fields, tab?.url ?? null);
+  if (sheet.needs_review) {
+    // Nothing is filled until the user has seen every answer; the drafts are saved even if
+    // this popup closes while Teky writes them.
+    say(
+      "Teky saved its answers to the application's Form tab. Approve them there, then come back and click Fill again.",
+    );
+    if (sheet.review_url) {
+      reviewLink.href = sheet.review_url;
+      reviewLink.hidden = false;
+    }
+    return;
+  }
   const wantsResume = sheet.answers.some(
     (a) => typeof a.value === "object" && !Array.isArray(a.value) && a.value.kind === "resume",
   );

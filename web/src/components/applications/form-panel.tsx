@@ -53,7 +53,9 @@ export function FormPanel({ application }: { application: Application }) {
 
   return (
     <div className="space-y-4">
-      {settings.data?.apply_dry_run && <DryRunBanner company={application.job.company_name} />}
+      {settings.data?.apply_dry_run && application.channel === "ats" && (
+        <DryRunBanner company={application.job.company_name} />
+      )}
       {prepared.isPending ? (
         <div className="space-y-3" aria-busy="true" aria-label="Loading the form">
           <Skeleton className="h-6 w-64" />
@@ -93,7 +95,8 @@ function NotPrepared({ application }: { application: Application }) {
   if (application.channel !== "ats") {
     return (
       <p className="text-muted-foreground text-sm">
-        Copilot applications are filled in by you on the posting, so Teky doesn’t prepare a form.
+        Open the posting in your Chrome and click Fill in the Teky extension. Teky reads the form
+        and puts its answers here for you to approve before anything is filled in.
       </p>
     );
   }
@@ -128,7 +131,9 @@ function Prepared({
     <>
       <p className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <span>
-          Filled in on {humanize(form.adapter)}{" "}
+          {form.adapter === "extension"
+            ? "Read in your Chrome"
+            : `Filled in on ${humanize(form.adapter)}`}{" "}
           <time dateTime={form.prepared_at} title={formatDateTime(form.prepared_at)}>
             {timeAgo(form.prepared_at)}
           </time>

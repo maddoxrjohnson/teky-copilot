@@ -52,6 +52,12 @@ export interface AnswerSheet {
   unanswered: Unanswered[];
 }
 
+export interface CopilotAnswers extends AnswerSheet {
+  /** Teky saved its answers to the dashboard for approval and none are to be filled yet. */
+  needs_review: boolean;
+  review_url: string | null;
+}
+
 export interface QueuedApplication {
   application_id: string;
   job: {

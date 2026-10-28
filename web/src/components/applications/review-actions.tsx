@@ -96,7 +96,7 @@ export function ReviewActions({ application, title }: { application: Application
         title="Approve this application?"
         description={
           application.channel === "copilot"
-            ? `This moves ${title} to the copilot queue. You fill it in with the extension and submit it yourself.`
+            ? `This moves ${title} to the copilot queue. The extension fills in the answers shown here, and you submit it yourself.`
             : settings.data?.apply_dry_run === false || live
               ? `This clears ${title} to be submitted through the employer’s ATS, with the tailored resume and answers shown here.`
               : `Teky fills in ${title} on the employer’s ATS with the tailored resume and answers shown here, then stops before submitting (dry run).`

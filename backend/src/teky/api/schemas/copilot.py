@@ -141,11 +141,16 @@ class PageField(FormField):
 
 class AnswersRequest(BaseModel):
     fields: list[PageField] = Field(max_length=500)
+    page_url: str | None = Field(default=None, max_length=4000)
 
 
 class AnswersOut(BaseModel):
     answers: list[Answer]
     unanswered: list[Unanswered]
+    # The page had questions nobody approved: Teky saved its answers to the application's form
+    # for the user to approve on the dashboard, and filled nothing.
+    needs_review: bool = False
+    review_url: str | None = None
 
 
 class FilledReport(BaseModel):

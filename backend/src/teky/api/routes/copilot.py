@@ -262,19 +262,27 @@ async def answers(
     body: AnswersRequest,
 ) -> AnswersOut:
     item = await copilot.queued_application(session, application_id)
-    reviewed = await copilot.reviewed_answers(session, application_id)
+    on_file = await copilot.form_on_file(session, application_id)
     # The smart model can take a while; no transaction or connection waits on it.
     await session.commit()
-    sheet = await copilot.answer_fields(
+    result = await copilot.answer_fields(
         session,
         item,
         body.fields,
         settings=settings,
         llm=llm,
         pairing_id=pairing.id,
-        reviewed=reviewed,
+        on_file=on_file,
+        page_url=body.page_url,
     )
-    return AnswersOut(answers=sheet.answers, unanswered=sheet.unanswered)
+    return AnswersOut(
+        answers=result.sheet.answers,
+        unanswered=result.sheet.unanswered,
+        needs_review=result.needs_review,
+        review_url=f"{settings.web_origin}/applications/{application_id}"
+        if result.needs_review
+        else None,
+    )
 
 
 @extension.get(
