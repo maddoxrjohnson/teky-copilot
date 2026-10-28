@@ -558,6 +558,8 @@ the value is a list of the options to tick.
 answer would need a fact they don't give (years with a tool the resume doesn't show, a \
 certification, a referral, a past salary, a security clearance), set value to \
 "{NEEDS_HUMAN}". Never guess at those.
+- Only the resume's experience section is employment. Projects, even ones still under way, \
+are not employers or jobs: never give a project as a current or past company or job title.
 - Agreements, attestations and consent checkboxes are the candidate's to make: answer \
 "{NEEDS_HUMAN}".
 - Open questions (why this company, tell us about a project): draft a short answer in the \
