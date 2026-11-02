@@ -1305,6 +1305,66 @@
             "description": "Unprocessable Content"
           }
         }
+      },
+      "delete": {
+        "tags": ["applications"],
+        "summary": "Delete Chrome",
+        "description": "Take a form sent to the extension back, for Teky's window to try again.",
+        "operationId": "delete_chrome_api_applications__application_id__chrome_delete",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
       }
     },
     "/api/applications/{application_id}/interviews": {
@@ -4994,6 +5054,11 @@
             ],
             "title": "Handed Off At"
           },
+          "sent_to_chrome": {
+            "type": "boolean",
+            "title": "Sent To Chrome",
+            "default": false
+          },
           "outcome": {
             "$ref": "#/components/schemas/ApplicationOutcome"
           },
@@ -5035,6 +5100,7 @@
           "applied_at",
           "submit_live",
           "handed_off_at",
+          "sent_to_chrome",
           "outcome",
           "outcome_at",
           "created_at",

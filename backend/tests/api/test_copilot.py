@@ -22,6 +22,7 @@ from teky.db.models import (
     Contact,
     CopilotPairing,
     Job,
+    Notification,
     OutreachDraft,
     PreparedForm,
     ResumeVersion,
@@ -33,6 +34,7 @@ from teky.domain.enums import (
     DescriptionSource,
     EntityType,
     JobSource,
+    NotificationKind,
     OutreachChannel,
     ReviewStatus,
     Workplace,
@@ -1641,11 +1643,25 @@ async def test_loopback_hosts_are_served(client: httpx.AsyncClient, host: str) -
     assert (await client.get("/health", headers={"Host": host})).status_code == 200
 
 
+async def stuck_alerts(db: AsyncSession, app: Application) -> int:
+    count = await db.scalar(
+        select(func.count())
+        .select_from(Notification)
+        .where(
+            Notification.kind == NotificationKind.NEEDS_HUMAN,
+            Notification.payload["application_id"].astext == str(app.id),
+        )
+    )
+    return count or 0
+
+
 class TestFinishingInChrome:
-    async def stuck(self, db: AsyncSession, tmp_path: Path) -> Application:
+    async def stuck(
+        self, db: AsyncSession, tmp_path: Path, reason: str | None = None
+    ) -> Application:
         """An ATS application whose form Teky prepared but a site's CAPTCHA keeps stopping."""
         app = await make_application(db, status=ApplicationStatus.TAILORED)
-        await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN)
+        await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN, reason=reason)
         db.add(
             PreparedForm(
                 application_id=app.id,
@@ -1724,3 +1740,91 @@ class TestFinishingInChrome:
             ApplicationStatus.NEEDS_HUMAN,
             ApplicationChannel.ATS,
         )
+
+    async def test_a_form_sent_to_chrome_can_be_taken_back_for_teky_to_finish(
+        self, client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+    ) -> None:
+        app = await self.stuck(db, tmp_path, reason="a CAPTCHA came up after clicking submit")
+        assert (await client.get(f"/api/applications/{app.id}")).json()["sent_to_chrome"] is False
+        sent = await client.post(f"/api/applications/{app.id}/chrome")
+        assert sent.json()["sent_to_chrome"] is True
+        listed = (await client.get("/api/applications")).json()["items"]
+        assert [i["sent_to_chrome"] for i in listed if i["id"] == str(app.id)] == [True]
+
+        resp = await client.delete(f"/api/applications/{app.id}/chrome")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert (body["status"], body["channel"], body["sent_to_chrome"]) == (
+            "needs_human",
+            "ats",
+            False,
+        )
+        # Still stuck on what stopped it before, and the user who just took it back isn't
+        # emailed that it needs them.
+        assert body["failure_reason"] == "a CAPTCHA came up after clicking submit"
+        assert await stuck_alerts(db, app) == 1
+        kinds = [e.kind for e in await events_for(db, app.id)]
+        assert kinds.index("taken_back_from_chrome") > kinds.index("sent_to_chrome")
+        # It can go to Chrome again, and come back again.
+        assert (await client.post(f"/api/applications/{app.id}/chrome")).status_code == 200
+        again = await client.delete(f"/api/applications/{app.id}/chrome")
+        assert again.json()["failure_reason"] == "a CAPTCHA came up after clicking submit"
+        assert await stuck_alerts(db, app) == 1
+
+    async def test_a_form_never_sent_to_chrome_isnt_taken_back(
+        self, client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+    ) -> None:
+        stuck = await self.stuck(db, tmp_path)
+        copilot = await make_application(
+            db, status=ApplicationStatus.APPROVED, channel=ApplicationChannel.COPILOT
+        )
+
+        for app in (stuck, copilot):
+            resp = await client.delete(f"/api/applications/{app.id}/chrome")
+            assert resp.status_code == 409
+        await db.refresh(copilot)
+        assert (copilot.status, copilot.channel) == (
+            ApplicationStatus.APPROVED,
+            ApplicationChannel.COPILOT,
+        )
+
+    async def test_a_form_clicked_or_submitted_in_chrome_stays_there(
+        self, client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+    ) -> None:
+        clicked = await self.stuck(db, tmp_path)
+        submitted = await self.stuck(db, tmp_path)
+        for app in (clicked, submitted):
+            assert (await client.post(f"/api/applications/{app.id}/chrome")).status_code == 200
+        await db.refresh(clicked)
+        clicked.applied_at = datetime.now(UTC)
+        await db.flush()
+        confirm = await client.post(f"/api/copilot/waiting/{submitted.id}/submitted", json={})
+        assert confirm.status_code == 200
+
+        for app in (clicked, submitted):
+            resp = await client.delete(f"/api/applications/{app.id}/chrome")
+            assert resp.status_code == 409
+            await db.refresh(app)
+            assert app.channel is ApplicationChannel.COPILOT
+
+    async def test_a_form_the_extension_read_is_taken_back_to_prepare_again(
+        self, client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+    ) -> None:
+        app = await self.stuck(db, tmp_path)
+        assert (await client.post(f"/api/applications/{app.id}/chrome")).status_code == 200
+        form = await db.scalar(select(PreparedForm).where(PreparedForm.application_id == app.id))
+        assert form is not None
+        form.adapter = "extension"
+        await db.flush()
+
+        resp = await client.delete(f"/api/applications/{app.id}/chrome")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert (body["status"], body["channel"]) == ("needs_human", "ats")
+        # Nothing said why it was stuck, so the reason says what's next.
+        assert body["failure_reason"] == "taken back from Chrome to finish with Teky"
+        # The extension's fields aren't a form Teky's window can fill, so it's prepared again.
+        assert (await client.get(f"/api/applications/{app.id}/prepared")).status_code == 404
+        assert (await client.post(f"/api/applications/{app.id}/prepare")).status_code == 202

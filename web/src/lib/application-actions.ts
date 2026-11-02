@@ -49,3 +49,14 @@ export function canHandOff(application: Application) {
     application.submitted_at === null
   );
 }
+
+/** DELETE /chrome: a form sent to the extension that it hasn't submitted. */
+export function canTakeBackFromChrome(application: Application) {
+  return (
+    application.sent_to_chrome &&
+    application.channel === "copilot" &&
+    application.status === "approved" &&
+    application.submitted_at === null &&
+    application.applied_at === null
+  );
+}

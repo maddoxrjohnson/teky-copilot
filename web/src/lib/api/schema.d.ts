@@ -315,7 +315,11 @@ export interface paths {
      *     where a site's CAPTCHA doesn't turn them away.
      */
     post: operations["post_chrome_api_applications__application_id__chrome_post"];
-    delete?: never;
+    /**
+     * Delete Chrome
+     * @description Take a form sent to the extension back, for Teky's window to try again.
+     */
+    delete: operations["delete_chrome_api_applications__application_id__chrome_delete"];
     options?: never;
     head?: never;
     patch?: never;
@@ -1252,6 +1256,11 @@ export interface components {
       submit_live: boolean;
       /** Handed Off At */
       handed_off_at: string | null;
+      /**
+       * Sent To Chrome
+       * @default false
+       */
+      sent_to_chrome: boolean;
       outcome: components["schemas"]["ApplicationOutcome"];
       /** Outcome At */
       outcome_at: string | null;
@@ -4143,6 +4152,55 @@ export interface operations {
     };
   };
   post_chrome_api_applications__application_id__chrome_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        application_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApplicationOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  delete_chrome_api_applications__application_id__chrome_delete: {
     parameters: {
       query?: never;
       header?: never;

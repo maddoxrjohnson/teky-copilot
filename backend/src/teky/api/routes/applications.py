@@ -40,7 +40,7 @@ from teky.services.applying import (
     get_prepared,
     missing_required,
 )
-from teky.services.copilot import NotQueued, send_to_chrome
+from teky.services.copilot import NotQueued, in_chrome, send_to_chrome, take_back_from_chrome
 from teky.services.descriptions import NeedsDescription
 from teky.services.workflow import (
     channel_for,
@@ -70,7 +70,11 @@ async def list_applications(
     )
     if status is not None:
         stmt = stmt.where(Application.status == status)
-    return await paginate(session, stmt, ApplicationOut, limit, offset)
+    page = await paginate(session, stmt, ApplicationOut, limit, offset)
+    sent = await in_chrome(session, [item.id for item in page.items])
+    for item in page.items:
+        item.sent_to_chrome = item.id in sent
+    return page
 
 
 @router.get("/{application_id}")
@@ -163,6 +167,17 @@ async def post_chrome(session: SessionDep, application_id: uuid.UUID) -> Applica
     return await _out(session, app.id)
 
 
+@router.delete("/{application_id}/chrome")
+async def delete_chrome(session: SessionDep, application_id: uuid.UUID) -> ApplicationOut:
+    """Take a form sent to the extension back, for Teky's window to try again."""
+    app = await get_or_404(session, Application, application_id)
+    try:
+        await take_back_from_chrome(session, app)
+    except NotQueued as exc:
+        raise Conflict(str(exc)) from exc
+    return await _out(session, app.id)
+
+
 @router.post("/{application_id}/interviews")
 async def post_interview(
     session: SessionDep, application_id: uuid.UUID, body: InterviewIn
@@ -249,4 +264,6 @@ async def _out(session: AsyncSession, application_id: uuid.UUID) -> ApplicationO
     )
     if app is None:
         raise NotFound("Application", application_id)
-    return ApplicationOut.model_validate(app)
+    out = ApplicationOut.model_validate(app)
+    out.sent_to_chrome = app.id in await in_chrome(session, [app.id])
+    return out

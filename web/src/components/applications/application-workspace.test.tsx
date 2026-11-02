@@ -508,6 +508,98 @@ describe("ApplicationWorkspace", () => {
     expect(await screen.findByText("Ready in your Chrome")).toBeInTheDocument();
   });
 
+  it("takes a form back from Chrome so it can be finished in a window", async () => {
+    const { application } = seed({
+      status: "approved",
+      channel: "copilot",
+      sent_to_chrome: true,
+    });
+    let current: Application = application;
+    let takenBack: string | undefined;
+    server.use(
+      mockApi.get("/api/applications/{application_id}", () => current),
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        makePreparedForm({ application_id: application.id }),
+      ),
+      mockApi.delete("/api/applications/{application_id}/chrome", ({ params }) => {
+        takenBack = String(params.application_id);
+        current = {
+          ...application,
+          status: "needs_human",
+          channel: "ats",
+          sent_to_chrome: false,
+          failure_reason: "taken back from Chrome to finish with Teky",
+        };
+        return current;
+      }),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(screen.queryByRole("button", { name: "Finish in a window" })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Back to Teky" }));
+
+    await waitFor(() => expect(takenBack).toBe(application.id));
+    expect(await screen.findByRole("button", { name: "Finish in a window" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Back to Teky" })).not.toBeInTheDocument();
+  });
+
+  it("offers to fill the form in again when the extension's form is taken back", async () => {
+    const { application } = seed({
+      status: "approved",
+      channel: "copilot",
+      sent_to_chrome: true,
+    });
+    let current: Application = application;
+    let takenBack = false;
+    server.use(
+      mockApi.get("/api/applications/{application_id}", () => current),
+      // Teky drops the form the extension read, which its own window can't fill.
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        takenBack
+          ? apiError(404, "not_found", "PreparedForm not found")
+          : makePreparedForm({ application_id: application.id, adapter: "extension" }),
+      ),
+      mockApi.delete("/api/applications/{application_id}/chrome", () => {
+        takenBack = true;
+        current = {
+          ...application,
+          status: "needs_human",
+          channel: "ats",
+          sent_to_chrome: false,
+          failure_reason: "taken back from Chrome to finish with Teky",
+        };
+        return current;
+      }),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Back to Teky" }));
+
+    const banner = (await screen.findByText("taken back from Chrome to finish with Teky")).closest(
+      "[role=status]",
+    ) as HTMLElement;
+    expect(
+      await within(banner).findByRole("button", { name: "Fill in the form" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Finish in a window" })).not.toBeInTheDocument();
+  });
+
+  it("offers no way back from Chrome once it was submitted there", async () => {
+    const { application } = seed({
+      status: "submitted",
+      channel: "copilot",
+      sent_to_chrome: true,
+      submitted_at: "2026-10-20T09:00:00Z",
+      applied_at: "2026-10-20T09:00:00Z",
+    });
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Backend Engineer" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Back to Teky" })).not.toBeInTheDocument();
+  });
+
   it("fills the form in first when there's none to finish in a window", async () => {
     const { application } = seed({
       status: "needs_human",

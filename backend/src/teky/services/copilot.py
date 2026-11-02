@@ -30,6 +30,7 @@ from teky.db.models import (
     Application,
     Contact,
     CopilotPairing,
+    Event,
     Job,
     OutreachDraft,
     PreparedForm,
@@ -454,6 +455,75 @@ async def send_to_chrome(session: AsyncSession, app: Application) -> Application
         actor="human",
     )
     return app
+
+
+async def in_chrome(session: AsyncSession, ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:
+    """The applications last sent to the user's Chrome and not taken back since."""
+    if not ids:
+        return set()
+    rows = await session.execute(
+        select(Event.entity_id, Event.kind)
+        .where(
+            Event.entity_type == EntityType.APPLICATION,
+            Event.entity_id.in_(ids),
+            Event.kind.in_(("sent_to_chrome", "taken_back_from_chrome")),
+        )
+        .order_by(Event.id)
+    )
+    latest = {entity_id: kind for entity_id, kind in rows}
+    return {entity_id for entity_id, kind in latest.items() if kind == "sent_to_chrome"}
+
+
+async def take_back_from_chrome(session: AsyncSession, app: Application) -> Application:
+    """Undo send_to_chrome when the extension can't finish the form either, so Teky's own
+    window can be tried again."""
+    await session.refresh(app, with_for_update=True)
+    waiting = (
+        app.channel is ApplicationChannel.COPILOT
+        and app.status is ApplicationStatus.APPROVED
+        and app.submitted_at is None
+        and app.applied_at is None
+    )
+    if not waiting or app.id not in await in_chrome(session, [app.id]):
+        raise NotQueued(
+            f"application {app.id} is a {app.status} {app.channel} one, not a form sent to Chrome"
+        )
+    form = await get_prepared(session, app.id)
+    if form is not None and form.adapter == "extension":
+        # Its fields are the ones the extension read off the page, which Teky's window can't
+        # fill in; without it the dashboard offers to prepare the form again.
+        await session.delete(form)
+    app.channel = ApplicationChannel.ATS
+    record_event(session, EntityType.APPLICATION, app.id, "taken_back_from_chrome", {})
+    await transition_application(
+        session,
+        app,
+        ApplicationStatus.NEEDS_HUMAN,
+        reason=await _stuck_reason(session, app.id) or "taken back from Chrome to finish with Teky",
+        actor="human",
+        quiet=True,
+    )
+    return app
+
+
+async def _stuck_reason(session: AsyncSession, application_id: uuid.UUID) -> str | None:
+    """Why the application was stuck when it was last sent to Chrome."""
+    events = await session.scalars(
+        select(Event)
+        .where(
+            Event.entity_type == EntityType.APPLICATION,
+            Event.entity_id == application_id,
+            Event.kind.in_(("status_changed", "sent_to_chrome")),
+        )
+        .order_by(Event.id)
+    )
+    stuck = sent = None
+    for event in events:
+        if event.kind == "sent_to_chrome":
+            sent = stuck
+        elif event.payload.get("to") == ApplicationStatus.NEEDS_HUMAN:
+            stuck = event.payload.get("reason")
+    return sent
 
 
 async def confirm_submitted(

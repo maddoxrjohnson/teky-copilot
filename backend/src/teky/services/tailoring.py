@@ -262,7 +262,12 @@ async def _give_up(
         {"reason": reason, "log_tail": log_tail},
     )
     # In review the current resume stays up for the reviewer, and needs_human already waits.
-    if application_machine.can(app.status, ApplicationStatus.NEEDS_HUMAN):
+    # One that moved on meanwhile, say approved or being submitted, goes on with the resume it has.
+    if (
+        app.status in TAILORABLE
+        and app.status is not ApplicationStatus.PENDING_REVIEW
+        and application_machine.can(app.status, ApplicationStatus.NEEDS_HUMAN)
+    ):
         await transition_application(session, app, ApplicationStatus.NEEDS_HUMAN, reason=reason)
     else:
         await session.flush()

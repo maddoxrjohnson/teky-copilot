@@ -140,6 +140,7 @@ export function makeApplication(overrides: Partial<Application> = {}): Applicati
     applied_at: null,
     submit_live: false,
     handed_off_at: null,
+    sent_to_chrome: false,
     outcome: "none",
     outcome_at: null,
     created_at: NOW,

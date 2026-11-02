@@ -357,6 +357,28 @@ export function useFinishInChrome(id: string) {
   });
 }
 
+/** Undo useFinishInChrome when the extension can't finish it either, so Teky's window can. */
+export function useTakeBackFromChrome(id: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.DELETE("/api/applications/{application_id}/chrome", {
+          params: { path: { application_id: id } },
+        }),
+      ),
+    onSuccess: (application) => {
+      queryClient.setQueryData(queryKeys.applications.detail(id), application);
+      toast.success("Back with Teky", {
+        description: "Finish it in a window, or fill the form in again.",
+      });
+    },
+    onError: (error) => toast.error("Could not take it back", { description: error.message }),
+    onSettled: () => invalidateApplication(queryClient, id),
+  });
+}
+
 /** Take an application back; Teky never counts a withdrawn one against applying again. */
 export function useWithdrawApplication(id: string) {
   const queryClient = useQueryClient();

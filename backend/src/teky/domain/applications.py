@@ -60,9 +60,15 @@ APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] =
     ApplicationStatus.PENDING_REVIEW: frozenset(
         {ApplicationStatus.APPROVED, ApplicationStatus.REJECTED, ApplicationStatus.TAILORED}
     ),
-    # Back to review when the extension reads a form whose answers nobody has approved yet.
+    # Back to review when the extension reads a form whose answers nobody has approved yet, and
+    # back to needs_human when a form sent to the user's Chrome is taken back for Teky to finish.
     ApplicationStatus.APPROVED: frozenset(
-        {ApplicationStatus.SUBMITTING, ApplicationStatus.PENDING_REVIEW, ApplicationStatus.REJECTED}
+        {
+            ApplicationStatus.SUBMITTING,
+            ApplicationStatus.PENDING_REVIEW,
+            ApplicationStatus.NEEDS_HUMAN,
+            ApplicationStatus.REJECTED,
+        }
     ),
     ApplicationStatus.SUBMITTING: frozenset(
         {ApplicationStatus.SUBMITTED, ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.FAILED}

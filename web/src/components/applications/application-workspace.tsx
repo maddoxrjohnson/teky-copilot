@@ -7,6 +7,7 @@ import {
   GlobeIcon,
   MailCheckIcon,
   TriangleAlertIcon,
+  Undo2Icon,
 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -21,7 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiError, apiUrl } from "@/lib/api/client";
-import { canHandOff, canWithdraw } from "@/lib/application-actions";
+import { canHandOff, canTakeBackFromChrome, canWithdraw } from "@/lib/application-actions";
 import { formatDate, formatDateTime } from "@/lib/format";
 import type { Application } from "@/lib/api/types";
 import {
@@ -29,6 +30,7 @@ import {
   useFinishInChrome,
   useHandoffApplication,
   usePreparedForm,
+  useTakeBackFromChrome,
 } from "@/lib/queries/applications";
 import { useEvents } from "@/lib/queries/events";
 import { useJob } from "@/lib/queries/jobs";
@@ -66,6 +68,22 @@ function ChromeButton({ application }: { application: Application }) {
     <Button size="sm" variant="outline" onClick={() => chrome.mutate()} disabled={chrome.isPending}>
       <GlobeIcon aria-hidden />
       Finish in my Chrome
+    </Button>
+  );
+}
+
+/** When the extension can't finish it either, so "Finish in a window" is offered again. */
+function BackToTekyButton({ application }: { application: Application }) {
+  const takeBack = useTakeBackFromChrome(application.id);
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={() => takeBack.mutate()}
+      disabled={takeBack.isPending}
+    >
+      <Undo2Icon aria-hidden />
+      Back to Teky
     </Button>
   );
 }
@@ -189,6 +207,19 @@ function Workspace({ application }: { application: Application }) {
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1">{application.failure_reason}</span>
           {canHandOff(application) && <StuckFormAction application={application} />}
+        </div>
+      )}
+
+      {canTakeBackFromChrome(application) && (
+        <div
+          role="status"
+          className="mb-6 flex flex-wrap items-start gap-2 rounded-lg border p-3 text-sm"
+        >
+          <GlobeIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">
+            Sent to your Chrome for the Teky extension to fill in. Submit it there yourself.
+          </span>
+          <BackToTekyButton application={application} />
         </div>
       )}
 

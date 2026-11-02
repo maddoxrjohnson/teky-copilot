@@ -392,6 +392,25 @@ async def test_only_tailorable_applications_are_tailored(
     assert llm.calls == []
 
 
+# Approved by the user while its resume was still compiling, or already being submitted.
+@pytest.mark.parametrize("meanwhile", [ApplicationStatus.APPROVED, ApplicationStatus.SUBMITTING])
+async def test_failing_to_tailor_leaves_an_approval_in_place(
+    monkeypatch: pytest.MonkeyPatch, harness: Harness, meanwhile: ApplicationStatus
+) -> None:
+    app = await harness.application()
+
+    async def moved_meanwhile(*_: object, **__: object) -> None:
+        async with harness.sessions() as session, session.begin():
+            (await session.get_one(Application, app.id)).status = meanwhile
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tailoring, "ensure_fits_one_page", moved_meanwhile)
+
+    assert await harness.run(app) is None
+    assert app.status is meanwhile
+    assert len(await harness.payloads(app, "tailoring_failed")) == 1
+
+
 async def test_failing_to_retailor_leaves_the_review_in_place(harness: Harness) -> None:
     app = await harness.application(ApplicationStatus.PENDING_REVIEW)
     llm = FakeLLM({"JobRequirements": [LLMError("overloaded")]})

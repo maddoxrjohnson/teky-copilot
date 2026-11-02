@@ -38,6 +38,7 @@ from teky.services.applying import (
     get_prepared,
     submit_application,
 )
+from teky.services.copilot import send_to_chrome, take_back_from_chrome
 from teky.services.workflow import resolve_review
 from tests.factories import events_for, reviews_for
 from tests.resume.canned import FIXTURES, MASTER
@@ -909,6 +910,38 @@ async def test_a_window_that_wont_open_isnt_recorded_as_handed_off(harness: Harn
     kinds = await harness.event_kinds(app)
     assert "handoff_failed" in kinds
     assert "handed_off" not in kinds
+
+
+async def test_a_form_taken_back_from_chrome_can_be_finished_in_a_window(
+    harness: Harness,
+) -> None:
+    clearance = form()[0].model_copy(
+        update={"key": "#clearance", "label": "Describe your clearance", "kind": "textarea"}
+    )
+    harness.adapter.pages = [[*form(), clearance]]
+    app = await harness.application()
+    await harness.prepare(app)
+    await send_to_chrome(harness.db, app)
+    await take_back_from_chrome(harness.db, app)
+    opened: list[uuid.UUID] = []
+
+    @asynccontextmanager
+    async def no_window(application_id: uuid.UUID) -> AsyncIterator[applying.Workspace]:
+        opened.append(application_id)
+        raise RuntimeError("Chrome on Windows didn't open its DevTools port")
+        yield  # pragma: no cover
+
+    # Past every check on the application, it gets as far as opening the window.
+    outcome = await applying.hand_off(
+        harness.sessions,
+        app.id,
+        settings=harness.settings,
+        open_window=no_window,
+        adapter_for=harness.browser.adapter_for,
+    )
+
+    assert outcome is applying.HandoffOutcome.NO_WINDOW
+    assert opened == [app.id]
 
 
 @dataclass

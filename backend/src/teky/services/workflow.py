@@ -154,7 +154,9 @@ async def transition_application(
     *,
     reason: str | None = None,
     actor: str = "system",
+    quiet: bool = False,
 ) -> Application:
+    """`quiet` skips the needs-human email, for a move the user just made themself."""
     reason = reason and clip(reason)
     await _lock(session, app)
     src = app.status
@@ -171,7 +173,7 @@ async def transition_application(
     )
     APPLICATION_TRANSITIONS.labels(src, to).inc()
     await _sync_review(session, app.id, APPLICATION_REVIEWS.get(to), reason, actor)
-    if to is ApplicationStatus.NEEDS_HUMAN:
+    if to is ApplicationStatus.NEEDS_HUMAN and not quiet:
         # In the same transaction as the move, so the notification exists exactly when it happened.
         # Getting stuck again on the same thing, say after preparing it once more, isn't news.
         digest = hashlib.sha256((reason or "").encode()).hexdigest()[:16]
