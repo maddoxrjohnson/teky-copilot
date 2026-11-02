@@ -31,6 +31,7 @@ from teky.domain.enums import (
     ApplicationChannel,
     AtsProvider,
     DescriptionSource,
+    EntityType,
     JobSource,
     OutreachChannel,
     ReviewStatus,
@@ -41,6 +42,7 @@ from teky.llm.base import LLMUnavailable, Message
 from teky.llm.fake import FakeLLM
 from teky.preferences import load_preferences
 from teky.services.applying import SubmitOutcome, due_for_submit, submit_application
+from teky.services.events import record_event
 from teky.services.jobs import upsert_company, upsert_job_from_source
 from teky.services.workflow import resolve_review, transition_application
 from tests.clients import client_with
@@ -746,6 +748,57 @@ class TestSendingTheApplyPage:
         assert "apply_page_linked" in await event_kinds(db, job.id)
         assert len(await requests_for(db, job.id)) == 2
         assert queue.jobs == {f"rescore:{job.id}": ("rescore_job", (str(job.id),))}
+
+    async def test_the_company_page_hands_a_listings_application_to_teky(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        """LinkedIn's Apply hid where it leads; the user followed it and sent that page."""
+        job = await self.sent(client, db, token)
+        app = await make_application(
+            db, job, ApplicationStatus.PENDING_REVIEW, channel=ApplicationChannel.COPILOT
+        )
+        await db.commit()
+
+        resp = await client.post(
+            "/api/copilot/jobs",
+            headers=auth(token),
+            json={
+                "url": self.APPLY_PAGE,
+                "title": "Backend Engineer, New Grad (Columbus)",
+                "company": None,
+                "job_id": str(job.id),
+            },
+        )
+
+        assert resp.status_code == 200
+        await db.refresh(app)
+        assert (app.channel, app.status) == (ApplicationChannel.ATS, ApplicationStatus.TAILORED)
+
+    async def test_an_application_sent_to_chrome_stays_there(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+    ) -> None:
+        """Teky's own window was turned away from this form; sending the page mustn't reopen it."""
+        job = await self.sent(client, db, token)
+        app = await make_application(
+            db, job, ApplicationStatus.PENDING_REVIEW, channel=ApplicationChannel.COPILOT
+        )
+        record_event(db, EntityType.APPLICATION, app.id, "sent_to_chrome", {})
+        await db.commit()
+
+        resp = await client.post(
+            "/api/copilot/jobs",
+            headers=auth(token),
+            json={
+                "url": self.APPLY_PAGE,
+                "title": "Backend Engineer, New Grad (Columbus)",
+                "company": None,
+                "job_id": str(job.id),
+            },
+        )
+
+        assert resp.status_code == 200
+        await db.refresh(app)
+        assert app.channel is ApplicationChannel.COPILOT
 
     async def test_without_a_hint_it_asks_before_linking(
         self, client: httpx.AsyncClient, db: AsyncSession, token: str

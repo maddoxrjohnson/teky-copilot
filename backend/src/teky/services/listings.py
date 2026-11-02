@@ -21,7 +21,16 @@ from sqlalchemy.orm import aliased, selectinload
 
 from teky.ats import known_ats
 from teky.ats.discovery import detect_embedded_ats
-from teky.db.models import Application, Company, Event, Job, JobSourceRecord, holds_job, in_flight
+from teky.db.models import (
+    Application,
+    Company,
+    Event,
+    Job,
+    JobSourceRecord,
+    PreparedForm,
+    holds_job,
+    in_flight,
+)
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, DescriptionSource, EntityType, JobSource
 from teky.domain.jobs import JobPosting, normalize_company_name, normalize_text, usable_description
@@ -247,7 +256,10 @@ async def _from_apply_page(
     extra = {"pairing_id": str(pairing_id), "page_url": page}
     saved = await _describe(session, job, listing.text, extra)
     application = await _holding(session, job)
-    if application is None and usable_description(job.description):
+    if application is not None:
+        # The company's own form, reached from a listing whose Apply hid its address.
+        await _hand_to_teky(session, application)
+    elif usable_description(job.description):
         _request(session, job, page, ApplyKind.EXTERNAL, page, pairing_id=pairing_id)
     return Sent(
         SendOutcome.LINKED,
@@ -476,6 +488,8 @@ async def _hand_to_teky(session: AsyncSession, application: Application) -> None
     filled before it comes back for review."""
     if application.channel is not ApplicationChannel.COPILOT or application.status not in _HANDABLE:
         return
+    if await _kept_in_chrome(session, application):
+        return
     application.channel = ApplicationChannel.ATS
     record_event(
         session,
@@ -492,6 +506,20 @@ async def _hand_to_teky(session: AsyncSession, application: Application) -> None
             reason="sent again with the company's apply page, so Teky fills the form there",
             actor="ingest",
         )
+
+
+async def _kept_in_chrome(session: AsyncSession, application: Application) -> bool:
+    """Sent to the user's Chrome after Teky's own window was turned away, or already read there
+    by the extension: handing it back would reopen the window that couldn't get through."""
+    sent = exists().where(
+        Event.entity_type == EntityType.APPLICATION,
+        Event.entity_id == application.id,
+        Event.kind == "sent_to_chrome",
+    )
+    read = exists().where(
+        PreparedForm.application_id == application.id, PreparedForm.adapter == "extension"
+    )
+    return bool(await session.scalar(select(or_(sent, read))))
 
 
 async def move_to_ats(session: AsyncSession, job: Job) -> Application | None:
