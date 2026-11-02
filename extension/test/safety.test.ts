@@ -10,14 +10,19 @@ const sources = (dir: string) =>
     source: read(`${dir}/${name}`),
   }));
 
-const setCheckedBody = (source: string) => {
-  const start = source.indexOf("function setChecked");
+const bodyOf = (source: string, name: string) => {
+  const start = source.indexOf(`function ${name}`);
   const end = source.indexOf("\n}\n", start);
   expect(start).toBeGreaterThan(-1);
-  return source.slice(start + "function setChecked".length, end);
+  return source.slice(start + `function ${name}`.length, end);
 };
 
-const withoutSetChecked = (source: string) => source.replace(setCheckedBody(source), "");
+const setCheckedBody = (source: string) => bodyOf(source, "setChecked");
+const pressOptionBody = (source: string) => bodyOf(source, "pressOption");
+
+// The only two places fill.ts may press anything.
+const withoutPresses = (source: string) =>
+  source.replace(setCheckedBody(source), "").replace(pressOptionBody(source), "");
 
 describe("what the extension's code can do", () => {
   it("keeps code that runs in the page from clicking, navigating, scrolling or calling out", () => {
@@ -32,7 +37,7 @@ describe("what the extension's code can do", () => {
       /new MouseEvent|new PointerEvent|KeyboardEvent/,
     ];
     for (const { name, source } of sources("../src/page")) {
-      const checked = name === "fill.ts" ? withoutSetChecked(source) : source;
+      const checked = name === "fill.ts" ? withoutPresses(source) : source;
       for (const pattern of banned) expect(checked, `${name} uses ${pattern}`).not.toMatch(pattern);
     }
   });
@@ -43,7 +48,32 @@ describe("what the extension's code can do", () => {
     expect(body).toMatch(/^\(input: HTMLInputElement, checked: boolean\)/);
     expect(body).toContain('if (input.type !== "radio" && input.type !== "checkbox") return;');
     expect(body.match(/\.click\(/g)).toHaveLength(1);
-    expect(withoutSetChecked(source)).not.toMatch(/\.click\(/);
+    expect(withoutPresses(source)).not.toMatch(/\.click\(/);
+  });
+
+  it("presses only a menu's option, the way a person's click arrives", () => {
+    const body = pressOptionBody(read("../src/page/fill.ts"));
+    expect(body).toMatch(/^\(option: Element\)/);
+    expect(body).toMatch(/^\(option: Element\): boolean \{/);
+    // Pressed, a button would send its form, a link would open and a label would click its control.
+    expect(body).toContain('option.getAttribute("role") !== "option" ||');
+    expect(body).toContain(
+      [
+        "(option instanceof HTMLButtonElement",
+        '      ? option.type !== "button"',
+        '      : option.matches("a[href], input, label, select, summary")) ||',
+        '    option.parentElement?.closest("button, a[href], input, label, select, summary")',
+      ].join("\n"),
+    );
+    expect(body.match(/\.closest\(/g)).toHaveLength(1);
+    expect(body.match(/\.matches\(/g)).toHaveLength(1);
+    // The only walk away from the option is up, to see what's around it.
+    expect(body.match(/parentElement/g)).toHaveLength(1);
+    expect(body).not.toMatch(
+      /\.click\(|\.submit\(|KeyboardEvent|querySelector|parentNode|offsetParent/,
+    );
+    expect(body.match(/option\.dispatchEvent\(/g)).toHaveLength(5);
+    expect(body.match(/dispatchEvent\(/g)).toHaveLength(5);
   });
 
   it("reads a listing's description and nothing else off the page", () => {

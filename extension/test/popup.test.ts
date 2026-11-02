@@ -148,4 +148,27 @@ describe("popup", () => {
     await settle();
     expect(insertNote).toHaveBeenCalledWith("Hi Jordan", expect.objectContaining({ onProfile }));
   });
+
+  it("says it's filling while the page fills", async () => {
+    api.answers.mockResolvedValue({ answers: [], unanswered: [] });
+    let finish!: (summary: unknown) => void;
+    window.tekyCopilot = {
+      ...window.tekyCopilot,
+      fill: () => new Promise((resolve) => (finish = resolve)),
+    } as unknown as typeof window.tekyCopilot;
+    await open();
+    const queue = select("queue");
+    queue.value = "a1";
+    queue.dispatchEvent(new Event("change"));
+
+    button("fill").click();
+    await settle();
+    await settle();
+    expect(document.getElementById("message")?.textContent).toBe("Filling…");
+    expect(api.filled).not.toHaveBeenCalled();
+
+    finish({ filled: 1, flagged: 0, page_url: location.href });
+    await settle();
+    expect(api.filled).toHaveBeenCalledTimes(1);
+  });
 });

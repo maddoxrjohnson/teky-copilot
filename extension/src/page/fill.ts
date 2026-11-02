@@ -1,8 +1,22 @@
 import type { Answer, AnswerSheet, FileRef, FillSummary, FormField, Resume } from "../types";
-import { clean, cleanValue, currentValue, optionLabel, type Extraction } from "./extract";
+import {
+  CONTROLS,
+  PLACEHOLDER,
+  clean,
+  cleanValue,
+  currentValue,
+  optionLabel,
+  shown,
+  type Extraction,
+} from "./extract";
 import { clearHighlights, mark, summarize, type Tone } from "./highlight";
+import { isPlatform } from "./listing";
 
 const REVIEW_BELOW = 0.75;
+// How long a dropdown's menu gets to show its choices after typing, and to close after a pick.
+const MENU_MS = 1500;
+const PICKED_MS = 750;
+const POLL_MS = 100;
 
 type TextControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
@@ -41,6 +55,190 @@ function setChecked(input: HTMLInputElement, checked: boolean) {
   input.focus({ preventScroll: true });
   input.click();
   input.blur();
+}
+
+// A person's click on a menu's choice, in the order a browser sends it: many menus commit on
+// mousedown and never wait for the click. Besides setChecked, this is the one press Teky makes,
+// and only ever on an option, never a button.
+function pressOption(option: Element): boolean {
+  // A click also does what the element, or one around it, does by default: a button sends its
+  // form, a link opens, a label clicks its control. Eightfold draws every choice as a
+  // type=button, which does nothing of the kind.
+  if (
+    option.getAttribute("role") !== "option" ||
+    (option instanceof HTMLButtonElement
+      ? option.type !== "button"
+      : option.matches("a[href], input, label, select, summary")) ||
+    option.parentElement?.closest("button, a[href], input, label, select, summary")
+  ) {
+    return false;
+  }
+  const mouse = {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    button: 0,
+    detail: 1,
+  };
+  const pointer = { ...mouse, pointerId: 1, pointerType: "mouse", isPrimary: true };
+  option.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, buttons: 1 }));
+  option.dispatchEvent(new MouseEvent("mousedown", { ...mouse, buttons: 1 }));
+  option.dispatchEvent(new PointerEvent("pointerup", pointer));
+  option.dispatchEvent(new MouseEvent("mouseup", mouse));
+  option.dispatchEvent(new MouseEvent("click", mouse));
+  return true;
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function until<T>(read: () => T | null | undefined | false, ms: number): Promise<T | null> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const found = read();
+    if (found) return found;
+    if (Date.now() >= end) return null;
+    await wait(POLL_MS);
+  }
+}
+
+const LISTBOX = "[role=listbox]";
+
+// The menu the input points at, else one that opened with the typing; a menu drawn in a portal
+// sits last on the page.
+function menuFor(input: HTMLInputElement, before: Set<Element>): Element | null {
+  for (const owner of new Set([input, input.closest("[role=combobox]")])) {
+    const ids = owner?.getAttribute("aria-controls") || owner?.getAttribute("aria-owns") || "";
+    for (const id of ids.split(/\s+/).filter(Boolean)) {
+      const menu = document.getElementById(id);
+      if (menu) return menu;
+    }
+  }
+  return (
+    [...document.querySelectorAll(LISTBOX)].filter((m) => shown(m) && !before.has(m)).at(-1) ?? null
+  );
+}
+
+const choicesIn = (menu: Element | null) =>
+  menu && shown(menu) ? [...menu.querySelectorAll("[role=option]")].filter(shown) : [];
+
+const words = (s: string | null) =>
+  (s ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+
+function matching(options: Element[], wanted: string): Element | null {
+  const exact = options.find((o) => clean(o.textContent).toLowerCase() === wanted.toLowerCase());
+  if (exact) return exact;
+  const start = words(wanted);
+  const hits = options.filter((o) => {
+    const said = words(o.textContent);
+    return start.length > 0 && start.every((w, i) => said[i] === w);
+  });
+  // "No" starts both "No, I won't need sponsorship" and "No, but I will later".
+  return hits.length === 1 ? (hits[0] ?? null) : null;
+}
+
+const selected = (option: Element) => option.getAttribute("aria-selected") === "true";
+
+// Where a dropdown draws what's chosen: its combobox wrapper, else the control around the input,
+// as react-select's control or Ant Design's selector.
+const boxOf = (input: HTMLInputElement) => {
+  const owner = input.closest("[role=combobox]");
+  if (owner && owner !== input) return owner;
+  return (
+    input.closest("[class*=control], [class*=Control], [class*=selector]") ?? input.parentElement
+  );
+};
+
+const NOT_CHOSEN = [
+  CONTROLS,
+  "[role=listbox], [role=option], label, [class*=placeholder], [class*=Placeholder]",
+  "[role=alert], [role=status], [aria-live], svg, script, style",
+].join(", ");
+
+// The choice a dropdown shows beside its input, which the input's own value doesn't hold:
+// everything else in its box but the label, placeholder, help and error text.
+function chosenText(input: HTMLInputElement): string {
+  const box = boxOf(input);
+  if (!box) return "";
+  const notes = ["aria-labelledby", "aria-describedby", "aria-errormessage"]
+    .flatMap((a) => (input.getAttribute(a) ?? "").split(/\s+/))
+    .map((id) => (id ? document.getElementById(id) : null));
+  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  const parts: string[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    if (!parent || parent.closest(NOT_CHOSEN) || !shown(parent)) continue;
+    if (notes.some((n) => n?.contains(parent))) continue;
+    parts.push(node.textContent ?? "");
+  }
+  const text = clean(parts.join(" "));
+  return PLACEHOLDER.test(text) || text === clean(input.placeholder) ? "" : text;
+}
+
+// What says a press was heard, since the typed text alone already reads the same as the option:
+// a choice shown beside the input, a hidden value that changed, or an error that cleared.
+function commitSigns(input: HTMLInputElement) {
+  const box = boxOf(input);
+  const stores = [
+    ...(box?.parentElement ?? input).querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+      "input[type=hidden], select",
+    ),
+  ];
+  const values = stores.map((s) => s.value);
+  const invalid = [input, input.closest("[role=combobox]")].filter(
+    (el): el is Element => el?.getAttribute("aria-invalid") === "true",
+  );
+  return (text: string) =>
+    stores.some((s, i) => s.value && s.value !== values[i]) ||
+    invalid.some((el) => el.getAttribute("aria-invalid") !== "true") ||
+    chosenText(input).toLowerCase().includes(text.toLowerCase());
+}
+
+const shows = (input: HTMLInputElement, text: string) => {
+  const now = currentValue("combobox", [input]);
+  return (Array.isArray(now) ? now : [now ?? ""]).some(
+    (v) => clean(v).toLowerCase() === text.toLowerCase(),
+  );
+};
+
+// "unsure" when only the menu closing says the pick took.
+type Picked = "taken" | "unsure" | "kept" | "missed";
+
+// Types the answer, then picks it from the menu so the page commits it.
+async function pick(input: HTMLInputElement, wanted: string): Promise<Picked> {
+  if (chosenText(input)) return "kept";
+  const before = new Set([...document.querySelectorAll(LISTBOX)].filter(shown));
+  const typedOver = input.value;
+  setValue(input, wanted, { blur: false });
+  const open = () => {
+    const menu = menuFor(input, before);
+    return choicesIn(menu).length ? menu : null;
+  };
+  // Eightfold sometimes doesn't hear the first pick after a text box and leaves its menu open.
+  for (let tries = 0; tries < 2; tries++) {
+    const choices = choicesIn(await until(open, MENU_MS));
+    if (tries === 0 && choices.some(selected)) {
+      setValue(input, typedOver, { blur: false });
+      return "kept";
+    }
+    const option = matching(choices, clean(wanted));
+    if (!option) return "missed";
+    // A multi-select keeps its menu open, and a second press on a picked option unpicks it.
+    if (selected(option)) return "taken";
+    const text = clean(option.textContent);
+    const signs = commitSigns(input);
+    const took = () => selected(option) || signs(text);
+    if (!pressOption(option)) return "missed";
+    if (await until(() => took() || !open(), PICKED_MS)) {
+      if (await until(took, POLL_MS * 3)) return "taken";
+      if (!open()) return shows(input, text) ? "unsure" : "missed";
+    }
+  }
+  return "missed";
 }
 
 function attach(input: HTMLInputElement, resume: Resume) {
@@ -92,13 +290,14 @@ interface Outcome {
   filled: boolean;
 }
 
-function apply(
+async function apply(
   field: FormField,
   elements: Element[],
   now: FormField["current_value"],
   answer: Answer,
   resume: Resume | null,
-): Outcome {
+  picks: boolean,
+): Promise<Outcome> {
   const first = elements[0];
   const pct = `${Math.round(answer.confidence * 100)}%`;
   const essay = answer.source === "llm" && field.kind === "textarea";
@@ -152,10 +351,17 @@ function apply(
     }
     case "combobox": {
       if (!(first instanceof HTMLInputElement)) return skip("Pick this yourself");
+      const wanted = asText(answer.value);
+      if (picks && wanted) {
+        const picked = await pick(first, wanted);
+        if (picked === "taken") return done();
+        if (picked === "unsure")
+          return { tone: "warn", text: `${credit} · check this`, filled: true };
+        if (picked === "kept") return skip(`Kept what's there · Teky has: ${wanted}`);
+      }
       // Typing narrows the list, and most typeaheads drop the text on blur, so focus stays put
       // and choosing the entry is left to the user. Until they do, nothing is filled.
-      const wanted = asText(answer.value);
-      setValue(first, wanted, { blur: false });
+      if (!picks) setValue(first, wanted, { blur: false });
       return skip(`${credit} · pick "${wanted}" from the list`);
     }
     default: {
@@ -173,13 +379,14 @@ function apply(
 // Comboboxes go last so the typed text is still in focus when the user looks.
 const order = (field: FormField) => (field.kind === "combobox" ? 1 : 0);
 
-export function fill(
+export async function fill(
   fields: FormField[],
   sheet: AnswerSheet,
   resume: Resume | null,
   scan: Pick<Extraction, "root" | "elements">,
-): FillSummary {
+): Promise<FillSummary> {
   clearHighlights();
+  const picks = !isPlatform(location.href);
   let filled = 0;
   let flagged = 0;
   // The page may have re-rendered while Teky was answering; only what's still in the form the
@@ -198,7 +405,8 @@ export function fill(
       : field.current_value;
     let outcome: Outcome | null = null;
     if (answer) {
-      outcome = apply(field, elements, now, answer, resume);
+      // One at a time: a dropdown's menu has to open and close before the next one's.
+      outcome = await apply(field, elements, now, answer, resume, picks);
     } else if (field.required && !hasValue(now)) {
       const reason = sheet.unanswered.find((u) => u.field_key === field.key)?.reason;
       outcome = {

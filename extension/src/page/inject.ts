@@ -1,7 +1,7 @@
 // Injected with chrome.scripting only after the user clicks a button in the popup. It does
 // nothing on its own: it hangs these functions on the extension's isolated world for the
 // popup's follow-up executeScript calls.
-import type { AnswerSheet, FormField, Resume } from "../types";
+import type { AnswerSheet, FillSummary, FormField, Resume } from "../types";
 import { extractDescription } from "./description";
 import { extractFields, findScope, pageContext, type Extraction } from "./extract";
 import { fill } from "./fill";
@@ -9,6 +9,7 @@ import { applyButton, listingLocation, listingTitleCompany } from "./listing";
 import { insertNote } from "./note";
 
 let last: Extraction | null = null;
+let filling: Promise<FillSummary> | null = null;
 
 const copilot = {
   pageContext,
@@ -18,8 +19,15 @@ const copilot = {
     last = root ? extractFields(root) : null;
     return last?.fields ?? null;
   },
-  fill: (fields: FormField[], sheet: AnswerSheet, resume: Resume | null) =>
-    last ? fill(fields, sheet, resume, last) : null,
+  // Picking from menus takes a while; a second Fill meanwhile waits on the one running rather
+  // than filling the same form alongside it.
+  fill: (fields: FormField[], sheet: AnswerSheet, resume: Resume | null) => {
+    if (!last) return null;
+    filling ??= fill(fields, sheet, resume, last).finally(() => {
+      filling = null;
+    });
+    return filling;
+  },
   insertNote,
   // The address, title, company, place, description and apply button of the listing open in
   // this tab; nothing else.

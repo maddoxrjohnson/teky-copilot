@@ -222,6 +222,7 @@ async function fillForm() {
   const resume = wantsResume
     ? await api.resumePdf(applicationId, app?.resume_pdf_url ?? null)
     : null;
+  say("Filling…");
   const summary = await inPage(
     (f: FormField[], s: AnswerSheet, r: Resume | null) => window.tekyCopilot?.fill(f, s, r),
     fields,

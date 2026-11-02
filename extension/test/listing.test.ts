@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import {
   applyButton,
+  isPlatform,
   linkedInJobId,
   listingLocation,
   listingTitleCompany,
@@ -216,5 +217,38 @@ describe("listingTitleCompany", () => {
       title: null,
       company: null,
     });
+  });
+});
+
+describe("isPlatform", () => {
+  it("knows the job boards Teky never acts on, under any subdomain or country", () => {
+    for (const url of [
+      "https://www.linkedin.com/jobs/view/1/",
+      "https://linkedin.com.",
+      "https://cn.linkedin.cn/",
+      "https://lnkd.in/abc",
+      "https://media.licdn.com/x.png",
+      "https://app.joinhandshake.com/jobs/1",
+      "https://app.joinhandshake.co.uk/",
+      "https://hiring.cafe/viewjob/1",
+      "https://www.hiringcafe.com/",
+      "https://www.indeed.com/viewjob?jk=1",
+      "https://uk.indeed.co.uk/",
+      "https://br.indeed.com.br/",
+      "https://de.indeed.de/",
+      "https://smartapply.indeed.com/apply",
+    ]) {
+      expect(isPlatform(url), url).toBe(true);
+    }
+    for (const url of [
+      "https://lockheedmartin.eightfold.ai/careers/apply",
+      "https://boards.greenhouse.io/acme",
+      "https://notlinkedin.com/",
+      "https://myindeed.com/",
+      "https://linkedin.com.evil.example/",
+      "not a url",
+    ]) {
+      expect(isPlatform(url), url).toBe(false);
+    }
   });
 });

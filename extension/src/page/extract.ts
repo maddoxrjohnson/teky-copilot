@@ -222,7 +222,7 @@ export function findScope(): Element | null {
 }
 
 // LinkedIn's "Select an option" carries itself as its value, so an empty value isn't enough.
-const PLACEHOLDER = /^[-\s]*(?:select|choose|pick)\b|^-+$/i;
+export const PLACEHOLDER = /^[-\s]*(?:select|choose|pick)\b|^-+$/i;
 const isPlaceholder = (option: HTMLOptionElement, index: number) =>
   option.value === "" || (index === 0 && PLACEHOLDER.test(clean(option.textContent)));
 

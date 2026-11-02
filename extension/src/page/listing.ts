@@ -19,13 +19,37 @@ const WORKPLACE = /^(remote|hybrid|on-?site)$/i;
 const APPLY =
   ".jobs-apply-button, [class*=jobs-apply-button] :is(button, a), [data-live-test-job-apply-button]";
 
-export const isLinkedIn = (url: string) => {
+const hostOf = (url: string) => {
   try {
-    const host = new URL(url).hostname;
-    return host === "linkedin.com" || host.endsWith(".linkedin.com");
+    // "linkedin.com." is the same site.
+    return new URL(url).hostname.replace(/\.$/, "");
   } catch {
-    return false;
+    return "";
   }
+};
+
+const onHost = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
+
+export const isLinkedIn = (url: string) => onHost(hostOf(url), "linkedin.com");
+
+// The job boards Teky must never act on for the user: on these it only types, and every pick
+// and press is left to them.
+const PLATFORMS = [
+  "linkedin.com",
+  "linkedin.cn",
+  "lnkd.in",
+  "licdn.com",
+  "joinhandshake.com",
+  "joinhandshake.co.uk",
+  "hiring.cafe",
+  "hiringcafe.com",
+];
+// Indeed runs a site per country: indeed.com, indeed.co.uk, indeed.com.br, indeed.de.
+const INDEED = /(^|\.)indeed(\.[a-z]{2,3}){1,2}$/;
+
+export const isPlatform = (url: string) => {
+  const host = hostOf(url);
+  return PLATFORMS.some((domain) => onHost(host, domain)) || INDEED.test(host);
 };
 
 const visible = (selector: string, root: ParentNode = document) =>
