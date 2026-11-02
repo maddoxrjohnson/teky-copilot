@@ -27,7 +27,7 @@ FieldKind = Literal[
 ]
 CHOICE_KINDS = frozenset({"select", "radio", "checkbox", "combobox"})
 
-_REQUIRED_MARK = re.compile(r"\s*(?:[*✱]+|\(required\))\s*$", re.IGNORECASE)
+REQUIRED_MARK = re.compile(r"\s*(?:[*✱]+|\(required\))\s*$", re.IGNORECASE)
 _SCRIPT = Path(__file__).with_name("extract_fields.js")
 # Clicking one of these sends the form it belongs to.
 SUBMITS_JS = "el => el.tagName === 'BUTTON' && el.type === 'submit' && !!el.form"
@@ -78,8 +78,8 @@ def normalize_fields(raw: list[dict[str, Any]]) -> list[FormField]:
         seen.add(key)
         label = clean(item.get("label"))
         required = bool(item.get("required"))
-        if _REQUIRED_MARK.search(label):
-            label = _REQUIRED_MARK.sub("", label)
+        if REQUIRED_MARK.search(label):
+            label = REQUIRED_MARK.sub("", label)
             required = True
         # Blank and repeated labels are dropped, and each option kept holds on to its selector.
         labels = [clean(o) for o in item.get("options") or []]
