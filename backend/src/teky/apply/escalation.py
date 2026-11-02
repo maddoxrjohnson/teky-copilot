@@ -57,9 +57,18 @@ _SIGNALS_JS = """() => {
     .map((el) => (el.innerText || el.value || "").toLowerCase())
     .join(" | ");
   const applicationish = visible("input[type=file], textarea").length > 0;
+  // A styled drop zone hides its file input, so open fields count against a login wall too: a
+  // sign-in form asks for two at most, and a header's "Sign in" link doesn't make a long form
+  // one. Not toward a form, though: a thank-you page may offer a signup or a job search.
+  const typed = visible(
+    "input[type=text], input[type=email], input[type=tel], input[type=url], " +
+      "input[type=number], input:not([type]), select"
+  ).filter((el) => !el.closest("header, nav, [role=search]"));
   const loginWall =
     visible("input[type=password]").length > 0 ||
-    (!applicationish && /\\b(sign in|log in|create (an )?account)\\b/.test(words));
+    (!applicationish &&
+      typed.length < 3 &&
+      /\\b(sign in|log in|create (an )?account)\\b/.test(words));
 
   const text = (document.body.innerText || "").slice(0, 5000);
   return { captcha, login_wall: loginWall, form: applicationish, text };

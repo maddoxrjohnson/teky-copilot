@@ -98,6 +98,49 @@ _FIND_APPLY_JS = """([mark, words]) => {
   el.setAttribute(mark, "");
   return true;
 }"""
+# A notice laid over the page ("Welcome to our new careers site!") takes every click meant for
+# what's under it. Only a dialog with nothing to fill in is closed, and only by its own close
+# control, so no choice is ever made for the user.
+_NOTICE_MARK = "data-teky-close"
+_CLOSE_NOTICE_JS = """(mark) => {
+  const shown = (el) => el.checkVisibility({ visibilityProperty: true });
+  document.querySelectorAll(`[${mark}]`).forEach((el) => el.removeAttribute(mark));
+  const fields =
+    "input:not([type=hidden]), select, textarea, [contenteditable=true], [role=checkbox], " +
+    "[role=radio], [role=switch], [role=combobox], [role=textbox], [role=listbox]";
+  const overlays = "[role=dialog][aria-modal=true], [role=alertdialog], dialog[open]";
+  const notices = [...document.querySelectorAll(overlays)].filter(
+    (d) => shown(d) && !d.querySelector(fields),
+  );
+  // "Accept all" or "Save and close" decides something; only a bare close may be pressed.
+  const choice = /\\b(accept|agree|allow|consent|continue|confirm|save|submit|apply|yes|ok)\\b/i;
+  const closes = (el) => {
+    if (!shown(el)) return false;
+    const form = el.form || el.closest("form");
+    const method = el.getAttribute("formmethod") || (form && form.getAttribute("method")) || "";
+    if (form && method.toLowerCase() !== "dialog") return false;
+    if (el.tagName === "A" && !/^\\s*(javascript:|#|$)/i.test(el.getAttribute("href") || "")) {
+      return false;
+    }
+    const text = (el.innerText || "").trim();
+    const label = (el.getAttribute("aria-label") || "").trim();
+    const named = typeof el.className === "string" ? el.className : "";
+    if (choice.test(`${text} ${label} ${el.getAttribute("title") || ""} ${named}`)) return false;
+    if (text) return /^(\\u00d7|\\u2715|\\u2716|x|close|dismiss)$/i.test(text);
+    if (label) {
+      return /^(close|dismiss)( (dialog|modal|notice|window|message|banner|popup))?$/i.test(label);
+    }
+    return /close/i.test(named);
+  };
+  for (const notice of notices) {
+    const close = [...notice.querySelectorAll("button, [role=button]")].find(closes);
+    if (close) {
+      close.setAttribute(mark, "");
+      return true;
+    }
+  }
+  return false;
+}"""
 # Workday's own sign-in controls, rather than its data-automation-id attributes in general,
 # which other sites use as test hooks too.
 _WORKDAY_SIGN_IN = (
@@ -165,6 +208,7 @@ class GenericAdapter:
             return
         await page.wait_for_load_state("load")
         await self._drawn(page)
+        await self._close_notices(page)
         if await page.locator("form input:visible, form textarea:visible").count():
             return
         await self._follow_apply(page)
@@ -192,10 +236,22 @@ class GenericAdapter:
     async def _follow_apply(self, page: Page) -> None:
         """A careers page that hides the form behind a single "Apply" link or button. Opening
         must never send anything, so a control that might be a submit is left alone."""
+        await self._close_notices(page)
         if await page.evaluate(_FIND_APPLY_JS, [_APPLY_MARK, _APPLY_WORDS]):
             await page.locator(f"[{_APPLY_MARK}]").click()
             await page.wait_for_load_state("load")
             await self._drawn(page)
+            await self._close_notices(page)
+
+    async def _close_notices(self, page: Page) -> None:
+        # A few at most; a page that keeps opening them isn't one to fight.
+        for _ in range(3):
+            if not await page.evaluate(_CLOSE_NOTICE_JS, _NOTICE_MARK):
+                return
+            close = page.locator(f"[{_NOTICE_MARK}]")
+            with contextlib.suppress(PlaywrightError):
+                await close.click(timeout=5000)
+                await close.wait_for(state="hidden", timeout=5000)
 
     async def fields(self, page: Page) -> list[FormField]:
         return await extract_fields(page)

@@ -25,6 +25,7 @@ from teky.apply.adapters.generic import CLOSED_POSTING
 from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.answers import map_answers
 from teky.apply.browser import application_session
+from teky.apply.escalation import read_signals
 from teky.apply.form import FormField, extract_fields
 from teky.apply.profile import Profile
 from teky.apply.sheet import Answer, Documents, FileRef, JobContext
@@ -450,6 +451,17 @@ async def test_a_plain_login_page_is_a_blocker(page: Page) -> None:
 
 
 @pytest.mark.browser
+async def test_a_header_sign_in_link_over_a_long_form_is_no_login_wall(page: Page) -> None:
+    # Eightfold: "Sign In" in the header, the resume a drop zone with its file input hidden.
+    await page.set_content(
+        '<nav><a href="/login">Sign In</a></nav><form><input type=file hidden name=resume>'
+        "<input name=first><input name=last><input type=email name=email>"
+        "<input type=tel name=phone></form>"
+    )
+    assert await GenericAdapter().detect_blockers(page) == []
+
+
+@pytest.mark.browser
 async def test_workday_submits_nothing_from_its_sign_in_page(page: Page, ats: MockATS) -> None:
     await page.goto(ats.url("login_wall"))
     adapter = WorkdayAdapter(pace=no_pause)
@@ -709,6 +721,81 @@ async def test_opening_clicks_an_apply_button_that_only_reveals_the_form(
     await GenericAdapter(pace=no_pause)._follow_apply(page)
     assert await page.locator("input[name=name]").is_visible()
     assert ats.submissions == []
+
+
+@pytest.mark.browser
+async def test_opening_closes_a_welcome_notice_laid_over_the_apply_link(
+    page: Page, ats: MockATS
+) -> None:
+    # Lockheed Martin's Eightfold site greets every visit with one, over the whole page.
+    notice = (
+        '<div role="dialog" aria-modal="true" id="welcome" style="position:fixed;inset:0;'
+        'background:#fff8">Welcome to our new careers site!'
+        '<button class=modalClose onclick="this.parentNode.remove()">\u00d7</button></div>'
+    )
+
+    async def careers(route: Route) -> None:
+        await route.fulfill(
+            content_type="text/html; charset=utf-8",
+            body=f'<h1>Platform Engineer</h1><a href="{ats.url("ashby")}">Apply</a>{notice}',
+        )
+
+    await page.route("https://careers.acme-robotics.example/**", careers)
+    await GenericAdapter(pace=no_pause).open(page, "https://careers.acme-robotics.example/jobs/1")
+    assert page.url == ats.url("ashby")
+
+
+@pytest.mark.browser
+async def test_a_dialog_asking_for_something_is_left_open(page: Page) -> None:
+    await page.set_content(
+        '<div role="dialog" aria-modal="true">Do you agree to the privacy terms?'
+        "<label><input type=checkbox> I agree</label>"
+        '<button onclick="this.parentNode.remove()">Close</button></div>'
+    )
+    await GenericAdapter(pace=no_pause)._close_notices(page)
+    assert await page.get_by_role("dialog").is_visible()
+
+
+@pytest.mark.browser
+async def test_a_notice_closed_only_by_its_label_is_closed(page: Page) -> None:
+    await page.set_content(
+        '<div role="dialog" aria-modal="true">New look, same jobs!'
+        '<button aria-label="Close dialog" onclick="this.parentNode.remove()">'
+        "<svg width=10 height=10></svg></button></div>"
+    )
+    await GenericAdapter(pace=no_pause)._close_notices(page)
+    assert await page.get_by_role("dialog").count() == 0
+
+
+@pytest.mark.browser
+async def test_a_notice_is_never_closed_by_accepting_or_submitting(
+    page: Page, ats: MockATS
+) -> None:
+    # A close-ish class on "Accept all", and a bare "close" that would send a form.
+    await page.set_content(
+        '<div role="dialog" aria-modal="true" id="cookies">We use cookies.'
+        "<button class=btn-accept-close onclick=\"document.title = 'accepted'\">Accept all"
+        "</button></div>"
+        '<div role="dialog" aria-modal="true" id="survey">Rate us'
+        f'<form method="post" action="{ats.url("submit/careers")}">'
+        '<button class="close">\u00d7</button></form></div>'
+    )
+    await GenericAdapter(pace=no_pause)._close_notices(page)
+    assert await page.title() != "accepted"
+    assert await page.locator("#cookies").is_visible()
+    assert await page.locator("#survey").is_visible()
+    assert ats.submissions == []
+
+
+@pytest.mark.browser
+async def test_a_thank_you_page_with_a_signup_still_reads_as_confirmed(page: Page) -> None:
+    await page.set_content(
+        "<h1>Thank you for applying!</h1><p>Join our talent community:</p>"
+        "<form><input name=first><input name=last><input type=email name=email></form>"
+    )
+    signals = await read_signals(page)
+    assert signals.confirmation
+    assert not signals.login_wall
 
 
 @pytest.mark.browser
