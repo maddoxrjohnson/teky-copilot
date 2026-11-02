@@ -416,6 +416,14 @@ def _as_text(value: str | bool | date, field: FormField) -> str:
     return value
 
 
+_PLACEHOLDERS = ("", "select", "select one", "please select", "choose one")
+
+
+def _yes_or_no(field: FormField) -> bool:
+    options = {norm(o) for o in field.options} - set(_PLACEHOLDERS)
+    return field.is_choice and options == {"yes", "no"}
+
+
 def _applies(rule: _Rule, field: FormField) -> bool:
     if field.kind == "file" or rule.kinds:
         return field.kind in rule.kinds
@@ -452,22 +460,26 @@ def deterministic_answer(
         profile, resolve_education(profile, master), master, documents or Documents(), job
     )
     fact = rule.resolve(ctx, field)
+    if isinstance(fact.value, str | date) and _yes_or_no(field):
+        # "Will you graduate within 12 months?" mentions a degree, but a degree's name can't
+        # answer it. Left for the saved answers or the model.
+        return None
     if fact.value is None:
         return Unanswered(field_key=field.key, reason=fact.missing or "no value in the profile")
-    if isinstance(fact.value, FileRef):
-        return Answer(
-            field_key=field.key,
-            value=fact.value,
-            source=fact.source,
-            confidence=1.0,
-            rationale=f"the application's {fact.value.kind.replace('_', ' ')}",
-        )
     return _fact_answer(field, rule, fact.value, fact)
 
 
 def _fact_answer(
-    field: FormField, rule: _Rule, value: str | bool | date, fact: _Fact
+    field: FormField, rule: _Rule, value: str | bool | date | FileRef, fact: _Fact
 ) -> Answer | Unanswered:
+    if isinstance(value, FileRef):
+        return Answer(
+            field_key=field.key,
+            value=value,
+            source=fact.source,
+            confidence=1.0,
+            rationale=f"the application's {value.kind.replace('_', ' ')}",
+        )
     text = _as_text(value, field)
     chosen: str | list[str] = text
     if field.is_choice:

@@ -466,6 +466,23 @@ def test_non_veteran_in_a_veteran_status_list(profile: Profile, master: MasterRe
     assert answer(f, profile, master).value == "Non-Veteran"
 
 
+@pytest.mark.parametrize(
+    "label",
+    [
+        # Lockheed Martin, on Eightfold.
+        "Have you received a Bachelor's degree within the last 24 months or will you graduate "
+        "within the next 12 months?",
+        "Do you have a degree in Computer Science?",
+        "Is your expected graduation date before June 2027?",
+    ],
+)
+def test_a_yes_no_question_about_education_is_not_answered_with_a_name_or_date(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    for options in (YES_NO, ["Select One", "Yes", "No"]):
+        assert deterministic_answer(field(label, "radio", options), profile, master=master) is None
+
+
 def test_education_questions_ibm_asks(profile: Profile, master: MasterResume) -> None:
     attended = field(
         "Attended university or higher education degree program?", "radio", ["Yes", "No"]
