@@ -45,6 +45,14 @@ function describe(event: Event): Line {
         detail: text(p.subject),
         tone: "good",
       };
+    case "handoff_unfilled": {
+      const fields = Array.isArray(p.fields) ? p.fields.filter((f) => typeof f === "string") : [];
+      return {
+        title: `Left ${plural(fields.length, "answer")} for you to fill in the window`,
+        detail: fields.join(" · ") || undefined,
+        tone: "bad",
+      };
+    }
     case "tailoring_failed":
       return {
         title: "Tailoring failed",

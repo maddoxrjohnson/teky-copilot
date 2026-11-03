@@ -4,7 +4,7 @@ import os
 import random
 import re
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -75,9 +75,64 @@ async def show_window(page: Page) -> None:
         await cdp.send(
             "Browser.setWindowBounds", {"windowId": window["windowId"], "bounds": WINDOW}
         )
+        # WINDOW alone can run past a small or scaled screen, under the taskbar; maximized, it
+        # fits whichever screen it's on.
+        await cdp.send(
+            "Browser.setWindowBounds",
+            {"windowId": window["windowId"], "bounds": {"windowState": "maximized"}},
+        )
     finally:
         await cdp.detach()
     await page.bring_to_front()
+
+
+# Outlines the fields Teky couldn't fill and lists them in a notice over the page, so the user
+# finishing the form sees what's still theirs to do. The outline is a style rule on the field's
+# own selector, which holds when the page redraws the field.
+_UNFILLED_JS = """([keys, lines]) => {
+  const valid = keys.filter((key) => {
+    try { document.querySelector(key); return true; } catch (e) { return false; }
+  });
+  const style = document.createElement("style");
+  const outline = "outline: 3px solid #d93025 !important; outline-offset: 2px !important";
+  style.textContent = valid.length ? `${valid.join(", ")} { ${outline} }` : "";
+  document.head.append(style);
+  const notice = document.createElement("div");
+  notice.id = "teky-unfilled";
+  notice.setAttribute("role", "alert");
+  notice.style.cssText =
+    "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;" +
+    "width:min(640px,calc(100vw - 32px));max-height:40vh;overflow:auto;box-sizing:border-box;" +
+    "padding:10px 40px 10px 14px;border:2px solid #d93025;border-radius:8px;" +
+    "background:#fff4f4;color:#5f1412;font:14px/1.4 system-ui,sans-serif;" +
+    "box-shadow:0 4px 16px rgba(0,0,0,.2)";
+  const title = document.createElement("strong");
+  title.textContent =
+    "Teky couldn't fill these in. Check them before you submit; " +
+    "the ones on this page are outlined in red.";
+  const list = document.createElement("ul");
+  list.style.cssText = "margin:6px 0 0;padding-left:18px";
+  for (const line of lines) {
+    const item = document.createElement("li");
+    item.textContent = line;
+    list.append(item);
+  }
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "\\u00d7";
+  close.setAttribute("aria-label", "Dismiss");
+  close.style.cssText =
+    "position:absolute;top:4px;right:8px;border:0;background:none;color:inherit;" +
+    "font-size:20px;cursor:pointer";
+  close.addEventListener("click", () => notice.remove());
+  notice.append(title, list, close);
+  document.body.append(notice);
+}"""
+
+
+async def mark_unfilled(page: Page, keys: Sequence[str], lines: Sequence[str]) -> None:
+    """Point out, in the window itself, what the user has left to fill in."""
+    await page.evaluate(_UNFILLED_JS, [list(keys), list(lines)])
 
 
 async def hide_window(page: Page) -> None:
@@ -141,15 +196,22 @@ async def new_context(
     *,
     blocked: list[str] | None = None,
     allowed_hosts: frozenset[str] = frozenset(),
+    shown: bool = False,
 ) -> BrowserContext:
     """A fresh context that won't talk to the blocked platforms or to private addresses.
 
     Every request to a blocked platform, whether the route or the resolver rules stopped it, is
     appended to `blocked` when that's given. `allowed_hosts` are private hosts let through.
+    A `shown` context is for a window on the user's screen: its pages take the window's own
+    size. A fixed one taller than the window leaves the bottom of the page where no scrolling
+    reaches it.
     """
     # Service workers can fetch past context routes, so they're switched off.
     context = await browser.new_context(
-        service_workers="block", accept_downloads=False, viewport={"width": 1280, "height": 900}
+        service_workers="block",
+        accept_downloads=False,
+        viewport=None if shown else {"width": 1280, "height": 900},
+        no_viewport=shown,
     )
     context.set_default_timeout(ACTION_TIMEOUT_MS)
     context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
@@ -304,6 +366,36 @@ class ApplySession:
         return untraced(self.page, *secrets)
 
 
+async def _context_ids(browser: Browser) -> set[str]:
+    root = await browser.new_browser_cdp_session()
+    try:
+        return set((await root.send("Target.getBrowserContexts"))["browserContextIds"])
+    finally:
+        await root.detach()
+
+
+async def _page_behind(browser: Browser, context: BrowserContext, known: set[str]) -> Page:
+    """A page in a new window that leaves the keyboard where it was. A window that takes it,
+    then goes out of sight while Teky fills it in, gets whatever the user types elsewhere in
+    the meantime, and a click on its taskbar button minimizes it."""
+    [context_id] = await _context_ids(browser) - known
+    root = await browser.new_browser_cdp_session()
+    try:
+        async with context.expect_page() as opened:
+            await root.send(
+                "Target.createTarget",
+                {
+                    "url": "about:blank",
+                    "browserContextId": context_id,
+                    "newWindow": True,
+                    "background": True,
+                },
+            )
+        return await opened.value
+    finally:
+        await root.detach()
+
+
 @asynccontextmanager
 async def application_session(
     browser: Browser,
@@ -313,16 +405,19 @@ async def application_session(
     trace: bool = True,
     kind: str = "run",
     allowed_hosts: frozenset[str] = frozenset(),
+    shown: bool = False,
 ) -> AsyncIterator[ApplySession]:
     """A context of its own for one application, closed with its trace saved on the way out.
 
     The trace is kept whether or not the attempt worked: a "submitted" the company never
     received is exactly when it's wanted. Each run's is its own, named by `kind` and the time.
+    `shown` is for a window the user finishes it in (see new_context).
     """
     artifacts = artifacts_for(artifacts_dir, application_id)
     artifacts.mkdir(parents=True, exist_ok=True)
     blocked: list[str] = []
-    context = await new_context(browser, blocked=blocked, allowed_hosts=allowed_hosts)
+    known = await _context_ids(browser) if shown else set()
+    context = await new_context(browser, blocked=blocked, allowed_hosts=allowed_hosts, shown=shown)
     recorder: _Trace | None = None
     try:
         if trace:
@@ -332,7 +427,7 @@ async def application_session(
             _TRACES[id(context)] = recorder
         session = ApplySession(
             context,
-            await context.new_page(),
+            await (_page_behind(browser, context, known) if shown else context.new_page()),
             artifacts,
             blocked,
             traces=recorder.parts if recorder else [],

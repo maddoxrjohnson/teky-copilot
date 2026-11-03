@@ -1,4 +1,8 @@
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -9,6 +13,7 @@ from teky.config import REPO_ROOT, Settings, get_settings
 from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel
+from teky.services import applying
 from teky.worker import main
 from tests.factories import make_application
 from tests.fakes import FakeQueue
@@ -108,3 +113,41 @@ async def test_a_skipped_submit_never_starts_a_browser(
 
     assert await main.submit_application(ctx, str(app.id)) == "skipped"
     assert launched == []
+
+
+@pytest.mark.parametrize("windows_chrome", [True, False])
+async def test_a_hand_off_window_is_sized_by_the_users_screen(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, windows_chrome: bool
+) -> None:
+    # Their own Windows Chrome or a WSLg window, it's on their screen either way, so it never
+    # gets the fixed viewport hidden runs use.
+    sessions: list[dict[str, Any]] = []
+
+    @asynccontextmanager
+    async def browser(*_: Any, **__: Any) -> AsyncIterator[str]:
+        yield "browser"
+
+    @asynccontextmanager
+    async def session(browser: str, *_: Any, **kwargs: Any) -> AsyncIterator[SimpleNamespace]:
+        sessions.append(kwargs)
+        yield SimpleNamespace(page=None)
+
+    async def hand_off(_: Any, application_id: uuid.UUID, **kwargs: Any) -> Any:
+        async with kwargs["open_window"](application_id):
+            return applying.HandoffOutcome.CLOSED
+
+    async def nothing(_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(main.windows_chrome, "available", lambda: windows_chrome)
+    monkeypatch.setattr(main.windows_chrome, "windows_chrome", browser)
+    monkeypatch.setattr(main, "async_playwright", browser)
+    monkeypatch.setattr(main, "open_browser", browser)
+    monkeypatch.setattr(main, "has_display", lambda: True)
+    monkeypatch.setattr(main, "application_session", session)
+    monkeypatch.setattr(main, "hide_window", nothing)
+    monkeypatch.setattr(main.applying, "hand_off", hand_off)
+    ctx = {"settings": settings, "sessionmaker": None}
+
+    assert await main.handoff_application(ctx, str(uuid.uuid4())) == "closed"
+    assert sessions == [{"trace": False, "shown": True}]

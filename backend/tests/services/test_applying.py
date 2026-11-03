@@ -428,6 +428,46 @@ async def test_a_new_field_on_refill_goes_to_a_human(harness: Harness) -> None:
     assert app.failure_reason == "Pronouns: a new field since the form was prepared"
 
 
+async def test_a_new_optional_opt_in_left_unticked_does_not_stop_the_submit(
+    harness: Harness,
+) -> None:
+    extra = FormField(
+        key="#save-answers", label="Save my answers for future applications", kind="checkbox"
+    )
+    harness.adapter.pages = [form(), [*form(), extra]]
+    app = await harness.ready()
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.SUBMITTED
+
+    assert harness.adapter.submits == 1
+    assert "#save-answers" not in {a.field_key for a in harness.adapter.fills[-1]}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        FormField(key="#consent", label="I agree to the terms", kind="checkbox", required=True),
+        FormField(
+            key="#newsletter",
+            label="Send me job alerts",
+            kind="checkbox",
+            options=["Send me job alerts"],
+            current_value=["Send me job alerts"],
+        ),
+    ],
+)
+async def test_a_new_choice_that_is_required_or_already_picked_goes_to_a_human(
+    harness: Harness, extra: FormField
+) -> None:
+    harness.adapter.pages = [form(), [*form(), extra]]
+    app = await harness.ready()
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
+
+    assert harness.adapter.submits == 0
+    assert app.failure_reason == f"{extra.label}: a new field since the form was prepared"
+
+
 async def test_a_question_that_changed_under_its_key_goes_to_a_human(harness: Harness) -> None:
     # Keys can come from position, so swapped questions keep each other's keys.
     changed = [

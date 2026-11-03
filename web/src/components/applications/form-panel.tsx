@@ -160,7 +160,7 @@ function Prepared({
         <PrepareButton application={application} label="Fill in the form again" />
       )}
 
-      <FormBlockers form={form} rows={rows} />
+      <FormBlockers application={application} form={form} rows={rows} />
       {form.blockers.length === 0 && flagged === 0 && application.status === "pending_review" && (
         <p
           role="status"
@@ -211,7 +211,15 @@ function Prepared({
   );
 }
 
-function FormBlockers({ form, rows }: { form: PreparedForm; rows: Row[] }) {
+function FormBlockers({
+  application,
+  form,
+  rows,
+}: {
+  application: Application;
+  form: PreparedForm;
+  rows: Row[];
+}) {
   const byKey = new Map(rows.map((row) => [row.field.key, row]));
   const settled = (blocker: Blocker) =>
     blocker.field_key !== null &&
@@ -220,6 +228,16 @@ function FormBlockers({ form, rows }: { form: PreparedForm; rows: Row[] }) {
   const open = form.blockers.filter((b) => !settled(b));
   const missing = form.missing_required.map((key) => byKey.get(key)?.field.label ?? key);
   if (form.blockers.length === 0 && missing.length === 0) return null;
+  // A page problem on the refill (a new field, a value that didn't stick) sends it back with
+  // nothing left to answer. The reason prepare gave (the blockers themselves) and the dry run's
+  // stop aren't that.
+  const reason = application.status === "needs_human" ? application.failure_reason : null;
+  const stuck =
+    reason &&
+    reason !== form.blockers.map((b) => b.detail).join("; ") &&
+    reason !== "dry run: ready to submit"
+      ? reason
+      : null;
 
   return (
     <section
@@ -232,7 +250,9 @@ function FormBlockers({ form, rows }: { form: PreparedForm; rows: Row[] }) {
           ? `Teky stopped before submitting: ${plural(open.length, "blocker")}`
           : missing.length > 0
             ? `${plural(missing.length, "required question")} still without an answer`
-            : "Every blocker has been answered"}
+            : stuck
+              ? `Every blocker has been answered, but Teky still stopped: ${stuck}`
+              : "Every blocker has been answered"}
       </p>
       {form.blockers.length > 0 && (
         <ul className="mt-2 space-y-1 pl-6">

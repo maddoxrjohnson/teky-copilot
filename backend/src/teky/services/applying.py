@@ -34,10 +34,10 @@ from teky.apply.adapters.base import (
     StepError,
 )
 from teky.apply.answers import map_answers
-from teky.apply.browser import artifacts_for
+from teky.apply.browser import artifacts_for, mark_unfilled
 from teky.apply.entries import wanted
 from teky.apply.escalation import Reason, decide
-from teky.apply.form import FormField
+from teky.apply.form import CHOICE_KINDS, FormField
 from teky.apply.profile import Profile, ProfileError, Schema, load_profile
 from teky.apply.sheet import (
     DETERMINISTIC_CONFIDENCE,
@@ -900,6 +900,19 @@ def _same_question(a: FormField, b: FormField) -> bool:
     return (a.label, a.kind, a.options) == (b.label, b.kind, b.options)
 
 
+def _safe_to_leave(field: FormField, filled: set[str]) -> bool:
+    # An optional box or dropdown that turned up late ("Save my answers for future
+    # applications") goes in as it was; a new text box or a picked default could say something
+    # nobody reviewed. A required one misread as optional gets the submit refused by the site,
+    # and after that click the window can't take it any more.
+    return (
+        not field.required
+        and field.kind in CHOICE_KINDS
+        and not field.current_value
+        and field.key not in filled
+    )
+
+
 def _refill_problems(
     stored: Sequence[FormField], current: Sequence[FormField], report: FillReport
 ) -> list[str]:
@@ -909,8 +922,11 @@ def _refill_problems(
     question means the answers no longer line up.
     """
     known = {f.key: f for f in stored}
+    filled = {f.field_key for f in report.fields}
     problems = [
-        f"{f.label}: a new field since the form was prepared" for f in current if f.key not in known
+        f"{f.label}: a new field since the form was prepared"
+        for f in current
+        if f.key not in known and not _safe_to_leave(f, filled)
     ]
     problems += [
         f"{f.label}: the question changed since the form was reviewed"
@@ -1188,7 +1204,9 @@ async def hand_off(
             return HandoffOutcome.NO_WINDOW
         page = window.page
         await _open(adapter, page, target.url, verify_source)
-        await _fill_for_user(adapter, page, reviewed, sheet, target.documents)
+        unfilled = await _fill_for_user(adapter, page, reviewed, sheet, target.documents)
+        if unfilled:
+            await _left_unfilled(sessionmaker, application_id, page, reviewed, unfilled)
         # Shown only now, filled in, if the window was kept out of sight while Teky worked.
         await (reveal or Page.bring_to_front)(page)
         deadline = loop.time() + watch_s
@@ -1274,16 +1292,45 @@ async def _fill_for_user(
     reviewed: Sequence[FormField],
     sheet: AnswerSheet,
     documents: Documents,
-) -> None:
-    """Page by page up to the one with submit on it, which is the user's to click."""
+) -> list[FieldFill]:
+    """Page by page up to the one with submit on it, which is the user's to click. Returns the
+    reviewed answers that didn't take, for the user to see to."""
+    unfilled: list[FieldFill] = []
     while True:
         try:
-            await _refill_page(adapter, page, reviewed, sheet, documents)
+            _, report = await _refill_page(adapter, page, reviewed, sheet, documents)
+            unfilled += report.mismatches
             if not await adapter.next_step(page):
-                return
+                return unfilled
         except StepError:
             # The window shows why; the user takes it from there.
-            return
+            return unfilled
+
+
+async def _left_unfilled(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    page: Page,
+    reviewed: Sequence[FormField],
+    unfilled: Sequence[FieldFill],
+) -> None:
+    """Say what the hand-off couldn't fill, on the application's timeline and in the window."""
+    # The fill names an answer whose field wasn't on the page by its key; the review has its label.
+    labels = {f.key: f.label for f in reviewed}
+    named = [f.model_copy(update={"label": labels.get(f.field_key, f.label)}) for f in unfilled]
+    keys = [f.field_key for f in named]
+    # Keys only: what the page showed can quote the answer.
+    log.warning("apply.handoff_unfilled", application_id=str(application_id), fields=keys)
+    async with sessionmaker() as session, session.begin():
+        record_event(
+            session,
+            EntityType.APPLICATION,
+            application_id,
+            "handoff_unfilled",
+            {"fields": [_mismatch(f).detail for f in named]},
+        )
+    with contextlib.suppress(PlaywrightError):
+        await mark_unfilled(page, keys, [f.label for f in named])
 
 
 async def _submitted_in_window(

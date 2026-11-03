@@ -8,7 +8,13 @@ from playwright.async_api import Error as PlaywrightError
 
 from teky.apply import browser
 from teky.apply.answers import DraftAnswer, DraftAnswers, map_answers
-from teky.apply.browser import new_context, resolver_rules, show_window
+from teky.apply.browser import (
+    application_session,
+    hide_window,
+    new_context,
+    resolver_rules,
+    show_window,
+)
 from teky.apply.escalation import PageSignals, Reason, decide, read_signals
 from teky.apply.form import extract_fields
 from teky.apply.profile import Profile
@@ -279,17 +285,63 @@ async def test_greenhouse_from_page_to_verdict(
 
 
 @pytest.mark.browser
-async def test_a_window_is_given_a_real_size(browser: Browser) -> None:
-    context = await new_context(browser)
+async def test_a_window_is_given_the_whole_screen(browser: Browser) -> None:
+    context = await new_context(browser, shown=True)
     page = await context.new_page()
     try:
         await show_window(page)
         cdp = await context.new_cdp_session(page)
-        window = await cdp.send("Browser.getWindowForTarget")
-        assert window["bounds"]["width"] >= 1000
-        assert window["bounds"]["height"] >= 800
+        bounds = (await cdp.send("Browser.getWindowForTarget"))["bounds"]
+        screen = await page.evaluate("[screen.availWidth, screen.availHeight]")
+        assert bounds["windowState"] == "maximized"
+        assert [bounds["width"], bounds["height"]] == screen
     finally:
         await context.close()
+
+
+@pytest.mark.browser
+async def test_a_window_filled_out_of_sight_is_parked_not_minimized(
+    browser: Browser, tmp_path: Path
+) -> None:
+    # Chrome stops drawing a minimized window, and Eightfold's menus then lose picks. The page
+    # opens behind the user's windows instead, so it never has their keyboard.
+    async with application_session(browser, tmp_path, "app", trace=False, shown=True) as session:
+        page = session.page
+        assert session.context.pages == [page]
+        await hide_window(page)
+        cdp = await session.context.new_cdp_session(page)
+        bounds = (await cdp.send("Browser.getWindowForTarget"))["bounds"]
+        assert (bounds["left"], bounds["windowState"]) == (-10000, "normal")
+        await page.set_content("<input id=a><button id=b onclick='window.hit=1'>b</button>")
+        await page.fill("#a", "typed")
+        await page.click("#b")
+        assert await page.evaluate("[document.querySelector('#a').value, window.hit]") == [
+            "typed",
+            1,
+        ]
+
+
+@pytest.mark.browser
+async def test_a_shown_page_is_only_as_tall_as_its_window(browser: Browser) -> None:
+    # A window the user finishes a form in can be shorter than the viewport hidden runs use;
+    # the page must know, or its bottom (and a submit button kept there) is out of reach.
+    heights = {}
+    for shown in (False, True):
+        context = await new_context(browser, shown=shown)
+        page = await context.new_page()
+        try:
+            cdp = await context.new_cdp_session(page)
+            window = await cdp.send("Browser.getWindowForTarget")
+            await cdp.send(
+                "Browser.setWindowBounds",
+                {"windowId": window["windowId"], "bounds": {"width": 1100, "height": 700}},
+            )
+            heights[shown] = await page.evaluate("innerHeight")
+        finally:
+            await context.close()
+
+    assert heights[False] == 900
+    assert heights[True] <= 700
 
 
 async def test_a_page_that_never_answers_stays_out_of_the_trace(

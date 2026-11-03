@@ -165,6 +165,53 @@ describe("FormPanel", () => {
     expect(within(blockers).getByText("(answered)", { exact: false })).toBeInTheDocument();
   });
 
+  it("says why the form is still stuck once every blocker has an answer", async () => {
+    const answered = {
+      answers: [
+        makeFormAnswer({ field_key: "#sponsorship", value: "No", source: "human", confidence: 1 }),
+      ],
+      unanswered: [],
+      missing_required: [],
+    };
+    const reason = "Save my answers: a new field since the form was prepared";
+    const stuck = seed({ application: { failure_reason: reason }, form: answered });
+    const { unmount } = renderWithProviders(<FormPanel application={stuck.app} />);
+
+    const blockers = await screen.findByRole("region", { name: "Blockers" });
+    expect(blockers).toHaveTextContent(
+      `Every blocker has been answered, but Teky still stopped: ${reason}`,
+    );
+    unmount();
+
+    const fine = seed({ form: answered });
+    renderWithProviders(<FormPanel application={fine.app} />);
+    expect(await screen.findByRole("region", { name: "Blockers" })).toHaveTextContent(
+      /^Every blocker has been answered/,
+    );
+    expect(screen.getByRole("region", { name: "Blockers" })).not.toHaveTextContent("still stopped");
+  });
+
+  it("doesn't call the blockers just answered, or the dry run, a reason it's still stuck", async () => {
+    const answered = {
+      answers: [
+        makeFormAnswer({ field_key: "#sponsorship", value: "No", source: "human", confidence: 1 }),
+      ],
+      unanswered: [],
+      missing_required: [],
+    };
+    const summary = seed({ form: answered })
+      .prepared.blockers.map((b) => b.detail)
+      .join("; ");
+    for (const reason of [summary, "dry run: ready to submit"]) {
+      const { app } = seed({ application: { failure_reason: reason }, form: answered });
+      const { unmount } = renderWithProviders(<FormPanel application={app} />);
+      const blockers = await screen.findByRole("region", { name: "Blockers" });
+      expect(blockers).toHaveTextContent(/^Every blocker has been answered/);
+      expect(blockers).not.toHaveTextContent("still stopped");
+      unmount();
+    }
+  });
+
   it("checks an answer before sending it and shows what the server refused", async () => {
     const { app, patches } = seed();
     server.use(

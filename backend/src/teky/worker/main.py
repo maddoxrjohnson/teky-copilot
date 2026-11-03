@@ -225,7 +225,9 @@ async def handoff_application(ctx: dict[str, Any], application_id: str) -> str:
             else:
                 browser = await stack.enter_async_context(open_browser(settings, headless=False))
             session = await stack.enter_async_context(
-                application_session(browser, settings.artifacts_dir, app_id, trace=False)
+                application_session(
+                    browser, settings.artifacts_dir, app_id, trace=False, shown=True
+                )
             )
             await hide_window(session.page)
             yield session
