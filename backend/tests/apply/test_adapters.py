@@ -291,6 +291,51 @@ async def test_lever_fills_reads_back_and_submits(
 
 
 @pytest.mark.browser
+async def test_lever_picks_the_location_from_its_suggestions(page: Page, ats: MockATS) -> None:
+    adapter = LeverAdapter(pace=no_pause)
+    await adapter.open(page, ats.url("lever"))
+    answers = [
+        answer("#location-input", "Columbus, OH"),
+        answer('input[name="org"]', "Acme Widgets"),
+    ]
+
+    report = await adapter.fill(page, answers, Documents())
+    assert report.ok, report.mismatches
+    assert outcome(report)["#location-input"] == ("Columbus, OH, USA", True)
+    # Filling again leaves the choice alone.
+    assert (await adapter.fill(page, answers, Documents())).ok
+    assert await page.locator("#location-input").input_value() == "Columbus, OH, USA"
+
+    await adapter.submit(page)
+    posted = ats.last("lever")
+    assert posted.value("location") == "Columbus, OH, USA"
+    assert posted.value("selectedLocation") == '{"name":"Columbus, OH, USA"}'
+
+
+@pytest.mark.browser
+async def test_lever_says_when_no_location_is_found(page: Page, ats: MockATS) -> None:
+    adapter = LeverAdapter(pace=no_pause)
+    await adapter.open(page, ats.url("lever"))
+    report = await adapter.fill(page, [answer("#location-input", "Springfield, IL")], Documents())
+    [location] = report.mismatches
+    assert location.field_key == "#location-input"
+    assert location.error == "Lever found no location for 'Springfield'"
+
+
+@pytest.mark.browser
+async def test_lever_waits_for_its_own_search_over_one_left_open(page: Page, ats: MockATS) -> None:
+    adapter = LeverAdapter(pace=no_pause)
+    await adapter.open(page, ats.url("lever"))
+    box = page.locator("#location-input")
+    await box.press_sequentially("Springfield")
+    await page.locator(".dropdown-no-results").wait_for()
+
+    report = await adapter.fill(page, [answer("#location-input", "Columbus, OH")], Documents())
+    assert report.ok, report.mismatches
+    assert await box.input_value() == "Columbus, OH, USA"
+
+
+@pytest.mark.browser
 async def test_lever_notices_when_the_page_does_not_show_the_file(
     page: Page, ats: MockATS, documents: Documents
 ) -> None:

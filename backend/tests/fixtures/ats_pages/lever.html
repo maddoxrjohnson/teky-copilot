@@ -71,7 +71,11 @@
                     <div class="application-field">
                       <input type="text" name="location" id="location-input" class="location-input" required data-qa="location-input" autocomplete="off">
                       <input type="hidden" name="selectedLocation" id="selected-location">
-                      <div class="dropdown-container location-dropdown" style="display: none;"><div class="dropdown-results"></div></div>
+                      <div class="dropdown-container location-dropdown" style="display: none;">
+                        <div class="dropdown-results"></div>
+                        <div class="dropdown-no-results" style="display: none;">No location found. Try entering a different location</div>
+                        <div class="dropdown-loading-results" style="display: none;">Loading</div>
+                      </div>
                     </div>
                   </label>
                 </li>
@@ -223,6 +227,56 @@
           label.querySelector(".default-label").hidden = input.files.length > 0;
         });
       }
+
+      // Lever's location lookup (retrieveLocations.js): a key press searches after a pause, a
+      // blur while the list is open wipes the box, and only a mousedown on a suggestion keeps it.
+      const PLACES = ["Columbus, OH, USA", "Columbus, GA, USA", "Columbia, SC, USA", "Austin, TX, USA"];
+      const box = document.querySelector("input.location-input");
+      const selected = document.querySelector("#selected-location");
+      const dropdown = document.querySelector(".dropdown-container");
+      const results = document.querySelector(".dropdown-results");
+      const noResults = document.querySelector(".dropdown-no-results");
+      const show = (el, on) => { el.style.display = on ? "flex" : "none"; };
+      let searched;
+      let timer;
+      const empty = () => { results.replaceChildren(); show(noResults, false); searched = undefined; };
+      const search = () => {
+        empty();
+        const text = box.value.toLowerCase();
+        if (!text) return;
+        setTimeout(() => {
+          searched = PLACES.filter((name) => name.toLowerCase().includes(text)).map((name) => ({ name }));
+          searched.forEach((place, index) => {
+            const item = document.createElement("div");
+            item.className = "dropdown-location";
+            item.id = `location-${index}`;
+            item.textContent = place.name;
+            results.append(item);
+          });
+          show(noResults, !searched.length);
+        }, 100);
+      };
+      box.addEventListener("input", () => show(dropdown, true));
+      box.addEventListener("keydown", (event) => {
+        if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter"].includes(event.key)) return;
+        clearTimeout(timer);
+        timer = setTimeout(search, 500);
+      });
+      box.addEventListener("blur", () => {
+        if (dropdown.style.display !== "none") {
+          show(dropdown, false);
+          empty();
+          box.value = "";
+          selected.value = "";
+        }
+      });
+      document.addEventListener("mousedown", (event) => {
+        if (!event.target.matches(".dropdown-location")) return;
+        show(dropdown, false);
+        box.value = event.target.textContent;
+        selected.value = JSON.stringify(searched[event.target.id.split("-")[1]]);
+        empty();
+      });
     </script>
   </body>
 </html>

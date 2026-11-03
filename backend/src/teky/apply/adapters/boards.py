@@ -3,10 +3,12 @@ from typing import ClassVar
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Page
+from playwright.async_api import Locator, Page
 
+from teky.apply.adapters.base import TEXT_KINDS, FillError
 from teky.apply.adapters.generic import CLOSED_POSTING, GenericAdapter
 from teky.apply.form import SUBMITS_JS, FormField, clean
+from teky.apply.sheet import Answer, Documents, pick_option
 
 
 def _host(url: str) -> str:
@@ -92,6 +94,57 @@ class LeverAdapter(GenericAdapter):
         # The posting page only links to the form, which lives at <posting>/apply.
         return _with_last_segment(url, "apply") if self.matches(url) else url
 
+    async def _fill_one(
+        self,
+        page: Page,
+        field: FormField,
+        answer: Answer,
+        files: Documents,
+        current: str | list[str] | None,
+        *,
+        exact: bool = False,
+    ) -> str | list[str]:
+        control = page.locator(field.key)
+        if (
+            field.kind in TEXT_KINDS
+            and isinstance(answer.value, str)
+            and await control.evaluate(f"el => el.matches({_LOCATION!r})")
+        ):
+            return await self._locate(page, control, answer.value)
+        return await super()._fill_one(page, field, answer, files, current, exact=exact)
+
+    async def _locate(self, page: Page, control: Locator, value: str) -> str:
+        """Lever's location box only keeps a place picked from its own search: a blur while
+        the search is open empties it, and only key presses start a search."""
+        search = value.split(",", maxsplit=1)[0].strip()
+        shown = await control.input_value()
+        if await page.locator(_PICKED).input_value() and pick_option([shown], [value, search]):
+            return shown
+        # Results left open from an earlier search would satisfy the wait below before the new
+        # one runs; Lever's own blur handler empties them.
+        if await page.locator(_DROPDOWN).first.is_visible():
+            await control.blur()
+        await control.fill("")
+        await control.press_sequentially(search, delay=120)
+        places = page.locator(_PLACES)
+        found = page.locator(_NOTHING_FOUND).or_(places).first
+        try:
+            # The search waits half a second after the last key before it asks Lever.
+            await found.wait_for(timeout=self.settle_ms)
+        except PlaywrightError as exc:
+            await control.blur()
+            raise FillError(f"Lever suggested nothing for {search!r}") from exc
+        texts = [clean(t) for t in await places.all_inner_texts()]
+        choice = pick_option(texts, [value, search])
+        if choice is None:
+            await control.blur()
+            if not texts:
+                raise FillError(f"Lever found no location for {search!r}")
+            raise FillError(f"none of Lever's places match {value!r}: {', '.join(texts)}")
+        # A click starts with the mousedown Lever listens for, before the box loses focus.
+        await places.nth(texts.index(choice)).click()
+        return choice
+
     async def upload_shown(self, page: Page, field: FormField, filename: str) -> bool:
         # Lever swaps its "ATTACH RESUME/CV" caption for the file's name once it has it.
         shown = page.locator(f"label:has({field.key}) .filename")
@@ -102,6 +155,13 @@ class LeverAdapter(GenericAdapter):
         except PlaywrightError:
             return False
         return True
+
+
+_LOCATION = "input.location-input"
+_PICKED = "#selected-location"
+_DROPDOWN = ".dropdown-container"
+_PLACES = ".dropdown-results .dropdown-location"
+_NOTHING_FOUND = ".dropdown-no-results:visible"
 
 
 # Ashby renders the form with script and no <form> element; these are its own class names.
