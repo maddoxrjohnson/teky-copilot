@@ -397,7 +397,19 @@ def _eeo_answer(field: FormField, profile: Profile) -> Answer | Unanswered | Non
     if attr is None or not field.is_choice:
         return None
     # "Ethnicity" offering only Hispanic and Non-Hispanic asks the Hispanic question.
-    if attr == "race" and all(_has(norm(o), ("hispanic", "latino")) for o in field.options):
+    # Lever adds "I do not wish to disclose", which doesn't change what it's asking.
+    offered = [norm(o) for o in field.options if not _has(norm(o), _DECLINE)]
+    races = [
+        p
+        for race, (phrases, _) in _EEO_OPTIONS["race"].items()
+        if race != "hispanic"
+        for p in phrases
+    ]
+    if (
+        attr == "race"
+        and offered
+        and all(_has(o, ("hispanic", "latino")) and not _has(o, races) for o in offered)
+    ):
         attr = "hispanic_latino"
     choice: str = getattr(profile.eeo, attr)
     options = _EEO_OPTIONS[attr]

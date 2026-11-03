@@ -458,6 +458,36 @@ def test_ibms_ethnicity_is_the_hispanic_question(
     assert answer(f, sharing, master).value == expected
 
 
+@pytest.mark.parametrize(
+    ("hispanic", "expected"),
+    [("no", "Not Hispanic or Latino"), ("yes", "Hispanic or Latino")],
+)
+def test_levers_ethnicity_group_with_a_decline_option(
+    profile: Profile, master: MasterResume, hispanic: str, expected: str
+) -> None:
+    sharing = profile.model_copy(update={"eeo": EEO(hispanic_latino=hispanic, race="white")})  # type: ignore[arg-type]
+    f = field(
+        "Indicate Ethnicity group",
+        "radio",
+        ["Hispanic or Latino", "Not Hispanic or Latino", "I do not wish to disclose"],
+    )
+    assert answer(f, sharing, master).value == expected
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["Hispanic/Latino", "Not Hispanic/Latino"],
+        ["Yes, Hispanic or Latino", "No, not Hispanic or Latino"],
+    ],
+)
+def test_other_wordings_of_the_hispanic_question(
+    profile: Profile, master: MasterResume, options: list[str]
+) -> None:
+    sharing = profile.model_copy(update={"eeo": EEO(hispanic_latino="no", race="white")})  # type: ignore[arg-type]
+    assert answer(field("Ethnicity", "radio", options), sharing, master).value == options[1]
+
+
 @pytest.mark.parametrize("label", ["Are you a veteran?", "Are you a protected veteran?"])
 def test_ibms_yes_no_veteran_questions(profile: Profile, master: MasterResume, label: str) -> None:
     f = field(label, "radio", ["I do not wish to answer", "No", "Yes"])
