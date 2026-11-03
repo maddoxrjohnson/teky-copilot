@@ -39,10 +39,14 @@ class PageSignals(Schema):
 # so only a widget someone would have to click or solve counts.
 _SIGNALS_JS = """() => {
   const shown = (el) => el.checkVisibility({ visibilityProperty: true });
+  // A widget rendered invisible from script (Lever's hCaptcha) leaves its container showing,
+  // and only its hidden iframes give it away.
+  const frames = (el) => [...el.querySelectorAll("iframe")];
   const solvable = (el) =>
     shown(el) &&
     el.getAttribute("data-size") !== "invisible" &&
-    !/[?&]size=invisible/.test(el.getAttribute("src") || "");
+    !/[?&]size=invisible/.test(el.getAttribute("src") || "") &&
+    (frames(el).length === 0 || frames(el).some(shown));
   const kinds = [
     ["recaptcha", ".g-recaptcha, iframe[src*='recaptcha'], iframe[title*='reCAPTCHA']"],
     ["hcaptcha", ".h-captcha, iframe[src*='hcaptcha']"],

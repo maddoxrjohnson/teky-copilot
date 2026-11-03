@@ -140,6 +140,12 @@ async def test_page_signals(page: Page, ats: MockATS, name: str, expected: PageS
             "hcaptcha",
         ),
         ('<div class="cf-turnstile" data-sitekey="x"></div>', "turnstile"),
+        # Lever renders its hCaptcha invisible from script, so only the hidden iframes say so.
+        (
+            '<div class="h-captcha" data-sitekey="x">'
+            '<iframe src="/hcaptcha" style="position: fixed; visibility: hidden"></iframe></div>',
+            None,
+        ),
         (
             '<iframe title="reCAPTCHA" src="/recaptcha/api2/anchor?k=x&size=invisible"></iframe>',
             None,
