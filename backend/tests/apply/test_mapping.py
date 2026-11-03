@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from teky.apply.answers import bank_answer, deterministic_answer, posted_pay_range
+from teky.apply.answers import bank_answer, deterministic_answer, posted_pay_range, source_answer
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import EEO, Profile
 from teky.apply.sheet import Answer, Documents, FileRef, JobContext, Unanswered, pick_option
@@ -511,3 +511,51 @@ def test_education_questions_ibm_asks(profile: Profile, master: MasterResume) ->
     assert answer(
         field("Study/Specialization of Degree obtained", "combobox"), profile, master
     ).value == ("Computer Science")
+
+
+LM_PRIMARY = ["Other", "Job Board/Job Search Site", "Company Website", "Referral", "Social Media"]
+LM_DETAILS = ["X", "Other", "Threads", "Instagram", "Facebook", "LinkedIn"]
+
+
+def job_from(*platforms: str) -> JobContext:
+    return JobContext(title="Engineer", company="Acme", description="", platforms=platforms)
+
+
+def source(f: FormField, job: JobContext | None) -> str | list[str] | FileRef:
+    result = source_answer(f, job)
+    assert result is not None
+    return result.value
+
+
+@pytest.mark.parametrize(
+    ("platforms", "options", "picked"),
+    [
+        (("linkedin",), LM_PRIMARY, "Social Media"),
+        (("handshake",), ["LinkedIn", "Handshake", "Indeed"], "Handshake"),
+        (("indeed",), LM_PRIMARY, "Job Board/Job Search Site"),
+        (("greenhouse",), LM_PRIMARY, "Company Website"),
+        # The board it was seen on isn't listed, so LinkedIn, then a well-known site.
+        (("indeed",), ["Referral", "LinkedIn", "Other"], "LinkedIn"),
+        ((), ["Referral", "Indeed", "Other"], "Indeed"),
+    ],
+)
+def test_how_the_job_was_found_follows_where_teky_saw_it(
+    platforms: tuple[str, ...], options: list[str], picked: str
+) -> None:
+    f = field("How did you hear about this position?", "select", options)
+    assert source(f, job_from(*platforms)) == picked
+
+
+def test_a_source_follow_up_labelled_only_details_is_answered_from_its_key() -> None:
+    f = FormField(
+        key="#Application_Questions_q_customSourceSecondary input[role=combobox]",
+        label="Details",
+        kind="combobox",
+        options=LM_DETAILS,
+    )
+    assert source(f, job_from("linkedin")) == "LinkedIn"
+
+
+def test_a_source_question_with_nothing_familiar_is_left_to_the_rest() -> None:
+    f = field("How did you hear about us?", "select", ["Friend", "Billboard"])
+    assert source_answer(f, job_from("linkedin")) is None

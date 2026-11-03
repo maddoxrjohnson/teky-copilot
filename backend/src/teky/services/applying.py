@@ -49,7 +49,15 @@ from teky.apply.sheet import (
 )
 from teky.config import Settings
 from teky.db.locks import Lock
-from teky.db.models import Application, Company, Job, PreparedForm, ResumeVersion, ReviewItem
+from teky.db.models import (
+    Application,
+    Company,
+    Job,
+    JobSourceRecord,
+    PreparedForm,
+    ResumeVersion,
+    ReviewItem,
+)
 from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
 from teky.domain.enums import ApplicationChannel, EntityType, ReviewKind, ReviewStatus
@@ -210,9 +218,19 @@ async def _target(session: AsyncSession, app: Application, settings: Settings) -
         version = await session.get_one(ResumeVersion, app.resume_version_id)
         if version.pdf_path:
             resume = _named_resume(Path(version.pdf_path), app.id, settings)
+    platforms = await session.scalars(
+        select(JobSourceRecord.source)
+        .where(JobSourceRecord.job_id == job.id)
+        .order_by(JobSourceRecord.seen_at.desc())
+    )
     return _Target(
         url=job.apply_url,
-        job=JobContext(title=job.title, company=company.name, description=job.description or ""),
+        job=JobContext(
+            title=job.title,
+            company=company.name,
+            description=job.description or "",
+            platforms=tuple(dict.fromkeys(platforms)),
+        ),
         documents=Documents(resume=resume),
         status=app.status,
         resume_version_id=app.resume_version_id,
@@ -537,9 +555,9 @@ async def _fill_growing(
 async def _grown(
     adapter: Adapter, page: Page, fields: Sequence[FormField]
 ) -> AsyncIterator[list[FormField]]:
-    """Questions a paged form adds as it reads what was put in, like the jobs Workday finds on
-    an uploaded resume, a batch at a time once the ones before are filled."""
-    if not adapter.steps:
+    """Questions a form adds as it reads what was put in, like the jobs Workday finds on an
+    uploaded resume, a batch at a time once the ones before are filled."""
+    if not (adapter.steps or adapter.grows):
         return
     known = {f.key for f in fields}
     for _ in range(2):
@@ -946,7 +964,7 @@ async def _refill_page(
 ) -> tuple[list[FormField], FillReport]:
     """Fill what's on screen from the reviewed answers, exactly as they were approved."""
     fields = await adapter.fields(page)
-    if not adapter.steps:
+    if not (adapter.steps or adapter.grows):
         current = with_reviewed_options(fields, stored)
         report = await adapter.fill(page, sheet.answers, documents, fields=current, exact=True)
         return current, report
@@ -961,7 +979,17 @@ async def _refill_page(
             page, on(reviewed), documents, fields=reviewed, exact=True
         )
 
-    return await _fill_growing(adapter, page, fields, fill)
+    filled, report = await _fill_growing(adapter, page, fields, fill)
+    if adapter.steps:
+        return filled, report
+    # The whole form is on this one page, so an answer whose question never came up is reported
+    # here as not on the page, as it is for a form that doesn't grow.
+    keys = {f.key for f in filled}
+    left = [a for a in sheet.answers if a.field_key not in keys]
+    if left:
+        more = await adapter.fill(page, left, documents, fields=filled, exact=True)
+        report = FillReport(fields=[*report.fields, *more.fields])
+    return filled, report
 
 
 async def _refill(

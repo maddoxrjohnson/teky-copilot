@@ -84,6 +84,8 @@ class Adapter(Protocol):
     name: ClassVar[str]
     # A form spread over pages, each filled and left with Next before the last one submits.
     steps: ClassVar[bool]
+    # A one-page form that adds questions as answers are picked, like which social platform.
+    grows: ClassVar[bool]
 
     def matches(self, url: str) -> bool: ...
 

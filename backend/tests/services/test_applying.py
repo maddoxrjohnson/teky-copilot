@@ -1,22 +1,28 @@
 import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import pytest
 from playwright.async_api import Page
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED, SubmitResult
+from teky.apply.adapters.base import (
+    CAPTCHA_AFTER_SUBMIT,
+    CODE_REQUESTED,
+    FieldFill,
+    FillReport,
+    SubmitResult,
+)
 from teky.apply.browser import artifacts_for
 from teky.apply.form import FormField
 from teky.apply.profile import load_profile
-from teky.apply.sheet import FileRef
+from teky.apply.sheet import Answer, Documents, FileRef
 from teky.config import Settings
 from teky.db.models import Application, Notification, PreparedForm
 from teky.domain.applications import ApplicationStatus
@@ -399,6 +405,98 @@ async def test_a_real_submit_uses_the_edited_answers_and_records_the_confirmatio
     assert stored.final_screenshot_path is not None
     [submitted] = [e for e in await events_for(harness.db, app.id) if e.kind == "submitted"]
     assert submitted.payload["url"] == FORM_URL + "/thanks"
+
+
+PLATFORM = FormField(
+    key="#platform", label="Which social media platform?", kind="select", options=["Instagram"]
+)
+
+
+@dataclass
+class GrowingAdapter(FakeAdapter):
+    """A one-page form, like Eightfold's, that asks which platform once "Social media" is
+    picked for how you heard about the job."""
+
+    grows: ClassVar[bool] = True
+
+    revealed: bool = False
+
+    async def open(self, page: Page, url: str) -> None:
+        await super().open(page, url)
+        self.revealed = False
+
+    async def fields(self, page: Page) -> list[FormField]:
+        heard = form()[-1].model_copy(update={"options": ["Referral", "Social media"]})
+        return [*form()[:-1], heard, *([PLATFORM] if self.revealed else [])]
+
+    async def fill(
+        self,
+        page: Page,
+        answers: Sequence[Answer],
+        files: Documents,
+        *,
+        fields: Sequence[FormField] | None = None,
+        exact: bool = False,
+    ) -> FillReport:
+        keys = {f.key for f in fields or []}
+        report = await super().fill(
+            page, [a for a in answers if a.field_key in keys], files, fields=fields, exact=exact
+        )
+        if any(a.field_key == "#heard" and a.value == "Social media" for a in answers):
+            self.revealed = True
+        missing = [
+            FieldFill(
+                field_key=a.field_key,
+                label=a.field_key,
+                expected=str(a.value),
+                error="the field isn't on the page",
+            )
+            for a in answers
+            if a.field_key not in keys
+        ]
+        return FillReport(fields=[*report.fields, *missing])
+
+
+async def test_a_question_an_answer_brings_up_on_a_one_page_form_is_filled_too(
+    harness: Harness,
+) -> None:
+    harness.browser.adapter = GrowingAdapter()
+    app = await harness.application()
+    await harness.prepare(app)
+    await edit_answers(harness.db, app, [AnswerEdit(field_key="#heard", value="Social media")])
+
+    await harness.prepare(app)
+
+    assert PLATFORM.key in [f["key"] for f in (await harness.form(app)).fields]
+    await edit_answers(harness.db, app, [AnswerEdit(field_key="#platform", value="Instagram")])
+    await harness.approve(app)
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.SUBMITTED
+    refilled = [a.field_key for fill in harness.adapter.fills[-2:] for a in fill]
+    assert refilled.count("#platform") == 1
+
+
+async def test_an_answer_whose_question_never_comes_up_on_a_one_page_form_is_reported(
+    harness: Harness,
+) -> None:
+    harness.browser.adapter = GrowingAdapter()
+    app = await harness.application()
+    await harness.prepare(app)
+    await edit_answers(harness.db, app, [AnswerEdit(field_key="#heard", value="Social media")])
+    await harness.prepare(app)
+    await edit_answers(
+        harness.db,
+        app,
+        [
+            AnswerEdit(field_key="#heard", value="Referral"),
+            AnswerEdit(field_key="#platform", value="Instagram"),
+        ],
+    )
+    await harness.approve(app)
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
+    assert harness.adapter.submits == 0
+    assert app.failure_reason == "#platform: couldn't be filled in"
 
 
 async def test_a_mismatch_on_refill_goes_to_a_human_without_submitting(

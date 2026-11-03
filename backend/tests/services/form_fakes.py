@@ -36,7 +36,7 @@ def form() -> list[FormField]:
             key="#heard",
             label="How did you hear about us?",
             kind="select",
-            options=["Referral", "Job board", "Other"],
+            options=["Referral", "Friend", "Other"],
         ),
     ]
 
@@ -52,6 +52,7 @@ class FakeAdapter:
 
     name: ClassVar[str] = "fake"
     steps: ClassVar[bool] = False
+    grows: ClassVar[bool] = False
 
     pages: list[list[FormField]] = field(default_factory=lambda: [form()])
     blockers: list[str] = field(default_factory=list)

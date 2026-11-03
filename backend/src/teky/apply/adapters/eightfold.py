@@ -75,6 +75,7 @@ class EightfoldAdapter(GenericAdapter):
     One page, no account."""
 
     name: ClassVar[str] = "eightfold"
+    grows: ClassVar[bool] = True
     form_timeout_ms: ClassVar[float] = 30_000
     upload_timeout_ms: float = 30_000
 
