@@ -271,6 +271,14 @@ def test_files_come_from_the_applications_documents(profile: Profile, master: Ma
         field("Please state why you are interested in this role", "textarea"),
         field("How many years of Kubernetes experience do you have?"),
         field("Transcript", "file"),
+        field(
+            'If you answered "Yes" and are a former LM employee: Enter the LM Person/Employee ID '
+            'you received while working with us. If you answered "Yes" and were a contractor or '
+            "vendor: Enter the name of the company that paid you when you provided services to "
+            "Lockheed Martin (you must have had an LM email address or badge). If you answered "
+            '"No", enter N/A.'
+        ),
+        field("Do you have a relative who works here? Give their name and phone number."),
     ],
 )
 def test_unrelated_questions_are_left_alone(

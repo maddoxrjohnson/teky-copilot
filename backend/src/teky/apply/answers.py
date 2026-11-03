@@ -210,6 +210,9 @@ class _Rule:
     choices: bool = False
     # Whole label only, for words like "state" that turn up inside unrelated questions.
     exact: bool = False
+    # Contact details only answer a label that is the question itself, not a long one that
+    # merely mentions them ("...you must have had an LM email address or badge").
+    short: bool = False
     kinds: frozenset[str] = frozenset()
 
 
@@ -220,31 +223,42 @@ RULES: tuple[_Rule, ...] = (
     _Rule(
         ("preferred name", "preferred first name", "nickname", "name you go by"),
         _profile(lambda p: p.preferred_name or p.legal_name.first, "preferred name"),
+        short=True,
     ),
-    _Rule(("middle name",), _profile(lambda p: p.legal_name.middle, "middle name")),
-    _Rule(("first name", "given name", "forename"), _profile(lambda p: p.legal_name.first, "name")),
-    _Rule(("last name", "surname", "family name"), _profile(lambda p: p.legal_name.last, "name")),
+    _Rule(("middle name",), _profile(lambda p: p.legal_name.middle, "middle name"), short=True),
+    _Rule(
+        ("first name", "given name", "forename"),
+        _profile(lambda p: p.legal_name.first, "name"),
+        short=True,
+    ),
+    _Rule(
+        ("last name", "surname", "family name"),
+        _profile(lambda p: p.legal_name.last, "name"),
+        short=True,
+    ),
     _Rule(
         ("name", "full name", "legal name", "full legal name", "your name"),
         _profile(lambda p: p.full_name, "name"),
         exact=True,
     ),
-    _Rule(("email", "e mail", "email address"), _profile(lambda p: p.email, "email")),
+    _Rule(("email", "e mail", "email address"), _profile(lambda p: p.email, "email"), short=True),
     # The phone's other boxes come before the number, which they'd otherwise all be read as.
-    _Rule(("extension", "phone extension"), _none("phone extension")),
+    _Rule(("extension", "phone extension"), _none("phone extension"), short=True),
     _Rule(
         ("country phone code", "phone country code", "country code", "dialing code"),
         _country,
         choices=True,
+        short=True,
     ),
-    _Rule(("phone device type", "phone type", "device type"), _mobile, choices=True),
+    _Rule(("phone device type", "phone type", "device type"), _mobile, choices=True, short=True),
     _Rule(
         ("phone", "phone number", "mobile", "cell", "telephone"),
         _profile(lambda p: p.phone, "phone"),
+        short=True,
     ),
-    _Rule(("linkedin",), _link("linkedin")),
-    _Rule(("github",), _link("github")),
-    _Rule(("portfolio", "website", "personal site", "blog"), _link("portfolio")),
+    _Rule(("linkedin",), _link("linkedin"), short=True),
+    _Rule(("github",), _link("github"), short=True),
+    _Rule(("portfolio", "website", "personal site", "blog"), _link("portfolio"), short=True),
     _Rule(
         ("sponsorship", "sponsor", "require a visa", "h 1b", "h1b"),
         _sponsorship,
@@ -272,10 +286,12 @@ RULES: tuple[_Rule, ...] = (
     _Rule(
         ("location", "current location", "where are you located", "city and state"),
         _profile(lambda p: f"{p.address.city}, {p.address.state}", "location"),
+        short=True,
     ),
     _Rule(
         ("street address", "address line 1", "mailing address", "home address"),
         _profile(lambda p: p.address.street, "street address"),
+        short=True,
     ),
     _Rule(("address",), _profile(lambda p: p.address.street, "street address"), exact=True),
     _Rule(("city", "town"), _profile(lambda p: p.address.city, "city"), exact=True),
@@ -288,6 +304,7 @@ RULES: tuple[_Rule, ...] = (
     _Rule(
         ("zip", "zip code", "postal code", "postcode"),
         _profile(lambda p: p.address.zip, "zip code"),
+        short=True,
     ),
     _Rule(("country", "country of residence"), _country, choices=True),
     _Rule(
@@ -417,6 +434,8 @@ def _as_text(value: str | bool | date, field: FormField) -> str:
 
 
 _PLACEHOLDERS = ("", "select", "select one", "please select", "choose one")
+# "Please provide a phone number where we can reach you" is ten words.
+_SHORT_LABEL_WORDS = 10
 
 
 def _yes_or_no(field: FormField) -> bool:
@@ -433,7 +452,7 @@ def _applies(rule: _Rule, field: FormField) -> bool:
 def _rule_for(field: FormField) -> _Rule | None:
     label = norm(field.label)
     for rule in RULES:
-        if not _applies(rule, field):
+        if not _applies(rule, field) or (rule.short and len(label.split()) > _SHORT_LABEL_WORDS):
             continue
         if (label in rule.phrases) if rule.exact else _has(label, rule.phrases):
             return rule
