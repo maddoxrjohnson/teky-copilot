@@ -105,6 +105,17 @@ describe("findScope", () => {
     expect(findScope()?.id).toBe("apply");
   });
 
+  it("finds an application form built without a form element", () => {
+    load("ashby-application");
+    expect(findScope()?.className).toContain("ashby-application-form-container");
+    expect(scan().fields.map((f) => f.label)).toEqual(["Name", "Email", "Location", "Resume"]);
+  });
+
+  it("still reads nothing from loose inputs outside any application form", () => {
+    document.body.innerHTML = `<div><label for="m">Message</label><input id="m" /></div>`;
+    expect(findScope()).toBeNull();
+  });
+
   it("keeps a placeholder option that carries a value out of the options", () => {
     load("linkedin-easy-apply");
     const country = extract().find((f) => f.label === "Phone country code");

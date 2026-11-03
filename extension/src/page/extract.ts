@@ -200,6 +200,21 @@ const isSearch = (form: Element) =>
     /search/i.test(`${ownLabel(c).text} ${c.getAttribute("placeholder") ?? ""}`),
   );
 
+// Some ATSes (Ashby) render the application as plain divs with no <form>; they still mark the
+// container, so only a container that says it's a form counts, never loose inputs.
+const FORMLESS = "[role=form], [class*=application-form], [id*=application-form]";
+
+const busiest = (candidates: Iterable<Element>) => {
+  let best: Element | null = null;
+  let most = 0;
+  for (const el of candidates) {
+    if (isSearch(el)) continue;
+    const count = [...el.querySelectorAll(CONTROLS)].filter(usable).length;
+    if (count > most) [best, most] = [el, count];
+  }
+  return best;
+};
+
 // The innermost open dialog wins, then the form the user is typing in, then the busiest form.
 // With none of those open there is nothing of the user's to fill, so nothing is read.
 export function findScope(): Element | null {
@@ -211,14 +226,7 @@ export function findScope(): Element | null {
   if (top) return top;
   const typing = document.activeElement?.closest("form");
   if (typing && !isSearch(typing)) return typing;
-  let best: Element | null = null;
-  let most = 0;
-  for (const form of document.querySelectorAll("form")) {
-    if (isSearch(form)) continue;
-    const count = [...form.querySelectorAll(CONTROLS)].filter(usable).length;
-    if (count > most) [best, most] = [form, count];
-  }
-  return best;
+  return busiest(document.querySelectorAll("form")) ?? busiest(document.querySelectorAll(FORMLESS));
 }
 
 // LinkedIn's "Select an option" carries itself as its value, so an empty value isn't enough.
