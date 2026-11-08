@@ -6,6 +6,7 @@ export type Health = Schemas["Health"];
 export type ErrorBody = Schemas["ErrorBody"];
 
 export type Company = Schemas["CompanyOut"];
+export type WatchedCompany = Schemas["WatchlistRow"];
 export type Job = Schemas["JobOut"];
 export type JobSource = Schemas["JobSource"];
 export type AtsProvider = Schemas["AtsProvider"];

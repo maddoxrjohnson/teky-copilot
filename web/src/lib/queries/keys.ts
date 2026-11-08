@@ -61,4 +61,5 @@ export const queryKeys = {
   preferences: ["preferences"] as const,
   settings: ["settings"] as const,
   atsAccounts: ["ats-accounts"] as const,
+  watchlist: ["watchlist"] as const,
 };

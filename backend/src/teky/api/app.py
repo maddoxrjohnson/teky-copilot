@@ -20,6 +20,7 @@ from teky.api.security import (
 )
 from teky.config import Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
+from teky.http import create_http_client
 from teky.llm import LLM
 from teky.llm.factory import create_llm
 from teky.logging import configure_logging
@@ -84,6 +85,8 @@ def create_app(
         engine = create_engine(str(settings.database_url))
         instrument_engine(engine, tracing)
         app.state.sessionmaker = create_sessionmaker(engine)
+        # For the few routes that look something up on the web, like finding a company's board.
+        app.state.http = create_http_client(settings)
         if queue is not None:
             app.state.queue = queue
             yield
@@ -92,6 +95,7 @@ def create_app(
             app.state.queue = pool
             yield
             await pool.aclose()
+        await app.state.http.aclose()
         await engine.dispose()
 
     app = FastAPI(

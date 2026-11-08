@@ -13,6 +13,7 @@ from teky.api.routes import (
     resume,
     reviews,
     settings,
+    watchlist,
 )
 from teky.api.schemas.common import ErrorBody
 
@@ -32,5 +33,6 @@ for module in (
     settings,
     copilot,
     analytics,
+    watchlist,
 ):
     api_router.include_router(module.router)

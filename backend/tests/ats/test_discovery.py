@@ -667,3 +667,10 @@ def test_record_discovery_keeps_user_unwatch() -> None:
     assert company.ats_slug == "lumen"
     assert company.watched is False
     assert company.watch_source == "user"
+
+
+def test_record_discovery_keeps_user_watch_source() -> None:
+    company = Company(name="Lumen", normalized_name="lumen", watched=True, watch_source="user")
+    record_discovery(company, (AtsProvider.GREENHOUSE, "lumen"), NOW)
+    assert company.watched is True
+    assert company.watch_source == "user"

@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 from typing import Annotated
 
+import httpx
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -36,6 +37,11 @@ def get_llm(request: Request) -> LLM:
     return llm
 
 
+def get_http(request: Request) -> httpx.AsyncClient:
+    http: httpx.AsyncClient = request.app.state.http
+    return http
+
+
 def get_master(settings: Annotated[Settings, Depends(get_settings)]) -> MasterResume:
     if not settings.resume_path.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no master resume; see resume/example.yaml")
@@ -49,5 +55,6 @@ SessionDep = Annotated[AsyncSession, Depends(get_session, scope="function")]
 SessionmakerDep = Annotated[async_sessionmaker[AsyncSession], Depends(get_sessionmaker)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 QueueDep = Annotated[JobQueue, Depends(get_queue)]
+HttpDep = Annotated[httpx.AsyncClient, Depends(get_http)]
 LLMDep = Annotated[LLM, Depends(get_llm)]
 MasterDep = Annotated[MasterResume, Depends(get_master)]

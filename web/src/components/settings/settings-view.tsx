@@ -23,7 +23,7 @@ export function SettingsView() {
       >
         Preferences come from <code>preferences.yaml</code> and the rest from the backend’s{" "}
         <code>TEKY_*</code> environment variables, so change them there. Only the extension’s
-        pairings and the accounts Teky made are managed here.
+        pairings, the accounts Teky made and the watched companies are managed here.
       </p>
       <PreferencesCard />
       <AppSettingsCards />
