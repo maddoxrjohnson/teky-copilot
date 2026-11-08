@@ -179,3 +179,23 @@ async def test_repair_withdraws_platform_applications_once(
     async with committed() as session:
         status = await session.scalar(select(Application.status).where(Application.id == app.id))
     assert status is ApplicationStatus.WITHDRAWN
+
+
+@pytest.mark.db
+async def test_sources_report_prints_a_table_and_the_overlap(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        await make_job(session, fit_score=0.9)
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "sources-report", "--weeks", "2"])
+
+    await asyncio.to_thread(main)
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].split() == ["week", "source", "via", "new", "passed", "fit>=0.6"]
+    assert any(line.split()[1:3] == ["greenhouse", "alert"] for line in out[1:-2])
+    assert out[-1] == "0 of 1 alert jobs in this window were also found by a board poll."

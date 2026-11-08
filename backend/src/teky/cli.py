@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import uvicorn
@@ -17,11 +18,13 @@ from teky.config import Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
 from teky.ingest.gmail import GmailAuthError, run_consent_flow, save_credentials
 from teky.ingest.tokens import TokenCipher, TokenStoreError, rotate_tokens
+from teky.preferences import load_preferences
 from teky.resume.models import load_master
 from teky.resume.render import render
 from teky.services.demo import DemoRefused, seed_demo
 from teky.services.descriptions import repair_platform_applications
 from teky.services.sign_ins import SignInStore
+from teky.services.source_report import SourceWeek, alert_overlap, source_report, window_start
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 
@@ -61,6 +64,10 @@ def main() -> None:
         help="withdraw copilot applications that failed only for want of a job description, "
         "so their jobs wait for one and can be applied to again",
     )
+    sources = sub.add_parser(
+        "sources-report", help="count the new jobs each source brought in, per week"
+    )
+    sources.add_argument("--weeks", type=int, default=8)
 
     args = parser.parse_args()
     if args.command == "serve":
@@ -79,6 +86,8 @@ def main() -> None:
         asyncio.run(_rotate_secrets(settings))
     elif args.command == "repair":
         asyncio.run(_repair_platform_applications(settings))
+    elif args.command == "sources-report":
+        asyncio.run(_sources_report(settings, args.weeks))
 
 
 def _serve(host: str, port: int, *, reload: bool = False) -> None:
@@ -224,3 +233,32 @@ async def _repair_platform_applications(settings: Settings) -> None:
         f"Withdrew {len(shelved)} application{plural} that had no job description; their jobs "
         "now wait for one on the Jobs page.\n"
     )
+
+
+async def _sources_report(settings: Settings, weeks: int) -> None:
+    min_fit = load_preferences(settings.preferences_path).min_fit_score
+    now = datetime.now(UTC)
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session:
+            report = await source_report(session, weeks=weeks, now=now, min_fit=min_fit)
+            alerts, polled = await alert_overlap(session, since=window_start(now, weeks))
+    finally:
+        await engine.dispose()
+    header = ("week", "source", "via", "new", "passed", f"fit>={min_fit:g}")
+    lines = [header] + [
+        (str(r.week_start), r.source.value, r.via, *map(str, _counts(r))) for r in report
+    ]
+    widths = [max(len(line[i]) for line in lines) for i in range(len(header))]
+    for line in lines:
+        sys.stdout.write(
+            "  ".join(cell.ljust(w) for cell, w in zip(line, widths, strict=True)).rstrip()
+        )
+        sys.stdout.write("\n")
+    sys.stdout.write(
+        f"\n{polled} of {alerts} alert jobs in this window were also found by a board poll.\n"
+    )
+
+
+def _counts(week: SourceWeek) -> tuple[int, int, int]:
+    return week.new_jobs, week.passed_prefilter, week.fit_at_least_min
