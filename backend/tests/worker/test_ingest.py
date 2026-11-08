@@ -140,15 +140,19 @@ async def test_a_disconnected_gmail_does_not_stop_pending_jobs_being_scored(
         "redis": FakeQueue(),
     }
 
-    with structlog.testing.capture_logs() as logs:
-        payload = await main.ingest_now(ctx)
+    # Not capture_logs(): configure_logging caches the logger on first use, which hides it there.
+    cap = structlog.testing.CapturingLogger()
+    monkeypatch.setattr(main, "log", cap)
+    payload = await main.ingest_now(ctx)
     await http.aclose()
 
     assert payload["status"] == "finished"
     assert payload["counts"]["scored"] == 1
     assert len(payload["errors"]) == 1
     assert payload["errors"][0].startswith("gmail: GmailAuthError: token expired")
-    assert any(entry["log_level"] == "warning" for entry in logs)
+    assert ("warning", ("worker.ingest_without_gmail",)) in [
+        (call.method_name, call.args) for call in cap.calls
+    ]
     async with committed() as session:
         job = await session.scalar(select(Job))
         runs = (
