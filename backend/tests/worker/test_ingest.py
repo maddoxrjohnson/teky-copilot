@@ -1,17 +1,25 @@
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import structlog.testing
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
-from teky.db.models import Event
+from teky.db.models import Event, Job
 from teky.domain.enums import EntityType
+from teky.ingest.gmail import GmailAuthError
+from teky.llm.fake import FakeLLM
 from teky.services.ingestion import IngestionReport
+from teky.services.scoring import FitScore
 from teky.worker import main
+from tests.factories import make_job
+from tests.fakes import FakeQueue
 from tests.resume.samples import small_master
 
 
@@ -101,3 +109,51 @@ async def test_rescore_job_does_nothing_without_preferences(
     [entry] = cap.calls
     assert (entry.method_name, entry.args) == ("error", ("worker.rescore_not_configured",))
     assert entry.kwargs["error"]
+
+
+@pytest.mark.db
+async def test_a_disconnected_gmail_does_not_stop_pending_jobs_being_scored(
+    monkeypatch: pytest.MonkeyPatch,
+    committed: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    @asynccontextmanager
+    async def lapsed(*args: object) -> AsyncIterator[None]:
+        raise GmailAuthError("token expired")
+        yield
+
+    monkeypatch.setattr(main, "open_gmail", lapsed)
+    async with committed() as session, session.begin():
+        await make_job(session, "Platform Engineer")
+    prefs = tmp_path / "preferences.yaml"
+    prefs.write_text("titles: [Platform Engineer]\n")
+    # No ATS knows the company.
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(404)))
+    llm = FakeLLM({"FitScore": [FitScore(score=0.5, reasons=["fine"])]})
+    ctx = {
+        "settings": settings.model_copy(update={"preferences_path": prefs}),
+        "sessionmaker": committed,
+        "master": small_master(),
+        "http": http,
+        "llm": llm,
+        "redis": FakeQueue(),
+    }
+
+    with structlog.testing.capture_logs() as logs:
+        payload = await main.ingest_now(ctx)
+    await http.aclose()
+
+    assert payload["status"] == "finished"
+    assert payload["counts"]["scored"] == 1
+    assert len(payload["errors"]) == 1
+    assert payload["errors"][0].startswith("gmail: GmailAuthError: token expired")
+    assert any(entry["log_level"] == "warning" for entry in logs)
+    async with committed() as session:
+        job = await session.scalar(select(Job))
+        runs = (
+            await session.scalars(select(Event).where(Event.entity_type == EntityType.INGEST_RUN))
+        ).all()
+    assert job is not None
+    assert job.fit_score == 0.5
+    assert [event.payload for event in runs] == [payload]

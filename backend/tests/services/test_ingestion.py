@@ -39,7 +39,7 @@ from teky.services.jobs import upsert_job_from_source
 from teky.services.listings import ApplyKind, Listing, send_listing
 from teky.services.scoring import FitScore
 from teky.services.workflow import create_application, transition_application
-from tests.factories import posting
+from tests.factories import make_job, posting
 from tests.fakes import FakeQueue
 from tests.ingest.samples import FakeMailbox, load_email, mail
 from tests.resume.canned import MASTER
@@ -165,10 +165,11 @@ async def run(
     master: MasterResume,
     mailbox: FakeMailbox | None = None,
     prefs: Preferences = PREFS,
+    gmail: bool = True,
 ) -> IngestionReport:
     return await run_ingestion(
         committed,
-        mailbox or alerts(),
+        (mailbox or alerts()) if gmail else None,
         http,
         llm=llm,
         queue=queue,
@@ -272,6 +273,37 @@ async def test_alerts_become_matched_applications(
     assert run_event is not None
     assert run_event.entity_id == report.run_id
     assert run_event.payload["counts"]["applied"] == 1
+
+
+async def test_run_without_gmail_scores_pending_jobs(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    # Jobs a board poll brought in arrive unscored.
+    async with committed() as session, session.begin():
+        await make_job(session, "Software Engineer, Platform")
+    mailbox = alerts()
+    llm = scoring_llm()
+
+    report = await run(
+        committed,
+        http,
+        llm=llm,
+        queue=FakeQueue(),
+        settings=settings,
+        master=master,
+        mailbox=mailbox,
+        gmail=False,
+    )
+
+    assert report.status is RunStatus.FINISHED
+    assert report.errors == []
+    assert (report.counts.emails_listed, report.counts.scored) == (0, 1)
+    assert len(llm.calls) == 1
+    assert (await job_titled(committed, "Software Engineer, Platform")).fit_score == 0.85
+    assert (mailbox.queries, mailbox.fetched) == ([], [])
 
 
 async def test_a_second_run_over_the_same_alerts_changes_nothing(

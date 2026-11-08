@@ -5,7 +5,7 @@ import functools
 import random
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from time import monotonic
 from typing import Any, ClassVar
@@ -410,7 +410,18 @@ async def ingest_now(ctx: dict[str, Any]) -> dict[str, Any]:
     try:
         # Reread every run, so edits to the file apply without restarting the worker.
         prefs = load_preferences(settings.preferences_path)
-        async with open_gmail(sessionmaker, settings) as gmail:
+        async with AsyncExitStack() as stack:
+            gmail = None
+            gmail_error: GmailAuthError | TokenStoreError | None = None
+            try:
+                gmail = await stack.enter_async_context(open_gmail(sessionmaker, settings))
+            except (GmailAuthError, TokenStoreError) as exc:
+                # Demo mode never has a mailbox; it stays a no-op there, as before.
+                if settings.demo:
+                    raise
+                # Jobs from board polls still need scoring and applying to without a mailbox.
+                log.warning("worker.ingest_without_gmail", error=str(exc))
+                gmail_error = exc
             report = await run_ingestion(
                 sessionmaker,
                 gmail,
@@ -420,6 +431,7 @@ async def ingest_now(ctx: dict[str, Any]) -> dict[str, Any]:
                 settings=settings,
                 prefs=prefs,
                 master=ctx["master"],
+                gmail_error=gmail_error,
             )
     except (PreferencesError, GmailAuthError, TokenStoreError) as exc:
         log.error("worker.ingest_not_configured", error=str(exc))

@@ -121,7 +121,7 @@ async def record_run(
 
 async def run_ingestion(
     sessionmaker: async_sessionmaker[AsyncSession],
-    gmail: Mailbox,
+    gmail: Mailbox | None,
     http: httpx.AsyncClient,
     *,
     llm: LLM,
@@ -129,8 +129,13 @@ async def run_ingestion(
     settings: Settings,
     prefs: Preferences,
     master: MasterResume,
+    gmail_error: Exception | None = None,
 ) -> IngestionReport:
+    # Without a mailbox the run still scores and applies to the jobs that came in some other
+    # way, such as a board poll; gmail_error says why there is none.
     report = IngestionReport()
+    if gmail_error is not None:
+        report.add_error("gmail", gmail_error)
     async with _exclusive(sessionmaker) as acquired:
         if acquired:
             run = _Run(
@@ -143,7 +148,8 @@ async def run_ingestion(
                 master=master,
                 report=report,
             )
-            await run.emails(gmail)
+            if gmail is not None:
+                await run.emails(gmail)
             await run.jobs()
             await run.apply()
         else:
