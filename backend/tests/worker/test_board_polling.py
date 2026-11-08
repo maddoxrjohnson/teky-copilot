@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 import respx
@@ -8,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.config import Settings
 from teky.db.models import Company
 from teky.llm.fake import FakeLLM
+from teky.services import watchlist
 from teky.services.jobs import upsert_company
 from teky.worker import main
 from tests.api.test_watchlist import mock_greenhouse_board
@@ -71,3 +73,48 @@ async def test_preference_companies_are_added_before_polling(
     assert rows["Acme Robotics"].watched is True
     assert rows["Acme Robotics"].board_polled_at is not None
     assert rows["Globex Corp"].watched is False
+
+
+@pytest.mark.db
+async def test_bad_preference_entry_does_not_stop_polling(
+    settings: Settings,
+    tmp_path: Path,
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prefs = tmp_path / "preferences.yaml"
+    prefs.write_text(
+        "titles: [Analyst]\ndiscovery:\n  companies: ["
+        + f"{'x' * 301}, Broken Co, Acme Robotics]\n"
+    )
+    mock_greenhouse_board(respx_mock, "acmerobotics", "Acme Robotics")
+    respx_mock.get("https://boards-api.greenhouse.io/v1/boards/acmerobotics/jobs").respond(
+        200, json={"jobs": []}
+    )
+    real = watchlist.watch_company
+
+    async def flaky(*args: Any, **kwargs: Any) -> Company:
+        if kwargs["name"] == "Broken Co":
+            # Half-written work is in the session when this fails.
+            await upsert_company(args[0], "Broken Co")
+            raise RuntimeError("boom")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(watchlist, "watch_company", flaky)
+    fast = settings.model_copy(
+        update={
+            "preferences_path": prefs,
+            "http_requests_per_second": 1000.0,
+            "http_burst": 100,
+        }
+    )
+    async with main.create_http_client(fast) as http:
+        ctx = {"settings": fast, "sessionmaker": committed, "http": http, "llm": FakeLLM()}
+
+        result = await main.poll_boards(ctx)
+
+    assert result["boards"] == 1
+    async with committed() as session:
+        names = {c.name for c in await session.scalars(select(Company))}
+    assert names == {"Acme Robotics"}

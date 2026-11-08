@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from teky.api.schemas.common import ORMModel
 from teky.domain.enums import AtsProvider
@@ -11,8 +11,9 @@ from teky.domain.enums import AtsProvider
 class WatchlistAdd(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: str | None = None
-    careers_url: str | None = None
+    # Company.name is a 300-character column.
+    name: str | None = Field(default=None, max_length=300)
+    careers_url: str | None = Field(default=None, max_length=2000)
 
     @model_validator(mode="after")
     def _needs_one(self) -> Self:

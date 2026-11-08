@@ -77,7 +77,7 @@ describe("Watchlist", () => {
     expect(await screen.findByText("No company is being watched yet.")).toBeInTheDocument();
   });
 
-  it("adds a company by name, or by URL when the text starts with http", async () => {
+  it("adds a company by name, or by URL when the text has a scheme", async () => {
     const sent: unknown[] = [];
     server.use(
       mockApi.get("/api/watchlist", () => page([])),
@@ -93,12 +93,17 @@ describe("Watchlist", () => {
     await user.type(field, "Acme Robotics");
     await user.click(screen.getByRole("button", { name: "Add company" }));
     await screen.findByDisplayValue("");
+    // Starts like a scheme but is a name.
+    await user.type(field, "HTTPie");
+    await user.click(screen.getByRole("button", { name: "Add company" }));
+    await screen.findByDisplayValue("");
     await user.type(field, "https://acme.example/careers");
     await user.click(screen.getByRole("button", { name: "Add company" }));
 
     await screen.findByDisplayValue("");
     expect(sent).toEqual([
       { name: "Acme Robotics" },
+      { name: "HTTPie" },
       { careers_url: "https://acme.example/careers" },
     ]);
   });

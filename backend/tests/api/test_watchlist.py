@@ -88,6 +88,15 @@ async def test_add_requires_name_or_url(client: httpx.AsyncClient, body: dict[st
     assert resp.status_code == 422
 
 
+@pytest.mark.parametrize(
+    "body", [{"name": "x" * 301}, {"careers_url": "https://acme.example/" + "x" * 2000}]
+)
+async def test_add_rejects_overlong_name(client: httpx.AsyncClient, body: dict[str, str]) -> None:
+    resp = await client.post("/api/watchlist", json=body)
+
+    assert resp.status_code == 422
+
+
 async def test_unwatch_sticks_after_discovery(client: httpx.AsyncClient, db: AsyncSession) -> None:
     company = await upsert_company(db, "Acme Robotics", ats_provider=AtsProvider.GREENHOUSE)
     company.watched = True

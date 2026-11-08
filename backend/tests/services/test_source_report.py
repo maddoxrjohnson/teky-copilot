@@ -120,6 +120,16 @@ async def test_overlap_counts_alert_jobs_also_polled(db: AsyncSession) -> None:
     assert await alert_overlap(db, since=NOW + timedelta(days=1)) == (0, 0)
 
 
+async def test_overlap_counts_alert_job_seen_on_board(db: AsyncSession) -> None:
+    # The poller adds no source row for a job it already knows; it only stamps the job.
+    seen = await add_job(db, THIS_WEEK, JobSource.LINKEDIN)
+    seen.board_seen_at = NOW
+    await add_job(db, THIS_WEEK, JobSource.INDEED)
+    await db.flush()
+
+    assert await alert_overlap(db, since=NOW - timedelta(days=7)) == (2, 1)
+
+
 async def test_alert_later_sent_from_extension_stays_alert(db: AsyncSession) -> None:
     # The extension merges "via" into the alert's own row; the Gmail id shows it came by email.
     await add_job(

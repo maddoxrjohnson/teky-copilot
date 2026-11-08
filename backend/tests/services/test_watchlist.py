@@ -6,9 +6,10 @@ import respx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.config import Settings
+from teky.domain.enums import AtsProvider
 from teky.http import create_http_client
 from teky.services.jobs import upsert_company
-from teky.services.watchlist import name_from_url, sync_preference_companies
+from teky.services.watchlist import name_from_url, sync_preference_companies, watch_company
 from tests.api.test_watchlist import mock_greenhouse_board
 from tests.ats.conftest import no_sleep
 
@@ -29,6 +30,17 @@ async def http(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
         ("https://careers.globex.example/", "Globex"),
         ("https://boards.greenhouse.io/acme-robotics", "Acme Robotics"),
         ("https://jobs.lever.co/initech", "Initech"),
+        ("https://acme.bamboohr.com/careers", "Acme"),
+        ("https://apply.workable.com/acme/", "Acme"),
+        ("https://careers-acme.icims.com/jobs/search", "Acme"),
+        ("https://jobs-globex.icims.com/", "Globex"),
+        ("https://jobs.jobvite.com/initech/jobs", "Initech"),
+        ("https://acme.taleo.net/careersection/2/jobsearch.ftl", "Acme"),
+        ("https://career5.successfactors.com/career?company=acme", "Acme"),
+        ("https://acme.wd5.myworkdayjobs.com/External", "Acme"),
+        ("https://job-boards.greenhouse.io/acme/jobs/1", "Acme"),
+        ("https://jobs.ashbyhq.com/acme-robotics", "Acme Robotics"),
+        ("https://careers.smartrecruiters.com/Initech", "Initech"),
     ],
 )
 def test_name_from_url(url: str, name: str) -> None:
@@ -53,3 +65,105 @@ async def test_new_entries_are_added_and_known_ones_left_alone(
     assert known.watched is False
     acme = await upsert_company(db, "Acme Robotics")
     assert (acme.watched, acme.watch_source, acme.ats_slug) == (True, "user", "acmerobotics")
+
+
+async def test_httpie_is_a_name(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_greenhouse_board(respx_mock, "somewhere", "Somewhere")
+
+    await sync_preference_companies(db, http, settings, ["HTTPie"])
+
+    company = await upsert_company(db, "HTTPie")
+    assert (company.name, company.careers_url, company.watched) == ("HTTPie", None, True)
+
+
+async def test_sync_watches_known_company_without_watch_source(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_greenhouse_board(respx_mock, "acmerobotics", "Acme Robotics")
+    # Met through an alert email, never put on the list.
+    met = await upsert_company(db, "Acme Robotics")
+    await db.flush()
+
+    added = await sync_preference_companies(db, http, settings, ["Acme Robotics"])
+
+    assert added == 1
+    await db.refresh(met)
+    assert (met.watched, met.watch_source, met.ats_slug) == (True, "user", "acmerobotics")
+
+
+async def test_careers_url_overrides_stale_slug(
+    db: AsyncSession, http: httpx.AsyncClient, settings: Settings
+) -> None:
+    company = await upsert_company(
+        db, "Acme Robotics", ats_provider=AtsProvider.GREENHOUSE, ats_slug="oldslug"
+    )
+    await db.flush()
+
+    await watch_company(
+        db,
+        http,
+        settings,
+        name="Acme Robotics",
+        careers_url="https://boards.greenhouse.io/acmerobotics",
+    )
+
+    assert (company.ats_provider, company.ats_slug) == (AtsProvider.GREENHOUSE, "acmerobotics")
+
+
+async def test_careers_page_overrides_stale_slug(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await upsert_company(
+        db, "Acme Robotics", ats_provider=AtsProvider.LEVER, ats_slug="oldslug"
+    )
+    await db.flush()
+    respx_mock.get("https://acme.example/careers").respond(
+        200, html='<a href="https://boards.greenhouse.io/acmerobotics">Open roles</a>'
+    )
+    mock_greenhouse_board(respx_mock, "acmerobotics", "Acme Robotics")
+
+    await watch_company(
+        db, http, settings, name="Acme Robotics", careers_url="https://acme.example/careers"
+    )
+
+    assert (company.ats_provider, company.ats_slug) == (AtsProvider.GREENHOUSE, "acmerobotics")
+
+
+async def test_readding_failed_board_rediscovers(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_greenhouse_board(respx_mock, "acmerobotics", "Acme Robotics")
+    company = await upsert_company(
+        db, "Acme Robotics", ats_provider=AtsProvider.GREENHOUSE, ats_slug="renamed-away"
+    )
+    company.watched = False
+    company.watch_source = "discovered"
+    company.board_poll_failures = 5
+    company.board_poll_error = "HTTP 404"
+    await db.flush()
+
+    await watch_company(db, http, settings, name="Acme Robotics", careers_url=None)
+
+    assert company.ats_slug == "acmerobotics"
+    assert (company.watched, company.board_poll_failures, company.board_poll_error) == (
+        True,
+        0,
+        None,
+    )
+
+
+async def test_readding_healthy_company_keeps_slug(
+    db: AsyncSession, http: httpx.AsyncClient, settings: Settings
+) -> None:
+    # No board is mocked: a fresh search would fail to find this slug.
+    company = await upsert_company(
+        db, "Acme Robotics", ats_provider=AtsProvider.LEVER, ats_slug="acme-robotics"
+    )
+    await db.flush()
+
+    await watch_company(db, http, settings, name="Acme Robotics", careers_url=None)
+
+    assert (company.ats_provider, company.ats_slug) == (AtsProvider.LEVER, "acme-robotics")
+    assert (company.watched, company.watch_source) == (True, "user")

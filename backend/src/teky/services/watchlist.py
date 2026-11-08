@@ -1,4 +1,7 @@
+import re
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from time import monotonic
 from urllib.parse import urlparse
 
 import httpx
@@ -6,11 +9,10 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.ats.discovery import detect_embedded_ats, discover_company_ats
+from teky.ats.discovery import detect_embedded_ats, discover_company_ats, record_discovery
 from teky.config import Settings
 from teky.db.models import Company
 from teky.domain.jobs import normalize_company_name
-from teky.http import RefusedHost
 from teky.services.jobs import upsert_company
 
 log = structlog.get_logger()
@@ -18,15 +20,57 @@ log = structlog.get_logger()
 # Host labels that say what the page is, not whose it is.
 _SITE_PREFIXES = frozenset({"www", "careers", "jobs", "career", "apply", "work"})
 _TWO_PART_SUFFIXES = frozenset({"co", "com", "org", "net", "gov", "ac"})
+# Hosted career pages belong to the vendor's customer, named by the first path segment or by
+# the subdomain ("careers-acme.icims.com"), not to the vendor.
+_PATH_VENDORS = (
+    "greenhouse.io",
+    "lever.co",
+    "ashbyhq.com",
+    "smartrecruiters.com",
+    "workable.com",
+    "jobvite.com",
+)
+_SUBDOMAIN_VENDORS = ("bamboohr.com", "icims.com", "taleo.net", "myworkdayjobs.com")
+_VENDOR_PREFIX = re.compile(r"^(?:careers?|jobs?)-")
+# SuccessFactors keeps the customer in the query: career5.successfactors.com/career?company=acme.
+_QUERY_VENDORS = ("successfactors.com", "successfactors.eu")
+_MAX_NAME = 300
+_MAX_URL = 2000
+
+
+def _words(slug: str) -> str:
+    return slug.replace("-", " ").replace("_", " ").title()
+
+
+def _vendor_customer(url: httpx.URL) -> str | None:
+    host = url.host.lower()
+
+    def on(domains: tuple[str, ...]) -> bool:
+        return any(host == d or host.endswith(f".{d}") for d in domains)
+
+    if on(_PATH_VENDORS):
+        segment = next((p for p in url.path.split("/") if p), "")
+        return segment or None
+    if on(_SUBDOMAIN_VENDORS):
+        label = _VENDOR_PREFIX.sub("", host.split(".")[0])
+        return label if label not in _SITE_PREFIXES else None
+    if on(_QUERY_VENDORS):
+        return url.params.get("company") or None
+    return None
 
 
 def name_from_url(url: str) -> str:
     """A company name for a careers URL given without one."""
     found = detect_embedded_ats(url)
     if found is not None:
-        slug = found[1].split("|", 1)[0]
-        return slug.replace("-", " ").replace("_", " ").title()
+        return _words(found[1].split("|", 1)[0])
     host = (urlparse(url if "//" in url else f"https://{url}").hostname or url).lower()
+    try:
+        customer = _vendor_customer(httpx.URL(url if "//" in url else f"https://{url}"))
+    except httpx.InvalidURL:
+        customer = None
+    if customer is not None:
+        return _words(customer)
     labels = [label for label in host.split(".") if label]
     while len(labels) > 2 and labels[0] in _SITE_PREFIXES:
         labels.pop(0)
@@ -50,6 +94,8 @@ async def watch_company(
     if name is None and careers_url is None:
         raise ValueError("a company name or careers URL is needed")
     company = await upsert_company(session, name or name_from_url(careers_url or ""))
+    # A board that kept failing may be gone or renamed; look for it again instead of trusting it.
+    failing = company.board_poll_failures > 0 or company.board_poll_error is not None
     if careers_url is not None:
         company.careers_url = careers_url
     # Asking for a company is a decision of its own: it stays watched even with no board yet,
@@ -60,34 +106,73 @@ async def watch_company(
     company.board_poll_error = None
     # Look now, not after the usual wait between misses.
     company.ats_checked_at = None
-    await discover_company_ats(session, http, company, settings=settings)
+    if failing:
+        company.ats_provider = company.ats_slug = None
+    if careers_url is not None:
+        await _board_from_careers_page(session, http, settings, company, careers_url)
+    else:
+        await discover_company_ats(session, http, company, settings=settings)
     return company
 
 
+async def _board_from_careers_page(
+    session: AsyncSession,
+    http: httpx.AsyncClient,
+    settings: Settings,
+    company: Company,
+    careers_url: str,
+) -> None:
+    """The page the user pointed at beats whatever board was on file; no board found keeps it."""
+    found = detect_embedded_ats(careers_url)
+    if found is not None:
+        record_discovery(company, found, datetime.now(UTC))
+        await session.flush()
+        return
+    old = company.ats_provider, company.ats_slug
+    company.ats_provider = company.ats_slug = None
+    found = await discover_company_ats(session, http, company, settings=settings)
+    if found is None:
+        company.ats_provider, company.ats_slug = old
+
+
 async def sync_preference_companies(
-    session: AsyncSession, http: httpx.AsyncClient, settings: Settings, entries: Sequence[str]
+    session: AsyncSession,
+    http: httpx.AsyncClient,
+    settings: Settings,
+    entries: Sequence[str],
+    *,
+    deadline: float | None = None,
 ) -> int:
-    """Watch the companies named in preferences that aren't known yet; returns how many."""
+    """Watch the companies named in preferences that nobody has decided on; returns how many."""
     added = 0
     for entry in dict.fromkeys(e.strip() for e in entries if e.strip()):
-        is_url = entry.lower().startswith("http")
+        if deadline is not None and monotonic() >= deadline:
+            log.warning("watchlist.sync_out_of_time", entry=entry)
+            break
+        is_url = "://" in entry
         name = name_from_url(entry) if is_url else entry
-        known = await session.scalar(
-            select(Company.id).where(Company.normalized_name == normalize_company_name(name))
-        )
-        # Anything already on file, watched or not, is left as the user last set it.
-        if known is not None:
+        if len(name) > _MAX_NAME or len(entry) > _MAX_URL:
+            log.warning("watchlist.sync_skipped_too_long", entry=entry[:80])
             continue
+        known = await session.scalar(
+            select(Company).where(Company.normalized_name == normalize_company_name(name))
+        )
+        # A watch source means the user, or Teky, already decided about this company. A company
+        # only met through an alert email has none, and is exactly what a preference entry adds.
+        if known is not None and known.watch_source is not None:
+            continue
+        # One bad entry must not undo the rest, so each gets its own savepoint.
         try:
-            await watch_company(
-                session,
-                http,
-                settings,
-                name=None if is_url else entry,
-                careers_url=entry if is_url else None,
-            )
-        except (httpx.HTTPError, RefusedHost) as exc:
-            log.warning("watchlist.sync_failed", entry=entry, error=str(exc))
+            async with session.begin_nested():
+                await watch_company(
+                    session,
+                    http,
+                    settings,
+                    name=None if is_url else entry,
+                    careers_url=entry if is_url else None,
+                )
+        except Exception as exc:
+            log.warning("watchlist.sync_failed", entry=entry[:80], error=str(exc)[:200])
             continue
         added += 1
     return added

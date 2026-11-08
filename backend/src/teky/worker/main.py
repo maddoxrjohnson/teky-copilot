@@ -454,7 +454,7 @@ async def poll_boards(ctx: dict[str, Any]) -> dict[str, int]:
     # Companies named in preferences join the watchlist first, so a new one is polled this run.
     async with ctx["sessionmaker"]() as session, session.begin():
         await watchlist.sync_preference_companies(
-            session, ctx["http"], settings, prefs.discovery.companies
+            session, ctx["http"], settings, prefs.discovery.companies, deadline=deadline
         )
     # New jobs wait unscored until the next ingest run, which scores whatever came in.
     async with ctx["sessionmaker"]() as session:

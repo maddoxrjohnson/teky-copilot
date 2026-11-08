@@ -24,7 +24,7 @@ export function Watchlist() {
     event.preventDefault();
     const text = entry.trim();
     if (!text) return;
-    add.mutate(/^https?:\/\//i.test(text) ? { careers_url: text } : { name: text }, {
+    add.mutate(text.includes("://") ? { careers_url: text } : { name: text }, {
       onSuccess: () => setEntry(""),
     });
   }

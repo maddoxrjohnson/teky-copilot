@@ -78,7 +78,9 @@ async def source_report(
 async def alert_overlap(session: AsyncSession, *, since: datetime) -> tuple[int, int]:
     """Jobs that first came from an alert since then, and how many of those a poll also saw."""
     first = _first_sources().subquery()
-    polled = exists().where(
+    # The poller adds a source row only for jobs it found first; for a job already known it
+    # just stamps board_seen_at.
+    polled = Job.board_seen_at.is_not(None) | exists().where(
         JobSourceRecord.job_id == Job.id, JobSourceRecord.raw["via"].astext == "board_poll"
     )
     row = (
