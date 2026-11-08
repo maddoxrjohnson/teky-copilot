@@ -244,7 +244,8 @@ async def test_missing_job_with_an_application_under_way_stays_open(
     await poll_board(db, http, llm, settings, PREFS, company, now=NOW)
     (job,) = await jobs_of(db, company)
     await make_application(db, job, ApplicationStatus.PENDING_REVIEW)
-    route.respond(200, json={"jobs": []})
+    route.respond(200, json={"jobs": [gh_job(2, "Forklift Operator")]})
+    llm.add(TitleTriage, TitleTriage(relevant=[]))
 
     for hours in (6, 12, 18):
         result = await poll_board(
@@ -254,7 +255,8 @@ async def test_missing_job_with_an_application_under_way_stays_open(
 
     (job,) = await jobs_of(db, company)
     assert job.closed_at is None
-    assert job.board_missed_polls == 3
+    # Not counted, so a high miss count always means the poller closed the job.
+    assert job.board_missed_polls == 0
 
 
 async def test_alert_job_and_polled_job_merge(
@@ -396,3 +398,151 @@ async def test_a_failing_board_does_not_undo_the_others(
     broken = await reload(db, broken)
     # Not the board's fault, so it isn't counted against it and is tried again next run.
     assert (broken.board_polled_at, broken.board_poll_failures) == (NOW - timedelta(days=1), 0)
+
+
+SR_API = "https://api.smartrecruiters.com/v1/companies"
+
+
+def sr_board(respx_mock: respx.MockRouter, ids: list[int]) -> None:
+    def page(request: httpx.Request) -> httpx.Response:
+        offset = int(request.url.params["offset"])
+        limit = int(request.url.params["limit"])
+        content = [
+            {"id": str(n), "name": f"Business Analyst {n}", "location": {"city": "Remote"}}
+            for n in ids[offset : offset + limit]
+        ]
+        return httpx.Response(200, json={"content": content, "totalFound": len(ids)})
+
+    respx_mock.get(f"{SR_API}/acmerobotics/postings").mock(side_effect=page)
+    respx_mock.get(url__regex=rf"{SR_API}/acmerobotics/postings/\d+").respond(200, json={})
+
+
+async def test_truncated_listing_closes_nothing(
+    db: AsyncSession,
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    company = await watched(db, provider=AtsProvider.SMARTRECRUITERS)
+    sr_board(respx_mock, [1, 2, 3, 4, 5])
+    llm = FakeLLM({"TitleTriage": [pick("Analyst"), pick("Analyst")]})
+    await poll_board(db, http, llm, settings, PREFS, company, now=NOW)
+    assert len(await jobs_of(db, company)) == 5
+
+    # The board grew past what one poll reads: only the first four come back.
+    monkeypatch.setattr("teky.ats.smartrecruiters.PAGE_SIZE", 2)
+    monkeypatch.setattr("teky.ats.smartrecruiters.MAX_PAGES", 2)
+    sr_board(respx_mock, [6, 1, 2, 3, 4, 5])
+    for hours in (6, 12):
+        result = await poll_board(
+            db, http, llm, settings, PREFS, company, now=NOW + timedelta(hours=hours)
+        )
+        assert (result.closed, result.error) == (0, None)
+
+    jobs = {j.ats_job_id: j for j in await jobs_of(db, company)}
+    assert set(jobs) == {"1", "2", "3", "4", "5", "6"}
+    assert all(j.closed_at is None for j in jobs.values())
+    assert jobs["5"].board_missed_polls == 0
+    assert jobs["1"].board_seen_at == NOW + timedelta(hours=12)
+
+
+async def seen_job(db: AsyncSession, company: Company, job_id: str, *, missed: int = 0) -> Job:
+    assert company.ats_provider is not None
+    job = await upsert_job_from_source(
+        db,
+        posting(
+            company_name=company.name,
+            title="Business Analyst",
+            source=JobSource(company.ats_provider.value),
+            external_id=job_id,
+            ats_provider=company.ats_provider,
+            ats_job_id=job_id,
+        ),
+    )
+    job.board_seen_at = NOW - timedelta(days=1)
+    job.board_missed_polls = missed
+    await db.flush()
+    return job
+
+
+async def test_lever_404_counts_as_failure(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, provider=AtsProvider.LEVER, failures=4)
+    job = await seen_job(db, company, "lever-1", missed=1)
+    for host in ("https://api.lever.co", "https://api.eu.lever.co"):
+        respx_mock.get(f"{host}/v0/postings/acmerobotics").respond(404, json={"ok": False})
+
+    result = await poll_board(db, http, FakeLLM(), settings, PREFS, company, now=NOW)
+
+    assert result.error
+    assert company.board_poll_error == result.error
+    assert (company.board_poll_failures, company.watched) == (5, False)
+    await db.refresh(job)
+    assert (job.closed_at, job.board_missed_polls) == (None, 1)
+
+
+async def test_empty_listing_with_open_jobs_is_a_failure(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db)
+    job = await seen_job(db, company, "1", missed=1)
+    board(respx_mock).respond(200, json={"jobs": []})
+
+    result = await poll_board(db, http, FakeLLM(), settings, PREFS, company, now=NOW)
+
+    assert result.error == "board returned no jobs"
+    assert (company.board_poll_failures, company.board_poll_error) == (1, result.error)
+    await db.refresh(job)
+    assert (job.closed_at, job.board_missed_polls) == (None, 1)
+
+
+async def test_job_closed_by_poll_reopens_when_listed_again(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db)
+    job = await seen_job(db, company, "1", missed=2)
+    job.closed_at = NOW - timedelta(hours=6)
+    await db.flush()
+    board(respx_mock).respond(200, json={"jobs": [gh_job(1, "Business Analyst")]})
+
+    await poll_board(db, http, FakeLLM(), settings, PREFS, company, now=NOW)
+
+    await db.refresh(job)
+    assert (job.closed_at, job.board_missed_polls, job.board_seen_at) == (None, 0, NOW)
+
+
+async def test_job_closed_otherwise_stays_closed(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db)
+    job = await seen_job(db, company, "1")
+    job.closed_at = NOW - timedelta(hours=6)
+    await db.flush()
+    board(respx_mock).respond(200, json={"jobs": [gh_job(1, "Business Analyst")]})
+
+    await poll_board(db, http, FakeLLM(), settings, PREFS, company, now=NOW)
+
+    await db.refresh(job)
+    assert job.closed_at == NOW - timedelta(hours=6)
+    assert job.board_seen_at == NOW
+
+
+async def test_triage_error_records_error_and_moves_on(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, polled_at=NOW - timedelta(days=1), failures=1)
+    await db.commit()
+    board(respx_mock).respond(200, json={"jobs": [gh_job(1, "Business Analyst")]})
+    llm = FakeLLM({"TitleTriage": [ValueError("relevant is not a list")]})
+
+    (result,) = await poll_due_boards(db, http, llm, settings, PREFS, now=NOW, deadline=FAR_OFF)
+
+    assert result.error
+    company = await reload(db, company)
+    assert company.board_polled_at == NOW
+    assert company.board_poll_error
+    assert "relevant is not a list" in company.board_poll_error
+    assert company.board_poll_failures == 1
+    assert await jobs_of(db, company) == []

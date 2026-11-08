@@ -4,7 +4,7 @@ from urllib.parse import quote
 
 import httpx
 
-from teky.ats.base import AtsJob, Board, html_to_text, parse_timestamp
+from teky.ats.base import AtsJob, Board, BoardListing, html_to_text, parse_timestamp
 from teky.domain.enums import AtsProvider, Workplace
 
 API = "https://api.smartrecruiters.com/v1/companies"
@@ -27,6 +27,10 @@ async def probe(http: httpx.AsyncClient, slug: str) -> Board | None:
 
 
 async def fetch_jobs(http: httpx.AsyncClient, slug: str) -> list[AtsJob]:
+    return (await fetch_board(http, slug)).jobs
+
+
+async def fetch_board(http: httpx.AsyncClient, slug: str) -> BoardListing:
     jobs: list[AtsJob] = []
     for _ in range(MAX_PAGES):
         response = await http.get(
@@ -38,8 +42,8 @@ async def fetch_jobs(http: httpx.AsyncClient, slug: str) -> list[AtsJob]:
         content = page.get("content") or []
         jobs.extend(_job(slug, item) for item in content)
         if not content or len(jobs) >= page.get("totalFound", 0):
-            break
-    return jobs
+            return BoardListing(jobs)
+    return BoardListing(jobs, complete=False)
 
 
 async def fetch_details(http: httpx.AsyncClient, job: AtsJob) -> AtsJob:

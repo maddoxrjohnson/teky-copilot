@@ -10,15 +10,15 @@ import structlog
 from sqlalchemy import exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.ats.base import AtsJob
-from teky.ats.clients import fetch_jobs, with_description
+from teky.ats.base import AtsJob, BoardNotFound
+from teky.ats.clients import fetch_board, with_description
 from teky.config import Settings
 from teky.db.models import Application, Company, Event, Job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import AtsProvider, EntityType, JobSource
 from teky.domain.jobs import JobPosting
 from teky.http import RefusedHost
-from teky.llm.base import LLM
+from teky.llm.base import LLM, LLMUnavailable
 from teky.preferences import Preferences
 from teky.services.events import record_event
 from teky.services.jobs import upsert_job_from_source
@@ -36,7 +36,18 @@ POLLED = (
 )
 # A job gone from its board this many polls in a row is closed; one miss is often a flaky API.
 MISSES_TO_CLOSE = 2
-_FETCH_ERRORS = (httpx.HTTPError, RefusedHost, ValueError, KeyError, TypeError)
+# The clients parse as they fetch, so a board in a shape they don't expect fails here too.
+_FETCH_ERRORS = (
+    httpx.HTTPError,
+    RefusedHost,
+    BoardNotFound,
+    AttributeError,
+    KeyError,
+    TypeError,
+    ValueError,
+)
+# Shown on the watchlist for a poll that failed on Teky's side rather than the board's.
+INTERNAL_ERROR = "Teky error while polling: "
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,11 +112,18 @@ async def poll_due_boards(
             result = await poll_board(session, http, llm, settings, prefs, company, now=now)
             await session.commit()
         except Exception as exc:
-            # Not the board's fault (the model, say), so it isn't counted against it; the board
-            # stays due and is tried again next run.
+            # Not the board's fault, so it isn't counted against it. It still waits for its next
+            # turn, or a poll that always fails would go first every run and pay for triage again;
+            # only a model outage leaves it due, since nothing was spent.
             await session.rollback()
             log.warning("board_poll.failed", company_id=str(company_id), error=str(exc))
-            result = PollResult(company_id, 0, 0, 0, 0, error=str(exc) or type(exc).__name__)
+            error = _describe(exc)
+            values: dict[str, object] = {"board_poll_error": INTERNAL_ERROR + error}
+            if not isinstance(exc, LLMUnavailable):
+                values["board_polled_at"] = now
+            await session.execute(update(Company).where(Company.id == company_id).values(values))
+            await session.commit()
+            result = PollResult(company_id, 0, 0, 0, 0, error=error)
         results.append(result)
     return results
 
@@ -123,18 +141,22 @@ async def poll_board(  # noqa: PLR0917
     provider, slug = company.ats_provider, company.ats_slug
     assert provider in POLLED
     assert slug is not None
+    # Only jobs this board listed before: one known only from an alert is never closed by it.
+    on_board = (
+        Job.company_id == company.id,
+        Job.ats_provider == provider,
+        Job.board_seen_at.is_not(None),
+        Job.closed_at.is_(None),
+    )
     try:
-        listed = {job.job_id: job for job in await fetch_jobs(http, provider, slug)}
+        listing = await fetch_board(http, provider, slug)
     except _FETCH_ERRORS as exc:
-        error = _describe(exc)
-        company.board_poll_failures += 1
-        company.board_poll_error = error
-        company.board_polled_at = now
-        if company.board_poll_failures >= settings.board_max_failures:
-            company.watched = False
-        await session.flush()
-        log.info("board_poll.fetch_failed", company=company.name, error=error)
-        return PollResult(company.id, 0, 0, 0, 0, error=error)
+        return await _fetch_failed(session, settings, company, _describe(exc), now=now)
+    listed = {job.job_id: job for job in listing.jobs}
+    if not listed and await session.scalar(select(exists().where(*on_board))):
+        # A board doesn't usually empty out at once; an API that briefly answers with nothing
+        # would otherwise close every job on it.
+        return await _fetch_failed(session, settings, company, "board returned no jobs", now=now)
 
     known = set(
         await session.scalars(
@@ -175,38 +197,46 @@ async def poll_board(  # noqa: PLR0917
             session, posting_from_ats(await _described(http, job), company.name)
         )
 
+    still_listed = (Job.ats_provider == provider, Job.ats_job_id.in_(list(listed)))
+    # Misses are only counted on jobs that can be closed, so enough of them on a closed job
+    # means the poller closed it, and its coming back undoes that.
     await session.execute(
         update(Job)
-        .where(Job.ats_provider == provider, Job.ats_job_id.in_(list(listed)))
+        .where(
+            *still_listed,
+            Job.closed_at.is_not(None),
+            Job.board_missed_polls >= MISSES_TO_CLOSE,
+        )
+        .values(closed_at=None)
+        .execution_options(synchronize_session="fetch")
+    )
+    await session.execute(
+        update(Job)
+        .where(*still_listed)
         .values(board_seen_at=now, board_missed_polls=0)
         .execution_options(synchronize_session="fetch")
     )
-    # Only jobs this board listed before: one known only from an alert is never closed by it.
-    gone = (
-        Job.company_id == company.id,
-        Job.ats_provider == provider,
-        Job.board_seen_at.is_not(None),
-        Job.closed_at.is_(None),
-        Job.ats_job_id.not_in(list(listed)),
-    )
-    await session.execute(
-        update(Job)
-        .where(*gone)
-        .values(board_missed_polls=Job.board_missed_polls + 1)
-        .execution_options(synchronize_session="fetch")
-    )
-    # A job someone is applying to stays open: its application carries on regardless.
-    under_way = exists().where(
-        Application.job_id == Job.id, Application.status != ApplicationStatus.DISCOVERED
-    )
-    closed = await session.scalars(
-        update(Job)
-        .where(*gone, Job.board_missed_polls >= MISSES_TO_CLOSE, ~under_way)
-        .values(closed_at=now)
-        .returning(Job.id)
-        .execution_options(synchronize_session="fetch")
-    )
-    closed_count = len(closed.all())
+    closed_count = 0
+    if listing.complete:
+        # A job someone is applying to stays open: its application carries on regardless.
+        under_way = exists().where(
+            Application.job_id == Job.id, Application.status != ApplicationStatus.DISCOVERED
+        )
+        gone = (*on_board, Job.ats_job_id.not_in(list(listed)), ~under_way)
+        await session.execute(
+            update(Job)
+            .where(*gone)
+            .values(board_missed_polls=Job.board_missed_polls + 1)
+            .execution_options(synchronize_session="fetch")
+        )
+        closed = await session.scalars(
+            update(Job)
+            .where(*gone, Job.board_missed_polls >= MISSES_TO_CLOSE)
+            .values(closed_at=now)
+            .returning(Job.id)
+            .execution_options(synchronize_session="fetch")
+        )
+        closed_count = len(closed.all())
 
     company.board_poll_failures = 0
     company.board_poll_error = None
@@ -222,6 +252,19 @@ async def poll_board(  # noqa: PLR0917
     )
     log.info("board_poll.done", company=company.name, fetched=result.fetched, new=result.new)
     return result
+
+
+async def _fetch_failed(
+    session: AsyncSession, settings: Settings, company: Company, error: str, *, now: datetime
+) -> PollResult:
+    company.board_poll_failures += 1
+    company.board_poll_error = error
+    company.board_polled_at = now
+    if company.board_poll_failures >= settings.board_max_failures:
+        company.watched = False
+    await session.flush()
+    log.info("board_poll.fetch_failed", company=company.name, error=error)
+    return PollResult(company.id, 0, 0, 0, 0, error=error)
 
 
 async def _described(http: httpx.AsyncClient, job: AtsJob) -> AtsJob:

@@ -3,7 +3,7 @@ from collections.abc import Awaitable, Callable
 import httpx
 
 from teky.ats import ashby, greenhouse, lever, smartrecruiters, workday
-from teky.ats.base import AtsJob, Board
+from teky.ats.base import AtsJob, Board, BoardListing
 from teky.domain.enums import AtsProvider
 
 Prober = Callable[[httpx.AsyncClient, str], Awaitable[Board | None]]
@@ -33,6 +33,20 @@ async def fetch_jobs(
             return await workday.fetch_jobs(http, slug, search=search)
         case AtsProvider.OTHER:
             raise ValueError("no client for an unrecognised ATS")
+
+
+async def fetch_board(http: httpx.AsyncClient, provider: AtsProvider, slug: str) -> BoardListing:
+    # For the poller, which closes jobs a board stops listing: Greenhouse, Lever and Ashby send
+    # the whole board in one response, SmartRecruiters pages and may stop short.
+    match provider:
+        case AtsProvider.LEVER:
+            return BoardListing(await lever.fetch_board(http, slug))
+        case AtsProvider.SMARTRECRUITERS:
+            return await smartrecruiters.fetch_board(http, slug)
+        case AtsProvider.GREENHOUSE | AtsProvider.ASHBY:
+            return BoardListing(await fetch_jobs(http, provider, slug))
+        case AtsProvider.WORKDAY | AtsProvider.OTHER:
+            raise ValueError(f"{provider.value} boards aren't polled")
 
 
 async def with_description(http: httpx.AsyncClient, job: AtsJob) -> AtsJob:

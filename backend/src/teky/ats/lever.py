@@ -3,7 +3,14 @@ from urllib.parse import quote
 
 import httpx
 
-from teky.ats.base import AtsJob, Board, html_to_text, parse_timestamp, workplace_from_text
+from teky.ats.base import (
+    AtsJob,
+    Board,
+    BoardNotFound,
+    html_to_text,
+    parse_timestamp,
+    workplace_from_text,
+)
 from teky.domain.enums import AtsProvider, Workplace
 
 # Lever keeps EU customers on a separate host with the same API; a board lives on exactly one.
@@ -21,6 +28,14 @@ async def probe(http: httpx.AsyncClient, slug: str) -> Board | None:
 async def fetch_jobs(http: httpx.AsyncClient, slug: str) -> list[AtsJob]:
     postings = await _get(http, slug, {"mode": "json"})
     return [_job(slug, item) for item in postings or []]
+
+
+async def fetch_board(http: httpx.AsyncClient, slug: str) -> list[AtsJob]:
+    # Unlike fetch_jobs, a board that is gone from both hosts isn't an empty board.
+    postings = await _get(http, slug, {"mode": "json"})
+    if postings is None:
+        raise BoardNotFound(f"no Lever board named {slug}")
+    return [_job(slug, item) for item in postings]
 
 
 async def _get(

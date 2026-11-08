@@ -30,6 +30,17 @@ class Board:
     company_name: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class BoardListing:
+    jobs: list[AtsJob]
+    # False when the client stopped before the end of the board, so a missing job proves nothing.
+    complete: bool = True
+
+
+class BoardNotFound(Exception):
+    pass
+
+
 _BLOCK_TAGS = frozenset(
     {"p", "div", "br", "ul", "ol", "tr", "section", "h1", "h2", "h3", "h4", "h5", "h6"}
 )
