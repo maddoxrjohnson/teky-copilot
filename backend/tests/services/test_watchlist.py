@@ -167,3 +167,21 @@ async def test_readding_healthy_company_keeps_slug(
 
     assert (company.ats_provider, company.ats_slug) == (AtsProvider.LEVER, "acme-robotics")
     assert (company.watched, company.watch_source) == (True, "user")
+
+
+async def test_readding_after_a_hiccup_keeps_slug_when_nothing_better_is_found(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    # One flaky poll, and a fresh search finds nothing: the board on file is still the best guess.
+    respx_mock.route().respond(404)
+    company = await upsert_company(
+        db, "Acme Robotics", ats_provider=AtsProvider.GREENHOUSE, ats_slug="acmeinc"
+    )
+    company.watch_source = "discovered"
+    company.board_poll_failures = 1
+    company.board_poll_error = "HTTP 503"
+    await db.flush()
+
+    await watch_company(db, http, settings, name="Acme Robotics", careers_url=None)
+
+    assert (company.ats_provider, company.ats_slug) == (AtsProvider.GREENHOUSE, "acmeinc")

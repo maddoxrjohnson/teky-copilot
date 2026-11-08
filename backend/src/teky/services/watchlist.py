@@ -106,12 +106,16 @@ async def watch_company(
     company.board_poll_error = None
     # Look now, not after the usual wait between misses.
     company.ats_checked_at = None
+    old = company.ats_provider, company.ats_slug
     if failing:
         company.ats_provider = company.ats_slug = None
     if careers_url is not None:
         await _board_from_careers_page(session, http, settings, company, careers_url)
     else:
         await discover_company_ats(session, http, company, settings=settings)
+    # One flaky poll can make a good board look failing; with nothing better found, keep it.
+    if company.ats_slug is None:
+        company.ats_provider, company.ats_slug = old
     return company
 
 
@@ -122,17 +126,15 @@ async def _board_from_careers_page(
     company: Company,
     careers_url: str,
 ) -> None:
-    """The page the user pointed at beats whatever board was on file; no board found keeps it."""
+    """The page the user pointed at beats whatever board was on file; the caller keeps the old one
+    when none is found."""
     found = detect_embedded_ats(careers_url)
     if found is not None:
         record_discovery(company, found, datetime.now(UTC))
         await session.flush()
         return
-    old = company.ats_provider, company.ats_slug
     company.ats_provider = company.ats_slug = None
-    found = await discover_company_ats(session, http, company, settings=settings)
-    if found is None:
-        company.ats_provider, company.ats_slug = old
+    await discover_company_ats(session, http, company, settings=settings)
 
 
 async def sync_preference_companies(
