@@ -58,6 +58,13 @@ class Outreach(Schema):
         return self
 
 
+class Discovery(Schema):
+    # Companies to watch for new jobs, by name or careers page URL.
+    companies: list[str] = []
+    # Turn off to stop reading company job boards on a schedule.
+    poll_boards: bool = True
+
+
 class Preferences(Schema):
     titles: list[str] = Field(min_length=1)
     keywords: list[str] = []
@@ -69,6 +76,7 @@ class Preferences(Schema):
     min_fit_score: float = Field(0.6, ge=0.0, le=1.0)
     daily_caps: DailyCaps = DailyCaps()
     outreach: Outreach = Outreach()
+    discovery: Discovery = Discovery()
     # Daily caps reset at local midnight, not UTC midnight.
     timezone: str = "UTC"
 

@@ -113,3 +113,49 @@ async def test_downgrade_keeps_ats_passwords_unless_told_to_drop_them(settings: 
     finally:
         await engine.dispose()
         await drop_database(scratch)
+
+
+async def test_watched_boards_backfill_and_downgrade(settings: Settings) -> None:
+    url = make_url(str(settings.database_url))
+    scratch = url.set(database=f"{url.database}_migrations").render_as_string(hide_password=False)
+    config = alembic_config(scratch)
+    await recreate_database(scratch)
+    engine = create_engine(scratch)
+    try:
+        await asyncio.to_thread(command.upgrade, config, "0021")
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "insert into companies (id, name, normalized_name, ats_provider, ats_slug) "
+                    "values (gen_random_uuid(), 'Lumen', 'lumen', 'greenhouse', 'lumen'), "
+                    "(gen_random_uuid(), 'Acme', 'acme', 'other', 'acme'), "
+                    "(gen_random_uuid(), 'Basycs', 'basycs', null, null)"
+                )
+            )
+        await asyncio.to_thread(command.upgrade, config, "0022")
+        async with engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text("select name, watched, watch_source, board_poll_failures from companies")
+                )
+            ).all()
+        assert {r.name: (r.watched, r.watch_source) for r in rows} == {
+            "Lumen": (True, "discovered"),
+            "Acme": (False, None),
+            "Basycs": (False, None),
+        }
+        assert {r.board_poll_failures for r in rows} == {0}
+
+        await asyncio.to_thread(command.downgrade, config, "0021")
+        async with engine.connect() as conn:
+            columns = await conn.scalars(
+                text(
+                    "select column_name from information_schema.columns "
+                    "where table_name in ('companies', 'jobs') "
+                    "and column_name in ('watched', 'board_seen_at', 'board_missed_polls')"
+                )
+            )
+            assert columns.all() == []
+    finally:
+        await engine.dispose()
+        await drop_database(scratch)

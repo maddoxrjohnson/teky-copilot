@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from teky.config import REPO_ROOT
-from teky.preferences import PreferencesError, load_preferences
+from teky.preferences import Discovery, Preferences, PreferencesError, load_preferences
 
 
 def test_the_example_file_loads() -> None:
@@ -11,6 +11,11 @@ def test_the_example_file_loads() -> None:
     assert "senior" in prefs.excluded_keywords.title
     assert prefs.daily_caps.applications_per_day == 10
     assert prefs.zone.key == "America/New_York"
+
+
+def test_preferences_discovery_defaults() -> None:
+    prefs = Preferences(titles=["Analyst"])
+    assert prefs.discovery == Discovery(companies=[], poll_boards=True)
 
 
 def test_a_missing_file_says_where_to_start(tmp_path: Path) -> None:

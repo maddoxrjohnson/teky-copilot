@@ -71,6 +71,14 @@ class Company(UUIDPrimaryKey, TimestampMixin, Base):
     careers_url: Mapped[str | None] = mapped_column(Text)
     # Set whether or not discovery found a board, so misses aren't re-probed every run.
     ats_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Whether the hourly poll reads this company's board for new jobs.
+    watched: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    board_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    board_poll_failures: Mapped[int] = mapped_column(default=0, server_default="0")
+    board_poll_error: Mapped[str | None] = mapped_column(Text)
+    # How it got on the list: discovered, search, adzuna, feed or user. A plain string so a new
+    # source needs no migration.
+    watch_source: Mapped[str | None] = mapped_column(String(20))
 
 
 def _role_key(context: Any) -> str:
@@ -96,6 +104,9 @@ class Job(UUIDPrimaryKey, TimestampMixin, Base):
     ats_job_id: Mapped[str | None] = mapped_column(String(255))
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Last poll that found the job on its company's board, and the polls since that missed it.
+    board_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    board_missed_polls: Mapped[int] = mapped_column(default=0, server_default="0")
     fit_score: Mapped[float | None] = mapped_column(Float)
     # The score was given without the description it has now (or without one at all), so it
     # can't make an application; the next pass rescores it once a description is there.

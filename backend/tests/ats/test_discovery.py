@@ -6,8 +6,15 @@ import respx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.ats import discover_ats, discover_company_ats, slug_candidates
-from teky.ats.discovery import career_links, careers_pages, detect_embedded_ats, slug_variants
+from teky.ats.discovery import (
+    career_links,
+    careers_pages,
+    detect_embedded_ats,
+    record_discovery,
+    slug_variants,
+)
 from teky.config import Settings
+from teky.db.models import Company
 from teky.domain.enums import AtsProvider, JobSource, Workplace
 from teky.domain.jobs import JobPosting
 from teky.services.jobs import upsert_company
@@ -640,3 +647,23 @@ async def test_no_web_search_without_a_posting_to_look_for(
         raise AssertionError("searched without a posting")
 
     assert await discover_ats(http, "Kareer Basycs", web_search=search) is None
+
+
+def test_record_discovery_watches_found_board() -> None:
+    company = Company(name="Lumen", normalized_name="lumen")
+    record_discovery(company, (AtsProvider.GREENHOUSE, "lumen"), NOW)
+    assert company.watched is True
+    assert company.watch_source == "discovered"
+
+    missed = Company(name="Kareer", normalized_name="kareer", watched=False)
+    record_discovery(missed, None, NOW)
+    assert missed.watched is False
+    assert missed.watch_source is None
+
+
+def test_record_discovery_keeps_user_unwatch() -> None:
+    company = Company(name="Lumen", normalized_name="lumen", watched=False, watch_source="user")
+    record_discovery(company, (AtsProvider.GREENHOUSE, "lumen"), NOW)
+    assert company.ats_slug == "lumen"
+    assert company.watched is False
+    assert company.watch_source == "user"

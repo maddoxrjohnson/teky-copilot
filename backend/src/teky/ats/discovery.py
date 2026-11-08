@@ -452,6 +452,10 @@ def record_discovery(company: Company, found: Found | None, now: datetime) -> No
     company.ats_checked_at = now
     if found is not None:
         company.ats_provider, company.ats_slug = found
+        # Turning a company off by hand sticks, even when its board is found again.
+        if not (company.watch_source == "user" and company.watched is False):
+            company.watched = True
+            company.watch_source = "discovered"
     log.info("ats.discovered", company=company.name, found=found)
 
 

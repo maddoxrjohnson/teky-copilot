@@ -1596,6 +1596,19 @@ export interface components {
       /** Application Id */
       application_id?: string | null;
     };
+    /** Discovery */
+    Discovery: {
+      /**
+       * Companies
+       * @default []
+       */
+      companies: string[];
+      /**
+       * Poll Boards
+       * @default true
+       */
+      poll_boards: boolean;
+    };
     /** Education */
     Education: {
       /** School */
@@ -2703,6 +2716,13 @@ export interface components {
        *     }
        */
       outreach: components["schemas"]["Outreach"];
+      /**
+       * @default {
+       *       "companies": [],
+       *       "poll_boards": true
+       *     }
+       */
+      discovery: components["schemas"]["Discovery"];
       /**
        * Timezone
        * @default UTC
