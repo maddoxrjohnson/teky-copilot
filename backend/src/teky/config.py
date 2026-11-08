@@ -89,6 +89,13 @@ class Settings(BaseSettings):
     # Searches for a job's own title on the ATS sites, with the Brave key, when nothing else finds
     # its board. Capped per ingest run to stay inside the key's monthly quota.
     ats_web_searches_per_run: int = Field(10, ge=0)
+    # Watched company boards are read this often, at most this many in one hourly run.
+    board_poll_interval_hours: int = Field(6, ge=1)
+    board_polls_per_run: int = Field(40, ge=0)
+    # A huge board's backlog comes in over several polls instead of flooding scoring at once.
+    board_max_new_per_poll: int = Field(50, ge=1)
+    # Polls in a row that fail before a board comes off the watchlist.
+    board_max_failures: int = Field(5, ge=1)
 
     preferences_path: Path = REPO_ROOT / "preferences.yaml"
     # Must divide 60: the schedule is a set of minutes past each hour.

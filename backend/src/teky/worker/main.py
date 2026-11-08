@@ -7,6 +7,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Any, ClassVar
 from zoneinfo import ZoneInfo
 
@@ -43,6 +44,7 @@ from teky.preferences import Preferences, PreferencesError, load_preferences
 from teky.resume.models import load_master
 from teky.services import (
     applying,
+    board_polling,
     confirmations,
     contacts,
     notifications,
@@ -427,6 +429,34 @@ async def ingest_now(ctx: dict[str, Any]) -> dict[str, Any]:
     return report.payload()
 
 
+async def poll_boards(ctx: dict[str, Any]) -> dict[str, int]:
+    settings = ctx["settings"]
+    if settings.demo:
+        return {}
+    prefs = _preferences(settings, "worker.poll_not_configured")
+    if prefs is None or not prefs.discovery.poll_boards:
+        return {}
+    # Stops starting boards early enough to finish the one under way before arq cancels it.
+    deadline = monotonic() + _POLL_TIMEOUT - 120
+    # New jobs wait unscored until the next ingest run, which scores whatever came in.
+    async with ctx["sessionmaker"]() as session:
+        results = await board_polling.poll_due_boards(
+            session,
+            ctx["http"],
+            ctx["llm"],
+            settings,
+            prefs,
+            now=datetime.now(UTC),
+            deadline=deadline,
+        )
+    return {
+        "boards": len(results),
+        "failed": sum(r.error is not None for r in results),
+        "new": sum(r.new for r in results),
+        "closed": sum(r.closed for r in results),
+    }
+
+
 async def rescore_job(ctx: dict[str, Any], job_id: str) -> dict[str, Any]:
     settings = ctx["settings"]
     if (prefs := _preferences(settings, "worker.rescore_not_configured")) is None:
@@ -522,6 +552,7 @@ _APPLY_TIMEOUT = int(_settings.apply_deadline) + 120
 _HANDOFF_TIMEOUT = 1800 + 300
 # Every request is rate limited per host, and GitHub alone can take a request per user.
 _DISCOVER_TIMEOUT = 900
+_POLL_TIMEOUT = 900
 
 
 class WorkerSettings:
@@ -559,6 +590,8 @@ class WorkerSettings:
             cron(remind_gmail_expiry, minute=30, timeout=60),
             cron(confirm_applications, minute=set(range(4, 60, 10)), timeout=300, max_tries=1),
             cron(import_outside_applications, minute=17, timeout=600, max_tries=1),
+            # One try: a run cut short resumes with the oldest boards next hour anyway.
+            cron(poll_boards, minute=41, timeout=_POLL_TIMEOUT, max_tries=1),
         ]
     )
     # Every function keeps no result, but a job that dies past its tries (a worker restarted
