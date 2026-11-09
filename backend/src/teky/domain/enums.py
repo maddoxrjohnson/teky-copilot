@@ -13,6 +13,10 @@ class JobSource(StrEnum):
     SMARTRECRUITERS = "smartrecruiters"
     MANUAL = "manual"
     ADZUNA = "adzuna"
+    ICIMS = "icims"
+    SUCCESSFACTORS = "successfactors"
+    TALEO = "taleo"
+    ORACLE = "oracle"
 
 
 class DescriptionSource(StrEnum):
@@ -30,6 +34,10 @@ class AtsProvider(StrEnum):
     WORKDAY = "workday"
     SMARTRECRUITERS = "smartrecruiters"
     OTHER = "other"
+    ICIMS = "icims"
+    SUCCESSFACTORS = "successfactors"
+    TALEO = "taleo"
+    ORACLE = "oracle"
 
 
 class Workplace(StrEnum):

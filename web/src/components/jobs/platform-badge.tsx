@@ -16,6 +16,10 @@ const labels: Record<Platform, string> = {
   manual: "Manual",
   adzuna: "Adzuna",
   other: "Other ATS",
+  icims: "iCIMS",
+  successfactors: "SuccessFactors",
+  taleo: "Taleo",
+  oracle: "Oracle",
 };
 
 export function platformLabel(platform: Platform) {

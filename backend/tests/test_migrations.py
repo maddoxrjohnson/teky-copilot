@@ -209,3 +209,53 @@ async def test_downgrade_closes_jobs_only_adzuna_links_to(settings: Settings) ->
     finally:
         await engine.dispose()
         await drop_database(scratch)
+
+
+async def test_enterprise_ats_downgrade_turns_them_into_other(settings: Settings) -> None:
+    url = make_url(str(settings.database_url))
+    scratch = url.set(database=f"{url.database}_migrations").render_as_string(hide_password=False)
+    config = alembic_config(scratch)
+    await recreate_database(scratch)
+    engine = create_engine(scratch)
+    try:
+        await asyncio.to_thread(command.upgrade, config, "0024")
+        async with engine.begin() as conn:
+            company = await conn.scalar(
+                text(
+                    "insert into companies (name, normalized_name, ats_provider, ats_slug) "
+                    "values ('Acme', 'acme', 'icims', 'careers-acme') returning id"
+                )
+            )
+            job = await conn.scalar(
+                text(
+                    "insert into jobs (company_id, title, apply_url, dedupe_key, role_key, "
+                    "ats_provider, ats_job_id) values (:company, 'Analyst', "
+                    "'https://careers-acme.icims.com/jobs/1/analyst/job', 'a', 'a', 'icims', "
+                    "'careers-acme:1') returning id"
+                ),
+                {"company": company},
+            )
+            for source in ("icims", "greenhouse"):
+                await conn.execute(
+                    text(
+                        "insert into job_sources (job_id, source, external_id, url) "
+                        "values (:job, :source, '1', 'https://careers-acme.icims.com/')"
+                    ),
+                    {"job": job, "source": source},
+                )
+            await conn.execute(
+                text("insert into ingested_emails (gmail_id, source) values ('m1', 'taleo')")
+            )
+
+        await asyncio.to_thread(command.downgrade, config, "0023")
+        async with engine.connect() as conn:
+            assert await conn.scalar(text("select ats_provider::text from companies")) == "other"
+            assert await conn.scalar(text("select ats_provider::text from jobs")) == "other"
+            sources = await conn.scalars(text("select source::text from job_sources"))
+            assert sources.all() == ["greenhouse"]
+            assert await conn.scalar(text("select source from ingested_emails")) is None
+            labels = await conn.scalar(text("select enum_range(null::ats_provider)::text[]"))
+            assert "icims" not in labels
+    finally:
+        await engine.dispose()
+        await drop_database(scratch)

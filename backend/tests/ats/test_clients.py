@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import UTC, datetime
 
 import httpx
@@ -10,13 +11,16 @@ from teky.ats import (
     fetch_jobs,
     greenhouse,
     html_to_text,
+    icims,
     lever,
     smartrecruiters,
     with_description,
     workday,
 )
+from teky.ats.clients import PROBES, fetch_board
 from teky.domain.enums import AtsProvider, Workplace
-from tests.ats.conftest import fixture
+from teky.http import RefusedHost
+from tests.ats.conftest import FIXTURES, fixture
 
 NOW = datetime(2026, 10, 20, 12, tzinfo=UTC)
 
@@ -281,3 +285,311 @@ def test_workday_posted_on(text: str, expected: datetime | None) -> None:
 )
 def test_html_to_text(markup: str | None, expected: str | None) -> None:
     assert html_to_text(markup) == expected
+
+
+CM = "jobs-childrensmercykc"
+CM_HOST = f"https://{CM}.icims.com"
+CS = "careers-commonspirit"
+CS_HOST = f"https://{CS}.icims.com"
+
+
+def icims_page(name: str) -> str:
+    return (FIXTURES / "icims" / name).read_text()
+
+
+def icims_site(respx_mock: respx.MockRouter, host: str, robots: str) -> respx.Route:
+    respx_mock.get(f"{host}/robots.txt").respond(200, text=icims_page(robots))
+    return respx_mock.get(f"{host}/jobs/search")
+
+
+async def test_icims_fetch_jobs_maps_fixture(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    icims_site(respx_mock, CM_HOST, "cm-robots.txt").respond(
+        200, html=icims_page("cm-search-software-engineer.html")
+    )
+    data, systems = await fetch_jobs(http, AtsProvider.ICIMS, CM, search="software engineer")
+
+    assert data.provider is AtsProvider.ICIMS
+    assert data.slug == CM
+    assert data.job_id == f"{CM}:39715"
+    assert data.title == "Sr Data Engineer"
+    assert data.location == "Kansas City, MO"
+    assert data.apply_url == f"{CM_HOST}/jobs/39715/sr-data-engineer/job"
+    assert (data.posted_at, data.description_text) == (None, None)
+    assert systems.title == "IT Systems App Engineer"
+
+
+async def test_icims_search_param_sent(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = icims_site(respx_mock, CM_HOST, "cm-robots.txt").respond(
+        200, html=icims_page("cm-search-software-engineer.html")
+    )
+    await icims.fetch_jobs(http, CM, search="Software Engineer")
+
+    assert dict(route.calls.last.request.url.params) == {
+        "ss": "1",
+        "searchKeyword": "Software Engineer",
+        "in_iframe": "1",
+    }
+
+
+async def test_icims_pagination(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:
+    route = icims_site(respx_mock, CM_HOST, "cm-robots.txt").mock(
+        side_effect=[
+            httpx.Response(200, html=icims_page("cm-search-all.html")),
+            httpx.Response(200, html=icims_page("cm-search-page2.html")),
+            httpx.Response(200, html=icims_page("cm-search-nurse-page2.html")),
+        ]
+    )
+    found = await icims.search_jobs(http, CM)
+
+    assert [c.request.url.params.get("pr") for c in route.calls] == [None, "1", "2"]
+    assert len(found.jobs) == 108
+    assert len({job.job_id for job in found.jobs}) == 108
+    assert not found.capped
+
+
+async def test_icims_pagination_stops_at_max_pages(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = icims_site(respx_mock, CM_HOST, "cm-robots.txt").respond(
+        200, html=icims_page("cm-search-page2.html")
+    )
+    found = await icims.search_jobs(http, CM, search="nurse")
+
+    assert len(route.calls) == icims.MAX_PAGES
+    assert {c.request.url.params["searchKeyword"] for c in route.calls} == {"nurse"}
+    assert len(found.jobs) == 50
+    assert found.capped
+
+
+async def test_icims_sitemap_fallback(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    icims_site(respx_mock, CS_HOST, "commonspirit-robots.txt").respond(
+        200, html=icims_page("commonspirit-search-software-engineer.html")
+    )
+    sitemap = respx_mock.get(f"{CS_HOST}/sitemap.xml").respond(
+        200,
+        text=icims_page("commonspirit-sitemap.xml"),
+        headers={"content-type": "application/xml"},
+    )
+
+    (job,) = await icims.fetch_jobs(http, CS, search="Integration Engineer (Epic)")
+    assert job.job_id == f"{CS}:492054"
+    assert job.title == "Sr Epic Bridges Integration Engineer"
+    assert job.apply_url == f"{CS_HOST}/jobs/492054/sr-epic-bridges-integration-engineer/job"
+    assert job.description_text is None
+
+    analysts = await icims.fetch_jobs(http, CS, search="Sr. Financial Analyst")
+    assert [j.title for j in analysts] == ["Sr Financial Analyst"]
+    assert len(sitemap.calls) == 2
+
+
+async def test_icims_empty_search_is_not_a_fallback(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    empty = re.sub(
+        r'<li class="iCIMS_JobCardItem">.*?</li>\s*(?=<li|</ul>)',
+        "",
+        icims_page("cm-search-software-engineer.html"),
+        flags=re.S,
+    )
+    assert "iCIMS_JobCardItem" not in empty
+    icims_site(respx_mock, CM_HOST, "cm-robots.txt").respond(200, html=empty)
+    sitemap = respx_mock.get(f"{CM_HOST}/sitemap.xml")
+
+    assert await icims.fetch_jobs(http, CM, search="Astronaut") == []
+    assert not sitemap.calls
+
+
+async def test_icims_details_from_json_ld(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{CM_HOST}/robots.txt").respond(200, text=icims_page("cm-robots.txt"))
+    respx_mock.get(f"{CS_HOST}/robots.txt").respond(200, text=icims_page("commonspirit-robots.txt"))
+    detail = respx_mock.get(f"{CM_HOST}/jobs/39715/sr-data-engineer/job").respond(
+        200, html=icims_page("cm-detail.html")
+    )
+    respx_mock.get(f"{CS_HOST}/jobs/492054/sr-epic-bridges-integration-engineer/job").respond(
+        200, html=icims_page("commonspirit-detail.html")
+    )
+    respx_mock.get(f"{CS_HOST}/jobs/475321/gone/job").respond(410)
+
+    data = await with_description(
+        http, icims.job_from_url(CM, f"{CM_HOST}/jobs/39715/sr-data-engineer/job")
+    )
+    assert detail.calls.last.request.url.params["in_iframe"] == "1"
+    assert data.description_text
+    assert data.description_text.startswith("Thanks for your interest in Children's Mercy!")
+    assert data.posted_at == datetime(2026, 10, 14, 4, tzinfo=UTC)
+    assert data.location == "Kansas City, MO"
+    assert data.title == "Sr Data Engineer"
+
+    remote = icims.job_from_url(
+        CS, f"{CS_HOST}/jobs/492054/sr-epic-bridges-integration-engineer/job"
+    )
+    remote = await icims.fetch_details(http, remote)
+    # Every address part is "UNAVAILABLE", which is no location at all.
+    assert remote.location is None
+    assert remote.workplace is Workplace.REMOTE
+    assert remote.posted_at == datetime(2026, 10, 5, 7, tzinfo=UTC)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await icims.fetch_details(http, icims.job_from_url(CS, f"{CS_HOST}/jobs/475321/gone/job"))
+
+
+async def test_icims_probe(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:
+    icims_site(respx_mock, CM_HOST, "cm-robots.txt").respond(
+        200, html=icims_page("cm-search-all.html")
+    )
+    respx_mock.get("https://careers-nobody.icims.com/robots.txt").respond(404)
+    respx_mock.get("https://careers-nobody.icims.com/jobs/search").respond(
+        404, html="gone: careers-nobody.icims.com"
+    )
+
+    assert await icims.probe(http, CM) == Board(AtsProvider.ICIMS, CM, "Children's Mercy KC")
+    assert await icims.probe(http, "careers-nobody") is None
+
+
+async def test_icims_respects_robots(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:
+    respx_mock.get(f"{CM_HOST}/robots.txt").respond(
+        200, text="User-agent: *\nDisallow: /jobs/search\n"
+    )
+    search = respx_mock.get(f"{CM_HOST}/jobs/search")
+
+    with pytest.raises(RefusedHost):
+        await icims.fetch_jobs(http, CM, search="nurse")
+    assert not search.calls
+
+
+@pytest.mark.parametrize("slug", ["www", "acme.example", "", "careers acme"])
+async def test_icims_rejects_malformed_slugs(http: httpx.AsyncClient, slug: str) -> None:
+    with pytest.raises(ValueError, match="icims"):
+        await icims.fetch_jobs(http, slug)
+
+
+@pytest.mark.parametrize(
+    "provider", [AtsProvider.SUCCESSFACTORS, AtsProvider.TALEO, AtsProvider.ORACLE]
+)
+async def test_providers_without_a_client_cannot_be_listed(
+    http: httpx.AsyncClient, provider: AtsProvider
+) -> None:
+    with pytest.raises(ValueError, match="no client"):
+        await fetch_jobs(http, provider, "acme")
+    with pytest.raises(ValueError, match="listed whole"):
+        await fetch_board(http, provider, "acme")
+    assert provider not in PROBES
+
+
+async def test_icims_redirect_to_a_disallowed_page_is_not_followed(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    icims_site(respx_mock, CM_HOST, "cm-robots.txt").respond(
+        302, headers={"location": "/jobs/login?redirect=search"}
+    )
+    login = respx_mock.get(f"{CM_HOST}/jobs/login")
+
+    with pytest.raises(RefusedHost, match="robots"):
+        await icims.fetch_jobs(http, CM, search="nurse")
+    assert not login.calls
+
+
+async def test_icims_off_host_redirect_asks_that_hosts_robots(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = icims_site(respx_mock, CM_HOST, "cm-robots.txt")
+    route.respond(302, headers={"location": "https://elsewhere.example/jobs"})
+    respx_mock.get("https://elsewhere.example/robots.txt").respond(
+        200, text="User-agent: *\nDisallow: /\n"
+    )
+    elsewhere = respx_mock.get("https://elsewhere.example/jobs")
+
+    with pytest.raises(RefusedHost):
+        await icims.fetch_jobs(http, CM, search="nurse")
+    assert not elsewhere.calls
+
+    route.respond(302, headers={"location": "https://www.linkedin.com/jobs/view/1"})
+    linkedin = respx_mock.get(url__startswith="https://www.linkedin.com/")
+    with pytest.raises(RefusedHost):
+        await icims.fetch_jobs(http, CM, search="nurse")
+    assert not linkedin.calls
+
+
+async def test_icims_follows_an_allowed_redirect(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{CM_HOST}/robots.txt").respond(200, text=icims_page("cm-robots.txt"))
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        if "pr" not in request.url.params:
+            moved = f"{CM_HOST}/jobs/search?ss=1&searchKeyword=nurse&pr=0"
+            return httpx.Response(301, headers={"location": moved})
+        return httpx.Response(200, html=icims_page("cm-search-software-engineer.html"))
+
+    route = respx_mock.get(f"{CM_HOST}/jobs/search").mock(side_effect=reply)
+
+    assert len(await icims.fetch_jobs(http, CM, search="nurse")) == 2
+    assert len(route.calls) == 2
+
+
+async def test_icims_one_site_reads_robots_and_sitemap_once(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots = respx_mock.get(f"{CS_HOST}/robots.txt").respond(
+        200, text=icims_page("commonspirit-robots.txt")
+    )
+    respx_mock.get(f"{CS_HOST}/jobs/search").respond(
+        200, html=icims_page("commonspirit-search-software-engineer.html")
+    )
+    sitemap = respx_mock.get(f"{CS_HOST}/sitemap.xml").respond(
+        200, text=icims_page("commonspirit-sitemap.xml")
+    )
+    site = icims.Site(http, CS)
+
+    found = [
+        len(await icims.fetch_jobs(http, CS, search=query, site=site))
+        for query in ("Integration Engineer", "Financial Analyst", "Astronaut", "CT Technologist")
+    ]
+
+    assert found[0] == 1
+    assert found[1] == 2
+    assert found[2] == 0
+    assert found[3] > 0
+    assert len(sitemap.calls) == 1
+    assert len(robots.calls) == 1
+
+
+async def test_icims_refuses_an_oversized_sitemap(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(icims, "MAX_SITEMAP_BYTES", 1000)
+    icims_site(respx_mock, CS_HOST, "commonspirit-robots.txt").respond(
+        200, html=icims_page("commonspirit-search-software-engineer.html")
+    )
+    respx_mock.get(f"{CS_HOST}/sitemap.xml").respond(
+        200, text=icims_page("commonspirit-sitemap.xml")
+    )
+
+    with pytest.raises(ValueError, match="sitemap"):
+        await icims.fetch_jobs(http, CS, search="Analyst")
+
+
+async def test_icims_keeps_escapes_in_job_addresses(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    job = icims.job_from_url(CS, f"{CS_HOST}/jobs/7/step-down%2c-weekends%3f/job")
+    assert job is not None
+    assert job.title == "Step Down, Weekends?"
+    assert job.apply_url == f"{CS_HOST}/jobs/7/step-down%2c-weekends%3f/job"
+
+    respx_mock.get(f"{CS_HOST}/robots.txt").respond(404)
+    detail = respx_mock.get(url__startswith=f"{CS_HOST}/jobs/7/").respond(
+        200, html=icims_page("commonspirit-detail.html")
+    )
+    await icims.fetch_details(http, job)
+    assert detail.calls.last.request.url.raw_path == (
+        b"/jobs/7/step-down%2c-weekends%3f/job?in_iframe=1"
+    )

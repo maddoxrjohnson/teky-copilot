@@ -12,9 +12,9 @@ from rapidfuzz import fuzz
 from selectolax.lexbor import LexborHTMLParser
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.ats import workday
+from teky.ats import icims, workday
 from teky.ats.base import AtsJob, Board
-from teky.ats.clients import PROBES, fetch_jobs
+from teky.ats.clients import PROBES, SEARCHED, UNSUPPORTED, fetch_jobs
 from teky.ats.resolver import location_agreement, resolve, same_city
 from teky.config import Settings
 from teky.db.models import Company
@@ -36,6 +36,7 @@ ATS_SITES = (
     "ashbyhq.com",
     "smartrecruiters.com",
     "myworkdayjobs.com",
+    "icims.com",
 )
 
 _SLUG = r"([A-Za-z0-9][A-Za-z0-9_.-]*)"
@@ -61,6 +62,11 @@ _WORKDAY = (
     re.compile(
         r"([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?(?!wday/)([A-Za-z0-9_-]+)"
     ),
+)
+# Each iCIMS customer has its own host, like careers-acme.icims.com. Only job links count: its
+# pages also load from cdn02.icims.com and the like, more often than they link to jobs.
+_ICIMS = re.compile(
+    r"(?<![A-Za-z0-9-])([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\.icims\.com/jobs\b"
 )
 _WORKDAY_SITE = re.compile(
     r"(wd\d+)\.myworkdaysite\.com/(?:[a-z]{2}-[A-Z]{2}/)?recruiting/([a-z0-9-]+)/([A-Za-z0-9_-]+)"
@@ -148,6 +154,9 @@ def detect_embedded_ats(text: str) -> Found | None:
                 hits[(AtsProvider.WORKDAY, f"{tenant}|{instance}|{site}")] += 1
     for instance, tenant, site in _WORKDAY_SITE.findall(text):
         hits[(AtsProvider.WORKDAY, f"{tenant}|{instance}|{site}")] += 1
+    for label in _ICIMS.findall(text):
+        if not icims.is_vendor_label(label.casefold()):
+            hits[(AtsProvider.ICIMS, label.casefold())] += 1
     return hits.most_common(1)[0][0] if hits else None
 
 
@@ -227,7 +236,10 @@ async def discover_ats(
     if careers_url and (found := await search.pages([(careers_url, True)])):
         return found
 
-    providers = sorted(PROBES, key=lambda p: p is not prefer)
+    # iCIMS hosts are named "careers-acme", "jobs-acme" or anything else, so a bare name is
+    # rarely one; its boards are found from links instead.
+    guessed = [p for p in PROBES if p is not AtsProvider.ICIMS]
+    providers = sorted(guessed, key=lambda p: p is not prefer)
     # The trailing first-word guess and the variants could be anyone's board, so those must
     # name the company or list one of its postings.
     guesses = [(slug, index < 2) for index, slug in enumerate(slug_candidates(company_name))]
@@ -361,7 +373,7 @@ class _Search:
 
     async def _jobs(self, board: Board) -> list[AtsJob]:
         searches: list[str | None] = [None]
-        if board.provider is AtsProvider.WORKDAY:
+        if board.provider in SEARCHED:
             searches = [p.title for p in self.postings]
         jobs: list[AtsJob] = []
         for search in searches:
@@ -436,8 +448,9 @@ async def discover_company_ats(
 
 
 def known_ats(company: Company) -> Found | None:
-    if company.ats_provider not in (None, AtsProvider.OTHER) and company.ats_slug:
-        return company.ats_provider, company.ats_slug
+    provider = company.ats_provider
+    if provider is not None and provider not in UNSUPPORTED and company.ats_slug:
+        return provider, company.ats_slug
     return None
 
 

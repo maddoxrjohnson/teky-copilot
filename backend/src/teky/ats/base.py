@@ -46,6 +46,7 @@ _BLOCK_TAGS = frozenset(
 )
 _SKIP_TAGS = frozenset({"script", "style"})
 _BLANK_RUNS = re.compile(r"\n{3,}")
+_ASIDES = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 
 
 class _TextExtractor(HTMLParser):
@@ -110,3 +111,9 @@ def parse_timestamp(value: str | float | None) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def search_text(title: str | None) -> str:
+    # Board searches match every word, so the stack in "Engineer (React, GCP, Node)" that alerts
+    # add, and the ATS's own title may not have, would hide the posting.
+    return " ".join(_ASIDES.sub(" ", title or "").split())

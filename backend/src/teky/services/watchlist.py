@@ -18,6 +18,7 @@ from teky.ats.discovery import (
 )
 from teky.config import Settings
 from teky.db.models import Company
+from teky.domain.enums import AtsProvider
 from teky.domain.jobs import normalize_company_name
 from teky.services.jobs import upsert_company
 
@@ -68,7 +69,8 @@ def _vendor_customer(url: httpx.URL) -> str | None:
 def name_from_url(url: str) -> str:
     """A company name for a careers URL given without one."""
     found = detect_embedded_ats(url)
-    if found is not None:
+    # An iCIMS slug is the whole host label, "careers-acme"; the vendor rule below trims it.
+    if found is not None and found[0] is not AtsProvider.ICIMS:
         return _words(found[1].split("|", 1)[0])
     host = (urlparse(url if "//" in url else f"https://{url}").hostname or url).lower()
     try:
@@ -216,7 +218,10 @@ async def watch_searched_boards(
         )
         if has_board is not None:
             continue
-        name = (board.company_name or _words(board.slug.split("|", 1)[0])).strip()[:_MAX_NAME]
+        tenant = board.slug.split("|", 1)[0]
+        if board.provider is AtsProvider.ICIMS:
+            tenant = _VENDOR_PREFIX.sub("", tenant)
+        name = (board.company_name or _words(tenant)).strip()[:_MAX_NAME]
         if not name:
             continue
         known = await session.scalar(

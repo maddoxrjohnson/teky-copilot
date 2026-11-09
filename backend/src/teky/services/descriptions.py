@@ -5,9 +5,10 @@ from typing import Any
 from sqlalchemy import ColumnElement, and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teky.ats.clients import UNSUPPORTED
 from teky.db.models import Application, Company, Event, Job, holds_job, in_flight
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, AtsProvider, DescriptionSource, EntityType
+from teky.domain.enums import ApplicationChannel, DescriptionSource, EntityType
 from teky.domain.jobs import DESCRIPTION_MAX_CHARS, DESCRIPTION_MIN_CHARS, usable_description
 from teky.services.events import record_event
 from teky.services.workflow import transition_application
@@ -171,7 +172,7 @@ async def recheck_waiting(session: AsyncSession) -> tuple[int, int]:
         return 0, 0
     company_ids = select(Job.company_id).where(Job.id.in_(job_ids))
     # A board already known for the company is re-read on every pass anyway.
-    unknown = or_(Company.ats_provider.is_(None), Company.ats_provider == AtsProvider.OTHER)
+    unknown = or_(Company.ats_provider.is_(None), Company.ats_provider.in_(UNSUPPORTED))
     companies = await session.execute(
         update(Company)
         .where(Company.id.in_(company_ids), unknown)

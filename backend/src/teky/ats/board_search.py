@@ -19,6 +19,7 @@ BOARD_DOMAINS = (
     "jobs.ashbyhq.com",
     "jobs.smartrecruiters.com",
     "myworkdayjobs.com",
+    "icims.com",
 )
 
 

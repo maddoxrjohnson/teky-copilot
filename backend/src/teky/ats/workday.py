@@ -5,7 +5,14 @@ from typing import Any, NamedTuple
 
 import httpx
 
-from teky.ats.base import AtsJob, Board, html_to_text, parse_timestamp, workplace_from_text
+from teky.ats.base import (
+    AtsJob,
+    Board,
+    html_to_text,
+    parse_timestamp,
+    search_text,
+    workplace_from_text,
+)
 from teky.domain.enums import AtsProvider
 
 PAGE_SIZE = 20
@@ -13,7 +20,6 @@ PAGE_SIZE = 20
 MAX_PAGES = 5
 
 _POSTED_DAYS_AGO = re.compile(r"posted (\d+) days? ago", re.IGNORECASE)
-_ASIDES = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 _MANY_LOCATIONS = re.compile(r"^\d+ locations$", re.IGNORECASE)
 
 
@@ -87,12 +93,6 @@ async def search_jobs(
         if not postings or len(jobs) >= total:
             break
     return Search(jobs, total or 0)
-
-
-def search_text(title: str | None) -> str:
-    # Workday matches every word, so the stack in "Engineer (React, GCP, Node)" that alerts
-    # add, and the ATS's own title may not have, would hide the posting.
-    return " ".join(_ASIDES.sub(" ", title or "").split())
 
 
 async def _search(

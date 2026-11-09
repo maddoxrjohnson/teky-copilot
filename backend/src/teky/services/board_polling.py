@@ -10,9 +10,9 @@ import structlog
 from sqlalchemy import exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.ats import workday
-from teky.ats.base import AtsJob, BoardListing, BoardNotFound
-from teky.ats.clients import fetch_board, with_description
+from teky.ats import icims, workday
+from teky.ats.base import AtsJob, BoardListing, BoardNotFound, search_text
+from teky.ats.clients import SEARCHED, fetch_board, with_description
 from teky.config import Settings
 from teky.db.models import Application, Company, Event, Job
 from teky.domain.applications import ApplicationStatus
@@ -28,16 +28,18 @@ from teky.services.title_triage import triage_titles
 
 log = structlog.get_logger()
 
-# Workday boards can hold thousands of jobs, so they are polled by title search, not listed whole.
+# Workday and iCIMS boards can hold thousands of jobs, so they are polled by title search, not
+# listed whole.
 POLLED = (
     AtsProvider.GREENHOUSE,
     AtsProvider.LEVER,
     AtsProvider.ASHBY,
     AtsProvider.SMARTRECRUITERS,
     AtsProvider.WORKDAY,
+    AtsProvider.ICIMS,
 )
-# Workday is searched once per title or keyword; this bounds the requests to one tenant's host.
-MAX_WORKDAY_SEARCHES = 8
+# Those boards are searched once per title or keyword; this bounds the requests to one host.
+MAX_TITLE_SEARCHES = 8
 # A job gone from its board this many polls in a row is closed; one miss is often a flaky API.
 MISSES_TO_CLOSE = 2
 # The clients parse as they fetch, so a board in a shape they don't expect fails here too.
@@ -156,7 +158,9 @@ async def poll_board(  # noqa: PLR0917
         Job.closed_at.is_(None),
     )
     try:
-        listing = await _fetch_listing(http, company, prefs, now, deadline)
+        # One per poll, so the board's robots.txt and sitemap are read once.
+        site = icims.Site(http, slug) if provider is AtsProvider.ICIMS else None
+        listing = await _fetch_listing(http, company, prefs, now, deadline, site)
     except _FETCH_ERRORS as exc:
         return await _fetch_failed(session, settings, company, _describe(exc), now=now)
     listed = {job.job_id: job for job in listing.jobs}
@@ -199,10 +203,15 @@ async def poll_board(  # noqa: PLR0917
     # Newest first; the rest are still new next poll and come in then.
     oldest = datetime.min.replace(tzinfo=now.tzinfo)
     relevant.sort(key=lambda job: job.posted_at or oldest, reverse=True)
-    for job in relevant[: settings.board_max_new_per_poll]:
+    inserted = 0
+    for n, job in enumerate(relevant[: settings.board_max_new_per_poll]):
+        # Each one is a page fetch; past the deadline the rest wait for the next poll.
+        if n and monotonic() > deadline:
+            break
         await upsert_job_from_source(
-            session, posting_from_ats(await _described(http, job), company.name)
+            session, posting_from_ats(await _described(http, job, site), company.name)
         )
+        inserted += 1
 
     still_listed = (Job.ats_provider == provider, Job.ats_job_id.in_(list(listed)))
     # Misses are only counted on jobs that can be closed, so enough of them on a closed job
@@ -253,7 +262,7 @@ async def poll_board(  # noqa: PLR0917
         company.id,
         fetched=len(listed),
         triaged=len(candidates),
-        new=min(len(relevant), settings.board_max_new_per_poll),
+        new=inserted,
         closed=closed_count,
         error=None,
     )
@@ -261,42 +270,56 @@ async def poll_board(  # noqa: PLR0917
     return result
 
 
-async def _fetch_listing(
-    http: httpx.AsyncClient, company: Company, prefs: Preferences, now: datetime, deadline: float
+async def _fetch_listing(  # noqa: PLR0917
+    http: httpx.AsyncClient,
+    company: Company,
+    prefs: Preferences,
+    now: datetime,
+    deadline: float,
+    site: icims.Site | None,
 ) -> BoardListing:
     provider, slug = company.ats_provider, company.ats_slug
     assert provider is not None
     assert slug is not None
-    if provider is not AtsProvider.WORKDAY:
+    if provider not in SEARCHED:
         return await fetch_board(http, provider, slug)
-    queries = _workday_queries(prefs)
+    queries = _title_queries(prefs)
     if not queries:
         # An empty search would list the whole board, so none is sent.
-        log.warning("board_poll.workday_no_queries", company=company.name)
+        log.warning(f"board_poll.{provider.value}_no_queries", company=company.name)
         return BoardListing([], complete=False)
     merged: dict[str, AtsJob] = {}
     for n, query in enumerate(queries):
         # Many searches can outlast the run; keep what's found rather than lose the poll.
         if n and monotonic() > deadline:
             break
-        found = await workday.search_jobs(http, slug, search=query, now=now)
-        if found.capped:
-            log.info(
-                "board_poll.workday_capped", company=company.name, search=query, total=found.total
-            )
+        found: workday.Search | icims.Search
+        if provider is AtsProvider.WORKDAY:
+            found = await workday.search_jobs(http, slug, search=query, now=now)
+            if found.capped:
+                log.info(
+                    "board_poll.workday_capped",
+                    company=company.name,
+                    search=query,
+                    total=found.total,
+                )
+        else:
+            found = await icims.search_jobs(http, slug, search=query, site=site)
+            if found.capped:
+                log.info("board_poll.icims_capped", company=company.name, search=query)
         for job in found.jobs:
             merged.setdefault(job.job_id, job)
     # Searches only cover the titles asked for, so a job missing from them isn't gone.
     return BoardListing(list(merged.values()), complete=False)
 
 
-def _workday_queries(prefs: Preferences) -> list[str]:
+def _title_queries(prefs: Preferences) -> list[str]:
     queries: dict[str, str] = {}
     for text in (*prefs.titles, *prefs.keywords):
-        query = workday.search_text(text)
+        query = search_text(text)
         if query:
             queries.setdefault(query.casefold(), query)
-    return list(queries.values())[:MAX_WORKDAY_SEARCHES]
+    return list(queries.values())[:MAX_TITLE_SEARCHES]
 
 
 async def _fetch_failed(
@@ -312,8 +335,10 @@ async def _fetch_failed(
     return PollResult(company.id, 0, 0, 0, 0, error=error)
 
 
-async def _described(http: httpx.AsyncClient, job: AtsJob) -> AtsJob:
+async def _described(http: httpx.AsyncClient, job: AtsJob, site: icims.Site | None) -> AtsJob:
     try:
+        if site is not None and not job.description_text:
+            return await icims.fetch_details(http, job, site=site)
         return await with_description(http, job)
     except _FETCH_ERRORS as exc:
         # The job is still worth keeping without it; scoring copes with a missing description.

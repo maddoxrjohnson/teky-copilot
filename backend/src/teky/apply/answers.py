@@ -476,7 +476,17 @@ _SOURCE_NAMES: dict[str, tuple[str, ...]] = {
     "adzuna": ("Adzuna", "Job Board"),
 }
 _COMPANY_SITE = ("Company Website", "Company Career Site", "Careers Page", "Company Site")
-_ATS_SOURCES = ("greenhouse", "lever", "ashby", "workday", "smartrecruiters")
+_ATS_SOURCES = (
+    "greenhouse",
+    "lever",
+    "ashby",
+    "workday",
+    "smartrecruiters",
+    "icims",
+    "successfactors",
+    "taleo",
+    "oracle",
+)
 _POPULAR = ("Indeed", "Glassdoor", "Job Board", "ZipRecruiter", "Handshake", *_COMPANY_SITE)
 
 

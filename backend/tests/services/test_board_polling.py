@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
+import structlog.testing
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +36,8 @@ PREFS = Preferences(
 FAR_OFF = float("inf")
 WD_SLUG = "acme|wd5|External"
 WD_API = "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External"
+ICIMS_SLUG = "careers-acme"
+ICIMS_HOST = "https://careers-acme.icims.com"
 
 
 @pytest.fixture
@@ -602,7 +605,7 @@ async def test_workday_caps_searches_at_8(
 
     await poll_board(db, http, FakeLLM(), settings, prefs, company, now=NOW)
 
-    assert len(route.calls) == board_polling.MAX_WORKDAY_SEARCHES == 8
+    assert len(route.calls) == board_polling.MAX_TITLE_SEARCHES == 8
     assert searched(route)[-1] == "Skill 1"
 
 
@@ -714,3 +717,146 @@ async def test_workday_with_no_usable_search_sends_nothing(
 
     assert not route.calls
     assert result.error is None
+
+
+def icims_row(job_id: int, title: str) -> str:
+    return f"""
+<li class="iCIMS_JobCardItem"><div class="row">
+<div class="col-xs-6 header left"><span class="sr-only field-label">Location</span>
+<span>US-MO-Kansas City</span></div>
+<div class="col-xs-12 title">
+<a href="{ICIMS_HOST}/jobs/{job_id}/{title.lower().replace(" ", "-")}/job?in_iframe=1"
+ class="iCIMS_Anchor" title="{job_id} - {title}"><h3>{title}</h3></a></div>
+</div></li>"""
+
+
+def icims_search(
+    respx_mock: respx.MockRouter, results: dict[str, list[tuple[int, str]]]
+) -> respx.Route:
+    """Answers each iCIMS search by its keyword, as one page of results."""
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        rows = "".join(
+            icims_row(*row) for row in results.get(request.url.params["searchKeyword"], [])
+        )
+        return httpx.Response(
+            200,
+            html='<h2 class="iCIMS_SubHeader iCIMS_SubHeader_Jobs">Search Results</h2>'
+            f'<ul class="iCIMS_JobsTable">{rows}</ul>',
+        )
+
+    respx_mock.get(f"{ICIMS_HOST}/robots.txt").respond(404)
+    respx_mock.get(url__regex=rf"{ICIMS_HOST}/jobs/\d+/.*").respond(
+        200,
+        html='<script type="application/ld+json">'
+        + json.dumps({"@type": "JobPosting", "description": "<p>Work on the numbers.</p>"})
+        + "</script>",
+    )
+    return respx_mock.get(f"{ICIMS_HOST}/jobs/search").mock(side_effect=reply)
+
+
+async def test_icims_polls_each_title_and_merges(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", ICIMS_SLUG, provider=AtsProvider.ICIMS)
+    route = icims_search(
+        respx_mock,
+        {
+            "Business Analyst": [(1, "Business Analyst"), (2, "Data Analyst")],
+            "sql": [(2, "Data Analyst"), (3, "SQL Analyst")],
+        },
+    )
+    prefs = PREFS.model_copy(update={"keywords": ["sql"]})
+    llm = FakeLLM({"TitleTriage": [pick("Analyst")]})
+
+    result = await poll_board(db, http, llm, settings, prefs, company, now=NOW)
+
+    assert [c.request.url.params["searchKeyword"] for c in route.calls] == [
+        "Business Analyst",
+        "sql",
+    ]
+    assert result == PollResult(company.id, fetched=3, triaged=3, new=3, closed=0, error=None)
+    jobs = await jobs_of(db, company)
+    assert [j.ats_job_id for j in jobs] == [f"{ICIMS_SLUG}:{n}" for n in (1, 2, 3)]
+    assert all(j.ats_provider is AtsProvider.ICIMS and j.board_seen_at == NOW for j in jobs)
+    assert all(j.description and "numbers" in j.description for j in jobs)
+    # One poll reads the board's robots.txt once, for its searches and job pages alike.
+    assert [c.request.url.path for c in respx_mock.calls].count("/robots.txt") == 1
+    sources = await db.scalars(
+        select(JobSourceRecord.source).where(JobSourceRecord.job_id.in_([j.id for j in jobs]))
+    )
+    assert set(sources) == {JobSource.ICIMS}
+
+    respx_mock.clear()
+    icims_search(respx_mock, {})
+    for hours in (6, 12):
+        later = await poll_board(
+            db, http, llm, settings, prefs, company, now=NOW + timedelta(hours=hours)
+        )
+        assert later.error is None
+    assert all(j.closed_at is None for j in await jobs_of(db, company))
+
+
+async def test_providers_without_a_client_are_not_polled(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    taleo = await watched(db, "Acme Robotics", "acme", provider=AtsProvider.TALEO)
+    catch_all = respx_mock.route()
+
+    results = await poll_due_boards(db, http, FakeLLM(), settings, PREFS, now=NOW, deadline=FAR_OFF)
+
+    assert results == []
+    assert not catch_all.calls
+    assert (await reload(db, taleo)).board_polled_at is None
+
+
+async def test_workday_logs_keep_their_names(
+    db: AsyncSession,
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cap = structlog.testing.CapturingLogger()
+    monkeypatch.setattr(board_polling, "log", cap)
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    page = [wd_job(f"R{n}", f"Role {n}") for n in range(20)]
+    respx_mock.post(f"{WD_API}/jobs").respond(200, json={"total": 400, "jobPostings": page})
+
+    await poll_board(
+        db, http, FakeLLM({"TitleTriage": [pick("zzz")]}), settings, PREFS, company, now=NOW
+    )
+    empty = PREFS.model_copy(update={"titles": ["(Remote)"]})
+    await poll_board(db, http, FakeLLM(), settings, empty, company, now=NOW)
+
+    logged = {call.args[0]: call.kwargs for call in cap.calls}
+    assert logged["board_poll.workday_capped"] == {
+        "company": "Acme Robotics",
+        "search": "Business Analyst",
+        "total": 400,
+    }
+    assert logged["board_poll.workday_no_queries"] == {"company": "Acme Robotics"}
+
+
+async def test_job_pages_stop_past_the_deadline(
+    db: AsyncSession,
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    wd_search(
+        respx_mock,
+        {"Business Analyst": [wd_job(f"R{n}", f"Business Analyst {n}") for n in range(3)]},
+    )
+    clock = iter([100.0])
+    monkeypatch.setattr(board_polling, "monotonic", lambda: next(clock))
+    llm = FakeLLM({"TitleTriage": [pick("Analyst")]})
+
+    result = await poll_board(db, http, llm, settings, PREFS, company, now=NOW, deadline=50.0)
+
+    assert result.new == 1
+    assert len(await jobs_of(db, company)) == 1
+    details = [c for c in respx_mock.calls if "/job/Remote/" in c.request.url.path]
+    assert len(details) == 1

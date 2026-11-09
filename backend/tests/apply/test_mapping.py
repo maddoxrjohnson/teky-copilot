@@ -564,6 +564,10 @@ def source(f: FormField, job: JobContext | None) -> str | list[str] | FileRef:
         (("handshake",), ["LinkedIn", "Handshake", "Indeed"], "Handshake"),
         (("indeed",), LM_PRIMARY, "Job Board/Job Search Site"),
         (("greenhouse",), LM_PRIMARY, "Company Website"),
+        (("icims",), LM_PRIMARY, "Company Website"),
+        (("successfactors",), LM_PRIMARY, "Company Website"),
+        (("taleo",), LM_PRIMARY, "Company Website"),
+        (("oracle",), LM_PRIMARY, "Company Website"),
         # The board it was seen on isn't listed, so LinkedIn, then a well-known site.
         (("indeed",), ["Referral", "LinkedIn", "Other"], "LinkedIn"),
         ((), ["Referral", "Indeed", "Other"], "Indeed"),

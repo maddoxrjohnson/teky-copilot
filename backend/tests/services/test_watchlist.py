@@ -250,3 +250,17 @@ async def test_searched_boards_stop_at_the_weekly_cap(db: AsyncSession) -> None:
     assert (await upsert_company(db, "Acme Robotics")).watch_source == "search"
     assert (await upsert_company(db, "Initech")).watch_source == "search"
     assert (await upsert_company(db, "Hooli Inc")).watch_source is None
+
+
+async def test_a_nameless_icims_board_is_named_without_its_prefix(db: AsyncSession) -> None:
+    added = await watch_searched_boards(
+        db,
+        [
+            Board(AtsProvider.ICIMS, "careers-commonspirit"),
+            Board(AtsProvider.ICIMS, "jobs-childrensmercykc"),
+        ],
+    )
+
+    assert added == 2
+    assert (await upsert_company(db, "Commonspirit")).ats_slug == "careers-commonspirit"
+    assert (await upsert_company(db, "Childrensmercykc")).ats_slug == "jobs-childrensmercykc"

@@ -10,6 +10,7 @@ from teky.ats.discovery import (
     career_links,
     careers_pages,
     detect_embedded_ats,
+    known_ats,
     record_discovery,
     slug_variants,
 )
@@ -18,7 +19,7 @@ from teky.db.models import Company
 from teky.domain.enums import AtsProvider, JobSource, Workplace
 from teky.domain.jobs import JobPosting
 from teky.services.jobs import upsert_company
-from tests.ats.conftest import fixture
+from tests.ats.conftest import FIXTURES, fixture
 
 GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards"
 LEVER = "https://api.lever.co/v0/postings"
@@ -385,6 +386,52 @@ def test_career_links_stay_on_the_site_and_put_searches_first() -> None:
 )
 def test_detect_workday_links(html: str, expected: tuple[AtsProvider, str] | None) -> None:
     assert detect_embedded_ats(html) == expected
+
+
+@pytest.mark.parametrize(
+    ("html", "expected"),
+    [
+        (
+            '<iframe src="https://careers-acme.icims.com/jobs/search?ss=1&in_iframe=1">',
+            (AtsProvider.ICIMS, "careers-acme"),
+        ),
+        (
+            "https://Jobs-Acme.icims.com/jobs/39715/sr-data-engineer/job",
+            (AtsProvider.ICIMS, "jobs-acme"),
+        ),
+        ('<a href="https://www.icims.com/products/">Powered by iCIMS</a>', None),
+        ('<script src="https://cdn.icims.com/widget.js"></script>', None),
+        ("<p>Questions? support@icims.com</p>", None),
+        ('<img src="https://cdn02.icims.com/jobs/logo.png">', None),
+        # Only job links name a board; the bare host could be anything iCIMS serves.
+        ('<a href="https://careers-acme.icims.com/">Careers</a>', None),
+    ],
+)
+def test_icims_detected_from_careers_url(
+    html: str, expected: tuple[AtsProvider, str] | None
+) -> None:
+    assert detect_embedded_ats(html) == expected
+
+
+@pytest.mark.parametrize(
+    ("page", "tenant"),
+    [
+        ("cm-detail.html", "jobs-childrensmercykc"),
+        ("cm-search-software-engineer.html", "jobs-childrensmercykc"),
+        ("commonspirit-detail.html", "careers-commonspirit"),
+    ],
+)
+def test_icims_detected_on_its_own_pages_despite_its_cdn(page: str, tenant: str) -> None:
+    html = (FIXTURES / "icims" / page).read_text()
+    assert detect_embedded_ats(html) == (AtsProvider.ICIMS, tenant)
+
+
+def test_providers_without_a_client_are_not_known_boards() -> None:
+    for provider in (AtsProvider.SUCCESSFACTORS, AtsProvider.TALEO, AtsProvider.ORACLE):
+        company = Company(name="Acme", ats_provider=provider, ats_slug="acme")
+        assert known_ats(company) is None
+    icims_company = Company(name="Acme", ats_provider=AtsProvider.ICIMS, ats_slug="careers-acme")
+    assert known_ats(icims_company) == (AtsProvider.ICIMS, "careers-acme")
 
 
 async def test_a_trimmed_name_counts_when_its_board_lists_the_posting(

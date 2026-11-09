@@ -22,6 +22,7 @@ from teky.ats import (
     resolve,
     with_description,
 )
+from teky.ats.clients import SEARCHED, UNSUPPORTED
 from teky.config import Settings, secret_value
 from teky.db.models import Application, Job, JobSourceRecord
 from teky.domain.enums import AtsProvider, DescriptionSource, EntityType, JobSource
@@ -108,7 +109,7 @@ class AtsLinker:
             found = lookup.found = self.discovered[company.id]
         else:
             found = known_ats(company)
-        if found is None or found[0] is AtsProvider.OTHER:
+        if found is None or found[0] in UNSUPPORTED:
             return lookup
         provider, slug = found
         candidates = await self._board(provider, slug, job.title)
@@ -194,8 +195,8 @@ class AtsLinker:
         return outcome, match
 
     async def _board(self, provider: AtsProvider, slug: str, title: str) -> list[AtsJob]:
-        # Workday boards are searched per title instead of being listed in full.
-        search = title if provider is AtsProvider.WORKDAY else None
+        # Workday and iCIMS boards are searched per title instead of being listed in full.
+        search = title if provider in SEARCHED else None
         key = (provider, slug, search)
         if key not in self.boards:
             try:

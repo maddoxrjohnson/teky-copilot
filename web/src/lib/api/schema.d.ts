@@ -1410,7 +1410,17 @@ export interface components {
      * AtsProvider
      * @enum {string}
      */
-    AtsProvider: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "other";
+    AtsProvider:
+      | "greenhouse"
+      | "lever"
+      | "ashby"
+      | "workday"
+      | "smartrecruiters"
+      | "other"
+      | "icims"
+      | "successfactors"
+      | "taleo"
+      | "oracle";
     /** Blocker */
     Blocker: {
       /** Reason */
@@ -2211,7 +2221,11 @@ export interface components {
       | "workday"
       | "smartrecruiters"
       | "manual"
-      | "adzuna";
+      | "adzuna"
+      | "icims"
+      | "successfactors"
+      | "taleo"
+      | "oracle";
     /** JobSourceOut */
     JobSourceOut: {
       source: components["schemas"]["JobSource"];

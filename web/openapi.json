@@ -5515,7 +5515,18 @@
       },
       "AtsProvider": {
         "type": "string",
-        "enum": ["greenhouse", "lever", "ashby", "workday", "smartrecruiters", "other"],
+        "enum": [
+          "greenhouse",
+          "lever",
+          "ashby",
+          "workday",
+          "smartrecruiters",
+          "other",
+          "icims",
+          "successfactors",
+          "taleo",
+          "oracle"
+        ],
         "title": "AtsProvider"
       },
       "Blocker": {
@@ -7459,7 +7470,11 @@
           "workday",
           "smartrecruiters",
           "manual",
-          "adzuna"
+          "adzuna",
+          "icims",
+          "successfactors",
+          "taleo",
+          "oracle"
         ],
         "title": "JobSource"
       },
