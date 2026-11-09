@@ -30,7 +30,8 @@ from teky.apply.browser import (
     show_window,
 )
 from teky.apply.profile import ProfileError, load_profile
-from teky.config import Settings, get_settings
+from teky.ats.board_search import find_boards
+from teky.config import Settings, get_settings, secret_value
 from teky.db.session import create_engine, create_sessionmaker
 from teky.domain.state import InvalidTransition
 from teky.http import create_http_client
@@ -475,6 +476,33 @@ async def poll_boards(ctx: dict[str, Any]) -> dict[str, int]:
     }
 
 
+async def search_boards(ctx: dict[str, Any]) -> dict[str, int]:
+    settings = ctx["settings"]
+    if settings.demo:
+        return {}
+    prefs = _preferences(settings, "worker.board_search_not_configured")
+    if prefs is None or not prefs.discovery.poll_boards:
+        return {}
+    if secret_value(settings.brave_api_key) is None:
+        log.info("worker.board_search_no_key")
+        return {}
+    # A remote search shouldn't be narrowed to one city.
+    location = prefs.locations[0] if prefs.locations and not prefs.remote_ok else None
+    async with ctx["sessionmaker"]() as session:
+        known = await watchlist.known_boards(session)
+    boards = await find_boards(
+        ctx["http"],
+        settings,
+        prefs.titles,
+        limit=settings.board_search_queries_per_week,
+        location=location,
+        known=known,
+    )
+    async with ctx["sessionmaker"]() as session, session.begin():
+        added = await watchlist.watch_searched_boards(session, boards)
+    return {"found": len(boards), "added": added}
+
+
 async def rescore_job(ctx: dict[str, Any], job_id: str) -> dict[str, Any]:
     settings = ctx["settings"]
     if (prefs := _preferences(settings, "worker.rescore_not_configured")) is None:
@@ -571,6 +599,8 @@ _HANDOFF_TIMEOUT = 1800 + 300
 # Every request is rate limited per host, and GitHub alone can take a request per user.
 _DISCOVER_TIMEOUT = 900
 _POLL_TIMEOUT = 900
+# Every new board a search turns up is probed, at the polite request rate.
+_SEARCH_TIMEOUT = 1800
 
 
 class WorkerSettings:
@@ -610,6 +640,15 @@ class WorkerSettings:
             cron(import_outside_applications, minute=17, timeout=600, max_tries=1),
             # One try: a run cut short resumes with the oldest boards next hour anyway.
             cron(poll_boards, minute=41, timeout=_POLL_TIMEOUT, max_tries=1),
+            # Weekly, to stay inside the Brave key's monthly quota; one try for the same reason.
+            cron(
+                search_boards,
+                weekday="mon",
+                hour=6,
+                minute=13,
+                timeout=_SEARCH_TIMEOUT,
+                max_tries=1,
+            ),
         ]
     )
     # Every function keeps no result, but a job that dies past its tries (a worker restarted

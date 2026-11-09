@@ -6,10 +6,16 @@ from urllib.parse import urlparse
 
 import httpx
 import structlog
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.ats.discovery import detect_embedded_ats, discover_company_ats, record_discovery
+from teky.ats.base import Board
+from teky.ats.discovery import (
+    Found,
+    detect_embedded_ats,
+    discover_company_ats,
+    record_discovery,
+)
 from teky.config import Settings
 from teky.db.models import Company
 from teky.domain.jobs import normalize_company_name
@@ -177,4 +183,54 @@ async def sync_preference_companies(
             log.warning("watchlist.sync_failed", entry=entry[:80], error=str(exc)[:200])
             continue
         added += 1
+    return added
+
+
+async def known_boards(session: AsyncSession) -> list[Found]:
+    rows = await session.execute(
+        select(Company.ats_provider, Company.ats_slug).where(
+            Company.ats_provider.is_not(None), Company.ats_slug.is_not(None)
+        )
+    )
+    return [(provider, slug) for provider, slug in rows.tuples() if provider and slug]
+
+
+async def watch_searched_boards(
+    session: AsyncSession, boards: Sequence[Board], *, now: datetime | None = None
+) -> int:
+    """Watch the companies behind boards a search found; returns how many were added."""
+    now = now or datetime.now(UTC)
+    added = 0
+    for board in boards:
+        has_board = await session.scalar(
+            select(Company.id).where(
+                Company.ats_provider == board.provider,
+                func.lower(Company.ats_slug) == board.slug.lower(),
+            )
+        )
+        if has_board is not None:
+            continue
+        name = (board.company_name or _words(board.slug.split("|", 1)[0])).strip()[:_MAX_NAME]
+        if not name:
+            continue
+        known = await session.scalar(
+            select(Company).where(Company.normalized_name == normalize_company_name(name))
+        )
+        # A watch source means someone already decided about this company, unwatching included;
+        # and a board on file, or a different ATS seen in its postings, is never swapped for one a
+        # search turned up under the same name.
+        if known is not None and (
+            known.watch_source is not None
+            or known.ats_slug is not None
+            or known.ats_provider not in (None, board.provider)
+        ):
+            continue
+        company = known or await upsert_company(session, name)
+        company.ats_provider, company.ats_slug = board.provider, board.slug
+        company.ats_checked_at = now
+        company.watched = True
+        company.watch_source = "search"
+        await session.flush()
+        added += 1
+    log.info("watchlist.searched_boards", found=len(boards), added=added)
     return added

@@ -1,0 +1,119 @@
+import httpx
+import respx
+from pydantic import SecretStr
+
+from teky.ats.base import Board
+from teky.ats.board_search import BOARD_DOMAINS, board_queries, find_boards
+from teky.config import Settings
+from teky.domain.enums import AtsProvider
+from teky.network.search import BRAVE_URL
+
+GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards"
+LEVER = "https://api.lever.co/v0/postings"
+
+
+def with_key(settings: Settings) -> Settings:
+    return settings.model_copy(update={"brave_api_key": SecretStr("brave-key")})
+
+
+def brave_results(*urls: str) -> dict[str, object]:
+    return {"web": {"results": [{"url": url, "title": "A job"} for url in urls]}}
+
+
+def test_queries_cover_each_domain_per_title() -> None:
+    queries = board_queries(["Data Analyst", "Data Engineer"], location="Springfield")
+
+    assert len(queries) == 2 * len(BOARD_DOMAINS)
+    # Title by title, so the first title has every domain even if the quota stops there.
+    first = queries[: len(BOARD_DOMAINS)]
+    assert all('"Data Analyst"' in q for q in first)
+    assert {q.split()[0] for q in first} == {f"site:{d}" for d in BOARD_DOMAINS}
+    assert queries[0] == 'site:boards.greenhouse.io "Data Analyst" "Springfield"'
+
+
+def test_queries_without_location() -> None:
+    assert board_queries(["Analyst"])[2] == 'site:jobs.lever.co "Analyst"'
+
+
+async def test_find_boards_parses_result_urls(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    respx_mock.get(BRAVE_URL).respond(
+        200,
+        json=brave_results(
+            "https://job-boards.greenhouse.io/acmerobotics/jobs/123",
+            "https://jobs.lever.co/initech/abc-def",
+            "https://www.linkedin.com/jobs/view/987",
+        ),
+    )
+    respx_mock.get(f"{GREENHOUSE}/acmerobotics").respond(200, json={"name": "Acme Robotics"})
+    respx_mock.get(f"{LEVER}/initech").respond(200, json=[])
+
+    boards = await find_boards(http, with_key(settings), ["Analyst"], limit=2)
+
+    assert boards == [
+        Board(AtsProvider.GREENHOUSE, "acmerobotics", "Acme Robotics"),
+        Board(AtsProvider.LEVER, "initech"),
+    ]
+    hosts = {call.request.url.host for call in respx_mock.calls}
+    assert hosts == {"api.search.brave.com", "boards-api.greenhouse.io", "api.lever.co"}
+
+
+async def test_known_and_missing_boards_are_left_out(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    respx_mock.get(BRAVE_URL).respond(
+        200,
+        json=brave_results(
+            "https://boards.greenhouse.io/AcmeRobotics", "https://jobs.lever.co/gone"
+        ),
+    )
+    # Lever tries its EU host too; nothing answers for this board anywhere.
+    respx_mock.route().respond(404)
+
+    boards = await find_boards(
+        http,
+        with_key(settings),
+        ["Analyst"],
+        limit=1,
+        known=[(AtsProvider.GREENHOUSE, "acmerobotics")],
+    )
+
+    assert boards == []
+    assert not any(call.request.url.host == "boards-api.greenhouse.io" for call in respx_mock.calls)
+
+
+async def test_quota_respected(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    brave = respx_mock.get(BRAVE_URL).respond(200, json=brave_results())
+
+    await find_boards(http, with_key(settings), ["Analyst", "Engineer"], limit=4)
+
+    assert brave.call_count == 4
+
+
+async def test_failed_query_is_skipped(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    respx_mock.get(BRAVE_URL).mock(
+        side_effect=[
+            httpx.Response(403),
+            httpx.Response(200, text="not json"),
+            httpx.Response(200, json=brave_results("https://jobs.lever.co/initech")),
+        ]
+    )
+    respx_mock.get(f"{LEVER}/initech").respond(200, json=[])
+
+    boards = await find_boards(http, with_key(settings), ["Analyst"], limit=3)
+
+    assert boards == [Board(AtsProvider.LEVER, "initech")]
+
+
+async def test_no_key_is_a_noop(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    no_key = settings.model_copy(update={"brave_api_key": None})
+
+    assert await find_boards(http, no_key, ["Analyst"], limit=10) == []
+    assert not respx_mock.calls

@@ -23,6 +23,26 @@ def test_boards_are_polled_hourly_at_minute_41() -> None:
     assert poll.timeout_s == 900
 
 
+def test_boards_are_searched_weekly_on_monday_morning() -> None:
+    crons = {job.name: job for job in main.WorkerSettings.cron_jobs}
+    search = crons["cron:search_boards"]
+    assert (search.weekday, search.hour, search.minute) == ("mon", 6, 13)
+    assert search.max_tries == 1
+
+
+async def test_board_search_without_a_brave_key_does_nothing(
+    settings: Settings, tmp_path: Path
+) -> None:
+    prefs = tmp_path / "preferences.yaml"
+    prefs.write_text("titles: [Analyst]\n")
+    # No session maker or client in the context: touching either would fail.
+    ctx = {
+        "settings": settings.model_copy(update={"preferences_path": prefs, "brave_api_key": None})
+    }
+
+    assert await main.search_boards(ctx) == {}
+
+
 async def test_polling_is_skipped_in_demo_mode(settings: Settings) -> None:
     # No session maker in the context: touching the database would fail.
     ctx = {"settings": settings.model_copy(update={"demo": True})}

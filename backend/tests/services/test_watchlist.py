@@ -5,11 +5,17 @@ import pytest
 import respx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teky.ats.base import Board
 from teky.config import Settings
 from teky.domain.enums import AtsProvider
 from teky.http import create_http_client
 from teky.services.jobs import upsert_company
-from teky.services.watchlist import name_from_url, sync_preference_companies, watch_company
+from teky.services.watchlist import (
+    name_from_url,
+    sync_preference_companies,
+    watch_company,
+    watch_searched_boards,
+)
 from tests.api.test_watchlist import mock_greenhouse_board
 from tests.ats.conftest import no_sleep
 
@@ -185,3 +191,45 @@ async def test_readding_after_a_hiccup_keeps_slug_when_nothing_better_is_found(
     await watch_company(db, http, settings, name="Acme Robotics", careers_url=None)
 
     assert (company.ats_provider, company.ats_slug) == (AtsProvider.GREENHOUSE, "acmeinc")
+
+
+async def test_searched_boards_are_watched_and_decided_companies_left_alone(
+    db: AsyncSession,
+) -> None:
+    unwatched = await upsert_company(db, "Globex Corp")
+    unwatched.watched = False
+    unwatched.watch_source = "user"
+    has_board = await upsert_company(
+        db, "Initech", ats_provider=AtsProvider.LEVER, ats_slug="initech-old"
+    )
+    same_board = await upsert_company(
+        db, "Hooli Inc", ats_provider=AtsProvider.ASHBY, ats_slug="hooli"
+    )
+    alert_only = await upsert_company(db, "Vandelay Industries")
+    await db.flush()
+
+    added = await watch_searched_boards(
+        db,
+        [
+            Board(AtsProvider.GREENHOUSE, "acmerobotics", "Acme Robotics"),
+            Board(AtsProvider.WORKDAY, "umbrella-corp|wd5|External"),
+            Board(AtsProvider.GREENHOUSE, "globex", "Globex Corp"),
+            Board(AtsProvider.GREENHOUSE, "initech", "Initech"),
+            Board(AtsProvider.ASHBY, "Hooli", "Someone Else"),
+            Board(AtsProvider.LEVER, "vandelay", "Vandelay Industries"),
+        ],
+    )
+
+    assert added == 3
+    acme = await upsert_company(db, "Acme Robotics")
+    assert (acme.watched, acme.watch_source, acme.ats_provider, acme.ats_slug) == (
+        True, "search", AtsProvider.GREENHOUSE, "acmerobotics",
+    )  # fmt: skip
+    umbrella = await upsert_company(db, "Umbrella Corp")
+    assert (umbrella.watch_source, umbrella.ats_slug) == ("search", "umbrella-corp|wd5|External")
+    assert (unwatched.watched, unwatched.watch_source, unwatched.ats_slug) == (False, "user", None)
+    assert (has_board.ats_slug, has_board.watch_source) == ("initech-old", None)
+    assert (same_board.name, same_board.watch_source) == ("Hooli Inc", None)
+    assert (alert_only.watched, alert_only.watch_source, alert_only.ats_slug) == (
+        True, "search", "vandelay",
+    )  # fmt: skip

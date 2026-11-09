@@ -476,6 +476,13 @@ async def _probe_workday(http: httpx.AsyncClient, slug: str) -> Board | None:
         return None
 
 
+async def probe_found(http: httpx.AsyncClient, found: Found) -> Board | None:
+    provider, slug = found
+    if provider is AtsProvider.WORKDAY:
+        return await _probe_workday(http, slug)
+    return await _probe(http, provider, slug)
+
+
 def _tenant_named(slug: str, company_name: str) -> bool:
     tenant = slug.split("|", 1)[0].replace("-", "")
     name = "".join(_words(company_name))
