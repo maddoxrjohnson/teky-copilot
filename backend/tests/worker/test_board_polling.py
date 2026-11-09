@@ -1,13 +1,15 @@
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 import respx
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
+from teky.db.locks import Lock
 from teky.db.models import Company
 from teky.llm.fake import FakeLLM
 from teky.services import watchlist
@@ -175,3 +177,105 @@ async def test_bad_preference_entry_does_not_stop_polling(
     async with committed() as session:
         names = {c.name for c in await session.scalars(select(Company))}
     assert names == {"Acme Robotics"}
+
+
+@pytest.fixture
+def keyed_ctx(
+    settings: Settings, tmp_path: Path, committed: async_sessionmaker[AsyncSession]
+) -> dict[str, Any]:
+    prefs = tmp_path / "preferences.yaml"
+    prefs.write_text("titles: [Analyst]\n")
+    keyed = settings.model_copy(
+        update={
+            "preferences_path": prefs,
+            "adzuna_app_id": "app-id",
+            "adzuna_app_key": SecretStr("app-key"),
+        }
+    )
+    return {"settings": keyed, "sessionmaker": committed, "http": None, "llm": None}
+
+
+@pytest.fixture
+def polled(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    # Stands in for every step that reaches the network, so a skip shows as no calls.
+    calls: list[str] = []
+
+    async def sync(*args: Any, **kwargs: Any) -> None:
+        calls.append("sync")
+
+    async def boards(*args: Any, **kwargs: Any) -> list[Any]:
+        calls.append("boards")
+        return []
+
+    async def feed(*args: Any, **kwargs: Any) -> dict[str, int]:
+        calls.append("adzuna")
+        return {"new": 0}
+
+    monkeypatch.setattr(watchlist, "sync_preference_companies", sync)
+    monkeypatch.setattr(main.board_polling, "poll_due_boards", boards)
+    monkeypatch.setattr(main.adzuna, "ingest", feed)
+    return calls
+
+
+def _slot(minutes_ago: int, name: str) -> str:
+    slot = datetime.now(UTC) - timedelta(minutes=minutes_ago)
+    return f"cron:{name}:{int(slot.timestamp() * 1000)}"
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("job", "key", "ran"),
+    [
+        (main.poll_boards, Lock.POLL_BOARDS, ["sync", "boards"]),
+        (main.poll_adzuna, Lock.POLL_ADZUNA, ["adzuna"]),
+    ],
+)
+async def test_a_poll_is_skipped_while_another_one_runs(
+    keyed_ctx: dict[str, Any],
+    polled: list[str],
+    job: Any,
+    key: Lock,
+    ran: list[str],
+) -> None:
+    ctx = keyed_ctx
+    async with ctx["sessionmaker"].kw["bind"].connect() as other:
+        assert await other.scalar(select(func.pg_try_advisory_lock(key)))
+        try:
+            assert await job(ctx) == {"skipped": 1}
+        finally:
+            await other.scalar(select(func.pg_advisory_unlock(key)))
+    assert polled == []
+
+    await job(ctx)
+    assert polled == ran
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("job", "name", "ran"),
+    [
+        (main.poll_boards, "poll_boards", ["sync", "boards"]),
+        (main.poll_adzuna, "poll_adzuna", ["adzuna"]),
+    ],
+)
+async def test_a_catch_up_slot_from_long_ago_is_skipped(
+    keyed_ctx: dict[str, Any],
+    polled: list[str],
+    job: Any,
+    name: str,
+    ran: list[str],
+) -> None:
+    base = keyed_ctx
+    assert await job({**base, "job_id": _slot(95, name)}) == {"skipped": 1}
+    assert polled == []
+
+    for job_id in [_slot(3, name), None, "manual", f"cron:{name}:soon"]:
+        polled.clear()
+        await job({**base, "job_id": job_id} if job_id else base)
+        assert polled == ran, job_id
+
+    # Queued on time, it only waited for a free worker.
+    polled.clear()
+    on_time = datetime.now(UTC) - timedelta(minutes=95)
+    await job({**base, "job_id": _slot(95, name), "enqueue_time": on_time})
+    assert polled == ran

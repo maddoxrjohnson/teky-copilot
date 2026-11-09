@@ -6,7 +6,7 @@ import random
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Any, ClassVar
 from zoneinfo import ZoneInfo
@@ -32,6 +32,7 @@ from teky.apply.browser import (
 from teky.apply.profile import ProfileError, load_profile
 from teky.ats.board_search import find_boards
 from teky.config import Settings, get_settings, secret_value
+from teky.db.locks import Lock, advisory_lock
 from teky.db.session import create_engine, create_sessionmaker
 from teky.domain.state import InvalidTransition
 from teky.http import create_http_client
@@ -444,6 +445,31 @@ async def ingest_now(ctx: dict[str, Any]) -> dict[str, Any]:
     return report.payload()
 
 
+def _late_by(ctx: dict[str, Any]) -> timedelta | None:
+    # arq names a cron job after its slot, "<name>:<unix ms>". Waking from sleep, it enqueues
+    # every slot it missed at once. All of those are skipped, the latest too, and the next slot
+    # runs as usual. Measured at enqueueing, so a job that merely waited for a free worker runs.
+    try:
+        slot = datetime.fromtimestamp(int(ctx["job_id"].rsplit(":", 1)[1]) / 1000, UTC)
+    except (KeyError, AttributeError, IndexError, ValueError, OverflowError, OSError):
+        return None
+    enqueued = ctx.get("enqueue_time")
+    late = (enqueued if isinstance(enqueued, datetime) else datetime.now(UTC)) - slot
+    return late if late > _LATE_AFTER else None
+
+
+@asynccontextmanager
+async def _scheduled_run(ctx: dict[str, Any], event: str, key: Lock) -> AsyncIterator[bool]:
+    if (late := _late_by(ctx)) is not None:
+        log.info(event, reason="late", late_minutes=int(late.total_seconds() // 60))
+        yield False
+        return
+    async with advisory_lock(ctx["sessionmaker"], key) as acquired:
+        if not acquired:
+            log.info(event, reason="running")
+        yield acquired
+
+
 async def poll_boards(ctx: dict[str, Any]) -> dict[str, int]:
     settings = ctx["settings"]
     if settings.demo:
@@ -451,24 +477,27 @@ async def poll_boards(ctx: dict[str, Any]) -> dict[str, int]:
     prefs = _preferences(settings, "worker.poll_not_configured")
     if prefs is None or not prefs.discovery.poll_boards:
         return {}
-    # Stops starting boards early enough to finish the one under way before arq cancels it.
-    deadline = monotonic() + _POLL_TIMEOUT - 120
-    # Companies named in preferences join the watchlist first, so a new one is polled this run.
-    async with ctx["sessionmaker"]() as session, session.begin():
-        await watchlist.sync_preference_companies(
-            session, ctx["http"], settings, prefs.discovery.companies, deadline=deadline
-        )
-    # New jobs wait unscored until the next ingest run, which scores whatever came in.
-    async with ctx["sessionmaker"]() as session:
-        results = await board_polling.poll_due_boards(
-            session,
-            ctx["http"],
-            ctx["llm"],
-            settings,
-            prefs,
-            now=datetime.now(UTC),
-            deadline=deadline,
-        )
+    async with _scheduled_run(ctx, "worker.poll_boards_skipped", Lock.POLL_BOARDS) as running:
+        if not running:
+            return {"skipped": 1}
+        # Stops starting boards early enough to finish the one under way before arq cancels it.
+        deadline = monotonic() + _POLL_TIMEOUT - 120
+        # Companies named in preferences join the watchlist first, so a new one is polled this run.
+        async with ctx["sessionmaker"]() as session, session.begin():
+            await watchlist.sync_preference_companies(
+                session, ctx["http"], settings, prefs.discovery.companies, deadline=deadline
+            )
+        # New jobs wait unscored until the next ingest run, which scores whatever came in.
+        async with ctx["sessionmaker"]() as session:
+            results = await board_polling.poll_due_boards(
+                session,
+                ctx["http"],
+                ctx["llm"],
+                settings,
+                prefs,
+                now=datetime.now(UTC),
+                deadline=deadline,
+            )
     return {
         "boards": len(results),
         "failed": sum(r.error is not None for r in results),
@@ -521,7 +550,10 @@ async def poll_adzuna(ctx: dict[str, Any]) -> dict[str, int]:
         return {}
     # New jobs wait unscored until the next ingest run, which links them to the company's ATS
     # and scores them like an alert's.
-    return await adzuna.ingest(ctx["sessionmaker"], ctx["http"], settings, prefs)
+    async with _scheduled_run(ctx, "worker.poll_adzuna_skipped", Lock.POLL_ADZUNA) as running:
+        if not running:
+            return {"skipped": 1}
+        return await adzuna.ingest(ctx["sessionmaker"], ctx["http"], settings, prefs)
 
 
 async def rescore_job(ctx: dict[str, Any], job_id: str) -> dict[str, Any]:
@@ -620,6 +652,7 @@ _HANDOFF_TIMEOUT = 1800 + 300
 # Every request is rate limited per host, and GitHub alone can take a request per user.
 _DISCOVER_TIMEOUT = 900
 _POLL_TIMEOUT = 900
+_LATE_AFTER = timedelta(minutes=30)
 # Every new board a search turns up is probed, at the polite request rate.
 _SEARCH_TIMEOUT = 1800
 _ADZUNA_TIMEOUT = 600

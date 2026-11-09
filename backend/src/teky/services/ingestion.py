@@ -1,6 +1,4 @@
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -9,12 +7,12 @@ from typing import Any
 import httpx
 import structlog
 from sqlalchemy import ColumnElement, and_, func, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import load_only
 
 from teky.apply.profile import Profile, ProfileError, load_profile
 from teky.config import Settings
-from teky.db.locks import Lock
+from teky.db.locks import Lock, advisory_lock
 from teky.db.models import Application, Event, Job, holds_job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
@@ -138,7 +136,7 @@ async def run_ingestion(
     report = IngestionReport()
     if gmail_error is not None:
         report.add_error("gmail", gmail_error)
-    async with _exclusive(sessionmaker) as acquired:
+    async with advisory_lock(sessionmaker, Lock.INGEST_RUN) as acquired:
         if acquired:
             run = _Run(
                 sessionmaker,
@@ -174,7 +172,7 @@ async def rescore_described(
     """Rescore a job whose description just came in and apply the way a pass would, without
     waiting for the next one. Skipped while a pass runs; that pass or the next takes the job."""
     report = IngestionReport()
-    async with _exclusive(sessionmaker) as acquired:
+    async with advisory_lock(sessionmaker, Lock.INGEST_RUN) as acquired:
         if not acquired:
             report.status = RunStatus.SKIPPED
             return report
@@ -225,21 +223,6 @@ def _score_failures() -> ColumnElement[int]:
         )
         .scalar_subquery()
     )
-
-
-@asynccontextmanager
-async def _exclusive(sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIterator[bool]:
-    # A session-level lock lives on its connection, so it gets a connection of its own, held for
-    # the whole run, in autocommit so that it never sits idle inside a transaction.
-    engine: AsyncEngine = sessionmaker.kw["bind"]
-    async with engine.connect() as conn:
-        await conn.execution_options(isolation_level="AUTOCOMMIT")
-        acquired = bool(await conn.scalar(select(func.pg_try_advisory_lock(Lock.INGEST_RUN))))
-        try:
-            yield acquired
-        finally:
-            if acquired:
-                await conn.scalar(select(func.pg_advisory_unlock(Lock.INGEST_RUN)))
 
 
 def _profile(settings: Settings) -> Profile | None:
