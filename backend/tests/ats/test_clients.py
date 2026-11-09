@@ -14,13 +14,16 @@ from teky.ats import (
     icims,
     lever,
     smartrecruiters,
+    successfactors,
     with_description,
     workday,
 )
 from teky.ats.clients import PROBES, fetch_board
+from teky.ats.resolver import resolve
 from teky.domain.enums import AtsProvider, Workplace
 from teky.http import RefusedHost
 from tests.ats.conftest import FIXTURES, fixture
+from tests.factories import posting
 
 NOW = datetime(2026, 10, 20, 12, tzinfo=UTC)
 
@@ -492,9 +495,7 @@ async def test_icims_rejects_malformed_slugs(http: httpx.AsyncClient, slug: str)
         await icims.fetch_jobs(http, slug)
 
 
-@pytest.mark.parametrize(
-    "provider", [AtsProvider.SUCCESSFACTORS, AtsProvider.TALEO, AtsProvider.ORACLE]
-)
+@pytest.mark.parametrize("provider", [AtsProvider.TALEO, AtsProvider.ORACLE])
 async def test_providers_without_a_client_cannot_be_listed(
     http: httpx.AsyncClient, provider: AtsProvider
 ) -> None:
@@ -614,3 +615,373 @@ async def test_icims_keeps_escapes_in_job_addresses(
     assert detail.calls.last.request.url.raw_path == (
         b"/jobs/7/step-down%2c-weekends%3f/job?in_iframe=1"
     )
+
+
+ORNL = "jobs.ornl.gov"
+ORNL_HOST = f"https://{ORNL}"
+BCM = "jobs.bcm.edu"
+BCM_HOST = f"https://{BCM}"
+
+
+def sf_page(name: str) -> str:
+    return (FIXTURES / "successfactors" / name).read_text()
+
+
+def sf_site(respx_mock: respx.MockRouter, host: str, robots: str) -> respx.Route:
+    respx_mock.get(f"{host}/robots.txt").respond(200, text=sf_page(robots))
+    return respx_mock.get(f"{host}/search/")
+
+
+async def test_successfactors_fetch_jobs_maps_fixture(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    sf_site(respx_mock, ORNL_HOST, "ornl-robots.txt").respond(
+        200, html=sf_page("ornl-search-software-engineer.html").replace("of <b>133", "of <b>25")
+    )
+    jobs = await fetch_jobs(http, AtsProvider.SUCCESSFACTORS, ORNL, search="software engineer")
+
+    assert len(jobs) == 25
+    hpc = jobs[0]
+    assert hpc.provider is AtsProvider.SUCCESSFACTORS
+    assert hpc.slug == ORNL
+    assert hpc.job_id == f"{ORNL}:1396765700"
+    assert hpc.title == "HPC Software Engineer"
+    assert hpc.location == "Oak Ridge, TN"
+    assert hpc.apply_url == f"{ORNL_HOST}/job/Oak-Ridge-HPC-Software-Engineer-TN-37830/1396765700/"
+    assert hpc.posted_at == datetime(2026, 10, 27, tzinfo=UTC)
+    assert hpc.description_text is None
+    assert "DevSecOps - Classified Compute" in [job.title for job in jobs]
+
+
+async def test_successfactors_search_param_sent(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = sf_site(respx_mock, ORNL_HOST, "ornl-robots.txt").respond(
+        200, html=sf_page("ornl-search-software-engineer.html").replace("of <b>133", "of <b>25")
+    )
+    await successfactors.fetch_jobs(http, ORNL, search="Software Engineer (Python)")
+
+    assert dict(route.calls.last.request.url.params) == {
+        "q": "Software Engineer",
+        "locationsearch": "",
+    }
+
+
+async def test_successfactors_pagination(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    def total(html: str) -> str:
+        return html.replace("of <b>133", "of <b>50")
+
+    route = sf_site(respx_mock, ORNL_HOST, "ornl-robots.txt").mock(
+        side_effect=[
+            httpx.Response(200, html=total(sf_page("ornl-search-software-engineer.html"))),
+            httpx.Response(200, html=total(sf_page("ornl-search-software-engineer-page2.html"))),
+        ]
+    )
+    found = await successfactors.search_jobs(http, ORNL, search="software engineer")
+
+    assert [c.request.url.params.get("startrow") for c in route.calls] == [None, "25"]
+    assert len({job.job_id for job in found.jobs}) == 50
+    assert not found.capped
+
+
+async def test_successfactors_pagination_stops_at_max_pages(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = sf_site(respx_mock, ORNL_HOST, "ornl-robots.txt").respond(
+        200, html=sf_page("ornl-search-page2.html")
+    )
+    found = await successfactors.search_jobs(http, ORNL, search="engineer")
+
+    assert len(route.calls) == successfactors.MAX_PAGES
+    assert [c.request.url.params.get("startrow") for c in route.calls][1:3] == ["25", "50"]
+    assert len(found.jobs) == 25
+    assert found.capped
+
+
+@pytest.mark.parametrize("page", ["ornl-search-noresults.html", "ornl-search-beyond-end.html"])
+async def test_successfactors_no_results_page_is_empty(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, page: str
+) -> None:
+    # The site answers a search with no hits by listing its newest jobs instead.
+    route = sf_site(respx_mock, ORNL_HOST, "ornl-robots.txt").respond(200, html=sf_page(page))
+    sitemap = respx_mock.get(f"{ORNL_HOST}/sitemap.xml")
+
+    found = await successfactors.search_jobs(http, ORNL, search="Zzqxqnonexistent")
+
+    assert found.jobs == []
+    assert not found.capped
+    assert len(route.calls) == 1
+    assert not sitemap.calls
+
+    # Sites in other languages word it differently, but mark it the same way.
+    translated = sf_page(page).replace(
+        "There are currently no open positions matching", "Aucun poste ne correspond à"
+    )
+    route.respond(200, html=translated)
+    assert await successfactors.fetch_jobs(http, ORNL, search="Zzqxqnonexistent") == []
+
+
+async def test_successfactors_pages_on_full_pages_without_a_total(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    def untotalled(name: str) -> httpx.Response:
+        return httpx.Response(200, html=sf_page(name).replace("Results <b>", "Showing <b>"))
+
+    route = sf_site(respx_mock, ORNL_HOST, "ornl-robots.txt").mock(
+        side_effect=[
+            untotalled("ornl-search-software-engineer.html"),
+            untotalled("ornl-search-software-engineer-page2.html"),
+            untotalled("ornl-search-beyond-end.html"),
+        ]
+    )
+    found = await successfactors.search_jobs(http, ORNL, search="software engineer")
+
+    assert [c.request.url.params.get("startrow") for c in route.calls] == [None, "25", "50"]
+    assert len(found.jobs) == 50
+    assert not found.capped
+
+
+async def test_successfactors_stops_paging_past_the_relevant_rows(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # Results come best match first, so a page where no title shares a word with the search
+    # means the rest are noise.
+    route = sf_site(respx_mock, ORNL_HOST, "ornl-robots.txt").mock(
+        side_effect=[
+            httpx.Response(200, html=sf_page("ornl-search-software-engineer.html")),
+            httpx.Response(200, html=sf_page("ornl-search-software-engineer-page2.html")),
+            httpx.Response(200, html=sf_page("ornl-search-software-engineer-page2.html")),
+        ]
+    )
+    found = await successfactors.search_jobs(http, ORNL, search="Bioengineer")
+
+    assert len(route.calls) == 2
+    assert "Automation Bioengineer" in [job.title for job in found.jobs]
+    assert not found.capped
+
+
+async def test_successfactors_search_on_another_kind_of_site_fails(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    sf_site(respx_mock, ORNL_HOST, "ornl-robots.txt").respond(
+        200, html='<html><body><div id="root"></div><script src="/app.js"></script></body></html>'
+    )
+    sitemap = respx_mock.get(f"{ORNL_HOST}/sitemap.xml")
+
+    with pytest.raises(ValueError, match="successfactors"):
+        await successfactors.fetch_jobs(http, ORNL, search="nurse")
+    assert not sitemap.calls
+
+
+async def test_successfactors_sitemap_fallback(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    search = sf_site(respx_mock, BCM_HOST, "bcm-robots.txt").respond(
+        200, html=sf_page("bcm-search-software-engineer.html")
+    )
+    sitemap = respx_mock.get(f"{BCM_HOST}/sitemap.xml").respond(
+        200, text=sf_page("bcm-sitemap.xml"), headers={"content-type": "application/xml"}
+    )
+    site = successfactors.Site(http, BCM)
+
+    (job,) = await successfactors.fetch_jobs(http, BCM, search="Financial Analyst", site=site)
+    assert job.job_id == f"{BCM}:1446842700"
+    # Nothing marks where the city that starts the address ends, so it stays in the title.
+    assert (job.title, job.location) == ("Houston Financial Analyst", None)
+    assert job.apply_url == f"{BCM_HOST}/job/Houston-Financial-Analyst-TX-77001/1446842700/"
+    assert job.description_text is None
+    # Until its own page is read, the title with the city in it is too far off to link to.
+    alert = posting(company_name="Baylor", title="Financial Analyst", location="Houston, TX")
+    assert resolve(alert, await successfactors.fetch_jobs(http, BCM, site=site)).job is None
+
+    (lead,) = await successfactors.fetch_jobs(http, BCM, search="Automation Engineer", site=site)
+    assert lead.title == "Houston Lead, Automation Engineer"
+    assert await successfactors.fetch_jobs(http, BCM, search="Astronaut", site=site) == []
+    assert len(search.calls) == 1
+    assert len(sitemap.calls) == 1
+
+
+async def test_successfactors_sitemap_titles_keep_every_word(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    sf_site(respx_mock, BCM_HOST, "bcm-robots.txt").respond(
+        200, html=sf_page("bcm-search-all.html")
+    )
+    entries = "".join(
+        f"<url><loc>{BCM_HOST}/job/Austin-Senior-{role}-TX-78701/{n}/</loc></url>"
+        for n, role in enumerate(["Software-Engineer", "Data-Analyst", "Product-Manager"], 1)
+    )
+    respx_mock.get(f"{BCM_HOST}/sitemap.xml").respond(200, text=f"<urlset>{entries}</urlset>")
+
+    jobs = await successfactors.fetch_jobs(http, BCM, search="Senior")
+
+    assert [(job.title, job.location) for job in jobs] == [
+        ("Austin Senior Software Engineer", None),
+        ("Austin Senior Data Analyst", None),
+        ("Austin Senior Product Manager", None),
+    ]
+
+
+async def test_successfactors_reads_a_feed_shaped_sitemap(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    sf_site(respx_mock, ORNL_HOST, "ornl-robots.txt").respond(
+        200, html=sf_page("bcm-search-all.html")
+    )
+    respx_mock.get(f"{ORNL_HOST}/sitemap.xml").respond(200, text=sf_page("ornl-sitemap.xml"))
+
+    jobs = await successfactors.fetch_jobs(http, ORNL, search="Administrative Associate")
+
+    assert [(job.job_id, job.title, job.location) for job in jobs] == [
+        (f"{ORNL}:1448660200", "Administrative Associate", "Oak Ridge, TN")
+    ]
+    assert jobs[0].apply_url == (
+        f"{ORNL_HOST}/job/Oak-Ridge-Administrative-Associate-TN-37830/1448660200/"
+    )
+
+
+async def test_successfactors_refuses_an_oversized_sitemap(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(successfactors, "MAX_SITEMAP_BYTES", 1000)
+    sf_site(respx_mock, BCM_HOST, "bcm-robots.txt").respond(
+        200, html=sf_page("bcm-search-all.html")
+    )
+    respx_mock.get(f"{BCM_HOST}/sitemap.xml").respond(200, text=sf_page("bcm-sitemap.xml"))
+
+    with pytest.raises(ValueError, match="sitemap"):
+        await successfactors.fetch_jobs(http, BCM, search="Analyst")
+
+
+async def test_successfactors_details_from_microdata(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{ORNL_HOST}/robots.txt").respond(200, text=sf_page("ornl-robots.txt"))
+    respx_mock.get(f"{BCM_HOST}/robots.txt").respond(200, text=sf_page("bcm-robots.txt"))
+    ornl_path = "/job/Oak-Ridge-Data-Systems-Software-Engineer-TN-37830/1413663100/"
+    respx_mock.get(f"{ORNL_HOST}{ornl_path}").respond(200, html=sf_page("ornl-detail.html"))
+    canonical = "/job/Houston-Financial-Analyst-TX-77001/26116-en_US/"
+    respx_mock.get(f"{BCM_HOST}/job/Houston-Financial-Analyst-TX-77001/1446842700/").respond(
+        302, headers={"location": canonical}
+    )
+    respx_mock.get(f"{BCM_HOST}{canonical}").respond(200, html=sf_page("bcm-detail.html"))
+    gone = "/job/Oak-Ridge-Nothing-TN-37830/1000000001/"
+    respx_mock.get(f"{ORNL_HOST}{gone}").respond(
+        302, headers={"location": "/errorpage/?errortype=Exception"}
+    )
+    error_page = respx_mock.get(f"{ORNL_HOST}/errorpage/")
+
+    ornl = successfactors.job_from_url(ORNL, ornl_path)
+    assert ornl is not None
+    data = await with_description(http, ornl)
+    assert data.title == "Data Systems Software Engineer"
+    assert data.description_text
+    assert data.description_text.startswith("Requisition Id 16858")
+    assert data.posted_at == datetime(2026, 11, 3, 8, tzinfo=UTC)
+    assert data.location == "Oak Ridge, TN"
+    assert data.raw["detail"]["validThrough"] == "Tue Nov 17 05:00:00 UTC 2026"
+
+    bcm = successfactors.job_from_url(
+        BCM, f"{BCM_HOST}/job/Houston-Financial-Analyst-TX-77001/1446842700/"
+    )
+    assert bcm is not None
+    bcm = await successfactors.fetch_details(http, bcm)
+    assert bcm.job_id == f"{BCM}:1446842700"
+    assert bcm.title == "Financial Analyst"
+    assert bcm.description_text
+    assert "not eligible for visa sponsorship" in bcm.description_text
+    assert bcm.posted_at is None
+
+    closed = successfactors.job_from_url(ORNL, gone)
+    assert closed is not None
+    with pytest.raises(httpx.HTTPStatusError) as raised:
+        await successfactors.fetch_details(http, closed)
+    assert raised.value.response.status_code == 404
+    assert not error_page.calls
+
+
+async def test_successfactors_probe(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:
+    sf_site(respx_mock, ORNL_HOST, "ornl-robots.txt").respond(
+        200, html=sf_page("ornl-search-all.html")
+    )
+    sf_site(respx_mock, BCM_HOST, "bcm-robots.txt").respond(
+        200, html=sf_page("bcm-search-all.html")
+    )
+    respx_mock.get("https://careers.acme.example/robots.txt").respond(404)
+    respx_mock.get("https://careers.acme.example/search/").respond(
+        302, headers={"location": "/?q="}
+    )
+    respx_mock.get("https://careers.acme.example/").respond(200, html="<h1>Careers</h1>")
+
+    assert await PROBES[AtsProvider.SUCCESSFACTORS](http, ORNL) == Board(
+        AtsProvider.SUCCESSFACTORS, ORNL, "Oak Ridge National Laboratory"
+    )
+    assert await successfactors.probe(http, BCM) == Board(
+        AtsProvider.SUCCESSFACTORS, BCM, "Baylor College of Medicine"
+    )
+    assert await successfactors.probe(http, "careers.acme.example") is None
+
+
+async def test_successfactors_respects_robots(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{ORNL_HOST}/robots.txt").respond(
+        200, text="User-agent: *\nDisallow: /search/\n"
+    )
+    search = respx_mock.get(f"{ORNL_HOST}/search/")
+
+    with pytest.raises(RefusedHost):
+        await successfactors.fetch_jobs(http, ORNL, search="nurse")
+    assert not search.calls
+
+
+async def test_successfactors_redirects_are_asked_about_each_hop(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = sf_site(respx_mock, ORNL_HOST, "ornl-robots.txt")
+    route.respond(302, headers={"location": "/talentcommunity/subscribe/"})
+    subscribe = respx_mock.get(f"{ORNL_HOST}/talentcommunity/subscribe/")
+    with pytest.raises(RefusedHost, match="robots"):
+        await successfactors.fetch_jobs(http, ORNL, search="nurse")
+    assert not subscribe.calls
+
+    route.respond(302, headers={"location": "https://elsewhere.example/jobs"})
+    respx_mock.get("https://elsewhere.example/robots.txt").respond(
+        200, text="User-agent: *\nDisallow: /\n"
+    )
+    elsewhere = respx_mock.get("https://elsewhere.example/jobs")
+    with pytest.raises(RefusedHost):
+        await successfactors.fetch_jobs(http, ORNL, search="nurse")
+    assert not elsewhere.calls
+
+    route.respond(302, headers={"location": "https://www.linkedin.com/jobs/view/1"})
+    linkedin = respx_mock.get(url__startswith="https://www.linkedin.com/")
+    with pytest.raises(RefusedHost):
+        await successfactors.fetch_jobs(http, ORNL, search="nurse")
+    assert not linkedin.calls
+
+
+@pytest.mark.parametrize(
+    "slug",
+    [
+        "",
+        "ornl",
+        "jobs.ornl.gov/search",
+        "career4.successfactors.com",
+        "career5.sapsf.com",
+        "career5.successfactors.eu",
+        "www.linkedin.com",
+    ],
+)
+async def test_successfactors_rejects_slugs_that_are_not_an_employers_host(
+    http: httpx.AsyncClient, slug: str
+) -> None:
+    with pytest.raises(ValueError, match="successfactors"):
+        await successfactors.fetch_jobs(http, slug)
+
+
+async def test_successfactors_is_searched_not_listed_whole(http: httpx.AsyncClient) -> None:
+    with pytest.raises(ValueError, match="listed whole"):
+        await fetch_board(http, AtsProvider.SUCCESSFACTORS, ORNL)

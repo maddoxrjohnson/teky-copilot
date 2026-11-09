@@ -38,6 +38,8 @@ WD_SLUG = "acme|wd5|External"
 WD_API = "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External"
 ICIMS_SLUG = "careers-acme"
 ICIMS_HOST = "https://careers-acme.icims.com"
+SF_SLUG = "jobs.acme.example"
+SF_HOST = "https://jobs.acme.example"
 
 
 @pytest.fixture
@@ -795,6 +797,103 @@ async def test_icims_polls_each_title_and_merges(
         )
         assert later.error is None
     assert all(j.closed_at is None for j in await jobs_of(db, company))
+
+
+def sf_row(job_id: int, title: str) -> str:
+    slug = f"Kansas-City-{title.replace(' ', '-')}-MO-64108"
+    return f"""
+<tr class="data-row"><td class="colTitle">
+<span class="jobTitle hidden-phone">
+<a href="/job/{slug}/{job_id}/" class="jobTitle-link">{title}</a></span>
+</td><td class="colLocation"><span class="jobLocation">Kansas City, MO, US, 64108</span></td>
+<td class="colDate"><span class="jobDate">Nov 2, 2026</span></td></tr>"""
+
+
+def sf_search(
+    respx_mock: respx.MockRouter, results: dict[str, list[tuple[int, str]]], *, total: int = 0
+) -> respx.Route:
+    """Answers each SuccessFactors search by its keyword, as one page of results."""
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        found = results.get(request.url.params["q"], [])
+        rows = "".join(sf_row(*row) for row in found)
+        return httpx.Response(
+            200,
+            html='<script src="/platform/js/j2w/min/j2w.core.min.js"></script>'
+            '<link href="//rmkcdn.successfactors.com/a1b2/css/site.css" rel="stylesheet">'
+            f"<span>Results <b>1 - {len(found)}</b> of <b>{total or len(found)}</b></span>"
+            f'<table id="searchresults"><tbody>{rows}</tbody></table>',
+        )
+
+    respx_mock.get(f"{SF_HOST}/robots.txt").respond(404)
+    respx_mock.get(url__regex=rf"{SF_HOST}/job/.*").respond(
+        200,
+        html='<div itemscope itemtype="http://schema.org/JobPosting">'
+        '<span itemprop="description"><p>Work on the numbers.</p></span></div>',
+    )
+    return respx_mock.get(f"{SF_HOST}/search/").mock(side_effect=reply)
+
+
+async def test_successfactors_polls_each_title_and_merges(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", SF_SLUG, provider=AtsProvider.SUCCESSFACTORS)
+    route = sf_search(
+        respx_mock,
+        {
+            "Business Analyst": [(1, "Business Analyst"), (2, "Data Analyst")],
+            "sql": [(2, "Data Analyst"), (3, "SQL Analyst")],
+        },
+    )
+    prefs = PREFS.model_copy(update={"keywords": ["sql"]})
+    llm = FakeLLM({"TitleTriage": [pick("Analyst")]})
+
+    result = await poll_board(db, http, llm, settings, prefs, company, now=NOW)
+
+    assert [c.request.url.params["q"] for c in route.calls] == ["Business Analyst", "sql"]
+    assert result == PollResult(company.id, fetched=3, triaged=3, new=3, closed=0, error=None)
+    jobs = await jobs_of(db, company)
+    assert [j.ats_job_id for j in jobs] == [f"{SF_SLUG}:{n}" for n in (1, 2, 3)]
+    assert all(j.ats_provider is AtsProvider.SUCCESSFACTORS for j in jobs)
+    assert all(j.description and "numbers" in j.description for j in jobs)
+    assert jobs[0].location == "Kansas City, MO"
+    assert [c.request.url.path for c in respx_mock.calls].count("/robots.txt") == 1
+    sources = await db.scalars(
+        select(JobSourceRecord.source).where(JobSourceRecord.job_id.in_([j.id for j in jobs]))
+    )
+    assert set(sources) == {JobSource.SUCCESSFACTORS}
+
+    respx_mock.clear()
+    sf_search(respx_mock, {})
+    for hours in (6, 12):
+        later = await poll_board(
+            db, http, llm, settings, prefs, company, now=NOW + timedelta(hours=hours)
+        )
+        assert later.error is None
+    assert all(j.closed_at is None for j in await jobs_of(db, company))
+
+
+async def test_successfactors_logs_a_capped_search(
+    db: AsyncSession,
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cap = structlog.testing.CapturingLogger()
+    monkeypatch.setattr(board_polling, "log", cap)
+    company = await watched(db, "Acme Robotics", SF_SLUG, provider=AtsProvider.SUCCESSFACTORS)
+    sf_search(respx_mock, {"Business Analyst": [(1, "Business Analyst")]}, total=900)
+
+    await poll_board(
+        db, http, FakeLLM({"TitleTriage": [pick("zzz")]}), settings, PREFS, company, now=NOW
+    )
+
+    logged = {call.args[0]: call.kwargs for call in cap.calls}
+    assert logged["board_poll.successfactors_capped"] == {
+        "company": "Acme Robotics",
+        "search": "Business Analyst",
+    }
 
 
 async def test_providers_without_a_client_are_not_polled(

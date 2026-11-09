@@ -1,7 +1,7 @@
 import asyncio
 import re
 from collections import Counter
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urljoin
@@ -12,7 +12,7 @@ from rapidfuzz import fuzz
 from selectolax.lexbor import LexborHTMLParser
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.ats import icims, workday
+from teky.ats import icims, successfactors, workday
 from teky.ats.base import AtsJob, Board
 from teky.ats.clients import PROBES, SEARCHED, UNSUPPORTED, fetch_jobs
 from teky.ats.resolver import location_agreement, resolve, same_city
@@ -160,6 +160,19 @@ def detect_embedded_ats(text: str) -> Found | None:
     return hits.most_common(1)[0][0] if hits else None
 
 
+def detect_page_ats(url: str, html: str) -> Found | None:
+    rmk, embedded = _page_boards(url, html)
+    return rmk or embedded
+
+
+def _page_boards(url: str, html: str) -> tuple[Found | None, Found | None]:
+    # A SuccessFactors career site is on the employer's own host, so the page that was read is
+    # the board; nothing in its text names it.
+    host = successfactors.site_host(url, html)
+    rmk = (AtsProvider.SUCCESSFACTORS, host) if host else None
+    return rmk, detect_embedded_ats(f"{url}\n{html}")
+
+
 # Links on the same site that may lead to the listings, job searches first.
 def career_links(html: str, base_url: str) -> list[str]:
     base = httpx.URL(base_url)
@@ -237,8 +250,9 @@ async def discover_ats(
         return found
 
     # iCIMS hosts are named "careers-acme", "jobs-acme" or anything else, so a bare name is
-    # rarely one; its boards are found from links instead.
-    guessed = [p for p in PROBES if p is not AtsProvider.ICIMS]
+    # rarely one, and a SuccessFactors site is on whatever host the employer chose; their boards
+    # are found from careers pages instead.
+    guessed = [p for p in PROBES if p not in (AtsProvider.ICIMS, AtsProvider.SUCCESSFACTORS)]
     providers = sorted(guessed, key=lambda p: p is not prefer)
     # The trailing first-word guess and the variants could be anyone's board, so those must
     # name the company or list one of its postings.
@@ -319,7 +333,7 @@ class _Search:
 
     async def pages(self, starts: Sequence[tuple[str, bool]]) -> Found | None:
         for url, own in starts:
-            for provider, slug in await self._site(url):
+            async for provider, slug in self._site(url):
                 if provider is AtsProvider.WORKDAY:
                     board = await _probe_workday(self.http, slug)
                     named = own or _tenant_named(slug, self.company_name)
@@ -352,17 +366,23 @@ class _Search:
                 return found
         return None
 
-    async def _site(self, url: str) -> list[Found]:
+    # Boards the page leads to, likeliest first. Only the ones the caller asks for past are
+    # fetched, so a page that merely looks like a SuccessFactors site is read on.
+    async def _site(self, url: str) -> AsyncIterator[Found]:
         try:
             if is_blocked_host(httpx.URL(url).host):
-                return []
+                return
         except httpx.InvalidURL:
-            return []
+            return
         response = await self.fetcher.get(url)
         if response is None:
-            return []
-        if found := detect_embedded_ats(f"{response.url}\n{response.text}"):
-            return [found]
+            return
+        rmk, embedded = _page_boards(str(response.url), response.text)
+        if rmk:
+            yield rmk
+        if embedded:
+            yield embedded
+            return
         # A careers landing page often links to the board only from its job search.
         links = career_links(response.text, str(response.url))
         if _PHENOM.search(response.text):
@@ -371,9 +391,14 @@ class _Search:
             links.insert(0, urljoin(str(response.url).rstrip("/") + "/", "search-results"))
         for link in links[:_FOLLOWED_LINKS]:
             page = await self.fetcher.get(link)
-            if page is not None and (found := detect_embedded_ats(f"{page.url}\n{page.text}")):
-                return [found]
-        return []
+            if page is None:
+                continue
+            rmk, embedded = _page_boards(str(page.url), page.text)
+            if rmk:
+                yield rmk
+            if embedded:
+                yield embedded
+                return
 
     async def _jobs(self, board: Board) -> list[AtsJob]:
         searches: list[str | None] = [None]

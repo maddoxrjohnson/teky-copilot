@@ -10,6 +10,7 @@ from teky.ats.discovery import (
     career_links,
     careers_pages,
     detect_embedded_ats,
+    detect_page_ats,
     known_ats,
     record_discovery,
     slug_variants,
@@ -427,11 +428,107 @@ def test_icims_detected_on_its_own_pages_despite_its_cdn(page: str, tenant: str)
 
 
 def test_providers_without_a_client_are_not_known_boards() -> None:
-    for provider in (AtsProvider.SUCCESSFACTORS, AtsProvider.TALEO, AtsProvider.ORACLE):
+    for provider in (AtsProvider.TALEO, AtsProvider.ORACLE):
         company = Company(name="Acme", ats_provider=provider, ats_slug="acme")
         assert known_ats(company) is None
     icims_company = Company(name="Acme", ats_provider=AtsProvider.ICIMS, ats_slug="careers-acme")
     assert known_ats(icims_company) == (AtsProvider.ICIMS, "careers-acme")
+
+
+def sf_page(name: str) -> str:
+    return (FIXTURES / "successfactors" / name).read_text()
+
+
+async def test_successfactors_detected_from_careers_page(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    assert detect_page_ats("https://jobs.bcm.edu/", sf_page("bcm-home.html")) == (
+        AtsProvider.SUCCESSFACTORS,
+        "jobs.bcm.edu",
+    )
+    # Nothing in the page's own text names its host; only where it was read from does.
+    assert detect_embedded_ats(sf_page("ornl-search-all.html")) is None
+
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://www.ornl.gov/careers").respond(
+        200, html='<h1>Work at ORNL</h1><a href="https://Jobs.ornl.gov/search/">Search jobs</a>'
+    )
+    search = respx_mock.get("https://jobs.ornl.gov/search/").respond(
+        200, html=sf_page("ornl-search-all.html")
+    )
+    everything_else_misses(respx_mock)
+
+    found = await discover_ats(
+        http, "Oak Ridge National Laboratory", "https://www.ornl.gov/careers"
+    )
+    assert found == (AtsProvider.SUCCESSFACTORS, "jobs.ornl.gov")
+    assert search.calls
+
+
+async def test_a_page_that_only_looks_like_successfactors_is_read_on(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # Its markers without a career site behind them, as on a page that copied the assets.
+    look_alike = '<link href="//rmkcdn.successfactors.com/x/site.css"><script>j2w.init({})</script>'
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://www.acme.example/careers").respond(
+        200,
+        html=f'{look_alike}<a href="https://www.acme.example/careers/search">Search jobs</a>',
+    )
+    respx_mock.get("https://www.acme.example/careers/search").respond(
+        200, html='<a href="https://jobs.lever.co/acme-co/1">Apply</a>'
+    )
+    respx_mock.get(f"{LEVER}/acme-co").respond(200, json=[])
+    respx_mock.get("https://www.initech.example/careers").respond(
+        200,
+        html=f'{look_alike}<script src="https://boards.greenhouse.io/embed/job_board/js?for=initech"></script>',
+    )
+    respx_mock.get(f"{GREENHOUSE}/initech").respond(200, json={"name": "Initech"})
+    everything_else_misses(respx_mock)
+
+    assert await discover_ats(http, "Acme", "https://www.acme.example/careers") == (
+        AtsProvider.LEVER,
+        "acme-co",
+    )
+    assert await discover_ats(http, "Initech", "https://www.initech.example/careers") == (
+        AtsProvider.GREENHOUSE,
+        "initech",
+    )
+
+
+async def test_successfactors_is_not_guessed_from_a_name(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{ASHBY}/lumen").respond(200, json={"apiVersion": "1", "jobs": []})
+    everything_else_misses(respx_mock)
+
+    assert await discover_ats(http, "Lumen") == (AtsProvider.ASHBY, "lumen")
+    assert not any("/search/" in call.request.url.path for call in respx_mock.calls)
+
+
+async def test_successfactors_hosted_site_not_detected(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    hosted = "https://career4.successfactors.com/career?company=acme"
+    # The vendor's own hosts aren't a customer's board, whatever their pages load.
+    assert detect_page_ats(hosted, sf_page("ornl-search-all.html")) is None
+    assert (
+        detect_page_ats(
+            "https://performancemanager4.successfactors.com/sf/careers", sf_page("bcm-home.html")
+        )
+        is None
+    )
+    linking = f'<a href="{hosted}">Search jobs</a>'
+    assert detect_page_ats("https://www.acme.example/careers", linking) is None
+
+    respx_mock.get("https://career4.successfactors.com/robots.txt").respond(
+        200, text=sf_page("career8-robots.txt")
+    )
+    career = respx_mock.get("https://career4.successfactors.com/career")
+    everything_else_misses(respx_mock)
+
+    assert await discover_ats(http, "Acme Health", hosted) is None
+    assert not career.calls
 
 
 async def test_a_trimmed_name_counts_when_its_board_lists_the_posting(
