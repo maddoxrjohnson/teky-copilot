@@ -148,3 +148,17 @@ async def test_a_name_that_does_not_resolve_is_not_retried(settings: Settings) -
         with pytest.raises(httpx.ConnectError, match="can't resolve"):
             await http.get("https://careers.nowhere-labs.example/")
     assert lookups == ["careers.nowhere-labs.example"]
+
+
+async def test_a_name_too_long_for_dns_does_not_resolve(settings: Settings) -> None:
+    # A careers host guessed from a long company name can't be encoded at all.
+    host = f"careers.{'a' * 70}.com"
+
+    async def like_getaddrinfo(host: str, port: int) -> list[str]:
+        host.encode("idna")
+        raise AssertionError("encodable")
+
+    transport = PublicOnlyTransport(PublicOnlyBackend(resolver=like_getaddrinfo))
+    async with create_http_client(settings, transport=transport) as http:
+        with pytest.raises(httpx.ConnectError, match="can't resolve"):
+            await http.get(f"https://{host}/")

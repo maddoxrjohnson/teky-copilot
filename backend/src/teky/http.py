@@ -196,7 +196,8 @@ class PublicOnlyBackend(httpcore.AsyncNetworkBackend):
         except ValueError:
             try:
                 addresses = await (self._resolver or resolve)(host, port)
-            except OSError as exc:
+            # A label over 63 characters fails to encode before any lookup is made.
+            except (OSError, UnicodeError) as exc:
                 raise UnresolvableHost(f"can't resolve {host}: {exc}") from exc
         for address in addresses:
             if not is_public_address(address):
