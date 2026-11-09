@@ -52,9 +52,25 @@ async def probe(http: httpx.AsyncClient, slug: str) -> Board | None:
     return Board(AtsProvider.WORKDAY, tenant.slug) if "jobPostings" in response.json() else None
 
 
+class Search(NamedTuple):
+    jobs: list[AtsJob]
+    # Workday's own count of matches, which can be more than the pages fetched.
+    total: int
+
+    @property
+    def capped(self) -> bool:
+        return len(self.jobs) >= PAGE_SIZE * MAX_PAGES and self.total > len(self.jobs)
+
+
 async def fetch_jobs(
     http: httpx.AsyncClient, slug: str, *, search: str | None = None, now: datetime | None = None
 ) -> list[AtsJob]:
+    return (await search_jobs(http, slug, search=search, now=now)).jobs
+
+
+async def search_jobs(
+    http: httpx.AsyncClient, slug: str, *, search: str | None = None, now: datetime | None = None
+) -> Search:
     tenant = Tenant.parse(slug)
     now = now or datetime.now(UTC)
     jobs: list[AtsJob] = []
@@ -70,7 +86,7 @@ async def fetch_jobs(
         jobs.extend(_job(tenant, item, now) for item in postings)
         if not postings or len(jobs) >= total:
             break
-    return jobs
+    return Search(jobs, total or 0)
 
 
 def search_text(title: str | None) -> str:

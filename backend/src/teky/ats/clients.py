@@ -37,7 +37,8 @@ async def fetch_jobs(
 
 async def fetch_board(http: httpx.AsyncClient, provider: AtsProvider, slug: str) -> BoardListing:
     # For the poller, which closes jobs a board stops listing: Greenhouse, Lever and Ashby send
-    # the whole board in one response, SmartRecruiters pages and may stop short.
+    # the whole board in one response, SmartRecruiters pages and may stop short. Workday has no
+    # whole-board listing; the poller runs title searches on it instead.
     match provider:
         case AtsProvider.LEVER:
             return BoardListing(await lever.fetch_board(http, slug))
@@ -46,7 +47,7 @@ async def fetch_board(http: httpx.AsyncClient, provider: AtsProvider, slug: str)
         case AtsProvider.GREENHOUSE | AtsProvider.ASHBY:
             return BoardListing(await fetch_jobs(http, provider, slug))
         case AtsProvider.WORKDAY | AtsProvider.OTHER:
-            raise ValueError(f"{provider.value} boards aren't polled")
+            raise ValueError(f"{provider.value} boards can't be listed whole")
 
 
 async def with_description(http: httpx.AsyncClient, job: AtsJob) -> AtsJob:

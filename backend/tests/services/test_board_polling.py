@@ -1,3 +1,4 @@
+import json
 import re
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
@@ -32,6 +33,8 @@ PREFS = Preferences(
     titles=["Business Analyst"], excluded_keywords=ExcludedKeywords(title=["Director"])
 )
 FAR_OFF = float("inf")
+WD_SLUG = "acme|wd5|External"
+WD_API = "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External"
 
 
 @pytest.fixture
@@ -54,6 +57,29 @@ def gh_job(job_id: int, title: str, *, posted: datetime | None = None) -> dict[s
 
 def board(respx_mock: respx.MockRouter, slug: str = "acmerobotics") -> respx.Route:
     return respx_mock.get(f"{API}/{slug}/jobs")
+
+
+def wd_job(req: str, title: str) -> dict[str, Any]:
+    return {"title": title, "externalPath": f"/job/Remote/{req}", "postedOn": "Posted Today"}
+
+
+def wd_search(
+    respx_mock: respx.MockRouter, results: dict[str, list[dict[str, Any]]]
+) -> respx.Route:
+    """Answers each Workday search by its searchText; anything unlisted finds nothing."""
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        found = results.get(json.loads(request.content)["searchText"], [])
+        return httpx.Response(200, json={"total": len(found), "jobPostings": found})
+
+    respx_mock.get(url__regex=rf"{WD_API}/job/.*").respond(
+        200, json={"jobPostingInfo": {"jobDescription": "<p>Work on the numbers.</p>"}}
+    )
+    return respx_mock.post(f"{WD_API}/jobs").mock(side_effect=reply)
+
+
+def searched(route: respx.Route) -> list[str]:
+    return [json.loads(call.request.content)["searchText"] for call in route.calls]
 
 
 def listed(call: LLMCall) -> dict[int, str]:
@@ -345,21 +371,6 @@ async def test_due_boards_oldest_first_and_capped(
     assert [r.company_id for r in results] == [never.id, old.id]
 
 
-async def test_workday_boards_are_left_for_later(
-    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
-) -> None:
-    workday = await watched(
-        db, "Big Industrial", "bigindustrial.wd5/External", provider=AtsProvider.WORKDAY
-    )
-
-    results = await poll_due_boards(db, http, FakeLLM(), settings, PREFS, now=NOW, deadline=FAR_OFF)
-
-    assert results == []
-    workday = await reload(db, workday)
-    assert (workday.board_polled_at, workday.board_poll_failures) == (None, 0)
-    assert not respx_mock.calls
-
-
 async def test_deadline_stops_starting_boards(
     db: AsyncSession,
     http: httpx.AsyncClient,
@@ -546,3 +557,160 @@ async def test_triage_error_records_error_and_moves_on(
     assert "relevant is not a list" in company.board_poll_error
     assert company.board_poll_failures == 1
     assert await jobs_of(db, company) == []
+
+
+async def test_workday_polls_each_title_and_merges(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    route = wd_search(
+        respx_mock,
+        {
+            "Business Analyst": [wd_job("R1", "Business Analyst"), wd_job("R2", "Data Analyst")],
+            "Data Analyst": [wd_job("R2", "Data Analyst"), wd_job("R3", "SQL Analyst")],
+            "sql": [wd_job("R3", "SQL Analyst"), wd_job("R4", "Reporting Analyst")],
+        },
+    )
+    prefs = PREFS.model_copy(update={"titles": ["Business Analyst", "Data Analyst"]})
+    prefs = prefs.model_copy(update={"keywords": ["sql", "data analyst"]})
+    llm = FakeLLM({"TitleTriage": [pick("Analyst")]})
+
+    result = await poll_board(db, http, llm, settings, prefs, company, now=NOW)
+
+    assert searched(route) == ["Business Analyst", "Data Analyst", "sql"]
+    assert result == PollResult(company.id, fetched=4, triaged=4, new=4, closed=0, error=None)
+    (call,) = llm.calls
+    assert sorted(listed(call).values()) == [
+        "Business Analyst",
+        "Data Analyst",
+        "Reporting Analyst",
+        "SQL Analyst",
+    ]
+    jobs = await jobs_of(db, company)
+    assert [j.ats_job_id for j in jobs] == ["acme:R1", "acme:R2", "acme:R3", "acme:R4"]
+    assert all(j.ats_provider is AtsProvider.WORKDAY and j.board_seen_at == NOW for j in jobs)
+    assert all(j.description and "numbers" in j.description for j in jobs)
+
+
+async def test_workday_caps_searches_at_8(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    route = wd_search(respx_mock, {})
+    prefs = PREFS.model_copy(update={"titles": [f"Analyst {n}" for n in range(6)]})
+    prefs = prefs.model_copy(update={"keywords": [f"Skill {n}" for n in range(6)]})
+
+    await poll_board(db, http, FakeLLM(), settings, prefs, company, now=NOW)
+
+    assert len(route.calls) == board_polling.MAX_WORKDAY_SEARCHES == 8
+    assert searched(route)[-1] == "Skill 1"
+
+
+async def test_workday_missing_job_is_not_closed(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    wd_search(respx_mock, {"Business Analyst": [wd_job("R1", "Business Analyst")]})
+    llm = FakeLLM({"TitleTriage": [pick("Analyst")]})
+    await poll_board(db, http, llm, settings, PREFS, company, now=NOW)
+
+    respx_mock.clear()
+    wd_search(respx_mock, {})
+    for hours in (6, 12):
+        result = await poll_board(
+            db, http, llm, settings, PREFS, company, now=NOW + timedelta(hours=hours)
+        )
+        assert result.error is None
+
+    (job,) = await jobs_of(db, company)
+    assert (job.closed_at, job.board_missed_polls, job.board_seen_at) == (None, 0, NOW)
+    assert (await reload(db, company)).board_poll_failures == 0
+
+
+async def test_workday_search_failure_fails_the_poll(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    respx_mock.post(f"{WD_API}/jobs").respond(500)
+    prefs = PREFS.model_copy(update={"keywords": ["SQL"]})
+
+    result = await poll_board(db, http, FakeLLM(), settings, prefs, company, now=NOW)
+
+    assert result.error is not None
+    assert (await reload(db, company)).board_poll_failures == 1
+
+
+async def test_workday_due_boards_stop_at_deadline(
+    db: AsyncSession,
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = await watched(
+        db, "First Board", WD_SLUG, provider=AtsProvider.WORKDAY, polled_at=NOW - timedelta(days=2)
+    )
+    second = await watched(
+        db,
+        "Second Board",
+        "globex|wd1|Careers",
+        provider=AtsProvider.WORKDAY,
+        polled_at=NOW - timedelta(days=1),
+    )
+    wd_search(respx_mock, {})
+    clock = iter([0.0, 100.0])
+    monkeypatch.setattr(board_polling, "monotonic", lambda: next(clock))
+
+    results = await poll_due_boards(db, http, FakeLLM(), settings, PREFS, now=NOW, deadline=50.0)
+
+    assert [r.company_id for r in results] == [first.id]
+    assert (await reload(db, second)).board_polled_at == NOW - timedelta(days=1)
+
+
+async def test_workday_stops_searching_past_the_deadline(
+    db: AsyncSession,
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    route = wd_search(respx_mock, {"Business Analyst": [wd_job("R1", "Business Analyst")]})
+    prefs = PREFS.model_copy(update={"keywords": ["SQL", "Reporting"]})
+    clock = iter([100.0])
+    monkeypatch.setattr(board_polling, "monotonic", lambda: next(clock))
+    llm = FakeLLM({"TitleTriage": [pick("Analyst")]})
+
+    result = await poll_board(db, http, llm, settings, prefs, company, now=NOW, deadline=50.0)
+
+    assert searched(route) == ["Business Analyst"]
+    assert result.error is None
+    (job,) = await jobs_of(db, company)
+    assert job.ats_job_id == "acme:R1"
+    assert (await reload(db, company)).board_polled_at == NOW
+
+
+async def test_workday_never_sends_an_empty_search(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    route = wd_search(respx_mock, {"Business Analyst": [wd_job("R1", "Business Analyst")]})
+    prefs = PREFS.model_copy(update={"titles": ["(Remote)", "Business Analyst"]})
+    llm = FakeLLM({"TitleTriage": [pick("Analyst")]})
+
+    await poll_board(db, http, llm, settings, prefs, company, now=NOW)
+
+    assert searched(route) == ["Business Analyst"]
+
+
+async def test_workday_with_no_usable_search_sends_nothing(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    route = wd_search(respx_mock, {})
+    prefs = PREFS.model_copy(update={"titles": ["(Remote)"], "keywords": ["[Hybrid]"]})
+
+    result = await poll_board(db, http, FakeLLM(), settings, prefs, company, now=NOW)
+
+    assert not route.calls
+    assert result.error is None

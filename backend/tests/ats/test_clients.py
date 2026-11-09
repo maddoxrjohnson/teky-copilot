@@ -202,6 +202,25 @@ async def test_workday_pages_using_the_first_total(
     assert [json.loads(c.request.content)["offset"] for c in route.calls] == [0, 20]
 
 
+async def test_workday_search_reports_when_pages_ran_out(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    def page(total: int) -> httpx.Response:
+        postings = [
+            {"title": f"Role {i}", "externalPath": f"/job/X/Role_R{i}", "postedOn": "Posted Today"}
+            for i in range(workday.PAGE_SIZE)
+        ]
+        return httpx.Response(200, json={"total": total, "jobPostings": postings})
+
+    respx_mock.post("https://initech.wd5.myworkdayjobs.com/wday/cxs/initech/External/jobs").mock(
+        side_effect=[page(400), *[page(0)] * 4]
+    )
+    found = await workday.search_jobs(http, "initech|wd5|External", search="Engineer")
+
+    assert (len(found.jobs), found.total, found.capped) == (100, 400, True)
+    assert not workday.Search(found.jobs, 100).capped
+
+
 @pytest.mark.parametrize(
     ("title", "expected"),
     [

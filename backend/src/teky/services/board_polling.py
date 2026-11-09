@@ -10,7 +10,8 @@ import structlog
 from sqlalchemy import exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.ats.base import AtsJob, BoardNotFound
+from teky.ats import workday
+from teky.ats.base import AtsJob, BoardListing, BoardNotFound
 from teky.ats.clients import fetch_board, with_description
 from teky.config import Settings
 from teky.db.models import Application, Company, Event, Job
@@ -27,13 +28,16 @@ from teky.services.title_triage import triage_titles
 
 log = structlog.get_logger()
 
-# Workday needs a title search to stay small, so its boards are left to their own poll.
+# Workday boards can hold thousands of jobs, so they are polled by title search, not listed whole.
 POLLED = (
     AtsProvider.GREENHOUSE,
     AtsProvider.LEVER,
     AtsProvider.ASHBY,
     AtsProvider.SMARTRECRUITERS,
+    AtsProvider.WORKDAY,
 )
+# Workday is searched once per title or keyword; this bounds the requests to one tenant's host.
+MAX_WORKDAY_SEARCHES = 8
 # A job gone from its board this many polls in a row is closed; one miss is often a flaky API.
 MISSES_TO_CLOSE = 2
 # The clients parse as they fetch, so a board in a shape they don't expect fails here too.
@@ -109,7 +113,9 @@ async def poll_due_boards(
         company = await session.get(Company, company_id)
         assert company is not None
         try:
-            result = await poll_board(session, http, llm, settings, prefs, company, now=now)
+            result = await poll_board(
+                session, http, llm, settings, prefs, company, now=now, deadline=deadline
+            )
             await session.commit()
         except Exception as exc:
             # Not the board's fault, so it isn't counted against it. It still waits for its next
@@ -137,6 +143,7 @@ async def poll_board(  # noqa: PLR0917
     company: Company,
     *,
     now: datetime,
+    deadline: float = float("inf"),
 ) -> PollResult:
     provider, slug = company.ats_provider, company.ats_slug
     assert provider in POLLED
@@ -149,11 +156,11 @@ async def poll_board(  # noqa: PLR0917
         Job.closed_at.is_(None),
     )
     try:
-        listing = await fetch_board(http, provider, slug)
+        listing = await _fetch_listing(http, company, prefs, now, deadline)
     except _FETCH_ERRORS as exc:
         return await _fetch_failed(session, settings, company, _describe(exc), now=now)
     listed = {job.job_id: job for job in listing.jobs}
-    if not listed and await session.scalar(select(exists().where(*on_board))):
+    if listing.complete and not listed and await session.scalar(select(exists().where(*on_board))):
         # A board doesn't usually empty out at once; an API that briefly answers with nothing
         # would otherwise close every job on it.
         return await _fetch_failed(session, settings, company, "board returned no jobs", now=now)
@@ -252,6 +259,44 @@ async def poll_board(  # noqa: PLR0917
     )
     log.info("board_poll.done", company=company.name, fetched=result.fetched, new=result.new)
     return result
+
+
+async def _fetch_listing(
+    http: httpx.AsyncClient, company: Company, prefs: Preferences, now: datetime, deadline: float
+) -> BoardListing:
+    provider, slug = company.ats_provider, company.ats_slug
+    assert provider is not None
+    assert slug is not None
+    if provider is not AtsProvider.WORKDAY:
+        return await fetch_board(http, provider, slug)
+    queries = _workday_queries(prefs)
+    if not queries:
+        # An empty search would list the whole board, so none is sent.
+        log.warning("board_poll.workday_no_queries", company=company.name)
+        return BoardListing([], complete=False)
+    merged: dict[str, AtsJob] = {}
+    for n, query in enumerate(queries):
+        # Many searches can outlast the run; keep what's found rather than lose the poll.
+        if n and monotonic() > deadline:
+            break
+        found = await workday.search_jobs(http, slug, search=query, now=now)
+        if found.capped:
+            log.info(
+                "board_poll.workday_capped", company=company.name, search=query, total=found.total
+            )
+        for job in found.jobs:
+            merged.setdefault(job.job_id, job)
+    # Searches only cover the titles asked for, so a job missing from them isn't gone.
+    return BoardListing(list(merged.values()), complete=False)
+
+
+def _workday_queries(prefs: Preferences) -> list[str]:
+    queries: dict[str, str] = {}
+    for text in (*prefs.titles, *prefs.keywords):
+        query = workday.search_text(text)
+        if query:
+            queries.setdefault(query.casefold(), query)
+    return list(queries.values())[:MAX_WORKDAY_SEARCHES]
 
 
 async def _fetch_failed(
