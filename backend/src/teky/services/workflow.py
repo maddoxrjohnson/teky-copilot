@@ -26,6 +26,7 @@ from teky.domain.enums import (
     ReviewKind,
     ReviewStatus,
 )
+from teky.domain.jobs import aggregator_link
 from teky.domain.outreach import OutreachStatus, outreach_machine
 from teky.http import is_blocked_host
 from teky.ingest.message import GMAIL_HOST
@@ -77,7 +78,13 @@ def company_page(url: str | None) -> bool:
     host = (parts.hostname or "").lower()
     if parts.scheme not in ("http", "https") or not host:
         return False
-    return host != GMAIL_HOST and not is_blocked_host(host)
+    return host != GMAIL_HOST and not is_blocked_host(host) and not aggregator_link(url)
+
+
+def needs_company_link(job: Job) -> bool:
+    """Only an aggregator's redirect leads to the job, so there's no form to fill until ATS
+    linking or a board poll finds the company's own listing."""
+    return job.ats_job_id is None and aggregator_link(job.apply_url)
 
 
 # ON CONFLICT names the unique index by its predicate, which can't take bound parameters.

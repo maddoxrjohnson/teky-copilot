@@ -35,6 +35,20 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Postgres can't drop an enum value, so the type is rebuilt without it. Adzuna's sightings
     # go; the jobs themselves stay, with whatever other sources saw them.
+    # A job only Adzuna saw, with only its redirect to apply through, is closed first: code
+    # from before this revision would open that link.
+    op.execute(
+        """
+        update jobs set closed_at = now()
+        where closed_at is null
+          and '.' || lower(substring(apply_url from '^https?://([^/?#:]+)')) || '.'
+              like '%.adzuna.%'
+          and exists (select 1 from job_sources s where s.job_id = jobs.id)
+          and not exists (
+            select 1 from job_sources s where s.job_id = jobs.id and s.source <> 'adzuna'
+          )
+        """
+    )
     op.execute("delete from job_sources where source = 'adzuna'")
     op.execute("update ingested_emails set source = null where source = 'adzuna'")
     op.execute("alter type job_source rename to job_source_old")

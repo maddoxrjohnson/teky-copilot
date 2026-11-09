@@ -1,4 +1,5 @@
 import httpx
+import pytest
 import respx
 from pydantic import SecretStr
 
@@ -117,3 +118,27 @@ async def test_no_key_is_a_noop(
 
     assert await find_boards(http, no_key, ["Analyst"], limit=10) == []
     assert not respx_mock.calls
+
+
+async def test_deadline_keeps_what_was_found_and_stops_searching(
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [0.0]
+    monkeypatch.setattr("teky.ats.board_search.monotonic", lambda: clock[0])
+    brave = respx_mock.get(BRAVE_URL).respond(
+        200, json=brave_results("https://jobs.lever.co/initech")
+    )
+
+    def probe(request: httpx.Request) -> httpx.Response:
+        clock[0] = 100.0  # the deadline passes while the first query's board is checked
+        return httpx.Response(200, json=[])
+
+    respx_mock.get(f"{LEVER}/initech").mock(side_effect=probe)
+
+    boards = await find_boards(http, with_key(settings), ["Analyst"], limit=4, deadline=50.0)
+
+    assert boards == [Board(AtsProvider.LEVER, "initech")]
+    assert brave.call_count == 1

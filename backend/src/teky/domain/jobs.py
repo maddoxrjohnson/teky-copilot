@@ -4,6 +4,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from teky.domain.enums import AtsProvider, JobSource, Workplace
 
@@ -14,6 +15,15 @@ _COMPANY_SUFFIXES = frozenset({"inc", "llc", "ltd", "corp", "corporation", "co",
 # Anything shorter is an alert's teaser line, too little to score or tailor a resume against.
 DESCRIPTION_MIN_CHARS = 200
 DESCRIPTION_MAX_CHARS = 30_000
+
+
+# Job search sites whose links only redirect to the real posting, which Teky never follows.
+AGGREGATORS = frozenset({"adzuna"})
+
+
+def aggregator_link(url: str | None) -> bool:
+    host = (urlsplit(url or "").hostname or "").lower()
+    return any(label in AGGREGATORS for label in host.split("."))
 
 
 def usable_description(text: str | None) -> bool:

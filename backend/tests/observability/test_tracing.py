@@ -2,16 +2,23 @@ import asyncio
 import uuid
 from typing import Any
 
+import httpx
 import httpx2
 import pytest
 import structlog
 from opentelemetry import trace
+from opentelemetry.instrumentation.httpx import RequestInfo
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import StatusCode
 from prometheus_client import REGISTRY
 
 from teky.config import Settings
-from teky.observability.tracing import add_trace_context, configure_tracing, traced_task
+from teky.observability.tracing import (
+    add_trace_context,
+    configure_tracing,
+    redact_request,
+    traced_task,
+)
 from tests.llm.test_claude import ask, make_llm, message
 
 
@@ -108,3 +115,19 @@ async def test_llm_calls_record_model_tokens_and_cache_hits(spans: InMemorySpanE
         "teky_llm_tokens_total", {"model": model, "kind": "cache_read"}
     )
     assert tokens_after == (tokens_before or 0) + 10_000
+
+
+def test_api_keys_in_a_query_string_stay_out_of_spans(spans: InMemorySpanExporter) -> None:
+    url = httpx.URL("https://api.adzuna.com/v1/api/jobs/us/search/1?app_id=a&app_key=k&what=Buyer")
+    with trace.get_tracer("test").start_as_current_span(
+        "GET", attributes={"url.full": str(url), "http.url": str(url)}
+    ) as span:
+        redact_request(span, RequestInfo(b"GET", url, httpx.Headers(), None, {}))
+
+    [finished] = spans.get_finished_spans()
+    assert finished.attributes is not None
+    for key in ("url.full", "http.url"):
+        recorded = str(finished.attributes[key])
+        assert "app_key=REDACTED" in recorded
+        assert "app_id=REDACTED" in recorded
+        assert "what=Buyer" in recorded

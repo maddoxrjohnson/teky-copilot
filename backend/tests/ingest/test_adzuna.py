@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from teky.config import Settings
-from teky.db.models import Company, Job
+from teky.db.models import Application, Company, Job
 from teky.domain.enums import AtsProvider, JobSource
 from teky.http import create_http_client
 from teky.ingest import adzuna
@@ -20,6 +20,7 @@ from teky.preferences import Preferences
 from teky.resume.models import load_master
 from teky.services.ingestion import run_ingestion
 from teky.services.jobs import upsert_company
+from teky.services.workflow import company_page, needs_company_link
 from tests.fakes import FakeQueue
 from tests.resume.canned import MASTER
 
@@ -288,7 +289,7 @@ async def test_a_failed_query_does_not_stop_the_rest(
     settings: Settings,
 ) -> None:
     prefs = Preferences(titles=["Data Analyst", "Buyer"], remote_ok=True)
-    respx_mock.get(API, params={"what": "Data Analyst"}).respond(401, json={"exception": "AUTH"})
+    respx_mock.get(API, params={"what": "Data Analyst"}).respond(500)
     respx_mock.get(API, params={"what": "Buyer"}).respond(
         200, json=adzuna_page(adzuna_job(title="Buyer"))
     )
@@ -298,3 +299,70 @@ async def test_a_failed_query_does_not_stop_the_rest(
     assert result == {"queries": 2, "failed": 1, "postings": 1}
     async with committed() as session:
         assert [j.title for j in await session.scalars(select(Job))] == ["Buyer"]
+
+
+def test_queries_rotate_through_every_pair_past_the_cap() -> None:
+    prefs = Preferences(titles=["Data Analyst", "Buyer", "Clerk"], locations=["Peoria"])
+    every = adzuna.queries(prefs, limit=10)
+
+    first = adzuna.queries(prefs, limit=4, run=0)
+    second = adzuna.queries(prefs, limit=4, run=1)
+
+    assert len(first) == len(second) == 4
+    assert first != second
+    assert set(first) | set(second) == set(every)
+    # The same run always plans the same queries.
+    assert adzuna.queries(prefs, limit=4, run=1) == second
+
+
+def test_the_run_number_changes_every_two_hours() -> None:
+    at = datetime(2026, 11, 8, 10, 23, tzinfo=UTC)
+    assert adzuna.run_number(at) == adzuna.run_number(at.replace(hour=11, minute=59))
+    assert adzuna.run_number(at.replace(hour=12)) == adzuna.run_number(at) + 1
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("status", [429, 401, 403])
+async def test_a_refused_key_stops_the_rest_of_the_run(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    status: int,
+) -> None:
+    prefs = Preferences(titles=["Data Analyst", "Buyer", "Clerk"], remote_ok=True)
+    route = respx_mock.get(url__startswith=API).respond(status)
+
+    result = await adzuna.ingest(committed, http, with_key(settings), prefs)
+
+    # The transport may retry a 429 itself, but no later query is sent.
+    assert {c.request.url.params["what"] for c in route.calls} == {"Data Analyst"}
+    assert result == {"queries": 3, "failed": 1, "postings": 0}
+
+
+def test_an_adzuna_link_is_not_a_company_page() -> None:
+    redirect = adzuna_job()["redirect_url"]
+    assert not company_page(redirect)
+    assert not company_page("https://adzuna.co.uk/land/ad/1")
+    assert company_page("https://boards.greenhouse.io/acme/jobs/9101")
+    assert needs_company_link(Job(apply_url=redirect, ats_job_id=None))
+    assert not needs_company_link(Job(apply_url=redirect, ats_job_id="9101"))
+
+
+@pytest.mark.db
+async def test_an_unlinked_adzuna_job_is_scored_but_never_applied_to(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    respx_mock.get(API).respond(200, json=adzuna_page(adzuna_job(description=DESCRIPTION)))
+    mock_acme_board(respx_mock, [])
+
+    await ingest_then_run(committed, http, settings)
+
+    _, job = await acme(committed)
+    assert job.ats_job_id is None
+    assert (job.fit_score, job.fit_provisional) == (0.8, False)
+    async with committed() as session:
+        assert (await session.scalars(select(Application))).all() == []

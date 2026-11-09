@@ -196,12 +196,18 @@ async def known_boards(session: AsyncSession) -> list[Found]:
 
 
 async def watch_searched_boards(
-    session: AsyncSession, boards: Sequence[Board], *, now: datetime | None = None
+    session: AsyncSession,
+    boards: Sequence[Board],
+    *,
+    now: datetime | None = None,
+    max_new: int | None = None,
 ) -> int:
     """Watch the companies behind boards a search found; returns how many were added."""
     now = now or datetime.now(UTC)
     added = 0
     for board in boards:
+        if max_new is not None and added >= max_new:
+            break
         has_board = await session.scalar(
             select(Company.id).where(
                 Company.ats_provider == board.provider,

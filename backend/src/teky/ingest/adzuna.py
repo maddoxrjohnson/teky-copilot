@@ -1,6 +1,6 @@
 import html
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -19,15 +19,28 @@ log = structlog.get_logger()
 API_URL = "https://api.adzuna.com/v1/api/jobs/{country}/search/{page}"
 _TAGS = re.compile(r"<[^>]+>")
 
+# The key is refused or out of allowance, so every later query in the run would be too.
+_STOP_STATUSES = frozenset({401, 403, 429})
+_RUN_HOURS = 2
+
 type Query = tuple[str, str | None]
 
 
-def queries(prefs: Preferences, *, limit: int) -> list[Query]:
+def run_number(now: datetime) -> int:
+    return int(now.timestamp()) // (_RUN_HOURS * 3600)
+
+
+def queries(prefs: Preferences, *, limit: int, run: int = 0) -> list[Query]:
     # Adzuna has no remote filter, so remote work is searched for with no place at all.
     places: list[str | None] = list(prefs.locations)
     if prefs.remote_ok or not places:
         places.append(None)
-    return [(title, place) for title in prefs.titles for place in places][:limit]
+    pairs = [(title, place) for title in prefs.titles for place in places]
+    if len(pairs) <= limit:
+        return pairs
+    # Each run starts where the last left off, so pairs past the cap get their turn.
+    start = (run * limit) % len(pairs)
+    return [pairs[(start + i) % len(pairs)] for i in range(limit)]
 
 
 def _text(value: Any) -> str:
@@ -92,7 +105,9 @@ async def ingest(
 ) -> dict[str, int]:
     """Upsert what each query finds. Linking to the ATS and scoring happen in the next ingest
     run, which picks up every unscored job the same way it does an alert's."""
-    planned = queries(prefs, limit=settings.adzuna_queries_per_run)
+    planned = queries(
+        prefs, limit=settings.adzuna_queries_per_run, run=run_number(datetime.now(UTC))
+    )
     failed = postings = 0
     for what, where in planned:
         try:
@@ -108,6 +123,8 @@ async def ingest(
                 error=type(exc).__name__,
             )
             failed += 1
+            if status in _STOP_STATUSES:
+                break
             continue
         async with sessionmaker() as session, session.begin():
             for posting in found:

@@ -491,6 +491,8 @@ async def search_boards(ctx: dict[str, Any]) -> dict[str, int]:
     location = prefs.locations[0] if prefs.locations and not prefs.remote_ok else None
     async with ctx["sessionmaker"]() as session:
         known = await watchlist.known_boards(session)
+    # Stops early with a margin below the arq timeout, so what was found is still saved.
+    deadline = monotonic() + _SEARCH_TIMEOUT - 120
     boards = await find_boards(
         ctx["http"],
         settings,
@@ -498,9 +500,12 @@ async def search_boards(ctx: dict[str, Any]) -> dict[str, int]:
         limit=settings.board_search_queries_per_week,
         location=location,
         known=known,
+        deadline=deadline,
     )
     async with ctx["sessionmaker"]() as session, session.begin():
-        added = await watchlist.watch_searched_boards(session, boards)
+        added = await watchlist.watch_searched_boards(
+            session, boards, max_new=settings.board_search_max_new_per_week
+        )
     return {"found": len(boards), "added": added}
 
 

@@ -10,6 +10,7 @@ import httpx
 import structlog
 from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.orm import load_only
 
 from teky.apply.profile import Profile, ProfileError, load_profile
 from teky.config import Settings
@@ -40,6 +41,7 @@ from teky.services.workflow import (
     channel_for,
     create_application,
     may_auto_apply,
+    needs_company_link,
     transition_application,
 )
 from teky.worker.queue import JobQueue, enqueue_tailor
@@ -452,19 +454,21 @@ class _Run:
                 )
             )
             # Only a job with a description, and a score that read it, can be tailored for.
-            eligible = list(
-                await session.scalars(
-                    select(Job.id)
-                    .where(
-                        Job.fit_score >= self.prefs.min_fit_score,
-                        Job.fit_provisional.is_(False),
-                        described(),
-                        Job.closed_at.is_(None),
-                        may_auto_apply(now=now, settings=self.settings),
-                    )
-                    .order_by(Job.fit_score.desc(), Job.created_at, Job.id)
+            candidates = await session.scalars(
+                select(Job)
+                .options(load_only(Job.id, Job.ats_job_id, Job.apply_url))
+                .where(
+                    Job.fit_score >= self.prefs.min_fit_score,
+                    Job.fit_provisional.is_(False),
+                    described(),
+                    Job.closed_at.is_(None),
+                    may_auto_apply(now=now, settings=self.settings),
                 )
+                .order_by(Job.fit_score.desc(), Job.created_at, Job.id)
             )
+            # A job only an aggregator links to stays scored and listed, but has nothing to fill
+            # until a board poll or ATS lookup finds the company's own listing.
+            eligible = [job.id for job in candidates if not needs_company_link(job)]
         room = max(self.prefs.daily_caps.applications_per_day - (used or 0), 0)
         self.counts.over_cap = max(len(eligible) - room, 0)
 

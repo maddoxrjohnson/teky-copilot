@@ -1,4 +1,5 @@
 from collections.abc import Collection, Sequence
+from time import monotonic
 
 import httpx
 import structlog
@@ -36,6 +37,10 @@ def _key(found: Found) -> Found:
     return found[0], found[1].casefold()
 
 
+def _past(deadline: float | None) -> bool:
+    return deadline is not None and monotonic() > deadline
+
+
 async def find_boards(
     http: httpx.AsyncClient,
     settings: Settings,
@@ -44,8 +49,12 @@ async def find_boards(
     limit: int,
     location: str | None = None,
     known: Collection[Found] = (),
+    deadline: float | None = None,
 ) -> list[Board]:
-    """Boards hiring for these titles, each confirmed to exist. Boards in `known` aren't probed."""
+    """Boards hiring for these titles, each confirmed to exist. Boards in `known` aren't probed.
+
+    Past `deadline` (a monotonic time) no new query or probe starts, and what was found is returned.
+    """
     key = secret_value(settings.brave_api_key)
     if key is None:
         return []
@@ -53,6 +62,9 @@ async def find_boards(
     boards: list[Board] = []
     queries = board_queries(titles, location)[:limit]
     for query in queries:
+        if _past(deadline):
+            log.info("board_search.deadline", boards=len(boards))
+            break
         try:
             urls = await result_urls(http, key, query)
         except (httpx.HTTPError, ValueError) as exc:
@@ -68,6 +80,8 @@ async def find_boards(
                 continue
             if _key(found) in seen:
                 continue
+            if _past(deadline):
+                break
             seen.add(_key(found))
             board = await probe_found(http, found)
             if board is not None:

@@ -91,6 +91,8 @@ class Settings(BaseSettings):
     ats_web_searches_per_run: int = Field(10, ge=0)
     # Weekly searches for the preferred titles on the ATS sites, to find new companies to watch.
     board_search_queries_per_week: int = Field(60, ge=0)
+    # Caps new searched boards per run, so they cannot crowd chosen ones out of the poll budget.
+    board_search_max_new_per_week: int = Field(20, ge=0)
     # Watched company boards are read this often, at most this many in one hourly run.
     board_poll_interval_hours: int = Field(6, ge=1)
     board_polls_per_run: int = Field(40, ge=0)

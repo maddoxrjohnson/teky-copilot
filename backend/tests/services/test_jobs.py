@@ -134,6 +134,29 @@ async def test_ats_ids_are_learned_from_a_later_sighting(db: AsyncSession) -> No
     assert (await upsert_job_from_source(db, retitled)).id == job.id
 
 
+async def test_an_ats_sighting_replaces_an_aggregators_apply_link(db: AsyncSession) -> None:
+    redirect = "https://www.adzuna.com/land/ad/4851235501?se=abc&v=1"
+    job = await upsert_job_from_source(
+        db, posting(source=JobSource.ADZUNA, external_id="az", apply_url=redirect, url=redirect)
+    )
+    await upsert_job_from_source(
+        db, posting(ats_provider=AtsProvider.GREENHOUSE, ats_job_id="gh-1")
+    )
+    assert job.ats_job_id == "gh-1"
+    assert job.apply_url == "https://boards.greenhouse.io/acme/jobs/1"
+
+
+async def test_an_ats_sighting_keeps_a_company_apply_link(db: AsyncSession) -> None:
+    own = "https://acme.example/careers/backend"
+    job = await upsert_job_from_source(
+        db, posting(source=JobSource.MANUAL, external_id="m", apply_url=own, url=own)
+    )
+    await upsert_job_from_source(
+        db, posting(ats_provider=AtsProvider.GREENHOUSE, ats_job_id="gh-1")
+    )
+    assert (job.ats_job_id, job.apply_url) == ("gh-1", own)
+
+
 async def test_a_listing_follows_the_job_its_ats_id_points_at(db: AsyncSession) -> None:
     unlinked = await upsert_job_from_source(
         db, posting(title="Backend Eng", source=JobSource.HIRINGCAFE, external_id="hc")

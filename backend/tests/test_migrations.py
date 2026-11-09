@@ -159,3 +159,53 @@ async def test_watched_boards_backfill_and_downgrade(settings: Settings) -> None
     finally:
         await engine.dispose()
         await drop_database(scratch)
+
+
+async def test_downgrade_closes_jobs_only_adzuna_links_to(settings: Settings) -> None:
+    url = make_url(str(settings.database_url))
+    scratch = url.set(database=f"{url.database}_migrations").render_as_string(hide_password=False)
+    config = alembic_config(scratch)
+    await recreate_database(scratch)
+    engine = create_engine(scratch)
+    redirect = "https://www.adzuna.com/land/ad/1?se=abc"
+    try:
+        await asyncio.to_thread(command.upgrade, config, "0023")
+        async with engine.begin() as conn:
+            company = await conn.scalar(
+                text(
+                    "insert into companies (name, normalized_name) values ('Acme', 'acme') "
+                    "returning id"
+                )
+            )
+            for title, apply_url, sources in (
+                ("Adzuna only", redirect, ["adzuna"]),
+                ("Also on the board", redirect, ["adzuna", "greenhouse"]),
+                ("Linked", "https://boards.greenhouse.io/acme/jobs/1", ["adzuna"]),
+            ):
+                job = await conn.scalar(
+                    text(
+                        "insert into jobs (company_id, title, apply_url, dedupe_key, role_key) "
+                        "values (:company, :title, :url, :title, :title) returning id"
+                    ),
+                    {"company": company, "title": title, "url": apply_url},
+                )
+                for source in sources:
+                    await conn.execute(
+                        text(
+                            "insert into job_sources (job_id, source, external_id, url) "
+                            "values (:job, :source, :title, :url)"
+                        ),
+                        {"job": job, "source": source, "title": title, "url": apply_url},
+                    )
+
+        await asyncio.to_thread(command.downgrade, config, "0022")
+        async with engine.connect() as conn:
+            rows = (await conn.execute(text("select title, closed_at from jobs"))).all()
+        assert {r.title: r.closed_at is not None for r in rows} == {
+            "Adzuna only": True,
+            "Also on the board": False,
+            "Linked": False,
+        }
+    finally:
+        await engine.dispose()
+        await drop_database(scratch)

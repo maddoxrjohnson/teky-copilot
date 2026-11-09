@@ -16,7 +16,6 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import structlog
@@ -62,6 +61,7 @@ from teky.db.models import (
 from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
 from teky.domain.enums import ApplicationChannel, EntityType, ReviewKind, ReviewStatus
+from teky.domain.jobs import aggregator_link
 from teky.domain.state import InvalidTransition
 from teky.llm.base import LLM
 from teky.preferences import Preferences
@@ -294,7 +294,7 @@ async def prepare_application(
         if app.status not in PREPARABLE:
             raise InvalidTransition(app.status, ApplicationStatus.PENDING_REVIEW)
         target = await _target(session, app, settings)
-        if _aggregator_only(target.url):
+        if aggregator_link(target.url):
             await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, NO_COMPANY_LINK)
             return None
         earlier = await _human_answers(session, app.id)
@@ -368,14 +368,10 @@ async def prepare_application(
         return form
 
 
+# A backstop: ingestion never starts an application for a job only an aggregator links to.
+# One that gets here waits with the user, who can prepare it again once the job has the
+# company's own link; nothing retries it by itself.
 NO_COMPANY_LINK = "No company application link yet"
-
-
-def _aggregator_only(url: str) -> bool:
-    # Adzuna's link only redirects to the real posting, and Teky never follows it; the job
-    # waits until ATS linking finds the company's own page.
-    host = urlsplit(url).hostname or ""
-    return "adzuna" in host.split(".")
 
 
 async def _moved_on(session: AsyncSession, app: Application, target: _Target) -> bool:

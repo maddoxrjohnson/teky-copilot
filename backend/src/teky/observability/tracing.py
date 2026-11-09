@@ -5,10 +5,11 @@ import time
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+import httpx
 import structlog
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor, RequestInfo
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
@@ -24,6 +25,9 @@ from teky.observability.metrics import TASK_DURATION
 tracer = trace.get_tracer("teky")
 
 type Task = Callable[..., Coroutine[Any, Any, Any]]
+
+# APIs that take their key in the query string; spans record the full URL otherwise.
+_SECRET_PARAMS = ("app_id", "app_key")
 
 
 def configure_tracing(settings: Settings, service: str) -> TracerProvider | None:
@@ -42,8 +46,31 @@ def configure_tracing(settings: Settings, service: str) -> TracerProvider | None
     )
     provider.add_span_processor(BatchSpanProcessor(exporter))
     trace.set_tracer_provider(provider)
-    HTTPXClientInstrumentor().instrument(tracer_provider=provider)
+    HTTPXClientInstrumentor().instrument(
+        tracer_provider=provider,
+        request_hook=redact_request,
+        async_request_hook=redact_request_async,
+    )
     return provider
+
+
+def redact_request(span: trace.Span, request: RequestInfo) -> None:
+    attributes = getattr(span, "attributes", None)
+    if not span.is_recording() or not attributes:
+        return
+    url = httpx.URL(str(request.url))
+    secrets = [name for name in _SECRET_PARAMS if name in url.params]
+    if not secrets:
+        return
+    for name in secrets:
+        url = url.copy_set_param(name, "REDACTED")
+    for key in ("url.full", "http.url"):
+        if key in attributes:
+            span.set_attribute(key, str(url))
+
+
+async def redact_request_async(span: trace.Span, request: RequestInfo) -> None:
+    redact_request(span, request)
 
 
 def instrument_engine(engine: AsyncEngine, provider: TracerProvider | None) -> None:

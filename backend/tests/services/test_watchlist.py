@@ -233,3 +233,20 @@ async def test_searched_boards_are_watched_and_decided_companies_left_alone(
     assert (alert_only.watched, alert_only.watch_source, alert_only.ats_slug) == (
         True, "search", "vandelay",
     )  # fmt: skip
+
+
+async def test_searched_boards_stop_at_the_weekly_cap(db: AsyncSession) -> None:
+    added = await watch_searched_boards(
+        db,
+        [
+            Board(AtsProvider.GREENHOUSE, "acmerobotics", "Acme Robotics"),
+            Board(AtsProvider.LEVER, "initech", "Initech"),
+            Board(AtsProvider.ASHBY, "hooli", "Hooli Inc"),
+        ],
+        max_new=2,
+    )
+
+    assert added == 2
+    assert (await upsert_company(db, "Acme Robotics")).watch_source == "search"
+    assert (await upsert_company(db, "Initech")).watch_source == "search"
+    assert (await upsert_company(db, "Hooli Inc")).watch_source is None

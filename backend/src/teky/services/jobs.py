@@ -6,7 +6,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Company, Job, JobSourceRecord
 from teky.domain.enums import AtsProvider, DescriptionSource, EntityType
-from teky.domain.jobs import JobPosting, normalize_company_name, usable_description
+from teky.domain.jobs import (
+    JobPosting,
+    aggregator_link,
+    normalize_company_name,
+    usable_description,
+)
 from teky.services.events import record_event
 
 
@@ -75,6 +80,10 @@ async def upsert_job_from_source(session: AsyncSession, posting: JobPosting) -> 
         if job.ats_job_id is None and posting.ats_job_id is not None:
             job.ats_provider = posting.ats_provider
             job.ats_job_id = posting.ats_job_id
+            # An aggregator's link is only a redirect Teky won't follow; the ATS listing is the
+            # one to apply through.
+            if aggregator_link(job.apply_url):
+                job.apply_url = posting.apply_url
 
     seen = insert(JobSourceRecord).values(
         job_id=job.id,
