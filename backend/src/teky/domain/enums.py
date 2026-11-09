@@ -12,6 +12,7 @@ class JobSource(StrEnum):
     WORKDAY = "workday"
     SMARTRECRUITERS = "smartrecruiters"
     MANUAL = "manual"
+    ADZUNA = "adzuna"
 
 
 class DescriptionSource(StrEnum):

@@ -2210,7 +2210,8 @@ export interface components {
       | "ashby"
       | "workday"
       | "smartrecruiters"
-      | "manual";
+      | "manual"
+      | "adzuna";
     /** JobSourceOut */
     JobSourceOut: {
       source: components["schemas"]["JobSource"];

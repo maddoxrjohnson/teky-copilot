@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 import respx
+from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -28,6 +29,42 @@ def test_boards_are_searched_weekly_on_monday_morning() -> None:
     search = crons["cron:search_boards"]
     assert (search.weekday, search.hour, search.minute) == ("mon", 6, 13)
     assert search.max_tries == 1
+
+
+def test_adzuna_is_read_every_two_hours_at_minute_23() -> None:
+    crons = {job.name: job for job in main.WorkerSettings.cron_jobs}
+    feed = crons["cron:poll_adzuna"]
+    assert (feed.hour, feed.minute) == (set(range(0, 24, 2)), 23)
+    assert feed.max_tries == 1
+
+
+async def test_adzuna_without_a_key_does_nothing(settings: Settings, tmp_path: Path) -> None:
+    prefs = tmp_path / "preferences.yaml"
+    prefs.write_text("titles: [Analyst]\n")
+    # No session maker or client in the context: touching either would fail.
+    ctx = {
+        "settings": settings.model_copy(
+            update={"preferences_path": prefs, "adzuna_app_id": "app-id", "adzuna_app_key": None}
+        )
+    }
+
+    assert await main.poll_adzuna(ctx) == {}
+
+
+async def test_adzuna_is_skipped_in_demo_mode_and_when_polling_is_off(
+    settings: Settings, tmp_path: Path
+) -> None:
+    prefs = tmp_path / "preferences.yaml"
+    prefs.write_text("titles: [Analyst]\ndiscovery:\n  poll_boards: false\n")
+    keyed = settings.model_copy(
+        update={"adzuna_app_id": "app-id", "adzuna_app_key": SecretStr("app-key")}
+    )
+
+    assert await main.poll_adzuna({"settings": keyed.model_copy(update={"demo": True})}) == {}
+    assert (
+        await main.poll_adzuna({"settings": keyed.model_copy(update={"preferences_path": prefs})})
+        == {}
+    )
 
 
 async def test_board_search_without_a_brave_key_does_nothing(

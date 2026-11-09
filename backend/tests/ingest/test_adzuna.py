@@ -1,0 +1,300 @@
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from typing import Any
+
+import httpx
+import pytest
+import respx
+from pydantic import SecretStr
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
+
+from teky.config import Settings
+from teky.db.models import Company, Job
+from teky.domain.enums import AtsProvider, JobSource
+from teky.http import create_http_client
+from teky.ingest import adzuna
+from teky.llm.fake import FakeLLM
+from teky.preferences import Preferences
+from teky.resume.models import load_master
+from teky.services.ingestion import run_ingestion
+from teky.services.jobs import upsert_company
+from tests.fakes import FakeQueue
+from tests.resume.canned import MASTER
+
+API = "https://api.adzuna.com/v1/api/jobs/us/search/1"
+GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards"
+DESCRIPTION = (
+    "Acme is hiring a Data Analyst to turn sales and operations data into weekly reports. "
+    "You will write SQL, build dashboards and explain what the numbers mean to the people "
+    "who run the warehouse floor. Training is provided and the team works on site."
+)
+PREFS = Preferences(titles=["Data Analyst"], locations=["Springfield, IL"], remote_ok=False)
+
+
+# Written from Adzuna's documented search response (developer.adzuna.com, "Search"), not a
+# captured reply: results carry company, location and category objects, a short HTML snippet
+# as the description, and a redirect_url on Adzuna's own site.
+def adzuna_job(**overrides: Any) -> dict[str, Any]:
+    job = {
+        "__CLASS__": "Adzuna::API::Response::Job",
+        "id": "4851235501",
+        "adref": "eyJhbGciOiJIUzI1NiJ9.eyJzIjoiYWJjIn0.c2lnbmVk",
+        "title": "<strong>Data</strong> <strong>Analyst</strong>",
+        "description": "Acme is hiring a Data Analyst to turn sales and operations data &amp; "
+        "more into weekly reports…",
+        "created": "2026-11-07T14:02:11Z",
+        "redirect_url": "https://www.adzuna.com/land/ad/4851235501?se=abc&utm_medium=api&v=1",
+        "company": {"__CLASS__": "Adzuna::API::Response::Company", "display_name": "Acme"},
+        "location": {
+            "__CLASS__": "Adzuna::API::Response::Location",
+            "display_name": "Springfield, Sangamon County",
+            "area": ["US", "Illinois", "Sangamon County", "Springfield"],
+        },
+        "category": {
+            "__CLASS__": "Adzuna::API::Response::Category",
+            "label": "Accounting & Finance Jobs",
+            "tag": "accounting-finance-jobs",
+        },
+        "salary_min": 52000,
+        "salary_max": 61000,
+        "salary_is_predicted": "0",
+        "contract_time": "full_time",
+        "latitude": 39.7817,
+        "longitude": -89.6501,
+    }
+    return job | overrides
+
+
+def adzuna_page(*jobs: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "__CLASS__": "Adzuna::API::Response::JobSearchResults",
+        "count": len(jobs),
+        "mean": 56500,
+        "results": list(jobs),
+    }
+
+
+def with_key(settings: Settings) -> Settings:
+    return settings.model_copy(
+        update={
+            "adzuna_app_id": "app-id",
+            "adzuna_app_key": SecretStr("app-key"),
+            "http_requests_per_second": 1000.0,
+            "http_burst": 100,
+        }
+    )
+
+
+async def no_sleep(seconds: float) -> None:
+    pass
+
+
+@pytest.fixture
+async def http(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
+    async with create_http_client(with_key(settings), sleep=no_sleep) as client:
+        yield client
+
+
+def mock_acme_board(respx_mock: respx.MockRouter, jobs: list[dict[str, Any]]) -> None:
+    respx_mock.get(url__regex=r"/robots\.txt$").respond(404)
+    respx_mock.get(f"{GREENHOUSE}/acme").respond(200, json={"name": "Acme"})
+    respx_mock.get(f"{GREENHOUSE}/acme/jobs").respond(200, json={"jobs": jobs})
+    respx_mock.get(url__startswith="https://api.smartrecruiters.com/").respond(
+        200, json={"totalFound": 0, "content": []}
+    )
+    respx_mock.route().respond(404)
+
+
+ACME_LISTING = {
+    "id": 9101,
+    "title": "Data Analyst",
+    "location": {"name": "Springfield, IL"},
+    "content": f"&lt;p&gt;{DESCRIPTION}&lt;/p&gt;",
+    "absolute_url": "https://boards.greenhouse.io/acme/jobs/9101",
+    "updated_at": "2026-11-07T09:00:00-05:00",
+}
+
+
+def test_queries_pair_each_title_with_each_place() -> None:
+    prefs = Preferences(titles=["Data Analyst", "Buyer"], locations=["Springfield", "Peoria"])
+
+    assert adzuna.queries(prefs, limit=10) == [
+        ("Data Analyst", "Springfield"),
+        ("Data Analyst", "Peoria"),
+        ("Data Analyst", None),
+        ("Buyer", "Springfield"),
+        ("Buyer", "Peoria"),
+        ("Buyer", None),
+    ]
+    assert adzuna.queries(prefs, limit=2) == [
+        ("Data Analyst", "Springfield"),
+        ("Data Analyst", "Peoria"),
+    ]
+    onsite = Preferences(titles=["Buyer"], locations=["Peoria"], remote_ok=False)
+    assert adzuna.queries(onsite, limit=10) == [("Buyer", "Peoria")]
+
+
+async def test_search_maps_results(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    route = respx_mock.get(API).respond(200, json=adzuna_page(adzuna_job()))
+
+    [posting] = await adzuna.search(http, with_key(settings), what="Data Analyst", where="Peoria")
+
+    params = route.calls.last.request.url.params
+    assert dict(params) == {
+        "app_id": "app-id",
+        "app_key": "app-key",
+        "what": "Data Analyst",
+        "where": "Peoria",
+        "max_days_old": "3",
+        "results_per_page": "50",
+    }
+    assert posting.source is JobSource.ADZUNA
+    assert posting.external_id == "4851235501"
+    assert posting.company_name == "Acme"
+    assert posting.title == "Data Analyst"
+    assert posting.location == "Springfield, Sangamon County"
+    assert posting.description is not None
+    assert posting.description.startswith("Acme is hiring a Data Analyst")
+    assert "&amp;" not in posting.description
+    assert posting.apply_url == adzuna_job()["redirect_url"]
+    assert posting.posted_at == datetime(2026, 11, 7, 14, 2, 11, tzinfo=UTC)
+    assert posting.raw["via"] == "adzuna"
+
+
+async def test_search_skips_results_without_a_company(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    respx_mock.get(API).respond(200, json=adzuna_page(adzuna_job(company={})))
+
+    assert await adzuna.search(http, with_key(settings), what="Buyer", where=None) == []
+
+
+async def ingest_then_run(
+    committed: async_sessionmaker[AsyncSession], http: httpx.AsyncClient, settings: Settings
+) -> None:
+    keyed = with_key(settings)
+    await adzuna.ingest(committed, http, keyed, PREFS)
+    await run_ingestion(
+        committed,
+        None,
+        http,
+        llm=FakeLLM({"FitScore": [{"score": 0.8, "reasons": ["fits"]}]}),
+        queue=FakeQueue(),
+        settings=keyed,
+        prefs=PREFS,
+        master=load_master(MASTER),
+    )
+
+
+async def acme(committed: async_sessionmaker[AsyncSession]) -> tuple[Company, Job]:
+    async with committed() as session:
+        job = (await session.scalars(select(Job).options(selectinload(Job.company)))).one()
+        return job.company, job
+
+
+@pytest.mark.db
+async def test_redirect_url_never_fetched(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    respx_mock.get(API).respond(200, json=adzuna_page(adzuna_job()))
+    # Acme's board doesn't list this job, so it keeps only Adzuna's link.
+    mock_acme_board(respx_mock, [])
+
+    await ingest_then_run(committed, http, settings)
+
+    _, job = await acme(committed)
+    assert job.apply_url.startswith("https://www.adzuna.com/land/")
+    hosts = {call.request.url.host for call in respx_mock.calls}
+    assert "api.adzuna.com" in hosts
+    assert not [h for h in hosts if "adzuna" in h and h != "api.adzuna.com"]
+    assert not [c for c in respx_mock.calls if "/land/" in c.request.url.path]
+
+
+@pytest.mark.db
+async def test_linked_board_gets_watched(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    respx_mock.get(API).respond(200, json=adzuna_page(adzuna_job()))
+    mock_acme_board(respx_mock, [ACME_LISTING])
+
+    await ingest_then_run(committed, http, settings)
+
+    company, job = await acme(committed)
+    assert (job.ats_provider, job.ats_job_id) == (AtsProvider.GREENHOUSE, "9101")
+    assert job.apply_url == "https://boards.greenhouse.io/acme/jobs/9101"
+    assert job.fit_score == 0.8
+    assert (company.ats_provider, company.ats_slug) == (AtsProvider.GREENHOUSE, "acme")
+    assert (company.watched, company.watch_source) == (True, "adzuna")
+
+
+@pytest.mark.db
+async def test_a_company_the_user_unwatched_stays_unwatched(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    async with committed() as session, session.begin():
+        company = await upsert_company(session, "Acme")
+        company.watched = False
+        company.watch_source = "user"
+    respx_mock.get(API).respond(200, json=adzuna_page(adzuna_job()))
+    mock_acme_board(respx_mock, [ACME_LISTING])
+
+    await ingest_then_run(committed, http, settings)
+
+    company, job = await acme(committed)
+    assert job.ats_job_id == "9101"
+    assert (company.watched, company.watch_source) == (False, "user")
+
+
+@pytest.mark.db
+async def test_a_company_watched_for_another_reason_keeps_its_reason(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    async with committed() as session, session.begin():
+        company = await upsert_company(session, "Acme")
+        company.ats_provider, company.ats_slug = AtsProvider.GREENHOUSE, "acme"
+        company.watched = True
+        company.watch_source = "search"
+    respx_mock.get(API).respond(200, json=adzuna_page(adzuna_job()))
+    mock_acme_board(respx_mock, [ACME_LISTING])
+
+    await ingest_then_run(committed, http, settings)
+
+    company, job = await acme(committed)
+    assert job.ats_job_id == "9101"
+    assert (company.watched, company.watch_source) == (True, "search")
+
+
+@pytest.mark.db
+async def test_a_failed_query_does_not_stop_the_rest(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    prefs = Preferences(titles=["Data Analyst", "Buyer"], remote_ok=True)
+    respx_mock.get(API, params={"what": "Data Analyst"}).respond(401, json={"exception": "AUTH"})
+    respx_mock.get(API, params={"what": "Buyer"}).respond(
+        200, json=adzuna_page(adzuna_job(title="Buyer"))
+    )
+
+    result = await adzuna.ingest(committed, http, with_key(settings), prefs)
+
+    assert result == {"queries": 2, "failed": 1, "postings": 1}
+    async with committed() as session:
+        assert [j.title for j in await session.scalars(select(Job))] == ["Buyer"]

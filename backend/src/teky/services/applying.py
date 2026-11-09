@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import structlog
@@ -293,6 +294,9 @@ async def prepare_application(
         if app.status not in PREPARABLE:
             raise InvalidTransition(app.status, ApplicationStatus.PENDING_REVIEW)
         target = await _target(session, app, settings)
+        if _aggregator_only(target.url):
+            await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, NO_COMPANY_LINK)
+            return None
         earlier = await _human_answers(session, app.id)
 
     try:
@@ -362,6 +366,16 @@ async def prepare_application(
         await _settle(session, app, ApplicationStatus.PENDING_REVIEW)
         log.info("apply.prepared", application_id=str(app.id), adapter=prepared.adapter)
         return form
+
+
+NO_COMPANY_LINK = "No company application link yet"
+
+
+def _aggregator_only(url: str) -> bool:
+    # Adzuna's link only redirects to the real posting, and Teky never follows it; the job
+    # waits until ATS linking finds the company's own page.
+    host = urlsplit(url).hostname or ""
+    return "adzuna" in host.split(".")
 
 
 async def _moved_on(session: AsyncSession, app: Application, target: _Target) -> bool:

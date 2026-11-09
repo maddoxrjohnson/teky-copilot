@@ -38,6 +38,7 @@ def _first_sources() -> Select[uuid.UUID, JobSource, str]:
             "extension",
         ),
         (JobSourceRecord.source == JobSource.MANUAL, "manual"),
+        (JobSourceRecord.source == JobSource.ADZUNA, "adzuna"),
         else_="alert",
     )
     return (

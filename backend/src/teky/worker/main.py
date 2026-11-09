@@ -35,6 +35,7 @@ from teky.config import Settings, get_settings, secret_value
 from teky.db.session import create_engine, create_sessionmaker
 from teky.domain.state import InvalidTransition
 from teky.http import create_http_client
+from teky.ingest import adzuna
 from teky.ingest.gmail import GmailAuthError
 from teky.ingest.service import open_gmail
 from teky.ingest.tokens import TokenCipher, TokenStoreError
@@ -503,6 +504,21 @@ async def search_boards(ctx: dict[str, Any]) -> dict[str, int]:
     return {"found": len(boards), "added": added}
 
 
+async def poll_adzuna(ctx: dict[str, Any]) -> dict[str, int]:
+    settings = ctx["settings"]
+    if settings.demo:
+        return {}
+    prefs = _preferences(settings, "worker.adzuna_not_configured")
+    if prefs is None or not prefs.discovery.poll_boards:
+        return {}
+    if settings.adzuna_app_id is None or secret_value(settings.adzuna_app_key) is None:
+        log.info("worker.adzuna_no_key")
+        return {}
+    # New jobs wait unscored until the next ingest run, which links them to the company's ATS
+    # and scores them like an alert's.
+    return await adzuna.ingest(ctx["sessionmaker"], ctx["http"], settings, prefs)
+
+
 async def rescore_job(ctx: dict[str, Any], job_id: str) -> dict[str, Any]:
     settings = ctx["settings"]
     if (prefs := _preferences(settings, "worker.rescore_not_configured")) is None:
@@ -601,6 +617,7 @@ _DISCOVER_TIMEOUT = 900
 _POLL_TIMEOUT = 900
 # Every new board a search turns up is probed, at the polite request rate.
 _SEARCH_TIMEOUT = 1800
+_ADZUNA_TIMEOUT = 600
 
 
 class WorkerSettings:
@@ -640,6 +657,14 @@ class WorkerSettings:
             cron(import_outside_applications, minute=17, timeout=600, max_tries=1),
             # One try: a run cut short resumes with the oldest boards next hour anyway.
             cron(poll_boards, minute=41, timeout=_POLL_TIMEOUT, max_tries=1),
+            # One try, so a rerun never spends the Adzuna key's request allowance twice.
+            cron(
+                poll_adzuna,
+                hour=set(range(0, 24, 2)),
+                minute=23,
+                timeout=_ADZUNA_TIMEOUT,
+                max_tries=1,
+            ),
             # Weekly, to stay inside the Brave key's monthly quota; one try for the same reason.
             cron(
                 search_boards,

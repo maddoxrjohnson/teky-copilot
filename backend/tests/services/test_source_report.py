@@ -88,6 +88,7 @@ async def test_report_splits_board_poll_from_alert(db: AsyncSession) -> None:
     await add_job(db, THIS_WEEK, JobSource.GREENHOUSE, fit=0.0, raw={"via": "board_poll"})
     await add_job(db, THIS_WEEK, JobSource.GREENHOUSE, fit=0.8, raw={"via": "extension"})
     await add_job(db, THIS_WEEK, JobSource.LINKEDIN, fit=0.8)
+    await add_job(db, THIS_WEEK, JobSource.ADZUNA, fit=0.8, raw={"via": "adzuna"})
     # Polled after the alert: the job is new through the alert, not the poll.
     alerted = await add_job(db, THIS_WEEK, JobSource.INDEED, fit=0.8)
     await add_source(db, alerted, JobSource.GREENHOUSE, NOW, {"via": "board_poll"})
@@ -99,7 +100,8 @@ async def test_report_splits_board_poll_from_alert(db: AsyncSession) -> None:
     assert row(report, "2026-11-02", JobSource.GREENHOUSE, "extension").new_jobs == 1
     assert row(report, "2026-11-02", JobSource.LINKEDIN, "alert").new_jobs == 1
     assert row(report, "2026-11-02", JobSource.INDEED, "alert").new_jobs == 1
-    assert len(report) == 4
+    assert row(report, "2026-11-02", JobSource.ADZUNA, "adzuna").new_jobs == 1
+    assert len(report) == 5
 
 
 async def test_overlap_counts_alert_jobs_also_polled(db: AsyncSession) -> None:

@@ -24,7 +24,7 @@ from teky.apply.form import FormField
 from teky.apply.profile import load_profile
 from teky.apply.sheet import Answer, Documents, FileRef
 from teky.config import Settings
-from teky.db.models import Application, Notification, PreparedForm
+from teky.db.models import Application, Job, Notification, PreparedForm
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, NotificationKind, ReviewKind, ReviewStatus
 from teky.domain.state import InvalidTransition
@@ -312,6 +312,21 @@ async def test_copilot_applications_are_never_prepared(harness: Harness) -> None
     with pytest.raises(WrongChannel):
         await harness.prepare(app)
     assert harness.adapter.opened == []
+
+
+async def test_prepare_refuses_adzuna_only_job(harness: Harness) -> None:
+    app = await harness.application()
+    job = await harness.db.get_one(Job, app.job_id)
+    job.apply_url = "https://www.adzuna.com/land/ad/4851235501?se=abc&v=1"
+    await harness.db.flush()
+
+    assert await harness.prepare(app) is None
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == "No company application link yet"
+    # The browser never opened Adzuna's link.
+    assert harness.adapter.opened == []
+    assert harness.browser.workspaces == []
 
 
 async def test_only_a_tailored_or_reviewed_application_is_prepared(harness: Harness) -> None:

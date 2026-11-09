@@ -98,6 +98,11 @@ class Settings(BaseSettings):
     board_max_new_per_poll: int = Field(50, ge=1)
     # Polls in a row that fail before a board comes off the watchlist.
     board_max_failures: int = Field(5, ge=1)
+    # Adzuna's job search API, read every two hours; without both keys it's skipped.
+    adzuna_app_id: str | None = None
+    adzuna_app_key: SecretStr | None = None
+    adzuna_queries_per_run: int = Field(10, ge=0)
+    adzuna_country: str = "us"
 
     preferences_path: Path = REPO_ROOT / "preferences.yaml"
     # Must divide 60: the schedule is a set of minutes past each hour.

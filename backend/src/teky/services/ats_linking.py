@@ -152,8 +152,14 @@ class AtsLinker:
     async def link(
         self, session: AsyncSession, job: Job, lookup: Lookup
     ) -> tuple[Linked, AtsJob | None]:
+        unclaimed = job.company.watch_source is None
         if lookup.checked_at is not None:
             record_discovery(job.company, lookup.found, lookup.checked_at)
+        # A board found through an aggregator's job is watched under that name, unless someone
+        # already decided about the company.
+        if unclaimed and _only_from(job, JobSource.ADZUNA) and known_ats(job.company):
+            job.company.watched = True
+            job.company.watch_source = JobSource.ADZUNA.value
         # Linked by someone else while the lookup ran, so what it found is already moot.
         if lookup.payload is None or job.ats_job_id is not None:
             return Linked.UNMATCHED, None
@@ -207,6 +213,10 @@ class AtsLinker:
         except (httpx.HTTPError, RefusedHost) as exc:
             log.warning("ingest.description_failed", ats_job_id=match.job_id, error=str(exc))
             return match
+
+
+def _only_from(job: Job, source: JobSource) -> bool:
+    return bool(job.sources) and all(s.source is source for s in job.sources)
 
 
 def _guessed(job: Job) -> bool:

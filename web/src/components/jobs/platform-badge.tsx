@@ -14,6 +14,7 @@ const labels: Record<Platform, string> = {
   workday: "Workday",
   smartrecruiters: "SmartRecruiters",
   manual: "Manual",
+  adzuna: "Adzuna",
   other: "Other ATS",
 };
 
