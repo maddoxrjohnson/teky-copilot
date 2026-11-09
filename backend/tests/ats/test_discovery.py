@@ -524,6 +524,47 @@ async def test_when_no_board_lists_the_posting_the_one_hiring_nearby_wins(
     assert await discover_ats(http, "Lumen", postings=[alert]) == (AtsProvider.ASHBY, "lumen")
 
 
+async def test_an_empty_board_under_the_name_is_not_a_company_with_postings(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # A company hiring elsewhere isn't using a board that lists nothing at all.
+    respx_mock.get(f"{GREENHOUSE}/lumen").respond(200, json={"name": "Lumen"})
+    respx_mock.get(f"{GREENHOUSE}/lumen/jobs").respond(200, json={"jobs": []})
+    everything_else_misses(respx_mock)
+
+    alert = posting("Software Engineering Intern", "McLean, VA", company="Lumen")
+    assert await discover_ats(http, "Lumen", postings=[alert]) is None
+
+
+async def test_a_board_whose_listing_failed_to_load_is_still_kept(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{GREENHOUSE}/lumen").respond(200, json={"name": "Lumen"})
+    respx_mock.get(f"{GREENHOUSE}/lumen/jobs").respond(503)
+    everything_else_misses(respx_mock)
+
+    alert = posting("Software Engineering Intern", "McLean, VA", company="Lumen")
+    found = await discover_ats(http, "Lumen", postings=[alert])
+    assert found == (AtsProvider.GREENHOUSE, "lumen")
+
+
+async def test_a_searched_board_without_the_title_is_still_the_companys(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # Workday is only searched for the posting's title, so finding nothing says little.
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://www.initech.com/careers").respond(
+        200,
+        html='<a href="https://initech.wd5.myworkdayjobs.com/en-US/External/job/X_R1">Apply</a>',
+    )
+    respx_mock.post(WORKDAY_CXS).respond(200, json={"total": 0, "jobPostings": []})
+    everything_else_misses(respx_mock)
+
+    alert = posting("Data Analyst", company="Initech")
+    found = await discover_ats(http, "Initech", postings=[alert])
+    assert found == (AtsProvider.WORKDAY, "initech|wd5|External")
+
+
 async def test_a_guessed_careers_site_leads_to_workday(
     http: httpx.AsyncClient, respx_mock: respx.MockRouter
 ) -> None:

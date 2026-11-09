@@ -285,6 +285,7 @@ class _Search:
     best: Found | None = None
     _best_score: tuple[float, int] = (-1.0, 0)
     _seen: set[Found] = field(default_factory=set)
+    _unreadable: set[Found] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         self.fetcher = PageFetcher(self.http)
@@ -306,7 +307,10 @@ class _Search:
         # searching on would only cost more requests.
         if named and exact and self._hires_nearby(jobs):
             return found
-        if named:
+        # A full listing that's empty can't be the board of a company that's hiring. A searched
+        # board only came back empty for these titles, and one that failed to load could list
+        # anything, so neither is ruled out.
+        if named and (jobs or board.provider in SEARCHED or found in self._unreadable):
             # Two companies can share a name; the board hiring where the postings are wins.
             score = (self._place_score(jobs), len(jobs))
             if score > self._best_score:
@@ -384,8 +388,11 @@ class _Search:
                         self.http, board.provider, board.slug, search=search
                     )
                 except (httpx.HTTPError, RefusedHost, ValueError, KeyError, TypeError) as exc:
+                    # Not cached: the cache is shared across companies, and a failure read back
+                    # from it would look like an empty board.
                     log.info("ats.board_unreadable", board=board.slug, error=str(exc))
-                    self.fetched[key] = []
+                    self._unreadable.add((board.provider, board.slug))
+                    continue
             jobs += self.fetched[key]
         return jobs
 
