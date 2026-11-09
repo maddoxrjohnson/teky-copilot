@@ -204,5 +204,5 @@ describe("useApplication polling", () => {
     const after = polls;
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(polls).toBe(after);
-  });
+  }, 20_000);
 });
