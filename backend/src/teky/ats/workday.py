@@ -62,10 +62,13 @@ class Search(NamedTuple):
     jobs: list[AtsJob]
     # Workday's own count of matches, which can be more than the pages fetched.
     total: int
+    # Postings read, counting any skipped for having no path.
+    seen: int = 0
 
     @property
     def capped(self) -> bool:
-        return len(self.jobs) >= PAGE_SIZE * MAX_PAGES and self.total > len(self.jobs)
+        seen = max(self.seen, len(self.jobs))
+        return seen >= PAGE_SIZE * MAX_PAGES and self.total > seen
 
 
 async def fetch_jobs(
@@ -80,19 +83,22 @@ async def search_jobs(
     tenant = Tenant.parse(slug)
     now = now or datetime.now(UTC)
     jobs: list[AtsJob] = []
+    seen = 0
     total: int | None = None
     search = search_text(search)
     for _ in range(MAX_PAGES):
-        response = await _search(http, tenant, limit=PAGE_SIZE, offset=len(jobs), search=search)
+        response = await _search(http, tenant, limit=PAGE_SIZE, offset=seen, search=search)
         response.raise_for_status()
         page = response.json()
         # Workday only reports the total on the first page and sends 0 after that.
         total = page.get("total", 0) if total is None else total
         postings = page.get("jobPostings") or []
-        jobs.extend(_job(tenant, item, now) for item in postings)
-        if not postings or len(jobs) >= total:
+        seen += len(postings)
+        # A posting without a path can't be linked to, and shouldn't fail the whole board.
+        jobs.extend(_job(tenant, item, now) for item in postings if item.get("externalPath"))
+        if not postings or seen >= total:
             break
-    return Search(jobs, total or 0)
+    return Search(jobs, total or 0, seen)
 
 
 async def _search(

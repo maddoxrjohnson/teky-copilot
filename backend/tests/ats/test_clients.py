@@ -206,6 +206,27 @@ async def test_workday_pages_using_the_first_total(
     assert [json.loads(c.request.content)["offset"] for c in route.calls] == [0, 20]
 
 
+async def test_workday_skips_a_posting_without_a_path(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # Accenture's board once sent one posting with no externalPath, which failed the whole poll.
+    first = [{"title": f"Role {i}", "externalPath": f"/job/X/Role_R{i}"} for i in range(19)]
+    first.append({"title": "Role 19", "postedOn": "Posted Today"})
+    last = [{"title": "Role 20", "externalPath": "/job/X/Role_R20"}]
+    route = respx_mock.post(
+        "https://initech.wd5.myworkdayjobs.com/wday/cxs/initech/External/jobs"
+    ).mock(
+        side_effect=[
+            httpx.Response(200, json={"total": 21, "jobPostings": first}),
+            httpx.Response(200, json={"total": 0, "jobPostings": last}),
+        ]
+    )
+    jobs = await fetch_jobs(http, AtsProvider.WORKDAY, "initech|wd5|External")
+
+    assert [j.title for j in jobs] == [*(f"Role {i}" for i in range(19)), "Role 20"]
+    assert [json.loads(c.request.content)["offset"] for c in route.calls] == [0, 20]
+
+
 async def test_workday_search_reports_when_pages_ran_out(
     http: httpx.AsyncClient, respx_mock: respx.MockRouter
 ) -> None:
