@@ -351,7 +351,7 @@ keeps the worker from starting a browser, and forces dry run on after every othe
 | HTTP host denylist         | `http.py` `PoliteTransport`                                    | any backend request (or redirect) to LinkedIn, Handshake, Indeed or Hiring Cafe    |
 | Browser DNS block          | `apply/browser.py` `--host-resolver-rules`                     | Chromium-internal redirects to those hosts, which skip Playwright routes           |
 | Browser route block        | `apply/browser.py` `_Guard`                                    | page requests to those hosts; service workers are disabled so they can't bypass it |
-| Discovery and fetch checks | `ats/discovery.py`, `network/fetch.py`, `services/contacts.py` | following a denylisted link found on a careers or team page                        |
+| Discovery and fetch checks | `ats/discovery/`, `network/fetch.py`, `services/contacts.py` | following a denylisted link found on a careers or team page                        |
 | Copilot is user-driven     | `extension/src/popup`, `extension/src/page`                    | any action without a click; never clicks submit, next or send                      |
 | Review gate                | `domain/applications.py`, `services/workflow.py`               | reaching `approved` without a review                                               |
 | Refill check               | `services/applying.py` `_refill_problems`                      | submitting a form that differs from the approved one                               |

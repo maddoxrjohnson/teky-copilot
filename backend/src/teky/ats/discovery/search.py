@@ -1,23 +1,17 @@
 import asyncio
 import re
-from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
-from urllib.parse import unquote, urljoin
+from urllib.parse import urljoin
 
 import httpx
 import structlog
 from rapidfuzz import fuzz
-from selectolax.lexbor import LexborHTMLParser
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.ats import icims, successfactors, taleo
 from teky.ats.base import AtsJob, Board, BoardNotFound
-from teky.ats.clients import CLIENTS, SEARCHED, UNSUPPORTED, fetch_jobs
+from teky.ats.clients import CLIENTS, SEARCHED, fetch_jobs
+from teky.ats.discovery.detection import Found, _page_boards, career_links, detect_embedded_ats
 from teky.ats.resolver import location_agreement, resolve, same_city
-from teky.config import Settings
-from teky.db.models import Company
 from teky.domain.enums import AtsProvider
 from teky.domain.jobs import JobPosting, normalize_company_name
 from teky.http import RefusedHost, is_blocked_host
@@ -25,7 +19,7 @@ from teky.network.fetch import PageFetcher
 
 log = structlog.get_logger()
 
-Found = tuple[AtsProvider, str]
+
 # A board's listings by (provider, slug, search), shared with whoever resolves against it next.
 BoardJobs = dict[tuple[AtsProvider, str, str | None], list[AtsJob]]
 # A web search: the result URLs for a query. Only the URLs are used; none of them is opened.
@@ -40,48 +34,6 @@ ATS_SITES = (
     "taleo.net",
 )
 
-_SLUG = r"([A-Za-z0-9][A-Za-z0-9_.-]*)"
-_EMBEDS: tuple[tuple[AtsProvider, re.Pattern[str]], ...] = (
-    (
-        AtsProvider.GREENHOUSE,
-        re.compile(
-            r"(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io/embed/job_board(?:/js)?\?for=" + _SLUG
-        ),
-    ),
-    (
-        AtsProvider.GREENHOUSE,
-        re.compile(r"(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io/" + _SLUG),
-    ),
-    (AtsProvider.GREENHOUSE, re.compile(r"boards-api\.greenhouse\.io/v1/boards/" + _SLUG)),
-    (AtsProvider.LEVER, re.compile(r"jobs(?:\.eu)?\.lever\.co/" + _SLUG)),
-    (AtsProvider.ASHBY, re.compile(r"jobs\.ashbyhq\.com/" + _SLUG)),
-    (AtsProvider.ASHBY, re.compile(r"api\.ashbyhq\.com/posting-api/job-board/" + _SLUG)),
-    (AtsProvider.SMARTRECRUITERS, re.compile(r"(?:careers|jobs)\.smartrecruiters\.com/" + _SLUG)),
-)
-_WORKDAY = (
-    re.compile(r"([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/wday/cxs/[a-z0-9-]+/([A-Za-z0-9_-]+)"),
-    re.compile(
-        r"([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?(?!wday/)([A-Za-z0-9_-]+)"
-    ),
-)
-# Each iCIMS customer has its own host, like careers-acme.icims.com. Only job links count: its
-# pages also load from cdn02.icims.com and the like, more often than they link to jobs.
-_ICIMS = re.compile(
-    r"(?<![A-Za-z0-9-])([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\.icims\.com/jobs\b"
-)
-# A Taleo career section is <tenant>.taleo.net/careersection/<section>/<page>.ftl. The host
-# alone is the staff side, and other paths under /careersection/ are its API and sign-in.
-_TALEO = re.compile(
-    r"(?<![A-Za-z0-9.-])([A-Za-z0-9-]+)\.taleo\.net/careersection/([A-Za-z0-9_-]+)/[a-z]+\.ftl\b",
-    re.IGNORECASE,
-)
-_WORKDAY_SITE = re.compile(
-    r"(wd\d+)\.myworkdaysite\.com/(?:[a-z]{2}-[A-Z]{2}/)?recruiting/([a-z0-9-]+)/([A-Za-z0-9_-]+)"
-)
-# Path segments that show up after an ATS host without naming a board.
-_NOT_SLUGS = frozenset(
-    {"embed", "js", "api", "v1", "static", "assets", "favicon.ico", "oauth", "login"}
-)
 # Too generic on their own to trust a board that merely exists under that name.
 _GENERIC_WORDS = frozenset(
     {"the", "general", "american", "national", "united", "global", "first", "new", "data"}
@@ -95,8 +47,6 @@ _NAME_TAILS = frozenset(
 )  # fmt: skip
 _NAME_MATCH = 85
 _GUESS_NAME_MATCH = 90
-_CAREER_LINK = re.compile(r"\b(search|jobs?|careers?|openings|positions|opportunities)\b", re.I)
-_SEARCH_LINK = re.compile(r"search|results|all jobs|openings", re.I)
 _PHENOM = re.compile(r"phenompeople|phenom-?cdn|\bphApp\b")
 _FOLLOWED_LINKS = 3
 _SEARCHED_POSTINGS = 3
@@ -144,70 +94,6 @@ def _words(company_name: str) -> list[str]:
 def ats_search_query(title: str, company_name: str) -> str:
     sites = " OR ".join(f"site:{site}" for site in ATS_SITES)
     return f'"{title.replace(chr(34), "")}" "{company_name.replace(chr(34), "")}" ({sites})'
-
-
-def detect_embedded_ats(text: str) -> Found | None:
-    # Boards embedded through JSON config arrive with escaped slashes.
-    text = text.replace("\\/", "/")
-    hits: Counter[Found] = Counter()
-    for provider, pattern in _EMBEDS:
-        for match in pattern.findall(text):
-            slug = match.rstrip(".")
-            if slug.casefold() not in _NOT_SLUGS:
-                hits[(provider, slug)] += 1
-    for pattern in _WORKDAY:
-        for tenant, instance, site in pattern.findall(text):
-            if site.casefold() not in _NOT_SLUGS:
-                hits[(AtsProvider.WORKDAY, f"{tenant}|{instance}|{site}")] += 1
-    for instance, tenant, site in _WORKDAY_SITE.findall(text):
-        hits[(AtsProvider.WORKDAY, f"{tenant}|{instance}|{site}")] += 1
-    for label in _ICIMS.findall(text):
-        if not icims.is_vendor_label(label.casefold()):
-            hits[(AtsProvider.ICIMS, label.casefold())] += 1
-    if "taleo.net" in text:
-        # Employers often link only to the sign-in, which carries the section's address
-        # percent-encoded in its query.
-        for tenant, section in _TALEO.findall(unquote(text)):
-            if slug := taleo.slug_for(tenant, section):
-                hits[(AtsProvider.TALEO, slug)] += 1
-    return hits.most_common(1)[0][0] if hits else None
-
-
-def detect_page_ats(url: str, html: str) -> Found | None:
-    rmk, embedded = _page_boards(url, html)
-    return rmk or embedded
-
-
-def _page_boards(url: str, html: str) -> tuple[Found | None, Found | None]:
-    # A SuccessFactors career site is on the employer's own host, so the page that was read is
-    # the board; nothing in its text names it.
-    host = successfactors.site_host(url, html)
-    rmk = (AtsProvider.SUCCESSFACTORS, host) if host else None
-    return rmk, detect_embedded_ats(f"{url}\n{html}")
-
-
-# Links on the same site that may lead to the listings, job searches first.
-def career_links(html: str, base_url: str) -> list[str]:
-    base = httpx.URL(base_url)
-    site = ".".join(base.host.split(".")[-2:])
-    ranked: list[tuple[int, str]] = []
-    for anchor in LexborHTMLParser(html).css("a[href]"):
-        text = " ".join(anchor.text(deep=True).split())
-        try:
-            url = httpx.URL(urljoin(base_url, anchor.attributes.get("href") or ""))
-        except httpx.InvalidURL:
-            continue
-        if url.scheme not in ("http", "https") or is_blocked_host(url.host):
-            continue
-        if url.host != site and not url.host.endswith(f".{site}"):
-            continue
-        if not (_CAREER_LINK.search(text) or _CAREER_LINK.search(url.path.replace("-", " "))):
-            continue
-        rank = 0 if _SEARCH_LINK.search(f"{text} {url.path}") else 1
-        ranked.append((rank, str(url.copy_with(fragment=None))))
-    ranked.sort(key=lambda pair: pair[0])
-    here = base_url.rstrip("/")
-    return [u for u in dict.fromkeys(u for _, u in ranked) if u.rstrip("/") != here]
 
 
 # Where the company's careers site may be, each with whether it's surely theirs.
@@ -469,57 +355,6 @@ class _Search:
             ),
             default=0.0,
         )
-
-
-async def discover_company_ats(
-    session: AsyncSession,
-    http: httpx.AsyncClient,
-    company: Company,
-    *,
-    settings: Settings,
-    now: datetime | None = None,
-    postings: Sequence[JobPosting] = (),
-) -> Found | None:
-    now = now or datetime.now(UTC)
-    if not discovery_due(company, settings=settings, now=now):
-        return known_ats(company)
-    found = await discover_ats(
-        http,
-        company.name,
-        company.careers_url,
-        prefer=company.ats_provider,
-        domain=company.domain,
-        postings=postings,
-        threshold=settings.ats_match_threshold,
-    )
-    record_discovery(company, found, now)
-    await session.flush()
-    return found
-
-
-def known_ats(company: Company) -> Found | None:
-    provider = company.ats_provider
-    if provider is not None and provider not in UNSUPPORTED and company.ats_slug:
-        return provider, company.ats_slug
-    return None
-
-
-def discovery_due(company: Company, *, settings: Settings, now: datetime) -> bool:
-    if known_ats(company) is not None:
-        return False
-    recheck = timedelta(days=settings.ats_recheck_after_days)
-    return company.ats_checked_at is None or now - company.ats_checked_at >= recheck
-
-
-def record_discovery(company: Company, found: Found | None, now: datetime) -> None:
-    company.ats_checked_at = now
-    if found is not None:
-        company.ats_provider, company.ats_slug = found
-        # What the user chose, on or off, sticks even when its board is found again.
-        if company.watch_source != "user":
-            company.watched = True
-            company.watch_source = "discovered"
-    log.info("ats.discovered", company=company.name, found=found)
 
 
 async def probe_found(http: httpx.AsyncClient, found: Found) -> Board | None:
