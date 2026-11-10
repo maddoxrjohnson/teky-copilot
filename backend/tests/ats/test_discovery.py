@@ -5,7 +5,7 @@ import pytest
 import respx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.ats import discover_ats, discover_company_ats, slug_candidates
+from teky.ats import discover_ats, discover_company_ats, slug_candidates, taleo
 from teky.ats.discovery import (
     career_links,
     careers_pages,
@@ -1022,3 +1022,35 @@ def test_record_discovery_keeps_user_watch_source() -> None:
     record_discovery(company, (AtsProvider.GREENHOUSE, "lumen"), NOW)
     assert company.watched is True
     assert company.watch_source == "user"
+
+
+async def test_a_taleo_board_is_read_through_one_site_per_discovery(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    host = "https://texashealth.taleo.net"
+    robots = respx_mock.get(f"{host}/robots.txt").respond(404)
+    section = respx_mock.get(f"{host}/careersection/ex3/jobsearch.ftl")
+    section.respond(200, html=taleo_page("thr-jobsearch.html"))
+    searches = respx_mock.post(f"{host}/careersection/rest/jobboard/searchjobs")
+    searches.respond(200, json=fixture("taleo/thr-search-all.json"))
+    robots_allow_all(respx_mock)
+    everything_else_misses(respx_mock)
+
+    async def search(query: str) -> list[str]:
+        return [f"{host}/careersection/ex3/jobdetail.ftl?job=26012027"]
+
+    alerts = [
+        posting(title, "Arlington, TX", company="Texas Health Resources")
+        for title in (
+            "Talent Management Systems Support Specialist - LMS",
+            "Housekeeper PRN",
+            "Speech Language Pathologist - PRN",
+        )
+    ]
+    found = await discover_ats(http, "Zzyzx Health", postings=alerts, web_search=search)
+
+    assert found == (AtsProvider.TALEO, "texashealth|ex3")
+    assert searches.call_count == 3 * taleo.MAX_PAGES
+    # The probe and the three searches share the board's robots.txt and its section page.
+    assert robots.call_count == 1
+    assert section.call_count == 1

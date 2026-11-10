@@ -81,8 +81,8 @@ class Site(SitemapSite):
         return await self.get("/jobs/search", params)
 
 
-async def probe(http: httpx.AsyncClient, slug: str) -> Board | None:
-    response = await Site(http, slug).search_page(None, 0)
+async def probe(http: httpx.AsyncClient, slug: str, *, site: Site | None = None) -> Board | None:
+    response = await (site or Site(http, slug)).search_page(None, 0)
     # Unknown tenants answer 404 "gone: <host>".
     if response.status_code in (404, 410):
         return None

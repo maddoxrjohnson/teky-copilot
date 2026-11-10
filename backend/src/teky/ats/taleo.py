@@ -120,16 +120,16 @@ class Site(CareerSite):
         if response.is_redirect or response.status_code in (404, 410):
             return None
         response.raise_for_status()
+        if number := _PORTAL.search(response.text):
+            self._portal = number.group(1)
         return response.text
 
     async def portal(self) -> str:
         # The search is addressed by the section's portal number, which only its page gives.
         if self._portal is None:
-            html = await self.section_page()
-            number = _PORTAL.search(html) if html else None
-            if number is None:
-                raise BoardNotFound(f"taleo section {self.slug} doesn't list jobs")
-            self._portal = number.group(1)
+            await self.section_page()
+        if self._portal is None:
+            raise BoardNotFound(f"taleo section {self.slug} doesn't list jobs")
         return self._portal
 
     async def search_page(self, search: str | None, page: int) -> httpx.Response:
@@ -152,8 +152,8 @@ class Site(CareerSite):
         return str(httpx.URL(path, params={"job": number, "lang": "en"}))
 
 
-async def probe(http: httpx.AsyncClient, slug: str) -> Board | None:
-    html = await Site(http, slug).section_page()
+async def probe(http: httpx.AsyncClient, slug: str, *, site: Site | None = None) -> Board | None:
+    html = await (site or Site(http, slug)).section_page()
     if html is None or _PORTAL.search(html) is None:
         return None
     # The first <title> is always "Job Search"; the second is what the tenant called its site,
@@ -167,9 +167,9 @@ async def probe(http: httpx.AsyncClient, slug: str) -> Board | None:
 
 
 async def fetch_jobs(
-    http: httpx.AsyncClient, slug: str, *, search: str | None = None
+    http: httpx.AsyncClient, slug: str, *, search: str | None = None, site: Site | None = None
 ) -> list[AtsJob]:
-    return (await search_jobs(http, slug, search=search)).jobs
+    return (await search_jobs(http, slug, search=search, site=site)).jobs
 
 
 async def search_jobs(

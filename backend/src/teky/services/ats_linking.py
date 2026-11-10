@@ -16,13 +16,11 @@ from teky.ats import (
     WebSearch,
     discover_ats,
     discovery_due,
-    fetch_jobs,
     known_ats,
     record_discovery,
     resolve,
-    with_description,
 )
-from teky.ats.clients import SEARCHED, UNSUPPORTED
+from teky.ats.clients import SEARCHED, UNSUPPORTED, Visits
 from teky.config import Settings, secret_value
 from teky.db.models import Application, Job, JobSourceRecord
 from teky.domain.enums import AtsProvider, DescriptionSource, EntityType, JobSource
@@ -73,6 +71,7 @@ class AtsLinker:
         self.http = http
         self.settings = settings
         self.boards: dict[BoardKey, list[AtsJob]] = {}
+        self.visits = Visits(http)
         # Per company, so its other jobs this run don't each search the web for its board.
         self.discovered: dict[uuid.UUID, Found | None] = {}
         self.web_searches_left = settings.ats_web_searches_per_run
@@ -105,6 +104,7 @@ class AtsLinker:
                     threshold=self.settings.ats_match_threshold,
                     fetched=self.boards,
                     web_search=self._web_search(),
+                    visits=self.visits,
                 )
             found = lookup.found = self.discovered[company.id]
         else:
@@ -201,7 +201,7 @@ class AtsLinker:
         key = (provider, slug, search)
         if key not in self.boards:
             try:
-                self.boards[key] = await fetch_jobs(self.http, provider, slug, search=search)
+                self.boards[key] = await self.visits.jobs(provider, slug, search=search)
             except Exception as exc:
                 # Treated as no match: the job still goes through the platform, it just isn't
                 # linked to the ATS. Cached so a broken board costs one request per run.
@@ -211,7 +211,7 @@ class AtsLinker:
 
     async def _described(self, match: AtsJob) -> AtsJob:
         try:
-            return await with_description(self.http, match)
+            return await self.visits.described(match)
         except (httpx.HTTPError, RefusedHost) as exc:
             log.warning("ingest.description_failed", ats_job_id=match.job_id, error=str(exc))
             return match

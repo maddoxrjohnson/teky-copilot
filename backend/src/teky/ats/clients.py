@@ -30,6 +30,23 @@ class JobsFetcher(Protocol):
     ) -> Awaitable[list[AtsJob]]: ...
 
 
+class _SiteProbe[S](Protocol):
+    def __call__(
+        self, http: httpx.AsyncClient, slug: str, *, site: S | None = None
+    ) -> Awaitable[Board | None]: ...
+
+
+class _SiteJobs[S](Protocol):
+    def __call__(
+        self,
+        http: httpx.AsyncClient,
+        slug: str,
+        *,
+        search: str | None = None,
+        site: S | None = None,
+    ) -> Awaitable[list[AtsJob]]: ...
+
+
 class _SiteSearch[S](Protocol):
     def __call__(
         self,
@@ -57,6 +74,17 @@ class Poll:
 PollStarter = Callable[[httpx.AsyncClient, str], Poll]
 
 
+# A board on a career site for the length of one run of discovery and linking.
+@dataclass(frozen=True)
+class Visit:
+    probe: Callable[[], Awaitable[Board | None]]
+    jobs: Callable[[str | None], Awaitable[list[AtsJob]]]
+    details: Callable[[AtsJob], Awaitable[AtsJob]]
+
+
+VisitStarter = Callable[[httpx.AsyncClient, str], Visit]
+
+
 @dataclass(frozen=True)
 class Client:
     probe: Prober
@@ -67,6 +95,8 @@ class Client:
     board: BoardLister | None = None
     # Only for boards whose listing leaves the description out.
     details: Describer | None = None
+    # Only for boards on a career site, whose robots.txt would otherwise be read per call.
+    visit: VisitStarter | None = None
     # Whether a board's address can be guessed from the company's name alone.
     guessed: bool = False
     # Where the provider hosts its boards, for a web search limited to them.
@@ -83,6 +113,23 @@ def _on_site[S](
         site = make(http, slug)
         return Poll(
             lambda query, now: search(http, slug, search=query, site=site),
+            lambda job: details(http, job, site=site),
+        )
+
+    return start
+
+
+def _visiting[S](
+    make: Callable[[httpx.AsyncClient, str], S],
+    probe: _SiteProbe[S],
+    jobs: _SiteJobs[S],
+    details: _SiteDetails[S],
+) -> VisitStarter:
+    def start(http: httpx.AsyncClient, slug: str) -> Visit:
+        site = make(http, slug)
+        return Visit(
+            lambda: probe(http, slug, site=site),
+            lambda search: jobs(http, slug, search=search, site=site),
             lambda job: details(http, job, site=site),
         )
 
@@ -156,6 +203,7 @@ CLIENTS: dict[AtsProvider, Client] = {
         icims.fetch_jobs,
         poll=_on_site(icims.Site, icims.search_jobs, icims.fetch_details),
         details=icims.fetch_details,
+        visit=_visiting(icims.Site, icims.probe, icims.fetch_jobs, icims.fetch_details),
         search_domains=("icims.com",),
     ),
     AtsProvider.SUCCESSFACTORS: Client(
@@ -165,12 +213,19 @@ CLIENTS: dict[AtsProvider, Client] = {
             successfactors.Site, successfactors.search_jobs, successfactors.fetch_details
         ),
         details=successfactors.fetch_details,
+        visit=_visiting(
+            successfactors.Site,
+            successfactors.probe,
+            successfactors.fetch_jobs,
+            successfactors.fetch_details,
+        ),
     ),
     AtsProvider.TALEO: Client(
         taleo.probe,
         taleo.fetch_jobs,
         poll=_on_site(taleo.Site, taleo.search_jobs, taleo.fetch_details),
         details=taleo.fetch_details,
+        visit=_visiting(taleo.Site, taleo.probe, taleo.fetch_jobs, taleo.fetch_details),
         search_domains=("taleo.net",),
     ),
 }
@@ -203,3 +258,39 @@ async def with_description(http: httpx.AsyncClient, job: AtsJob) -> AtsJob:
     if job.description_text or client is None or client.details is None:
         return job
     return await client.details(http, job)
+
+
+class Visits:
+    """The boards of one run: each career site is made once, so its robots.txt is read once."""
+
+    def __init__(self, http: httpx.AsyncClient) -> None:
+        self.http = http
+        self._visits: dict[tuple[AtsProvider, str], Visit] = {}
+
+    def _visit(self, provider: AtsProvider, slug: str) -> Visit | None:
+        client = CLIENTS.get(provider)
+        if client is None or client.visit is None:
+            return None
+        key = (provider, slug)
+        if key not in self._visits:
+            self._visits[key] = client.visit(self.http, slug)
+        return self._visits[key]
+
+    async def probe(self, provider: AtsProvider, slug: str) -> Board | None:
+        if visit := self._visit(provider, slug):
+            return await visit.probe()
+        return await CLIENTS[provider].probe(self.http, slug)
+
+    async def jobs(
+        self, provider: AtsProvider, slug: str, *, search: str | None = None
+    ) -> list[AtsJob]:
+        if visit := self._visit(provider, slug):
+            return await visit.jobs(search)
+        return await fetch_jobs(self.http, provider, slug, search=search)
+
+    async def described(self, job: AtsJob) -> AtsJob:
+        if job.description_text:
+            return job
+        if visit := self._visit(job.provider, job.slug):
+            return await visit.details(job)
+        return await with_description(self.http, job)

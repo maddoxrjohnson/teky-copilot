@@ -9,7 +9,7 @@ import structlog
 from rapidfuzz import fuzz
 
 from teky.ats.base import AtsJob, Board, BoardNotFound
-from teky.ats.clients import CLIENTS, SEARCHED, fetch_jobs
+from teky.ats.clients import CLIENTS, SEARCHED, Visits
 from teky.ats.discovery.detection import Found, _page_boards, career_links, detect_embedded_ats
 from teky.ats.resolver import location_agreement, resolve, same_city
 from teky.domain.enums import AtsProvider
@@ -135,6 +135,7 @@ async def discover_ats(
     threshold: float | None = None,
     fetched: BoardJobs | None = None,
     web_search: WebSearch | None = None,
+    visits: Visits | None = None,
 ) -> Found | None:
     # Given some of the company's postings, a board that lists one of them wins over one that
     # only carries the company's name.
@@ -144,6 +145,7 @@ async def discover_ats(
         list(postings)[:_SEARCHED_POSTINGS],
         threshold=threshold,
         fetched={} if fetched is None else fetched,
+        visits=visits or Visits(http),
     )
     if careers_url and (found := await search.pages([(careers_url, True)])):
         return found
@@ -160,7 +162,7 @@ async def discover_ats(
     guesses += [(slug, False) for slug in slug_variants(company_name, domain)]
     for slug, exact in guesses:
         boards = await asyncio.gather(
-            *(probe_found(http, (provider, slug)) for provider in providers)
+            *(probe_found(http, (provider, slug), search.visits) for provider in providers)
         )
         for board in boards:
             if board is None:
@@ -196,6 +198,7 @@ class _Search:
     postings: list[JobPosting]
     threshold: float | None
     fetched: BoardJobs
+    visits: Visits
     fetcher: PageFetcher = field(init=False)
     # The likeliest board that names the company without listing any of the postings.
     best: Found | None = None
@@ -236,7 +239,7 @@ class _Search:
     async def pages(self, starts: Sequence[tuple[str, bool]]) -> Found | None:
         for url, own in starts:
             async for provider, slug in self._site(url):
-                board = await probe_found(self.http, (provider, slug))
+                board = await probe_found(self.http, (provider, slug), self.visits)
                 if provider is AtsProvider.WORKDAY:
                     named = own or _tenant_named(slug, self.company_name)
                 else:
@@ -257,7 +260,7 @@ class _Search:
             hit = detect_embedded_ats(url)
             if hit is None:
                 continue
-            board = await probe_found(self.http, hit)
+            board = await probe_found(self.http, hit, self.visits)
             # A search result could be any company's board: it counts only if it lists the job.
             if board is not None and (found := await self.weigh(board, named=False)):
                 return found
@@ -306,8 +309,8 @@ class _Search:
             key = (board.provider, board.slug, search)
             if key not in self.fetched:
                 try:
-                    self.fetched[key] = await fetch_jobs(
-                        self.http, board.provider, board.slug, search=search
+                    self.fetched[key] = await self.visits.jobs(
+                        board.provider, board.slug, search=search
                     )
                 except (
                     httpx.HTTPError,
@@ -357,10 +360,12 @@ class _Search:
         )
 
 
-async def probe_found(http: httpx.AsyncClient, found: Found) -> Board | None:
+async def probe_found(
+    http: httpx.AsyncClient, found: Found, visits: Visits | None = None
+) -> Board | None:
     provider, slug = found
     try:
-        return await CLIENTS[provider].probe(http, slug)
+        return await (visits or Visits(http)).probe(provider, slug)
     # A 200 can still be a bot-challenge page or some other shape than the API's JSON.
     except (httpx.HTTPError, RefusedHost, ValueError, KeyError, TypeError, AttributeError) as exc:
         log.info("ats.probe_failed", provider=provider, slug=slug, error=str(exc))
