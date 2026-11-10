@@ -12,6 +12,7 @@ from teky.ats.base import (
     WORDS,
     AtsJob,
     Board,
+    checked_get,
     html_to_text,
     joined_place,
     search_sitemap,
@@ -20,8 +21,8 @@ from teky.ats.base import (
 )
 from teky.ats.base import Search as Search  # noqa: PLC0414 (re-exported)
 from teky.domain.enums import AtsProvider, Workplace
-from teky.http import BlockedHostError, RefusedHost, is_blocked_host
-from teky.network.fetch import MAX_REDIRECTS, PageFetcher
+from teky.http import is_blocked_host
+from teky.network.fetch import PageFetcher
 
 log = structlog.get_logger()
 
@@ -72,6 +73,14 @@ def site_host(url: str, html: str) -> str | None:
     return host
 
 
+def _gone(asked: httpx.URL, response: httpx.Response, target: httpx.URL) -> httpx.Response | None:
+    # A job that's gone redirects to an error page (which robots.txt disallows anyway)
+    # instead of answering 404.
+    if target.path.startswith("/errorpage"):
+        return httpx.Response(404, request=response.request)
+    return None
+
+
 class Site:
     """One board for the length of a poll: its robots.txt and sitemap are read once."""
 
@@ -86,22 +95,7 @@ class Site:
 
     async def get(self, path: str, params: dict[str, str] | None = None) -> httpx.Response:
         url = httpx.URL(f"{self.origin}{path}", params=params)
-        # Redirects are followed by hand so every hop is asked about before it's requested.
-        for _ in range(MAX_REDIRECTS + 1):
-            if is_blocked_host(url.host):
-                raise BlockedHostError(url.host)
-            if not await self.robots.allowed(url):
-                raise RefusedHost(url.host, "robots.txt disallows it")
-            response = await self.http.get(url, follow_redirects=False)
-            location = response.headers.get("location")
-            if not response.is_redirect or not location:
-                return response
-            url = url.join(location)
-            # A job that's gone redirects to an error page (which robots.txt disallows anyway)
-            # instead of answering 404.
-            if url.path.startswith("/errorpage"):
-                return httpx.Response(404, request=response.request)
-        raise RefusedHost(url.host, "too many redirects")
+        return await checked_get(self.http, self.robots, url, on_redirect=_gone)
 
     async def sitemap(self) -> list[AtsJob]:
         if self._sitemap is None:

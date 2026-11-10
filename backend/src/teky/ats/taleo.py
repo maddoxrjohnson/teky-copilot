@@ -15,6 +15,8 @@ from teky.ats.base import (
     AtsJob,
     Board,
     BoardNotFound,
+    check_url,
+    checked_get,
     html_to_text,
     parse_timestamp,
     search_text,
@@ -22,8 +24,7 @@ from teky.ats.base import (
 )
 from teky.ats.base import Search as Search  # noqa: PLC0414 (re-exported)
 from teky.domain.enums import AtsProvider, Workplace
-from teky.http import BlockedHostError, RefusedHost, is_blocked_host
-from teky.network.fetch import MAX_REDIRECTS, PageFetcher
+from teky.network.fetch import PageFetcher
 
 log = structlog.get_logger()
 
@@ -89,6 +90,16 @@ def parse_slug(slug: str) -> tuple[str, str]:
     return tenant, section
 
 
+def _elsewhere(
+    asked: httpx.URL, response: httpx.Response, target: httpx.URL
+) -> httpx.Response | None:
+    # A page that sends people anywhere else (the employer's own site, a sign-in) has
+    # answered already: the redirect is handed back and never followed.
+    if target.host != asked.host or target.path != asked.path:
+        return response
+    return None
+
+
 class Site:
     """One board for the length of a poll: its robots.txt and portal number are read once."""
 
@@ -100,12 +111,6 @@ class Site:
         self.robots = PageFetcher(http)
         self._portal: str | None = None
 
-    async def _ask(self, url: httpx.URL) -> None:
-        if is_blocked_host(url.host):
-            raise BlockedHostError(url.host)
-        if not await self.robots.allowed(url):
-            raise RefusedHost(url.host, "robots.txt disallows it")
-
     async def get(
         self,
         path: str,
@@ -114,19 +119,9 @@ class Site:
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         url = httpx.URL(f"{self.origin}{path}", params=params)
-        for _ in range(MAX_REDIRECTS + 1):
-            await self._ask(url)
-            response = await self.http.get(url, follow_redirects=False, headers=headers)
-            location = response.headers.get("location")
-            if not response.is_redirect or not location:
-                return response
-            target = url.join(location)
-            # A page that sends people anywhere else (the employer's own site, a sign-in) has
-            # answered already: the redirect is handed back and never followed.
-            if target.host != url.host or target.path != url.path:
-                return response
-            url = target
-        raise RefusedHost(url.host, "too many redirects")
+        return await checked_get(
+            self.http, self.robots, url, headers=headers, on_redirect=_elsewhere
+        )
 
     async def section_page(self) -> str | None:
         # A section that doesn't list jobs redirects with a body that doesn't match its
@@ -156,7 +151,7 @@ class Site:
             f"{self.origin}/careersection/rest/jobboard/searchjobs",
             params={"lang": "en", "portal": await self.portal()},
         )
-        await self._ask(url)
+        await check_url(self.robots, url)
         body = {
             # The multi-line layout is the tenant's own and can leave the posting date out.
             "multilineEnabled": False,

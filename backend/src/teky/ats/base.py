@@ -1,4 +1,5 @@
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html import unescape
@@ -6,9 +7,12 @@ from html.parser import HTMLParser
 from typing import Any, NamedTuple, Protocol
 from urllib.parse import unquote
 
+import httpx
 import structlog
 
 from teky.domain.enums import AtsProvider, Workplace
+from teky.http import BlockedHostError, RefusedHost, is_blocked_host
+from teky.network.fetch import MAX_REDIRECTS, PageFetcher
 
 log = structlog.get_logger()
 
@@ -52,6 +56,11 @@ class Search(NamedTuple):
     jobs: list[AtsJob]
     # Pages or sitemap entries were left unread.
     capped: bool
+
+
+# Given the address asked, its redirect and where that points: the response to stop with, or
+# None to follow it.
+OnRedirect = Callable[[httpx.URL, httpx.Response, httpx.URL], httpx.Response | None]
 
 
 class _Sitemapped(Protocol):
@@ -149,6 +158,37 @@ def joined_place(city: str | None, region: str | None, country: str | None) -> s
     if country in HOME_COUNTRIES:
         country = None
     return ", ".join(part for part in (city, region, country) if part) or None
+
+
+async def check_url(robots: PageFetcher, url: httpx.URL) -> None:
+    if is_blocked_host(url.host):
+        raise BlockedHostError(url.host)
+    if not await robots.allowed(url):
+        raise RefusedHost(url.host, "robots.txt disallows it")
+
+
+async def checked_get(
+    http: httpx.AsyncClient,
+    robots: PageFetcher,
+    url: httpx.URL,
+    *,
+    headers: dict[str, str] | None = None,
+    on_redirect: OnRedirect | None = None,
+) -> httpx.Response:
+    # Redirects are followed by hand so every hop is asked about before it's requested.
+    for _ in range(MAX_REDIRECTS + 1):
+        await check_url(robots, url)
+        response = await http.get(url, follow_redirects=False, headers=headers)
+        location = response.headers.get("location")
+        if not response.is_redirect or not location:
+            return response
+        target = url.join(location)
+        if on_redirect is not None:
+            stopped = on_redirect(url, response, target)
+            if stopped is not None:
+                return stopped
+        url = target
+    raise RefusedHost(url.host, "too many redirects")
 
 
 async def search_sitemap(
