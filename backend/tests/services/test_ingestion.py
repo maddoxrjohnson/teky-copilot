@@ -864,12 +864,14 @@ def lukewarm(call: LLMCall) -> FitScore:
     return FitScore(score=0.3, reasons=["a stretch"])
 
 
-async def send(committed: async_sessionmaker[AsyncSession], listing: Listing) -> Job:
+async def send(
+    committed: async_sessionmaker[AsyncSession], http: httpx.AsyncClient, listing: Listing
+) -> Job:
     async with committed() as session, session.begin():
         pairing = await session.scalar(select(CopilotPairing))
         if pairing is None:
             pairing, _ = await create_pairing(session, "test")
-        sent = await send_listing(session, listing, pairing_id=pairing.id)
+        sent = await send_listing(session, http, listing, pairing_id=pairing.id)
     return sent.job
 
 
@@ -913,7 +915,7 @@ async def test_a_job_the_user_sent_is_applied_to_even_under_the_bar(
     settings: Settings,
     master: MasterResume,
 ) -> None:
-    job = await send(committed, from_linkedin())
+    job = await send(committed, http, from_linkedin())
 
     report = await rescore_sent(committed, http, job, settings=settings, master=master)
 
@@ -944,7 +946,7 @@ async def test_the_apply_page_the_user_sends_puts_the_job_on_its_ats(
     settings: Settings,
     master: MasterResume,
 ) -> None:
-    job = await send(committed, from_linkedin())
+    job = await send(committed, http, from_linkedin())
     await rescore_sent(committed, http, job, settings=settings, master=master)
     # The user clicks Apply on LinkedIn and sends the company's page it opens.
     page = Listing(
@@ -952,7 +954,7 @@ async def test_the_apply_page_the_user_sends_puts_the_job_on_its_ats(
         title="Software Engineer, Platform",
         job_id=job.id,
     )
-    await send(committed, page)
+    await send(committed, http, page)
 
     report = await rescore_sent(committed, http, job, settings=settings, master=master)
 
@@ -970,3 +972,45 @@ async def test_the_apply_page_the_user_sends_puts_the_job_on_its_ats(
     calls = len(ats.calls)
     again = await rescore_sent(committed, http, job, settings=settings, master=master)
     assert (again.counts.jobs_considered, len(ats.calls)) == (0, calls)
+
+
+async def company_of(committed: async_sessionmaker[AsyncSession], job: Job) -> Company:
+    async with committed() as session:
+        return await session.get_one(Company, job.company_id)
+
+
+async def test_an_apply_page_on_a_board_that_does_not_exist_is_only_a_place_to_look(
+    committed: async_sessionmaker[AsyncSession], http: httpx.AsyncClient, ats: respx.MockRouter
+) -> None:
+    job = await send(committed, http, from_linkedin())
+    page = "https://boards.greenhouse.io/northwind-gone/jobs/7001"
+
+    await send(committed, http, Listing(url=page, title=job.title, job_id=job.id))
+
+    company = await company_of(committed, job)
+    assert (company.ats_provider, company.ats_slug) == (None, None)
+    assert (company.careers_url, company.ats_checked_at) == (page, None)
+    async with committed() as session:
+        linked = await session.scalar(select(Event).where(Event.kind == "apply_page_linked"))
+    assert linked is not None
+    assert linked.payload["board"] is None
+
+
+async def test_an_apply_page_on_a_taleo_section_that_sends_its_search_away_is_not_a_board(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+) -> None:
+    section = "https://northwind.taleo.net/careersection/external"
+    respx_mock.get(f"{section}/jobsearch.ftl").respond(
+        302, headers={"location": "/careersection/external/mysubmissions.ftl?lang=en"}
+    )
+    respx_mock.route().respond(404)
+    job = await send(committed, http, from_linkedin())
+    page = f"{section}/jobdetail.ftl?job=4410"
+
+    await send(committed, http, Listing(url=page, title=job.title, job_id=job.id))
+
+    company = await company_of(committed, job)
+    assert (company.ats_provider, company.ats_slug) == (None, None)
+    assert company.careers_url == page

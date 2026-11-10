@@ -89,12 +89,13 @@ async def test_sync_watches_known_company_without_watch_source(
 
 
 async def test_careers_url_overrides_stale_slug(
-    db: AsyncSession, http: httpx.AsyncClient, settings: Settings
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
 ) -> None:
     company = await upsert_company(
         db, "Acme Robotics", ats_provider=AtsProvider.GREENHOUSE, ats_slug="oldslug"
     )
     await db.flush()
+    mock_greenhouse_board(respx_mock, "acmerobotics", "Acme Robotics")
 
     await watch_company(
         db,
@@ -105,6 +106,21 @@ async def test_careers_url_overrides_stale_slug(
     )
 
     assert (company.ats_provider, company.ats_slug) == (AtsProvider.GREENHOUSE, "acmerobotics")
+
+
+async def test_careers_url_on_a_board_that_does_not_exist_is_not_trusted(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    respx_mock.get(url__startswith="https://api.smartrecruiters.com/").respond(
+        200, json={"totalFound": 0, "content": []}
+    )
+    respx_mock.route().respond(404)
+    gone = "https://boards.greenhouse.io/zzyzx-gone"
+
+    company = await watch_company(db, http, settings, name="Zzyzx Health", careers_url=gone)
+
+    assert (company.ats_provider, company.ats_slug) == (None, None)
+    assert (company.careers_url, company.watched) == (gone, True)
 
 
 async def test_careers_page_overrides_stale_slug(

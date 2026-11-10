@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 import pytest
+import respx
 from asgi_lifespan import LifespanManager
 from pydantic import BaseModel
 from sqlalchemy import func, select, text
@@ -47,6 +48,7 @@ from teky.services.applying import SubmitOutcome, due_for_submit, submit_applica
 from teky.services.events import record_event
 from teky.services.jobs import upsert_company, upsert_job_from_source
 from teky.services.workflow import resolve_review, transition_application
+from tests.api.test_watchlist import mock_greenhouse_board
 from tests.clients import client_with
 from tests.factories import DESCRIPTION, events_for, make_application, posting, reviews_for
 from tests.fakes import FakeQueue
@@ -581,8 +583,9 @@ class TestSendingAJobTekyLacks:
         assert len(await requests_for(db, ats.id)) == 1
 
     async def test_an_external_apply_link_on_the_page_points_teky_at_the_ats(
-        self, client: httpx.AsyncClient, db: AsyncSession, token: str
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str, respx_mock: respx.MockRouter
     ) -> None:
+        mock_greenhouse_board(respx_mock, "quillon", "Quillon")
         board = "https://job-boards.greenhouse.io/quillon/jobs/4400?gh_src=linkedin"
         apply = {"kind": "external", "url": board}
 

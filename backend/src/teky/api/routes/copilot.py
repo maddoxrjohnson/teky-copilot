@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 
-from teky.api.deps import LLMDep, QueueDep, SessionDep, SettingsDep
+from teky.api.deps import HttpDep, LLMDep, QueueDep, SessionDep, SettingsDep
 from teky.api.errors import get_or_404
 from teky.api.files import artifact_file
 from teky.api.schemas.common import ErrorBody
@@ -189,7 +189,7 @@ async def match_job(session: SessionDep, _: PairingDep, body: MatchRequest) -> J
     },
 )
 async def send_job(
-    session: SessionDep, queue: QueueDep, pairing: PairingDep, body: SentListing
+    session: SessionDep, http: HttpDep, queue: QueueDep, pairing: PairingDep, body: SentListing
 ) -> JobSent:
     """The page the user sent with one click. A board's listing makes the job if Teky didn't
     have it, then asks for an application, whatever its fit score. The company's apply page for
@@ -205,7 +205,7 @@ async def send_job(
         job_id=body.job_id,
         confirmed=body.confirmed,
     )
-    sent = await send_listing(session, listing, pairing_id=pairing.id)
+    sent = await send_listing(session, http, listing, pairing_id=pairing.id)
     job, application = sent.job, sent.application
     out = JobSent(
         outcome=sent.outcome,

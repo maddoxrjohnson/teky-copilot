@@ -14,13 +14,14 @@ from enum import StrEnum
 from typing import Any
 from urllib.parse import urlsplit
 
+import httpx
 from rapidfuzz import fuzz
 from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from teky.ats import known_ats
-from teky.ats.discovery import detect_embedded_ats
+from teky.ats.discovery import detect_embedded_ats, probe_found
 from teky.db.models import (
     Application,
     Company,
@@ -133,10 +134,12 @@ class Sent:
     application: Application | None = None
 
 
-async def send_listing(session: AsyncSession, listing: Listing, *, pairing_id: uuid.UUID) -> Sent:
+async def send_listing(
+    session: AsyncSession, http: httpx.AsyncClient, listing: Listing, *, pairing_id: uuid.UUID
+) -> Sent:
     if (key := _board_listing(listing.url)) is not None:
-        return await _from_board(session, listing, *key, pairing_id=pairing_id)
-    return await _from_apply_page(session, listing, pairing_id=pairing_id)
+        return await _from_board(session, http, listing, *key, pairing_id=pairing_id)
+    return await _from_apply_page(session, http, listing, pairing_id=pairing_id)
 
 
 async def _titled_by_extension(session: AsyncSession, job: Job | None) -> bool:
@@ -172,6 +175,7 @@ def outside_page(url: str | None) -> str | None:
 
 async def _from_board(
     session: AsyncSession,
+    http: httpx.AsyncClient,
     listing: Listing,
     source: JobSource,
     external_id: str,
@@ -217,7 +221,7 @@ async def _from_board(
         raise DescriptionRefused(f"job {job.id} is closed")
 
     if page is not None and job.ats_job_id is None:
-        await _link_apply_page(session, job, page, pairing_id=pairing_id)
+        await _link_apply_page(session, http, job, page, pairing_id=pairing_id)
     extra = {"pairing_id": str(pairing_id), "page_url": listing.url}
     saved = await _describe(session, job, listing.text, extra)
     application = await _holding(session, job)
@@ -240,7 +244,7 @@ async def _from_board(
 
 
 async def _from_apply_page(
-    session: AsyncSession, listing: Listing, *, pairing_id: uuid.UUID
+    session: AsyncSession, http: httpx.AsyncClient, listing: Listing, *, pairing_id: uuid.UUID
 ) -> Sent:
     page = outside_page(listing.url)
     if page is None:
@@ -252,7 +256,7 @@ async def _from_apply_page(
 
     # An ATS listing already found for the job says more than any page the user is on.
     if job.ats_job_id is None:
-        await _link_apply_page(session, job, page, pairing_id=pairing_id)
+        await _link_apply_page(session, http, job, page, pairing_id=pairing_id)
     extra = {"pairing_id": str(pairing_id), "page_url": page}
     saved = await _describe(session, job, listing.text, extra)
     application = await _holding(session, job)
@@ -316,7 +320,7 @@ def _sent_since(since: datetime) -> ColumnElement[bool]:
 
 
 async def _link_apply_page(
-    session: AsyncSession, job: Job, page: str, *, pairing_id: uuid.UUID
+    session: AsyncSession, http: httpx.AsyncClient, job: Job, page: str, *, pairing_id: uuid.UUID
 ) -> None:
     """The company's apply page for the job, to look for its ATS listing by. The next pass looks
     again even for a job it already looked up (see relink_due)."""
@@ -324,6 +328,10 @@ async def _link_apply_page(
     company = await session.get_one(Company, job.company_id)
     board = detect_embedded_ats(page)
     if known_ats(company) is None:
+        # An address can name a board that's gone or a section that lists nothing; pinned, it
+        # would stop the company's real board from ever being looked for.
+        if board is not None and await probe_found(http, board) is None:
+            board = None
         if board is not None:
             company.ats_provider, company.ats_slug = board
         else:

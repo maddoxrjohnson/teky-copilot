@@ -138,10 +138,10 @@ async def _board_from_careers_page(
     """The page the user pointed at beats whatever board was on file; the caller keeps the old one
     when none is found."""
     found = detect_embedded_ats(careers_url)
-    # A Taleo section may send its search to a sign-in or the employer's own site; the address
-    # is then only somewhere to start looking.
-    if found is not None and found[0] is AtsProvider.TALEO:
-        found = found if await probe_found(http, found) else None
+    # The address may name a board that's gone, and a Taleo section may send its search to a
+    # sign-in or the employer's own site; it is then only somewhere to start looking.
+    if found is not None and await probe_found(http, found) is None:
+        found = None
     if found is not None:
         record_discovery(company, found, datetime.now(UTC))
         await session.flush()
