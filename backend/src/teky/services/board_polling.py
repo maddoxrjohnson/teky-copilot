@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.ats import icims, successfactors, taleo, workday
 from teky.ats.base import AtsJob, BoardListing, BoardNotFound, search_text
-from teky.ats.clients import SEARCHED, fetch_board, with_description
+from teky.ats.clients import POLLED, SEARCHED, fetch_board, with_description
 from teky.config import Settings
 from teky.db.models import Application, Company, Event, Job
 from teky.domain.applications import ApplicationStatus
@@ -28,19 +28,7 @@ from teky.services.title_triage import triage_titles
 
 log = structlog.get_logger()
 
-# Workday, iCIMS, SuccessFactors and Taleo boards can hold thousands of jobs, so they are polled
-# by title search, not listed whole.
-POLLED = (
-    AtsProvider.GREENHOUSE,
-    AtsProvider.LEVER,
-    AtsProvider.ASHBY,
-    AtsProvider.SMARTRECRUITERS,
-    AtsProvider.WORKDAY,
-    AtsProvider.ICIMS,
-    AtsProvider.SUCCESSFACTORS,
-    AtsProvider.TALEO,
-)
-# Those boards are searched once per title or keyword; this bounds the requests to one host.
+# Searched boards get one search per title or keyword; this bounds the requests to one host.
 MAX_TITLE_SEARCHES = 8
 # A job gone from its board this many polls in a row is closed; one miss is often a flaky API.
 MISSES_TO_CLOSE = 2
