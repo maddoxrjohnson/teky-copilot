@@ -1,4 +1,3 @@
-from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -10,7 +9,6 @@ from teky.ats.discovery.detection import Found
 from teky.ats.discovery.search import discover_ats
 from teky.config import Settings
 from teky.db.models import Company
-from teky.domain.jobs import JobPosting
 
 log = structlog.get_logger()
 
@@ -22,7 +20,6 @@ async def discover_company_ats(
     *,
     settings: Settings,
     now: datetime | None = None,
-    postings: Sequence[JobPosting] = (),
 ) -> Found | None:
     now = now or datetime.now(UTC)
     if not discovery_due(company, settings=settings, now=now):
@@ -33,7 +30,6 @@ async def discover_company_ats(
         company.careers_url,
         prefer=company.ats_provider,
         domain=company.domain,
-        postings=postings,
         threshold=settings.ats_match_threshold,
     )
     record_discovery(company, found, now)

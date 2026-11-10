@@ -176,12 +176,6 @@ CLIENTS: dict[AtsProvider, Client] = {
 }
 
 POLLED = tuple(CLIENTS)
-# Every probe but Workday's, whose board address also needs its wdN instance and site.
-PROBES: dict[AtsProvider, Prober] = {
-    provider: client.probe
-    for provider, client in CLIENTS.items()
-    if provider is not AtsProvider.WORKDAY
-}
 # Boards Teky has no client for yet, which count as no known board at all.
 UNSUPPORTED = frozenset(AtsProvider).difference(CLIENTS)
 # Boards too big to list whole, so they are searched one title at a time.

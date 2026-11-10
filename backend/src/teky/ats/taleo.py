@@ -167,9 +167,9 @@ async def probe(http: httpx.AsyncClient, slug: str) -> Board | None:
 
 
 async def fetch_jobs(
-    http: httpx.AsyncClient, slug: str, *, search: str | None = None, site: Site | None = None
+    http: httpx.AsyncClient, slug: str, *, search: str | None = None
 ) -> list[AtsJob]:
-    return (await search_jobs(http, slug, search=search, site=site)).jobs
+    return (await search_jobs(http, slug, search=search)).jobs
 
 
 async def search_jobs(

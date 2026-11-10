@@ -22,7 +22,7 @@ from teky.ats import (
     workday,
 )
 from teky.ats.base import BoardNotFound
-from teky.ats.clients import PROBES, SEARCHED, fetch_board
+from teky.ats.clients import CLIENTS, SEARCHED, fetch_board
 from teky.ats.resolver import resolve
 from teky.domain.enums import AtsProvider, Workplace
 from teky.http import BlockedHostError, RefusedHost
@@ -501,7 +501,7 @@ async def test_providers_without_a_client_cannot_be_listed(http: httpx.AsyncClie
         await fetch_jobs(http, provider, "acme")
     with pytest.raises(ValueError, match="listed whole"):
         await fetch_board(http, provider, "acme")
-    assert provider not in PROBES
+    assert provider not in CLIENTS
 
 
 async def test_icims_redirect_to_a_disallowed_page_is_not_followed(
@@ -959,7 +959,7 @@ async def test_successfactors_probe(http: httpx.AsyncClient, respx_mock: respx.M
     )
     respx_mock.get("https://careers.acme.example/").respond(200, html="<h1>Careers</h1>")
 
-    assert await PROBES[AtsProvider.SUCCESSFACTORS](http, ORNL) == Board(
+    assert await CLIENTS[AtsProvider.SUCCESSFACTORS].probe(http, ORNL) == Board(
         AtsProvider.SUCCESSFACTORS, ORNL, "Oak Ridge National Laboratory"
     )
     assert await successfactors.probe(http, BCM) == Board(
@@ -1410,7 +1410,7 @@ async def test_taleo_probe(http: httpx.AsyncClient, respx_mock: respx.MockRouter
     taleo_site(respx_mock, TEXTRON_HOST, "textron", "textron-jobsearch.html")
     taleo_site(respx_mock, "https://massanf.taleo.net", "ex", "massanf-jobsearch.html")
 
-    assert await PROBES[AtsProvider.TALEO](http, THR) == Board(
+    assert await CLIENTS[AtsProvider.TALEO].probe(http, THR) == Board(
         AtsProvider.TALEO, THR, "Texas Health Resources"
     )
     # A site title is only a company name when it plainly is the tenant's: these two are

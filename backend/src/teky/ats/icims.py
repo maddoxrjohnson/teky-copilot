@@ -41,9 +41,7 @@ VENDOR_LABELS = frozenset(
 
 _CDN = re.compile(r"^cdn\d*$")
 _JOB_PATH = re.compile(r"/jobs/(\d+)/([^/?#]+)/job\b")
-_SITEMAP_ENTRY = re.compile(
-    r"<url>\s*<loc>([^<]+)</loc>\s*(?:<lastmod>([^<]+)</lastmod>)?", re.IGNORECASE
-)
+_SITEMAP_ENTRY = re.compile(r"<url>\s*<loc>([^<]+)</loc>", re.IGNORECASE)
 _LISTINGS_TITLE = "Job Listings at "
 _UNAVAILABLE = "UNAVAILABLE"
 
@@ -70,10 +68,7 @@ class Site(SitemapSite):
         return MAX_SITEMAP_BYTES
 
     def sitemap_jobs(self, xml: str) -> list[AtsJob]:
-        entries = (
-            job_from_url(self.slug, url.strip(), lastmod=lastmod or None)
-            for url, lastmod in _SITEMAP_ENTRY.findall(xml)
-        )
+        entries = (job_from_url(self.slug, url.strip()) for url in _SITEMAP_ENTRY.findall(xml))
         return [job for job in entries if job is not None]
 
     async def search_page(self, search: str | None, page: int) -> httpx.Response:
@@ -136,7 +131,7 @@ async def _from_sitemap(site: Site, search: str | None) -> Search:
     return await search_sitemap(site, search, limit=PAGE_SIZE * MAX_PAGES, event="icims.sitemap")
 
 
-def job_from_url(slug: str, url: str, *, lastmod: str | None = None) -> AtsJob | None:
+def job_from_url(slug: str, url: str) -> AtsJob | None:
     # Sitemap entries carry only the address; the title comes from its slug until the job's
     # own page is read.
     match = _JOB_PATH.search(url)
@@ -155,7 +150,7 @@ def job_from_url(slug: str, url: str, *, lastmod: str | None = None) -> AtsJob |
         description_text=None,
         apply_url=f"{origin(slug)}/jobs/{job_id}/{url_slug}/job",
         posted_at=None,
-        raw={"url_slug": url_slug, "lastmod": lastmod},
+        raw={"url_slug": url_slug},
     )
 
 
