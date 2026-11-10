@@ -1,0 +1,259 @@
+{
+  "items" : [ {
+    "SearchId" : 1,
+    "Keyword" : "software engineer",
+    "CorrectedKeyword" : null,
+    "UseExactKeywordFlag" : false,
+    "SuggestedKeyword" : null,
+    "ExecuteSpellCheckFlag" : true,
+    "Location" : null,
+    "LocationId" : null,
+    "Radius" : 0,
+    "RadiusUnit" : "MI",
+    "SelectedTitlesFacet" : null,
+    "SelectedCategoriesFacet" : null,
+    "SelectedPostingDatesFacet" : null,
+    "SelectedLocationsFacet" : null,
+    "LastSelectedFacet" : null,
+    "Facets" : "TITLES;LOCATIONS;LOCATION_LEVEL1;LOCATION_LEVEL2;LOCATION_LEVEL3;CATEGORIES;POSTING_DATES;WORK_LOCATIONS;FLEX_FIELDS;ORGANIZATIONS;WORKPLACE_TYPES",
+    "Offset" : 200,
+    "Limit" : 25,
+    "SortBy" : "POSTING_DATES_DESC",
+    "TotalJobsCount" : 97,
+    "Latitude" : null,
+    "Longitude" : null,
+    "SiteNumber" : "CX_2001",
+    "JobFamilyId" : null,
+    "PostingStartDate" : null,
+    "PostingEndDate" : null,
+    "SelectedWorkLocationsFacet" : null,
+    "RequisitionId" : null,
+    "CandidateNumber" : null,
+    "WorkLocationZipCode" : null,
+    "WorkLocationCountryCode" : null,
+    "SelectedFlexFieldsFacets" : null,
+    "OrganizationId" : null,
+    "SelectedOrganizationsFacet" : null,
+    "UserTargetFacetName" : null,
+    "UserTargetFacetInputTerm" : null,
+    "HotJobFlag" : null,
+    "WorkplaceType" : null,
+    "SelectedWorkplaceTypesFacet" : null,
+    "BotQRShortCode" : null,
+    "requisitionList" : [ ],
+    "categoriesFacet" : [ {
+      "Id" : 300000543304552,
+      "Name" : "Software Engineering",
+      "TotalCount" : 54
+    }, {
+      "Id" : 300000543304382,
+      "Name" : "Data Engineering",
+      "TotalCount" : 7
+    }, {
+      "Id" : 300000054362236,
+      "Name" : "Actuarial Pricing",
+      "TotalCount" : 6
+    }, {
+      "Id" : 300002311194326,
+      "Name" : "Analytics Engineering",
+      "TotalCount" : 6
+    }, {
+      "Id" : 300000054362261,
+      "Name" : "Infrastructure Engineering",
+      "TotalCount" : 5
+    }, {
+      "Id" : 300000888632804,
+      "Name" : "Infrastructure Operations",
+      "TotalCount" : 3
+    }, {
+      "Id" : 300000543304316,
+      "Name" : "Application Architecture",
+      "TotalCount" : 2
+    }, {
+      "Id" : 300000543304388,
+      "Name" : "Platform Engineering",
+      "TotalCount" : 2
+    }, {
+      "Id" : 300002311194338,
+      "Name" : "Data Science",
+      "TotalCount" : 2
+    }, {
+      "Id" : 300000054362140,
+      "Name" : "Underwriting",
+      "TotalCount" : 1
+    } ],
+    "locationsFacet" : [ {
+      "Id" : 300000000467203,
+      "Name" : "India",
+      "TotalCount" : 35
+    }, {
+      "Id" : 300000000467584,
+      "Name" : "United States",
+      "TotalCount" : 26
+    }, {
+      "Id" : 100000051386521,
+      "Name" : "Telangana, India",
+      "TotalCount" : 18
+    }, {
+      "Id" : 100000004469831,
+      "Name" : "NJ, United States",
+      "TotalCount" : 17
+    }, {
+      "Id" : 100000004469832,
+      "Name" : "PA, United States",
+      "TotalCount" : 17
+    }, {
+      "Id" : 100000051386506,
+      "Name" : "Karnataka, India",
+      "TotalCount" : 17
+    }, {
+      "Id" : 100000004525662,
+      "Name" : "Jersey City, NJ, United States",
+      "TotalCount" : 17
+    }, {
+      "Id" : 100000051401035,
+      "Name" : "Bangalore, Karnataka, India",
+      "TotalCount" : 17
+    }, {
+      "Id" : 100000004528815,
+      "Name" : "Philadelphia",
+      "TotalCount" : 10
+    }, {
+      "Id" : 300000000467362,
+      "Name" : "Malaysia",
+      "TotalCount" : 8
+    } ],
+    "postingDatesFacet" : [ {
+      "Id" : 7,
+      "Name" : "Less than 7 days",
+      "TotalCount" : 16
+    }, {
+      "Id" : 30,
+      "Name" : "Less than 30 days",
+      "TotalCount" : 49
+    }, {
+      "Id" : 31,
+      "Name" : "Greater than 30 days",
+      "TotalCount" : 48
+    } ],
+    "titlesFacet" : [ {
+      "Id" : "ENG",
+      "Name" : "Engineering",
+      "TotalCount" : 61
+    }, {
+      "Id" : "ANS",
+      "Name" : "Analytics",
+      "TotalCount" : 8
+    }, {
+      "Id" : "ACT",
+      "Name" : "Actuarial",
+      "TotalCount" : 7
+    }, {
+      "Id" : "DTA",
+      "Name" : "Data",
+      "TotalCount" : 7
+    }, {
+      "Id" : "ARC",
+      "Name" : "Architecture",
+      "TotalCount" : 4
+    }, {
+      "Id" : "INF",
+      "Name" : "Technology",
+      "TotalCount" : 3
+    }, {
+      "Id" : "PROD",
+      "Name" : "Product",
+      "TotalCount" : 3
+    }, {
+      "Id" : "AUD",
+      "Name" : "Internal Audit",
+      "TotalCount" : 1
+    }, {
+      "Id" : "CLM",
+      "Name" : "Claims",
+      "TotalCount" : 1
+    }, {
+      "Id" : "OPC",
+      "Name" : "Operations and Customer Service",
+      "TotalCount" : 1
+    } ],
+    "workLocationsFacet" : [ {
+      "Id" : 300000054307099,
+      "Name" : "Hyderabad",
+      "TotalCount" : 19
+    }, {
+      "Id" : 300000054307012,
+      "Name" : "Bangalore",
+      "TotalCount" : 16
+    }, {
+      "Id" : 300000054310408,
+      "Name" : "Jersey City",
+      "TotalCount" : 11
+    }, {
+      "Id" : 300000054308178,
+      "Name" : "Kuala Lumpur MiDC Office",
+      "TotalCount" : 8
+    }, {
+      "Id" : 300002701146760,
+      "Name" : "Philadelphia - 2000 Arch St",
+      "TotalCount" : 6
+    }, {
+      "Id" : 300000989639956,
+      "Name" : "TWN-Life Taipei Main Office",
+      "TotalCount" : 5
+    }, {
+      "Id" : 300000053238353,
+      "Name" : "Bogota Colombia",
+      "TotalCount" : 4
+    }, {
+      "Id" : 300000054307520,
+      "Name" : "Chubb Toronto",
+      "TotalCount" : 4
+    }, {
+      "Id" : 300000054311928,
+      "Name" : "Thailand Life Bangkok",
+      "TotalCount" : 4
+    }, {
+      "Id" : 300000054307278,
+      "Name" : "Thessaloniki - Phoenix Centre",
+      "TotalCount" : 3
+    } ],
+    "flexFieldsFacet" : [ {
+      "Name" : "AttributeChar10",
+      "Label" : "Full Time or Part Time"
+    }, {
+      "Name" : "AttributeChar28",
+      "Label" : "Regular or Temporary"
+    } ],
+    "organizationsFacet" : [ {
+      "Id" : 1,
+      "Name" : "Chubb",
+      "TotalCount" : 97
+    } ],
+    "workplaceTypesFacet" : [ {
+      "Id" : "ORA_ON_SITE",
+      "Name" : "On-site",
+      "TotalCount" : 97
+    } ]
+  } ],
+  "count" : 1,
+  "hasMore" : false,
+  "limit" : 200,
+  "offset" : 0,
+  "links" : [ {
+    "rel" : "self",
+    "href" : "https://fa-ewgu-saasfaprod1.fa.ocs.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEJobRequisitions",
+    "name" : "recruitingCEJobRequisitions",
+    "kind" : "collection"
+  }, {
+    "rel" : "action",
+    "href" : "https://fa-ewgu-saasfaprod1.fa.ocs.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEJobRequisitions/action/getRequisitionsLocationCoordinates",
+    "name" : "getRequisitionsLocationCoordinates",
+    "kind" : "other"
+  }, {
+    "rel" : "action",
+    "href" : "https://fa-ewgu-saasfaprod1.fa.ocs.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEJobRequisitions/action/getRequisitionDetailsForMap",
+    "name" : "getRequisitionDetailsForMap",
+    "kind" : "other"
+  } ]
+}

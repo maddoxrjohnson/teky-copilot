@@ -226,6 +226,10 @@ async def watch_searched_boards(
         tenant = board.slug.split("|", 1)[0]
         if board.provider is AtsProvider.ICIMS:
             tenant = _VENDOR_PREFIX.sub("", tenant)
+        elif board.provider is AtsProvider.ORACLE:
+            # An Oracle host is a random pod code, never the employer: a board that doesn't
+            # say whose it is has no name to be watched under.
+            tenant = ""
         name = (board.company_name or _words(tenant)).strip()[:_MAX_NAME]
         if not name:
             continue

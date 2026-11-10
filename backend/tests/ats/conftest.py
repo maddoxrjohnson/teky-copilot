@@ -19,3 +19,7 @@ def sf_page(name: str) -> str:
 
 def taleo_page(name: str) -> str:
     return (FIXTURES / "taleo" / name).read_text()
+
+
+def oracle_page(name: str) -> str:
+    return (FIXTURES / "oracle" / name).read_text()

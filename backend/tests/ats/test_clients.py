@@ -15,6 +15,7 @@ from teky.ats import (
     html_to_text,
     icims,
     lever,
+    oracle,
     smartrecruiters,
     successfactors,
     taleo,
@@ -26,7 +27,7 @@ from teky.ats.clients import CLIENTS, SEARCHED, fetch_board
 from teky.ats.resolver import resolve
 from teky.domain.enums import AtsProvider, Workplace
 from teky.http import BlockedHostError, RefusedHost
-from tests.ats.conftest import fixture, icims_page, sf_page, taleo_page
+from tests.ats.conftest import fixture, icims_page, oracle_page, sf_page, taleo_page
 from tests.factories import posting
 
 NOW = datetime(2026, 10, 20, 12, tzinfo=UTC)
@@ -496,7 +497,7 @@ async def test_icims_rejects_malformed_slugs(http: httpx.AsyncClient, slug: str)
 
 
 async def test_providers_without_a_client_cannot_be_listed(http: httpx.AsyncClient) -> None:
-    provider = AtsProvider.ORACLE
+    provider = AtsProvider.OTHER
     with pytest.raises(ValueError, match="no client"):
         await fetch_jobs(http, provider, "acme")
     with pytest.raises(ValueError, match="listed whole"):
@@ -1644,3 +1645,439 @@ async def test_taleo_apply_page_links_to_its_own_job_not_the_first_row(
         company_name="Textron", title="Zookeeper", location=None, apply_url=f"{page}?job=999999999"
     )
     assert resolve(gone, jobs).job is None
+
+
+CHUBB_HOST = "https://fa-ewgu-saasfaprod1.fa.ocs.oraclecloud.com"
+CHUBB = "fa-ewgu-saasfaprod1.fa.ocs.oraclecloud.com|CX_2001"
+SINAI_HOST = "https://ejis.fa.us6.oraclecloud.com"
+SINAI = "ejis.fa.us6.oraclecloud.com|CX"
+UWH_HOST = "https://eimy.fa.us6.oraclecloud.com"
+UWH = "eimy.fa.us6.oraclecloud.com|CX_1"
+ORACLE_SEARCH = "/hcmRestApi/resources/latest/recruitingCEJobRequisitions"
+ORACLE_DETAIL = "/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
+ORACLE_SITES = "/hcmUI/CandidateExperience/en/sites"
+
+
+def oracle_site(respx_mock: respx.MockRouter, host: str) -> respx.Route:
+    respx_mock.get(f"{host}/robots.txt").respond(404, html=oracle_page("robots-404.html"))
+    return respx_mock.get(f"{host}{ORACLE_SEARCH}")
+
+
+def oracle_job(slug: str, job_id: str, title: str = "Analyst") -> AtsJob:
+    host, site = slug.split("|")
+    return AtsJob(
+        provider=AtsProvider.ORACLE,
+        slug=slug,
+        job_id=f"{slug}:{job_id}",
+        title=title,
+        location=None,
+        workplace=Workplace.UNKNOWN,
+        description_text=None,
+        apply_url=f"https://{host}{ORACLE_SITES}/{site}/job/{job_id}",
+        posted_at=datetime(2026, 9, 4, tzinfo=UTC),
+    )
+
+
+async def test_oracle_fetch_jobs_maps_fixture(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    oracle_site(respx_mock, CHUBB_HOST).respond(
+        200, json=fixture("oracle/chubb-search-software-engineer.json")
+    )
+    jobs = await fetch_jobs(http, AtsProvider.ORACLE, CHUBB, search="software engineer")
+
+    assert len(jobs) == 25
+    by_id = {job.job_id.rpartition(":")[2]: job for job in jobs}
+    london = by_id["38488"]
+    assert london.provider is AtsProvider.ORACLE
+    assert london.slug == CHUBB
+    assert london.job_id == f"{CHUBB}:38488"
+    assert london.title == (
+        "Senior FinOps Manager, Global IT Platforms and Global IT Infrastructure"
+    )
+    # Only the home country is dropped from a place.
+    assert london.location == "London, United Kingdom"
+    assert london.workplace is Workplace.UNKNOWN
+    assert london.posted_at == datetime(2026, 11, 10, tzinfo=UTC)
+    assert london.description_text is None
+    assert london.apply_url == f"{CHUBB_HOST}{ORACLE_SITES}/CX_2001/job/38488"
+    assert london.raw["country"] == "GB"
+    places = {job.location for job in jobs}
+    assert "Jersey City, NJ" in places
+    assert not any(place and place.endswith(", United States") for place in places)
+
+
+async def test_oracle_reads_another_tenants_workplace_and_places(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    oracle_site(respx_mock, UWH_HOST).respond(
+        200, json=fixture("oracle/uwhealth-search-analyst.json")
+    )
+    jobs = await oracle.fetch_jobs(http, UWH, search="analyst")
+
+    assert [(job.title, job.location, job.workplace) for job in jobs] == [
+        ("Clinical Registry Analyst", "Madison, WI", Workplace.REMOTE),
+        ("Coding Quality Analyst", "Madison, WI", Workplace.REMOTE),
+        ("Corporate Strategy Planning Analyst", "WI", Workplace.REMOTE),
+        ("Pricing Analyst", "Middleton, WI", Workplace.HYBRID),
+        ("Coding Quality Analyst - Inpatient", "Middleton, WI", Workplace.REMOTE),
+    ]
+    pricing = jobs[3]
+    assert pricing.job_id == f"{UWH}:51475"
+    assert pricing.posted_at == datetime(2026, 9, 4, tzinfo=UTC)
+    assert pricing.apply_url == f"{UWH_HOST}{ORACLE_SITES}/CX_1/job/51475"
+    assert pricing.raw["secondary_locations"] == ["United States"]
+    assert pricing.raw["short_description"].startswith("This is a hybrid position")
+
+    # Mount Sinai gives every job the country and nothing else.
+    oracle_site(respx_mock, SINAI_HOST).respond(
+        200, json=fixture("oracle/sinai-search-software-engineer.json")
+    )
+    sinai = await oracle.fetch_jobs(http, SINAI, search="software engineer")
+    assert len(sinai) == 12
+    assert {job.location for job in sinai} == {"United States"}
+
+
+async def test_oracle_search_param_sent(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = oracle_site(respx_mock, CHUBB_HOST).respond(
+        200, json=fixture("oracle/chubb-search-noresults.json")
+    )
+    await oracle.fetch_jobs(http, CHUBB, search='Software "Engineer", Backend (Python)')
+    await oracle.fetch_jobs(http, CHUBB)
+
+    # The finder's own punctuation goes as it is; the keyword's is quoted and encoded.
+    assert [call.request.url.query.decode() for call in route.calls] == [
+        "onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;"
+        "siteNumber=CX_2001,keyword=%22Software%20Engineer%2C%20Backend%22,limit=25,offset=0,"
+        "sortBy=POSTING_DATES_DESC",
+        "onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;"
+        "siteNumber=CX_2001,limit=25,offset=0,sortBy=POSTING_DATES_DESC",
+    ]
+
+
+def oracle_offsets(route: respx.Route) -> list[str]:
+    return [re.findall(r"offset=(\d+)", call.request.url.query.decode())[0] for call in route.calls]
+
+
+async def test_oracle_pagination(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:
+    route = oracle_site(respx_mock, CHUBB_HOST).mock(
+        side_effect=[
+            httpx.Response(200, json=fixture(f"oracle/chubb-search-{name}.json"))
+            for name in ("software-engineer", "software-engineer-page2", "beyond-end")
+        ]
+    )
+    found = await oracle.search_jobs(http, CHUBB, search="software engineer")
+
+    assert oracle_offsets(route) == ["0", "25", "50"]
+    assert len({job.job_id for job in found.jobs}) == 50
+    assert not found.capped
+    paths = [call.request.url.path for call in respx_mock.calls]
+    assert paths.count("/robots.txt") == 1
+
+
+async def test_oracle_stops_at_the_total(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = oracle_site(respx_mock, SINAI_HOST).respond(
+        200, json=fixture("oracle/sinai-search-software-engineer.json")
+    )
+    found = await oracle.search_jobs(http, SINAI, search="software engineer")
+    assert (len(route.calls), len(found.jobs), found.capped) == (1, 12, False)
+
+    # Without a count, a short page is the last and a full one isn't.
+    for name, calls in (("sinai-search-software-engineer.json", 1), ("sinai-search-nurse.json", 4)):
+        data = fixture(f"oracle/{name}")
+        del data["items"][0]["TotalJobsCount"]
+        route.respond(200, json=data)
+        before = len(route.calls)
+        await oracle.search_jobs(http, SINAI, search="nurse")
+        assert len(route.calls) - before == calls
+
+
+async def test_oracle_pagination_stops_at_max_pages(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # 525 matches, 25 a page.
+    route = oracle_site(respx_mock, SINAI_HOST).respond(
+        200, json=fixture("oracle/sinai-search-nurse.json")
+    )
+    found = await oracle.search_jobs(http, SINAI, search="nurse")
+
+    assert oracle_offsets(route) == ["0", "25", "50", "75"]
+    assert len(route.calls) == oracle.MAX_PAGES
+    assert len(found.jobs) == 25
+    assert found.capped
+
+
+@pytest.mark.parametrize("name", ["chubb-search-noresults.json", "chubb-search-bad-site.json"])
+async def test_oracle_no_results(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, name: str
+) -> None:
+    # A site number the tenant doesn't have answers with no job list at all.
+    route = oracle_site(respx_mock, CHUBB_HOST).respond(200, json=fixture(f"oracle/{name}"))
+    found = await oracle.search_jobs(http, CHUBB, search="Zzqxqnonexistent")
+
+    assert found.jobs == []
+    assert not found.capped
+    assert len(route.calls) == 1
+
+
+async def test_oracle_copes_with_rows_it_does_not_expect(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    data = fixture("oracle/uwhealth-search-analyst.json")
+    rows = data["items"][0]["requisitionList"]
+    rows[0]["Id"] = None
+    rows[1]["Title"] = ""
+    rows[2] = "nonsense"
+    rows[3] |= {"PostedDate": "soon", "PrimaryLocation": None, "secondaryLocations": None}
+    route = oracle_site(respx_mock, UWH_HOST).respond(200, json=data)
+
+    found = await oracle.search_jobs(http, UWH, search="analyst")
+    assert [job.title for job in found.jobs] == [
+        "Pricing Analyst",
+        "Coding Quality Analyst - Inpatient",
+    ]
+    assert (found.jobs[0].posted_at, found.jobs[0].location) == (None, None)
+    assert found.jobs[0].raw["secondary_locations"] == []
+
+    for body in ([], {"items": []}, {"items": ["nonsense"]}, {"count": 1}):
+        route.respond(200, json=body)
+        with pytest.raises(ValueError, match="oracle"):
+            await oracle.search_jobs(http, UWH, search="analyst")
+
+
+async def test_oracle_details(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:
+    oracle_site(respx_mock, CHUBB_HOST)
+    oracle_site(respx_mock, UWH_HOST)
+    chubb_route = respx_mock.get(f"{CHUBB_HOST}{ORACLE_DETAIL}").respond(
+        200, json=fixture("oracle/chubb-detail.json")
+    )
+    respx_mock.get(f"{UWH_HOST}{ORACLE_DETAIL}").respond(
+        200, json=fixture("oracle/uwhealth-detail.json")
+    )
+
+    chubb = await with_description(http, oracle_job(CHUBB, "37371"))
+    assert chubb_route.calls.last.request.url.query.decode() == (
+        "expand=all&onlyData=true&finder=ById;Id=%2237371%22,siteNumber=CX_2001"
+    )
+    assert chubb.title == "Sr. Software Engineer"
+    assert chubb.location == "Whitehouse Station, NJ"
+    assert chubb.workplace is Workplace.UNKNOWN
+    assert chubb.posted_at == datetime(2026, 10, 31, 4, tzinfo=UTC)
+    assert chubb.description_text is not None
+    assert chubb.description_text.startswith(
+        "As a Senior Software Engineer in Major Accounts Technology"
+    )
+    # The qualifications follow the description; the employer's boilerplate is left out.
+    assert "- 8+ years of professional experience in software engineering" in (
+        chubb.description_text
+    )
+    assert "Chubb is a world leader in insurance" not in chubb.description_text
+    assert chubb.raw["detail"] == {
+        "category": "Software Engineering",
+        "job_schedule": "Full time",
+        "contract_type": "Regular",
+        "job_function": "Engineering",
+        "legal_employer": "ACE American Insurance Company",
+        "flex_fields": {},
+    }
+
+    uwh = await oracle.fetch_details(http, oracle_job(UWH, "51475"))
+    assert uwh.title == "Pricing Analyst"
+    assert uwh.location == "Middleton, WI"
+    assert uwh.workplace is Workplace.HYBRID
+    # The detail has no posting date, so the row's stays.
+    assert uwh.posted_at == datetime(2026, 9, 4, tzinfo=UTC)
+    assert uwh.description_text is not None
+    assert uwh.description_text.startswith("This is a hybrid position for individuals living")
+    assert uwh.raw["detail"]["flex_fields"] == {"FTE": "1", "Pay Range": "$73,930 - $110,896"}
+
+
+async def test_oracle_unknown_job_is_gone(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # A job that's closed or never existed still answers 200, with no items.
+    oracle_site(respx_mock, CHUBB_HOST)
+    respx_mock.get(f"{CHUBB_HOST}{ORACLE_DETAIL}").respond(
+        200, json=fixture("oracle/chubb-detail-unknown.json")
+    )
+
+    with pytest.raises(httpx.HTTPStatusError) as raised:
+        await oracle.fetch_details(http, oracle_job(CHUBB, "999999999"))
+    assert raised.value.response.status_code == 404
+
+
+async def test_oracle_probe(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:
+    for host, site, page in (
+        (CHUBB_HOST, "CX_2001", "chubb-site.html"),
+        (SINAI_HOST, "CX", "sinai-site.html"),
+        (UWH_HOST, "CX_1", "uwhealth-site.html"),
+    ):
+        oracle_site(respx_mock, host)
+        respx_mock.get(f"{host}{ORACLE_SITES}/{site}").respond(200, html=oracle_page(page))
+
+    assert await CLIENTS[AtsProvider.ORACLE].probe(http, CHUBB) == Board(
+        AtsProvider.ORACLE, CHUBB, "Chubb External"
+    )
+    assert await oracle.probe(http, UWH) == Board(AtsProvider.ORACLE, UWH, "UW Health")
+    # Mount Sinai never named its site, which then carries Oracle's default name.
+    assert await oracle.probe(http, SINAI) == Board(AtsProvider.ORACLE, SINAI, None)
+    assert not any(ORACLE_SEARCH in call.request.url.path for call in respx_mock.calls)
+
+
+async def test_oracle_site_the_tenant_does_not_have_is_not_a_board(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    oracle_site(respx_mock, CHUBB_HOST)
+    slug = CHUBB.replace("CX_2001", "CX_9999")
+    # An unknown site number is sent to the tenant's default site.
+    unknown = respx_mock.get(f"{CHUBB_HOST}{ORACLE_SITES}/CX_9999").respond(
+        302, headers={"location": f"{CHUBB_HOST}{ORACLE_SITES}/CX_2001"}
+    )
+    default = respx_mock.get(f"{CHUBB_HOST}{ORACLE_SITES}/CX_2001").respond(
+        200, html=oracle_page("chubb-site.html")
+    )
+    assert await oracle.probe(http, slug) is None
+    assert len(unknown.calls) == 1
+    assert not default.calls
+
+    # A page that answers for another site isn't this one either.
+    unknown.respond(200, html=oracle_page("chubb-site.html"))
+    assert await oracle.probe(http, slug) is None
+    for status in (404, 410):
+        unknown.respond(status)
+        assert await oracle.probe(http, slug) is None
+
+
+async def test_oracle_hands_back_a_redirect_to_a_blocked_platform(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    oracle_site(respx_mock, CHUBB_HOST)
+    page = respx_mock.get(f"{CHUBB_HOST}{ORACLE_SITES}/CX_2001").respond(
+        302, headers={"location": "https://www.linkedin.com/jobs/view/1"}
+    )
+
+    # A hop to another host is never taken, so this one is never refused either.
+    response = await oracle.Site(http, CHUBB).get(f"{ORACLE_SITES}/CX_2001")
+    assert response.status_code == 302
+    assert response.headers["location"] == "https://www.linkedin.com/jobs/view/1"
+    assert await oracle.probe(http, CHUBB) is None
+    assert len(page.calls) == 2
+
+
+async def test_oracle_gives_up_on_a_redirect_loop(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    oracle_site(respx_mock, CHUBB_HOST)
+    page = respx_mock.get(f"{CHUBB_HOST}{ORACLE_SITES}/CX_2001").respond(
+        302, headers={"location": f"{ORACLE_SITES}/CX_2001?lang=en"}
+    )
+
+    with pytest.raises(RefusedHost) as raised:
+        await oracle.probe(http, CHUBB)
+    assert str(raised.value) == (
+        "refusing to contact fa-ewgu-saasfaprod1.fa.ocs.oraclecloud.com: too many redirects"
+    )
+    assert len(page.calls) == 6
+
+
+async def test_oracle_respects_robots(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{CHUBB_HOST}/robots.txt").respond(
+        200, text="User-agent: *\nDisallow: /hcmRestApi/\n"
+    )
+    search = respx_mock.get(f"{CHUBB_HOST}{ORACLE_SEARCH}")
+    detail = respx_mock.get(f"{CHUBB_HOST}{ORACLE_DETAIL}")
+
+    with pytest.raises(RefusedHost, match="robots"):
+        await oracle.fetch_jobs(http, CHUBB, search="nurse")
+    with pytest.raises(RefusedHost, match="robots"):
+        await oracle.fetch_details(http, oracle_job(CHUBB, "37371"))
+    assert not search.calls
+    assert not detail.calls
+
+    respx_mock.get(f"{SINAI_HOST}/robots.txt").respond(200, text="User-agent: *\nDisallow: /\n")
+    page = respx_mock.get(f"{SINAI_HOST}{ORACLE_SITES}/CX")
+    with pytest.raises(RefusedHost, match="robots"):
+        await oracle.probe(http, SINAI)
+    assert not page.calls
+
+
+def test_oracle_slugs() -> None:
+    assert oracle.slug_for("FA-EWGU-SaasFaProd1.fa.ocs.OracleCloud.com", "CX_2001") == CHUBB
+    assert oracle.parse_slug(SINAI) == ("ejis.fa.us6.oraclecloud.com", "CX")
+    # The site number keeps its case.
+    assert oracle.slug_for("ejis.fa.us6.oraclecloud.com", "cx_1") == (
+        "ejis.fa.us6.oraclecloud.com|cx_1"
+    )
+
+
+@pytest.mark.parametrize(
+    "slug",
+    [
+        "",
+        "ejis.fa.us6.oraclecloud.com",
+        "ejis.fa.us6.oraclecloud.com|",
+        "|CX",
+        "ejis.fa.us6.oraclecloud.com/CX",
+        "ejis.fa.us6.oraclecloud.com|CX|1",
+        "ejis.fa.us6.oraclecloud.com|CX/job/1",
+        "ejis.fa.us6.oraclecloud.com|CX-1",
+        "ejis.fa.us6.oraclecloud.com|CX 1",
+        f"ejis.fa.us6.oraclecloud.com|{'C' * 33}",
+        "EJIS.fa.us6.oraclecloud.com|CX",
+        "oraclecloud.com|CX",
+        "evil.com|CX",
+        "ejis.fa.us6.oraclecloud.com.evil.com|CX",
+        "evil.com/x.oraclecloud.com|CX",
+        "ejis.fa.us6.oraclecloud.com:8443|CX",
+        "user@ejis.fa.us6.oraclecloud.com|CX",
+        "ejis..oraclecloud.com|CX",
+        "-ejis.fa.us6.oraclecloud.com|CX",
+        "ejis\n.fa.us6.oraclecloud.com|CX",
+    ],
+)
+async def test_oracle_rejects_slugs_that_are_not_a_career_site(
+    http: httpx.AsyncClient, slug: str
+) -> None:
+    with pytest.raises(ValueError, match="oracle"):
+        await oracle.fetch_jobs(http, slug)
+    with pytest.raises(ValueError, match="oracle"):
+        oracle.Site(http, slug)
+
+
+async def test_oracle_is_searched_not_listed_whole(http: httpx.AsyncClient) -> None:
+    client = CLIENTS[AtsProvider.ORACLE]
+    assert AtsProvider.ORACLE in SEARCHED
+    assert client.poll is not None
+    assert client.visit is not None
+    assert client.details is not None
+    assert not client.guessed
+    assert client.search_domains == ("oraclecloud.com",)
+    assert list(CLIENTS)[-1] is AtsProvider.ORACLE
+    with pytest.raises(ValueError, match="listed whole"):
+        await fetch_board(http, AtsProvider.ORACLE, CHUBB)
+
+
+async def test_oracle_job_page_address_matches_its_job(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    oracle_site(respx_mock, CHUBB_HOST).respond(
+        200, json=fixture("oracle/chubb-search-software-engineer.json")
+    )
+    jobs = await oracle.fetch_jobs(http, CHUBB, search="software engineer")
+
+    seen = posting(
+        company_name="Chubb",
+        title="Engineer",
+        location=None,
+        apply_url=f"{CHUBB_HOST}{ORACLE_SITES}/CX_2001/job/38478/?utm_medium=jobshare",
+    )
+    found = resolve(seen, jobs)
+    assert found.job is not None
+    assert (found.job.job_id, found.job.title) == (f"{CHUBB}:38478", "Java Software Engineer")
+    assert found.reasons == ("same apply URL",)

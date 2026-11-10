@@ -32,6 +32,7 @@ ATS_SITES = (
     "myworkdayjobs.com",
     "icims.com",
     "taleo.net",
+    "oraclecloud.com",
 )
 
 # Too generic on their own to trust a board that merely exists under that name.
@@ -151,9 +152,9 @@ async def discover_ats(
         return found
 
     # iCIMS hosts are named "careers-acme", "jobs-acme" or anything else, so a bare name is
-    # rarely one, a SuccessFactors site is on whatever host the employer chose, and a Taleo
-    # board's address also needs its career section; their boards are found from careers pages
-    # instead.
+    # rarely one, a SuccessFactors site is on whatever host the employer chose, a Taleo
+    # board's address also needs its career section, and an Oracle host is a random pod code;
+    # their boards are found from careers pages instead.
     guessed = [provider for provider, client in CLIENTS.items() if client.guessed]
     providers = sorted(guessed, key=lambda p: p is not prefer)
     # The trailing first-word guess and the variants could be anyone's board, so those must

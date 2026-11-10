@@ -5,7 +5,7 @@ from urllib.parse import unquote, urljoin
 import httpx
 from selectolax.lexbor import LexborHTMLParser
 
-from teky.ats import icims, successfactors, taleo
+from teky.ats import icims, oracle, successfactors, taleo
 from teky.domain.enums import AtsProvider
 from teky.http import is_blocked_host
 
@@ -46,6 +46,14 @@ _TALEO = re.compile(
     r"(?<![A-Za-z0-9.-])([A-Za-z0-9-]+)\.taleo\.net/careersection/([A-Za-z0-9_-]+)/[a-z]+\.ftl\b",
     re.IGNORECASE,
 )
+# An Oracle career site is <host>.oraclecloud.com/hcmUI/CandidateExperience/<lang>/sites/<site>,
+# with its job pages under it. The host alone, and its API, name no site.
+_ORACLE = re.compile(
+    r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)+oraclecloud\.com)(?::443)?"
+    r"/hcmUI/CandidateExperience/[A-Za-z]{2}(?:[-_][A-Za-z]{2})?/sites/([A-Za-z0-9_]+)"
+    r"(?![A-Za-z0-9_-])",
+    re.IGNORECASE,
+)
 _WORKDAY_SITE = re.compile(
     r"(wd\d+)\.myworkdaysite\.com/(?:[a-z]{2}-[A-Z]{2}/)?recruiting/([a-z0-9-]+)/([A-Za-z0-9_-]+)"
 )
@@ -81,7 +89,16 @@ def detect_embedded_ats(text: str) -> Found | None:
         for tenant, section in _TALEO.findall(unquote(text)):
             if slug := taleo.slug_for(tenant, section):
                 hits[(AtsProvider.TALEO, slug)] += 1
+    hits.update(_oracle_sites(text))
     return hits.most_common(1)[0][0] if hits else None
+
+
+def _oracle_sites(text: str) -> list[Found]:
+    if "oraclecloud.com" not in text.casefold():
+        return []
+    # Like Taleo's, the address may sit percent-encoded inside another link.
+    slugs = (oracle.slug_for(host, site) for host, site in _ORACLE.findall(unquote(text)))
+    return [(AtsProvider.ORACLE, slug) for slug in slugs if slug]
 
 
 def detect_page_ats(url: str, html: str) -> Found | None:

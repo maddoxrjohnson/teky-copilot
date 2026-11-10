@@ -20,7 +20,7 @@ from teky.db.models import Company
 from teky.domain.enums import AtsProvider, JobSource, Workplace
 from teky.domain.jobs import JobPosting
 from teky.services.jobs import upsert_company
-from tests.ats.conftest import fixture, icims_page, sf_page, taleo_page
+from tests.ats.conftest import fixture, icims_page, oracle_page, sf_page, taleo_page
 
 GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards"
 LEVER = "https://api.lever.co/v0/postings"
@@ -126,6 +126,13 @@ def test_detect_embedded_ats(html: str, expected: tuple[AtsProvider, str] | None
                 "https://careers-acme.icims.com/jobs/search",
             ],
             (AtsProvider.ICIMS, "careers-acme"),
+        ),
+        (
+            [
+                "https://ejis.fa.us6.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX",
+                "https://acme.taleo.net/careersection/ex/jobsearch.ftl",
+            ],
+            (AtsProvider.TALEO, "acme|ex"),
         ),
     ],
 )
@@ -474,7 +481,7 @@ def test_icims_detected_on_its_own_pages_despite_its_cdn(page: str, tenant: str)
 
 
 def test_providers_without_a_client_are_not_known_boards() -> None:
-    company = Company(name="Acme", ats_provider=AtsProvider.ORACLE, ats_slug="acme")
+    company = Company(name="Acme", ats_provider=AtsProvider.OTHER, ats_slug="acme")
     assert known_ats(company) is None
     icims_company = Company(name="Acme", ats_provider=AtsProvider.ICIMS, ats_slug="careers-acme")
     assert known_ats(icims_company) == (AtsProvider.ICIMS, "careers-acme")
@@ -684,14 +691,98 @@ async def test_taleo_section_that_stops_listing_mid_discovery_is_a_miss(
     assert respx_mock.calls.last.request.url.host == "texashealth.taleo.net"
 
 
-async def test_taleo_is_not_guessed_from_a_name(
+async def test_taleo_and_oracle_are_not_guessed_from_a_name(
     http: httpx.AsyncClient, respx_mock: respx.MockRouter
 ) -> None:
     respx_mock.get(f"{ASHBY}/lumen").respond(200, json={"apiVersion": "1", "jobs": []})
     everything_else_misses(respx_mock)
 
     assert await discover_ats(http, "Lumen") == (AtsProvider.ASHBY, "lumen")
-    assert not any("taleo.net" in call.request.url.host for call in respx_mock.calls)
+    hosts = [call.request.url.host for call in respx_mock.calls]
+    assert not any("taleo.net" in host or "oraclecloud.com" in host for host in hosts)
+
+
+ORACLE_CHUBB = "fa-ewgu-saasfaprod1.fa.ocs.oraclecloud.com"
+ORACLE_SITES = "/hcmUI/CandidateExperience/en/sites"
+
+
+@pytest.mark.parametrize(
+    ("html", "expected"),
+    [
+        (
+            f"https://{ORACLE_CHUBB}{ORACLE_SITES}/CX_2001",
+            (AtsProvider.ORACLE, f"{ORACLE_CHUBB}|CX_2001"),
+        ),
+        (
+            f"https://{ORACLE_CHUBB}{ORACLE_SITES}/CX_2001/job/38488/?utm_medium=jobshare",
+            (AtsProvider.ORACLE, f"{ORACLE_CHUBB}|CX_2001"),
+        ),
+        (
+            f'<a href="https://{ORACLE_CHUBB}{ORACLE_SITES}/CX_2001/requisitions?keyword=x">',
+            (AtsProvider.ORACLE, f"{ORACLE_CHUBB}|CX_2001"),
+        ),
+        (
+            "https://EJIS.fa.us6.oraclecloud.com/hcmUI/CandidateExperience/fr-CA/sites/CX/jobs",
+            (AtsProvider.ORACLE, "ejis.fa.us6.oraclecloud.com|CX"),
+        ),
+        (
+            "https://eimy.fa.us6.oraclecloud.com:443/hcmUI/CandidateExperience/en/sites/CX_1?x=1",
+            (AtsProvider.ORACLE, "eimy.fa.us6.oraclecloud.com|CX_1"),
+        ),
+        (
+            "https://acme.example/out?to=https%3A%2F%2Fejis.fa.us6.oraclecloud.com%2FhcmUI"
+            "%2FCandidateExperience%2Fen%2Fsites%2FCX",
+            (AtsProvider.ORACLE, "ejis.fa.us6.oraclecloud.com|CX"),
+        ),
+        (
+            '{"url":"https:\\/\\/ejis.fa.us6.oraclecloud.com\\/hcmUI\\/CandidateExperience'
+            '\\/en\\/sites\\/CX_1001\\/job\\/7"}',
+            (AtsProvider.ORACLE, "ejis.fa.us6.oraclecloud.com|CX_1001"),
+        ),
+        # Not career sites: the API, the images, the host alone, someone else's host.
+        (f"https://{ORACLE_CHUBB}/hcmRestApi/resources/latest/recruitingCEJobRequisitions", None),
+        (f"https://{ORACLE_CHUBB}:443/hcmRestApi/CandidateExperience/images?imageId=5B", None),
+        (f"https://{ORACLE_CHUBB}/hcmUI/CandidateExperience/", None),
+        (f'<a href="https://{ORACLE_CHUBB}/">Careers</a>', None),
+        (
+            "https://ejis.fa.us6.oraclecloud.com.evil.com/hcmUI/CandidateExperience/en/sites/CX",
+            None,
+        ),
+        ("https://evil.com/hcmUI/CandidateExperience/en/sites/CX", None),
+        ("https://oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX", None),
+        ("<p>Powered by oraclecloud.com</p>", None),
+    ],
+)
+def test_oracle_detected_from_careers_url(
+    html: str, expected: tuple[AtsProvider, str] | None
+) -> None:
+    assert detect_embedded_ats(html) == expected
+
+
+def test_oracle_detected_from_page_text_and_its_own_pages() -> None:
+    careers = (
+        "<h1>Careers</h1><p>Join us.</p>"
+        f'<a href="https://{ORACLE_CHUBB}{ORACLE_SITES}/CX_2001/requisitions">Search jobs</a>'
+        f'<a href="https://{ORACLE_CHUBB}{ORACLE_SITES}/CX_2001/job/38488">Featured</a>'
+    )
+    assert detect_page_ats("https://careers.acme.example/", careers) == (
+        AtsProvider.ORACLE,
+        f"{ORACLE_CHUBB}|CX_2001",
+    )
+    # Its own pages name only the host of their API; where they were read from says the rest.
+    for page, url, slug in (
+        (
+            "chubb-job.html",
+            f"https://{ORACLE_CHUBB}{ORACLE_SITES}/CX_2001/job/37371",
+            f"{ORACLE_CHUBB}|CX_2001",
+        ),
+        (
+            "sinai-site.html",
+            f"https://ejis.fa.us6.oraclecloud.com{ORACLE_SITES}/CX",
+            "ejis.fa.us6.oraclecloud.com|CX",
+        ),
+    ):
+        assert detect_page_ats(url, oracle_page(page)) == (AtsProvider.ORACLE, slug)
 
 
 async def test_a_trimmed_name_counts_when_its_board_lists_the_posting(

@@ -280,6 +280,24 @@ async def test_a_nameless_taleo_board_is_named_after_its_tenant(db: AsyncSession
     assert company.watch_source == "search"
 
 
+async def test_an_oracle_board_is_only_watched_under_the_name_its_site_gives(
+    db: AsyncSession,
+) -> None:
+    # An Oracle host is a pod code, which names nobody.
+    nameless = "ejis.fa.us6.oraclecloud.com|CX"
+    named = "abcd.fa.us2.oraclecloud.com|CX_1"
+    added = await watch_searched_boards(
+        db,
+        [Board(AtsProvider.ORACLE, nameless), Board(AtsProvider.ORACLE, named, "Acme Robotics")],
+    )
+
+    assert added == 1
+    company = await upsert_company(db, "Acme Robotics")
+    assert (company.ats_provider, company.ats_slug) == (AtsProvider.ORACLE, named)
+    assert company.watch_source == "search"
+    assert (await upsert_company(db, "Ejis.Fa.Us6.Oraclecloud.Com")).ats_slug is None
+
+
 async def test_taleo_careers_url_is_only_a_board_when_its_section_lists_jobs(
     db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
 ) -> None:

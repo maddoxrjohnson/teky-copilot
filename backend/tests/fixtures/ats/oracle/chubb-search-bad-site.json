@@ -1,0 +1,258 @@
+{
+  "items" : [ {
+    "SearchId" : 1,
+    "Keyword" : null,
+    "CorrectedKeyword" : null,
+    "UseExactKeywordFlag" : false,
+    "SuggestedKeyword" : null,
+    "ExecuteSpellCheckFlag" : true,
+    "Location" : null,
+    "LocationId" : null,
+    "Radius" : 0,
+    "RadiusUnit" : "MI",
+    "SelectedTitlesFacet" : null,
+    "SelectedCategoriesFacet" : null,
+    "SelectedPostingDatesFacet" : null,
+    "SelectedLocationsFacet" : null,
+    "LastSelectedFacet" : null,
+    "Facets" : "TITLES;LOCATIONS;LOCATION_LEVEL1;LOCATION_LEVEL2;LOCATION_LEVEL3;CATEGORIES;POSTING_DATES;WORK_LOCATIONS;FLEX_FIELDS;ORGANIZATIONS;WORKPLACE_TYPES",
+    "Offset" : 0,
+    "Limit" : 25,
+    "SortBy" : "RELEVANCY",
+    "TotalJobsCount" : 744,
+    "Latitude" : null,
+    "Longitude" : null,
+    "SiteNumber" : "CX_9999",
+    "JobFamilyId" : null,
+    "PostingStartDate" : null,
+    "PostingEndDate" : null,
+    "SelectedWorkLocationsFacet" : null,
+    "RequisitionId" : null,
+    "CandidateNumber" : null,
+    "WorkLocationZipCode" : null,
+    "WorkLocationCountryCode" : null,
+    "SelectedFlexFieldsFacets" : null,
+    "OrganizationId" : null,
+    "SelectedOrganizationsFacet" : null,
+    "UserTargetFacetName" : null,
+    "UserTargetFacetInputTerm" : null,
+    "HotJobFlag" : null,
+    "WorkplaceType" : null,
+    "SelectedWorkplaceTypesFacet" : null,
+    "BotQRShortCode" : null,
+    "categoriesFacet" : [ {
+      "Id" : 300000054362140,
+      "Name" : "Underwriting",
+      "TotalCount" : 108
+    }, {
+      "Id" : 300000054362213,
+      "Name" : "Claims Adjusting",
+      "TotalCount" : 76
+    }, {
+      "Id" : 300000543304552,
+      "Name" : "Software Engineering",
+      "TotalCount" : 54
+    }, {
+      "Id" : 300000054362080,
+      "Name" : "Distribution - Brokers and Agents",
+      "TotalCount" : 35
+    }, {
+      "Id" : 300000054362186,
+      "Name" : "Customer Service",
+      "TotalCount" : 23
+    }, {
+      "Id" : 300000054362306,
+      "Name" : "Client and Account Management",
+      "TotalCount" : 19
+    }, {
+      "Id" : 300000054362353,
+      "Name" : "Underwriting Support",
+      "TotalCount" : 19
+    }, {
+      "Id" : 300000054362236,
+      "Name" : "Actuarial Pricing",
+      "TotalCount" : 18
+    }, {
+      "Id" : 300000054362261,
+      "Name" : "Infrastructure Engineering",
+      "TotalCount" : 17
+    }, {
+      "Id" : 300000054362148,
+      "Name" : "Marketing and Communications",
+      "TotalCount" : 14
+    } ],
+    "locationsFacet" : [ {
+      "Id" : 300000000467584,
+      "Name" : "United States",
+      "TotalCount" : 273
+    }, {
+      "Id" : 100000004469832,
+      "Name" : "PA, United States",
+      "TotalCount" : 102
+    }, {
+      "Id" : 100000004469831,
+      "Name" : "NJ, United States",
+      "TotalCount" : 86
+    }, {
+      "Id" : 300000000467539,
+      "Name" : "Thailand",
+      "TotalCount" : 80
+    }, {
+      "Id" : 100000005745649,
+      "Name" : "Bangkok, Thailand",
+      "TotalCount" : 71
+    }, {
+      "Id" : 300000000467569,
+      "Name" : "Taiwan",
+      "TotalCount" : 63
+    }, {
+      "Id" : 100000009224795,
+      "Name" : "Taipei City, Taiwan",
+      "TotalCount" : 57
+    }, {
+      "Id" : 100000004525662,
+      "Name" : "Jersey City, NJ, United States",
+      "TotalCount" : 56
+    }, {
+      "Id" : 100000004526366,
+      "Name" : "Philadelphia, PA, United States",
+      "TotalCount" : 49
+    }, {
+      "Id" : 100000004528815,
+      "Name" : "Philadelphia",
+      "TotalCount" : 49
+    } ],
+    "postingDatesFacet" : [ {
+      "Id" : 7,
+      "Name" : "Less than 7 days",
+      "TotalCount" : 97
+    }, {
+      "Id" : 30,
+      "Name" : "Less than 30 days",
+      "TotalCount" : 339
+    }, {
+      "Id" : 31,
+      "Name" : "Greater than 30 days",
+      "TotalCount" : 405
+    } ],
+    "titlesFacet" : [ {
+      "Id" : "UND",
+      "Name" : "Underwriting",
+      "TotalCount" : 128
+    }, {
+      "Id" : "CLM",
+      "Name" : "Claims",
+      "TotalCount" : 121
+    }, {
+      "Id" : "SLS",
+      "Name" : "Distribution and Sales",
+      "TotalCount" : 114
+    }, {
+      "Id" : "ENG",
+      "Name" : "Engineering",
+      "TotalCount" : 83
+    }, {
+      "Id" : "OPC",
+      "Name" : "Operations and Customer Service",
+      "TotalCount" : 80
+    }, {
+      "Id" : "FIN",
+      "Name" : "Finance",
+      "TotalCount" : 42
+    }, {
+      "Id" : "ACT",
+      "Name" : "Actuarial",
+      "TotalCount" : 26
+    }, {
+      "Id" : "ANS",
+      "Name" : "Analytics",
+      "TotalCount" : 19
+    }, {
+      "Id" : "LEG",
+      "Name" : "Legal and Compliance",
+      "TotalCount" : 18
+    }, {
+      "Id" : "PROD",
+      "Name" : "Product",
+      "TotalCount" : 15
+    } ],
+    "workLocationsFacet" : [ {
+      "Id" : 300002701146760,
+      "Name" : "Philadelphia - 2000 Arch St",
+      "TotalCount" : 59
+    }, {
+      "Id" : 300000054294881,
+      "Name" : "London - Leadenhall",
+      "TotalCount" : 25
+    }, {
+      "Id" : 300000054307099,
+      "Name" : "Hyderabad",
+      "TotalCount" : 25
+    }, {
+      "Id" : 300000989639956,
+      "Name" : "TWN-Life Taipei Main Office",
+      "TotalCount" : 25
+    }, {
+      "Id" : 300000054307012,
+      "Name" : "Bangalore",
+      "TotalCount" : 23
+    }, {
+      "Id" : 300000054311301,
+      "Name" : "Taipei, Taiwan",
+      "TotalCount" : 22
+    }, {
+      "Id" : 300000054310719,
+      "Name" : "Whitehouse Station - A",
+      "TotalCount" : 21
+    }, {
+      "Id" : 300000054311928,
+      "Name" : "Thailand Life Bangkok",
+      "TotalCount" : 21
+    }, {
+      "Id" : 300000054310408,
+      "Name" : "Jersey City",
+      "TotalCount" : 20
+    }, {
+      "Id" : 300000054308082,
+      "Name" : "Hong Kong Life",
+      "TotalCount" : 17
+    } ],
+    "flexFieldsFacet" : [ {
+      "Name" : "AttributeChar10",
+      "Label" : "Full Time or Part Time"
+    }, {
+      "Name" : "AttributeChar28",
+      "Label" : "Regular or Temporary"
+    } ],
+    "organizationsFacet" : [ {
+      "Id" : 1,
+      "Name" : "Chubb",
+      "TotalCount" : 744
+    } ],
+    "workplaceTypesFacet" : [ {
+      "Id" : "ORA_ON_SITE",
+      "Name" : "On-site",
+      "TotalCount" : 744
+    } ]
+  } ],
+  "count" : 1,
+  "hasMore" : false,
+  "limit" : 200,
+  "offset" : 0,
+  "links" : [ {
+    "rel" : "self",
+    "href" : "https://fa-ewgu-saasfaprod1.fa.ocs.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEJobRequisitions",
+    "name" : "recruitingCEJobRequisitions",
+    "kind" : "collection"
+  }, {
+    "rel" : "action",
+    "href" : "https://fa-ewgu-saasfaprod1.fa.ocs.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEJobRequisitions/action/getRequisitionsLocationCoordinates",
+    "name" : "getRequisitionsLocationCoordinates",
+    "kind" : "other"
+  }, {
+    "rel" : "action",
+    "href" : "https://fa-ewgu-saasfaprod1.fa.ocs.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEJobRequisitions/action/getRequisitionDetailsForMap",
+    "name" : "getRequisitionDetailsForMap",
+    "kind" : "other"
+  } ]
+}

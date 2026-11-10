@@ -39,6 +39,7 @@ ICIMS_HOST = "https://careers-acme.icims.com"
 SF_SLUG = "jobs.acme.example"
 SF_HOST = "https://jobs.acme.example"
 TALEO_SLUG = "acme|ex"
+ORACLE_SLUG = "abcd.fa.us2.oraclecloud.com|CX_1"
 TALEO_HOST = "https://acme.taleo.net"
 
 
@@ -1044,6 +1045,7 @@ MALFORMED_SLUGS = {
         "successfactors slug must be an employer's career host, got 'acme'",
     ),
     AtsProvider.TALEO: ("acme", "taleo slug must be <tenant>|<career section>, got 'acme'"),
+    AtsProvider.ORACLE: ("acme", "oracle slug must be <host>|<site>, got 'acme'"),
     AtsProvider.WORKDAY: ("acme", "workday slug must be tenant|wdN|site, got 'acme'"),
 }
 
@@ -1075,6 +1077,7 @@ async def test_malformed_slug_is_a_failed_fetch_not_a_crash(
         (AtsProvider.ICIMS, ICIMS_SLUG, "board_poll.icims_no_queries"),
         (AtsProvider.SUCCESSFACTORS, SF_SLUG, "board_poll.successfactors_no_queries"),
         (AtsProvider.TALEO, TALEO_SLUG, "board_poll.taleo_no_queries"),
+        (AtsProvider.ORACLE, ORACLE_SLUG, "board_poll.oracle_no_queries"),
     ],
 )
 async def test_searched_board_with_no_title_to_search_sends_nothing(
@@ -1103,14 +1106,14 @@ async def test_searched_board_with_no_title_to_search_sends_nothing(
 async def test_providers_without_a_client_are_not_polled(
     db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
 ) -> None:
-    oracle = await watched(db, "Acme Robotics", "acme", provider=AtsProvider.ORACLE)
+    other = await watched(db, "Acme Robotics", "acme", provider=AtsProvider.OTHER)
     catch_all = respx_mock.route()
 
     results = await poll_due_boards(db, http, FakeLLM(), settings, PREFS, now=NOW, deadline=FAR_OFF)
 
     assert results == []
     assert not catch_all.calls
-    assert (await reload(db, oracle)).board_polled_at is None
+    assert (await reload(db, other)).board_polled_at is None
 
 
 async def test_workday_logs_keep_their_names(

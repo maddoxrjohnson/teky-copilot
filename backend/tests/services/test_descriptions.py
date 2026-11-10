@@ -153,7 +153,7 @@ async def test_padding_does_not_make_a_short_text_described(db: AsyncSession) ->
 async def test_recheck_looks_again_at_boards_teky_has_no_client_for(db: AsyncSession) -> None:
     checked = datetime(2026, 11, 1, tzinfo=UTC)
     companies: dict[AtsProvider, Company] = {}
-    for provider in (AtsProvider.ORACLE, AtsProvider.OTHER, AtsProvider.ICIMS):
+    for provider in (AtsProvider.OTHER, AtsProvider.ICIMS):
         job = await make_job(db, company=f"Acme {provider.value}", fit_score=0.5)
         job.fit_provisional = True
         company = await db.get_one(Company, job.company_id)
@@ -162,9 +162,8 @@ async def test_recheck_looks_again_at_boards_teky_has_no_client_for(db: AsyncSes
         companies[provider] = company
     await db.flush()
 
-    assert await recheck_waiting(db) == (3, 2)
+    assert await recheck_waiting(db) == (2, 1)
     for company in companies.values():
         await db.refresh(company)
-    assert companies[AtsProvider.ORACLE].ats_checked_at is None
     assert companies[AtsProvider.OTHER].ats_checked_at is None
     assert companies[AtsProvider.ICIMS].ats_checked_at == checked

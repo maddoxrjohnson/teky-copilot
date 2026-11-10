@@ -10,6 +10,7 @@ from teky.ats import (
     greenhouse,
     icims,
     lever,
+    oracle,
     smartrecruiters,
     successfactors,
     taleo,
@@ -227,6 +228,14 @@ CLIENTS: dict[AtsProvider, Client] = {
         details=taleo.fetch_details,
         visit=_visiting(taleo.Site, taleo.probe, taleo.fetch_jobs, taleo.fetch_details),
         search_domains=("taleo.net",),
+    ),
+    AtsProvider.ORACLE: Client(
+        oracle.probe,
+        oracle.fetch_jobs,
+        poll=_on_site(oracle.Site, oracle.search_jobs, oracle.fetch_details),
+        details=oracle.fetch_details,
+        visit=_visiting(oracle.Site, oracle.probe, oracle.fetch_jobs, oracle.fetch_details),
+        search_domains=("oraclecloud.com",),
     ),
 }
 
