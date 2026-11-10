@@ -7,7 +7,7 @@ from time import monotonic
 
 import httpx
 import structlog
-from sqlalchemy import exists, or_, select, update
+from sqlalchemy import ColumnElement, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.ats import workday
@@ -140,13 +140,6 @@ async def poll_board(  # noqa: PLR0917
     provider, slug = company.ats_provider, company.ats_slug
     assert provider in POLLED
     assert slug is not None
-    # Only jobs this board listed before: one known only from an alert is never closed by it.
-    on_board = (
-        Job.company_id == company.id,
-        Job.ats_provider == provider,
-        Job.board_seen_at.is_not(None),
-        Job.closed_at.is_(None),
-    )
     try:
         start = CLIENTS[provider].poll
         poll = start(http, slug) if start else None
@@ -154,11 +147,56 @@ async def poll_board(  # noqa: PLR0917
     except _FETCH_ERRORS as exc:
         return await _fetch_failed(session, settings, company, _describe(exc), now=now)
     listed = {job.job_id: job for job in listing.jobs}
+    on_board = _on_board(company)
     if listing.complete and not listed and await session.scalar(select(exists().where(*on_board))):
         # A board doesn't usually empty out at once; an API that briefly answers with nothing
         # would otherwise close every job on it.
         return await _fetch_failed(session, settings, company, "board returned no jobs", now=now)
 
+    candidates, relevant = await _triage(session, llm, settings, prefs, company, listed)
+    inserted = await _insert(
+        session, http, settings, company, relevant, poll, now=now, deadline=deadline
+    )
+    closed_count = await _reconcile(session, company, listed, complete=listing.complete, now=now)
+
+    company.board_poll_failures = 0
+    company.board_poll_error = None
+    company.board_polled_at = now
+    await session.flush()
+    result = PollResult(
+        company.id,
+        fetched=len(listed),
+        triaged=len(candidates),
+        new=inserted,
+        closed=closed_count,
+        error=None,
+    )
+    log.info("board_poll.done", company=company.name, fetched=result.fetched, new=result.new)
+    return result
+
+
+def _on_board(company: Company) -> tuple[ColumnElement[bool], ...]:
+    # Only jobs this board listed before: one known only from an alert is never closed by it.
+    return (
+        Job.company_id == company.id,
+        Job.ats_provider == company.ats_provider,
+        Job.board_seen_at.is_not(None),
+        Job.closed_at.is_(None),
+    )
+
+
+async def _triage(  # noqa: PLR0917
+    session: AsyncSession,
+    llm: LLM,
+    settings: Settings,
+    prefs: Preferences,
+    company: Company,
+    listed: dict[str, AtsJob],
+) -> tuple[list[AtsJob], list[AtsJob]]:
+    # Returns the jobs the model was asked about, then the ones it kept.
+    provider, slug = company.ats_provider, company.ats_slug
+    assert provider is not None
+    assert slug is not None
     known = set(
         await session.scalars(
             select(Job.ats_job_id).where(
@@ -173,28 +211,41 @@ async def poll_board(  # noqa: PLR0917
         for job_id, job in listed.items()
         if job_id not in known and job_id not in rejected and not excluded_title(prefs, job.title)
     ]
-    relevant: list[AtsJob] = []
-    if candidates:
-        picked = await triage_titles(
-            llm, prefs, [job.title for job in candidates], model=settings.llm_model_fast
+    if not candidates:
+        return candidates, []
+    picked = await triage_titles(
+        llm, prefs, [job.title for job in candidates], model=settings.llm_model_fast
+    )
+    relevant = [job for n, job in enumerate(candidates) if n in picked]
+    turned_down = [job.job_id for n, job in enumerate(candidates) if n not in picked]
+    if turned_down:
+        # Remembered so the same titles aren't sent to the model again every poll.
+        record_event(
+            session,
+            EntityType.COMPANY,
+            company.id,
+            "board_triaged",
+            {"triage": triage_key, "rejected": turned_down},
         )
-        relevant = [job for n, job in enumerate(candidates) if n in picked]
-        turned_down = [job.job_id for n, job in enumerate(candidates) if n not in picked]
-        if turned_down:
-            # Remembered so the same titles aren't sent to the model again every poll.
-            record_event(
-                session,
-                EntityType.COMPANY,
-                company.id,
-                "board_triaged",
-                {"triage": triage_key, "rejected": turned_down},
-            )
+    return candidates, relevant
 
+
+async def _insert(  # noqa: PLR0917
+    session: AsyncSession,
+    http: httpx.AsyncClient,
+    settings: Settings,
+    company: Company,
+    relevant: list[AtsJob],
+    poll: Poll | None,
+    *,
+    now: datetime,
+    deadline: float,
+) -> int:
     # Newest first; the rest are still new next poll and come in then.
     oldest = datetime.min.replace(tzinfo=now.tzinfo)
-    relevant.sort(key=lambda job: job.posted_at or oldest, reverse=True)
+    newest = sorted(relevant, key=lambda job: job.posted_at or oldest, reverse=True)
     inserted = 0
-    for n, job in enumerate(relevant[: settings.board_max_new_per_poll]):
+    for n, job in enumerate(newest[: settings.board_max_new_per_poll]):
         # Each one is a page fetch; past the deadline the rest wait for the next poll.
         if n and monotonic() > deadline:
             break
@@ -202,8 +253,18 @@ async def poll_board(  # noqa: PLR0917
             session, posting_from_ats(await _described(http, job, poll), company.name)
         )
         inserted += 1
+    return inserted
 
-    still_listed = (Job.ats_provider == provider, Job.ats_job_id.in_(list(listed)))
+
+async def _reconcile(
+    session: AsyncSession,
+    company: Company,
+    listed: dict[str, AtsJob],
+    *,
+    complete: bool,
+    now: datetime,
+) -> int:
+    still_listed = (Job.ats_provider == company.ats_provider, Job.ats_job_id.in_(list(listed)))
     # Misses are only counted on jobs that can be closed, so enough of them on a closed job
     # means the poller closed it, and its coming back undoes that.
     await session.execute(
@@ -222,42 +283,27 @@ async def poll_board(  # noqa: PLR0917
         .values(board_seen_at=now, board_missed_polls=0)
         .execution_options(synchronize_session="fetch")
     )
-    closed_count = 0
-    if listing.complete:
-        # A job someone is applying to stays open: its application carries on regardless.
-        under_way = exists().where(
-            Application.job_id == Job.id, Application.status != ApplicationStatus.DISCOVERED
-        )
-        gone = (*on_board, Job.ats_job_id.not_in(list(listed)), ~under_way)
-        await session.execute(
-            update(Job)
-            .where(*gone)
-            .values(board_missed_polls=Job.board_missed_polls + 1)
-            .execution_options(synchronize_session="fetch")
-        )
-        closed = await session.scalars(
-            update(Job)
-            .where(*gone, Job.board_missed_polls >= MISSES_TO_CLOSE)
-            .values(closed_at=now)
-            .returning(Job.id)
-            .execution_options(synchronize_session="fetch")
-        )
-        closed_count = len(closed.all())
-
-    company.board_poll_failures = 0
-    company.board_poll_error = None
-    company.board_polled_at = now
-    await session.flush()
-    result = PollResult(
-        company.id,
-        fetched=len(listed),
-        triaged=len(candidates),
-        new=inserted,
-        closed=closed_count,
-        error=None,
+    if not complete:
+        return 0
+    # A job someone is applying to stays open: its application carries on regardless.
+    under_way = exists().where(
+        Application.job_id == Job.id, Application.status != ApplicationStatus.DISCOVERED
     )
-    log.info("board_poll.done", company=company.name, fetched=result.fetched, new=result.new)
-    return result
+    gone = (*_on_board(company), Job.ats_job_id.not_in(list(listed)), ~under_way)
+    await session.execute(
+        update(Job)
+        .where(*gone)
+        .values(board_missed_polls=Job.board_missed_polls + 1)
+        .execution_options(synchronize_session="fetch")
+    )
+    closed = await session.scalars(
+        update(Job)
+        .where(*gone, Job.board_missed_polls >= MISSES_TO_CLOSE)
+        .values(closed_at=now)
+        .returning(Job.id)
+        .execution_options(synchronize_session="fetch")
+    )
+    return len(closed.all())
 
 
 async def _fetch_listing(  # noqa: PLR0917
