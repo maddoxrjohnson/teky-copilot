@@ -52,3 +52,60 @@ async def test_a_taleo_board_is_read_through_one_site_per_run(
     # Discovery's probe, the title search and the description share one site.
     assert robots.call_count == 1
     assert section.call_count == 1
+
+
+async def test_a_board_that_failed_for_one_company_is_read_again_for_the_next(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    greenhouse = "https://boards-api.greenhouse.io/v1/boards"
+    listing = {
+        "jobs": [
+            {
+                "id": 1000,
+                "title": "Software Engineer",
+                "location": {"name": "Richmond, VA"},
+                "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/1000",
+                "content": "Builds things.",
+            }
+        ]
+    }
+    respx_mock.get(f"{greenhouse}/acme").respond(200, json={"name": "Acme"})
+    jobs = respx_mock.get(f"{greenhouse}/acme/jobs").mock(
+        side_effect=[httpx.Response(403), httpx.Response(200, json=listing)]
+    )
+    respx_mock.get(url__startswith="https://api.smartrecruiters.com/").respond(
+        200, json={"totalFound": 0, "content": []}
+    )
+    respx_mock.route().respond(404)
+    holdings = Company(name="Acme Holdings", ats_provider=AtsProvider.GREENHOUSE, ats_slug="acme")
+    stale = Job(
+        company=holdings, title="Analyst", apply_url="https://mail.example/alert/1", sources=[]
+    )
+    wanted = Job(
+        company=Company(name="Acme"),
+        title="Software Engineer",
+        location="Richmond, VA",
+        apply_url="https://mail.example/alert/2",
+        sources=[],
+    )
+    linker = AtsLinker(committed, http=http, settings=settings)
+
+    failed = await linker.lookup(stale)
+    again = await linker.lookup(
+        Job(company=holdings, title="Clerk", apply_url="https://mail.example/alert/3", sources=[])
+    )
+    assert failed.payload is None
+    assert again.payload is None
+    # The broken board cost its own company one request.
+    assert jobs.call_count == 1
+
+    lookup = await linker.lookup(wanted)
+
+    # Discovery for the next company reads the board itself instead of taking it for empty.
+    assert lookup.found == (AtsProvider.GREENHOUSE, "acme")
+    assert lookup.match is not None
+    assert lookup.match.job_id == "1000"
+    assert jobs.call_count == 2

@@ -71,6 +71,9 @@ class AtsLinker:
         self.http = http
         self.settings = settings
         self.boards: dict[BoardKey, list[AtsJob]] = {}
+        # Kept apart from the boards, which discovery reads: there a failure would look like
+        # an empty board.
+        self.failed: set[BoardKey] = set()
         self.visits = Visits(http)
         # Per company, so its other jobs this run don't each search the web for its board.
         self.discovered: dict[uuid.UUID, Found | None] = {}
@@ -199,14 +202,19 @@ class AtsLinker:
         # listed in full.
         search = title if provider in SEARCHED else None
         key = (provider, slug, search)
+        # Discovery may have read it since.
+        if key in self.failed and key not in self.boards:
+            return []
         if key not in self.boards:
             try:
                 self.boards[key] = await self.visits.jobs(provider, slug, search=search)
             except Exception as exc:
                 # Treated as no match: the job still goes through the platform, it just isn't
-                # linked to the ATS. Cached so a broken board costs one request per run.
+                # linked to the ATS. Remembered so a broken board costs its company one request
+                # per run.
                 log.warning("ingest.board_failed", provider=provider, slug=slug, error=str(exc))
-                self.boards[key] = []
+                self.failed.add(key)
+                return []
         return self.boards[key]
 
     async def _described(self, match: AtsJob) -> AtsJob:
