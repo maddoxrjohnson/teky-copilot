@@ -20,7 +20,7 @@ from teky.db.models import Company
 from teky.domain.enums import AtsProvider, JobSource, Workplace
 from teky.domain.jobs import JobPosting
 from teky.services.jobs import upsert_company
-from tests.ats.conftest import FIXTURES, fixture
+from tests.ats.conftest import fixture, icims_page, sf_page, taleo_page
 
 GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards"
 LEVER = "https://api.lever.co/v0/postings"
@@ -88,6 +88,53 @@ def test_slug_candidates(name: str, expected: list[str]) -> None:
 )
 def test_detect_embedded_ats(html: str, expected: tuple[AtsProvider, str] | None) -> None:
     assert detect_embedded_ats(html) == expected
+
+
+@pytest.mark.parametrize(
+    ("links", "expected"),
+    [
+        # One link each to two boards.
+        (
+            ["https://jobs.lever.co/widgetco", "https://boards.greenhouse.io/acme"],
+            (AtsProvider.GREENHOUSE, "acme"),
+        ),
+        (
+            ["https://jobs.ashbyhq.com/lumen", "https://jobs.lever.co/widgetco"],
+            (AtsProvider.LEVER, "widgetco"),
+        ),
+        (
+            ["https://careers.smartrecruiters.com/Globex", "https://jobs.ashbyhq.com/lumen"],
+            (AtsProvider.ASHBY, "lumen"),
+        ),
+        (
+            [
+                "https://initech.wd5.myworkdayjobs.com/External",
+                "https://careers.smartrecruiters.com/Globex",
+            ],
+            (AtsProvider.SMARTRECRUITERS, "Globex"),
+        ),
+        (
+            [
+                "https://careers-acme.icims.com/jobs/search",
+                "https://initech.wd5.myworkdayjobs.com/External",
+            ],
+            (AtsProvider.WORKDAY, "initech|wd5|External"),
+        ),
+        (
+            [
+                "https://acme.taleo.net/careersection/ex/jobsearch.ftl",
+                "https://careers-acme.icims.com/jobs/search",
+            ],
+            (AtsProvider.ICIMS, "careers-acme"),
+        ),
+    ],
+)
+def test_a_tie_between_two_providers_goes_to_the_one_scanned_for_first(
+    links: list[str], expected: tuple[AtsProvider, str]
+) -> None:
+    for order in (links, links[::-1]):
+        html = "".join(f'<a href="{link}">Jobs</a>' for link in order)
+        assert detect_embedded_ats(html) == expected
 
 
 async def test_careers_page_embed_wins(
@@ -423,8 +470,7 @@ def test_icims_detected_from_careers_url(
     ],
 )
 def test_icims_detected_on_its_own_pages_despite_its_cdn(page: str, tenant: str) -> None:
-    html = (FIXTURES / "icims" / page).read_text()
-    assert detect_embedded_ats(html) == (AtsProvider.ICIMS, tenant)
+    assert detect_embedded_ats(icims_page(page)) == (AtsProvider.ICIMS, tenant)
 
 
 def test_providers_without_a_client_are_not_known_boards() -> None:
@@ -432,10 +478,6 @@ def test_providers_without_a_client_are_not_known_boards() -> None:
     assert known_ats(company) is None
     icims_company = Company(name="Acme", ats_provider=AtsProvider.ICIMS, ats_slug="careers-acme")
     assert known_ats(icims_company) == (AtsProvider.ICIMS, "careers-acme")
-
-
-def sf_page(name: str) -> str:
-    return (FIXTURES / "successfactors" / name).read_text()
 
 
 async def test_successfactors_detected_from_careers_page(
@@ -528,10 +570,6 @@ async def test_successfactors_hosted_site_not_detected(
 
     assert await discover_ats(http, "Acme Health", hosted) is None
     assert not career.calls
-
-
-def taleo_page(name: str) -> str:
-    return (FIXTURES / "taleo" / name).read_text()
 
 
 @pytest.mark.parametrize(

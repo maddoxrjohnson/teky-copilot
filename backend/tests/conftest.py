@@ -16,6 +16,7 @@ from teky.api.deps import get_session, get_sessionmaker
 from teky.config import Settings
 from teky.db.base import Base
 from teky.db.session import create_engine, create_sessionmaker
+from teky.http import create_http_client
 from teky.llm.fake import FakeLLM
 from tests.database import alembic_config, recreate_database
 from tests.fakes import FakeQueue
@@ -34,6 +35,17 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
             "sign_ins_dir": tmp_path_factory.mktemp("sign-ins"),
         }
     )
+
+
+async def no_sleep(seconds: float) -> None:
+    pass
+
+
+@pytest.fixture
+async def http(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
+    fast = settings.model_copy(update={"http_requests_per_second": 1000.0, "http_burst": 100})
+    async with create_http_client(fast, sleep=no_sleep) as client:
+        yield client
 
 
 @pytest.fixture(scope="session")

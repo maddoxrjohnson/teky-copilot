@@ -1,6 +1,6 @@
 import json
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -15,7 +15,6 @@ from teky.config import Settings
 from teky.db.models import Company, Job, JobSourceRecord
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import AtsProvider, JobSource
-from teky.http import create_http_client
 from teky.llm.base import LLMUnavailable
 from teky.llm.fake import FakeLLM, LLMCall
 from teky.preferences import ExcludedKeywords, Preferences
@@ -23,7 +22,6 @@ from teky.services import board_polling
 from teky.services.board_polling import PollResult, poll_board, poll_due_boards
 from teky.services.jobs import upsert_company, upsert_job_from_source
 from teky.services.title_triage import TitleTriage
-from tests.ats.conftest import no_sleep
 from tests.factories import make_application, posting
 
 pytestmark = pytest.mark.db
@@ -42,13 +40,6 @@ SF_SLUG = "jobs.acme.example"
 SF_HOST = "https://jobs.acme.example"
 TALEO_SLUG = "acme|ex"
 TALEO_HOST = "https://acme.taleo.net"
-
-
-@pytest.fixture
-async def http(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
-    fast = settings.model_copy(update={"http_requests_per_second": 1000.0, "http_burst": 100})
-    async with create_http_client(fast, sleep=no_sleep) as client:
-        yield client
 
 
 def gh_job(job_id: int, title: str, *, posted: datetime | None = None) -> dict[str, Any]:
@@ -735,7 +726,7 @@ def icims_row(job_id: int, title: str) -> str:
 
 
 def icims_search(
-    respx_mock: respx.MockRouter, results: dict[str, list[tuple[int, str]]]
+    respx_mock: respx.MockRouter, results: dict[str, list[tuple[int, str]]], *, more: bool = False
 ) -> respx.Route:
     """Answers each iCIMS search by its keyword, as one page of results."""
 
@@ -745,7 +736,8 @@ def icims_search(
         )
         return httpx.Response(
             200,
-            html='<h2 class="iCIMS_SubHeader iCIMS_SubHeader_Jobs">Search Results</h2>'
+            html=('<link rel="next" href="/jobs/search?pr=1">' if more else "")
+            + '<h2 class="iCIMS_SubHeader iCIMS_SubHeader_Jobs">Search Results</h2>'
             f'<ul class="iCIMS_JobsTable">{rows}</ul>',
         )
 
@@ -799,6 +791,29 @@ async def test_icims_polls_each_title_and_merges(
         )
         assert later.error is None
     assert all(j.closed_at is None for j in await jobs_of(db, company))
+
+
+async def test_icims_logs_a_capped_search(
+    db: AsyncSession,
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cap = structlog.testing.CapturingLogger()
+    monkeypatch.setattr(board_polling, "log", cap)
+    company = await watched(db, "Acme Robotics", ICIMS_SLUG, provider=AtsProvider.ICIMS)
+    icims_search(respx_mock, {"Business Analyst": [(1, "Business Analyst")]}, more=True)
+
+    await poll_board(
+        db, http, FakeLLM({"TitleTriage": [pick("zzz")]}), settings, PREFS, company, now=NOW
+    )
+
+    logged = {call.args[0]: call.kwargs for call in cap.calls}
+    assert logged["board_poll.icims_capped"] == {
+        "company": "Acme Robotics",
+        "search": "Business Analyst",
+    }
 
 
 def sf_row(job_id: int, title: str) -> str:
@@ -1020,6 +1035,69 @@ async def test_taleo_section_that_stopped_listing_fails_the_poll(
     assert "taleo" in result.error
     assert (await reload(db, company)).board_poll_failures == 1
     assert not elsewhere.calls
+
+
+MALFORMED_SLUGS = {
+    AtsProvider.ICIMS: ("www", "icims slug must be a customer's host label, got 'www'"),
+    AtsProvider.SUCCESSFACTORS: (
+        "acme",
+        "successfactors slug must be an employer's career host, got 'acme'",
+    ),
+    AtsProvider.TALEO: ("acme", "taleo slug must be <tenant>|<career section>, got 'acme'"),
+    AtsProvider.WORKDAY: ("acme", "workday slug must be tenant|wdN|site, got 'acme'"),
+}
+
+
+@pytest.mark.parametrize("provider", list(MALFORMED_SLUGS))
+async def test_malformed_slug_is_a_failed_fetch_not_a_crash(
+    db: AsyncSession,
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    provider: AtsProvider,
+) -> None:
+    slug, error = MALFORMED_SLUGS[provider]
+    company = await watched(db, "Acme Robotics", slug, provider=provider)
+    catch_all = respx_mock.route()
+
+    result = await poll_board(db, http, FakeLLM(), settings, PREFS, company, now=NOW)
+
+    assert result == PollResult(company.id, fetched=0, triaged=0, new=0, closed=0, error=error)
+    company = await reload(db, company)
+    assert (company.board_poll_failures, company.board_poll_error) == (1, error)
+    assert (company.board_polled_at, company.watched) == (NOW, True)
+    assert not catch_all.calls
+
+
+@pytest.mark.parametrize(
+    "board",
+    [
+        (AtsProvider.ICIMS, ICIMS_SLUG, "board_poll.icims_no_queries"),
+        (AtsProvider.SUCCESSFACTORS, SF_SLUG, "board_poll.successfactors_no_queries"),
+        (AtsProvider.TALEO, TALEO_SLUG, "board_poll.taleo_no_queries"),
+    ],
+)
+async def test_searched_board_with_no_title_to_search_sends_nothing(
+    db: AsyncSession,
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    board: tuple[AtsProvider, str, str],
+) -> None:
+    provider, slug, event = board
+    company = await watched(db, "Acme Robotics", slug, provider=provider)
+    cap = structlog.testing.CapturingLogger()
+    catch_all = respx_mock.route()
+    empty = PREFS.model_copy(update={"titles": ["(Remote)"]})
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(board_polling, "log", cap)
+        result = await poll_board(db, http, FakeLLM(), settings, empty, company, now=NOW)
+
+    logged = {call.args[0]: call.kwargs for call in cap.calls}
+    assert logged[event] == {"company": "Acme Robotics"}
+    assert result.error is None
+    assert not catch_all.calls
 
 
 async def test_providers_without_a_client_are_not_polled(

@@ -25,8 +25,8 @@ from teky.ats.base import BoardNotFound
 from teky.ats.clients import PROBES, SEARCHED, fetch_board
 from teky.ats.resolver import resolve
 from teky.domain.enums import AtsProvider, Workplace
-from teky.http import RefusedHost
-from tests.ats.conftest import FIXTURES, fixture
+from teky.http import BlockedHostError, RefusedHost
+from tests.ats.conftest import fixture, icims_page, sf_page, taleo_page
 from tests.factories import posting
 
 NOW = datetime(2026, 10, 20, 12, tzinfo=UTC)
@@ -321,10 +321,6 @@ CS = "careers-commonspirit"
 CS_HOST = f"https://{CS}.icims.com"
 
 
-def icims_page(name: str) -> str:
-    return (FIXTURES / "icims" / name).read_text()
-
-
 def icims_site(respx_mock: respx.MockRouter, host: str, robots: str) -> respx.Route:
     respx_mock.get(f"{host}/robots.txt").respond(200, text=icims_page(robots))
     return respx_mock.get(f"{host}/jobs/search")
@@ -559,6 +555,56 @@ async def test_icims_follows_an_allowed_redirect(
     assert len(route.calls) == 2
 
 
+async def test_icims_follows_a_redirect_to_another_page_and_host(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # The other career sites stop at hops like these: SuccessFactors at /errorpage, Taleo at
+    # any other page.
+    icims_site(respx_mock, CM_HOST, "cm-robots.txt").respond(
+        302, headers={"location": "/errorpage/?errortype=Exception"}
+    )
+    respx_mock.get(f"{CM_HOST}/errorpage/").respond(
+        302, headers={"location": "https://elsewhere.example/jobs"}
+    )
+    their_robots = respx_mock.get("https://elsewhere.example/robots.txt").respond(404)
+    elsewhere = respx_mock.get("https://elsewhere.example/jobs").respond(
+        200, html=icims_page("cm-search-software-engineer.html")
+    )
+
+    assert len(await icims.fetch_jobs(http, CM, search="nurse")) == 2
+    assert len(their_robots.calls) == 1
+    assert len(elsewhere.calls) == 1
+
+
+async def test_icims_redirect_to_a_blocked_platform_is_refused_as_blocked(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    icims_site(respx_mock, CM_HOST, "cm-robots.txt").respond(
+        302, headers={"location": "https://www.linkedin.com/jobs/view/1"}
+    )
+
+    # Not the robots.txt refusal any other host would get.
+    with pytest.raises(BlockedHostError) as raised:
+        await icims.fetch_jobs(http, CM, search="nurse")
+    assert str(raised.value) == (
+        "refusing to contact www.linkedin.com: Teky never talks to that platform"
+    )
+
+
+async def test_icims_gives_up_on_a_redirect_loop(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = icims_site(respx_mock, CM_HOST, "cm-robots.txt").respond(
+        302, headers={"location": "/jobs/search?ss=1"}
+    )
+
+    with pytest.raises(RefusedHost) as raised:
+        await icims.fetch_jobs(http, CM, search="nurse")
+    assert str(raised.value) == f"refusing to contact {CM}.icims.com: too many redirects"
+    # The first request and five hops.
+    assert len(route.calls) == 6
+
+
 async def test_icims_one_site_reads_robots_and_sitemap_once(
     http: httpx.AsyncClient, respx_mock: respx.MockRouter
 ) -> None:
@@ -623,10 +669,6 @@ ORNL = "jobs.ornl.gov"
 ORNL_HOST = f"https://{ORNL}"
 BCM = "jobs.bcm.edu"
 BCM_HOST = f"https://{BCM}"
-
-
-def sf_page(name: str) -> str:
-    return (FIXTURES / "successfactors" / name).read_text()
 
 
 def sf_site(respx_mock: respx.MockRouter, host: str, robots: str) -> respx.Route:
@@ -965,6 +1007,35 @@ async def test_successfactors_redirects_are_asked_about_each_hop(
     assert not linkedin.calls
 
 
+async def test_successfactors_redirect_to_a_blocked_platform_is_refused_as_blocked(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    sf_site(respx_mock, ORNL_HOST, "ornl-robots.txt").respond(
+        302, headers={"location": "https://www.linkedin.com/jobs/view/1"}
+    )
+
+    # Not the robots.txt refusal any other host would get.
+    with pytest.raises(BlockedHostError) as raised:
+        await successfactors.fetch_jobs(http, ORNL, search="nurse")
+    assert str(raised.value) == (
+        "refusing to contact www.linkedin.com: Teky never talks to that platform"
+    )
+
+
+async def test_successfactors_gives_up_on_a_redirect_loop(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = sf_site(respx_mock, ORNL_HOST, "ornl-robots.txt").respond(
+        302, headers={"location": "/search/?q=nurse"}
+    )
+
+    with pytest.raises(RefusedHost) as raised:
+        await successfactors.fetch_jobs(http, ORNL, search="nurse")
+    assert str(raised.value) == f"refusing to contact {ORNL}: too many redirects"
+    # The first request and five hops.
+    assert len(route.calls) == 6
+
+
 @pytest.mark.parametrize(
     "slug",
     [
@@ -993,10 +1064,6 @@ THR = "texashealth|ex3"
 THR_HOST = "https://texashealth.taleo.net"
 TEXTRON = "textron|textron"
 TEXTRON_HOST = "https://textron.taleo.net"
-
-
-def taleo_page(name: str) -> str:
-    return (FIXTURES / "taleo" / name).read_text()
 
 
 def taleo_results(name: str, *, total: int | None = None) -> httpx.Response:
@@ -1435,6 +1502,37 @@ async def test_taleo_follows_a_redirect_that_stays_on_the_section_page(
     )
     assert await taleo.probe(http, THR) is not None
     assert len(page.calls) == 2
+
+
+async def test_taleo_hands_back_a_redirect_to_a_blocked_platform(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{THR_HOST}/robots.txt").respond(404)
+    page = respx_mock.get(f"{THR_HOST}/careersection/ex3/jobsearch.ftl").respond(
+        302, headers={"location": "https://www.linkedin.com/jobs/view/1"}
+    )
+
+    # A hop to another host is never taken, so this one is never refused either.
+    response = await taleo.Site(http, THR).get("/careersection/ex3/jobsearch.ftl")
+    assert response.status_code == 302
+    assert response.headers["location"] == "https://www.linkedin.com/jobs/view/1"
+    assert await taleo.probe(http, THR) is None
+    assert len(page.calls) == 2
+
+
+async def test_taleo_gives_up_on_a_redirect_loop(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{THR_HOST}/robots.txt").respond(404)
+    page = respx_mock.get(f"{THR_HOST}/careersection/ex3/jobsearch.ftl").respond(
+        302, headers={"location": "/careersection/ex3/jobsearch.ftl?lang=en"}
+    )
+
+    with pytest.raises(RefusedHost) as raised:
+        await taleo.probe(http, THR)
+    assert str(raised.value) == "refusing to contact texashealth.taleo.net: too many redirects"
+    # The first request and five hops.
+    assert len(page.calls) == 6
 
 
 async def test_taleo_respects_robots(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:

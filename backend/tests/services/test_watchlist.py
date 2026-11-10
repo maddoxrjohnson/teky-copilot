@@ -1,5 +1,3 @@
-from collections.abc import AsyncIterator
-
 import httpx
 import pytest
 import respx
@@ -8,7 +6,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from teky.ats.base import Board
 from teky.config import Settings
 from teky.domain.enums import AtsProvider
-from teky.http import create_http_client
 from teky.services.jobs import upsert_company
 from teky.services.watchlist import (
     name_from_url,
@@ -17,16 +14,8 @@ from teky.services.watchlist import (
     watch_searched_boards,
 )
 from tests.api.test_watchlist import mock_greenhouse_board
-from tests.ats.conftest import no_sleep
 
 pytestmark = pytest.mark.db
-
-
-@pytest.fixture
-async def http(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
-    fast = settings.model_copy(update={"http_requests_per_second": 1000.0, "http_burst": 100})
-    async with create_http_client(fast, sleep=no_sleep) as client:
-        yield client
 
 
 @pytest.mark.parametrize(

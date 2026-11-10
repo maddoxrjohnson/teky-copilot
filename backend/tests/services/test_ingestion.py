@@ -1,4 +1,3 @@
-from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any
 
@@ -20,7 +19,7 @@ from teky.domain.enums import (
     EntityType,
     JobSource,
 )
-from teky.http import PoliteTransport, create_http_client, is_blocked_host
+from teky.http import PoliteTransport, is_blocked_host
 from teky.ingest.fallback import ExtractedJob, ExtractedJobs
 from teky.llm.base import LLMError
 from teky.llm.fake import FakeLLM, LLMCall
@@ -102,13 +101,6 @@ PREFS = Preferences(
 
 async def no_sleep(seconds: float) -> None:
     pass
-
-
-@pytest.fixture
-async def http(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
-    fast = settings.model_copy(update={"http_requests_per_second": 1000.0, "http_burst": 100})
-    async with create_http_client(fast, sleep=no_sleep) as client:
-        yield client
 
 
 @pytest.fixture(scope="module")
