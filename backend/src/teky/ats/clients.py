@@ -67,6 +67,10 @@ class Client:
     board: BoardLister | None = None
     # Only for boards whose listing leaves the description out.
     details: Describer | None = None
+    # Whether a board's address can be guessed from the company's name alone.
+    guessed: bool = False
+    # Where the provider hosts its boards, for a web search limited to them.
+    search_domains: tuple[str, ...] = ()
 
 
 # One site per poll, so the board's robots.txt and sitemap are read once.
@@ -112,28 +116,47 @@ def _whole(fetch: Lister) -> BoardLister:
 # may stop short. In probe order.
 CLIENTS: dict[AtsProvider, Client] = {
     AtsProvider.GREENHOUSE: Client(
-        greenhouse.probe, _listed(greenhouse.fetch_jobs), board=_whole(greenhouse.fetch_jobs)
+        greenhouse.probe,
+        _listed(greenhouse.fetch_jobs),
+        board=_whole(greenhouse.fetch_jobs),
+        guessed=True,
+        search_domains=("boards.greenhouse.io", "job-boards.greenhouse.io"),
     ),
     AtsProvider.LEVER: Client(
-        lever.probe, _listed(lever.fetch_jobs), board=_whole(lever.fetch_board)
+        lever.probe,
+        _listed(lever.fetch_jobs),
+        board=_whole(lever.fetch_board),
+        guessed=True,
+        search_domains=("jobs.lever.co",),
     ),
     AtsProvider.ASHBY: Client(
-        ashby.probe, _listed(ashby.fetch_jobs), board=_whole(ashby.fetch_jobs)
+        ashby.probe,
+        _listed(ashby.fetch_jobs),
+        board=_whole(ashby.fetch_jobs),
+        guessed=True,
+        search_domains=("jobs.ashbyhq.com",),
     ),
     AtsProvider.SMARTRECRUITERS: Client(
         smartrecruiters.probe,
         _listed(smartrecruiters.fetch_jobs),
         board=smartrecruiters.fetch_board,
         details=smartrecruiters.fetch_details,
+        guessed=True,
+        search_domains=("jobs.smartrecruiters.com",),
     ),
     AtsProvider.WORKDAY: Client(
-        workday.probe, workday.fetch_jobs, poll=_workday_poll, details=workday.fetch_details
+        workday.probe,
+        workday.fetch_jobs,
+        poll=_workday_poll,
+        details=workday.fetch_details,
+        search_domains=("myworkdayjobs.com",),
     ),
     AtsProvider.ICIMS: Client(
         icims.probe,
         icims.fetch_jobs,
         poll=_on_site(icims.Site, icims.search_jobs, icims.fetch_details),
         details=icims.fetch_details,
+        search_domains=("icims.com",),
     ),
     AtsProvider.SUCCESSFACTORS: Client(
         successfactors.probe,
@@ -148,11 +171,12 @@ CLIENTS: dict[AtsProvider, Client] = {
         taleo.fetch_jobs,
         poll=_on_site(taleo.Site, taleo.search_jobs, taleo.fetch_details),
         details=taleo.fetch_details,
+        search_domains=("taleo.net",),
     ),
 }
 
 POLLED = tuple(CLIENTS)
-# Workday can't be probed by name: a board's address also needs its wdN instance and site.
+# Every probe but Workday's, whose board address also needs its wdN instance and site.
 PROBES: dict[AtsProvider, Prober] = {
     provider: client.probe
     for provider, client in CLIENTS.items()

@@ -5,6 +5,7 @@ import httpx
 import structlog
 
 from teky.ats.base import Board
+from teky.ats.clients import CLIENTS
 from teky.ats.discovery import Found, detect_embedded_ats, probe_found
 from teky.config import Settings, secret_value
 from teky.http import is_blocked_host
@@ -12,16 +13,7 @@ from teky.network.search import result_urls
 
 log = structlog.get_logger()
 
-BOARD_DOMAINS = (
-    "boards.greenhouse.io",
-    "job-boards.greenhouse.io",
-    "jobs.lever.co",
-    "jobs.ashbyhq.com",
-    "jobs.smartrecruiters.com",
-    "myworkdayjobs.com",
-    "icims.com",
-    "taleo.net",
-)
+BOARD_DOMAINS = tuple(domain for client in CLIENTS.values() for domain in client.search_domains)
 
 
 # Title by title, every domain for each, so a quota that runs out still covers every ATS for the

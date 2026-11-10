@@ -12,9 +12,9 @@ from rapidfuzz import fuzz
 from selectolax.lexbor import LexborHTMLParser
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.ats import icims, successfactors, taleo, workday
+from teky.ats import icims, successfactors, taleo
 from teky.ats.base import AtsJob, Board, BoardNotFound
-from teky.ats.clients import PROBES, SEARCHED, UNSUPPORTED, fetch_jobs
+from teky.ats.clients import CLIENTS, SEARCHED, UNSUPPORTED, fetch_jobs
 from teky.ats.resolver import location_agreement, resolve, same_city
 from teky.config import Settings
 from teky.db.models import Company
@@ -266,15 +266,16 @@ async def discover_ats(
     # rarely one, a SuccessFactors site is on whatever host the employer chose, and a Taleo
     # board's address also needs its career section; their boards are found from careers pages
     # instead.
-    unguessed = (AtsProvider.ICIMS, AtsProvider.SUCCESSFACTORS, AtsProvider.TALEO)
-    guessed = [p for p in PROBES if p not in unguessed]
+    guessed = [provider for provider, client in CLIENTS.items() if client.guessed]
     providers = sorted(guessed, key=lambda p: p is not prefer)
     # The trailing first-word guess and the variants could be anyone's board, so those must
     # name the company or list one of its postings.
     guesses = [(slug, index < 2) for index, slug in enumerate(slug_candidates(company_name))]
     guesses += [(slug, False) for slug in slug_variants(company_name, domain)]
     for slug, exact in guesses:
-        boards = await asyncio.gather(*(_probe(http, provider, slug) for provider in providers))
+        boards = await asyncio.gather(
+            *(probe_found(http, (provider, slug)) for provider in providers)
+        )
         for board in boards:
             if board is None:
                 continue
@@ -349,11 +350,10 @@ class _Search:
     async def pages(self, starts: Sequence[tuple[str, bool]]) -> Found | None:
         for url, own in starts:
             async for provider, slug in self._site(url):
+                board = await probe_found(self.http, (provider, slug))
                 if provider is AtsProvider.WORKDAY:
-                    board = await _probe_workday(self.http, slug)
                     named = own or _tenant_named(slug, self.company_name)
                 else:
-                    board = await _probe(self.http, provider, slug)
                     named = board is not None and (
                         own or _plausible(board, self.company_name, needs_name=True)
                     )
@@ -371,11 +371,7 @@ class _Search:
             hit = detect_embedded_ats(url)
             if hit is None:
                 continue
-            provider, slug = hit
-            if provider is AtsProvider.WORKDAY:
-                board = await _probe_workday(self.http, slug)
-            else:
-                board = await _probe(self.http, provider, slug)
+            board = await probe_found(self.http, hit)
             # A search result could be any company's board: it counts only if it lists the job.
             if board is not None and (found := await self.weigh(board, named=False)):
                 return found
@@ -526,28 +522,14 @@ def record_discovery(company: Company, found: Found | None, now: datetime) -> No
     log.info("ats.discovered", company=company.name, found=found)
 
 
-async def _probe(http: httpx.AsyncClient, provider: AtsProvider, slug: str) -> Board | None:
+async def probe_found(http: httpx.AsyncClient, found: Found) -> Board | None:
+    provider, slug = found
     try:
-        return await PROBES[provider](http, slug)
+        return await CLIENTS[provider].probe(http, slug)
     # A 200 can still be a bot-challenge page or some other shape than the API's JSON.
     except (httpx.HTTPError, RefusedHost, ValueError, KeyError, TypeError, AttributeError) as exc:
         log.info("ats.probe_failed", provider=provider, slug=slug, error=str(exc))
         return None
-
-
-async def _probe_workday(http: httpx.AsyncClient, slug: str) -> Board | None:
-    try:
-        return await workday.probe(http, slug)
-    except (httpx.HTTPError, RefusedHost, ValueError, KeyError, TypeError, AttributeError) as exc:
-        log.info("ats.probe_failed", provider=AtsProvider.WORKDAY, slug=slug, error=str(exc))
-        return None
-
-
-async def probe_found(http: httpx.AsyncClient, found: Found) -> Board | None:
-    provider, slug = found
-    if provider is AtsProvider.WORKDAY:
-        return await _probe_workday(http, slug)
-    return await _probe(http, provider, slug)
 
 
 def _tenant_named(slug: str, company_name: str) -> bool:
