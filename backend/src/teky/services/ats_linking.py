@@ -195,8 +195,8 @@ class AtsLinker:
         return outcome, match
 
     async def _board(self, provider: AtsProvider, slug: str, title: str) -> list[AtsJob]:
-        # Workday, iCIMS and SuccessFactors boards are searched per title instead of being listed
-        # in full.
+        # Workday, iCIMS, SuccessFactors and Taleo boards are searched per title instead of being
+        # listed in full.
         search = title if provider in SEARCHED else None
         key = (provider, slug, search)
         if key not in self.boards:

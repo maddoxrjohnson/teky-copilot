@@ -40,6 +40,8 @@ ICIMS_SLUG = "careers-acme"
 ICIMS_HOST = "https://careers-acme.icims.com"
 SF_SLUG = "jobs.acme.example"
 SF_HOST = "https://jobs.acme.example"
+TALEO_SLUG = "acme|ex"
+TALEO_HOST = "https://acme.taleo.net"
 
 
 @pytest.fixture
@@ -896,17 +898,141 @@ async def test_successfactors_logs_a_capped_search(
     }
 
 
+def taleo_search(
+    respx_mock: respx.MockRouter, results: dict[str, list[tuple[int, str]]], *, total: int = 0
+) -> respx.Route:
+    """Answers each Taleo search by its keyword, as one page of results."""
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        found = results.get(json.loads(request.content)["fieldData"]["fields"]["KEYWORD"], [])
+        rows = [
+            {
+                "jobId": str(job_id),
+                "contestNo": f"R{job_id}",
+                "column": [title, '["US-Missouri-Kansas City"]', "Nov 2, 2026"],
+                "linkedColumn": 0,
+                "locationsColumns": [1],
+            }
+            for job_id, title in found
+        ]
+        paging = {"currentPageNo": 1, "pageSize": 25, "totalCount": total or len(found)}
+        return httpx.Response(200, json={"requisitionList": rows, "pagingData": paging})
+
+    respx_mock.get(f"{TALEO_HOST}/robots.txt").respond(404)
+    respx_mock.get(f"{TALEO_HOST}/careersection/ex/jobsearch.ftl").respond(
+        200, html="<script>var require = {portalNo: '101', urlCode: 'ex'};</script>"
+    )
+    respx_mock.get(f"{TALEO_HOST}/careersection/ex/jobdetail.ftl").respond(
+        200,
+        html="<script>var x = {descRequisition: {_hlid: ['reqlistitem.description']}};"
+        "api.fillList('requisitionDescriptionInterface', 'descRequisition', "
+        "['!*!%3Cp%3EWork on the numbers.%3C/p%3E']);</script>",
+    )
+    return respx_mock.post(f"{TALEO_HOST}/careersection/rest/jobboard/searchjobs").mock(
+        side_effect=reply
+    )
+
+
+async def test_taleo_polls_each_title_and_merges(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", TALEO_SLUG, provider=AtsProvider.TALEO)
+    route = taleo_search(
+        respx_mock,
+        {
+            "Business Analyst": [(1, "Business Analyst"), (2, "Data Analyst")],
+            "sql": [(2, "Data Analyst"), (3, "SQL Analyst")],
+        },
+    )
+    prefs = PREFS.model_copy(update={"keywords": ["sql"]})
+    llm = FakeLLM({"TitleTriage": [pick("Analyst")]})
+
+    result = await poll_board(db, http, llm, settings, prefs, company, now=NOW)
+
+    assert [
+        json.loads(c.request.content)["fieldData"]["fields"]["KEYWORD"] for c in route.calls
+    ] == [
+        "Business Analyst",
+        "sql",
+    ]
+    assert all(c.request.url.params["portal"] == "101" for c in route.calls)
+    assert result == PollResult(company.id, fetched=3, triaged=3, new=3, closed=0, error=None)
+    jobs = await jobs_of(db, company)
+    assert [j.ats_job_id for j in jobs] == [f"{TALEO_SLUG}:{n}" for n in (1, 2, 3)]
+    assert all(j.ats_provider is AtsProvider.TALEO for j in jobs)
+    assert all(j.description and "numbers" in j.description for j in jobs)
+    assert jobs[0].location == "Kansas City, Missouri"
+    # The section page, with its portal number, and robots.txt are read once per poll.
+    paths = [c.request.url.path for c in respx_mock.calls]
+    assert paths.count("/robots.txt") == 1
+    assert paths.count("/careersection/ex/jobsearch.ftl") == 1
+    sources = await db.scalars(
+        select(JobSourceRecord.source).where(JobSourceRecord.job_id.in_([j.id for j in jobs]))
+    )
+    assert set(sources) == {JobSource.TALEO}
+
+    respx_mock.clear()
+    taleo_search(respx_mock, {})
+    for hours in (6, 12):
+        later = await poll_board(
+            db, http, llm, settings, prefs, company, now=NOW + timedelta(hours=hours)
+        )
+        assert later.error is None
+    assert all(j.closed_at is None for j in await jobs_of(db, company))
+
+
+async def test_taleo_logs_a_capped_search(
+    db: AsyncSession,
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cap = structlog.testing.CapturingLogger()
+    monkeypatch.setattr(board_polling, "log", cap)
+    company = await watched(db, "Acme Robotics", TALEO_SLUG, provider=AtsProvider.TALEO)
+    taleo_search(respx_mock, {"Business Analyst": [(1, "Business Analyst")]}, total=900)
+
+    await poll_board(
+        db, http, FakeLLM({"TitleTriage": [pick("zzz")]}), settings, PREFS, company, now=NOW
+    )
+
+    logged = {call.args[0]: call.kwargs for call in cap.calls}
+    assert logged["board_poll.taleo_capped"] == {
+        "company": "Acme Robotics",
+        "search": "Business Analyst",
+    }
+
+
+async def test_taleo_section_that_stopped_listing_fails_the_poll(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", TALEO_SLUG, provider=AtsProvider.TALEO)
+    respx_mock.get(f"{TALEO_HOST}/robots.txt").respond(404)
+    respx_mock.get(f"{TALEO_HOST}/careersection/ex/jobsearch.ftl").respond(
+        302, headers={"location": "https://careers.acme.example/search-jobs/"}
+    )
+    elsewhere = respx_mock.get(url__startswith="https://careers.acme.example/")
+
+    result = await poll_board(db, http, FakeLLM(), settings, PREFS, company, now=NOW)
+
+    assert result.error is not None
+    assert "taleo" in result.error
+    assert (await reload(db, company)).board_poll_failures == 1
+    assert not elsewhere.calls
+
+
 async def test_providers_without_a_client_are_not_polled(
     db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
 ) -> None:
-    taleo = await watched(db, "Acme Robotics", "acme", provider=AtsProvider.TALEO)
+    oracle = await watched(db, "Acme Robotics", "acme", provider=AtsProvider.ORACLE)
     catch_all = respx_mock.route()
 
     results = await poll_due_boards(db, http, FakeLLM(), settings, PREFS, now=NOW, deadline=FAR_OFF)
 
     assert results == []
     assert not catch_all.calls
-    assert (await reload(db, taleo)).board_polled_at is None
+    assert (await reload(db, oracle)).board_polled_at is None
 
 
 async def test_workday_logs_keep_their_names(

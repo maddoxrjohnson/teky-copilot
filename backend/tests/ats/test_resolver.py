@@ -226,3 +226,39 @@ def test_location_agreement(
     a: str | None, wa: Workplace, b: str | None, wb: Workplace, expected: float
 ) -> None:
     assert location_agreement(a, wa, b, wb)[0] == expected
+
+
+def seen(title: str, apply_url: str) -> Any:
+    return posting(title=title, location=None, source=JobSource.LINKEDIN, apply_url=apply_url)
+
+
+def test_same_page_with_another_job_in_its_query_is_not_the_same_url() -> None:
+    # Some boards serve every job from one path and name it in the query.
+    page = "https://jobs.acme.example/careersection/ex/jobdetail.ftl"
+    jobs = [
+        ats_job("Pilot", apply_url=f"{page}?job=101&lang=en"),
+        ats_job("Buyer", apply_url=f"{page}?job=102&lang=en"),
+    ]
+    found = resolve(seen("Buyer", f"{page}?job=102"), jobs, threshold=THRESHOLD)
+    assert found.job is jobs[1]
+    assert found.reasons == ("same apply URL",)
+
+    other = resolve(seen("Welder", f"{page}?job=999"), jobs, threshold=THRESHOLD)
+    assert other.job is None
+
+
+def test_tracking_parameters_do_not_make_a_url_different() -> None:
+    job = ats_job("Pilot", apply_url="https://boards.greenhouse.io/acme/jobs/7?gh_src=abc")
+    tracked = seen("Aviator", "https://boards.greenhouse.io/acme/jobs/7?utm_source=x")
+    assert resolve(tracked, [job], threshold=THRESHOLD).job is job
+    bare = seen("Aviator", "https://boards.greenhouse.io/acme/jobs/7/")
+    assert resolve(bare, [job], threshold=THRESHOLD).job is job
+
+
+def test_a_job_is_found_by_any_address_it_answers_at() -> None:
+    page = "https://jobs.acme.example/careersection/ex/jobdetail.ftl"
+    job = ats_job(
+        "Pilot", apply_url=f"{page}?job=R7&lang=en", other_urls=(f"{page}?job=101&lang=en",)
+    )
+    found = resolve(seen("Aviator", f"{page}?job=101"), [job], threshold=THRESHOLD)
+    assert found.job is job

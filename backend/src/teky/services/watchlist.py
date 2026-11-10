@@ -14,6 +14,7 @@ from teky.ats.discovery import (
     Found,
     detect_embedded_ats,
     discover_company_ats,
+    probe_found,
     record_discovery,
 )
 from teky.config import Settings
@@ -137,6 +138,10 @@ async def _board_from_careers_page(
     """The page the user pointed at beats whatever board was on file; the caller keeps the old one
     when none is found."""
     found = detect_embedded_ats(careers_url)
+    # A Taleo section may send its search to a sign-in or the employer's own site; the address
+    # is then only somewhere to start looking.
+    if found is not None and found[0] is AtsProvider.TALEO:
+        found = found if await probe_found(http, found) else None
     if found is not None:
         record_discovery(company, found, datetime.now(UTC))
         await session.flush()

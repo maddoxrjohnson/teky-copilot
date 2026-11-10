@@ -264,3 +264,35 @@ async def test_a_nameless_icims_board_is_named_without_its_prefix(db: AsyncSessi
     assert added == 2
     assert (await upsert_company(db, "Commonspirit")).ats_slug == "careers-commonspirit"
     assert (await upsert_company(db, "Childrensmercykc")).ats_slug == "jobs-childrensmercykc"
+
+
+async def test_a_nameless_taleo_board_is_named_after_its_tenant(db: AsyncSession) -> None:
+    added = await watch_searched_boards(db, [Board(AtsProvider.TALEO, "textron|textron")])
+
+    assert added == 1
+    company = await upsert_company(db, "Textron")
+    assert (company.ats_provider, company.ats_slug) == (AtsProvider.TALEO, "textron|textron")
+    assert company.watch_source == "search"
+
+
+async def test_taleo_careers_url_is_only_a_board_when_its_section_lists_jobs(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    section = "https://acme.taleo.net/careersection/external/jobsearch.ftl"
+    respx_mock.get("https://acme.taleo.net/robots.txt").respond(404)
+    page = respx_mock.get(section)
+    # Some sections send their search to a sign-in or the employer's own site.
+    page.respond(302, headers={"location": "/careersection/external/mysubmissions.ftl?lang=en"})
+    respx_mock.get(url__startswith="https://api.smartrecruiters.com/").respond(
+        200, json={"totalFound": 0, "content": []}
+    )
+    respx_mock.route().respond(404)
+
+    company = await watch_company(db, http, settings, name="Zzyzx Health", careers_url=section)
+    assert company.ats_slug is None
+    assert company.careers_url == section
+    assert company.watched
+
+    page.respond(200, html="<script>var require = {portalNo: '101'};</script>")
+    company = await watch_company(db, http, settings, name="Zzyzx Health", careers_url=section)
+    assert (company.ats_provider, company.ats_slug) == (AtsProvider.TALEO, "acme|external")

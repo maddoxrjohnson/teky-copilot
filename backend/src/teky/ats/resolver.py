@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import IntEnum
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from rapidfuzz import fuzz
 
@@ -200,7 +200,11 @@ def resolve(
 def _score(posting: JobPosting, job: AtsJob) -> Resolution:
     if posting.ats_provider is job.provider and posting.ats_job_id == job.job_id:
         return Resolution(job, 1.0, ("same ATS job id",))
-    if _same_url(posting.apply_url, job.apply_url) or _same_url(posting.url, job.apply_url):
+    if any(
+        _same_url(seen, known)
+        for seen in (posting.apply_url, posting.url)
+        for known in (job.apply_url, *job.other_urls)
+    ):
         return Resolution(job, 1.0, ("same apply URL",))
 
     title, title_reasons = title_similarity(posting.title, job.title)
@@ -372,4 +376,9 @@ def _same_url(a: str | None, b: str | None) -> bool:
     if not a or not b:
         return False
     sa, sb = urlsplit(a), urlsplit(b)
-    return (sa.netloc.lower(), sa.path.rstrip("/")) == (sb.netloc.lower(), sb.path.rstrip("/"))
+    if (sa.netloc.lower(), sa.path.rstrip("/")) != (sb.netloc.lower(), sb.path.rstrip("/")):
+        return False
+    # Some boards serve every job from one path and name it in the query. Tracking parameters
+    # sit on one side only, so only a parameter both carry can tell two jobs apart.
+    qa, qb = parse_qs(sa.query), parse_qs(sb.query)
+    return all(qa[key] == qb[key] for key in qa.keys() & qb.keys())

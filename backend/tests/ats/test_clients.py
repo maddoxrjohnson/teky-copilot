@@ -1,5 +1,6 @@
 import json
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 import httpx
@@ -7,6 +8,7 @@ import pytest
 import respx
 
 from teky.ats import (
+    AtsJob,
     Board,
     fetch_jobs,
     greenhouse,
@@ -15,10 +17,12 @@ from teky.ats import (
     lever,
     smartrecruiters,
     successfactors,
+    taleo,
     with_description,
     workday,
 )
-from teky.ats.clients import PROBES, fetch_board
+from teky.ats.base import BoardNotFound
+from teky.ats.clients import PROBES, SEARCHED, fetch_board
 from teky.ats.resolver import resolve
 from teky.domain.enums import AtsProvider, Workplace
 from teky.http import RefusedHost
@@ -495,10 +499,8 @@ async def test_icims_rejects_malformed_slugs(http: httpx.AsyncClient, slug: str)
         await icims.fetch_jobs(http, slug)
 
 
-@pytest.mark.parametrize("provider", [AtsProvider.TALEO, AtsProvider.ORACLE])
-async def test_providers_without_a_client_cannot_be_listed(
-    http: httpx.AsyncClient, provider: AtsProvider
-) -> None:
+async def test_providers_without_a_client_cannot_be_listed(http: httpx.AsyncClient) -> None:
+    provider = AtsProvider.ORACLE
     with pytest.raises(ValueError, match="no client"):
         await fetch_jobs(http, provider, "acme")
     with pytest.raises(ValueError, match="listed whole"):
@@ -985,3 +987,562 @@ async def test_successfactors_rejects_slugs_that_are_not_an_employers_host(
 async def test_successfactors_is_searched_not_listed_whole(http: httpx.AsyncClient) -> None:
     with pytest.raises(ValueError, match="listed whole"):
         await fetch_board(http, AtsProvider.SUCCESSFACTORS, ORNL)
+
+
+THR = "texashealth|ex3"
+THR_HOST = "https://texashealth.taleo.net"
+TEXTRON = "textron|textron"
+TEXTRON_HOST = "https://textron.taleo.net"
+
+
+def taleo_page(name: str) -> str:
+    return (FIXTURES / "taleo" / name).read_text()
+
+
+def taleo_results(name: str, *, total: int | None = None) -> httpx.Response:
+    data = fixture(f"taleo/{name}")
+    if total is not None:
+        data["pagingData"]["totalCount"] = total
+    return httpx.Response(200, json=data)
+
+
+def taleo_site(respx_mock: respx.MockRouter, host: str, section: str, page: str) -> respx.Route:
+    respx_mock.get(f"{host}/robots.txt").respond(404, html=taleo_page("robots-404.html"))
+    respx_mock.get(f"{host}/careersection/{section}/jobsearch.ftl").respond(
+        200, html=taleo_page(page)
+    )
+    return respx_mock.post(f"{host}/careersection/rest/jobboard/searchjobs")
+
+
+def thr_site(respx_mock: respx.MockRouter) -> respx.Route:
+    return taleo_site(respx_mock, THR_HOST, "ex3", "thr-jobsearch.html")
+
+
+def taleo_job(
+    slug: str, job_id: str, title: str = "Analyst", *, contest_no: str | None = None
+) -> AtsJob:
+    tenant, section = slug.split("|")
+    return AtsJob(
+        provider=AtsProvider.TALEO,
+        slug=slug,
+        job_id=f"{slug}:{job_id}",
+        title=title,
+        location=None,
+        workplace=Workplace.UNKNOWN,
+        description_text=None,
+        apply_url=(
+            f"https://{tenant}.taleo.net/careersection/{section}/jobdetail.ftl"
+            f"?job={contest_no or job_id}&lang=en"
+        ),
+        posted_at=None,
+    )
+
+
+async def test_taleo_fetch_jobs_maps_fixture(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    thr_site(respx_mock).mock(return_value=taleo_results("thr-search-software-engineer.json"))
+    (job,) = await fetch_jobs(http, AtsProvider.TALEO, THR, search="software engineer")
+
+    assert job.provider is AtsProvider.TALEO
+    assert job.slug == THR
+    assert job.job_id == f"{THR}:709222"
+    assert job.title == "Field Service Technician II Full Time"
+    assert job.location == "Arlington"
+    # The public address of a job carries its contest number; the id stays the job's key.
+    assert job.apply_url == f"{THR_HOST}/careersection/ex3/jobdetail.ftl?job=26011722&lang=en"
+    assert job.other_urls == (f"{THR_HOST}/careersection/ex3/jobdetail.ftl?job=709222&lang=en",)
+    assert job.posted_at == datetime(2026, 11, 5, tzinfo=UTC)
+    assert job.description_text is None
+    assert job.raw["contest_no"] == "26011722"
+
+
+async def test_taleo_reads_another_tenants_dates_and_places(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    taleo_site(respx_mock, TEXTRON_HOST, "textron", "textron-jobsearch.html").mock(
+        return_value=taleo_results("textron-search-software-engineer.json", total=25)
+    )
+    jobs = await taleo.fetch_jobs(http, TEXTRON, search="software engineer")
+
+    assert len(jobs) == 25
+    first = jobs[0]
+    assert first.job_id == f"{TEXTRON}:1546202"
+    assert first.title == "Manufacturing Engineer II"
+    assert first.location == "New Orleans, Louisiana"
+    assert first.posted_at == datetime(2026, 11, 9, tzinfo=UTC)
+    assert first.raw["contest_no"] == "346163"
+
+
+async def test_taleo_search_param_sent(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = thr_site(respx_mock).mock(
+        return_value=taleo_results("thr-search-software-engineer.json")
+    )
+    await taleo.fetch_jobs(http, THR, search="Software Engineer (Python)")
+
+    request = route.calls.last.request
+    assert dict(request.url.params) == {"lang": "en", "portal": "12100020897"}
+    # Without one of these headers the search answers 500.
+    assert request.headers["tz"] == "GMT-06:00"
+    assert request.headers["tzname"] == "America/Chicago"
+    assert request.headers["content-type"] == "application/json"
+    body = json.loads(request.content)
+    assert body["fieldData"] == {"fields": {"KEYWORD": "Software Engineer"}, "valid": True}
+    assert body["pageNo"] == 1
+    # The multi-line layout drops the posting date on some tenants.
+    assert body["multilineEnabled"] is False
+    assert body["sortingSelection"] == {
+        "sortBySelectionParam": "1",
+        "ascendingSortingOrder": "false",
+    }
+
+
+async def test_taleo_pagination(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:
+    route = thr_site(respx_mock).mock(
+        side_effect=[
+            taleo_results("thr-search-all.json", total=50),
+            taleo_results("thr-search-page2.json", total=50),
+        ]
+    )
+    found = await taleo.search_jobs(http, THR, search="nurse")
+
+    assert [json.loads(c.request.content)["pageNo"] for c in route.calls] == [1, 2]
+    assert len({job.job_id for job in found.jobs}) == 50
+    assert not found.capped
+    # The section page, for its portal number, is read once for all the pages.
+    paths = [call.request.url.path for call in respx_mock.calls]
+    assert paths.count("/careersection/ex3/jobsearch.ftl") == 1
+
+
+async def test_taleo_stops_at_the_total_not_at_an_empty_page(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # A page past the end still comes back with rows, so only the count says where to stop.
+    route = thr_site(respx_mock).mock(
+        side_effect=[
+            taleo_results("thr-search-all.json", total=37),
+            taleo_results("thr-search-beyond-end.json", total=37),
+            taleo_results("thr-search-beyond-end.json", total=37),
+        ]
+    )
+    found = await taleo.search_jobs(http, THR, search="nurse")
+
+    assert len(route.calls) == 2
+    assert len(found.jobs) == 37
+    assert not found.capped
+
+
+async def test_taleo_pagination_stops_at_max_pages(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = thr_site(respx_mock).mock(return_value=taleo_results("thr-search-nurse.json"))
+    found = await taleo.search_jobs(http, THR, search="nurse")
+
+    assert [json.loads(c.request.content)["pageNo"] for c in route.calls] == list(
+        range(1, taleo.MAX_PAGES + 1)
+    )
+    assert len(found.jobs) == 25
+    assert found.capped
+
+
+async def test_taleo_no_results(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:
+    route = thr_site(respx_mock).mock(return_value=taleo_results("thr-search-noresults.json"))
+    found = await taleo.search_jobs(http, THR, search="Zzqxqnonexistent")
+
+    assert found.jobs == []
+    assert not found.capped
+    assert len(route.calls) == 1
+
+
+async def test_taleo_an_empty_page_ends_the_search_whatever_the_total(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = thr_site(respx_mock).mock(
+        side_effect=[
+            taleo_results("thr-search-all.json"),
+            taleo_results("thr-search-noresults.json", total=862),
+        ]
+    )
+    found = await taleo.search_jobs(http, THR, search="nurse")
+
+    assert len(route.calls) == 2
+    assert len(found.jobs) == 25
+    assert not found.capped
+
+
+async def test_taleo_reads_rows_in_another_layout(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # Columns are the tenant's choice: here a schedule sits before the place and the date is
+    # blank, and fewer rows came back than the total promised.
+    taleo_site(respx_mock, TEXTRON_HOST, "textron", "textron-jobsearch.html").mock(
+        return_value=taleo_results("textron-search-analyst-multiline.json")
+    )
+    jobs = await taleo.fetch_jobs(http, TEXTRON, search="analyst")
+
+    assert len(jobs) == 17
+    assert jobs[1].title == "Analyste financier /Financial Analyst"
+    assert jobs[1].location == "Mirabel, Quebec, CA"
+    assert jobs[1].posted_at is None
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Nov 9, 2026", datetime(2026, 11, 9, tzinfo=UTC)),
+        ("11/09/2026", datetime(2026, 11, 9, tzinfo=UTC)),
+        ("Nov 9, 2026, 2:11:20 PM", datetime(2026, 11, 9, 14, 11, 20, tzinfo=UTC)),
+        ("11/04/2026, 6:26:38\u202fAM", datetime(2026, 11, 4, 6, 26, 38, tzinfo=UTC)),
+        ("9 nov. 2026", None),
+        ("Full-time", None),
+        ("", None),
+    ],
+)
+async def test_taleo_dates_in_either_format(
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    text: str,
+    expected: datetime | None,
+) -> None:
+    row = {"jobId": "7", "column": ["Analyst", '["Springfield"]', text], "locationsColumns": [1]}
+    thr_site(respx_mock).respond(
+        200, json={"requisitionList": [row], "pagingData": {"totalCount": 1}}
+    )
+    (job,) = await taleo.fetch_jobs(http, THR, search="analyst")
+
+    assert job.posted_at == expected
+    assert job.location == "Springfield"
+
+
+async def test_taleo_copes_with_rows_it_does_not_expect(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    rows: list[object] = [
+        {"jobId": "1", "column": ["Analyst"]},
+        {
+            "jobId": 2,
+            "column": ["Springfield", "Buyer "],
+            "linkedColumn": 1,
+            "locationsColumns": [0],
+        },
+        {
+            "jobId": "3",
+            "column": ["Planner", "not json", "Nov 9, 2026"],
+            "locationsColumns": [1, 9],
+        },
+        {
+            "jobId": "4",
+            "column": ["Clerk", '["US-Ohio-Akron","US-Ohio-Kent"]'],
+            "locationsColumns": [1],
+        },
+        {"jobId": "5"},
+        {"jobId": "6", "column": ["  "]},
+        {"column": ["No id"]},
+        {"jobId": "7", "column": None, "linkedColumn": None},
+        "junk",
+    ]
+    # No total either: a short page is then the last one.
+    route = thr_site(respx_mock).respond(200, json={"requisitionList": rows})
+    found = await taleo.search_jobs(http, THR, search="analyst")
+
+    assert [(j.job_id.rpartition(":")[2], j.title, j.location) for j in found.jobs] == [
+        ("1", "Analyst", None),
+        ("2", "Buyer", "Springfield"),
+        ("3", "Planner", "not json"),
+        ("4", "Clerk", "Akron, Ohio"),
+    ]
+    assert found.jobs[2].posted_at == datetime(2026, 11, 9, tzinfo=UTC)
+    assert found.jobs[3].raw["locations"] == ["US-Ohio-Akron", "US-Ohio-Kent"]
+    assert not found.capped
+    assert len(route.calls) == 1
+
+    route.respond(200, json=["not", "a", "listing"])
+    with pytest.raises(ValueError, match="taleo"):
+        await taleo.search_jobs(http, THR, search="analyst")
+
+
+async def test_taleo_details_from_the_page_script(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    thr_site(respx_mock)
+    taleo_site(respx_mock, TEXTRON_HOST, "textron", "textron-jobsearch.html")
+    thr_detail = respx_mock.get(
+        f"{THR_HOST}/careersection/ex3/jobdetail.ftl", params={"job": "709609", "lang": "en"}
+    ).respond(200, html=taleo_page("thr-detail.html"))
+    respx_mock.get(
+        f"{TEXTRON_HOST}/careersection/textron/jobdetail.ftl",
+        params={"job": "343159", "lang": "en"},
+    ).respond(200, html=taleo_page("textron-detail.html"))
+
+    thr = await with_description(http, taleo_job(THR, "709609"))
+    assert thr_detail.calls
+    assert thr.title == "Talent Management Systems Support Specialist - LMS"
+    assert thr.description_text
+    assert thr.description_text.startswith("Talent Management Systems Support Specialist")
+    # The posting is split in two on the page: the role, then what it asks for.
+    assert "What You Need" in thr.description_text
+    assert "Bachelor's degree in education" in thr.description_text
+    assert "%3C" not in thr.description_text
+    assert "<p" not in thr.description_text
+    assert thr.location == "Arlington"
+    assert thr.posted_at == datetime(2026, 11, 9, 14, 11, 20, tzinfo=UTC)
+    assert thr.raw["detail"]["jobschedule"] == "Full-time"
+
+    # As captured: this tenant's page was read by contest number.
+    textron = await taleo.fetch_details(http, taleo_job(TEXTRON, "1540407", contest_no="343159"))
+    assert textron.job_id == f"{TEXTRON}:1540407"
+    assert textron.title == "ATE Software Engineer II"
+    assert textron.description_text
+    assert "Who We Are" in textron.description_text
+    assert "Qualifications" in textron.description_text
+    assert textron.location == "Wilmington, Massachusetts"
+    assert textron.posted_at == datetime(2026, 11, 4, 6, 26, 38, tzinfo=UTC)
+    # Neither needs the section page: the address is in the slug.
+    assert not any("jobsearch.ftl" in call.request.url.path for call in respx_mock.calls)
+
+
+async def test_taleo_detail_without_the_script_falls_back_to_json_ld(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    thr_site(respx_mock)
+    page = taleo_page("thr-detail.html").replace("api.fillList(", "api.other(")
+    respx_mock.get(f"{THR_HOST}/careersection/ex3/jobdetail.ftl").respond(200, html=page)
+
+    job = await taleo.fetch_details(http, taleo_job(THR, "709609", "Support Specialist"))
+
+    assert job.title == "Support Specialist"
+    assert job.description_text
+    assert job.description_text.startswith("Talent Management Systems Support Specialist")
+    assert job.posted_at == datetime(2026, 11, 9, tzinfo=UTC)
+
+    respx_mock.get(f"{THR_HOST}/careersection/ex3/jobdetail.ftl").respond(
+        200, html="<html><body><p>Something else</p></body></html>"
+    )
+    bare = taleo_job(THR, "709609")
+    assert await taleo.fetch_details(http, bare) == bare
+
+
+async def test_taleo_unknown_job_is_gone(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # A job that's closed or never existed still answers 200, with a page saying so.
+    taleo_site(respx_mock, TEXTRON_HOST, "textron", "textron-jobsearch.html")
+    respx_mock.get(f"{TEXTRON_HOST}/careersection/textron/jobdetail.ftl").respond(
+        200, html=taleo_page("textron-detail-unknown.html")
+    )
+
+    with pytest.raises(httpx.HTTPStatusError) as raised:
+        await taleo.fetch_details(http, taleo_job(TEXTRON, "999999999"))
+    assert raised.value.response.status_code == 404
+
+
+async def test_taleo_probe(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:
+    thr_site(respx_mock)
+    taleo_site(respx_mock, TEXTRON_HOST, "textron", "textron-jobsearch.html")
+    taleo_site(respx_mock, "https://massanf.taleo.net", "ex", "massanf-jobsearch.html")
+
+    assert await PROBES[AtsProvider.TALEO](http, THR) == Board(
+        AtsProvider.TALEO, THR, "Texas Health Resources"
+    )
+    # A site title is only a company name when it plainly is the tenant's: these two are
+    # "Find a Career - Textron" and "MassCareers".
+    assert await taleo.probe(http, TEXTRON) == Board(AtsProvider.TALEO, TEXTRON, None)
+    assert await taleo.probe(http, "massanf|ex") == Board(AtsProvider.TALEO, "massanf|ex", None)
+    assert not any(call.request.method == "POST" for call in respx_mock.calls)
+
+
+def taleo_redirect(location: str) -> Callable[[httpx.Request], httpx.Response]:
+    def reply(request: httpx.Request) -> httpx.Response:
+        # As captured: the body of these redirects doesn't match its content-encoding, which
+        # httpx can't read unless no encoding was asked for.
+        if request.headers.get("accept-encoding") != "identity":
+            raise httpx.DecodingError("Error -3 while decompressing data: incorrect header check")
+        return httpx.Response(302, headers={"location": location})
+
+    return reply
+
+
+@pytest.mark.parametrize(
+    ("slug", "location", "followed"),
+    [
+        # UnitedHealth Group sends its search to its own site, Kaiser to a sign-in.
+        (
+            "uhg|10000",
+            "https://careers.unitedhealthgroup.com/search-jobs/",
+            "https://careers.unitedhealthgroup.com/search-jobs/",
+        ),
+        (
+            "kp|external",
+            "/careersection/external/mysubmissions.ftl?lang=en",
+            "https://kp.taleo.net/careersection/external/mysubmissions.ftl",
+        ),
+    ],
+)
+async def test_taleo_section_that_redirects_is_not_a_board(
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    slug: str,
+    location: str,
+    followed: str,
+) -> None:
+    tenant, section = slug.split("|")
+    host = f"https://{tenant}.taleo.net"
+    respx_mock.get(f"{host}/robots.txt").respond(404, html=taleo_page("robots-404.html"))
+    respx_mock.get(f"{host}/careersection/{section}/jobsearch.ftl").mock(
+        side_effect=taleo_redirect(location)
+    )
+    search = respx_mock.post(f"{host}/careersection/rest/jobboard/searchjobs")
+    elsewhere = respx_mock.get(url__startswith=followed)
+    their_robots = respx_mock.get("https://careers.unitedhealthgroup.com/robots.txt")
+
+    assert await taleo.probe(http, slug) is None
+    with pytest.raises(BoardNotFound, match="taleo"):
+        await taleo.fetch_jobs(http, slug, search="nurse")
+    assert not search.calls
+    assert not elsewhere.calls
+    assert not their_robots.calls
+
+
+async def test_taleo_section_page_without_a_portal_is_not_a_board(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    search = taleo_site(
+        respx_mock, "https://kp.taleo.net", "external", "kp-jobsearch-redirected.html"
+    )
+    assert await taleo.probe(http, "kp|external") is None
+    with pytest.raises(BoardNotFound):
+        await taleo.fetch_jobs(http, "kp|external", search="nurse")
+
+    respx_mock.get("https://acme.taleo.net/robots.txt").respond(404)
+    respx_mock.get("https://acme.taleo.net/careersection/2/jobsearch.ftl").respond(404)
+    assert await taleo.probe(http, "acme|2") is None
+    with pytest.raises(BoardNotFound):
+        await taleo.fetch_jobs(http, "acme|2", search="nurse")
+    assert not search.calls
+
+
+async def test_taleo_follows_a_redirect_that_stays_on_the_section_page(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{THR_HOST}/robots.txt").respond(404)
+    page = respx_mock.get(f"{THR_HOST}/careersection/ex3/jobsearch.ftl").mock(
+        side_effect=[
+            httpx.Response(302, headers={"location": "/careersection/ex3/jobsearch.ftl?lang=en"}),
+            httpx.Response(200, html=taleo_page("thr-jobsearch.html")),
+        ]
+    )
+    assert await taleo.probe(http, THR) is not None
+    assert len(page.calls) == 2
+
+
+async def test_taleo_respects_robots(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:
+    respx_mock.get(f"{THR_HOST}/robots.txt").respond(
+        200, text="User-agent: *\nDisallow: /careersection/rest/\n"
+    )
+    respx_mock.get(f"{THR_HOST}/careersection/ex3/jobsearch.ftl").respond(
+        200, html=taleo_page("thr-jobsearch.html")
+    )
+    search = respx_mock.post(f"{THR_HOST}/careersection/rest/jobboard/searchjobs")
+
+    with pytest.raises(RefusedHost, match="robots"):
+        await taleo.fetch_jobs(http, THR, search="nurse")
+    assert not search.calls
+
+    respx_mock.get(f"{TEXTRON_HOST}/robots.txt").respond(200, text="User-agent: *\nDisallow: /\n")
+    section = respx_mock.get(f"{TEXTRON_HOST}/careersection/textron/jobsearch.ftl")
+    with pytest.raises(RefusedHost, match="robots"):
+        await taleo.probe(http, TEXTRON)
+    assert not section.calls
+
+
+@pytest.mark.parametrize(
+    "slug",
+    [
+        "",
+        "texashealth",
+        "texashealth/ex3",
+        "texashealth|",
+        "|ex3",
+        "texashealth|ex3|12100020897",
+        "texashealth.taleo.net|ex3",
+        "texashealth|rest",
+        "texashealth|iam",
+        "texashealth|2026PRD.1.5.11.3.0",
+        "texashealth|ex3/jobsearch.ftl",
+        "tbe|chp01",
+        "www|ex3",
+    ],
+)
+async def test_taleo_rejects_slugs_that_are_not_a_career_section(
+    http: httpx.AsyncClient, slug: str
+) -> None:
+    with pytest.raises(ValueError, match="taleo"):
+        await taleo.fetch_jobs(http, slug)
+
+
+async def test_taleo_is_searched_not_listed_whole(http: httpx.AsyncClient) -> None:
+    assert AtsProvider.TALEO in SEARCHED
+    with pytest.raises(ValueError, match="listed whole"):
+        await fetch_board(http, AtsProvider.TALEO, THR)
+
+
+async def test_taleo_reads_a_third_tenants_rows(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = taleo_site(respx_mock, "https://massanf.taleo.net", "ex", "massanf-jobsearch.html")
+    route.mock(return_value=taleo_results("massanf-search-software-engineer.json"))
+    jobs = await taleo.fetch_jobs(http, "massanf|ex", search="software engineer")
+
+    assert [job.title for job in jobs] == [
+        "Senior AI Engineer",
+        "Innovation Assistant Director",
+        "Network Engineer",
+    ]
+    first = jobs[0]
+    assert first.job_id == "massanf|ex:1094553"
+    # Region then city can't be told from a hyphenated city, so it's kept as written.
+    assert first.location == "Massachusetts-Boston"
+    assert first.posted_at == datetime(2026, 10, 29, tzinfo=UTC)
+    assert first.raw["contest_no"] == "260007JK"
+    assert first.apply_url == (
+        "https://massanf.taleo.net/careersection/ex/jobdetail.ftl?job=260007JK&lang=en"
+    )
+    assert route.calls.last.request.url.params["portal"] == "101430233"
+
+    route.mock(return_value=taleo_results("massanf-search-title-analyst.json"))
+    analysts = await taleo.search_jobs(http, "massanf|ex", search="analyst")
+    assert len(analysts.jobs) == 25
+    assert not analysts.capped
+
+
+async def test_taleo_apply_page_links_to_its_own_job_not_the_first_row(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # Every job in a section shares one path; only the query says which it is.
+    taleo_site(respx_mock, TEXTRON_HOST, "textron", "textron-jobsearch.html").mock(
+        return_value=taleo_results("textron-search-software-engineer.json", total=25)
+    )
+    jobs = await taleo.fetch_jobs(http, TEXTRON, search="software engineer")
+    page = f"{TEXTRON_HOST}/careersection/textron/jobdetail.ftl"
+
+    for number in ("343159", "1540407"):
+        seen = posting(
+            company_name="Textron",
+            title="Engineer",
+            location=None,
+            apply_url=f"{page}?job={number}",
+        )
+        found = resolve(seen, jobs)
+        assert found.job is not None
+        assert (found.job.job_id, found.job.title) == (
+            f"{TEXTRON}:1540407",
+            "ATE Software Engineer II",
+        )
+        assert found.reasons == ("same apply URL",)
+
+    gone = posting(
+        company_name="Textron", title="Zookeeper", location=None, apply_url=f"{page}?job=999999999"
+    )
+    assert resolve(gone, jobs).job is None

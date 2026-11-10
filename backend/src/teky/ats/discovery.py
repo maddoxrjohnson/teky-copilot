@@ -4,7 +4,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urljoin
+from urllib.parse import unquote, urljoin
 
 import httpx
 import structlog
@@ -12,8 +12,8 @@ from rapidfuzz import fuzz
 from selectolax.lexbor import LexborHTMLParser
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.ats import icims, successfactors, workday
-from teky.ats.base import AtsJob, Board
+from teky.ats import icims, successfactors, taleo, workday
+from teky.ats.base import AtsJob, Board, BoardNotFound
 from teky.ats.clients import PROBES, SEARCHED, UNSUPPORTED, fetch_jobs
 from teky.ats.resolver import location_agreement, resolve, same_city
 from teky.config import Settings
@@ -37,6 +37,7 @@ ATS_SITES = (
     "smartrecruiters.com",
     "myworkdayjobs.com",
     "icims.com",
+    "taleo.net",
 )
 
 _SLUG = r"([A-Za-z0-9][A-Za-z0-9_.-]*)"
@@ -67,6 +68,12 @@ _WORKDAY = (
 # pages also load from cdn02.icims.com and the like, more often than they link to jobs.
 _ICIMS = re.compile(
     r"(?<![A-Za-z0-9-])([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\.icims\.com/jobs\b"
+)
+# A Taleo career section is <tenant>.taleo.net/careersection/<section>/<page>.ftl. The host
+# alone is the staff side, and other paths under /careersection/ are its API and sign-in.
+_TALEO = re.compile(
+    r"(?<![A-Za-z0-9.-])([A-Za-z0-9-]+)\.taleo\.net/careersection/([A-Za-z0-9_-]+)/[a-z]+\.ftl\b",
+    re.IGNORECASE,
 )
 _WORKDAY_SITE = re.compile(
     r"(wd\d+)\.myworkdaysite\.com/(?:[a-z]{2}-[A-Z]{2}/)?recruiting/([a-z0-9-]+)/([A-Za-z0-9_-]+)"
@@ -157,6 +164,12 @@ def detect_embedded_ats(text: str) -> Found | None:
     for label in _ICIMS.findall(text):
         if not icims.is_vendor_label(label.casefold()):
             hits[(AtsProvider.ICIMS, label.casefold())] += 1
+    if "taleo.net" in text:
+        # Employers often link only to the sign-in, which carries the section's address
+        # percent-encoded in its query.
+        for tenant, section in _TALEO.findall(unquote(text)):
+            if slug := taleo.slug_for(tenant, section):
+                hits[(AtsProvider.TALEO, slug)] += 1
     return hits.most_common(1)[0][0] if hits else None
 
 
@@ -250,9 +263,11 @@ async def discover_ats(
         return found
 
     # iCIMS hosts are named "careers-acme", "jobs-acme" or anything else, so a bare name is
-    # rarely one, and a SuccessFactors site is on whatever host the employer chose; their boards
-    # are found from careers pages instead.
-    guessed = [p for p in PROBES if p not in (AtsProvider.ICIMS, AtsProvider.SUCCESSFACTORS)]
+    # rarely one, a SuccessFactors site is on whatever host the employer chose, and a Taleo
+    # board's address also needs its career section; their boards are found from careers pages
+    # instead.
+    unguessed = (AtsProvider.ICIMS, AtsProvider.SUCCESSFACTORS, AtsProvider.TALEO)
+    guessed = [p for p in PROBES if p not in unguessed]
     providers = sorted(guessed, key=lambda p: p is not prefer)
     # The trailing first-word guess and the variants could be anyone's board, so those must
     # name the company or list one of its postings.
@@ -412,7 +427,14 @@ class _Search:
                     self.fetched[key] = await fetch_jobs(
                         self.http, board.provider, board.slug, search=search
                     )
-                except (httpx.HTTPError, RefusedHost, ValueError, KeyError, TypeError) as exc:
+                except (
+                    httpx.HTTPError,
+                    RefusedHost,
+                    BoardNotFound,
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                ) as exc:
                     # Not cached: the cache is shared across companies, and a failure read back
                     # from it would look like an empty board.
                     log.info("ats.board_unreadable", board=board.slug, error=str(exc))

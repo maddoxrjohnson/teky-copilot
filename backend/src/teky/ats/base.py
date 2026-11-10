@@ -20,6 +20,8 @@ class AtsJob:
     apply_url: str
     posted_at: datetime | None
     raw: dict[str, Any] = field(default_factory=dict)
+    # Other addresses the same job answers at, for boards that know a job by two numbers.
+    other_urls: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

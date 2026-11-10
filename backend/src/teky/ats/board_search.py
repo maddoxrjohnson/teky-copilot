@@ -20,6 +20,7 @@ BOARD_DOMAINS = (
     "jobs.smartrecruiters.com",
     "myworkdayjobs.com",
     "icims.com",
+    "taleo.net",
 )
 
 

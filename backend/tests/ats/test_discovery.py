@@ -428,9 +428,8 @@ def test_icims_detected_on_its_own_pages_despite_its_cdn(page: str, tenant: str)
 
 
 def test_providers_without_a_client_are_not_known_boards() -> None:
-    for provider in (AtsProvider.TALEO, AtsProvider.ORACLE):
-        company = Company(name="Acme", ats_provider=provider, ats_slug="acme")
-        assert known_ats(company) is None
+    company = Company(name="Acme", ats_provider=AtsProvider.ORACLE, ats_slug="acme")
+    assert known_ats(company) is None
     icims_company = Company(name="Acme", ats_provider=AtsProvider.ICIMS, ats_slug="careers-acme")
     assert known_ats(icims_company) == (AtsProvider.ICIMS, "careers-acme")
 
@@ -529,6 +528,132 @@ async def test_successfactors_hosted_site_not_detected(
 
     assert await discover_ats(http, "Acme Health", hosted) is None
     assert not career.calls
+
+
+def taleo_page(name: str) -> str:
+    return (FIXTURES / "taleo" / name).read_text()
+
+
+@pytest.mark.parametrize(
+    ("html", "expected"),
+    [
+        (
+            "https://texashealth.taleo.net/careersection/ex3/jobsearch.ftl?lang=en",
+            (AtsProvider.TALEO, "texashealth|ex3"),
+        ),
+        (
+            '<a href="https://Textron.taleo.net/careersection/textron/jobdetail.ftl?job=343159">',
+            (AtsProvider.TALEO, "textron|textron"),
+        ),
+        (
+            "https://uhg.taleo.net/careersection/10000/moresearch.ftl",
+            (AtsProvider.TALEO, "uhg|10000"),
+        ),
+        # Not career sections: the search API, the sign-in, shared scripts, the staff side.
+        ("https://texashealth.taleo.net/careersection/rest/jobboard/searchjobs?lang=en", None),
+        ("https://texashealth.taleo.net/careersection/iam/accessmanagement/login.jsf", None),
+        ("https://texashealth.taleo.net/careersection/2026PRD.1.5.11.3.0/js/common/x.js", None),
+        ('<a href="https://texashealth.taleo.net/">Careers</a>', None),
+        ("https://texashealth.taleo.net/smartorg/iam/accessmanagement/login.jsf", None),
+        # Taleo Business Edition is another product with other pages.
+        ("https://chp.tbe.taleo.net/chp01/ats/careers/jobSearch.jsp?org=ACME&cws=1", None),
+        ("https://chp.tbe.taleo.net/careersection/ex/jobsearch.ftl", None),
+        ("<p>Powered by taleo.net</p>", None),
+    ],
+)
+def test_taleo_detected_from_careers_url(
+    html: str, expected: tuple[AtsProvider, str] | None
+) -> None:
+    assert detect_embedded_ats(html) == expected
+
+
+def test_taleo_detected_from_a_sign_in_link_and_its_own_pages() -> None:
+    # The employer's careers page links only to the sign-in, with the section percent-encoded.
+    assert detect_embedded_ats(taleo_page("thr-careers-link.html")) == (
+        AtsProvider.TALEO,
+        "texashealth|ex3",
+    )
+    for page, url, slug in (
+        (
+            "thr-detail.html",
+            "https://texashealth.taleo.net/careersection/ex3/jobdetail.ftl?job=709609",
+            "texashealth|ex3",
+        ),
+        (
+            "textron-jobsearch.html",
+            "https://textron.taleo.net/careersection/textron/jobsearch.ftl",
+            "textron|textron",
+        ),
+    ):
+        assert detect_page_ats(url, taleo_page(page)) == (AtsProvider.TALEO, slug)
+
+
+async def test_taleo_discovered_from_careers_page(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://jobs.texashealth.org/").respond(
+        200, html=f"<h1>Careers</h1>{taleo_page('thr-careers-link.html')}"
+    )
+    section = respx_mock.get("https://texashealth.taleo.net/careersection/ex3/jobsearch.ftl")
+    section.respond(200, html=taleo_page("thr-jobsearch.html"))
+    everything_else_misses(respx_mock)
+
+    found = await discover_ats(http, "Texas Health Resources", "https://jobs.texashealth.org/")
+
+    assert found == (AtsProvider.TALEO, "texashealth|ex3")
+    assert section.calls
+    company = Company(name="Acme", ats_provider=AtsProvider.TALEO, ats_slug="texashealth|ex3")
+    assert known_ats(company) == (AtsProvider.TALEO, "texashealth|ex3")
+
+
+async def test_taleo_section_that_does_not_list_is_not_discovered(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://www.acme.example/careers").respond(
+        200,
+        html='<a href="https://acme.taleo.net/careersection/external/jobsearch.ftl">Jobs</a>',
+    )
+    respx_mock.get("https://acme.taleo.net/careersection/external/jobsearch.ftl").respond(
+        302, headers={"location": "/careersection/external/mysubmissions.ftl?lang=en"}
+    )
+    sign_in = respx_mock.get("https://acme.taleo.net/careersection/external/mysubmissions.ftl")
+    everything_else_misses(respx_mock)
+
+    assert await discover_ats(http, "Zzyzx", "https://www.acme.example/careers") is None
+    assert not sign_in.calls
+
+
+async def test_taleo_section_that_stops_listing_mid_discovery_is_a_miss(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    # It answers the probe, then sends the search for a posting elsewhere.
+    respx_mock.get("https://texashealth.taleo.net/careersection/ex3/jobsearch.ftl").mock(
+        side_effect=[
+            httpx.Response(200, html=taleo_page("thr-jobsearch.html")),
+            httpx.Response(302, headers={"location": "https://careers.acme.example/"}),
+        ]
+    )
+    everything_else_misses(respx_mock)
+
+    async def search(query: str) -> list[str]:
+        return ["https://texashealth.taleo.net/careersection/ex3/jobdetail.ftl?job=26012027"]
+
+    alert = posting("Systems Support Specialist", company="Texas Health Resources")
+    await discover_ats(http, "Texas Health Resources", postings=[alert], web_search=search)
+    assert respx_mock.calls.last.request.url.host == "texashealth.taleo.net"
+
+
+async def test_taleo_is_not_guessed_from_a_name(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(f"{ASHBY}/lumen").respond(200, json={"apiVersion": "1", "jobs": []})
+    everything_else_misses(respx_mock)
+
+    assert await discover_ats(http, "Lumen") == (AtsProvider.ASHBY, "lumen")
+    assert not any("taleo.net" in call.request.url.host for call in respx_mock.calls)
 
 
 async def test_a_trimmed_name_counts_when_its_board_lists_the_posting(
