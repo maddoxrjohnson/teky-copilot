@@ -2,14 +2,23 @@ import dataclasses
 import re
 from datetime import UTC, datetime
 from html import unescape
-from typing import NamedTuple
 from urllib.parse import unquote
 
 import httpx
 import structlog
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
-from teky.ats.base import AtsJob, Board, html_to_text, search_text, workplace_from_text
+from teky.ats.base import (
+    WORDS,
+    AtsJob,
+    Board,
+    html_to_text,
+    joined_place,
+    search_sitemap,
+    search_text,
+    workplace_from_text,
+)
+from teky.ats.base import Search as Search  # noqa: PLC0414 (re-exported)
 from teky.domain.enums import AtsProvider, Workplace
 from teky.http import BlockedHostError, RefusedHost, is_blocked_host
 from teky.network.fetch import MAX_REDIRECTS, PageFetcher
@@ -34,8 +43,6 @@ _RESULTS = re.compile(r"Results\s*<b>[^<]*</b>\s*of\s*<b>\s*([\d,.]+)\s*</b>")
 # Asked for something it doesn't have, the site lists its newest jobs under this instead.
 _NO_RESULTS = "There are currently no open positions matching"
 _SLUG_PLACE = re.compile(r"-[A-Z]{2}-\d{5}$")
-_WORDS = re.compile(r"[a-z0-9]+")
-_HOME_COUNTRIES = frozenset({"US", "USA", "United States"})
 _JOBS_SUFFIX = " Jobs"
 _JOBS_PREFIX = "Jobs at "
 
@@ -114,12 +121,6 @@ class Site:
         return await self.get("/search/", params)
 
 
-class Search(NamedTuple):
-    jobs: list[AtsJob]
-    # Pages or sitemap entries were left unread.
-    capped: bool
-
-
 async def probe(http: httpx.AsyncClient, slug: str) -> Board | None:
     response = await Site(http, slug).search_page(None, 0)
     if response.status_code in (404, 410):
@@ -185,9 +186,9 @@ def _last_page(
         return True
     # Results come best match first and the matching is loose, so once a page has no title
     # sharing a word with the search, the pages after it are noise.
-    wanted = set(_WORDS.findall((search or "").casefold()))
+    wanted = set(WORDS.findall((search or "").casefold()))
     return bool(wanted) and not any(
-        wanted & set(_WORDS.findall(job.title.casefold())) for job in page_jobs
+        wanted & set(WORDS.findall(job.title.casefold())) for job in page_jobs
     )
 
 
@@ -206,11 +207,9 @@ def _total(html: str) -> int | None:
 
 
 async def _from_sitemap(site: Site, search: str | None) -> Search:
-    wanted = set(_WORDS.findall((search or "").casefold()))
-    jobs = [job for job in await site.sitemap() if wanted <= set(_words(job.raw["url_slug"]))]
-    log.info("successfactors.sitemap", slug=site.slug, search=search, jobs=len(jobs))
-    limit = PAGE_SIZE * MAX_PAGES
-    return Search(jobs[:limit], capped=len(jobs) > limit)
+    return await search_sitemap(
+        site, search, limit=PAGE_SIZE * MAX_PAGES, event="successfactors.sitemap"
+    )
 
 
 def _sitemap_jobs(slug: str, text: str) -> list[AtsJob]:
@@ -266,10 +265,6 @@ def job_from_url(slug: str, url: str) -> AtsJob | None:
     )
 
 
-def _words(url_slug: str) -> list[str]:
-    return _WORDS.findall(unquote(url_slug).casefold())
-
-
 def _row_job(slug: str, row: LexborNode) -> AtsJob | None:
     link = row.css_first("a.jobTitle-link")
     if link is None:
@@ -296,13 +291,7 @@ def _place(text: str) -> str | None:
         parts = parts[:3]
     if len(parts) != 3:
         return ", ".join(parts) or None
-    return _joined(*parts)
-
-
-def _joined(city: str | None, region: str | None, country: str | None) -> str | None:
-    if country in _HOME_COUNTRIES:
-        country = None
-    return ", ".join(part for part in (city, region, country) if part) or None
+    return joined_place(*parts)
 
 
 def _row_date(text: str) -> datetime | None:
@@ -348,7 +337,9 @@ async def fetch_details(
     description = "".join(
         node.html or "" for node in posting.css('[itemprop="description"]') if node.text(strip=True)
     )
-    location = _joined(detail["addressLocality"], detail["addressRegion"], detail["addressCountry"])
+    location = joined_place(
+        detail["addressLocality"], detail["addressRegion"], detail["addressCountry"]
+    )
     if not (detail["addressLocality"] or detail["addressRegion"]):
         location = job.location
     workplace = workplace_from_text(location)

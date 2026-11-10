@@ -3,13 +3,15 @@ import json
 import re
 from datetime import UTC, datetime
 from html import unescape
-from typing import Any, NamedTuple
+from typing import Any
 from urllib.parse import unquote
 
 import httpx
 import structlog
 
 from teky.ats.base import (
+    HOME_COUNTRIES,
+    HOST_LABEL,
     AtsJob,
     Board,
     BoardNotFound,
@@ -18,6 +20,7 @@ from teky.ats.base import (
     search_text,
     workplace_from_text,
 )
+from teky.ats.base import Search as Search  # noqa: PLC0414 (re-exported)
 from teky.domain.enums import AtsProvider, Workplace
 from teky.http import BlockedHostError, RefusedHost, is_blocked_host
 from teky.network.fetch import MAX_REDIRECTS, PageFetcher
@@ -34,7 +37,6 @@ RESERVED_SECTIONS = frozenset({"rest", "iam", "theme", "careersection"})
 # Taleo Business Edition (<zone>.tbe.taleo.net) is another product with other pages.
 VENDOR_LABELS = frozenset({"www", "tbe"})
 
-_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _SECTION = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _PORTAL = re.compile(r"portalNo\s*:\s*'(\d+)'")
 _TITLE = re.compile(r"<title>([^<]*)</title>", re.IGNORECASE)
@@ -67,14 +69,13 @@ _KEPT_FIELDS = (
     "willtravel",
     "postingdate",
 )
-_HOME_COUNTRIES = frozenset({"US", "USA", "United States"})
 # The search answers 500 unless one of these is sent; these are the values it was seen to take.
 _SEARCH_HEADERS = {"tz": "GMT-06:00", "tzname": "America/Chicago"}
 
 
 def slug_for(tenant: str, section: str) -> str | None:
     tenant = tenant.lower()
-    if not _LABEL.match(tenant) or tenant in VENDOR_LABELS:
+    if not HOST_LABEL.match(tenant) or tenant in VENDOR_LABELS:
         return None
     if not _SECTION.match(section) or section.lower() in RESERVED_SECTIONS:
         return None
@@ -168,12 +169,6 @@ class Site:
     def job_url(self, number: str) -> str:
         path = f"{self.origin}/careersection/{self.section}/jobdetail.ftl"
         return str(httpx.URL(path, params={"job": number, "lang": "en"}))
-
-
-class Search(NamedTuple):
-    jobs: list[AtsJob]
-    # Pages were left unread.
-    capped: bool
 
 
 async def probe(http: httpx.AsyncClient, slug: str) -> Board | None:
@@ -295,7 +290,7 @@ def _place(text: str | None) -> str | None:
     if len(parts) != 3 or len(parts[0]) != 2 or not parts[0].isupper():
         return text
     country, region, city = parts
-    if country in _HOME_COUNTRIES:
+    if country in HOME_COUNTRIES:
         return ", ".join(part for part in (city, region) if part) or None
     return ", ".join(part for part in (city, region, country) if part) or None
 

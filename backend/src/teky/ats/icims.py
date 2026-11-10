@@ -1,7 +1,7 @@
 import dataclasses
 import json
 import re
-from typing import Any, NamedTuple
+from typing import Any
 from urllib.parse import unquote
 
 import httpx
@@ -9,13 +9,17 @@ import structlog
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
 from teky.ats.base import (
+    HOST_LABEL,
     AtsJob,
     Board,
     html_to_text,
+    joined_place,
     parse_timestamp,
+    search_sitemap,
     search_text,
     workplace_from_text,
 )
+from teky.ats.base import Search as Search  # noqa: PLC0414 (re-exported)
 from teky.domain.enums import AtsProvider, Workplace
 from teky.http import BlockedHostError, RefusedHost, is_blocked_host
 from teky.network.fetch import MAX_REDIRECTS, PageFetcher
@@ -37,19 +41,16 @@ VENDOR_LABELS = frozenset(
 )  # fmt: skip
 
 _CDN = re.compile(r"^cdn\d*$")
-_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _JOB_PATH = re.compile(r"/jobs/(\d+)/([^/?#]+)/job\b")
 _SITEMAP_ENTRY = re.compile(
     r"<url>\s*<loc>([^<]+)</loc>\s*(?:<lastmod>([^<]+)</lastmod>)?", re.IGNORECASE
 )
-_WORDS = re.compile(r"[a-z0-9]+")
 _LISTINGS_TITLE = "Job Listings at "
 _UNAVAILABLE = "UNAVAILABLE"
-_HOME_COUNTRIES = frozenset({"US", "USA", "United States"})
 
 
 def origin(slug: str) -> str:
-    if not _LABEL.match(slug) or is_vendor_label(slug):
+    if not HOST_LABEL.match(slug) or is_vendor_label(slug):
         raise ValueError(f"icims slug must be a customer's host label, got {slug!r}")
     return f"https://{slug}.icims.com"
 
@@ -108,12 +109,6 @@ class Site:
         return await self.get("/jobs/search", params)
 
 
-class Search(NamedTuple):
-    jobs: list[AtsJob]
-    # Pages or sitemap entries were left unread.
-    capped: bool
-
-
 async def probe(http: httpx.AsyncClient, slug: str) -> Board | None:
     response = await Site(http, slug).search_page(None, 0)
     # Unknown tenants answer 404 "gone: <host>".
@@ -161,11 +156,7 @@ async def search_jobs(
 
 
 async def _from_sitemap(site: Site, search: str | None) -> Search:
-    wanted = set(_WORDS.findall((search or "").casefold()))
-    jobs = [job for job in await site.sitemap() if wanted <= set(_words(job.raw["url_slug"]))]
-    log.info("icims.sitemap", slug=site.slug, search=search, jobs=len(jobs))
-    limit = PAGE_SIZE * MAX_PAGES
-    return Search(jobs[:limit], capped=len(jobs) > limit)
+    return await search_sitemap(site, search, limit=PAGE_SIZE * MAX_PAGES, event="icims.sitemap")
 
 
 def job_from_url(slug: str, url: str, *, lastmod: str | None = None) -> AtsJob | None:
@@ -189,10 +180,6 @@ def job_from_url(slug: str, url: str, *, lastmod: str | None = None) -> AtsJob |
         posted_at=None,
         raw={"url_slug": url_slug, "lastmod": lastmod},
     )
-
-
-def _words(url_slug: str) -> list[str]:
-    return _WORDS.findall(unquote(url_slug).casefold())
 
 
 def _row_job(slug: str, row: LexborNode) -> AtsJob | None:
@@ -225,13 +212,7 @@ def _place(text: str) -> str | None:
     if len(parts) != 3 or len(parts[0]) != 2:
         return text or None
     country, region, city = parts
-    return _joined(city, region, country)
-
-
-def _joined(city: str | None, region: str | None, country: str | None) -> str | None:
-    if country in _HOME_COUNTRIES:
-        country = None
-    return ", ".join(part for part in (city, region, country) if part) or None
+    return joined_place(city, region, country)
 
 
 async def fetch_details(
@@ -283,7 +264,7 @@ def _address(posting: dict[str, Any]) -> str | None:
             for key in ("addressLocality", "addressRegion", "addressCountry")
         )
         if city or region:
-            return _joined(city, region, country)
+            return joined_place(city, region, country)
     return None
 
 

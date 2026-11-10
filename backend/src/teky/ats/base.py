@@ -3,9 +3,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html import unescape
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, NamedTuple, Protocol
+from urllib.parse import unquote
+
+import structlog
 
 from teky.domain.enums import AtsProvider, Workplace
+
+log = structlog.get_logger()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -43,12 +48,27 @@ class BoardNotFound(Exception):
     pass
 
 
+class Search(NamedTuple):
+    jobs: list[AtsJob]
+    # Pages or sitemap entries were left unread.
+    capped: bool
+
+
+class _Sitemapped(Protocol):
+    slug: str
+
+    async def sitemap(self) -> list[AtsJob]: ...
+
+
 _BLOCK_TAGS = frozenset(
     {"p", "div", "br", "ul", "ol", "tr", "section", "h1", "h2", "h3", "h4", "h5", "h6"}
 )
 _SKIP_TAGS = frozenset({"script", "style"})
 _BLANK_RUNS = re.compile(r"\n{3,}")
 _ASIDES = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+HOST_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+WORDS = re.compile(r"[a-z0-9]+")
+HOME_COUNTRIES = frozenset({"US", "USA", "United States"})
 
 
 class _TextExtractor(HTMLParser):
@@ -119,3 +139,22 @@ def search_text(title: str | None) -> str:
     # Board searches match every word, so the stack in "Engineer (React, GCP, Node)" that alerts
     # add, and the ATS's own title may not have, would hide the posting.
     return " ".join(_ASIDES.sub(" ", title or "").split())
+
+
+def slug_words(url_slug: str) -> list[str]:
+    return WORDS.findall(unquote(url_slug).casefold())
+
+
+def joined_place(city: str | None, region: str | None, country: str | None) -> str | None:
+    if country in HOME_COUNTRIES:
+        country = None
+    return ", ".join(part for part in (city, region, country) if part) or None
+
+
+async def search_sitemap(
+    site: _Sitemapped, search: str | None, *, limit: int, event: str
+) -> Search:
+    wanted = set(WORDS.findall((search or "").casefold()))
+    jobs = [job for job in await site.sitemap() if wanted <= set(slug_words(job.raw["url_slug"]))]
+    log.info(event, slug=site.slug, search=search, jobs=len(jobs))
+    return Search(jobs[:limit], capped=len(jobs) > limit)
