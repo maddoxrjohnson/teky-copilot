@@ -10,9 +10,9 @@ import structlog
 from sqlalchemy import exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.ats import icims, successfactors, taleo, workday
+from teky.ats import workday
 from teky.ats.base import AtsJob, BoardListing, BoardNotFound, search_text
-from teky.ats.clients import POLLED, SEARCHED, fetch_board, with_description
+from teky.ats.clients import CLIENTS, POLLED, Poll, fetch_board, with_description
 from teky.config import Settings
 from teky.db.models import Application, Company, Event, Job
 from teky.domain.applications import ApplicationStatus
@@ -42,8 +42,6 @@ _FETCH_ERRORS = (
     TypeError,
     ValueError,
 )
-# A board read through its web pages, one per poll.
-Site = icims.Site | successfactors.Site | taleo.Site
 # Shown on the watchlist for a poll that failed on Teky's side rather than the board's.
 INTERNAL_ERROR = "Teky error while polling: "
 
@@ -150,15 +148,9 @@ async def poll_board(  # noqa: PLR0917
         Job.closed_at.is_(None),
     )
     try:
-        # One per poll, so the board's robots.txt and sitemap are read once.
-        site: Site | None = None
-        if provider is AtsProvider.ICIMS:
-            site = icims.Site(http, slug)
-        elif provider is AtsProvider.SUCCESSFACTORS:
-            site = successfactors.Site(http, slug)
-        elif provider is AtsProvider.TALEO:
-            site = taleo.Site(http, slug)
-        listing = await _fetch_listing(http, company, prefs, now, deadline, site)
+        start = CLIENTS[provider].poll
+        poll = start(http, slug) if start else None
+        listing = await _fetch_listing(http, company, prefs, now, deadline, poll)
     except _FETCH_ERRORS as exc:
         return await _fetch_failed(session, settings, company, _describe(exc), now=now)
     listed = {job.job_id: job for job in listing.jobs}
@@ -207,7 +199,7 @@ async def poll_board(  # noqa: PLR0917
         if n and monotonic() > deadline:
             break
         await upsert_job_from_source(
-            session, posting_from_ats(await _described(http, job, site), company.name)
+            session, posting_from_ats(await _described(http, job, poll), company.name)
         )
         inserted += 1
 
@@ -268,18 +260,18 @@ async def poll_board(  # noqa: PLR0917
     return result
 
 
-async def _fetch_listing(  # noqa: PLR0912, PLR0917
+async def _fetch_listing(  # noqa: PLR0917
     http: httpx.AsyncClient,
     company: Company,
     prefs: Preferences,
     now: datetime,
     deadline: float,
-    site: Site | None,
+    poll: Poll | None,
 ) -> BoardListing:
     provider, slug = company.ats_provider, company.ats_slug
     assert provider is not None
     assert slug is not None
-    if provider not in SEARCHED:
+    if poll is None:
         return await fetch_board(http, provider, slug)
     queries = _title_queries(prefs)
     if not queries:
@@ -291,28 +283,13 @@ async def _fetch_listing(  # noqa: PLR0912, PLR0917
         # Many searches can outlast the run; keep what's found rather than lose the poll.
         if n and monotonic() > deadline:
             break
-        found: workday.Search | icims.Search | successfactors.Search | taleo.Search
-        if provider is AtsProvider.WORKDAY:
-            found = await workday.search_jobs(http, slug, search=query, now=now)
-            if found.capped:
-                log.info(
-                    "board_poll.workday_capped",
-                    company=company.name,
-                    search=query,
-                    total=found.total,
-                )
-        elif isinstance(site, successfactors.Site):
-            found = await successfactors.search_jobs(http, slug, search=query, site=site)
-            if found.capped:
-                log.info("board_poll.successfactors_capped", company=company.name, search=query)
-        elif isinstance(site, taleo.Site):
-            found = await taleo.search_jobs(http, slug, search=query, site=site)
-            if found.capped:
-                log.info("board_poll.taleo_capped", company=company.name, search=query)
-        else:
-            found = await icims.search_jobs(http, slug, search=query, site=site)
-            if found.capped:
-                log.info("board_poll.icims_capped", company=company.name, search=query)
+        found = await poll.search(query, now)
+        if found.capped:
+            # Only Workday says how many matches there were.
+            total = {"total": found.total} if isinstance(found, workday.Search) else {}
+            log.info(
+                f"board_poll.{provider.value}_capped", company=company.name, search=query, **total
+            )
         for job in found.jobs:
             merged.setdefault(job.job_id, job)
     # Searches only cover the titles asked for, so a job missing from them isn't gone.
@@ -341,14 +318,10 @@ async def _fetch_failed(
     return PollResult(company.id, 0, 0, 0, 0, error=error)
 
 
-async def _described(http: httpx.AsyncClient, job: AtsJob, site: Site | None) -> AtsJob:
+async def _described(http: httpx.AsyncClient, job: AtsJob, poll: Poll | None) -> AtsJob:
     try:
-        if isinstance(site, icims.Site) and not job.description_text:
-            return await icims.fetch_details(http, job, site=site)
-        if isinstance(site, successfactors.Site) and not job.description_text:
-            return await successfactors.fetch_details(http, job, site=site)
-        if isinstance(site, taleo.Site) and not job.description_text:
-            return await taleo.fetch_details(http, job, site=site)
+        if poll is not None and not job.description_text:
+            return await poll.details(job)
         return await with_description(http, job)
     except _FETCH_ERRORS as exc:
         # The job is still worth keeping without it; scoring copes with a missing description.
