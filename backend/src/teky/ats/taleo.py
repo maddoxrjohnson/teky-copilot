@@ -15,8 +15,8 @@ from teky.ats.base import (
     AtsJob,
     Board,
     BoardNotFound,
+    CareerSite,
     check_url,
-    checked_get,
     html_to_text,
     parse_timestamp,
     search_text,
@@ -24,7 +24,6 @@ from teky.ats.base import (
 )
 from teky.ats.base import Search as Search  # noqa: PLC0414 (re-exported)
 from teky.domain.enums import AtsProvider, Workplace
-from teky.network.fetch import PageFetcher
 
 log = structlog.get_logger()
 
@@ -100,28 +99,15 @@ def _elsewhere(
     return None
 
 
-class Site:
+class Site(CareerSite):
     """One board for the length of a poll: its robots.txt and portal number are read once."""
 
-    def __init__(self, http: httpx.AsyncClient, slug: str) -> None:
-        self.http = http
-        self.slug = slug
-        self.tenant, self.section = parse_slug(slug)
-        self.origin = f"https://{self.tenant}.taleo.net"
-        self.robots = PageFetcher(http)
-        self._portal: str | None = None
+    on_redirect = staticmethod(_elsewhere)
 
-    async def get(
-        self,
-        path: str,
-        params: dict[str, str] | None = None,
-        *,
-        headers: dict[str, str] | None = None,
-    ) -> httpx.Response:
-        url = httpx.URL(f"{self.origin}{path}", params=params)
-        return await checked_get(
-            self.http, self.robots, url, headers=headers, on_redirect=_elsewhere
-        )
+    def __init__(self, http: httpx.AsyncClient, slug: str) -> None:
+        self.tenant, self.section = parse_slug(slug)
+        super().__init__(http, slug, f"https://{self.tenant}.taleo.net")
+        self._portal: str | None = None
 
     async def section_page(self) -> str | None:
         # A section that doesn't list jobs redirects with a body that doesn't match its

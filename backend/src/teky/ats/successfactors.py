@@ -12,7 +12,7 @@ from teky.ats.base import (
     WORDS,
     AtsJob,
     Board,
-    checked_get,
+    SitemapSite,
     html_to_text,
     joined_place,
     search_sitemap,
@@ -22,7 +22,6 @@ from teky.ats.base import (
 from teky.ats.base import Search as Search  # noqa: PLC0414 (re-exported)
 from teky.domain.enums import AtsProvider, Workplace
 from teky.http import is_blocked_host
-from teky.network.fetch import PageFetcher
 
 log = structlog.get_logger()
 
@@ -81,32 +80,20 @@ def _gone(asked: httpx.URL, response: httpx.Response, target: httpx.URL) -> http
     return None
 
 
-class Site:
-    """One board for the length of a poll: its robots.txt and sitemap are read once."""
+class Site(SitemapSite):
+    provider = AtsProvider.SUCCESSFACTORS
+    on_redirect = staticmethod(_gone)
 
     def __init__(self, http: httpx.AsyncClient, slug: str) -> None:
-        self.http = http
-        self.slug = slug
-        self.origin = origin(slug)
-        self.robots = PageFetcher(http)
+        super().__init__(http, slug, origin(slug))
         # False once its search turns out to be drawn by script, with no rows in the page.
         self.searchable = True
-        self._sitemap: list[AtsJob] | None = None
 
-    async def get(self, path: str, params: dict[str, str] | None = None) -> httpx.Response:
-        url = httpx.URL(f"{self.origin}{path}", params=params)
-        return await checked_get(self.http, self.robots, url, on_redirect=_gone)
+    def max_sitemap_bytes(self) -> int:
+        return MAX_SITEMAP_BYTES
 
-    async def sitemap(self) -> list[AtsJob]:
-        if self._sitemap is None:
-            response = await self.get("/sitemap.xml")
-            response.raise_for_status()
-            if len(response.content) > MAX_SITEMAP_BYTES:
-                raise ValueError(
-                    f"successfactors sitemap of {self.slug} is over {MAX_SITEMAP_BYTES} bytes"
-                )
-            self._sitemap = _sitemap_jobs(self.slug, response.text)
-        return self._sitemap
+    def sitemap_jobs(self, xml: str) -> list[AtsJob]:
+        return _sitemap_jobs(self.slug, xml)
 
     async def search_page(self, search: str | None, startrow: int) -> httpx.Response:
         params = {"q": search or "", "locationsearch": ""}

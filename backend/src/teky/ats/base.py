@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html import unescape
 from html.parser import HTMLParser
-from typing import Any, NamedTuple, Protocol
+from typing import Any, NamedTuple
 from urllib.parse import unquote
 
 import httpx
@@ -61,12 +61,6 @@ class Search(NamedTuple):
 # Given the address asked, its redirect and where that points: the response to stop with, or
 # None to follow it.
 OnRedirect = Callable[[httpx.URL, httpx.Response, httpx.URL], httpx.Response | None]
-
-
-class _Sitemapped(Protocol):
-    slug: str
-
-    async def sitemap(self) -> list[AtsJob]: ...
 
 
 _BLOCK_TAGS = frozenset(
@@ -191,8 +185,58 @@ async def checked_get(
     raise RefusedHost(url.host, "too many redirects")
 
 
+class CareerSite:
+    """One board for the length of a poll: its robots.txt is read once."""
+
+    on_redirect: OnRedirect | None = None
+
+    def __init__(self, http: httpx.AsyncClient, slug: str, origin: str) -> None:
+        self.http = http
+        self.slug = slug
+        self.origin = origin
+        self.robots = PageFetcher(http)
+
+    async def get(
+        self,
+        path: str,
+        params: dict[str, str] | None = None,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        url = httpx.URL(f"{self.origin}{path}", params=params)
+        return await checked_get(
+            self.http, self.robots, url, headers=headers, on_redirect=self.on_redirect
+        )
+
+
+class SitemapSite(CareerSite):
+    """A career site whose sitemap lists its jobs; it too is read once."""
+
+    provider: AtsProvider
+
+    def __init__(self, http: httpx.AsyncClient, slug: str, origin: str) -> None:
+        super().__init__(http, slug, origin)
+        self._sitemap: list[AtsJob] | None = None
+
+    def max_sitemap_bytes(self) -> int:
+        raise NotImplementedError
+
+    def sitemap_jobs(self, xml: str) -> list[AtsJob]:
+        raise NotImplementedError
+
+    async def sitemap(self) -> list[AtsJob]:
+        if self._sitemap is None:
+            response = await self.get("/sitemap.xml")
+            response.raise_for_status()
+            cap = self.max_sitemap_bytes()
+            if len(response.content) > cap:
+                raise ValueError(f"{self.provider} sitemap of {self.slug} is over {cap} bytes")
+            self._sitemap = self.sitemap_jobs(response.text)
+        return self._sitemap
+
+
 async def search_sitemap(
-    site: _Sitemapped, search: str | None, *, limit: int, event: str
+    site: SitemapSite, search: str | None, *, limit: int, event: str
 ) -> Search:
     wanted = set(WORDS.findall((search or "").casefold()))
     jobs = [job for job in await site.sitemap() if wanted <= set(slug_words(job.raw["url_slug"]))]

@@ -12,7 +12,7 @@ from teky.ats.base import (
     HOST_LABEL,
     AtsJob,
     Board,
-    checked_get,
+    SitemapSite,
     html_to_text,
     joined_place,
     parse_timestamp,
@@ -22,7 +22,6 @@ from teky.ats.base import (
 )
 from teky.ats.base import Search as Search  # noqa: PLC0414 (re-exported)
 from teky.domain.enums import AtsProvider, Workplace
-from teky.network.fetch import PageFetcher
 
 log = structlog.get_logger()
 
@@ -59,34 +58,23 @@ def is_vendor_label(label: str) -> bool:
     return label in VENDOR_LABELS or bool(_CDN.match(label))
 
 
-class Site:
-    """One board for the length of a poll: its robots.txt and sitemap are read once."""
+class Site(SitemapSite):
+    provider = AtsProvider.ICIMS
 
     def __init__(self, http: httpx.AsyncClient, slug: str) -> None:
-        self.http = http
-        self.slug = slug
-        self.origin = origin(slug)
-        self.robots = PageFetcher(http)
+        super().__init__(http, slug, origin(slug))
         # False once the tenant's search turns out to send people to its own site.
         self.searchable = True
-        self._sitemap: list[AtsJob] | None = None
 
-    async def get(self, path: str, params: dict[str, str] | None = None) -> httpx.Response:
-        url = httpx.URL(f"{self.origin}{path}", params=params)
-        return await checked_get(self.http, self.robots, url)
+    def max_sitemap_bytes(self) -> int:
+        return MAX_SITEMAP_BYTES
 
-    async def sitemap(self) -> list[AtsJob]:
-        if self._sitemap is None:
-            response = await self.get("/sitemap.xml")
-            response.raise_for_status()
-            if len(response.content) > MAX_SITEMAP_BYTES:
-                raise ValueError(f"icims sitemap of {self.slug} is over {MAX_SITEMAP_BYTES} bytes")
-            entries = (
-                job_from_url(self.slug, url.strip(), lastmod=lastmod or None)
-                for url, lastmod in _SITEMAP_ENTRY.findall(response.text)
-            )
-            self._sitemap = [job for job in entries if job is not None]
-        return self._sitemap
+    def sitemap_jobs(self, xml: str) -> list[AtsJob]:
+        entries = (
+            job_from_url(self.slug, url.strip(), lastmod=lastmod or None)
+            for url, lastmod in _SITEMAP_ENTRY.findall(xml)
+        )
+        return [job for job in entries if job is not None]
 
     async def search_page(self, search: str | None, page: int) -> httpx.Response:
         params = {"ss": "1"}
