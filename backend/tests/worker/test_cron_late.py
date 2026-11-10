@@ -72,6 +72,13 @@ def test_every_cron_has_a_lateness_rule() -> None:
     assert set(CRONS) == set(LATE) | NEVER_LATE
 
 
+@pytest.fixture(autouse=True)
+def fresh_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    # configure_logging caches the worker's logger on first use, which hides it from
+    # capture_logs() once another test has set logging up again.
+    monkeypatch.setattr(main, "log", structlog.get_logger())
+
+
 @pytest.fixture
 def ctx(
     settings: Settings, tmp_path: Path, committed: async_sessionmaker[AsyncSession]
