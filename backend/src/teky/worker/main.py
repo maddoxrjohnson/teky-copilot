@@ -267,29 +267,36 @@ async def sweep_applications(ctx: dict[str, Any]) -> dict[str, int]:
     settings = ctx["settings"]
     sessionmaker = ctx["sessionmaker"]
     queue = ctx["redis"]
-    counts = {"prepare": 0, "submit": 0, "suggest": 0}
-    async with sessionmaker() as session, session.begin():
-        counts["recovered"] = len(await applying.recover_stuck_submits(session, settings=settings))
-    async with sessionmaker() as session:
-        to_prepare = await applying.due_for_prepare(session)
-        try:
-            prefs = load_preferences(settings.preferences_path)
-        except PreferencesError:
-            to_submit, to_suggest = [], []
-        else:
-            to_submit = await applying.due_for_submit(session, prefs=prefs)
-            auto = prefs.outreach.auto_suggest
-            to_suggest = await suggestions.due_for_suggestions(session) if auto else []
-    for app_id in to_prepare:
-        counts["prepare"] += await enqueue_prepare(queue, app_id)
-    for app_id in to_submit:
-        counts["submit"] += await enqueue_submit(queue, app_id)
-    for app_id in to_suggest:
-        # Marked only once queued; the job id keeps a re-queue after a crash from doubling up.
-        await enqueue_suggest_outreach(queue, app_id)
+    async with _scheduled_run(
+        ctx, "worker.sweep_applications_skipped", late_after=timedelta(minutes=10)
+    ) as running:
+        if not running:
+            return {"skipped": 1}
+        counts = {"prepare": 0, "submit": 0, "suggest": 0}
         async with sessionmaker() as session, session.begin():
-            counts["suggest"] += await suggestions.mark_suggested(session, app_id)
-    return counts
+            counts["recovered"] = len(
+                await applying.recover_stuck_submits(session, settings=settings)
+            )
+        async with sessionmaker() as session:
+            to_prepare = await applying.due_for_prepare(session)
+            try:
+                prefs = load_preferences(settings.preferences_path)
+            except PreferencesError:
+                to_submit, to_suggest = [], []
+            else:
+                to_submit = await applying.due_for_submit(session, prefs=prefs)
+                auto = prefs.outreach.auto_suggest
+                to_suggest = await suggestions.due_for_suggestions(session) if auto else []
+        for app_id in to_prepare:
+            counts["prepare"] += await enqueue_prepare(queue, app_id)
+        for app_id in to_submit:
+            counts["submit"] += await enqueue_submit(queue, app_id)
+        for app_id in to_suggest:
+            # Marked only once queued; the job id keeps a re-queue after a crash from doubling up.
+            await enqueue_suggest_outreach(queue, app_id)
+            async with sessionmaker() as session, session.begin():
+                counts["suggest"] += await suggestions.mark_suggested(session, app_id)
+        return counts
 
 
 async def send_outreach(ctx: dict[str, Any]) -> dict[str, Any]:
@@ -297,16 +304,21 @@ async def send_outreach(ctx: dict[str, Any]) -> dict[str, Any]:
     sessionmaker = ctx["sessionmaker"]
     if (prefs := _preferences(settings, "worker.outreach_not_configured")) is None:
         return {}
-    try:
-        async with open_gmail(sessionmaker, settings) as gmail:
-            report = await outreach.send_due_emails(sessionmaker, gmail, prefs=prefs)
-    except (GmailAuthError, TokenStoreError) as exc:
-        log.error("worker.outreach_gmail_unavailable", error=str(exc))
-        return {"blocked": await outreach.flag_blocked(sessionmaker, prefs=prefs) or str(exc)}
-    counts: dict[str, Any] = {o.value: report.count(o) for o in outreach.SendOutcome}
-    if report.blocked:
-        counts["blocked"] = report.blocked
-    return counts
+    async with _scheduled_run(
+        ctx, "worker.send_outreach_skipped", late_after=timedelta(minutes=5)
+    ) as running:
+        if not running:
+            return {"skipped": 1}
+        try:
+            async with open_gmail(sessionmaker, settings) as gmail:
+                report = await outreach.send_due_emails(sessionmaker, gmail, prefs=prefs)
+        except (GmailAuthError, TokenStoreError) as exc:
+            log.error("worker.outreach_gmail_unavailable", error=str(exc))
+            return {"blocked": await outreach.flag_blocked(sessionmaker, prefs=prefs) or str(exc)}
+        counts: dict[str, Any] = {o.value: report.count(o) for o in outreach.SendOutcome}
+        if report.blocked:
+            counts["blocked"] = report.blocked
+        return counts
 
 
 async def track_outreach(ctx: dict[str, Any]) -> dict[str, int]:
@@ -314,30 +326,37 @@ async def track_outreach(ctx: dict[str, Any]) -> dict[str, int]:
     sessionmaker = ctx["sessionmaker"]
     if (prefs := _preferences(settings, "worker.outreach_not_configured")) is None:
         return {}
-    async with sessionmaker() as session, session.begin():
-        counts = {"recovered": len(await outreach.recover_stuck_sends(session))}
-    async with sessionmaker() as session, session.begin():
-        counts["scheduled"] = len(await outreach.schedule_approved(session, prefs=prefs))
-    check_ins = await outreach.draft_due_check_ins(
-        sessionmaker, llm=ctx["llm"], master=ctx["master"], settings=settings, prefs=prefs
-    )
-    counts["check_ins"] = len(check_ins)
-    try:
-        async with open_gmail(sessionmaker, settings) as gmail:
-            report = await outreach.track_replies(sessionmaker, gmail)
-    except (GmailAuthError, TokenStoreError) as exc:
-        log.error("worker.outreach_gmail_unavailable", error=str(exc))
+    async with _scheduled_run(
+        ctx, "worker.track_outreach_skipped", late_after=timedelta(minutes=15)
+    ) as running:
+        if not running:
+            return {"skipped": 1}
+        async with sessionmaker() as session, session.begin():
+            counts = {"recovered": len(await outreach.recover_stuck_sends(session))}
+        async with sessionmaker() as session, session.begin():
+            counts["scheduled"] = len(await outreach.schedule_approved(session, prefs=prefs))
+        check_ins = await outreach.draft_due_check_ins(
+            sessionmaker, llm=ctx["llm"], master=ctx["master"], settings=settings, prefs=prefs
+        )
+        counts["check_ins"] = len(check_ins)
+        try:
+            async with open_gmail(sessionmaker, settings) as gmail:
+                report = await outreach.track_replies(sessionmaker, gmail)
+        except (GmailAuthError, TokenStoreError) as exc:
+            log.error("worker.outreach_gmail_unavailable", error=str(exc))
+            return counts
+        counts |= {"checked": report.checked, "replied": len(report.replied)}
+        counts["bounced"] = len(report.bounced)
+        follow_ups = await outreach.draft_due_follow_ups(
+            sessionmaker, llm=ctx["llm"], master=ctx["master"], settings=settings, prefs=prefs
+        )
+        counts["follow_ups"] = len(follow_ups)
         return counts
-    counts |= {"checked": report.checked, "replied": len(report.replied)}
-    counts["bounced"] = len(report.bounced)
-    follow_ups = await outreach.draft_due_follow_ups(
-        sessionmaker, llm=ctx["llm"], master=ctx["master"], settings=settings, prefs=prefs
-    )
-    counts["follow_ups"] = len(follow_ups)
-    return counts
 
 
 async def dispatch_notifications(ctx: dict[str, Any]) -> dict[str, int]:
+    # No late skip: after a long sleep arq replays missed slots one per heartbeat, and a waiting
+    # email shouldn't sit behind them. A replay with nothing due costs one query.
     sessionmaker = ctx["sessionmaker"]
     settings = ctx["settings"]
     async with sessionmaker() as session:
@@ -367,16 +386,21 @@ async def confirm_applications(ctx: dict[str, Any]) -> int:
     sessionmaker = ctx["sessionmaker"]
     if settings.demo:
         return 0
-    async with sessionmaker() as session:
-        # Most runs have nothing waiting, and then Gmail isn't touched at all.
-        if not await confirmations.awaiting_confirmation(session, now=datetime.now(UTC)):
+    async with _scheduled_run(
+        ctx, "worker.confirm_applications_skipped", late_after=timedelta(minutes=10)
+    ) as running:
+        if not running:
             return 0
-    try:
-        async with open_gmail(sessionmaker, settings) as gmail:
-            return len(await confirmations.confirm_by_email(sessionmaker, gmail))
-    except (GmailAuthError, TokenStoreError) as exc:
-        log.error("worker.confirm_gmail_unavailable", error=str(exc))
-        return 0
+        async with sessionmaker() as session:
+            # Most runs have nothing waiting, and then Gmail isn't touched at all.
+            if not await confirmations.awaiting_confirmation(session, now=datetime.now(UTC)):
+                return 0
+        try:
+            async with open_gmail(sessionmaker, settings) as gmail:
+                return len(await confirmations.confirm_by_email(sessionmaker, gmail))
+        except (GmailAuthError, TokenStoreError) as exc:
+            log.error("worker.confirm_gmail_unavailable", error=str(exc))
+            return 0
 
 
 async def import_outside_applications(ctx: dict[str, Any]) -> int:
@@ -385,27 +409,42 @@ async def import_outside_applications(ctx: dict[str, Any]) -> int:
     sessionmaker = ctx["sessionmaker"]
     if settings.demo:
         return 0
-    try:
-        async with open_gmail(sessionmaker, settings) as gmail:
-            recorded = await outside_applications.import_from_email(
-                sessionmaker, gmail, llm=ctx["llm"], settings=settings
-            )
-    except (GmailAuthError, TokenStoreError) as exc:
-        log.error("worker.outside_gmail_unavailable", error=str(exc))
-        return 0
-    return len(recorded)
+    async with _scheduled_run(
+        ctx, "worker.import_outside_applications_skipped", late_after=timedelta(minutes=60)
+    ) as running:
+        if not running:
+            return 0
+        try:
+            async with open_gmail(sessionmaker, settings) as gmail:
+                recorded = await outside_applications.import_from_email(
+                    sessionmaker, gmail, llm=ctx["llm"], settings=settings
+                )
+        except (GmailAuthError, TokenStoreError) as exc:
+            log.error("worker.outside_gmail_unavailable", error=str(exc))
+            return 0
+        return len(recorded)
 
 
 async def remind_gmail_expiry(ctx: dict[str, Any]) -> bool:
     settings = ctx["settings"]
     if settings.demo:
         return False
-    return await queue_expiry_reminder(ctx["sessionmaker"], settings=settings)
+    async with _scheduled_run(
+        ctx, "worker.remind_gmail_expiry_skipped", late_after=timedelta(minutes=60)
+    ) as running:
+        if not running:
+            return False
+        return await queue_expiry_reminder(ctx["sessionmaker"], settings=settings)
 
 
 async def ingest(ctx: dict[str, Any]) -> dict[str, Any]:
-    await asyncio.sleep(random.uniform(0, ctx["settings"].ingest_jitter_seconds))
-    return await ingest_now(ctx)
+    settings = ctx["settings"]
+    late_after = timedelta(minutes=settings.ingest_interval_minutes)
+    async with _scheduled_run(ctx, "worker.ingest_skipped", late_after=late_after) as running:
+        if not running:
+            return {"skipped": 1}
+        await asyncio.sleep(random.uniform(0, settings.ingest_jitter_seconds))
+        return await ingest_now(ctx)
 
 
 async def ingest_now(ctx: dict[str, Any]) -> dict[str, Any]:
@@ -445,24 +484,30 @@ async def ingest_now(ctx: dict[str, Any]) -> dict[str, Any]:
     return report.payload()
 
 
-def _late_by(ctx: dict[str, Any]) -> timedelta | None:
+def _late_by(ctx: dict[str, Any], late_after: timedelta) -> timedelta | None:
     # arq names a cron job after its slot, "<name>:<unix ms>". Waking from sleep, it enqueues
-    # every slot it missed at once. All of those are skipped, the latest too, and the next slot
-    # runs as usual. Measured at enqueueing, so a job that merely waited for a free worker runs.
+    # every slot it missed, oldest first, one per heartbeat. Those older than about one period
+    # are skipped, so the newest missed slot is the first to run. Measured at enqueueing, so a
+    # job that merely waited for a free worker runs.
     try:
         slot = datetime.fromtimestamp(int(ctx["job_id"].rsplit(":", 1)[1]) / 1000, UTC)
     except (KeyError, AttributeError, IndexError, ValueError, OverflowError, OSError):
         return None
     enqueued = ctx.get("enqueue_time")
     late = (enqueued if isinstance(enqueued, datetime) else datetime.now(UTC)) - slot
-    return late if late > _LATE_AFTER else None
+    return late if late > late_after else None
 
 
 @asynccontextmanager
-async def _scheduled_run(ctx: dict[str, Any], event: str, key: Lock) -> AsyncIterator[bool]:
-    if (late := _late_by(ctx)) is not None:
+async def _scheduled_run(
+    ctx: dict[str, Any], event: str, *, late_after: timedelta, key: Lock | None = None
+) -> AsyncIterator[bool]:
+    if (late := _late_by(ctx, late_after)) is not None:
         log.info(event, reason="late", late_minutes=int(late.total_seconds() // 60))
         yield False
+        return
+    if key is None:
+        yield True
         return
     async with advisory_lock(ctx["sessionmaker"], key) as acquired:
         if not acquired:
@@ -477,7 +522,9 @@ async def poll_boards(ctx: dict[str, Any]) -> dict[str, int]:
     prefs = _preferences(settings, "worker.poll_not_configured")
     if prefs is None or not prefs.discovery.poll_boards:
         return {}
-    async with _scheduled_run(ctx, "worker.poll_boards_skipped", Lock.POLL_BOARDS) as running:
+    async with _scheduled_run(
+        ctx, "worker.poll_boards_skipped", late_after=timedelta(minutes=30), key=Lock.POLL_BOARDS
+    ) as running:
         if not running:
             return {"skipped": 1}
         # Stops starting boards early enough to finish the one under way before arq cancels it.
@@ -516,26 +563,33 @@ async def search_boards(ctx: dict[str, Any]) -> dict[str, int]:
     if secret_value(settings.brave_api_key) is None:
         log.info("worker.board_search_no_key")
         return {}
-    # A remote search shouldn't be narrowed to one city.
-    location = prefs.locations[0] if prefs.locations and not prefs.remote_ok else None
-    async with ctx["sessionmaker"]() as session:
-        known = await watchlist.known_boards(session)
-    # Stops early with a margin below the arq timeout, so what was found is still saved.
-    deadline = monotonic() + _SEARCH_TIMEOUT - 120
-    boards = await find_boards(
-        ctx["http"],
-        settings,
-        prefs.titles,
-        limit=settings.board_search_queries_per_week,
-        location=location,
-        known=known,
-        deadline=deadline,
-    )
-    async with ctx["sessionmaker"]() as session, session.begin():
-        added = await watchlist.watch_searched_boards(
-            session, boards, max_new=settings.board_search_max_new_per_week
+    # Weekly, so slots can't pile up. Up to six days late it still runs, rather than
+    # lose the week.
+    async with _scheduled_run(
+        ctx, "worker.search_boards_skipped", late_after=timedelta(days=6)
+    ) as running:
+        if not running:
+            return {"skipped": 1}
+        # A remote search shouldn't be narrowed to one city.
+        location = prefs.locations[0] if prefs.locations and not prefs.remote_ok else None
+        async with ctx["sessionmaker"]() as session:
+            known = await watchlist.known_boards(session)
+        # Stops early with a margin below the arq timeout, so what was found is still saved.
+        deadline = monotonic() + _SEARCH_TIMEOUT - 120
+        boards = await find_boards(
+            ctx["http"],
+            settings,
+            prefs.titles,
+            limit=settings.board_search_queries_per_week,
+            location=location,
+            known=known,
+            deadline=deadline,
         )
-    return {"found": len(boards), "added": added}
+        async with ctx["sessionmaker"]() as session, session.begin():
+            added = await watchlist.watch_searched_boards(
+                session, boards, max_new=settings.board_search_max_new_per_week
+            )
+        return {"found": len(boards), "added": added}
 
 
 async def poll_adzuna(ctx: dict[str, Any]) -> dict[str, int]:
@@ -550,7 +604,9 @@ async def poll_adzuna(ctx: dict[str, Any]) -> dict[str, int]:
         return {}
     # New jobs wait unscored until the next ingest run, which links them to the company's ATS
     # and scores them like an alert's.
-    async with _scheduled_run(ctx, "worker.poll_adzuna_skipped", Lock.POLL_ADZUNA) as running:
+    async with _scheduled_run(
+        ctx, "worker.poll_adzuna_skipped", late_after=timedelta(minutes=30), key=Lock.POLL_ADZUNA
+    ) as running:
         if not running:
             return {"skipped": 1}
         return await adzuna.ingest(ctx["sessionmaker"], ctx["http"], settings, prefs)
@@ -652,7 +708,6 @@ _HANDOFF_TIMEOUT = 1800 + 300
 # Every request is rate limited per host, and GitHub alone can take a request per user.
 _DISCOVER_TIMEOUT = 900
 _POLL_TIMEOUT = 900
-_LATE_AFTER = timedelta(minutes=30)
 # Every new board a search turns up is probed, at the polite request rate.
 _SEARCH_TIMEOUT = 1800
 _ADZUNA_TIMEOUT = 600
