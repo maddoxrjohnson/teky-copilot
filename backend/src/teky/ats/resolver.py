@@ -372,13 +372,21 @@ def recency_agreement(a: datetime | None, b: datetime | None) -> tuple[float, st
     return 0.4, f"posted {days:.0f} days apart"
 
 
-def _same_url(a: str | None, b: str | None) -> bool:
-    if not a or not b:
+# Query parameters that name the job on boards serving every job from one path.
+_JOB_PARAMETERS = frozenset({"job", "gh_jid"})
+
+
+def _same_url(seen: str | None, known: str | None) -> bool:
+    if not seen or not known:
         return False
-    sa, sb = urlsplit(a), urlsplit(b)
-    if (sa.netloc.lower(), sa.path.rstrip("/")) != (sb.netloc.lower(), sb.path.rstrip("/")):
+    ss, sk = urlsplit(seen), urlsplit(known)
+    if (ss.netloc.lower(), ss.path.rstrip("/")) != (sk.netloc.lower(), sk.path.rstrip("/")):
         return False
-    # Some boards serve every job from one path and name it in the query. Tracking parameters
-    # sit on one side only, so only a parameter both carry can tell two jobs apart.
-    qa, qb = parse_qs(sa.query), parse_qs(sb.query)
-    return all(qa[key] == qb[key] for key in qa.keys() & qb.keys())
+    # Tracking parameters sit on one side only, so only a parameter both carry can tell two
+    # jobs apart. An address without the board's job parameter is the page, not a job on it.
+    qs, qk = parse_qs(ss.query), parse_qs(sk.query)
+    named_in_path = set(sk.path.split("/"))
+    for key in _JOB_PARAMETERS & qk.keys():
+        if key not in qs and not named_in_path & set(qk[key]):
+            return False
+    return all(qs[key] == qk[key] for key in qs.keys() & qk.keys())

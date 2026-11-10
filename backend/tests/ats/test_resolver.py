@@ -247,6 +247,40 @@ def test_same_page_with_another_job_in_its_query_is_not_the_same_url() -> None:
     assert other.job is None
 
 
+@pytest.mark.parametrize("query", ["", "?lang=en", "?utm_source=x"])
+def test_a_page_address_that_names_no_job_is_not_any_job_on_it(query: str) -> None:
+    page = "https://jobs.acme.example/careersection/ex/jobdetail.ftl"
+    jobs = [
+        ats_job("Pilot", apply_url=f"{page}?job=101&lang=en"),
+        ats_job("Buyer", apply_url=f"{page}?job=102&lang=en"),
+    ]
+    found = resolve(seen("Welder", f"{page}{query}"), jobs, threshold=THRESHOLD)
+    assert found.job is None
+    assert "same apply URL" not in found.reasons
+
+
+def test_a_custom_careers_page_without_its_job_number_is_not_a_job() -> None:
+    page = "https://careers.acme.example/openings"
+    jobs = [
+        ats_job("Pilot", apply_url=f"{page}?gh_jid=7"),
+        ats_job("Buyer", apply_url=f"{page}?gh_jid=8"),
+    ]
+    assert resolve(seen("Welder", page), jobs, threshold=THRESHOLD).job is None
+    found = resolve(seen("Purchaser", f"{page}?gh_jid=8&utm_source=x"), jobs, threshold=THRESHOLD)
+    assert found.job is jobs[1]
+
+
+def test_a_job_named_in_the_path_needs_no_job_parameter() -> None:
+    page = "https://careers.acme.example/positions"
+    jobs = [
+        ats_job("Pilot", apply_url=f"{page}/7/?gh_jid=7"),
+        ats_job("Buyer", apply_url=f"{page}/8/?gh_jid=8"),
+    ]
+    found = resolve(seen("Purchaser", f"{page}/8"), jobs, threshold=THRESHOLD)
+    assert found.job is jobs[1]
+    assert found.reasons == ("same apply URL",)
+
+
 def test_tracking_parameters_do_not_make_a_url_different() -> None:
     job = ats_job("Pilot", apply_url="https://boards.greenhouse.io/acme/jobs/7?gh_src=abc")
     tracked = seen("Aviator", "https://boards.greenhouse.io/acme/jobs/7?utm_source=x")
