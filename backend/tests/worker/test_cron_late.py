@@ -146,7 +146,7 @@ def worked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         (main.board_polling, "poll_due_boards", []),
         (main.adzuna, "ingest", {"new": 0}),
         (watchlist, "known_boards", set()),
-        (main, "find_boards", []),
+        (watchlist, "find_boards", []),
         (watchlist, "watch_searched_boards", 0),
     ]
     for target, name, result in steps:

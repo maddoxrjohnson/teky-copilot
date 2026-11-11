@@ -30,7 +30,6 @@ from teky.apply.browser import (
     show_window,
 )
 from teky.apply.profile import ProfileError, load_profile
-from teky.ats.board_search import find_boards
 from teky.config import Settings, get_settings, secret_value
 from teky.db.locks import Lock, advisory_lock
 from teky.db.session import create_engine, create_sessionmaker
@@ -528,26 +527,11 @@ async def search_boards(ctx: dict[str, Any]) -> dict[str, int]:
     ) as running:
         if not running:
             return {"skipped": 1}
-        # A remote search shouldn't be narrowed to one city.
-        location = prefs.locations[0] if prefs.locations and not prefs.remote_ok else None
-        async with ctx["sessionmaker"]() as session:
-            known = await watchlist.known_boards(session)
         # Stops early with a margin below the arq timeout, so what was found is still saved.
         deadline = monotonic() + _SEARCH_TIMEOUT - 120
-        boards = await find_boards(
-            ctx["http"],
-            settings,
-            prefs.titles,
-            limit=settings.board_search_queries_per_week,
-            location=location,
-            known=known,
-            deadline=deadline,
+        return await watchlist.search_for_boards(
+            ctx["sessionmaker"], ctx["http"], settings, prefs, deadline=deadline
         )
-        async with ctx["sessionmaker"]() as session, session.begin():
-            added = await watchlist.watch_searched_boards(
-                session, boards, max_new=settings.board_search_max_new_per_week
-            )
-        return {"found": len(boards), "added": added}
 
 
 async def poll_adzuna(ctx: dict[str, Any]) -> dict[str, int]:

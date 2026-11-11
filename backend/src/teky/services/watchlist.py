@@ -7,9 +7,10 @@ from urllib.parse import urlparse
 import httpx
 import structlog
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.ats.base import Board
+from teky.ats.board_search import find_boards
 from teky.ats.discovery import (
     Found,
     detect_embedded_ats,
@@ -21,6 +22,7 @@ from teky.config import Settings
 from teky.db.models import Company
 from teky.domain.enums import AtsProvider
 from teky.domain.jobs import normalize_company_name
+from teky.preferences import Preferences
 from teky.services.jobs import upsert_company
 
 log = structlog.get_logger()
@@ -254,3 +256,31 @@ async def watch_searched_boards(
         added += 1
     log.info("watchlist.searched_boards", found=len(boards), added=added)
     return added
+
+
+async def search_for_boards(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    prefs: Preferences,
+    *,
+    deadline: float,
+) -> dict[str, int]:
+    # A remote search shouldn't be narrowed to one city.
+    location = prefs.locations[0] if prefs.locations and not prefs.remote_ok else None
+    async with sessionmaker() as session:
+        known = await known_boards(session)
+    boards = await find_boards(
+        http,
+        settings,
+        prefs.titles,
+        limit=settings.board_search_queries_per_week,
+        location=location,
+        known=known,
+        deadline=deadline,
+    )
+    async with sessionmaker() as session, session.begin():
+        added = await watch_searched_boards(
+            session, boards, max_new=settings.board_search_max_new_per_week
+        )
+    return {"found": len(boards), "added": added}
