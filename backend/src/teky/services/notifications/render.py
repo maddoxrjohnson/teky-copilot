@@ -1,0 +1,191 @@
+import html
+import uuid
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from teky.config import Settings
+from teky.db.models import Application, Company, Job, Notification
+from teky.domain.enums import NotificationKind
+from teky.services.notifications.transport import Message
+
+_DIGEST_LIST_LIMIT = 10
+
+
+def combine(messages: Sequence[Message], settings: Settings) -> Message:
+    if len(messages) == 1:
+        return messages[0]
+    link = f"{settings.web_origin.rstrip('/')}/review"
+    text = [f"{len(messages)} things came up in Teky.", ""]
+    body = [f"<p>{len(messages)} things came up in Teky.</p>"]
+    for number, message in enumerate(messages, 1):
+        text += [f"{number}. {message.subject}", "", message.text.rstrip(), ""]
+        body.append(f"<h3>{number}. {html.escape(message.subject)}</h3>{message.html}<hr>")
+    text.append(f"Review queue: {link}")
+    body.append(f'<p><a href="{html.escape(link)}">Open the review queue</a></p>')
+    return Message(
+        subject=f"Teky: {len(messages)} things need you",
+        text="\n".join(text) + "\n",
+        html="\n".join(body),
+    )
+
+
+def application_link(settings: Settings, application_id: uuid.UUID | str) -> str:
+    return f"{settings.web_origin.rstrip('/')}/applications/{application_id}"
+
+
+async def render(session: AsyncSession, note: Notification, settings: Settings) -> Message:
+    match note.kind:
+        case NotificationKind.NEEDS_HUMAN:
+            return await _render_needs_human(session, note.payload, settings)
+        case NotificationKind.DIGEST:
+            return render_digest(note.payload, settings)
+        case NotificationKind.OUTREACH_REPLY:
+            return render_outreach_reply(note.payload, settings)
+        case NotificationKind.OUTREACH_ATTENTION:
+            return render_outreach_attention(note.payload, settings)
+        case NotificationKind.GMAIL_EXPIRING:
+            return render_gmail_expiring(note.payload, settings)
+
+
+def outreach_link(settings: Settings) -> str:
+    return f"{settings.web_origin.rstrip('/')}/outreach"
+
+
+def render_outreach_reply(payload: dict[str, Any], settings: Settings) -> Message:
+    who = payload.get("contact") or payload.get("from") or "Someone"
+    subject = payload.get("subject") or "your email"
+    snippet = payload.get("snippet") or ""
+    link = outreach_link(settings)
+    text = (
+        f"{who} replied to {subject}.\n\n{snippet}\n\nFollow-ups for this thread are off.\n{link}\n"
+    )
+    body = (
+        f"<p><b>{html.escape(who)}</b> replied to {html.escape(subject)}.</p>"
+        f"<blockquote>{html.escape(snippet)}</blockquote>"
+        "<p>Follow-ups for this thread are off.</p>"
+        f'<p><a href="{html.escape(link)}">Open outreach</a></p>'
+    )
+    return Message(subject=f"Reply from {who}", text=text, html=body)
+
+
+def render_outreach_attention(payload: dict[str, Any], settings: Settings) -> Message:
+    reason = payload.get("reason") or "no reason given"
+    link = outreach_link(settings)
+    text = f"Outreach needs you: {reason}\n\n{link}\n"
+    body = (
+        f"<p>Outreach needs you: {html.escape(reason)}</p>"
+        f'<p><a href="{html.escape(link)}">Open outreach</a></p>'
+    )
+    return Message(subject="Teky outreach needs you", text=text, html=body)
+
+
+RECONNECT_COMMAND = "cd ~/teky/backend && uv run teky auth gmail"
+
+
+def render_gmail_expiring(payload: dict[str, Any], settings: Settings) -> Message:
+    at = datetime.fromisoformat(payload["expires_at"]).astimezone(UTC)
+    expires = f"{at:%a %b} {at.day}, {at:%H:%M} UTC"
+    link = f"{settings.web_origin.rstrip('/')}/settings"
+    text = (
+        f"Google stops letting Teky into Gmail around {expires}, when the token from your last "
+        "`teky auth gmail` runs out. Until you reconnect, alerts aren't read and no outreach or "
+        "notification goes out.\n\n"
+        f"Reconnect from the machine Teky runs on:\n\n    {RECONNECT_COMMAND}\n\n{link}\n"
+    )
+    body = (
+        f"<p>Google stops letting Teky into Gmail around <b>{html.escape(expires)}</b>, when the "
+        "token from your last <code>teky auth gmail</code> runs out. Until you reconnect, alerts "
+        "aren't read and no outreach or notification goes out.</p>"
+        "<p>Reconnect from the machine Teky runs on:</p>"
+        f"<pre>{html.escape(RECONNECT_COMMAND)}</pre>"
+        f'<p><a href="{html.escape(link)}">Open settings</a></p>'
+    )
+    return Message(subject="Teky: Gmail access expires tomorrow", text=text, html=body)
+
+
+async def _render_needs_human(
+    session: AsyncSession, payload: dict[str, Any], settings: Settings
+) -> Message:
+    app_id = payload["application_id"]
+    row = (
+        await session.execute(
+            select(Job.title, Company.name)
+            .join(Application, Application.job_id == Job.id)
+            .join(Company, Job.company_id == Company.id)
+            .where(Application.id == uuid.UUID(app_id))
+        )
+    ).first()
+    title, company = row if row is not None else ("an application", "unknown company")
+    reason = payload.get("reason") or "no reason given"
+    link = application_link(settings, app_id)
+    text = f"{title} at {company} needs you.\n\nWhy: {reason}\n\nOpen it: {link}\n"
+    body = (
+        f"<p><b>{html.escape(title)}</b> at {html.escape(company)} needs you.</p>"
+        f"<p>Why: {html.escape(reason)}</p>"
+        f'<p><a href="{html.escape(link)}">Open the application</a></p>'
+    )
+    return Message(subject=f"Teky needs you: {title} at {company}", text=text, html=body)
+
+
+def _lines(
+    items: Sequence[dict[str, Any]], settings: Settings, *, reason: bool = False
+) -> tuple[list[str], list[str]]:
+    text, rows = [], []
+    for item in items[:_DIGEST_LIST_LIMIT]:
+        link = application_link(settings, item["application_id"])
+        why = f" ({item['reason']})" if reason and item.get("reason") else ""
+        text.append(f"  - {item['title']} at {item['company']}{why}: {link}")
+        rows.append(
+            f'<li><a href="{html.escape(link)}">{html.escape(item["title"])}</a> at '
+            f"{html.escape(item['company'])}{html.escape(why)}</li>"
+        )
+    if len(items) > _DIGEST_LIST_LIMIT:
+        more = len(items) - _DIGEST_LIST_LIMIT
+        text.append(f"  ...and {more} more")
+        rows.append(f"<li>...and {more} more</li>")
+    return text, rows
+
+
+def render_digest(payload: dict[str, Any], settings: Settings) -> Message:
+    sections = [
+        ("Waiting for your review", payload["pending_reviews"], False),
+        ("Needs you", payload["needs_human"], True),
+        ("Submitted today", payload["submitted_today"], False),
+    ]
+    text: list[str] = [f"Teky digest for {payload['date']}", ""]
+    body: list[str] = [f"<h2>Teky digest for {html.escape(payload['date'])}</h2>"]
+    for heading, items, reason in sections:
+        text.append(f"{heading}: {len(items)}")
+        body.append(f"<h3>{heading}: {len(items)}</h3>")
+        lines, rows = _lines(items, settings, reason=reason)
+        text.extend(lines)
+        if rows:
+            body.append(f"<ul>{''.join(rows)}</ul>")
+        text.append("")
+    if payload["pending_outreach"]:
+        text.append(f"Outreach drafts waiting: {payload['pending_outreach']}")
+        body.append(f"<p>Outreach drafts waiting: {payload['pending_outreach']}</p>")
+    text.append(f"New jobs in the last day: {payload['new_jobs']}")
+    body.append(f"<h3>New jobs in the last day: {payload['new_jobs']}</h3>")
+    if payload["top_new_jobs"]:
+        rows = []
+        for job in payload["top_new_jobs"]:
+            text.append(f"  - {job['title']} at {job['company']} (fit {job['fit_score']:.2f})")
+            rows.append(
+                f"<li>{html.escape(job['title'])} at {html.escape(job['company'])} "
+                f"(fit {job['fit_score']:.2f})</li>"
+            )
+        body.append(f"<ul>{''.join(rows)}</ul>")
+    link = f"{settings.web_origin.rstrip('/')}/review"
+    text += ["", f"Review queue: {link}"]
+    body.append(f'<p><a href="{html.escape(link)}">Open the review queue</a></p>')
+    waiting = len(payload["pending_reviews"]) + len(payload["needs_human"])
+    return Message(
+        subject=f"Teky digest: {waiting} waiting, {len(payload['submitted_today'])} submitted",
+        text="\n".join(text) + "\n",
+        html="\n".join(body),
+    )
