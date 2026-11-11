@@ -17,8 +17,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.adapters import workday as workday_module
-from teky.apply.adapters.base import ALREADY_APPLIED, SIGN_IN_FAILED, Pace
+from teky.apply.adapters.base import Pace
 from teky.apply.adapters.workday import WorkdayAdapter
+from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED
 from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers
 from teky.apply.browser import application_session, artifacts_for
 from teky.apply.form import FormField

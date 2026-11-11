@@ -11,12 +11,12 @@ import structlog
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
 
+from teky.apply.adapters import workday_account
 from teky.apply.adapters.base import (
     CAPTCHA_AFTER_SUBMIT,
     CODE_REQUESTED,
     POSTING_CLOSED,
     TEXT_KINDS,
-    WORKDAY_ACCOUNT,
     EmailCheck,
     FieldFill,
     FillError,
@@ -140,12 +140,6 @@ _CLOSE_NOTICE_JS = """(mark) => {
   }
   return false;
 }"""
-# Workday's own sign-in controls, rather than its data-automation-id attributes in general,
-# which other sites use as test hooks too.
-_WORKDAY_SIGN_IN = (
-    "[data-automation-id=signInContent], [data-automation-id=signInLink], "
-    "[data-automation-id=utilityButtonSignIn], [data-automation-id=createAccountLink]"
-)
 # What boards show in place of the form once a posting is taken down or filled: a short line
 # of its own, not a sentence in a description like "not accepting applications from agencies".
 CLOSED_POSTING = re.compile(
@@ -221,7 +215,7 @@ class GenericAdapter:
             .or_(page.get_by_text(CLOSED_POSTING))
             .or_(page.get_by_role("link", name=re.compile(_APPLY_WORDS, re.IGNORECASE)))
             .or_(page.get_by_role("button", name=re.compile(_APPLY_WORDS, re.IGNORECASE)))
-            .or_(page.locator(_WORKDAY_SIGN_IN))
+            .or_(page.locator(workday_account.SIGN_IN))
         )
         with contextlib.suppress(PlaywrightError):
             await shown.first.wait_for(timeout=self.form_timeout_ms)
@@ -264,8 +258,8 @@ class GenericAdapter:
     async def detect_blockers(self, page: Page) -> list[str]:
         signals = await read_signals(page)
         blockers = await self._common_blockers(page, signals)
-        if await page.locator(_WORKDAY_SIGN_IN).count():
-            blockers.append(WORKDAY_ACCOUNT)
+        if await page.locator(workday_account.SIGN_IN).count():
+            blockers.append(workday_account.WORKDAY_ACCOUNT)
         elif signals.login_wall:
             blockers.append("the form wants a login or a new account")
         return blockers

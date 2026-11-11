@@ -20,10 +20,6 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
 
 from teky.apply.adapters.base import (
-    ALREADY_APPLIED,
-    SIGN_IN_FAILED,
-    VERIFY_EMAIL,
-    WORKDAY_ACCOUNT,
     EmailCheck,
     FillError,
     FillReport,
@@ -36,6 +32,12 @@ from teky.apply.adapters.generic import (
     GenericAdapter,
 )
 from teky.apply.adapters.waiting import appears, moved_on, until
+from teky.apply.adapters.workday_account import (
+    ALREADY_APPLIED,
+    SIGN_IN_FAILED,
+    VERIFY_EMAIL,
+    WORKDAY_ACCOUNT,
+)
 from teky.apply.browser import masked_screenshot, untraced
 from teky.apply.escalation import CONFIRMATION, read_signals
 from teky.apply.form import FormField, clean, close_menus, extract_fields

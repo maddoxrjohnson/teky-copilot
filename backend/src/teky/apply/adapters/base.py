@@ -11,10 +11,6 @@ from teky.apply.sheet import Answer, Documents
 
 Pace = Callable[[], Awaitable[None]]
 
-WORKDAY_ACCOUNT = "workday requires an account"
-VERIFY_EMAIL = "workday wants the account's email address confirmed first"
-SIGN_IN_FAILED = "workday wouldn't sign in with the account Teky made for it"
-ALREADY_APPLIED = "workday says this job was already applied for"
 POSTING_CLOSED = "the posting is no longer accepting applications"
 
 TEXT_KINDS = frozenset({"text", "textarea", "email", "tel", "url", "date"})

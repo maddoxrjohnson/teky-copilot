@@ -1,6 +1,5 @@
 from teky.apply.adapters.base import (
     POSTING_CLOSED,
-    WORKDAY_ACCOUNT,
     Adapter,
     FieldFill,
     FillReport,
@@ -12,6 +11,7 @@ from teky.apply.adapters.eightfold import EightfoldAdapter
 from teky.apply.adapters.generic import GenericAdapter
 from teky.apply.adapters.ibm import IbmAdapter, SignIns
 from teky.apply.adapters.workday import Accounts, WorkdayAdapter
+from teky.apply.adapters.workday_account import WORKDAY_ACCOUNT
 from teky.apply.browser import pause
 
 __all__ = [
