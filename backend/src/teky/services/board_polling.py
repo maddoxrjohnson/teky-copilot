@@ -2,13 +2,13 @@ import hashlib
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 
 import httpx
 import structlog
 from sqlalchemy import ColumnElement, exists, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.ats import workday
 from teky.ats.base import AtsJob, BoardListing, BoardNotFound, search_text
@@ -21,6 +21,7 @@ from teky.domain.jobs import JobPosting
 from teky.http import RefusedHost
 from teky.llm.base import LLM, LLMUnavailable
 from teky.preferences import Preferences
+from teky.services import watchlist
 from teky.services.events import record_event
 from teky.services.jobs import upsert_job_from_source
 from teky.services.scoring import excluded_title
@@ -124,6 +125,27 @@ async def poll_due_boards(
             result = PollResult(company_id, 0, 0, 0, 0, error=error)
         results.append(result)
     return results
+
+
+async def poll_watched_boards(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    llm: LLM,
+    settings: Settings,
+    prefs: Preferences,
+    *,
+    deadline: float,
+) -> list[PollResult]:
+    # Companies named in preferences join the watchlist first, so a new one is polled this run.
+    async with sessionmaker() as session, session.begin():
+        await watchlist.sync_preference_companies(
+            session, http, settings, prefs.discovery.companies, deadline=deadline
+        )
+    # New jobs wait unscored until the next ingest run, which scores whatever came in.
+    async with sessionmaker() as session:
+        return await poll_due_boards(
+            session, http, llm, settings, prefs, now=datetime.now(UTC), deadline=deadline
+        )
 
 
 async def poll_board(  # noqa: PLR0917

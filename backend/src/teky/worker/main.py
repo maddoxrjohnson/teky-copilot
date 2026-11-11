@@ -503,22 +503,9 @@ async def poll_boards(ctx: dict[str, Any]) -> dict[str, int]:
             return {"skipped": 1}
         # Stops starting boards early enough to finish the one under way before arq cancels it.
         deadline = monotonic() + _POLL_TIMEOUT - 120
-        # Companies named in preferences join the watchlist first, so a new one is polled this run.
-        async with ctx["sessionmaker"]() as session, session.begin():
-            await watchlist.sync_preference_companies(
-                session, ctx["http"], settings, prefs.discovery.companies, deadline=deadline
-            )
-        # New jobs wait unscored until the next ingest run, which scores whatever came in.
-        async with ctx["sessionmaker"]() as session:
-            results = await board_polling.poll_due_boards(
-                session,
-                ctx["http"],
-                ctx["llm"],
-                settings,
-                prefs,
-                now=datetime.now(UTC),
-                deadline=deadline,
-            )
+        results = await board_polling.poll_watched_boards(
+            ctx["sessionmaker"], ctx["http"], ctx["llm"], settings, prefs, deadline=deadline
+        )
     return {
         "boards": len(results),
         "failed": sum(r.error is not None for r in results),
