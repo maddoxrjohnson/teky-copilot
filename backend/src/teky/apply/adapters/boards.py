@@ -45,11 +45,6 @@ class GreenhouseAdapter(GenericAdapter):
     async def _read_back(
         self, page: Page, field: FormField, current: str | list[str] | None
     ) -> str | list[str] | None:
-        if field.kind == "file" and current is None:
-            # The newer boards drop the file input once it has the file and show its name.
-            shown = page.locator(f"{_upload_group(field)} .file-upload__filename")
-            if await shown.count():
-                return clean(await shown.first.inner_text()) or None
         if field.key == "#country" and isinstance(current, str) and current.startswith("+"):
             # The phone country picker shows only a flag and the dialing code once chosen; the
             # phone box beside it names the country.
@@ -60,8 +55,12 @@ class GreenhouseAdapter(GenericAdapter):
                 return f"{named['country']} {named['code']}"
         return await super()._read_back(page, field, current)
 
+    async def _upload_name(self, page: Page, field: FormField) -> Locator:
+        # The newer boards drop the file input once it has the file and show its name.
+        return page.locator(f"{_upload_group(field)} .file-upload__filename")
+
     async def upload_shown(self, page: Page, field: FormField, filename: str) -> bool:
-        shown = page.locator(f"{_upload_group(field)} .file-upload__filename")
+        shown = await self._upload_name(page, field)
         if not await shown.count():
             return True
         return filename in clean(await shown.first.inner_text())

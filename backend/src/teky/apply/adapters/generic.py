@@ -460,8 +460,17 @@ class GenericAdapter:
             # Exact, not whitespace-collapsed the way the extractor reports it.
             return await page.locator(field.key).input_value()
         if field.kind == "file":
+            if current is None:
+                shown = await self._upload_name(page, field)
+                if shown is not None and await shown.count():
+                    return clean(await shown.first.inner_text()) or None
             return current[0] if isinstance(current, list) and len(current) == 1 else current
         return current
+
+    async def _upload_name(self, page: Page, field: FormField) -> Locator | None:
+        """Where the page names an attached file, on sites that empty or drop the input once
+        they have it."""
+        return None
 
     async def _fill_one(
         self,
