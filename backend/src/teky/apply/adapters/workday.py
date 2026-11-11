@@ -35,6 +35,7 @@ from teky.apply.adapters.generic import (
     CLOSED_POSTING,
     GenericAdapter,
 )
+from teky.apply.adapters.waiting import appears, moved_on, until
 from teky.apply.browser import masked_screenshot, untraced
 from teky.apply.escalation import CONFIRMATION, read_signals
 from teky.apply.form import FormField, clean, close_menus, extract_fields
@@ -344,28 +345,21 @@ class WorkdayAdapter(GenericAdapter):
         apply, manual = page.locator(_APPLY), page.locator(_MANUAL)
         inside = page.locator(_AUTH).or_(page.locator(_STEP))
         stopped = page.get_by_text(CLOSED_POSTING).or_(page.get_by_text(_APPLIED_WORDS))
-        if not await self._wait_for(apply.or_(manual).or_(inside).or_(stopped)):
+        if not await appears(apply.or_(manual).or_(inside).or_(stopped), self.page_timeout_ms):
             return False
         if await apply.count() and not await inside.count():
             await self.pace()
             await apply.first.click()
-            if not await self._wait_for(manual.or_(inside).or_(stopped)):
+            if not await appears(manual.or_(inside).or_(stopped), self.page_timeout_ms):
                 return False
         if await manual.count():
             await self.pace()
             await manual.first.click()
-            if not await self._wait_for(inside):
+            if not await appears(inside, self.page_timeout_ms):
                 return False
         if await self._at_sign_in_step(page):
             # The progress bar is drawn a few seconds before the sign-in box under it.
-            await self._wait_for(page.locator(_AUTH))
-        return True
-
-    async def _wait_for(self, target: Locator) -> bool:
-        try:
-            await target.first.wait_for(timeout=self.page_timeout_ms)
-        except PlaywrightError:
-            return False
+            await appears(page.locator(_AUTH), self.page_timeout_ms)
         return True
 
     async def _sign_in(self, page: Page) -> None:
@@ -614,13 +608,10 @@ class WorkdayAdapter(GenericAdapter):
 
     async def _entries_after(self, page: Page, section: dict[str, Any], had: int) -> int | None:
         """The section's entries once the one just added is drawn; None if it never is."""
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.page_timeout_ms / 1000
-        while loop.time() < deadline:
+        async for _ in until(self.page_timeout_ms / 1000):
             now = {s["id"]: s["entries"] for s in await self._sections(page, [section["name"]])}
             if now.get(section["id"], 0) > had:
                 return int(now[section["id"]])
-            await asyncio.sleep(0.25)
         return None
 
     async def _refresh(self, page: Page) -> None:
@@ -810,12 +801,7 @@ class WorkdayAdapter(GenericAdapter):
         if await page.locator(_UPLOADED).filter(has_text=path.name).count():
             return path.name
         await page.locator(field.key).set_input_files(path)
-        with contextlib.suppress(PlaywrightError):
-            await (
-                page.locator(_UPLOADED)
-                .filter(has_text=path.name)
-                .first.wait_for(timeout=self.settle_ms)
-            )
+        await appears(page.locator(_UPLOADED).filter(has_text=path.name), self.settle_ms)
         return path.name
 
     async def upload_shown(self, page: Page, field: FormField, filename: str) -> bool:
@@ -844,20 +830,26 @@ class WorkdayAdapter(GenericAdapter):
             raise StepError(f"Workday's button on {title} says {text!r}, so Teky left it alone")
         await self.pace()
         await button.first.click()
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.page_timeout_ms / 1000
-        while loop.time() < deadline:
-            await asyncio.sleep(0.25)
-            with contextlib.suppress(PlaywrightError):
-                if await self._on_step(page) and await self._step_title(page) != title:
-                    await self._step_ready(page)
-                    with contextlib.suppress(PlaywrightError):
-                        await page.wait_for_load_state("networkidle", timeout=self.settle_ms)
-                    return True
-                errors = [clean(t) for t in await page.locator(_STEP_ERRORS).all_inner_texts()]
-                if errors:
-                    raise StepError(f"Workday kept {title}: {'; '.join(errors)}"[:500])
-        raise StepError(f"Workday didn't move on from {title}")
+
+        async def moved() -> bool:
+            if await self._on_step(page) and await self._step_title(page) != title:
+                await self._step_ready(page)
+                return True
+            return False
+
+        async def errors() -> list[str]:
+            return [clean(t) for t in await page.locator(_STEP_ERRORS).all_inner_texts()]
+
+        await moved_on(
+            page,
+            moved,
+            errors,
+            timeout_ms=self.page_timeout_ms,
+            settle_ms=self.settle_ms,
+            kept=f"Workday kept {title}",
+            stuck=f"Workday didn't move on from {title}",
+        )
+        return True
 
     async def submit(self, page: Page, *, after_code: bool = False) -> SubmitResult:
         if not await self._at_review(page):

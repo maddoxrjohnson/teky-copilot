@@ -3,7 +3,7 @@ import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Page
+from playwright.async_api import Locator, Page
 
 from teky.apply.adapters.base import StepError
 
@@ -33,6 +33,15 @@ def until(seconds: float, every: float = 0.25, *, wait_first: bool = False) -> A
     """`async for _ in until(30)` looks again every `every` seconds until the time is up, which
     is counted from this call. `wait_first` puts the pause before each look, not after it."""
     return _Ticks(seconds, every, wait_first)
+
+
+async def appears(target: Locator, timeout_ms: float) -> bool:
+    """Whether the first of `target` shows up in time."""
+    try:
+        await target.first.wait_for(timeout=timeout_ms)
+    except PlaywrightError:
+        return False
+    return True
 
 
 async def moved_on(
