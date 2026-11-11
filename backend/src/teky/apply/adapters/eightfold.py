@@ -1,4 +1,3 @@
-import asyncio
 import contextlib
 import re
 from collections.abc import Collection, Sequence
@@ -13,6 +12,7 @@ from playwright.async_api import Locator, Page, Response
 from teky.apply.adapters.base import FillError, FillReport
 from teky.apply.adapters.choices import menu_for
 from teky.apply.adapters.generic import GenericAdapter
+from teky.apply.adapters.waiting import until
 from teky.apply.form import (
     REQUIRED_MARK,
     SUBMITS_JS,
@@ -142,14 +142,13 @@ class EightfoldAdapter(GenericAdapter):
         page.on("response", heard)
         try:
             await page.locator(field.key).set_input_files(path)
-            loop = asyncio.get_running_loop()
-            deadline = loop.time() + self.upload_timeout_ms / 1000
             # The notice can come up late, and nothing goes up until it's agreed to.
-            while not sent:
-                if loop.time() >= deadline:
-                    raise FillError("the resume never went up to Eightfold")
+            async for _ in until(self.upload_timeout_ms / 1000):
+                if sent:
+                    break
                 await self._agree(page)
-                await asyncio.sleep(0.25)
+            if not sent:
+                raise FillError("the resume never went up to Eightfold")
         finally:
             page.remove_listener("response", heard)
         if not sent[0].ok:
