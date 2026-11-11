@@ -41,11 +41,11 @@ from teky.api.schemas.copilot import (
 from teky.apply.profile import ProfileError, load_profile
 from teky.db.models import Application, CopilotPairing, Job, OutreachDraft
 from teky.domain.enums import DescriptionSource, EntityType
+from teky.queue import enqueue_rescore
 from teky.services import copilot
 from teky.services.descriptions import set_description
 from teky.services.events import record_event
 from teky.services.listings import Listing, SendOutcome, send_listing
-from teky.worker.queue import enqueue_rescore
 
 router = APIRouter(prefix="/copilot", tags=["copilot"])
 

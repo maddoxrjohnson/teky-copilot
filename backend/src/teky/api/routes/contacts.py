@@ -15,9 +15,9 @@ from teky.api.schemas.contacts import (
 from teky.db.models import Application, Company, Contact
 from teky.domain.contacts import contact_key
 from teky.domain.enums import EmailStatus, EntityType
+from teky.queue import enqueue_discover_contacts
 from teky.services.contacts import ranked_contacts
 from teky.services.events import record_event
-from teky.worker.queue import enqueue_discover_contacts
 
 router = APIRouter(tags=["contacts"])
 

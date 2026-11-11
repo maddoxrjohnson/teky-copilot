@@ -26,7 +26,7 @@ from teky.llm.factory import create_llm
 from teky.logging import configure_logging
 from teky.observability.metrics import MetricsMiddleware
 from teky.observability.tracing import configure_tracing, instrument_engine
-from teky.worker.queue import JobQueue
+from teky.queue import JobQueue
 
 # Teky only ever listens on this machine; any other Host is a DNS-rebinding page.
 LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"]

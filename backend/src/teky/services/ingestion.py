@@ -23,6 +23,7 @@ from teky.ingest.service import ingest_alerts
 from teky.llm.base import LLM, LLMError, LLMUnavailable
 from teky.observability.metrics import INGEST_ITEMS, INGEST_RUNS
 from teky.preferences import Preferences
+from teky.queue import JobQueue, enqueue_tailor
 from teky.resume.models import MasterResume
 from teky.services.ats_linking import JOB_WITH_SOURCES, AtsLinker, Linked
 from teky.services.descriptions import described
@@ -42,7 +43,6 @@ from teky.services.workflow import (
     needs_company_link,
     transition_application,
 )
-from teky.worker.queue import JobQueue, enqueue_tailor
 
 log = structlog.get_logger()
 

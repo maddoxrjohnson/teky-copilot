@@ -1,7 +1,7 @@
 import inspect
 import uuid
 
-from teky.worker import queue
+from teky import queue
 from teky.worker.main import WorkerSettings
 from tests.fakes import FakeQueue
 

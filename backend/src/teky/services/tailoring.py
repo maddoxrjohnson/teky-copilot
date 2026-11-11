@@ -12,6 +12,7 @@ from teky.domain.enums import ApplicationChannel, EntityType
 from teky.domain.jobs import usable_description
 from teky.domain.state import InvalidTransition
 from teky.llm.base import LLM, LLMError
+from teky.queue import JobQueue, enqueue_prepare
 from teky.resume.compiler import CompileError, Compiler
 from teky.resume.fit import FitError, FitResult, ensure_fits_one_page
 from teky.resume.models import BulletOutcome, MasterResume, TailoredBullet, TailoredSnapshot
@@ -20,7 +21,6 @@ from teky.resume.tailor import TailorError, TailorResult, tailor_resume
 from teky.services.descriptions import shelve
 from teky.services.events import record_event
 from teky.services.workflow import transition_application
-from teky.worker.queue import JobQueue, enqueue_prepare
 
 log = structlog.get_logger()
 

@@ -20,6 +20,7 @@ from teky.api.schemas.jobs import (
 )
 from teky.db.models import Job
 from teky.domain.enums import DescriptionSource
+from teky.queue import enqueue_ingest_now, enqueue_rescore
 from teky.services.descriptions import (
     recheck_waiting,
     rescore_open,
@@ -27,7 +28,6 @@ from teky.services.descriptions import (
     waiting_for_description,
 )
 from teky.services.workflow import role_applications
-from teky.worker.queue import enqueue_ingest_now, enqueue_rescore
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 

@@ -30,6 +30,7 @@ from teky.apply.browser import has_display
 from teky.db.models import Application, Job, PreparedForm, in_flight
 from teky.domain.applications import TAILORABLE, ApplicationStatus
 from teky.domain.enums import ApplicationChannel
+from teky.queue import enqueue_handoff, enqueue_prepare, enqueue_tailor
 from teky.services.applying import (
     PREPARABLE,
     Blocker,
@@ -49,7 +50,6 @@ from teky.services.workflow import (
     record_outcome,
     transition_application,
 )
-from teky.worker.queue import enqueue_handoff, enqueue_prepare, enqueue_tailor
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 

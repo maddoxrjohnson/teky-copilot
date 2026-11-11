@@ -35,6 +35,7 @@ from teky.domain.enums import (
     ReviewStatus,
 )
 from teky.preferences import load_preferences
+from teky.queue import enqueue_submit
 from teky.services.applying import form_fields, form_sheet, missing_required
 from teky.services.events import record_event
 from teky.services.outreach import (
@@ -47,7 +48,6 @@ from teky.services.outreach import (
     send_blocker,
 )
 from teky.services.workflow import resolve_review
-from teky.worker.queue import enqueue_submit
 
 router = APIRouter(prefix="/review-items", tags=["review-items"])
 

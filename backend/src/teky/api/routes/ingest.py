@@ -7,7 +7,7 @@ from teky.api.schemas.common import Page
 from teky.api.schemas.ingest import IngestQueued, IngestRunOut
 from teky.db.models import Event
 from teky.domain.enums import EntityType
-from teky.worker.queue import enqueue_ingest_now
+from teky.queue import enqueue_ingest_now
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
 

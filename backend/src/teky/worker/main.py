@@ -44,6 +44,7 @@ from teky.llm.factory import create_llm
 from teky.logging import configure_logging
 from teky.observability.tracing import configure_tracing, instrument_engine, traced_task
 from teky.preferences import Preferences, PreferencesError, load_preferences
+from teky.queue import enqueue_prepare, enqueue_submit, enqueue_suggest_outreach
 from teky.resume.models import load_master
 from teky.services import (
     applying,
@@ -70,7 +71,6 @@ from teky.services.ingestion import (
 from teky.services.notifications import batch_window, has_due, open_notifier, schedule_digest
 from teky.services.sign_ins import SignInStore
 from teky.services.tailoring import tailor_application
-from teky.worker.queue import enqueue_prepare, enqueue_submit, enqueue_suggest_outreach
 
 log = structlog.get_logger()
 

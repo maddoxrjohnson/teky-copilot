@@ -8,8 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.config import Settings
 from teky.db.session import session_scope
 from teky.llm.base import LLM
+from teky.queue import JobQueue
 from teky.resume.models import MasterResume, load_master
-from teky.worker.queue import JobQueue
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
