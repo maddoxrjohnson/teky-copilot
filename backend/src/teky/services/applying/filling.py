@@ -27,9 +27,7 @@ from teky.apply.sheet import (
     Unanswered,
 )
 from teky.config import Settings
-from teky.db.models import (
-    Application,
-)
+from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
 from teky.llm.base import LLM
 from teky.resume.models import MasterResume

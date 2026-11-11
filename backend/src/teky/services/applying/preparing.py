@@ -1,0 +1,168 @@
+import asyncio
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.apply.sheet import AnswerSheet
+from teky.config import Settings
+from teky.db.models import (
+    Application,
+    PreparedForm,
+)
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ApplicationChannel, EntityType
+from teky.domain.jobs import aggregator_link
+from teky.domain.state import InvalidTransition
+from teky.llm.base import LLM
+from teky.resume.models import MasterResume
+from teky.services.applying.filling import _fill_form, _human_answers, _Prepared, _settle
+from teky.services.applying.prepared_forms import _summary, dump_items, get_prepared
+from teky.services.applying.target import NO_COMPANY_LINK, _moved_on, _Target, _target
+from teky.services.applying.types import (
+    PREPARABLE,
+    AdapterFor,
+    Blocker,
+    OpenWorkspace,
+    VerifySource,
+    WrongChannel,
+)
+from teky.services.events import record_event
+
+log = structlog.get_logger()
+
+
+async def prepare_application(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    *,
+    settings: Settings,
+    master: MasterResume | None,
+    llm: LLM | None,
+    open_workspace: OpenWorkspace,
+    adapter_for: AdapterFor,
+    verify_source: VerifySource | None = None,
+) -> PreparedForm | None:
+    """Fill the form without submitting it; None when it went to a person instead of review.
+
+    Like tailoring, the slow part (browser and LLM) runs with no transaction open.
+    """
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id)
+        if app.channel is not ApplicationChannel.ATS:
+            raise WrongChannel(app)
+        if app.status not in PREPARABLE:
+            raise InvalidTransition(app.status, ApplicationStatus.PENDING_REVIEW)
+        target = await _target(session, app, settings)
+        if aggregator_link(target.url):
+            await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, NO_COMPANY_LINK)
+            return None
+        earlier = await _human_answers(session, app.id)
+
+    try:
+        async with asyncio.timeout(settings.apply_deadline):
+            prepared = await _fill_form(
+                application_id,
+                target,
+                settings=settings,
+                master=master,
+                llm=llm,
+                open_workspace=open_workspace,
+                adapter_for=adapter_for,
+                verify_source=verify_source,
+                earlier=earlier,
+            )
+    except Exception as exc:
+        log.exception("apply.prepare_crashed", application_id=str(application_id))
+        reason = (
+            f"preparing the form took longer than {settings.apply_deadline:g}s"
+            if isinstance(exc, TimeoutError)
+            else f"preparing the form failed: {type(exc).__name__}: {exc}"
+        )
+        async with sessionmaker() as session, session.begin():
+            app = await session.get_one(Application, application_id, with_for_update=True)
+            if await _moved_on(session, app, target):
+                return None
+            # A stale form must not be what a later approval submits, but what a person answered
+            # on it waits for the next run, as it would for pages a run never reached.
+            if (form := await get_prepared(session, app.id)) is not None and earlier:
+                kept = _Prepared(
+                    form.adapter,
+                    [f for f, _ in earlier.values()],
+                    AnswerSheet(answers=[a for _, a in earlier.values()], unanswered=[]),
+                    None,
+                    [Blocker(reason="page", detail=reason)],
+                    None,
+                )
+                await _store(session, app, target, kept)
+            elif form is not None:
+                await session.delete(form)
+            record_event(
+                session, EntityType.APPLICATION, app.id, "prepare_failed", {"reason": reason}
+            )
+            await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, reason)
+        return None
+
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id, with_for_update=True)
+        if await _moved_on(session, app, target):
+            return None
+        form = await _store(session, app, target, prepared)
+        record_event(
+            session,
+            EntityType.APPLICATION,
+            app.id,
+            "form_prepared",
+            {
+                "adapter": prepared.adapter,
+                "fields": len(prepared.fields),
+                "answered": len(prepared.sheet.answers),
+                "blockers": dump_items(prepared.blockers),
+            },
+        )
+        if prepared.blockers:
+            await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, _summary(prepared.blockers))
+            return None
+        await _settle(session, app, ApplicationStatus.PENDING_REVIEW)
+        log.info("apply.prepared", application_id=str(app.id), adapter=prepared.adapter)
+        return form
+
+
+async def _store(
+    session: AsyncSession, app: Application, target: _Target, prepared: _Prepared
+) -> PreparedForm:
+    form = await get_prepared(session, app.id)
+    if form is None:
+        form = PreparedForm(application_id=app.id)
+        session.add(form)
+    form.resume_version_id = target.resume_version_id
+    form.adapter = prepared.adapter
+    form.form_url = target.url
+    form.fields = dump_items(prepared.fields)
+    form.answers = dump_items(prepared.sheet.answers)
+    form.unanswered = dump_items(prepared.sheet.unanswered)
+    form.blockers = dump_items(prepared.blockers)
+    form.fill_report = dump_items(prepared.report.fields) if prepared.report else []
+    form.screenshot_path = str(prepared.screenshot) if prepared.screenshot else None
+    form.final_screenshot_path = None
+    form.confirmation_text = None
+    form.prepared_at = datetime.now(UTC)
+    form.edited_at = None
+    await session.flush()
+    return form
+
+
+async def due_for_prepare(
+    session: AsyncSession, *, settled_for: timedelta = timedelta(minutes=5)
+) -> list[uuid.UUID]:
+    """Tailored ATS applications whose prepare was never queued (or was lost)."""
+    rows = await session.scalars(
+        select(Application.id).where(
+            Application.status == ApplicationStatus.TAILORED,
+            Application.channel == ApplicationChannel.ATS,
+            Application.updated_at < datetime.now(UTC) - settled_for,
+        )
+    )
+    return list(rows)

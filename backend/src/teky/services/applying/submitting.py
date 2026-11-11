@@ -1,0 +1,366 @@
+import asyncio
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import structlog
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.apply.adapters.base import (
+    CAPTCHA_AFTER_SUBMIT,
+    CODE_REQUESTED,
+)
+from teky.apply.form import FormField
+from teky.apply.sheet import AnswerSheet
+from teky.config import Settings
+from teky.db.locks import Lock
+from teky.db.models import (
+    Application,
+    PreparedForm,
+    ReviewItem,
+)
+from teky.domain.applications import ApplicationStatus
+from teky.domain.clock import day_start
+from teky.domain.enums import ApplicationChannel, EntityType, ReviewKind, ReviewStatus
+from teky.preferences import Preferences
+from teky.services.applying.filling import _open
+from teky.services.applying.prepared_forms import form_fields, form_sheet, get_prepared
+from teky.services.applying.refilling import _refill
+from teky.services.applying.target import _Target, _target
+from teky.services.applying.types import (
+    _STUCK_AFTER,
+    DRY_RUN_REASON,
+    AdapterFor,
+    CodeSource,
+    OpenWorkspace,
+    SubmitOutcome,
+    VerifySource,
+    already_clicked,
+)
+from teky.services.events import record_event
+from teky.services.workflow import transition_application
+
+log = structlog.get_logger()
+
+
+async def submitted_today(session: AsyncSession, zone: ZoneInfo, now: datetime) -> int:
+    """Submit clicks since local midnight, confirmed or not, plus today's submits in flight,
+    which may yet click."""
+    start = day_start(now, zone)
+    count = await session.scalar(
+        select(func.count())
+        .select_from(Application)
+        .where(
+            or_(
+                Application.submitted_at >= start,
+                Application.applied_at >= start,
+                and_(
+                    Application.status == ApplicationStatus.SUBMITTING,
+                    Application.updated_at >= start,
+                ),
+            )
+        )
+    )
+    return count or 0
+
+
+async def _approved_in_review(session: AsyncSession, app: Application, form: PreparedForm) -> bool:
+    item = await session.scalar(
+        select(ReviewItem.id)
+        .where(
+            ReviewItem.subject_id == app.id,
+            ReviewItem.status == ReviewStatus.APPROVED,
+            ReviewItem.kind.in_([ReviewKind.APPLICATION, ReviewKind.NEEDS_HUMAN]),
+            ReviewItem.resolved_at >= form.prepared_at,
+        )
+        .limit(1)
+    )
+    return item is not None
+
+
+async def _not_ready(session: AsyncSession, app: Application, form: PreparedForm) -> str | None:
+    if clicked := already_clicked(app):
+        return clicked
+    if form.resume_version_id != app.resume_version_id:
+        return "the resume changed after the form was prepared; prepare it again"
+    if not form.fields or not form.answers or any(b["reason"] == "page" for b in form.blockers):
+        # What was approved then wasn't a filled-in form, so there's nothing reviewed to send.
+        return (
+            "the form wasn't filled in when it was prepared, so nothing reviewed would be sent; "
+            "prepare it again"
+        )
+    if not await _approved_in_review(session, app, form):
+        return "the prepared form was never approved in review"
+    return None
+
+
+async def _start_submit(
+    session: AsyncSession,
+    app: Application,
+    *,
+    prefs: Preferences,
+    now: datetime,
+) -> PreparedForm | SubmitOutcome | str:
+    """Take a submit slot for the application and return its form, or the outcome when there's
+    nothing to do, or why a person has to look first."""
+    # Serializes every submit's count-then-claim, so two workers can't both take the last slot.
+    await session.execute(select(func.pg_advisory_xact_lock(Lock.APPLY_DAILY_CAP)))
+    await session.refresh(app, with_for_update=True)
+    if app.channel is not ApplicationChannel.ATS or app.status is not ApplicationStatus.APPROVED:
+        return SubmitOutcome.SKIPPED
+    form = await get_prepared(session, app.id)
+    if form is None or (problem := await _not_ready(session, app, form)):
+        return problem or "there is no prepared form to submit"
+    if await submitted_today(session, prefs.zone, now) >= prefs.daily_caps.applications_per_day:
+        return SubmitOutcome.CAPPED
+    await transition_application(session, app, ApplicationStatus.SUBMITTING)
+    return form
+
+
+async def submit_application(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    *,
+    settings: Settings,
+    prefs: Preferences,
+    open_workspace: OpenWorkspace,
+    adapter_for: AdapterFor,
+    now: datetime | None = None,
+    code_source: CodeSource | None = None,
+    verify_source: VerifySource | None = None,
+) -> SubmitOutcome:
+    now = now or datetime.now(UTC)
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id)
+        form = await _start_submit(session, app, prefs=prefs, now=now)
+        if isinstance(form, SubmitOutcome):
+            log.info("apply.submit_skipped", application_id=str(app.id), outcome=form)
+            return form
+        if isinstance(form, str):
+            await transition_application(session, app, ApplicationStatus.SUBMITTING)
+            await transition_application(session, app, ApplicationStatus.NEEDS_HUMAN, reason=form)
+            return SubmitOutcome.NEEDS_HUMAN
+        fields = form_fields(form)
+        sheet = form_sheet(form)
+        target = await _target(session, app, settings)
+
+    try:
+        async with asyncio.timeout(settings.apply_deadline):
+            return await _refill_and_submit(
+                sessionmaker,
+                application_id,
+                target,
+                fields,
+                sheet,
+                settings=settings,
+                open_workspace=open_workspace,
+                adapter_for=adapter_for,
+                code_source=code_source,
+                verify_source=verify_source,
+            )
+    except asyncio.CancelledError:
+        # The worker cancels a job past its timeout or on shutdown. Left in submitting, the
+        # application would hold a slot of the daily cap and never reach a person.
+        log.warning("apply.submit_cancelled", application_id=str(application_id))
+        await asyncio.shield(_interrupted(sessionmaker, application_id, "it was cancelled"))
+        raise
+    except Exception as exc:
+        log.exception("apply.submit_crashed", application_id=str(application_id))
+        error = (
+            f"took longer than {settings.apply_deadline:g}s"
+            if isinstance(exc, TimeoutError)
+            else f"{type(exc).__name__}: {exc}"
+        )
+        moved = await _interrupted(sessionmaker, application_id, error)
+        return SubmitOutcome.NEEDS_HUMAN if moved else SubmitOutcome.SKIPPED
+
+
+async def _interrupted(
+    sessionmaker: async_sessionmaker[AsyncSession], application_id: uuid.UUID, error: str
+) -> bool:
+    """Hand a submit that stopped partway to a person; False if it had already moved on."""
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id, with_for_update=True)
+        if app.status is not ApplicationStatus.SUBMITTING:
+            return False
+        await _hand_over(session, app, f"submitting failed: {error}")
+    return True
+
+
+async def _hand_over(session: AsyncSession, app: Application, reason: str) -> None:
+    if app.applied_at is not None:
+        reason += "; it failed after clicking submit, so check whether it went through"
+    await transition_application(session, app, ApplicationStatus.NEEDS_HUMAN, reason=reason)
+
+
+async def recover_stuck_submits(
+    session: AsyncSession, *, settings: Settings, now: datetime | None = None
+) -> list[uuid.UUID]:
+    """Submits still in flight well past their deadline, from a worker that died mid-run,
+    handed to a person."""
+    cutoff = (now or datetime.now(UTC)) - timedelta(seconds=settings.apply_deadline) - _STUCK_AFTER
+    stuck = await session.scalars(
+        select(Application)
+        .where(
+            Application.status == ApplicationStatus.SUBMITTING,
+            Application.updated_at < cutoff,
+        )
+        .with_for_update(skip_locked=True)
+    )
+    moved = []
+    for app in stuck:
+        await _hand_over(session, app, "submitting failed: the worker stopped partway")
+        moved.append(app.id)
+    return moved
+
+
+async def _refill_and_submit(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    target: _Target,
+    fields: list[FormField],
+    sheet: AnswerSheet,
+    *,
+    settings: Settings,
+    open_workspace: OpenWorkspace,
+    adapter_for: AdapterFor,
+    code_source: CodeSource | None,
+    verify_source: VerifySource | None,
+) -> SubmitOutcome:
+    adapter = adapter_for(target.url)
+    async with open_workspace(application_id) as workspace:
+        page = workspace.page
+        await _open(adapter, page, target.url, verify_source)
+        problems = await adapter.detect_blockers(page)
+        if not problems:
+            problems = await _refill(adapter, page, fields, sheet, target.documents)
+        # A demo never submits, whatever was approved.
+        dry_run = settings.demo or (settings.apply_dry_run and not target.live)
+        if problems or dry_run:
+            shot = await workspace.screenshot("dry-run" if not problems else "refill")
+            reason = "; ".join(problems) if problems else DRY_RUN_REASON
+            await _finish(
+                sessionmaker,
+                application_id,
+                screenshot=shot,
+                event=("refill_mismatch", {"problems": problems}) if problems else ("dry_run", {}),
+                reason=reason,
+            )
+            return SubmitOutcome.NEEDS_HUMAN if problems else SubmitOutcome.DRY_RUN
+
+        if not await _claim_click(sessionmaker, application_id):
+            return SubmitOutcome.SKIPPED
+        clicked_at = datetime.now(UTC)
+        result = await adapter.submit(page)
+        if result.blocker == CODE_REQUESTED and code_source is not None:
+            # The applicant's own inbox, for an application they approved to go in.
+            code = await code_source(target.job.company, clicked_at)
+            if code is not None:
+                # The resubmit's request carries the code too.
+                async with workspace.untraced(code):
+                    await adapter.enter_code(page, code)
+                    result = await adapter.submit(page, after_code=True)
+        shot = await workspace.screenshot("submitted" if result.confirmed else "after-submit")
+
+    payload = result.model_dump(mode="json")
+    if result.confirmed:
+        await _finish(
+            sessionmaker,
+            application_id,
+            screenshot=shot,
+            event=("submitted", payload),
+            confirmation=result.confirmation_text,
+        )
+        return SubmitOutcome.SUBMITTED
+    if not result.clicked:
+        reason = f"couldn't submit: {result.blocker or 'no submit button'}"
+    elif result.blocker == CODE_REQUESTED:
+        reason = (
+            f"{CODE_REQUESTED}, and Teky couldn't find or use it, so it didn't go through; "
+            "finish it in a window"
+        )
+    elif result.blocker == CAPTCHA_AFTER_SUBMIT:
+        reason = (
+            f"{CAPTCHA_AFTER_SUBMIT}, so it didn't go through; "
+            "finish it in a window to solve the CAPTCHA and submit it yourself"
+        )
+    else:
+        reason = "no confirmation after clicking submit; check whether it went through"
+    await _finish(
+        sessionmaker,
+        application_id,
+        screenshot=shot,
+        event=("submit_unconfirmed", payload),
+        reason=reason,
+        # Without its code the ATS holds the application, so it can be tried again.
+        clicked=result.clicked and result.blocker != CODE_REQUESTED,
+    )
+    return SubmitOutcome.NEEDS_HUMAN
+
+
+async def _claim_click(
+    sessionmaker: async_sessionmaker[AsyncSession], application_id: uuid.UUID
+) -> bool:
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id, with_for_update=True)
+        if app.status is not ApplicationStatus.SUBMITTING or app.applied_at is not None:
+            log.warning("apply.click_refused", application_id=str(app.id), status=app.status)
+            return False
+        app.applied_at = datetime.now(UTC)
+        return True
+
+
+async def _finish(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    *,
+    screenshot: Path | None,
+    event: tuple[str, dict[str, Any]],
+    reason: str | None = None,
+    confirmation: str | None = None,
+    clicked: bool = True,
+) -> None:
+    """Record how a submit ended: submitted when there's no reason, else with a person."""
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id, with_for_update=True)
+        form = await get_prepared(session, app.id)
+        if form is not None:
+            form.final_screenshot_path = str(screenshot) if screenshot else None
+            form.confirmation_text = confirmation
+        if not clicked:
+            # Nothing was clicked, so a later approval may try again.
+            app.applied_at = None
+        kind, payload = event
+        record_event(
+            session,
+            EntityType.APPLICATION,
+            app.id,
+            kind,
+            payload | {"screenshot": str(screenshot) if screenshot else None},
+        )
+        to = ApplicationStatus.SUBMITTED if reason is None else ApplicationStatus.NEEDS_HUMAN
+        await transition_application(session, app, to, reason=reason)
+
+
+async def due_for_submit(
+    session: AsyncSession, *, prefs: Preferences, now: datetime | None = None
+) -> list[uuid.UUID]:
+    """Approved ATS applications that today's cap still has room for, oldest approval first."""
+    room = prefs.daily_caps.applications_per_day - await submitted_today(
+        session, prefs.zone, now or datetime.now(UTC)
+    )
+    if room <= 0:
+        return []
+    rows = await session.scalars(
+        select(Application.id)
+        .where(
+            Application.status == ApplicationStatus.APPROVED,
+            Application.channel == ApplicationChannel.ATS,
+        )
+        .order_by(Application.updated_at)
+        .limit(room)
+    )
+    return list(rows)

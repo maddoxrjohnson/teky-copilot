@@ -8,13 +8,9 @@ from typing import Protocol
 
 from playwright.async_api import Page
 
-from teky.apply.adapters.base import (
-    Adapter,
-)
+from teky.apply.adapters.base import Adapter
 from teky.apply.profile import Schema
-from teky.db.models import (
-    Application,
-)
+from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
 
 # A form can be (re)prepared from these; the stale form of one in review is replaced.
