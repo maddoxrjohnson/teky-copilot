@@ -9,7 +9,6 @@ from datetime import UTC, date, datetime, timedelta
 from email.message import EmailMessage
 from email.utils import formataddr, parseaddr
 from enum import StrEnum
-from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
 
 import structlog
@@ -26,7 +25,6 @@ from teky.db.models import (
     Contact,
     Event,
     Job,
-    OAuthCredential,
     OutreachDraft,
     ResumeVersion,
     ReviewItem,
@@ -42,7 +40,7 @@ from teky.domain.enums import (
     ReviewStatus,
 )
 from teky.domain.outreach import UNSENT, OutreachKind, OutreachStatus, channel_for
-from teky.ingest.gmail import LAPSED, PROVIDER, SEND_SCOPE, SentMessage, ThreadMessage
+from teky.ingest.gmail import SentMessage, ThreadMessage
 from teky.llm.base import LLM
 from teky.network.drafting import (
     Brief,
@@ -60,11 +58,62 @@ from teky.resume.verify import squash_spaces
 from teky.services.contacts import candidate_school
 from teky.services.events import record_event
 from teky.services.notifications import notify
+from teky.services.outreach.base import (
+    EDITABLE,
+    CannotDraft,
+    DraftLocked,
+    GmailSendBlocked,
+    OutreachError,
+    OutreachMail,
+    UnacknowledgedWarnings,
+    Verdict,
+    _attention,
+    _local_day,
+    send_blocker,
+)
+from teky.services.outreach.review import address_problem, approval_warnings
 from teky.services.workflow import clip, transition_outreach
+
+__all__ = [
+    "CHECK_EVERY",
+    "EDITABLE",
+    "LATE_AFTER",
+    "TRACK_FOR",
+    "CannotDraft",
+    "DraftLocked",
+    "GmailSendBlocked",
+    "OutreachError",
+    "OutreachMail",
+    "SendOutcome",
+    "SendReport",
+    "TrackReport",
+    "UnacknowledgedWarnings",
+    "Verdict",
+    "address_problem",
+    "approval_warnings",
+    "build_email",
+    "claimed_today",
+    "classify_message",
+    "draft_check_in",
+    "draft_due_check_ins",
+    "draft_due_follow_ups",
+    "draft_follow_up",
+    "draft_outside_transaction",
+    "due_check_ins",
+    "due_follow_ups",
+    "edit_draft",
+    "flag_blocked",
+    "recover_stuck_sends",
+    "schedule_approved",
+    "schedule_email",
+    "send_blocker",
+    "send_due_emails",
+    "track_replies",
+]
+
 
 log = structlog.get_logger()
 
-EDITABLE = frozenset({OutreachStatus.DRAFT, OutreachStatus.PENDING_REVIEW})
 # Sends already planned or made; each holds a slot of its day's cap.
 _BOOKED = (
     OutreachStatus.SCHEDULED,
@@ -78,60 +127,9 @@ _STUCK_AFTER = timedelta(minutes=15)
 # A send this far past its slot (the worker was down, or Gmail was disconnected) gets a new
 # slot instead of going out in a burst with everything else that piled up.
 LATE_AFTER = timedelta(minutes=15)
-# Below this, an address nobody could verify is a guess the reviewer has to accept knowingly.
-_SHAKY_CONFIDENCE = 0.5
 CHECK_EVERY = timedelta(minutes=30)
 # A thread with no answer by then won't get one worth tracking.
 TRACK_FOR = timedelta(days=45)
-_RECONNECT = "run `teky auth gmail` again and allow sending"
-
-Verdict = Literal["ours", "reply", "auto_reply", "bounce"]
-
-
-class OutreachError(Exception):
-    pass
-
-
-class GmailSendBlocked(OutreachError):
-    pass
-
-
-class DraftLocked(OutreachError):
-    pass
-
-
-class CannotDraft(OutreachError):
-    pass
-
-
-class UnacknowledgedWarnings(OutreachError):
-    def __init__(self, warnings: Sequence[str]) -> None:
-        super().__init__(f"confirm these in the draft before approving: {'; '.join(warnings)}")
-        self.extra = {"warnings": list(warnings)}
-
-
-class OutreachMail(Protocol):
-    async def send(self, message: EmailMessage, *, thread_id: str | None = None) -> SentMessage: ...
-    async def get_thread(self, thread_id: str) -> list[ThreadMessage]: ...
-    async def list_message_ids(self, query: str) -> list[str]: ...
-
-
-async def send_blocker(session: AsyncSession) -> str | None:
-    row = (
-        await session.execute(
-            select(OAuthCredential.scopes, OAuthCredential.expired_at).where(
-                OAuthCredential.provider == PROVIDER
-            )
-        )
-    ).first()
-    if row is None:
-        return "Gmail isn't connected, so outreach email can't be sent; run `teky auth gmail`"
-    scopes, expired_at = row
-    if expired_at is not None:
-        return LAPSED
-    if SEND_SCOPE not in scopes:
-        return f"the Gmail connection wasn't allowed to send mail; {_RECONNECT}"
-    return None
 
 
 # Drafting
@@ -359,10 +357,6 @@ async def _earlier(session: AsyncSession, draft: OutreachDraft) -> Earlier | Non
 # Scheduling
 
 
-def _local_day(moment: datetime, zone: ZoneInfo) -> date:
-    return moment.astimezone(zone).date()
-
-
 async def _booked(
     session: AsyncSession, zone: ZoneInfo, now: datetime, *, excluding: uuid.UUID | None = None
 ) -> dict[date, list[datetime]]:
@@ -517,13 +511,6 @@ async def claimed_today(session: AsyncSession, zone: ZoneInfo, now: datetime) ->
     return count or 0
 
 
-async def _attention(
-    session: AsyncSession, draft: OutreachDraft | None, reason: str, *, dedupe_key: str | None
-) -> None:
-    payload = {"draft_id": str(draft.id) if draft else None, "reason": reason}
-    await notify(session, NotificationKind.OUTREACH_ATTENTION, payload, dedupe_key=dedupe_key)
-
-
 async def _cancel(session: AsyncSession, draft: OutreachDraft, reason: str) -> SendOutcome:
     await transition_outreach(session, draft, OutreachStatus.CANCELLED, reason=reason)
     return SendOutcome.CANCELLED
@@ -557,28 +544,6 @@ async def _reslot(
         {"scheduled_for": draft.scheduled_for.isoformat(), "reason": reason},
     )
     return SendOutcome.RESCHEDULED
-
-
-def _same_address(a: str | None, b: str | None) -> bool:
-    return a is not None and b is not None and a.casefold() == b.casefold()
-
-
-def address_problem(draft: OutreachDraft, contact: Contact) -> str | None:
-    if not draft.to_email:
-        return f"the draft to {contact.full_name} has no address"
-    if not _same_address(contact.email, draft.to_email):
-        return f"{contact.full_name}'s address changed from {draft.to_email} after review"
-    if contact.email_status is EmailStatus.INVALID:
-        return f"{draft.to_email} is marked invalid (it bounced or failed a check)"
-    return None
-
-
-def approval_warnings(draft: OutreachDraft, contact: Contact) -> list[str]:
-    warnings = list(draft.violations)
-    shaky = (contact.email_confidence or 0.0) < _SHAKY_CONFIDENCE
-    if contact.email_status is EmailStatus.UNVERIFIED and shaky:
-        warnings.append(f"{draft.to_email} is an unverified guess at the address")
-    return warnings
 
 
 @dataclass(slots=True)
