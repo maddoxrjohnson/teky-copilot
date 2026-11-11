@@ -14,7 +14,7 @@ from teky.config import Settings
 from teky.services import watchlist
 from teky.services.ingestion import IngestionReport
 from teky.services.notifications import DispatchReport
-from teky.services.outreach import SendReport, TrackReport
+from teky.services.outreach import SendReport, TrackReport, tracking
 from teky.worker import main
 
 
@@ -133,11 +133,11 @@ def worked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         (main.notifications, "dispatch_notifications", DispatchReport()),
         (main, "schedule_digest", True),
         (main.outreach, "send_due_emails", SendReport()),
-        (main.outreach, "recover_stuck_sends", []),
-        (main.outreach, "schedule_approved", []),
-        (main.outreach, "draft_due_check_ins", []),
-        (main.outreach, "track_replies", TrackReport()),
-        (main.outreach, "draft_due_follow_ups", []),
+        (tracking, "recover_stuck_sends", []),
+        (tracking, "schedule_approved", []),
+        (tracking, "draft_due_check_ins", []),
+        (tracking, "track_replies", TrackReport()),
+        (tracking, "draft_due_follow_ups", []),
         (main, "queue_expiry_reminder", True),
         (main.confirmations, "awaiting_confirmation", True),
         (main.confirmations, "confirm_by_email", []),

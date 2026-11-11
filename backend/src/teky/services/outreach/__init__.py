@@ -31,6 +31,7 @@ from teky.services.outreach.sending import (
     recover_stuck_sends,
     send_due_emails,
 )
+from teky.services.outreach.tracking import run_tracking
 
 __all__ = [
     "CHECK_EVERY",
@@ -62,6 +63,7 @@ __all__ = [
     "edit_draft",
     "flag_blocked",
     "recover_stuck_sends",
+    "run_tracking",
     "schedule_approved",
     "schedule_email",
     "send_blocker",

@@ -12,7 +12,7 @@ from teky.config import REPO_ROOT, Settings
 from teky.ingest.gmail import GmailAuthError
 from teky.ingest.tokens import TokenStoreError
 from teky.services.notifications import DispatchReport, batch_window
-from teky.services.outreach import TrackReport
+from teky.services.outreach import TrackReport, tracking
 from teky.worker import main
 
 pytestmark = pytest.mark.db
@@ -78,16 +78,16 @@ def steps(monkeypatch: pytest.MonkeyPatch) -> Steps:
 
 
 def _tracking(steps: Steps) -> None:
-    steps.stub(main.outreach, "recover_stuck_sends", ["a"])
-    steps.stub(main.outreach, "schedule_approved", ["a", "b"])
-    steps.stub(main.outreach, "draft_due_check_ins", ["a", "b", "c"])
+    steps.stub(tracking, "recover_stuck_sends", ["a"])
+    steps.stub(tracking, "schedule_approved", ["a", "b"])
+    steps.stub(tracking, "draft_due_check_ins", ["a", "b", "c"])
     steps.opens("open_gmail", GMAIL)
     steps.stub(
-        main.outreach,
+        tracking,
         "track_replies",
         TrackReport(checked=5, replied=["t1"], bounced=["t2", "t3"], failed=["t4"]),
     )
-    steps.stub(main.outreach, "draft_due_follow_ups", ["a", "b", "c", "d"])
+    steps.stub(tracking, "draft_due_follow_ups", ["a", "b", "c", "d"])
 
 
 BEFORE_GMAIL = ["recover_stuck_sends", "schedule_approved", "draft_due_check_ins", "open_gmail"]
@@ -127,7 +127,7 @@ async def test_tracking_without_gmail_stops_before_follow_ups(
     if fails == "opening":
         steps.opens("open_gmail", error)
     else:
-        steps.stub(main.outreach, "track_replies", error)
+        steps.stub(tracking, "track_replies", error)
 
     with structlog.testing.capture_logs() as logs:
         counts = await main.track_outreach(ctx)
@@ -142,7 +142,7 @@ async def test_tracking_without_gmail_stops_before_follow_ups(
 
 async def test_tracking_lets_other_errors_through(ctx: dict[str, Any], steps: Steps) -> None:
     _tracking(steps)
-    steps.stub(main.outreach, "track_replies", RuntimeError("boom"))
+    steps.stub(tracking, "track_replies", RuntimeError("boom"))
 
     with pytest.raises(RuntimeError, match="boom"):
         await main.track_outreach(ctx)

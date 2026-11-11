@@ -349,28 +349,14 @@ async def track_outreach(ctx: dict[str, Any]) -> dict[str, int]:
     ) as running:
         if not running:
             return {"skipped": 1}
-        async with sessionmaker() as session, session.begin():
-            counts = {"recovered": len(await outreach.recover_stuck_sends(session))}
-        async with sessionmaker() as session, session.begin():
-            counts["scheduled"] = len(await outreach.schedule_approved(session, prefs=prefs))
-        check_ins = await outreach.draft_due_check_ins(
-            sessionmaker, llm=ctx["llm"], master=ctx["master"], settings=settings, prefs=prefs
+        return await outreach.run_tracking(
+            sessionmaker,
+            with_mail=lambda read: _with_gmail(ctx, "worker.outreach_gmail_unavailable", read),
+            llm=ctx["llm"],
+            master=ctx["master"],
+            settings=settings,
+            prefs=prefs,
         )
-        counts["check_ins"] = len(check_ins)
-        report = await _with_gmail(
-            ctx,
-            "worker.outreach_gmail_unavailable",
-            lambda gmail: outreach.track_replies(sessionmaker, gmail),
-        )
-        if report is None:
-            return counts
-        counts |= {"checked": report.checked, "replied": len(report.replied)}
-        counts["bounced"] = len(report.bounced)
-        follow_ups = await outreach.draft_due_follow_ups(
-            sessionmaker, llm=ctx["llm"], master=ctx["master"], settings=settings, prefs=prefs
-        )
-        counts["follow_ups"] = len(follow_ups)
-        return counts
 
 
 async def dispatch_notifications(ctx: dict[str, Any]) -> dict[str, int]:
