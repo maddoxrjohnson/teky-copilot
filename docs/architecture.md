@@ -354,7 +354,7 @@ keeps the worker from starting a browser, and forces dry run on after every othe
 | Discovery and fetch checks | `ats/discovery/`, `network/fetch.py`, `services/contacts.py` | following a denylisted link found on a careers or team page                        |
 | Copilot is user-driven     | `extension/src/popup`, `extension/src/page`                    | any action without a click; never clicks submit, next or send                      |
 | Review gate                | `domain/applications.py`, `services/workflow.py`               | reaching `approved` without a review                                               |
-| Refill check               | `services/applying.py` `_refill_problems`                      | submitting a form that differs from the approved one                               |
+| Refill check               | `services/applying/refilling.py` `_refill_problems`            | submitting a form that differs from the approved one                               |
 | Dry run                    | `TEKY_APPLY_DRY_RUN` (default on)                              | the final submit click                                                             |
 | Single click and send      | `applied_at`, `send_claimed_at`, `max_tries=1`                 | double submits or double sends after a crash                                       |
 | Daily caps                 | `preferences.yaml` `daily_caps`                                | runaway volume; enforced under an advisory lock                                    |

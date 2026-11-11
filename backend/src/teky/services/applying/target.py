@@ -1,0 +1,100 @@
+import shutil
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from teky.apply.browser import artifacts_for
+from teky.apply.profile import ProfileError, load_profile
+from teky.apply.sheet import (
+    Documents,
+    JobContext,
+)
+from teky.config import Settings
+from teky.db.models import (
+    Application,
+    Company,
+    Job,
+    JobSourceRecord,
+    ResumeVersion,
+)
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import EntityType
+from teky.services.events import record_event
+
+log = structlog.get_logger()
+
+
+@dataclass(frozen=True, slots=True)
+class _Target:
+    url: str
+    job: JobContext
+    documents: Documents
+    status: ApplicationStatus
+    resume_version_id: uuid.UUID | None
+    live: bool = False
+
+
+async def _target(session: AsyncSession, app: Application, settings: Settings) -> _Target:
+    job = await session.get_one(Job, app.job_id)
+    company = await session.get_one(Company, job.company_id)
+    resume = None
+    if app.resume_version_id is not None:
+        version = await session.get_one(ResumeVersion, app.resume_version_id)
+        if version.pdf_path:
+            resume = _named_resume(Path(version.pdf_path), app.id, settings)
+    platforms = await session.scalars(
+        select(JobSourceRecord.source)
+        .where(JobSourceRecord.job_id == job.id)
+        .order_by(JobSourceRecord.seen_at.desc())
+    )
+    return _Target(
+        url=job.apply_url,
+        job=JobContext(
+            title=job.title,
+            company=company.name,
+            description=job.description or "",
+            platforms=tuple(dict.fromkeys(platforms)),
+        ),
+        documents=Documents(resume=resume),
+        status=app.status,
+        resume_version_id=app.resume_version_id,
+        live=app.submit_live,
+    )
+
+
+def _named_resume(pdf: Path, application_id: uuid.UUID, settings: Settings) -> Path:
+    # Stored resumes are named by hash, and the upload's file name is what a recruiter sees.
+    try:
+        name = f"{load_profile(settings.profile_path).full_name} Resume.pdf"
+    except ProfileError:
+        return pdf
+    if not pdf.is_file():
+        return pdf
+    named = artifacts_for(settings.artifacts_dir, application_id) / name
+    named.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(pdf, named)
+    return named
+
+
+# A backstop: ingestion never starts an application for a job only an aggregator links to.
+# One that gets here waits with the user, who can prepare it again once the job has the
+# company's own link; nothing retries it by itself.
+NO_COMPANY_LINK = "No company application link yet"
+
+
+async def _moved_on(session: AsyncSession, app: Application, target: _Target) -> bool:
+    if app.status is target.status and app.resume_version_id == target.resume_version_id:
+        return False
+    log.warning("apply.prepare_discarded", application_id=str(app.id), status=app.status)
+    record_event(
+        session,
+        EntityType.APPLICATION,
+        app.id,
+        "prepare_discarded",
+        {"reason": f"the application changed (now {app.status}) while its form was filled"},
+    )
+    return True

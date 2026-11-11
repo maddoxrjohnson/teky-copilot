@@ -1,0 +1,129 @@
+import uuid
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
+from datetime import datetime, timedelta
+from enum import StrEnum
+from pathlib import Path
+from typing import Protocol
+
+from playwright.async_api import Page
+
+from teky.apply.adapters.base import (
+    Adapter,
+)
+from teky.apply.profile import Schema
+from teky.db.models import (
+    Application,
+)
+from teky.domain.applications import ApplicationStatus
+
+# A form can be (re)prepared from these; the stale form of one in review is replaced.
+PREPARABLE = frozenset(
+    {ApplicationStatus.TAILORED, ApplicationStatus.PENDING_REVIEW, ApplicationStatus.NEEDS_HUMAN}
+)
+
+
+# Answers can be edited while a person still has to approve them.
+EDITABLE = frozenset({ApplicationStatus.PENDING_REVIEW, ApplicationStatus.NEEDS_HUMAN})
+
+
+DRY_RUN_REASON = "dry run: ready to submit"
+
+
+# Beyond the apply deadline, how long a submit may sit in flight before it's taken as dead.
+_STUCK_AFTER = timedelta(minutes=10)
+
+
+class Workspace(Protocol):
+    """One application's browser page, as apply.browser.ApplySession gives it."""
+
+    @property
+    def page(self) -> Page: ...
+
+    async def screenshot(self, name: str) -> Path: ...
+
+    def untraced(self, *secrets: str) -> AbstractAsyncContextManager[None]:
+        """Keeps what's typed and sent inside out of the session's trace."""
+        ...
+
+
+OpenWorkspace = Callable[[uuid.UUID], AbstractAsyncContextManager[Workspace]]
+
+
+# The security code an ATS emailed for a submit: (company, sent no earlier than) -> the code.
+CodeSource = Callable[[str, datetime], Awaitable[str | None]]
+
+
+# The link (or code) Workday emails to confirm a new account: (tenant, sent no earlier than).
+VerifySource = Callable[[str, datetime], Awaitable[str | None]]
+
+
+AdapterFor = Callable[[str], Adapter]
+
+
+class WrongChannel(Exception):
+    def __init__(self, app: Application) -> None:
+        super().__init__(f"application {app.id} goes through the {app.channel} channel")
+        self.app = app
+
+
+class InvalidAnswer(ValueError):
+    pass
+
+
+class AnswersLocked(Exception):
+    pass
+
+
+class Blocker(Schema):
+    # An escalation.Reason, "page" for what the adapter saw, or "fill_mismatch".
+    reason: str
+    detail: str
+    field_key: str | None = None
+
+
+class AnswerEdit(Schema):
+    field_key: str
+    # None clears the answer.
+    value: str | list[str] | None
+
+
+class NothingPrepared(Exception):
+    def __init__(self, app: Application) -> None:
+        super().__init__(f"application {app.id} has no prepared form to hand over")
+        self.app = app
+
+
+class AlreadyClicked(Exception):
+    def __init__(self, app: Application) -> None:
+        super().__init__(already_clicked(app))
+        self.app = app
+
+
+def already_clicked(app: Application) -> str | None:
+    """Why the form mustn't go out again: Teky clicked submit and never saw the result."""
+    if app.applied_at is None:
+        return None
+    return (
+        f"submit was already clicked at {app.applied_at.isoformat()}; check the company's "
+        "portal before applying again by hand"
+    )
+
+
+class HandoffOutcome(StrEnum):
+    SUBMITTED = "submitted"
+    # The window closed without a confirmation page; the ATS's email can still settle it.
+    CLOSED = "closed"
+    TIMED_OUT = "timed_out"
+    # The window couldn't be opened, so nothing was handed over.
+    NO_WINDOW = "no_window"
+
+
+class SubmitOutcome(StrEnum):
+    SUBMITTED = "submitted"
+    DRY_RUN = "dry_run"
+    NEEDS_HUMAN = "needs_human"
+    # Today's cap is used up; the application stays approved for tomorrow.
+    CAPPED = "capped"
+    # Not approved (any more), already submitted, or not an ATS application.
+    SKIPPED = "skipped"
