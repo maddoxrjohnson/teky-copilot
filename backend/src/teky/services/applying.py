@@ -438,8 +438,8 @@ async def _fill_form(
     llm: LLM | None,
     open_workspace: OpenWorkspace,
     adapter_for: AdapterFor,
-    verify_source: VerifySource | None = None,
-    earlier: dict[str, tuple[FormField, Answer]] | None = None,
+    verify_source: VerifySource | None,
+    earlier: dict[str, tuple[FormField, Answer]],
 ) -> _Prepared:
     profile = load_profile(settings.profile_path)
     adapter = adapter_for(target.url)
@@ -460,7 +460,7 @@ async def _fill_form(
                     settings=settings,
                     master=master,
                     llm=llm,
-                    earlier=earlier or {},
+                    earlier=earlier,
                 )
             except StepError as exc:
                 blockers.append(Blocker(reason="page", detail=str(exc)))
@@ -477,7 +477,7 @@ async def _fill_form(
         fields = [f for step in steps for f in step.fields]
         # Answers a person gave for pages this run never reached wait for the next one.
         seen = {f.key for f in fields}
-        unreached = [pair for key, pair in (earlier or {}).items() if key not in seen]
+        unreached = [pair for key, pair in earlier.items() if key not in seen]
         fields += [f for f, _ in unreached]
         sheet = AnswerSheet(
             answers=[a for step in steps for a in step.sheet.answers] + [a for _, a in unreached],
@@ -764,9 +764,7 @@ async def _approved_in_review(session: AsyncSession, app: Application, form: Pre
     return item is not None
 
 
-async def _not_ready(
-    session: AsyncSession, app: Application, form: PreparedForm, settings: Settings
-) -> str | None:
+async def _not_ready(session: AsyncSession, app: Application, form: PreparedForm) -> str | None:
     if clicked := already_clicked(app):
         return clicked
     if form.resume_version_id != app.resume_version_id:
@@ -786,7 +784,6 @@ async def _start_submit(
     session: AsyncSession,
     app: Application,
     *,
-    settings: Settings,
     prefs: Preferences,
     now: datetime,
 ) -> PreparedForm | SubmitOutcome | str:
@@ -798,7 +795,7 @@ async def _start_submit(
     if app.channel is not ApplicationChannel.ATS or app.status is not ApplicationStatus.APPROVED:
         return SubmitOutcome.SKIPPED
     form = await get_prepared(session, app.id)
-    if form is None or (problem := await _not_ready(session, app, form, settings)):
+    if form is None or (problem := await _not_ready(session, app, form)):
         return problem or "there is no prepared form to submit"
     if await submitted_today(session, prefs.zone, now) >= prefs.daily_caps.applications_per_day:
         return SubmitOutcome.CAPPED
@@ -821,7 +818,7 @@ async def submit_application(
     now = now or datetime.now(UTC)
     async with sessionmaker() as session, session.begin():
         app = await session.get_one(Application, application_id)
-        form = await _start_submit(session, app, settings=settings, prefs=prefs, now=now)
+        form = await _start_submit(session, app, prefs=prefs, now=now)
         if isinstance(form, SubmitOutcome):
             log.info("apply.submit_skipped", application_id=str(app.id), outcome=form)
             return form
@@ -1048,8 +1045,8 @@ async def _refill_and_submit(
     settings: Settings,
     open_workspace: OpenWorkspace,
     adapter_for: AdapterFor,
-    code_source: CodeSource | None = None,
-    verify_source: VerifySource | None = None,
+    code_source: CodeSource | None,
+    verify_source: VerifySource | None,
 ) -> SubmitOutcome:
     adapter = adapter_for(target.url)
     async with open_workspace(application_id) as workspace:
