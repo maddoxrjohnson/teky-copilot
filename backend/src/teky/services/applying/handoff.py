@@ -83,7 +83,6 @@ async def hand_off(
         reviewed = form_fields(form)
 
     adapter = adapter_for(target.url)
-    loop = asyncio.get_running_loop()
     async with _handoff_window(sessionmaker, application_id, open_window) as window:
         if window is None:
             return HandoffOutcome.NO_WINDOW
@@ -94,42 +93,71 @@ async def hand_off(
             await _left_unfilled(sessionmaker, application_id, page, reviewed, unfilled)
         # Shown only now, filled in, if the window was kept out of sight while Teky worked.
         await (reveal or Page.bring_to_front)(page)
-        deadline = loop.time() + watch_s
-        code_tried = False
-        # The page left for the user can already read like a confirmation ("thank you for your
-        # interest"), so that only counts once it has changed since: a new URL, or a look
-        # where it didn't read that way.
-        revealed_at = page.url
-        armed = not await _confirmed(adapter, page)
-        while loop.time() < deadline:
-            if page.is_closed():
-                return HandoffOutcome.CLOSED
-            seen = await _confirmed(adapter, page)
-            confirmed = seen and (armed or page.url != revealed_at)
-            armed = armed or not seen
-            # The user's click brought up the emailed-code step: type it in for them, and leave
-            # the resubmit to them like the first submit.
-            if (
-                not confirmed
-                and not code_tried
-                and code_source is not None
-                and await adapter.code_requested(page)
-            ):
-                code_tried = True
-                code = await code_source(target.job.company, datetime.now(UTC))
-                if code is not None:
-                    with contextlib.suppress(PlaywrightError, FillError):
-                        await adapter.enter_code(page, code)
-            if confirmed:
-                shot = await window.screenshot("submitted-by-you")
-                await _submitted_in_window(sessionmaker, application_id, shot)
-                # Left up a while so the user sees the confirmation too, unless they close it.
-                # (Playwright reads a zero timeout as no timeout at all.)
-                if linger_s > 0:
-                    with contextlib.suppress(PlaywrightError):
-                        await page.wait_for_event("close", timeout=linger_s * 1000)
-                return HandoffOutcome.SUBMITTED
-            await asyncio.sleep(poll_s)
+        return await _watch(
+            sessionmaker,
+            application_id,
+            adapter,
+            window,
+            target.job.company,
+            watch_s=watch_s,
+            poll_s=poll_s,
+            linger_s=linger_s,
+            code_source=code_source,
+        )
+
+
+async def _watch(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    adapter: Adapter,
+    window: Workspace,
+    company: str,
+    *,
+    watch_s: float,
+    poll_s: float,
+    linger_s: float,
+    code_source: CodeSource | None,
+) -> HandoffOutcome:
+    """Watch the window the user was left with until the ATS confirms, it closes or time runs
+    out."""
+    page = window.page
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + watch_s
+    code_tried = False
+    # The page left for the user can already read like a confirmation ("thank you for your
+    # interest"), so that only counts once it has changed since: a new URL, or a look
+    # where it didn't read that way.
+    revealed_at = page.url
+    armed = not await _confirmed(adapter, page)
+    while loop.time() < deadline:
+        if page.is_closed():
+            return HandoffOutcome.CLOSED
+        seen = await _confirmed(adapter, page)
+        confirmed = seen and (armed or page.url != revealed_at)
+        armed = armed or not seen
+        # The user's click brought up the emailed-code step: type it in for them, and leave
+        # the resubmit to them like the first submit.
+        if (
+            not confirmed
+            and not code_tried
+            and code_source is not None
+            and await adapter.code_requested(page)
+        ):
+            code_tried = True
+            code = await code_source(company, datetime.now(UTC))
+            if code is not None:
+                with contextlib.suppress(PlaywrightError, FillError):
+                    await adapter.enter_code(page, code)
+        if confirmed:
+            shot = await window.screenshot("submitted-by-you")
+            await _submitted_in_window(sessionmaker, application_id, shot)
+            # Left up a while so the user sees the confirmation too, unless they close it.
+            # (Playwright reads a zero timeout as no timeout at all.)
+            if linger_s > 0:
+                with contextlib.suppress(PlaywrightError):
+                    await page.wait_for_event("close", timeout=linger_s * 1000)
+            return HandoffOutcome.SUBMITTED
+        await asyncio.sleep(poll_s)
     return HandoffOutcome.TIMED_OUT
 
 

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.apply.adapters.base import (
     CAPTCHA_AFTER_SUBMIT,
     CODE_REQUESTED,
+    SubmitResult,
 )
 from teky.apply.form import FormField
 from teky.apply.sheet import AnswerSheet
@@ -275,30 +276,32 @@ async def _refill_and_submit(
             confirmation=result.confirmation_text,
         )
         return SubmitOutcome.SUBMITTED
-    if not result.clicked:
-        reason = f"couldn't submit: {result.blocker or 'no submit button'}"
-    elif result.blocker == CODE_REQUESTED:
-        reason = (
-            f"{CODE_REQUESTED}, and Teky couldn't find or use it, so it didn't go through; "
-            "finish it in a window"
-        )
-    elif result.blocker == CAPTCHA_AFTER_SUBMIT:
-        reason = (
-            f"{CAPTCHA_AFTER_SUBMIT}, so it didn't go through; "
-            "finish it in a window to solve the CAPTCHA and submit it yourself"
-        )
-    else:
-        reason = "no confirmation after clicking submit; check whether it went through"
     await _finish(
         sessionmaker,
         application_id,
         screenshot=shot,
         event=("submit_unconfirmed", payload),
-        reason=reason,
+        reason=_unconfirmed_reason(result),
         # Without its code the ATS holds the application, so it can be tried again.
         clicked=result.clicked and result.blocker != CODE_REQUESTED,
     )
     return SubmitOutcome.NEEDS_HUMAN
+
+
+def _unconfirmed_reason(result: SubmitResult) -> str:
+    if not result.clicked:
+        return f"couldn't submit: {result.blocker or 'no submit button'}"
+    if result.blocker == CODE_REQUESTED:
+        return (
+            f"{CODE_REQUESTED}, and Teky couldn't find or use it, so it didn't go through; "
+            "finish it in a window"
+        )
+    if result.blocker == CAPTCHA_AFTER_SUBMIT:
+        return (
+            f"{CAPTCHA_AFTER_SUBMIT}, so it didn't go through; "
+            "finish it in a window to solve the CAPTCHA and submit it yourself"
+        )
+    return "no confirmation after clicking submit; check whether it went through"
 
 
 async def _claim_click(
