@@ -15,11 +15,12 @@ from playwright.async_api import Error as PlaywrightError
 from teky.apply.adapters.base import EmailCheck, FillError, StepError
 from teky.apply.adapters.choices import first_choice, option_for
 from teky.apply.adapters.generic import FILLABLE, GenericAdapter
-from teky.apply.answers import PATH, US_STATES
+from teky.apply.answers import US_STATES
 from teky.apply.browser import untraced
 from teky.apply.escalation import CONFIRMATION
 from teky.apply.form import FormField, clean
-from teky.apply.sheet import Answer, Documents, FileRef, pick_option
+from teky.apply.sheet import PATH, Answer, Documents, FileRef, pick_option
+from teky.apply.sign_in import google_cookie
 
 log = structlog.get_logger()
 
@@ -160,11 +161,6 @@ class SignIns(Protocol):
 
 def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").lower()
-
-
-def google_cookie(cookie: Cookie) -> bool:
-    domain = cookie.get("domain", "").lstrip(".")
-    return domain == "google.com" or domain.endswith(".google.com")
 
 
 @dataclass

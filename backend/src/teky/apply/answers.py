@@ -12,6 +12,7 @@ from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer, Profile, ProfileEducation, Schema, resolve_education
 from teky.apply.sheet import (
     DETERMINISTIC_CONFIDENCE,
+    PATH,
     Answer,
     AnswerSheet,
     Documents,
@@ -27,9 +28,6 @@ from teky.llm.base import LLM
 from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 from teky.resume.models import MasterResume, plain_text
 from teky.resume.tailor import master_prompt
-
-# Between the steps of an answer down a menu's nested lists.
-PATH = " > "
 
 NEEDS_HUMAN = "needs_human"
 ESSAY_MAX_CONFIDENCE = 0.6

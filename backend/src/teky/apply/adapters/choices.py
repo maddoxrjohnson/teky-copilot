@@ -5,9 +5,8 @@ import re
 from playwright.async_api import Locator, Page
 
 from teky.apply.adapters.base import TEXT_KINDS, FillError
-from teky.apply.answers import PATH
 from teky.apply.form import OPEN_MENU, FormField, clean
-from teky.apply.sheet import pick_option
+from teky.apply.sheet import PATH, pick_option
 
 
 async def menu_for(page: Page, control: Locator) -> Locator:

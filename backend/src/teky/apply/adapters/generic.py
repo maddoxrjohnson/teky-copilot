@@ -35,11 +35,10 @@ from teky.apply.adapters.choices import (
     scrolled_to,
     set_checked,
 )
-from teky.apply.answers import PATH
 from teky.apply.browser import pause, untraced
 from teky.apply.escalation import CONFIRMATION, PageSignals, read_signals
 from teky.apply.form import SUBMITS_JS, FormField, clean, close_menus, extract_fields
-from teky.apply.sheet import Answer, Documents, FileRef, norm, pick_option
+from teky.apply.sheet import PATH, Answer, Documents, FileRef, norm, pick_option
 
 log = structlog.get_logger()
 

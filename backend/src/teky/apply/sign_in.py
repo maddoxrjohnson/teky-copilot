@@ -6,7 +6,6 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import Browser, BrowserContext, Cookie, Playwright
 
-from teky.apply.adapters.ibm import google_cookie
 from teky.apply.browser import WINDOW, resolver_rules
 
 GOOGLE_SIGN_IN_URL = (
@@ -14,6 +13,11 @@ GOOGLE_SIGN_IN_URL = (
 )
 SIGNED_IN_HOST = "myaccount.google.com"
 SIGN_IN_WAIT_S = 600.0
+
+
+def google_cookie(cookie: Cookie) -> bool:
+    domain = cookie.get("domain", "").lstrip(".")
+    return domain == "google.com" or domain.endswith(".google.com")
 
 
 async def sign_in_window(playwright: Playwright) -> Browser:

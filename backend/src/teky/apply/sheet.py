@@ -15,6 +15,9 @@ Source = Literal["profile", "resume", "answer_bank", "llm", "default", "human"]
 
 DETERMINISTIC_CONFIDENCE = 0.95
 
+# Between the steps of an answer down a menu's nested lists.
+PATH = " > "
+
 
 class FileRef(Schema):
     kind: Literal["resume", "cover_letter"]
