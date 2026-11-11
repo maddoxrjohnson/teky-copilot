@@ -2,10 +2,10 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar
 
 import pytest
 from playwright.async_api import Page
@@ -24,18 +24,15 @@ from teky.apply.form import FormField
 from teky.apply.profile import load_profile
 from teky.apply.sheet import Answer, Documents, FileRef
 from teky.config import Settings
-from teky.db.models import Application, Job, Notification, PreparedForm
+from teky.db.models import Application, Job, Notification
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, NotificationKind, ReviewKind, ReviewStatus
 from teky.domain.state import InvalidTransition
-from teky.preferences import DailyCaps, Preferences
-from teky.resume.models import MasterResume, load_master
 from teky.services import applying
 from teky.services.applying import (
     DRY_RUN_REASON,
     AnswerEdit,
     AnswersLocked,
-    CodeSource,
     InvalidAnswer,
     SubmitOutcome,
     WrongChannel,
@@ -47,118 +44,19 @@ from teky.services.applying import (
 from teky.services.copilot import send_to_chrome, take_back_from_chrome
 from teky.services.workflow import resolve_review
 from tests.factories import events_for, reviews_for
-from tests.resume.canned import FIXTURES, MASTER
+from tests.resume.canned import FIXTURES
 from tests.services.form_fakes import (
     FORM_URL,
     FakeAdapter,
     FakeBrowser,
-    FakeWorkspace,
+    Harness,
+    StubWindow,
     form,
+    prefs,
     seed,
 )
 
 pytestmark = pytest.mark.db
-
-ZONE = "America/New_York"
-
-
-def prefs(cap: int = 10) -> Preferences:
-    return Preferences(
-        titles=["Engineer"], daily_caps=DailyCaps(applications_per_day=cap), timezone=ZONE
-    )
-
-
-@dataclass
-class Harness:
-    db: AsyncSession
-    sessions: async_sessionmaker[AsyncSession]
-    settings: Settings
-    browser: FakeBrowser
-    resume: Path
-    master: MasterResume
-
-    @property
-    def adapter(self) -> FakeAdapter:
-        return self.browser.adapter
-
-    async def application(
-        self, status: ApplicationStatus = ApplicationStatus.TAILORED
-    ) -> Application:
-        return await seed(self.db, self.resume, status)
-
-    async def prepare(self, app: Application) -> PreparedForm | None:
-        form = await applying.prepare_application(
-            self.sessions,
-            app.id,
-            settings=self.settings,
-            master=self.master,
-            llm=None,
-            open_workspace=self.browser.open,
-            adapter_for=self.browser.adapter_for,
-        )
-        await self.db.refresh(app)
-        return form
-
-    async def approve(self, app: Application, kind: ReviewKind = ReviewKind.APPLICATION) -> None:
-        [item] = await reviews_for(self.db, app.id, ReviewStatus.PENDING)
-        assert item.kind is kind
-        await resolve_review(self.db, item, ReviewStatus.APPROVED)
-
-    async def ready(self) -> Application:
-        app = await self.application()
-        await self.prepare(app)
-        assert app.status is ApplicationStatus.PENDING_REVIEW
-        await self.approve(app)
-        return app
-
-    async def submit(
-        self,
-        app: Application,
-        *,
-        cap: int = 10,
-        now: datetime | None = None,
-        code_source: CodeSource | None = None,
-        **settings: Any,
-    ) -> SubmitOutcome:
-        outcome = await submit_application(
-            self.sessions,
-            app.id,
-            settings=self.settings.model_copy(update=settings),
-            prefs=prefs(cap),
-            open_workspace=self.browser.open,
-            adapter_for=self.browser.adapter_for,
-            now=now,
-            code_source=code_source,
-        )
-        await self.db.refresh(app)
-        return outcome
-
-    async def form(self, app: Application) -> PreparedForm:
-        form = await get_prepared(self.db, app.id)
-        assert form is not None
-        await self.db.refresh(form)
-        return form
-
-    async def event_kinds(self, app: Application) -> list[str]:
-        return [e.kind for e in await events_for(self.db, app.id)]
-
-
-@pytest.fixture
-def harness(db: AsyncSession, settings: Settings, tmp_path: Path, master: MasterResume) -> Harness:
-    sessions = async_sessionmaker(
-        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
-    )
-    isolated = settings.model_copy(
-        update={"artifacts_dir": tmp_path / "artifacts", "profile_path": FIXTURES / "profile.yaml"}
-    )
-    resume = tmp_path / "resume.pdf"
-    resume.write_bytes(b"%PDF-1.7 fake")
-    return Harness(db, sessions, isolated, FakeBrowser(tmp_path / "shots"), resume, master)
-
-
-@pytest.fixture(scope="module")
-def master() -> MasterResume:
-    return load_master(MASTER)
 
 
 async def test_prepare_fills_the_form_and_puts_it_up_for_review(harness: Harness) -> None:
@@ -1095,23 +993,6 @@ async def test_a_form_taken_back_from_chrome_can_be_finished_in_a_window(
 
     assert outcome is applying.HandoffOutcome.NO_WINDOW
     assert opened == [app.id]
-
-
-@dataclass
-class StubPage:
-    url: str = FORM_URL
-
-    def is_closed(self) -> bool:
-        return False
-
-
-@dataclass
-class StubWindow(FakeWorkspace):
-    stub: StubPage = field(default_factory=StubPage)
-
-    @property
-    def page(self) -> Page:
-        return cast(Page, self.stub)
 
 
 THANKS_URL = FORM_URL + "/thanks"

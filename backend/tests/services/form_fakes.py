@@ -2,20 +2,32 @@ import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 
 from playwright.async_api import Page
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.apply.adapters.base import EmailCheck, FieldFill, FillReport, SubmitResult
+from teky.apply.adapters.base import EmailCheck, FieldFill, FillReport, StepError, SubmitResult
 from teky.apply.form import FormField
 from teky.apply.sheet import Answer, Documents, FileRef
-from teky.db.models import Application, ResumeVersion
+from teky.config import Settings
+from teky.db.models import Application, PreparedForm, ResumeVersion
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel
-from teky.services.applying import Workspace
-from tests.factories import make_application, make_job
+from teky.domain.enums import ApplicationChannel, ReviewKind, ReviewStatus
+from teky.preferences import DailyCaps, Preferences
+from teky.resume.models import MasterResume
+from teky.services import applying
+from teky.services.applying import (
+    CodeSource,
+    SubmitOutcome,
+    Workspace,
+    get_prepared,
+    submit_application,
+)
+from teky.services.workflow import resolve_review
+from tests.factories import events_for, make_application, make_job, reviews_for
 
 FORM_URL = "https://boards.greenhouse.io/acme/jobs/1"
 
@@ -154,6 +166,92 @@ class FakeAdapter:
         raise AssertionError("the fake site sends no email")
 
 
+def paged() -> list[list[FormField]]:
+    first, email, resume, authorized, heard = form()
+    return [[first, email], [resume], [authorized, heard]]
+
+
+@dataclass
+class PagedAdapter(FakeAdapter):
+    """A form in pages, like Workday's: Next moves on from every page but the last, which is
+    the one with the submit on it."""
+
+    steps: ClassVar[bool] = True
+
+    paged: list[list[FormField]] = field(default_factory=paged)
+    # Questions a page adds once it has been filled in.
+    reveals: dict[int, list[FormField]] = field(default_factory=dict)
+    # Why Next won't leave a page.
+    stuck: dict[int, str] = field(default_factory=dict)
+    # What a page puts up when it's reached: a sign-in, a CAPTCHA.
+    walls: dict[int, list[str]] = field(default_factory=dict)
+    # Why a page can't be read.
+    unreadable: dict[int, str] = field(default_factory=dict)
+    # Entries a page's sections were left short of.
+    short: dict[int, list[str]] = field(default_factory=dict)
+    # Fields whose value the site read off the resume.
+    keeps: set[str] = field(default_factory=set)
+    at: int = 0
+    filled: set[int] = field(default_factory=set)
+    # The page each fill was made on, over every visit.
+    filled_on: list[int] = field(default_factory=list)
+
+    async def open(self, page: Page, url: str) -> None:
+        await super().open(page, url)
+        self.at = 0
+        self.filled = set()
+
+    async def fields(self, page: Page) -> list[FormField]:
+        if self.at in self.unreadable:
+            raise StepError(self.unreadable[self.at])
+        revealed = self.reveals.get(self.at, []) if self.at in self.filled else []
+        return [*self.paged[self.at], *revealed]
+
+    async def fill(
+        self,
+        page: Page,
+        answers: Sequence[Answer],
+        files: Documents,
+        *,
+        fields: Sequence[FormField] | None = None,
+        exact: bool = False,
+    ) -> FillReport:
+        here = {f.key for f in await self.fields(page)}
+        report = await super().fill(
+            page, [a for a in answers if a.field_key in here], files, fields=fields, exact=exact
+        )
+        self.filled.add(self.at)
+        self.filled_on.append(self.at)
+        elsewhere = [
+            FieldFill(
+                field_key=a.field_key,
+                label=a.field_key,
+                expected=_shown(a.value),
+                error="the field isn't on the page",
+            )
+            for a in answers
+            if a.field_key not in here
+        ]
+        return FillReport(fields=[*report.fields, *elsewhere])
+
+    async def detect_blockers(self, page: Page) -> list[str]:
+        return [*await super().detect_blockers(page), *self.walls.get(self.at, [])]
+
+    async def next_step(self, page: Page) -> bool:
+        if self.at in self.stuck:
+            raise StepError(self.stuck[self.at])
+        if self.at == len(self.paged) - 1:
+            return False
+        self.at += 1
+        return True
+
+    def kept(self, field: FormField) -> bool:
+        return field.key in self.keeps
+
+    async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:
+        return self.short.get(self.at, [])
+
+
 @dataclass
 class FakeWorkspace:
     artifacts: Path
@@ -173,6 +271,30 @@ class FakeWorkspace:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"\x89PNG\r\n\x1a\nfake")
         return path
+
+
+@dataclass
+class StubPage:
+    url: str = FORM_URL
+    # What was run on the page, with what.
+    ran: list[Any] = field(default_factory=list)
+
+    def is_closed(self) -> bool:
+        return False
+
+    async def evaluate(self, script: str, arg: Any = None) -> None:
+        self.ran.append(arg)
+
+
+@dataclass
+class StubWindow(FakeWorkspace):
+    """A hand-off window whose page can be asked where it is."""
+
+    stub: StubPage = field(default_factory=StubPage)
+
+    @property
+    def page(self) -> Page:
+        return cast(Page, self.stub)
 
 
 @dataclass
@@ -205,3 +327,87 @@ async def seed(
     version.pdf_path = str(resume_pdf)
     await db.flush()
     return app
+
+
+ZONE = "America/New_York"
+
+
+def prefs(cap: int = 10) -> Preferences:
+    return Preferences(
+        titles=["Engineer"], daily_caps=DailyCaps(applications_per_day=cap), timezone=ZONE
+    )
+
+
+@dataclass
+class Harness:
+    db: AsyncSession
+    sessions: async_sessionmaker[AsyncSession]
+    settings: Settings
+    browser: FakeBrowser
+    resume: Path
+    master: MasterResume
+
+    @property
+    def adapter(self) -> FakeAdapter:
+        return self.browser.adapter
+
+    async def application(
+        self, status: ApplicationStatus = ApplicationStatus.TAILORED
+    ) -> Application:
+        return await seed(self.db, self.resume, status)
+
+    async def prepare(self, app: Application) -> PreparedForm | None:
+        form = await applying.prepare_application(
+            self.sessions,
+            app.id,
+            settings=self.settings,
+            master=self.master,
+            llm=None,
+            open_workspace=self.browser.open,
+            adapter_for=self.browser.adapter_for,
+        )
+        await self.db.refresh(app)
+        return form
+
+    async def approve(self, app: Application, kind: ReviewKind = ReviewKind.APPLICATION) -> None:
+        [item] = await reviews_for(self.db, app.id, ReviewStatus.PENDING)
+        assert item.kind is kind
+        await resolve_review(self.db, item, ReviewStatus.APPROVED)
+
+    async def ready(self) -> Application:
+        app = await self.application()
+        await self.prepare(app)
+        assert app.status is ApplicationStatus.PENDING_REVIEW
+        await self.approve(app)
+        return app
+
+    async def submit(
+        self,
+        app: Application,
+        *,
+        cap: int = 10,
+        now: datetime | None = None,
+        code_source: CodeSource | None = None,
+        **settings: Any,
+    ) -> SubmitOutcome:
+        outcome = await submit_application(
+            self.sessions,
+            app.id,
+            settings=self.settings.model_copy(update=settings),
+            prefs=prefs(cap),
+            open_workspace=self.browser.open,
+            adapter_for=self.browser.adapter_for,
+            now=now,
+            code_source=code_source,
+        )
+        await self.db.refresh(app)
+        return outcome
+
+    async def form(self, app: Application) -> PreparedForm:
+        form = await get_prepared(self.db, app.id)
+        assert form is not None
+        await self.db.refresh(form)
+        return form
+
+    async def event_kinds(self, app: Application) -> list[str]:
+        return [e.kind for e in await events_for(self.db, app.id)]
