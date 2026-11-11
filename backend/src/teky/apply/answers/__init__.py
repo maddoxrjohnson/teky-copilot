@@ -1,0 +1,86 @@
+from collections.abc import Sequence
+
+from teky.apply.answers.bank import BANK_MIN_SCORE, BANK_MIN_SHAPE, bank_answer
+from teky.apply.answers.facts import US_STATES, posted_pay_range
+from teky.apply.answers.llm import (
+    ANSWER_RULES,
+    ESSAY_MAX_CONFIDENCE,
+    NEEDS_HUMAN,
+    DraftAnswer,
+    DraftAnswers,
+    answer_request,
+    answer_system,
+    is_essay,
+    llm_answers,
+)
+from teky.apply.answers.rules import RULES, deterministic_answer
+from teky.apply.answers.source import source_answer
+from teky.apply.form import FormField
+from teky.apply.profile import Profile
+from teky.apply.sheet import PATH, Answer, AnswerSheet, Documents, JobContext, Unanswered
+from teky.llm.base import LLM
+from teky.resume.models import MasterResume
+
+__all__ = [
+    "ANSWER_RULES",
+    "BANK_MIN_SCORE",
+    "BANK_MIN_SHAPE",
+    "ESSAY_MAX_CONFIDENCE",
+    "NEEDS_HUMAN",
+    "PATH",
+    "RULES",
+    "US_STATES",
+    "DraftAnswer",
+    "DraftAnswers",
+    "answer_request",
+    "answer_system",
+    "bank_answer",
+    "deterministic_answer",
+    "is_essay",
+    "llm_answers",
+    "map_answers",
+    "posted_pay_range",
+    "source_answer",
+]
+
+
+async def map_answers(
+    fields: Sequence[FormField],
+    profile: Profile,
+    *,
+    master: MasterResume | None = None,
+    documents: Documents | None = None,
+    job: JobContext | None = None,
+    llm: LLM | None = None,
+    model: str = "",
+) -> AnswerSheet:
+    """Profile and resume facts first, then saved answers, then where the job was found, and
+    the LLM only for what's left."""
+    results: dict[str, Answer | Unanswered] = {}
+    leftover: list[FormField] = []
+    for field in fields:
+        result = deterministic_answer(field, profile, master=master, documents=documents, job=job)
+        if result is None:
+            result = bank_answer(field, profile.answer_bank) or source_answer(field, job)
+        if result is not None:
+            results[field.key] = result
+        elif field.kind == "file":
+            results[field.key] = Unanswered(field_key=field.key, reason="no document for it")
+        else:
+            leftover.append(field)
+
+    if leftover and llm is not None:
+        drafted = await llm_answers(
+            llm, leftover, profile=profile, master=master, job=job, model=model
+        )
+        results.update((field.key, r) for field, r in zip(leftover, drafted, strict=True))
+    for field in leftover:
+        results.setdefault(
+            field.key, Unanswered(field_key=field.key, reason="no rule or saved answer fits")
+        )
+
+    ordered = [results[field.key] for field in fields]
+    return AnswerSheet(
+        answers=[r for r in ordered if isinstance(r, Answer)],
+        unanswered=[r for r in ordered if isinstance(r, Unanswered)],
+    )

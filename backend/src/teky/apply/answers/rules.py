@@ -1,0 +1,270 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date
+
+from teky.apply.answers.eeo import _eeo_answer
+from teky.apply.answers.facts import (
+    _Context,
+    _country,
+    _current_job,
+    _education,
+    _Fact,
+    _file,
+    _link,
+    _mobile,
+    _none,
+    _profile,
+    _salary,
+    _sponsorship,
+    _state,
+)
+from teky.apply.entries import entry_answer
+from teky.apply.form import FormField
+from teky.apply.profile import Profile, resolve_education
+from teky.apply.sheet import (
+    DETERMINISTIC_CONFIDENCE,
+    Answer,
+    Documents,
+    FileRef,
+    JobContext,
+    Unanswered,
+    norm,
+    pick_option,
+)
+from teky.apply.sheet import has as _has
+from teky.resume.models import MasterResume
+
+
+@dataclass(frozen=True, slots=True)
+class _Rule:
+    phrases: tuple[str, ...]
+    resolve: Callable[[_Context, FormField], _Fact]
+    # Text facts would never match a dropdown's options, and "Email me about new jobs" style
+    # checkboxes would otherwise be read as the email question.
+    choices: bool = False
+    # Whole label only, for words like "state" that turn up inside unrelated questions.
+    exact: bool = False
+    # Contact details only answer a label that is the question itself, not a long one that
+    # merely mentions them ("...you must have had an LM email address or badge").
+    short: bool = False
+    kinds: frozenset[str] = frozenset()
+
+
+# First match wins, so the more specific phrasings come before the ones they contain.
+RULES: tuple[_Rule, ...] = (
+    _Rule(("cover letter",), _file("cover_letter"), kinds=frozenset({"file"})),
+    _Rule(("resume", "cv", "curriculum vitae"), _file("resume"), kinds=frozenset({"file"})),
+    _Rule(
+        ("preferred name", "preferred first name", "nickname", "name you go by"),
+        _profile(lambda p: p.preferred_name or p.legal_name.first, "preferred name"),
+        short=True,
+    ),
+    _Rule(("middle name",), _profile(lambda p: p.legal_name.middle, "middle name"), short=True),
+    _Rule(
+        ("first name", "given name", "forename"),
+        _profile(lambda p: p.legal_name.first, "name"),
+        short=True,
+    ),
+    _Rule(
+        ("last name", "surname", "family name"),
+        _profile(lambda p: p.legal_name.last, "name"),
+        short=True,
+    ),
+    _Rule(
+        ("name", "full name", "legal name", "full legal name", "your name"),
+        _profile(lambda p: p.full_name, "name"),
+        exact=True,
+    ),
+    _Rule(("email", "e mail", "email address"), _profile(lambda p: p.email, "email"), short=True),
+    # The phone's other boxes come before the number, which they'd otherwise all be read as.
+    _Rule(("extension", "phone extension"), _none("phone extension"), short=True),
+    _Rule(
+        ("country phone code", "phone country code", "country code", "dialing code"),
+        _country,
+        choices=True,
+        short=True,
+    ),
+    _Rule(("phone device type", "phone type", "device type"), _mobile, choices=True, short=True),
+    _Rule(
+        ("phone", "phone number", "mobile", "cell", "telephone"),
+        _profile(lambda p: p.phone, "phone"),
+        short=True,
+    ),
+    _Rule(("linkedin",), _link("linkedin"), short=True),
+    _Rule(("github",), _link("github"), short=True),
+    _Rule(("portfolio", "website", "personal site", "blog"), _link("portfolio"), short=True),
+    _Rule(
+        ("sponsorship", "sponsor", "require a visa", "h 1b", "h1b"),
+        _sponsorship,
+        choices=True,
+    ),
+    _Rule(
+        (
+            "authorized to work",
+            "authorised to work",
+            "eligible to work",
+            "legally authorized",
+            "legally permitted to work",
+            "work authorization",
+            "right to work",
+        ),
+        _profile(lambda p: p.work_authorization.authorized_us, "work authorization"),
+        choices=True,
+    ),
+    _Rule(("relocate", "relocation"), _profile(lambda p: p.willing_to_relocate, ""), choices=True),
+    _Rule(
+        ("start date", "earliest start", "when can you start", "available to start"),
+        _profile(lambda p: p.earliest_start, "earliest start date"),
+    ),
+    _Rule(("salary", "compensation", "pay expectation", "desired pay"), _salary),
+    _Rule(
+        ("location", "current location", "where are you located", "city and state"),
+        _profile(lambda p: f"{p.address.city}, {p.address.state}", "location"),
+        short=True,
+    ),
+    _Rule(
+        ("street address", "address line 1", "mailing address", "home address"),
+        _profile(lambda p: p.address.street, "street address"),
+        short=True,
+    ),
+    _Rule(("address",), _profile(lambda p: p.address.street, "street address"), exact=True),
+    _Rule(("city", "town"), _profile(lambda p: p.address.city, "city"), exact=True),
+    _Rule(
+        ("state", "province", "state province", "state or province", "region"),
+        _state,
+        choices=True,
+        exact=True,
+    ),
+    _Rule(
+        ("zip", "zip code", "postal code", "postcode"),
+        _profile(lambda p: p.address.zip, "zip code"),
+        short=True,
+    ),
+    _Rule(("country", "country of residence"), _country, choices=True),
+    _Rule(
+        ("graduation", "grad date", "graduation date", "expected graduation"),
+        _education("graduation"),
+    ),
+    _Rule(("gpa", "grade point average"), _education("gpa")),
+    _Rule(
+        ("major", "field of study", "discipline", "area of study", "specialization"),
+        _education("major"),
+    ),
+    # IBM: "Attended university or higher education degree program?", Yes or No.
+    _Rule(
+        ("attended university", "attended college", "attended a university"),
+        lambda ctx, _: _Fact(True) if ctx.education else _Fact(None, missing="no education"),
+        choices=True,
+    ),
+    # IBM: "Please select the university or higher-education institution where you ... degree".
+    _Rule(
+        ("higher education institution", "institution where you"),
+        _education("school"),
+        choices=True,
+    ),
+    _Rule(("degree",), _education("degree"), choices=True),
+    _Rule(("school", "university", "college", "institution"), _education("school"), choices=True),
+    _Rule(
+        ("current company", "current employer", "most recent employer"),
+        _current_job("org"),
+    ),
+    _Rule(("current title", "current role", "current job title"), _current_job("role")),
+)
+
+
+def _as_text(value: str | bool | date, field: FormField) -> str:
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, date):
+        return (
+            value.isoformat() if field.kind == "date" else f"{value:%B} {value.day}, {value.year}"
+        )
+    return value
+
+
+_PLACEHOLDERS = ("", "select", "select one", "please select", "choose one")
+# "Please provide a phone number where we can reach you" is ten words.
+_SHORT_LABEL_WORDS = 10
+
+
+def _yes_or_no(field: FormField) -> bool:
+    options = {norm(o) for o in field.options} - set(_PLACEHOLDERS)
+    return field.is_choice and options == {"yes", "no"}
+
+
+def _applies(rule: _Rule, field: FormField) -> bool:
+    if field.kind == "file" or rule.kinds:
+        return field.kind in rule.kinds
+    return rule.choices or not field.is_choice
+
+
+def _rule_for(field: FormField) -> _Rule | None:
+    label = norm(field.label)
+    for rule in RULES:
+        if not _applies(rule, field) or (rule.short and len(label.split()) > _SHORT_LABEL_WORDS):
+            continue
+        if (label in rule.phrases) if rule.exact else _has(label, rule.phrases):
+            return rule
+    return None
+
+
+def deterministic_answer(
+    field: FormField,
+    profile: Profile,
+    *,
+    master: MasterResume | None = None,
+    documents: Documents | None = None,
+    job: JobContext | None = None,
+) -> Answer | Unanswered | None:
+    """None when no rule knows the question; Unanswered when one does but has nothing to say."""
+    if (entry := entry_answer(field, profile, master)) is not None:
+        return entry
+    if eeo := _eeo_answer(field, profile):
+        return eeo
+    rule = _rule_for(field)
+    if rule is None:
+        return None
+    ctx = _Context(
+        profile, resolve_education(profile, master), master, documents or Documents(), job
+    )
+    fact = rule.resolve(ctx, field)
+    if isinstance(fact.value, str | date) and _yes_or_no(field):
+        # "Will you graduate within 12 months?" mentions a degree, but a degree's name can't
+        # answer it. Left for the saved answers or the model.
+        return None
+    if fact.value is None:
+        return Unanswered(field_key=field.key, reason=fact.missing or "no value in the profile")
+    return _fact_answer(field, rule, fact.value, fact)
+
+
+def _fact_answer(
+    field: FormField, rule: _Rule, value: str | bool | date | FileRef, fact: _Fact
+) -> Answer | Unanswered:
+    if isinstance(value, FileRef):
+        return Answer(
+            field_key=field.key,
+            value=value,
+            source=fact.source,
+            confidence=1.0,
+            rationale=f"the application's {value.kind.replace('_', ' ')}",
+        )
+    text = _as_text(value, field)
+    chosen: str | list[str] = text
+    if field.is_choice:
+        # A yes/no fact only answers a plain Yes or No. "No, but I will need sponsorship later"
+        # says something else, and which one fits is the person's call.
+        option = (
+            next((o for o in field.options if norm(o) == norm(text)), None)
+            if isinstance(value, bool)
+            else pick_option(field.options, [text, *fact.aliases])
+        )
+        if option is None:
+            return Unanswered(field_key=field.key, reason=f"{text!r} is not one of the options")
+        chosen = [option] if field.kind == "checkbox" else option
+    return Answer(
+        field_key=field.key,
+        value=chosen,
+        source=fact.source,
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale=f"matched {rule.phrases[0]!r}",
+    )

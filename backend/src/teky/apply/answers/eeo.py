@@ -1,0 +1,101 @@
+from teky.apply.form import FormField
+from teky.apply.profile import Profile
+from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, Answer, Unanswered, norm
+from teky.apply.sheet import has as _has
+
+_DECLINE = (
+    "decline",
+    "don t wish",
+    "do not wish",
+    "prefer not",
+    "not to answer",
+    "do not want to answer",
+    "choose not",
+    "not to disclose",
+    "rather not",
+)
+# Per answer: phrases that pick the option, and words that rule it out ("I am not a protected
+# veteran" contains "protected veteran").
+_EEO_OPTIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
+    "gender": {
+        "male": (("male", "man"), ()),
+        "female": (("female", "woman"), ()),
+        "non_binary": (("non binary", "nonbinary", "genderqueer"), ()),
+    },
+    # Yes/No, or IBM's "Ethnicity: Hispanic / Non-Hispanic".
+    "hispanic_latino": {
+        "yes": (("yes", "hispanic", "latino", "hispanic or latino"), ("non", "not")),
+        "no": (("no", "non hispanic", "not hispanic", "not hispanic or latino"), ()),
+    },
+    "race": {
+        "american_indian": (("american indian", "alaska native"), ()),
+        "asian": (("asian",), ()),
+        "black": (("black", "african american"), ()),
+        # OFCCP lists say "Asian (Not Hispanic or Latino)" and so on for every other race.
+        "hispanic": (("hispanic or latino", "hispanic", "latino"), ("not",)),
+        "pacific_islander": (("pacific islander", "native hawaiian"), ()),
+        "white": (("white",), ()),
+        "two_or_more": (("two or more",), ()),
+    },
+    "veteran": {
+        # "I identify as a veteran, just not a protected veteran" is a veteran all the same.
+        "not_veteran": (
+            ("not a protected veteran", "not a veteran", "i am not", "non veteran"),
+            ("identify as",),
+        ),
+        "protected_veteran": (("protected veteran", "identify as one or more"), ("not",)),
+    },
+    "disability": {"yes": (("yes",), ()), "no": (("no",), ())},
+}
+_ASKS_VETERAN = ("are you a veteran", "are you a protected veteran")
+_EEO_QUESTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("gender", ("gender", "sex", "gender identity")),
+    ("hispanic_latino", ("hispanic", "latino", "latinx")),
+    ("race", ("race", "ethnicity", "racial")),
+    ("veteran", ("veteran", "military")),
+    ("disability", ("disability", "disabled")),
+)
+
+
+def _eeo_answer(field: FormField, profile: Profile) -> Answer | Unanswered | None:
+    label = norm(field.label)
+    attr = next((a for a, phrases in _EEO_QUESTIONS if _has(label, phrases)), None)
+    if attr is None or not field.is_choice:
+        return None
+    # "Ethnicity" offering only Hispanic and Non-Hispanic asks the Hispanic question.
+    # Lever adds "I do not wish to disclose", which doesn't change what it's asking.
+    offered = [norm(o) for o in field.options if not _has(norm(o), _DECLINE)]
+    races = [
+        p
+        for race, (phrases, _) in _EEO_OPTIONS["race"].items()
+        if race != "hispanic"
+        for p in phrases
+    ]
+    if (
+        attr == "race"
+        and offered
+        and all(_has(o, ("hispanic", "latino")) and not _has(o, races) for o in offered)
+    ):
+        attr = "hispanic_latino"
+    choice: str = getattr(profile.eeo, attr)
+    options = _EEO_OPTIONS[attr]
+    if attr == "veteran" and _has(label, _ASKS_VETERAN):
+        # IBM asks "Are you a veteran?" and "Are you a protected veteran?" with Yes and No.
+        options = {"not_veteran": (("no",), ()), "protected_veteran": (("yes",), ())}
+    # "I am a spouse of someone who served in the U.S. Military", answered Yes or No, isn't the
+    # veteran question: that one's options say "protected veteran" and the like.
+    known = [p for phrases, _ in options.values() for p in phrases]
+    if not any(_has(norm(o), known) for o in field.options):
+        return None
+    phrases, excluded = (_DECLINE, ()) if choice == "decline" else options[choice]
+    fitting = [o for o in field.options if _has(norm(o), phrases) and not _has(norm(o), excluded)]
+    option = next((o for o in fitting if norm(o) in phrases), fitting[0] if fitting else None)
+    if option is None:
+        return Unanswered(field_key=field.key, reason=f"no option matches eeo.{attr}={choice}")
+    return Answer(
+        field_key=field.key,
+        value=[option] if field.kind == "checkbox" and len(field.options) > 1 else option,
+        source="profile" if attr in profile.eeo.model_fields_set else "default",
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale=f"eeo.{attr} is {choice}",
+    )
