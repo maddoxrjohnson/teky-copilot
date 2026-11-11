@@ -1,0 +1,262 @@
+import contextlib
+import functools
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import structlog
+from playwright.async_api import Browser, async_playwright
+
+from teky.apply import windows_chrome
+from teky.apply.adapters import Accounts, adapter_for
+from teky.apply.browser import (
+    ApplySession,
+    application_session,
+    has_display,
+    hide_window,
+    open_browser,
+    show_window,
+)
+from teky.apply.profile import ProfileError, load_profile
+from teky.config import Settings
+from teky.domain.state import InvalidTransition
+from teky.ingest.tokens import TokenCipher, TokenStoreError
+from teky.services import applying, confirmations, outside_applications, security_codes, sweep
+from teky.services.applying import AdapterFor, OpenWorkspace, WrongChannel
+from teky.services.ats_accounts import AccountStore
+from teky.services.sign_ins import SignInStore
+from teky.services.tailoring import tailor_application
+from teky.worker.base import preferences, scheduled_run, with_gmail
+
+log = structlog.get_logger()
+
+
+async def tailor(ctx: dict[str, Any], application_id: str) -> str | None:
+    version = await tailor_application(
+        ctx["sessionmaker"],
+        uuid.UUID(application_id),
+        llm=ctx["llm"],
+        master=ctx["master"],
+        settings=ctx["settings"],
+        queue=ctx["redis"],
+    )
+    if version is None:
+        log.warning("worker.tailor_failed", application_id=application_id)
+        return None
+    log.info("worker.tailored", application_id=application_id, resume_version_id=str(version.id))
+    return str(version.id)
+
+
+@asynccontextmanager
+async def _browsing(settings: Settings, kind: str) -> AsyncIterator[OpenWorkspace]:
+    # A browser per task, with a context of its own per application inside it. It's only
+    # started once a page is wanted: a submit skipped or over the cap never needs one.
+    allowed = frozenset(h.lower() for h in settings.http_allowed_private_hosts)
+    async with contextlib.AsyncExitStack() as stack:
+        browser: Browser | None = None
+
+        @asynccontextmanager
+        async def workspace(app_id: uuid.UUID) -> AsyncIterator[ApplySession]:
+            nonlocal browser
+            if browser is None:
+                browser = await stack.enter_async_context(open_browser(settings))
+            async with application_session(
+                browser, settings.artifacts_dir, app_id, kind=kind, allowed_hosts=allowed
+            ) as session:
+                yield session
+
+        yield workspace
+
+
+async def prepare_application(ctx: dict[str, Any], application_id: str) -> str | None:
+    settings = ctx["settings"]
+    if settings.demo:
+        log.info("worker.demo_skips_browser", application_id=application_id)
+        return None
+    try:
+        async with _browsing(settings, "prepare") as open_workspace:
+            form = await applying.prepare_application(
+                ctx["sessionmaker"],
+                uuid.UUID(application_id),
+                settings=settings,
+                master=ctx["master"],
+                llm=ctx["llm"],
+                open_workspace=open_workspace,
+                adapter_for=_adapters(ctx),
+                verify_source=_verify_source(ctx),
+            )
+    except (InvalidTransition, WrongChannel) as exc:
+        log.info("worker.prepare_skipped", application_id=application_id, reason=str(exc))
+        return None
+    return str(form.id) if form else None
+
+
+def _code_source(ctx: dict[str, Any]) -> applying.CodeSource:
+    async def from_gmail(company: str, since: datetime) -> str | None:
+        return await with_gmail(
+            ctx,
+            "worker.code_gmail_unavailable",
+            # Short of the submit deadline, which also covers the refill and resubmit.
+            lambda gmail: security_codes.wait_for_code(gmail, company, since, timeout_s=150),
+        )
+
+    return from_gmail
+
+
+def _verify_source(ctx: dict[str, Any]) -> applying.VerifySource:
+    async def from_gmail(tenant: str, since: datetime) -> str | None:
+        return await with_gmail(
+            ctx,
+            "worker.verify_gmail_unavailable",
+            lambda gmail: security_codes.wait_for_verification(gmail, tenant, since, timeout_s=120),
+        )
+
+    return from_gmail
+
+
+def _adapters(ctx: dict[str, Any]) -> AdapterFor:
+    """Adapters that can make and use Workday accounts and kept sign-ins (IBM's Google login),
+    when there's a key to keep them with and, for Workday, a profile email to make them for."""
+    settings = ctx["settings"]
+    accounts: Accounts | None
+    try:
+        cipher = TokenCipher(settings)
+    except TokenStoreError as exc:
+        log.warning("worker.no_ats_accounts", error=str(exc))
+        return functools.partial(adapter_for, accounts=None)
+    sign_ins = SignInStore(settings.sign_ins_dir, cipher)
+    try:
+        accounts = AccountStore(
+            ctx["sessionmaker"], cipher, load_profile(settings.profile_path).email
+        )
+    except ProfileError as exc:
+        log.warning("worker.no_ats_accounts", error=str(exc))
+        accounts = None
+    return functools.partial(adapter_for, accounts=accounts, sign_ins=sign_ins)
+
+
+async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
+    settings = ctx["settings"]
+    if settings.demo:
+        log.info("worker.demo_skips_browser", application_id=application_id)
+        return "demo"
+    # Reread every run, like ingest, so a changed daily cap applies right away.
+    if (prefs := preferences(settings, "worker.submit_not_configured")) is None:
+        return "not_configured"
+    async with _browsing(settings, "submit") as open_workspace:
+        outcome = await applying.submit_application(
+            ctx["sessionmaker"],
+            uuid.UUID(application_id),
+            settings=settings,
+            prefs=prefs,
+            open_workspace=open_workspace,
+            adapter_for=_adapters(ctx),
+            code_source=_code_source(ctx),
+            verify_source=_verify_source(ctx),
+        )
+    log.info("worker.submit", application_id=application_id, outcome=outcome)
+    return outcome.value
+
+
+async def handoff_application(ctx: dict[str, Any], application_id: str) -> str:
+    settings = ctx["settings"]
+    if settings.demo or not (windows_chrome.available() or has_display()):
+        log.info("worker.handoff_skipped", application_id=application_id)
+        return "no_window"
+
+    @asynccontextmanager
+    async def window(app_id: uuid.UUID) -> AsyncIterator[ApplySession]:
+        # A window on the user's screen, and no trace of what they do in it. Under WSL, their
+        # own Windows Chrome: WSLg's windows can stop showing up after the PC sleeps.
+        async with contextlib.AsyncExitStack() as stack:
+            if windows_chrome.available():
+                playwright = await stack.enter_async_context(async_playwright())
+                browser = await stack.enter_async_context(windows_chrome.windows_chrome(playwright))
+            else:
+                browser = await stack.enter_async_context(open_browser(settings, headless=False))
+            session = await stack.enter_async_context(
+                application_session(
+                    browser, settings.artifacts_dir, app_id, trace=False, shown=True
+                )
+            )
+            await hide_window(session.page)
+            yield session
+
+    try:
+        outcome = await applying.hand_off(
+            ctx["sessionmaker"],
+            uuid.UUID(application_id),
+            settings=settings,
+            open_window=window,
+            adapter_for=_adapters(ctx),
+            reveal=show_window,
+            code_source=_code_source(ctx),
+            verify_source=_verify_source(ctx),
+        )
+    except (
+        InvalidTransition,
+        WrongChannel,
+        applying.NothingPrepared,
+        applying.AlreadyClicked,
+    ) as exc:
+        log.info("worker.handoff_refused", application_id=application_id, reason=str(exc))
+        return "refused"
+    log.info("worker.handoff", application_id=application_id, outcome=outcome)
+    return outcome.value
+
+
+async def sweep_applications(ctx: dict[str, Any]) -> dict[str, int]:
+    async with scheduled_run(
+        ctx, "worker.sweep_applications_skipped", late_after=timedelta(minutes=10)
+    ) as running:
+        if not running:
+            return {"skipped": 1}
+        return await sweep.sweep_applications(
+            ctx["sessionmaker"], ctx["redis"], settings=ctx["settings"]
+        )
+
+
+async def confirm_applications(ctx: dict[str, Any]) -> int:
+    """Mark submits the page couldn't confirm as in, once the ATS's email says so."""
+    settings = ctx["settings"]
+    sessionmaker = ctx["sessionmaker"]
+    if settings.demo:
+        return 0
+    async with scheduled_run(
+        ctx, "worker.confirm_applications_skipped", late_after=timedelta(minutes=10)
+    ) as running:
+        if not running:
+            return 0
+        async with sessionmaker() as session:
+            # Most runs have nothing waiting, and then Gmail isn't touched at all.
+            if not await confirmations.awaiting_confirmation(session, now=datetime.now(UTC)):
+                return 0
+        confirmed = await with_gmail(
+            ctx,
+            "worker.confirm_gmail_unavailable",
+            lambda gmail: confirmations.confirm_by_email(sessionmaker, gmail),
+        )
+        return len(confirmed) if confirmed is not None else 0
+
+
+async def import_outside_applications(ctx: dict[str, Any]) -> int:
+    """Record what the user applied to themselves, from the companies' confirmation emails."""
+    settings = ctx["settings"]
+    sessionmaker = ctx["sessionmaker"]
+    if settings.demo:
+        return 0
+    async with scheduled_run(
+        ctx, "worker.import_outside_applications_skipped", late_after=timedelta(minutes=60)
+    ) as running:
+        if not running:
+            return 0
+        recorded = await with_gmail(
+            ctx,
+            "worker.outside_gmail_unavailable",
+            lambda gmail: outside_applications.import_from_email(
+                sessionmaker, gmail, llm=ctx["llm"], settings=settings
+            ),
+        )
+        return len(recorded) if recorded is not None else 0

@@ -9,7 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.config import Settings
 from teky.resume.models import Education
 from teky.services import contacts
-from teky.worker import main
+from teky.worker import base as worker_base
+from teky.worker import outreach as outreach_jobs
 from tests.resume.samples import small_master
 
 pytestmark = pytest.mark.db
@@ -48,7 +49,7 @@ async def test_discovery_gets_the_sessionmaker_and_the_users_school(
     }
     company_id = uuid.uuid4()
 
-    assert await main.discover_contacts(ctx, str(company_id)) == 2
+    assert await outreach_jobs.discover_contacts(ctx, str(company_id)) == 2
     [call] = calls
     assert call["company_id"] == company_id
     assert call["application_id"] is None
@@ -62,8 +63,8 @@ async def test_suggest_outreach_does_nothing_without_preferences(
     ctx = {"settings": settings.model_copy(update={"preferences_path": tmp_path / "nope.yaml"})}
     # Not capture_logs(): configure_logging caches the logger on first use, which hides it there.
     cap = structlog.testing.CapturingLogger()
-    monkeypatch.setattr(main, "log", cap)
-    assert await main.suggest_outreach(ctx, str(uuid.uuid4())) == 0
+    monkeypatch.setattr(worker_base, "log", cap)
+    assert await outreach_jobs.suggest_outreach(ctx, str(uuid.uuid4())) == 0
     [entry] = cap.calls
     assert (entry.method_name, entry.args) == ("error", ("worker.suggest_not_configured",))
     assert entry.kwargs["error"]

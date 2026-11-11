@@ -13,7 +13,7 @@ from teky.llm.untrusted import untrusted
 from teky.network.drafting import JOB_SOURCE, RECIPIENT_SOURCE, Writing
 from teky.resume.tailor import JobRequirements
 from teky.services.notifications import LogNotifier, open_notifier
-from teky.worker import main
+from teky.worker import applications as application_jobs
 from tests.clients import client_with
 
 
@@ -44,8 +44,14 @@ async def test_demo_never_opens_gmail(settings: Settings) -> None:
 
 async def test_demo_worker_never_starts_a_browser(settings: Settings) -> None:
     ctx = {"settings": settings.model_copy(update={"demo": True})}
-    assert await main.prepare_application(ctx, "00000000-0000-0000-0000-000000000000") is None
-    assert await main.submit_application(ctx, "00000000-0000-0000-0000-000000000000") == "demo"
+    assert (
+        await application_jobs.prepare_application(ctx, "00000000-0000-0000-0000-000000000000")
+        is None
+    )
+    assert (
+        await application_jobs.submit_application(ctx, "00000000-0000-0000-0000-000000000000")
+        == "demo"
+    )
 
 
 async def test_demo_llm_drafts_outreach_from_the_brief() -> None:

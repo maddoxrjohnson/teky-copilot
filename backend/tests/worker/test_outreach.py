@@ -10,6 +10,7 @@ from teky.db.models import Notification
 from teky.domain.enums import NotificationKind
 from teky.domain.outreach import OutreachStatus
 from teky.worker import main
+from teky.worker import outreach as outreach_jobs
 from tests.factories import make_draft
 
 
@@ -26,8 +27,8 @@ async def test_outreach_does_nothing_without_preferences(settings: Settings) -> 
         "settings": settings.model_copy(update={"preferences_path": REPO_ROOT / "nope.yaml"}),
         "sessionmaker": None,
     }
-    assert await main.send_outreach(ctx) == {}
-    assert await main.track_outreach(ctx) == {}
+    assert await outreach_jobs.send_outreach(ctx) == {}
+    assert await outreach_jobs.track_outreach(ctx) == {}
 
 
 @pytest.mark.db
@@ -46,7 +47,7 @@ async def test_due_email_without_gmail_tells_the_user(
         ),
     }
 
-    result = await main.send_outreach(ctx)
+    result = await outreach_jobs.send_outreach(ctx)
 
     assert "teky auth gmail" in result["blocked"]
     [note] = await db.scalars(

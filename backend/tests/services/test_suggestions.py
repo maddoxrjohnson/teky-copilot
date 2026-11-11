@@ -12,6 +12,7 @@ from teky.domain.enums import ContactKind, EmailStatus, OutreachChannel
 from teky.domain.outreach import OutreachKind, OutreachStatus
 from teky.network.roles import Tier
 from teky.services.suggestions import due_for_suggestions, pick_contacts, suggested_kind
+from teky.worker import applications as application_jobs
 from teky.worker import main
 from tests.factories import make_application, make_job
 from tests.fakes import FakeQueue
@@ -120,7 +121,7 @@ async def test_the_sweep_leaves_suggestions_alone_when_turned_off(
         ),
     }
 
-    counts = await main.sweep_applications(ctx)
+    counts = await application_jobs.sweep_applications(ctx)
 
     assert counts["suggest"] == 0
     assert f"suggest:{app.id}" not in queue.jobs

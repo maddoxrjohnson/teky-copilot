@@ -5,6 +5,7 @@ import pytest
 
 from teky.config import Settings, get_settings
 from teky.db.models import ResumeVersion
+from teky.worker import applications as application_jobs
 from teky.worker import main
 from tests.resume.samples import small_master
 
@@ -31,9 +32,9 @@ async def test_tailor_hands_the_job_to_the_service(
         calls.append((sessions, app_id, kwargs))
         return version
 
-    monkeypatch.setattr(main, "tailor_application", fake_tailor)
+    monkeypatch.setattr(application_jobs, "tailor_application", fake_tailor)
 
-    assert await main.tailor(ctx, str(application_id)) == str(version.id)
+    assert await application_jobs.tailor(ctx, str(application_id)) == str(version.id)
     assert calls == [
         (
             ctx["sessionmaker"],
@@ -54,8 +55,8 @@ async def test_tailor_reports_a_failed_tailoring(
     async def gives_up(*_: object, **__: object) -> None:
         return None
 
-    monkeypatch.setattr(main, "tailor_application", gives_up)
-    assert await main.tailor(worker_ctx(settings), str(uuid.uuid4())) is None
+    monkeypatch.setattr(application_jobs, "tailor_application", gives_up)
+    assert await application_jobs.tailor(worker_ctx(settings), str(uuid.uuid4())) is None
 
 
 def test_tailor_is_registered_without_a_kept_result_and_outlasts_the_deadline() -> None:

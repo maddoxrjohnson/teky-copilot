@@ -13,7 +13,11 @@ from teky.ingest.gmail import GmailAuthError
 from teky.ingest.tokens import TokenStoreError
 from teky.services.notifications import DispatchReport, batch_window
 from teky.services.outreach import TrackReport, tracking
-from teky.worker import main
+from teky.worker import applications as application_jobs
+from teky.worker import base as worker_base
+from teky.worker import discovery as discovery_jobs
+from teky.worker import notifications as notification_jobs
+from teky.worker import outreach as outreach_jobs
 
 pytestmark = pytest.mark.db
 
@@ -25,7 +29,8 @@ NOTIFIER = object()
 def fresh_log(monkeypatch: pytest.MonkeyPatch) -> None:
     # configure_logging caches the worker's logger on first use, which hides it from
     # capture_logs() once another test has set logging up again.
-    monkeypatch.setattr(main, "log", structlog.get_logger())
+    for jobs in (worker_base, application_jobs, outreach_jobs, discovery_jobs):
+        monkeypatch.setattr(jobs, "log", structlog.get_logger())
 
 
 @pytest.fixture
@@ -61,7 +66,7 @@ class Steps:
 
         self.monkeypatch.setattr(target, name, run)
 
-    def opens(self, name: str, opened: Any) -> None:
+    def opens(self, target: Any, name: str, opened: Any) -> None:
         @asynccontextmanager
         async def cm(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
             self.calls.append(name)
@@ -69,7 +74,7 @@ class Steps:
                 raise opened
             yield opened
 
-        self.monkeypatch.setattr(main, name, cm)
+        self.monkeypatch.setattr(target, name, cm)
 
 
 @pytest.fixture
@@ -81,7 +86,7 @@ def _tracking(steps: Steps) -> None:
     steps.stub(tracking, "recover_stuck_sends", ["a"])
     steps.stub(tracking, "schedule_approved", ["a", "b"])
     steps.stub(tracking, "draft_due_check_ins", ["a", "b", "c"])
-    steps.opens("open_gmail", GMAIL)
+    steps.opens(worker_base, "open_gmail", GMAIL)
     steps.stub(
         tracking,
         "track_replies",
@@ -96,7 +101,7 @@ BEFORE_GMAIL = ["recover_stuck_sends", "schedule_approved", "draft_due_check_ins
 async def test_tracking_reports_what_each_step_did(ctx: dict[str, Any], steps: Steps) -> None:
     _tracking(steps)
 
-    counts = await main.track_outreach(ctx)
+    counts = await outreach_jobs.track_outreach(ctx)
 
     assert counts == {
         "recovered": 1,
@@ -125,12 +130,12 @@ async def test_tracking_without_gmail_stops_before_follow_ups(
 ) -> None:
     _tracking(steps)
     if fails == "opening":
-        steps.opens("open_gmail", error)
+        steps.opens(worker_base, "open_gmail", error)
     else:
         steps.stub(tracking, "track_replies", error)
 
     with structlog.testing.capture_logs() as logs:
-        counts = await main.track_outreach(ctx)
+        counts = await outreach_jobs.track_outreach(ctx)
 
     # Follow-ups wait: without the replies read, one could go to someone who already answered.
     assert counts == {"recovered": 1, "scheduled": 2, "check_ins": 3}
@@ -145,16 +150,16 @@ async def test_tracking_lets_other_errors_through(ctx: dict[str, Any], steps: St
     steps.stub(tracking, "track_replies", RuntimeError("boom"))
 
     with pytest.raises(RuntimeError, match="boom"):
-        await main.track_outreach(ctx)
+        await outreach_jobs.track_outreach(ctx)
 
     assert "draft_due_follow_ups" not in steps.calls
 
 
 def _notifying(steps: Steps, *, due: bool = True, notifier: Any = NOTIFIER) -> None:
-    steps.stub(main, "has_due", due)
-    steps.opens("open_notifier", notifier)
+    steps.stub(notification_jobs, "has_due", due)
+    steps.opens(notification_jobs, "open_notifier", notifier)
     steps.stub(
-        main.notifications,
+        notification_jobs.notifications,
         "dispatch_notifications",
         DispatchReport(sent=3, retrying=2, failed=1, emails=4),
     )
@@ -164,7 +169,7 @@ async def test_notifications_report_what_was_sent(ctx: dict[str, Any], steps: St
     settings = ctx["settings"].model_copy(update={"notify_batch_minutes": 7})
     _notifying(steps)
 
-    result = await main.dispatch_notifications({**ctx, "settings": settings})
+    result = await notification_jobs.dispatch_notifications({**ctx, "settings": settings})
 
     assert result == {"sent": 3, "retrying": 2, "failed": 1}
     assert steps.calls == ["has_due", "open_notifier", "dispatch_notifications"]
@@ -177,7 +182,7 @@ async def test_notifications_report_what_was_sent(ctx: dict[str, Any], steps: St
 async def test_nothing_due_never_opens_a_notifier(ctx: dict[str, Any], steps: Steps) -> None:
     _notifying(steps, due=False)
 
-    assert await main.dispatch_notifications(ctx) == {}
+    assert await notification_jobs.dispatch_notifications(ctx) == {}
     assert steps.calls == ["has_due"]
 
 
@@ -186,7 +191,7 @@ async def test_no_way_to_send_leaves_notifications_waiting(
 ) -> None:
     _notifying(steps, notifier=None)
 
-    assert await main.dispatch_notifications(ctx) == {}
+    assert await notification_jobs.dispatch_notifications(ctx) == {}
     assert steps.calls == ["has_due", "open_notifier"]
 
 
@@ -194,9 +199,9 @@ async def test_no_way_to_send_leaves_notifications_waiting(
 async def test_digest_is_scheduled_in_the_users_timezone(
     ctx: dict[str, Any], steps: Steps, queued: bool
 ) -> None:
-    steps.stub(main, "schedule_digest", queued)
+    steps.stub(notification_jobs, "schedule_digest", queued)
 
-    assert await main.daily_digest(ctx) is queued
+    assert await notification_jobs.daily_digest(ctx) is queued
 
     assert steps.args["schedule_digest"] == (ctx["sessionmaker"],)
     assert steps.kwargs["schedule_digest"] == {
@@ -207,17 +212,17 @@ async def test_digest_is_scheduled_in_the_users_timezone(
 
 async def test_digest_without_preferences_goes_by_utc(ctx: dict[str, Any], steps: Steps) -> None:
     settings = ctx["settings"].model_copy(update={"preferences_path": REPO_ROOT / "nope.yaml"})
-    steps.stub(main, "schedule_digest", True)
+    steps.stub(notification_jobs, "schedule_digest", True)
 
-    assert await main.daily_digest({**ctx, "settings": settings}) is True
+    assert await notification_jobs.daily_digest({**ctx, "settings": settings}) is True
 
     assert steps.kwargs["schedule_digest"]["zone"] == ZoneInfo("UTC")
 
 
 def _confirming(steps: Steps, *, awaiting: bool = True) -> None:
-    steps.stub(main.confirmations, "awaiting_confirmation", awaiting)
-    steps.opens("open_gmail", GMAIL)
-    steps.stub(main.confirmations, "confirm_by_email", ["app-1", "app-2"])
+    steps.stub(application_jobs.confirmations, "awaiting_confirmation", awaiting)
+    steps.opens(worker_base, "open_gmail", GMAIL)
+    steps.stub(application_jobs.confirmations, "confirm_by_email", ["app-1", "app-2"])
 
 
 async def test_confirming_counts_the_applications_an_email_confirmed(
@@ -225,7 +230,7 @@ async def test_confirming_counts_the_applications_an_email_confirmed(
 ) -> None:
     _confirming(steps)
 
-    assert await main.confirm_applications(ctx) == 2
+    assert await application_jobs.confirm_applications(ctx) == 2
 
     assert steps.calls == ["awaiting_confirmation", "open_gmail", "confirm_by_email"]
     assert steps.args["confirm_by_email"] == (ctx["sessionmaker"], GMAIL)
@@ -236,7 +241,7 @@ async def test_nothing_awaiting_confirmation_never_opens_gmail(
 ) -> None:
     _confirming(steps, awaiting=False)
 
-    assert await main.confirm_applications(ctx) == 0
+    assert await application_jobs.confirm_applications(ctx) == 0
     assert steps.calls == ["awaiting_confirmation"]
 
 
@@ -244,16 +249,16 @@ async def test_demo_confirms_nothing(ctx: dict[str, Any], steps: Steps) -> None:
     _confirming(steps)
     demo = ctx["settings"].model_copy(update={"demo": True})
 
-    assert await main.confirm_applications({**ctx, "settings": demo}) == 0
+    assert await application_jobs.confirm_applications({**ctx, "settings": demo}) == 0
     assert steps.calls == []
 
 
 def _open_fails(steps: Steps, error: Exception) -> None:
-    steps.opens("open_gmail", error)
+    steps.opens(worker_base, "open_gmail", error)
 
 
 def _read_fails(steps: Steps, error: Exception) -> None:
-    steps.stub(main.confirmations, "confirm_by_email", error)
+    steps.stub(application_jobs.confirmations, "confirm_by_email", error)
 
 
 @pytest.mark.parametrize("error", [GmailAuthError("no token"), TokenStoreError("no key")])
@@ -265,7 +270,7 @@ async def test_confirming_without_gmail_confirms_nothing(
     fail(steps, error)
 
     with structlog.testing.capture_logs() as logs:
-        assert await main.confirm_applications(ctx) == 0
+        assert await application_jobs.confirm_applications(ctx) == 0
 
     assert logs == [
         {"event": "worker.confirm_gmail_unavailable", "log_level": "error", "error": str(error)}

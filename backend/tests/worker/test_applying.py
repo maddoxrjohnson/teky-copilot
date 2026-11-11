@@ -14,6 +14,7 @@ from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel
 from teky.services import applying
+from teky.worker import applications as application_jobs
 from teky.worker import main
 from tests.factories import make_application
 from tests.fakes import FakeQueue
@@ -40,9 +41,9 @@ def test_notifications_go_out_every_minute_and_the_digest_hourly() -> None:
 
 async def test_submit_does_nothing_without_preferences(settings: Settings) -> None:
     ctx = {"settings": settings.model_copy(update={"preferences_path": REPO_ROOT / "nope.yaml"})}
-    assert await main.submit_application(ctx, "00000000-0000-0000-0000-000000000000") == (
-        "not_configured"
-    )
+    assert await application_jobs.submit_application(
+        ctx, "00000000-0000-0000-0000-000000000000"
+    ) == ("not_configured")
 
 
 @pytest.mark.db
@@ -72,7 +73,7 @@ async def test_the_sweep_queues_lost_work_and_hands_stuck_submits_to_a_person(
         ),
     }
 
-    assert await main.sweep_applications(ctx) == {
+    assert await application_jobs.sweep_applications(ctx) == {
         "prepare": 1,
         "submit": 1,
         "suggest": 2,
@@ -100,7 +101,7 @@ async def test_a_skipped_submit_never_starts_a_browser(
         launched.append(settings)
         raise AssertionError("no browser for a submit with nothing to do")
 
-    monkeypatch.setattr(main, "open_browser", open_browser)
+    monkeypatch.setattr(application_jobs, "open_browser", open_browser)
     app = await make_application(db, status=ApplicationStatus.TAILORED)
     ctx = {
         "settings": settings.model_copy(
@@ -111,7 +112,7 @@ async def test_a_skipped_submit_never_starts_a_browser(
         ),
     }
 
-    assert await main.submit_application(ctx, str(app.id)) == "skipped"
+    assert await application_jobs.submit_application(ctx, str(app.id)) == "skipped"
     assert launched == []
 
 
@@ -139,15 +140,15 @@ async def test_a_hand_off_window_is_sized_by_the_users_screen(
     async def nothing(_: Any) -> None:
         return None
 
-    monkeypatch.setattr(main.windows_chrome, "available", lambda: windows_chrome)
-    monkeypatch.setattr(main.windows_chrome, "windows_chrome", browser)
-    monkeypatch.setattr(main, "async_playwright", browser)
-    monkeypatch.setattr(main, "open_browser", browser)
-    monkeypatch.setattr(main, "has_display", lambda: True)
-    monkeypatch.setattr(main, "application_session", session)
-    monkeypatch.setattr(main, "hide_window", nothing)
-    monkeypatch.setattr(main.applying, "hand_off", hand_off)
+    monkeypatch.setattr(application_jobs.windows_chrome, "available", lambda: windows_chrome)
+    monkeypatch.setattr(application_jobs.windows_chrome, "windows_chrome", browser)
+    monkeypatch.setattr(application_jobs, "async_playwright", browser)
+    monkeypatch.setattr(application_jobs, "open_browser", browser)
+    monkeypatch.setattr(application_jobs, "has_display", lambda: True)
+    monkeypatch.setattr(application_jobs, "application_session", session)
+    monkeypatch.setattr(application_jobs, "hide_window", nothing)
+    monkeypatch.setattr(application_jobs.applying, "hand_off", hand_off)
     ctx = {"settings": settings, "sessionmaker": None}
 
-    assert await main.handoff_application(ctx, str(uuid.uuid4())) == "closed"
+    assert await application_jobs.handoff_application(ctx, str(uuid.uuid4())) == "closed"
     assert sessions == [{"trace": False, "shown": True}]

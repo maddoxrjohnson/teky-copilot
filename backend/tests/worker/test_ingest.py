@@ -17,6 +17,8 @@ from teky.ingest.gmail import GmailAuthError
 from teky.llm.fake import FakeLLM
 from teky.services.ingestion import IngestionReport
 from teky.services.scoring import FitScore
+from teky.worker import base as worker_base
+from teky.worker import discovery as discovery_jobs
 from teky.worker import main
 from tests.factories import make_job
 from tests.fakes import FakeQueue
@@ -50,11 +52,11 @@ async def test_scheduled_runs_start_after_a_jitter(
         ran.append(ctx)
         return {}
 
-    monkeypatch.setattr(main.asyncio, "sleep", fake_sleep)
-    monkeypatch.setattr(main, "ingest_now", fake_now)
+    monkeypatch.setattr(discovery_jobs.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(discovery_jobs, "ingest_now", fake_now)
     ctx = {"settings": settings.model_copy(update={"ingest_jitter_seconds": 90.0})}
 
-    await main.ingest(ctx)
+    await discovery_jobs.ingest(ctx)
 
     assert len(slept) == 1
     assert 0 <= slept[0] <= 90.0
@@ -71,7 +73,7 @@ async def test_missing_preferences_are_recorded_as_a_failed_run(
         "master": small_master(),
     }
 
-    payload = await main.ingest_now(ctx)
+    payload = await discovery_jobs.ingest_now(ctx)
 
     assert payload["status"] == "failed"
     assert "copy preferences.example.yaml" in payload["errors"][0]
@@ -104,8 +106,8 @@ async def test_rescore_job_does_nothing_without_preferences(
     ctx = {"settings": settings.model_copy(update={"preferences_path": tmp_path / "nope.yaml"})}
     # Not capture_logs(): configure_logging caches the logger on first use, which hides it there.
     cap = structlog.testing.CapturingLogger()
-    monkeypatch.setattr(main, "log", cap)
-    assert await main.rescore_job(ctx, str(uuid.uuid4())) == {}
+    monkeypatch.setattr(worker_base, "log", cap)
+    assert await discovery_jobs.rescore_job(ctx, str(uuid.uuid4())) == {}
     [entry] = cap.calls
     assert (entry.method_name, entry.args) == ("error", ("worker.rescore_not_configured",))
     assert entry.kwargs["error"]
@@ -123,7 +125,7 @@ async def test_a_disconnected_gmail_does_not_stop_pending_jobs_being_scored(
         raise GmailAuthError("token expired")
         yield
 
-    monkeypatch.setattr(main, "open_gmail", lapsed)
+    monkeypatch.setattr(discovery_jobs, "open_gmail", lapsed)
     async with committed() as session, session.begin():
         await make_job(session, "Platform Engineer")
     prefs = tmp_path / "preferences.yaml"
@@ -142,8 +144,8 @@ async def test_a_disconnected_gmail_does_not_stop_pending_jobs_being_scored(
 
     # Not capture_logs(): configure_logging caches the logger on first use, which hides it there.
     cap = structlog.testing.CapturingLogger()
-    monkeypatch.setattr(main, "log", cap)
-    payload = await main.ingest_now(ctx)
+    monkeypatch.setattr(discovery_jobs, "log", cap)
+    payload = await discovery_jobs.ingest_now(ctx)
     await http.aclose()
 
     assert payload["status"] == "finished"

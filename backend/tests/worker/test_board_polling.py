@@ -14,6 +14,7 @@ from teky.db.models import Company
 from teky.llm.fake import FakeLLM
 from teky.services import watchlist
 from teky.services.jobs import upsert_company
+from teky.worker import discovery as discovery_jobs
 from teky.worker import main
 from tests.api.test_watchlist import mock_greenhouse_board
 
@@ -50,7 +51,7 @@ async def test_adzuna_without_a_key_does_nothing(settings: Settings, tmp_path: P
         )
     }
 
-    assert await main.poll_adzuna(ctx) == {}
+    assert await discovery_jobs.poll_adzuna(ctx) == {}
 
 
 async def test_adzuna_is_skipped_in_demo_mode_and_when_polling_is_off(
@@ -62,9 +63,14 @@ async def test_adzuna_is_skipped_in_demo_mode_and_when_polling_is_off(
         update={"adzuna_app_id": "app-id", "adzuna_app_key": SecretStr("app-key")}
     )
 
-    assert await main.poll_adzuna({"settings": keyed.model_copy(update={"demo": True})}) == {}
     assert (
-        await main.poll_adzuna({"settings": keyed.model_copy(update={"preferences_path": prefs})})
+        await discovery_jobs.poll_adzuna({"settings": keyed.model_copy(update={"demo": True})})
+        == {}
+    )
+    assert (
+        await discovery_jobs.poll_adzuna(
+            {"settings": keyed.model_copy(update={"preferences_path": prefs})}
+        )
         == {}
     )
 
@@ -79,14 +85,14 @@ async def test_board_search_without_a_brave_key_does_nothing(
         "settings": settings.model_copy(update={"preferences_path": prefs, "brave_api_key": None})
     }
 
-    assert await main.search_boards(ctx) == {}
+    assert await discovery_jobs.search_boards(ctx) == {}
 
 
 async def test_polling_is_skipped_in_demo_mode(settings: Settings) -> None:
     # No session maker in the context: touching the database would fail.
     ctx = {"settings": settings.model_copy(update={"demo": True})}
 
-    assert await main.poll_boards(ctx) == {}
+    assert await discovery_jobs.poll_boards(ctx) == {}
 
 
 async def test_polling_is_skipped_when_turned_off(settings: Settings, tmp_path: Path) -> None:
@@ -94,7 +100,7 @@ async def test_polling_is_skipped_when_turned_off(settings: Settings, tmp_path: 
     prefs.write_text("titles: [Analyst]\ndiscovery:\n  poll_boards: false\n")
     ctx = {"settings": settings.model_copy(update={"preferences_path": prefs})}
 
-    assert await main.poll_boards(ctx) == {}
+    assert await discovery_jobs.poll_boards(ctx) == {}
 
 
 @pytest.mark.db
@@ -124,7 +130,7 @@ async def test_preference_companies_are_added_before_polling(
     async with main.create_http_client(fast) as http:
         ctx = {"settings": fast, "sessionmaker": committed, "http": http, "llm": FakeLLM()}
 
-        result = await main.poll_boards(ctx)
+        result = await discovery_jobs.poll_boards(ctx)
 
     assert result["boards"] == 1
     async with committed() as session:
@@ -171,7 +177,7 @@ async def test_bad_preference_entry_does_not_stop_polling(
     async with main.create_http_client(fast) as http:
         ctx = {"settings": fast, "sessionmaker": committed, "http": http, "llm": FakeLLM()}
 
-        result = await main.poll_boards(ctx)
+        result = await discovery_jobs.poll_boards(ctx)
 
     assert result["boards"] == 1
     async with committed() as session:
@@ -212,8 +218,8 @@ def polled(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         return {"new": 0}
 
     monkeypatch.setattr(watchlist, "sync_preference_companies", sync)
-    monkeypatch.setattr(main.board_polling, "poll_due_boards", boards)
-    monkeypatch.setattr(main.adzuna, "ingest", feed)
+    monkeypatch.setattr(discovery_jobs.board_polling, "poll_due_boards", boards)
+    monkeypatch.setattr(discovery_jobs.adzuna, "ingest", feed)
     return calls
 
 
@@ -226,8 +232,8 @@ def _slot(minutes_ago: int, name: str) -> str:
 @pytest.mark.parametrize(
     ("job", "key", "ran"),
     [
-        (main.poll_boards, Lock.POLL_BOARDS, ["sync", "boards"]),
-        (main.poll_adzuna, Lock.POLL_ADZUNA, ["adzuna"]),
+        (discovery_jobs.poll_boards, Lock.POLL_BOARDS, ["sync", "boards"]),
+        (discovery_jobs.poll_adzuna, Lock.POLL_ADZUNA, ["adzuna"]),
     ],
 )
 async def test_a_poll_is_skipped_while_another_one_runs(
@@ -254,8 +260,8 @@ async def test_a_poll_is_skipped_while_another_one_runs(
 @pytest.mark.parametrize(
     ("job", "name", "ran"),
     [
-        (main.poll_boards, "poll_boards", ["sync", "boards"]),
-        (main.poll_adzuna, "poll_adzuna", ["adzuna"]),
+        (discovery_jobs.poll_boards, "poll_boards", ["sync", "boards"]),
+        (discovery_jobs.poll_adzuna, "poll_adzuna", ["adzuna"]),
     ],
 )
 async def test_a_catch_up_slot_from_long_ago_is_skipped(

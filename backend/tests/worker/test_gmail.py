@@ -10,7 +10,9 @@ from teky.db.models import Notification, OAuthCredential
 from teky.domain.enums import NotificationKind
 from teky.ingest.gmail import PROVIDER
 from teky.ingest.tokens import TokenCipher, save_token
+from teky.worker import applications as application_jobs
 from teky.worker import main
+from teky.worker import notifications as notification_jobs
 
 
 def test_the_expiry_reminder_is_checked_hourly() -> None:
@@ -30,8 +32,12 @@ async def test_the_worker_queues_the_reminder_but_not_in_a_demo(
         await session.execute(update(OAuthCredential).values(connected_at=almost))
 
     demo = keyed.model_copy(update={"demo": True})
-    assert not await main.remind_gmail_expiry({"settings": demo, "sessionmaker": committed})
-    assert await main.remind_gmail_expiry({"settings": keyed, "sessionmaker": committed})
+    assert not await notification_jobs.remind_gmail_expiry(
+        {"settings": demo, "sessionmaker": committed}
+    )
+    assert await notification_jobs.remind_gmail_expiry(
+        {"settings": keyed, "sessionmaker": committed}
+    )
 
     async with committed() as session:
         kinds = list(await session.scalars(select(Notification.kind)))
@@ -50,4 +56,4 @@ async def test_outside_applications_are_looked_for_hourly_unless_gmail_is_unavai
     demo = keyed.model_copy(update={"demo": True})
     for unavailable in (demo, keyed):
         ctx = {"settings": unavailable, "sessionmaker": committed, "llm": None}
-        assert await main.import_outside_applications(ctx) == 0
+        assert await application_jobs.import_outside_applications(ctx) == 0

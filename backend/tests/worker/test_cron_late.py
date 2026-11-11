@@ -15,7 +15,12 @@ from teky.services import watchlist
 from teky.services.ingestion import IngestionReport
 from teky.services.notifications import DispatchReport
 from teky.services.outreach import SendReport, TrackReport, tracking
+from teky.worker import applications as application_jobs
+from teky.worker import base as worker_base
+from teky.worker import discovery as discovery_jobs
 from teky.worker import main
+from teky.worker import notifications as notification_jobs
+from teky.worker import outreach as outreach_jobs
 
 
 @dataclass(frozen=True)
@@ -76,7 +81,8 @@ def test_every_cron_has_a_lateness_rule() -> None:
 def fresh_log(monkeypatch: pytest.MonkeyPatch) -> None:
     # configure_logging caches the worker's logger on first use, which hides it from
     # capture_logs() once another test has set logging up again.
-    monkeypatch.setattr(main, "log", structlog.get_logger())
+    for jobs in (worker_base, application_jobs, outreach_jobs, discovery_jobs):
+        monkeypatch.setattr(jobs, "log", structlog.get_logger())
 
 
 @pytest.fixture
@@ -122,37 +128,38 @@ def worked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         yield object()
 
     steps: list[tuple[Any, str, Any]] = [
-        (main.asyncio, "sleep", None),
-        (main, "ingest_now", {}),
-        (main, "run_ingestion", IngestionReport()),
-        (main.applying, "recover_stuck_submits", []),
-        (main.applying, "due_for_prepare", []),
-        (main.applying, "due_for_submit", []),
-        (main.suggestions, "due_for_suggestions", []),
-        (main, "has_due", True),
-        (main.notifications, "dispatch_notifications", DispatchReport()),
-        (main, "schedule_digest", True),
-        (main.outreach, "send_due_emails", SendReport()),
+        (discovery_jobs.asyncio, "sleep", None),
+        (discovery_jobs, "ingest_now", {}),
+        (discovery_jobs, "run_ingestion", IngestionReport()),
+        (application_jobs.applying, "recover_stuck_submits", []),
+        (application_jobs.applying, "due_for_prepare", []),
+        (application_jobs.applying, "due_for_submit", []),
+        (outreach_jobs.suggestions, "due_for_suggestions", []),
+        (notification_jobs, "has_due", True),
+        (notification_jobs.notifications, "dispatch_notifications", DispatchReport()),
+        (notification_jobs, "schedule_digest", True),
+        (outreach_jobs.outreach, "send_due_emails", SendReport()),
         (tracking, "recover_stuck_sends", []),
         (tracking, "schedule_approved", []),
         (tracking, "draft_due_check_ins", []),
         (tracking, "track_replies", TrackReport()),
         (tracking, "draft_due_follow_ups", []),
-        (main, "queue_expiry_reminder", True),
-        (main.confirmations, "awaiting_confirmation", True),
-        (main.confirmations, "confirm_by_email", []),
-        (main.outside_applications, "import_from_email", []),
+        (notification_jobs, "queue_expiry_reminder", True),
+        (application_jobs.confirmations, "awaiting_confirmation", True),
+        (application_jobs.confirmations, "confirm_by_email", []),
+        (application_jobs.outside_applications, "import_from_email", []),
         (watchlist, "sync_preference_companies", None),
-        (main.board_polling, "poll_due_boards", []),
-        (main.adzuna, "ingest", {"new": 0}),
+        (discovery_jobs.board_polling, "poll_due_boards", []),
+        (discovery_jobs.adzuna, "ingest", {"new": 0}),
         (watchlist, "known_boards", set()),
         (watchlist, "find_boards", []),
         (watchlist, "watch_searched_boards", 0),
     ]
     for target, name, result in steps:
         monkeypatch.setattr(target, name, step(name, result))
-    monkeypatch.setattr(main, "open_gmail", opened)
-    monkeypatch.setattr(main, "open_notifier", opened)
+    for jobs in (worker_base, outreach_jobs, discovery_jobs):
+        monkeypatch.setattr(jobs, "open_gmail", opened)
+    monkeypatch.setattr(notification_jobs, "open_notifier", opened)
     return calls
 
 
