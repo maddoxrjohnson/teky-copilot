@@ -29,6 +29,7 @@ from teky.services.applying.types import (
     OpenWorkspace,
     VerifySource,
     WrongChannel,
+    _Run,
 )
 from teky.services.events import record_event
 
@@ -62,19 +63,17 @@ async def prepare_application(
             return None
         earlier = await _human_answers(session, app.id)
 
+    run = _Run(
+        settings=settings,
+        open_workspace=open_workspace,
+        adapter_for=adapter_for,
+        master=master,
+        llm=llm,
+        verify_source=verify_source,
+    )
     try:
         async with asyncio.timeout(settings.apply_deadline):
-            prepared = await _fill_form(
-                application_id,
-                target,
-                settings=settings,
-                master=master,
-                llm=llm,
-                open_workspace=open_workspace,
-                adapter_for=adapter_for,
-                verify_source=verify_source,
-                earlier=earlier,
-            )
+            prepared = await _fill_form(application_id, target, run, earlier=earlier)
     except Exception as exc:
         log.exception("apply.prepare_crashed", application_id=str(application_id))
         reason = (

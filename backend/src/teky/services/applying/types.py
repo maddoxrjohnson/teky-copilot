@@ -1,6 +1,7 @@
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -10,8 +11,11 @@ from playwright.async_api import Page
 
 from teky.apply.adapters.base import Adapter
 from teky.apply.profile import Schema
+from teky.config import Settings
 from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
+from teky.llm.base import LLM
+from teky.resume.models import MasterResume
 
 # A form can be (re)prepared from these; the stale form of one in review is replaced.
 PREPARABLE = frozenset(
@@ -55,6 +59,19 @@ VerifySource = Callable[[str, datetime], Awaitable[str | None]]
 
 
 AdapterFor = Callable[[str], Adapter]
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Run:
+    """What a prepare or submit run hands down to the steps that do the work."""
+
+    settings: Settings
+    open_workspace: OpenWorkspace
+    adapter_for: AdapterFor
+    master: MasterResume | None = None
+    llm: LLM | None = None
+    code_source: CodeSource | None = None
+    verify_source: VerifySource | None = None
 
 
 class WrongChannel(Exception):

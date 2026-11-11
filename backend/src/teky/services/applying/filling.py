@@ -26,14 +26,11 @@ from teky.apply.sheet import (
     AnswerSheet,
     Unanswered,
 )
-from teky.config import Settings
 from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
-from teky.llm.base import LLM
-from teky.resume.models import MasterResume
 from teky.services.applying.prepared_forms import form_fields, form_sheet, get_prepared
 from teky.services.applying.target import _Target
-from teky.services.applying.types import AdapterFor, Blocker, OpenWorkspace, VerifySource
+from teky.services.applying.types import Blocker, VerifySource, _Run
 from teky.services.workflow import transition_application
 
 log = structlog.get_logger()
@@ -102,20 +99,15 @@ class _Step:
 async def _fill_form(
     application_id: uuid.UUID,
     target: _Target,
+    run: _Run,
     *,
-    settings: Settings,
-    master: MasterResume | None,
-    llm: LLM | None,
-    open_workspace: OpenWorkspace,
-    adapter_for: AdapterFor,
-    verify_source: VerifySource | None,
     earlier: dict[str, tuple[FormField, Answer]],
 ) -> _Prepared:
-    profile = load_profile(settings.profile_path)
-    adapter = adapter_for(target.url)
-    async with open_workspace(application_id) as workspace:
+    profile = load_profile(run.settings.profile_path)
+    adapter = run.adapter_for(target.url)
+    async with run.open_workspace(application_id) as workspace:
         page = workspace.page
-        await _open(adapter, page, target.url, verify_source)
+        await _open(adapter, page, target.url, run.verify_source)
         blockers = await _detected(adapter, page)
         # Past a login wall or a CAPTCHA the form isn't the real one yet, if there is one at all.
         reached = not blockers
@@ -127,9 +119,7 @@ async def _fill_form(
                     page,
                     profile,
                     target,
-                    settings=settings,
-                    master=master,
-                    llm=llm,
+                    run,
                     earlier=earlier,
                 )
             except StepError as exc:
@@ -165,10 +155,8 @@ async def _prepare_step(
     page: Page,
     profile: Profile,
     target: _Target,
+    run: _Run,
     *,
-    settings: Settings,
-    master: MasterResume | None,
-    llm: LLM | None,
     earlier: dict[str, tuple[FormField, Answer]],
 ) -> _Step:
     """Answer and fill what's on screen: the whole form, or one page of a paged one."""
@@ -177,17 +165,17 @@ async def _prepare_step(
         mapped = await map_answers(
             fields,
             profile,
-            master=master,
+            master=run.master,
             documents=target.documents,
             job=target.job,
-            llm=llm,
-            model=settings.llm_model_smart,
+            llm=run.llm,
+            model=run.settings.llm_model_smart,
         )
         return _with_kept_and_earlier(fields, mapped, adapter, earlier)
 
     # Sections that start empty, like Workday's Work Experience, get an entry for each the resume
     # has before anything is read; one left short is never passed over in silence.
-    short = await adapter.add_entries(page, wanted(profile, master))
+    short = await adapter.add_entries(page, wanted(profile, run.master))
     sheet = AnswerSheet(answers=[], unanswered=[])
 
     async def fill(batch: list[FormField]) -> tuple[list[FormField], FillReport]:
@@ -203,7 +191,7 @@ async def _prepare_step(
     verdict = decide(
         fields,
         sheet,
-        min_confidence=settings.apply_min_confidence,
+        min_confidence=run.settings.apply_min_confidence,
         failed_uploads=report.failed_uploads,
     )
     blockers = [

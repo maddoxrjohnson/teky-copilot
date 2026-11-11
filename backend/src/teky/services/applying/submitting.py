@@ -39,6 +39,7 @@ from teky.services.applying.types import (
     OpenWorkspace,
     SubmitOutcome,
     VerifySource,
+    _Run,
     already_clicked,
 )
 from teky.services.events import record_event
@@ -148,6 +149,13 @@ async def submit_application(
         sheet = form_sheet(form)
         target = await _target(session, app, settings)
 
+    run = _Run(
+        settings=settings,
+        open_workspace=open_workspace,
+        adapter_for=adapter_for,
+        code_source=code_source,
+        verify_source=verify_source,
+    )
     try:
         async with asyncio.timeout(settings.apply_deadline):
             return await _refill_and_submit(
@@ -156,11 +164,7 @@ async def submit_application(
                 target,
                 fields,
                 sheet,
-                settings=settings,
-                open_workspace=open_workspace,
-                adapter_for=adapter_for,
-                code_source=code_source,
-                verify_source=verify_source,
+                run=run,
             )
     except asyncio.CancelledError:
         # The worker cancels a job past its timeout or on shutdown. Left in submitting, the
@@ -225,21 +229,17 @@ async def _refill_and_submit(
     fields: list[FormField],
     sheet: AnswerSheet,
     *,
-    settings: Settings,
-    open_workspace: OpenWorkspace,
-    adapter_for: AdapterFor,
-    code_source: CodeSource | None,
-    verify_source: VerifySource | None,
+    run: _Run,
 ) -> SubmitOutcome:
-    adapter = adapter_for(target.url)
-    async with open_workspace(application_id) as workspace:
+    adapter = run.adapter_for(target.url)
+    async with run.open_workspace(application_id) as workspace:
         page = workspace.page
-        await _open(adapter, page, target.url, verify_source)
+        await _open(adapter, page, target.url, run.verify_source)
         problems = await adapter.detect_blockers(page)
         if not problems:
             problems = await _refill(adapter, page, fields, sheet, target.documents)
         # A demo never submits, whatever was approved.
-        dry_run = settings.demo or (settings.apply_dry_run and not target.live)
+        dry_run = run.settings.demo or (run.settings.apply_dry_run and not target.live)
         if problems or dry_run:
             shot = await workspace.screenshot("dry-run" if not problems else "refill")
             reason = "; ".join(problems) if problems else DRY_RUN_REASON
@@ -256,9 +256,9 @@ async def _refill_and_submit(
             return SubmitOutcome.SKIPPED
         clicked_at = datetime.now(UTC)
         result = await adapter.submit(page)
-        if result.blocker == CODE_REQUESTED and code_source is not None:
+        if result.blocker == CODE_REQUESTED and run.code_source is not None:
             # The applicant's own inbox, for an application they approved to go in.
-            code = await code_source(target.job.company, clicked_at)
+            code = await run.code_source(target.job.company, clicked_at)
             if code is not None:
                 # The resubmit's request carries the code too.
                 async with workspace.untraced(code):
