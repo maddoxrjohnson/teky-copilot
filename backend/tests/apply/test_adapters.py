@@ -975,6 +975,34 @@ async def test_greenhouse_reads_back_its_newer_widgets(page: Page) -> None:
     assert current["How do you identify?"] == ["White"]
 
 
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("listed", "read"),
+    [
+        (
+            '<div data-automation-id="file-upload-item">'
+            '<span data-automation-id="file-upload-item-name">Jordan Rivera Resume.pdf</span>'
+            " Successfully Uploaded</div>",
+            "Jordan Rivera Resume.pdf",
+        ),
+        # An older list with no name element of its own.
+        (
+            '<div data-automation-id="file-upload-successful">Jordan Rivera Resume.pdf</div>',
+            "Jordan Rivera Resume.pdf",
+        ),
+        ('<div data-automation-id="file-upload-item-name"> </div>', None),
+        ("", None),
+    ],
+)
+async def test_workday_reads_an_upload_back_from_its_list(
+    page: Page, listed: str, read: str | None
+) -> None:
+    await page.set_content(f'<input type="file" id="resume">{listed}')
+    resume = FormField(key="#resume", label="Resume/CV", kind="file")
+
+    assert await WorkdayAdapter(pace=no_pause)._read_back(page, resume, None) == read
+
+
 def test_one_choice_in_a_multi_select_matches_its_answer() -> None:
     race = FormField(key="#race", label="How do you identify?", kind="combobox", options=[])
     assert same_value(race, "White", ["White"])
