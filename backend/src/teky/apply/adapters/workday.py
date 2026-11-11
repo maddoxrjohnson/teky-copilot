@@ -787,14 +787,12 @@ class WorkdayAdapter(GenericAdapter):
     ) -> str | list[str] | None:
         if field.kind == "date" and await self._split_date(page, field):
             return _padded(current) if isinstance(current, str) else None
-        if field.kind == "file" and current is None:
-            # Workday empties the input once the file is up and lists it by name instead.
-            shown = page.locator(_UPLOADED_NAME)
-            if not await shown.count():
-                shown = page.locator(_UPLOADED)
-            if await shown.count():
-                return clean(await shown.first.inner_text()) or None
         return await super()._read_back(page, field, current)
+
+    async def _upload_name(self, page: Page, field: FormField) -> Locator:
+        # Workday empties the input once the file is up and lists it by name instead.
+        shown = page.locator(_UPLOADED_NAME)
+        return shown if await shown.count() else page.locator(_UPLOADED)
 
     async def _attach(self, page: Page, field: FormField, path: Path) -> str:
         # A draft from an earlier visit keeps its upload; a second copy would sit beside it.
