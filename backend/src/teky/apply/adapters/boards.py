@@ -5,14 +5,10 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
 
-from teky.apply.adapters.base import TEXT_KINDS, FillError
+from teky.apply.adapters.base import TEXT_KINDS, FillError, host
 from teky.apply.adapters.generic import CLOSED_POSTING, GenericAdapter
 from teky.apply.form import SUBMITS_JS, FormField, clean
 from teky.apply.sheet import Answer, Documents, pick_option
-
-
-def _host(url: str) -> str:
-    return (urlsplit(url).hostname or "").lower()
 
 
 def _with_last_segment(url: str, segment: str) -> str:
@@ -35,8 +31,8 @@ class GreenhouseAdapter(GenericAdapter):
 
     @classmethod
     def matches(cls, url: str) -> bool:
-        host = _host(url)
-        return host == "greenhouse.io" or host.endswith(".greenhouse.io")
+        name = host(url)
+        return name == "greenhouse.io" or name.endswith(".greenhouse.io")
 
     async def open(self, page: Page, url: str) -> None:
         await super().open(page, url)
@@ -88,7 +84,7 @@ class LeverAdapter(GenericAdapter):
 
     @classmethod
     def matches(cls, url: str) -> bool:
-        return _host(url) in ("jobs.lever.co", "jobs.eu.lever.co")
+        return host(url) in ("jobs.lever.co", "jobs.eu.lever.co")
 
     def application_url(self, url: str) -> str:
         # The posting page only links to the form, which lives at <posting>/apply.
@@ -185,7 +181,7 @@ class AshbyAdapter(GenericAdapter):
 
     @classmethod
     def matches(cls, url: str) -> bool:
-        return _host(url) == "jobs.ashbyhq.com"
+        return host(url) == "jobs.ashbyhq.com"
 
     def application_url(self, url: str) -> str:
         # Ashby's posting page puts the form on a tab of its own, at <posting>/application.

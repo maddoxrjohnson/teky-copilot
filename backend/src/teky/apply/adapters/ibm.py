@@ -1,4 +1,3 @@
-import asyncio
 import contextlib
 import re
 from collections.abc import Collection, Mapping
@@ -12,9 +11,10 @@ from playwright._impl._api_structures import SetCookieParam
 from playwright.async_api import Cookie, Locator, Page
 from playwright.async_api import Error as PlaywrightError
 
-from teky.apply.adapters.base import EmailCheck, FillError, StepError
+from teky.apply.adapters.base import EmailCheck, FillError, host
 from teky.apply.adapters.choices import first_choice, option_for
 from teky.apply.adapters.generic import FILLABLE, GenericAdapter
+from teky.apply.adapters.waiting import moved_on, until
 from teky.apply.answers import US_STATES
 from teky.apply.browser import untraced
 from teky.apply.escalation import CONFIRMATION
@@ -159,10 +159,6 @@ class SignIns(Protocol):
     def save(self, name: str, cookies: list[Cookie]) -> None: ...
 
 
-def _host(url: str) -> str:
-    return (urlsplit(url).hostname or "").lower()
-
-
 @dataclass
 class IbmAdapter(GenericAdapter):
     """IBM's careers site. Applying needs an IBMid, which Teky reaches with the Google login
@@ -181,7 +177,7 @@ class IbmAdapter(GenericAdapter):
 
     @classmethod
     def matches(cls, url: str) -> bool:
-        return _host(url) in _HOSTS
+        return host(url) in _HOSTS
 
     def application_url(self, url: str) -> str:
         # IBMid always signs back in to careers.ibm.com; started on the Avature name, the
@@ -207,9 +203,9 @@ class IbmAdapter(GenericAdapter):
                     timeout=self.page_timeout_ms,
                 )
         await page.wait_for_load_state("load")
-        if _host(page.url) in _LOGIN_HOSTS:
+        if host(page.url) in _LOGIN_HOSTS:
             await self._sign_in(page)
-        if _host(page.url) in _HOSTS:
+        if host(page.url) in _HOSTS:
             await self._signed_in(page)
 
     async def _sign_in(self, page: Page) -> None:
@@ -221,13 +217,10 @@ class IbmAdapter(GenericAdapter):
             await self.pace()
             self._code_since = datetime.now(UTC)
             await google.first.click()
-            loop = asyncio.get_running_loop()
-            deadline = loop.time() + SIGN_IN_TIMEOUT_S
-            while loop.time() < deadline:
-                if _host(page.url) in _HOSTS or await self._code_box(page).count():
+            async for _ in until(SIGN_IN_TIMEOUT_S, every=0.5):
+                if host(page.url) in _HOSTS or await self._code_box(page).count():
                     return
                 await self._choose_email_code(page)
-                await asyncio.sleep(0.5)
 
     async def _choose_email_code(self, page: Page) -> None:
         """IBMid asks how to prove it's him; an emailed code is the one Teky can read."""
@@ -409,17 +402,14 @@ class IbmAdapter(GenericAdapter):
         # IBM fetches the list again a moment after typing stops; until then the rows shown are
         # the unfiltered ones. Read once they say what was typed, or IBM says there's nothing.
         wanted = term.casefold()
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.settle_ms / 1000
         texts: list[str] = []
-        while loop.time() < deadline:
+        async for _ in until(self.settle_ms / 1000):
             with contextlib.suppress(PlaywrightError):
                 texts = [clean(t) for t in await results.all_inner_texts()]
                 if texts and any(wanted in t.casefold() for t in texts):
                     return texts
                 if await page.locator(_SELECT2_EMPTY).count():
                     return []
-            await asyncio.sleep(0.25)
         return texts
 
     async def confirmed(self, page: Page) -> bool:
@@ -430,7 +420,7 @@ class IbmAdapter(GenericAdapter):
         return bool(CONFIRMATION.search(await page.locator("body").inner_text()))
 
     async def email_check(self, page: Page) -> EmailCheck | None:
-        if _host(page.url) != IBM_LOGIN or not await self._code_box(page).count():
+        if host(page.url) != IBM_LOGIN or not await self._code_box(page).count():
             return None
         return EmailCheck(tenant=IBM_LOGIN, since=self._code_since or datetime.now(UTC))
 
@@ -444,7 +434,7 @@ class IbmAdapter(GenericAdapter):
             await box.first.press("Enter")
             try:
                 await page.wait_for_url(
-                    lambda url: _host(url) in _HOSTS, timeout=SIGN_IN_TIMEOUT_S * 1000
+                    lambda url: host(url) in _HOSTS, timeout=SIGN_IN_TIMEOUT_S * 1000
                 )
             except PlaywrightError as exc:
                 raise FillError("IBM didn't take the emailed code") from exc
@@ -460,7 +450,7 @@ class IbmAdapter(GenericAdapter):
 
     async def detect_blockers(self, page: Page) -> list[str]:
         blockers = await super().detect_blockers(page)
-        if _host(page.url) in _LOGIN_HOSTS:
+        if host(page.url) in _LOGIN_HOSTS:
             # The generic login-wall reading says the same thing less usefully.
             blockers = [b for b in blockers if "login" not in b]
             blockers.append(CODE_MISSING if await self._code_box(page).count() else GOOGLE_SIGN_IN)
@@ -475,20 +465,24 @@ class IbmAdapter(GenericAdapter):
         before = await self._step_marker(page)
         await self.pace()
         await buttons.nth(hits[0]).click()
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.page_timeout_ms / 1000
-        while loop.time() < deadline:
-            await asyncio.sleep(0.25)
-            with contextlib.suppress(PlaywrightError):
-                await page.wait_for_load_state("load")
-                if await self._step_marker(page) != before:
-                    with contextlib.suppress(PlaywrightError):
-                        await page.wait_for_load_state("networkidle", timeout=self.settle_ms)
-                    return True
-                errors = [clean(t) for t in await page.locator(_ERRORS).all_inner_texts()]
-                if errors := [e for e in errors if e]:
-                    raise StepError(f"IBM kept the page: {'; '.join(errors)}"[:500])
-        raise StepError("IBM didn't move on to the next page")
+
+        async def moved() -> bool:
+            await page.wait_for_load_state("load")
+            return await self._step_marker(page) != before
+
+        async def errors() -> list[str]:
+            return [e for t in await page.locator(_ERRORS).all_inner_texts() if (e := clean(t))]
+
+        await moved_on(
+            page,
+            moved,
+            errors,
+            timeout_ms=self.page_timeout_ms,
+            settle_ms=self.settle_ms,
+            kept="IBM kept the page",
+            stuck="IBM didn't move on to the next page",
+        )
+        return True
 
     async def _step_marker(self, page: Page) -> str:
         """What tells one page of the form from the next: the address and the visible fields."""

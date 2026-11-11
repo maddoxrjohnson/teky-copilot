@@ -1,6 +1,7 @@
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from typing import ClassVar, Protocol
+from urllib.parse import urlsplit
 
 from playwright.async_api import Page
 
@@ -17,6 +18,10 @@ ALREADY_APPLIED = "workday says this job was already applied for"
 POSTING_CLOSED = "the posting is no longer accepting applications"
 
 TEXT_KINDS = frozenset({"text", "textarea", "email", "tel", "url", "date"})
+
+
+def host(url: str) -> str:
+    return (urlsplit(url).hostname or "").lower()
 
 
 class FillError(Exception):
