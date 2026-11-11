@@ -14,7 +14,7 @@ from teky.domain.enums import ContactKind, EmailStatus, ReviewStatus
 from teky.ingest.gmail import SCOPES
 from teky.llm.fake import FakeLLM
 from teky.network.drafting import DraftResult, Writing, write_outreach
-from teky.services import outreach
+from teky.services.outreach import drafting
 from tests.factories import events_for, make_application, make_job, reviews_for
 from tests.resume.canned import FIXTURES, MASTER
 
@@ -307,7 +307,7 @@ async def test_the_contact_is_checked_again_after_the_model_writes(
         )
         return await write_outreach(*args, **kwargs)
 
-    monkeypatch.setattr(outreach, "write_outreach", bounced_meanwhile)
+    monkeypatch.setattr(drafting, "write_outreach", bounced_meanwhile)
     resp = await client.post(
         f"/api/applications/{app.id}/outreach/draft",
         json={"contact_id": str(person.id), "kind": "recruiter_email"},
