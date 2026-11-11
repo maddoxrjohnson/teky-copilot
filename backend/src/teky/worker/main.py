@@ -4,7 +4,7 @@ import dataclasses
 import functools
 import random
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from time import monotonic
@@ -37,7 +37,7 @@ from teky.db.session import create_engine, create_sessionmaker
 from teky.domain.state import InvalidTransition
 from teky.http import create_http_client
 from teky.ingest import adzuna
-from teky.ingest.gmail import GmailAuthError
+from teky.ingest.gmail import GmailAuthError, GmailClient
 from teky.ingest.service import open_gmail
 from teky.ingest.tokens import TokenCipher, TokenStoreError
 from teky.llm.factory import create_llm
@@ -135,29 +135,37 @@ async def prepare_application(ctx: dict[str, Any], application_id: str) -> str |
     return str(form.id) if form else None
 
 
+async def _with_gmail[T](
+    ctx: dict[str, Any], event: str, work: Callable[[GmailClient], Awaitable[T]]
+) -> T | None:
+    # None, logged as `event`, when Gmail can't be opened or stops answering part-way.
+    try:
+        async with open_gmail(ctx["sessionmaker"], ctx["settings"]) as gmail:
+            return await work(gmail)
+    except (GmailAuthError, TokenStoreError) as exc:
+        log.error(event, error=str(exc))
+        return None
+
+
 def _code_source(ctx: dict[str, Any]) -> applying.CodeSource:
     async def from_gmail(company: str, since: datetime) -> str | None:
-        try:
-            async with open_gmail(ctx["sessionmaker"], ctx["settings"]) as gmail:
-                # Short of the submit deadline, which also covers the refill and resubmit.
-                return await security_codes.wait_for_code(gmail, company, since, timeout_s=150)
-        except (GmailAuthError, TokenStoreError) as exc:
-            log.error("worker.code_gmail_unavailable", error=str(exc))
-            return None
+        return await _with_gmail(
+            ctx,
+            "worker.code_gmail_unavailable",
+            # Short of the submit deadline, which also covers the refill and resubmit.
+            lambda gmail: security_codes.wait_for_code(gmail, company, since, timeout_s=150),
+        )
 
     return from_gmail
 
 
 def _verify_source(ctx: dict[str, Any]) -> applying.VerifySource:
     async def from_gmail(tenant: str, since: datetime) -> str | None:
-        try:
-            async with open_gmail(ctx["sessionmaker"], ctx["settings"]) as gmail:
-                return await security_codes.wait_for_verification(
-                    gmail, tenant, since, timeout_s=120
-                )
-        except (GmailAuthError, TokenStoreError) as exc:
-            log.error("worker.verify_gmail_unavailable", error=str(exc))
-            return None
+        return await _with_gmail(
+            ctx,
+            "worker.verify_gmail_unavailable",
+            lambda gmail: security_codes.wait_for_verification(gmail, tenant, since, timeout_s=120),
+        )
 
     return from_gmail
 
@@ -189,6 +197,16 @@ def _preferences(settings: Settings, event: str) -> Preferences | None:
     except PreferencesError as exc:
         log.error(event, error=str(exc))
         return None
+
+
+def _polling_prefs(settings: Settings, event: str) -> Preferences | None:
+    # None when Teky shouldn't look for jobs itself: a demo, no preferences, or polling off.
+    if settings.demo:
+        return None
+    prefs = _preferences(settings, event)
+    if prefs is None or not prefs.discovery.poll_boards:
+        return None
+    return prefs
 
 
 async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
@@ -339,11 +357,12 @@ async def track_outreach(ctx: dict[str, Any]) -> dict[str, int]:
             sessionmaker, llm=ctx["llm"], master=ctx["master"], settings=settings, prefs=prefs
         )
         counts["check_ins"] = len(check_ins)
-        try:
-            async with open_gmail(sessionmaker, settings) as gmail:
-                report = await outreach.track_replies(sessionmaker, gmail)
-        except (GmailAuthError, TokenStoreError) as exc:
-            log.error("worker.outreach_gmail_unavailable", error=str(exc))
+        report = await _with_gmail(
+            ctx,
+            "worker.outreach_gmail_unavailable",
+            lambda gmail: outreach.track_replies(sessionmaker, gmail),
+        )
+        if report is None:
             return counts
         counts |= {"checked": report.checked, "replied": len(report.replied)}
         counts["bounced"] = len(report.bounced)
@@ -395,12 +414,12 @@ async def confirm_applications(ctx: dict[str, Any]) -> int:
             # Most runs have nothing waiting, and then Gmail isn't touched at all.
             if not await confirmations.awaiting_confirmation(session, now=datetime.now(UTC)):
                 return 0
-        try:
-            async with open_gmail(sessionmaker, settings) as gmail:
-                return len(await confirmations.confirm_by_email(sessionmaker, gmail))
-        except (GmailAuthError, TokenStoreError) as exc:
-            log.error("worker.confirm_gmail_unavailable", error=str(exc))
-            return 0
+        confirmed = await _with_gmail(
+            ctx,
+            "worker.confirm_gmail_unavailable",
+            lambda gmail: confirmations.confirm_by_email(sessionmaker, gmail),
+        )
+        return len(confirmed) if confirmed is not None else 0
 
 
 async def import_outside_applications(ctx: dict[str, Any]) -> int:
@@ -414,15 +433,14 @@ async def import_outside_applications(ctx: dict[str, Any]) -> int:
     ) as running:
         if not running:
             return 0
-        try:
-            async with open_gmail(sessionmaker, settings) as gmail:
-                recorded = await outside_applications.import_from_email(
-                    sessionmaker, gmail, llm=ctx["llm"], settings=settings
-                )
-        except (GmailAuthError, TokenStoreError) as exc:
-            log.error("worker.outside_gmail_unavailable", error=str(exc))
-            return 0
-        return len(recorded)
+        recorded = await _with_gmail(
+            ctx,
+            "worker.outside_gmail_unavailable",
+            lambda gmail: outside_applications.import_from_email(
+                sessionmaker, gmail, llm=ctx["llm"], settings=settings
+            ),
+        )
+        return len(recorded) if recorded is not None else 0
 
 
 async def remind_gmail_expiry(ctx: dict[str, Any]) -> bool:
@@ -517,10 +535,7 @@ async def _scheduled_run(
 
 async def poll_boards(ctx: dict[str, Any]) -> dict[str, int]:
     settings = ctx["settings"]
-    if settings.demo:
-        return {}
-    prefs = _preferences(settings, "worker.poll_not_configured")
-    if prefs is None or not prefs.discovery.poll_boards:
+    if (prefs := _polling_prefs(settings, "worker.poll_not_configured")) is None:
         return {}
     async with _scheduled_run(
         ctx, "worker.poll_boards_skipped", late_after=timedelta(minutes=30), key=Lock.POLL_BOARDS
@@ -555,10 +570,7 @@ async def poll_boards(ctx: dict[str, Any]) -> dict[str, int]:
 
 async def search_boards(ctx: dict[str, Any]) -> dict[str, int]:
     settings = ctx["settings"]
-    if settings.demo:
-        return {}
-    prefs = _preferences(settings, "worker.board_search_not_configured")
-    if prefs is None or not prefs.discovery.poll_boards:
+    if (prefs := _polling_prefs(settings, "worker.board_search_not_configured")) is None:
         return {}
     if secret_value(settings.brave_api_key) is None:
         log.info("worker.board_search_no_key")
@@ -594,10 +606,7 @@ async def search_boards(ctx: dict[str, Any]) -> dict[str, int]:
 
 async def poll_adzuna(ctx: dict[str, Any]) -> dict[str, int]:
     settings = ctx["settings"]
-    if settings.demo:
-        return {}
-    prefs = _preferences(settings, "worker.adzuna_not_configured")
-    if prefs is None or not prefs.discovery.poll_boards:
+    if (prefs := _polling_prefs(settings, "worker.adzuna_not_configured")) is None:
         return {}
     if settings.adzuna_app_id is None or secret_value(settings.adzuna_app_key) is None:
         log.info("worker.adzuna_no_key")
