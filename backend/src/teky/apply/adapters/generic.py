@@ -1,7 +1,7 @@
 import asyncio
 import contextlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
@@ -188,7 +188,6 @@ class GenericAdapter:
     form_selector: ClassVar[str | None] = None
     submit_selector: ClassVar[str | None] = None
     steps: ClassVar[bool] = False
-    grows: ClassVar[bool] = False
     # Whether a type-ahead box only searches once Enter is pressed.
     search_on_enter: ClassVar[bool] = False
     # How long a page drawn by its scripts gets to show its form after it has loaded.
@@ -255,6 +254,12 @@ class GenericAdapter:
 
     async def fields(self, page: Page) -> list[FormField]:
         return await extract_fields(page)
+
+    async def new_fields(self, page: Page, known: Collection[str]) -> list[FormField]:
+        return []
+
+    async def _read_again(self, page: Page, known: Collection[str]) -> list[FormField]:
+        return [f for f in await self.fields(page) if f.key not in known]
 
     async def detect_blockers(self, page: Page) -> list[str]:
         signals = await read_signals(page)

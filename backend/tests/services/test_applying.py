@@ -1,11 +1,11 @@
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Collection, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
 from playwright.async_api import Page
@@ -330,8 +330,6 @@ class GrowingAdapter(FakeAdapter):
     """A one-page form, like Eightfold's, that asks which platform once "Social media" is
     picked for how you heard about the job."""
 
-    grows: ClassVar[bool] = True
-
     revealed: bool = False
 
     async def open(self, page: Page, url: str) -> None:
@@ -341,6 +339,9 @@ class GrowingAdapter(FakeAdapter):
     async def fields(self, page: Page) -> list[FormField]:
         heard = form()[-1].model_copy(update={"options": ["Referral", "Social media"]})
         return [*form()[:-1], heard, *([PLATFORM] if self.revealed else [])]
+
+    async def new_fields(self, page: Page, known: Collection[str]) -> list[FormField]:
+        return [f for f in await self.fields(page) if f.key not in known]
 
     async def fill(
         self,

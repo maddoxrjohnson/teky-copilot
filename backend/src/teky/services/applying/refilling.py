@@ -84,10 +84,6 @@ async def _refill_page(
 ) -> tuple[list[FormField], FillReport]:
     """Fill what's on screen from the reviewed answers, exactly as they were approved."""
     fields = await adapter.fields(page)
-    if not (adapter.steps or adapter.grows):
-        current = with_reviewed_options(fields, stored)
-        report = await adapter.fill(page, sheet.answers, documents, fields=current, exact=True)
-        return current, report
 
     def on(fields: Sequence[FormField]) -> list[Answer]:
         keys = {f.key for f in fields}
@@ -103,7 +99,7 @@ async def _refill_page(
     if adapter.steps:
         return filled, report
     # The whole form is on this one page, so an answer whose question never came up is reported
-    # here as not on the page, as it is for a form that doesn't grow.
+    # here as not on the page.
     keys = {f.key for f in filled}
     left = [a for a in sheet.answers if a.field_key not in keys]
     if left:

@@ -225,11 +225,9 @@ async def _grown(
 ) -> AsyncIterator[list[FormField]]:
     """Questions a form adds as it reads what was put in, like the jobs Workday finds on an
     uploaded resume, a batch at a time once the ones before are filled."""
-    if not (adapter.steps or adapter.grows):
-        return
     known = {f.key for f in fields}
     for _ in range(2):
-        grown = [f for f in await adapter.fields(page) if f.key not in known]
+        grown = await adapter.new_fields(page, known)
         if not grown:
             return
         known |= {f.key for f in grown}

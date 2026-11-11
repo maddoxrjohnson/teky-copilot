@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -64,7 +64,6 @@ class FakeAdapter:
 
     name: ClassVar[str] = "fake"
     steps: ClassVar[bool] = False
-    grows: ClassVar[bool] = False
 
     pages: list[list[FormField]] = field(default_factory=lambda: [form()])
     blockers: list[str] = field(default_factory=list)
@@ -101,6 +100,9 @@ class FakeAdapter:
     async def fields(self, page: Page) -> list[FormField]:
         # The last page set up is what every later visit sees.
         return self.pages.pop(0) if len(self.pages) > 1 else list(self.pages[0])
+
+    async def new_fields(self, page: Page, known: Collection[str]) -> list[FormField]:
+        return []
 
     async def fill(
         self,
@@ -206,6 +208,9 @@ class PagedAdapter(FakeAdapter):
             raise StepError(self.unreadable[self.at])
         revealed = self.reveals.get(self.at, []) if self.at in self.filled else []
         return [*self.paged[self.at], *revealed]
+
+    async def new_fields(self, page: Page, known: Collection[str]) -> list[FormField]:
+        return [f for f in await self.fields(page) if f.key not in known]
 
     async def fill(
         self,

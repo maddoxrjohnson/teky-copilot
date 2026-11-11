@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from typing import ClassVar, Protocol
 
@@ -84,14 +84,18 @@ class Adapter(Protocol):
     name: ClassVar[str]
     # A form spread over pages, each filled and left with Next before the last one submits.
     steps: ClassVar[bool]
-    # A one-page form that adds questions as answers are picked, like which social platform.
-    grows: ClassVar[bool]
 
     def matches(self, url: str) -> bool: ...
 
     async def open(self, page: Page, url: str) -> None: ...
 
     async def fields(self, page: Page) -> list[FormField]: ...
+
+    async def new_fields(self, page: Page, known: Collection[str]) -> list[FormField]:
+        """Questions the page has added since the ones keyed `known` were read, like which
+        social platform once "Social media" is picked. A form that never adds any has none,
+        and isn't read again."""
+        ...
 
     async def fill(
         self,

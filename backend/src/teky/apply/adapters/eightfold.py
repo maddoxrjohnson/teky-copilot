@@ -1,7 +1,7 @@
 import asyncio
 import contextlib
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
@@ -75,7 +75,6 @@ class EightfoldAdapter(GenericAdapter):
     One page, no account."""
 
     name: ClassVar[str] = "eightfold"
-    grows: ClassVar[bool] = True
     form_timeout_ms: ClassVar[float] = 30_000
     upload_timeout_ms: float = 30_000
 
@@ -87,6 +86,9 @@ class EightfoldAdapter(GenericAdapter):
 
     async def fields(self, page: Page) -> list[FormField]:
         return await self._stable(page, await super().fields(page))
+
+    async def new_fields(self, page: Page, known: Collection[str]) -> list[FormField]:
+        return await self._read_again(page, known)
 
     async def _current(self, page: Page) -> dict[str, str | list[str] | None]:
         fields = await self._stable(page, await extract_fields(page, probe=False))

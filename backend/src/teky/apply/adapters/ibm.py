@@ -1,7 +1,7 @@
 import asyncio
 import contextlib
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import ClassVar, Protocol
@@ -264,6 +264,9 @@ class IbmAdapter(GenericAdapter):
         if await start.count():
             await self.pace()
             await start.first.click()
+
+    async def new_fields(self, page: Page, known: Collection[str]) -> list[FormField]:
+        return await self._read_again(page, known)
 
     async def fields(self, page: Page) -> list[FormField]:
         if self._wanted:

@@ -8,7 +8,7 @@ makes the whole wizard one form to review.
 import asyncio
 import contextlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -663,6 +663,9 @@ class WorkdayAdapter(GenericAdapter):
         elif not blockers and not await self._on_step(page):
             blockers.append("Workday didn't open its application form")
         return blockers
+
+    async def new_fields(self, page: Page, known: Collection[str]) -> list[FormField]:
+        return await self._read_again(page, known)
 
     async def fields(self, page: Page) -> list[FormField]:
         if not await self._on_step(page):
