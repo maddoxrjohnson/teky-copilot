@@ -363,6 +363,46 @@ class TestSending:
         assert (await h.send(at=LATER + timedelta(days=1))).outcomes == {}
         assert h.gmail.sent == []
 
+    async def test_a_scheduled_email_nobody_approved_is_cancelled_not_sent(
+        self, h: Harness
+    ) -> None:
+        draft = await h.scheduled()
+        [item] = await reviews_for(h.db, draft.id, ReviewStatus.APPROVED)
+        item.status = ReviewStatus.PENDING
+        await h.db.flush()
+
+        assert (await h.send()).outcomes == {draft.id: SendOutcome.CANCELLED}
+        assert h.gmail.sent == []
+        await h.db.refresh(draft)
+        assert draft.status is OutreachStatus.CANCELLED
+        assert draft.send_claimed_at is None
+
+        assert (await h.send(at=LATER + timedelta(days=1))).outcomes == {}
+        assert h.gmail.sent == []
+
+    async def test_a_send_cut_off_partway_ends_failed_and_is_not_retried(
+        self, h: Harness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        draft = await h.scheduled()
+
+        async def cut_off(*args: object, **kwargs: object) -> None:
+            raise asyncio.CancelledError
+
+        with monkeypatch.context() as patched:
+            patched.setattr(h.gmail, "send", cut_off)
+            with pytest.raises(asyncio.CancelledError):
+                await h.send()
+
+        await h.db.refresh(draft)
+        assert draft.status is OutreachStatus.FAILED
+        assert draft.failure_reason is not None
+        assert "it was cancelled" in draft.failure_reason
+        [note] = await h.notes(NotificationKind.OUTREACH_ATTENTION)
+        assert note.payload["draft_id"] == str(draft.id)
+
+        assert (await h.send(at=LATER + timedelta(days=1))).outcomes == {}
+        assert h.gmail.sent == []
+
     async def test_a_send_a_dead_worker_left_in_flight_goes_to_a_person(self, h: Harness) -> None:
         draft = await h.scheduled()
         draft.send_claimed_at = NOW
