@@ -28,6 +28,10 @@ MAX_PAGES = 4
 VENDOR_DOMAIN = ".oraclecloud.com"
 # What a site that was never given a name calls itself.
 DEFAULT_SITE_NAME = "candidate experience site"
+# Tenants name a site for who it's for ("Chubb External", "Chubb Externe"), after their own name.
+_AUDIENCE = frozenset(
+    {"external", "externe", "extern", "externo", "externa", "career", "careers", "jobs"}
+)
 
 _SITE = re.compile(r"[A-Za-z0-9_]{1,32}")
 _SITE_NUMBER = re.compile(r"""data-sitenumber\s*=\s*["']([^"']*)["']""")
@@ -132,10 +136,17 @@ async def probe(http: httpx.AsyncClient, slug: str, *, site: Site | None = None)
     if number is None or number.group(1) != site.site:
         return None
     named = _SITE_NAME.search(html)
-    name = unescape(named.group(1)).strip() if named else ""
-    if name.casefold() == DEFAULT_SITE_NAME:
-        name = ""
+    name = _company(unescape(named.group(1))) if named else ""
     return Board(AtsProvider.ORACLE, slug, name or None)
+
+
+def _company(site_name: str) -> str:
+    if site_name.strip().casefold() == DEFAULT_SITE_NAME:
+        return ""
+    words = site_name.split()
+    while words and (words[-1].casefold() in _AUDIENCE or not any(c.isalnum() for c in words[-1])):
+        words.pop()
+    return " ".join(words)
 
 
 async def fetch_jobs(

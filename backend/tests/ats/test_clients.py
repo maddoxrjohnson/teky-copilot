@@ -1981,12 +1981,41 @@ async def test_oracle_probe(http: httpx.AsyncClient, respx_mock: respx.MockRoute
         respx_mock.get(f"{host}{ORACLE_SITES}/{site}").respond(200, html=oracle_page(page))
 
     assert await CLIENTS[AtsProvider.ORACLE].probe(http, CHUBB) == Board(
-        AtsProvider.ORACLE, CHUBB, "Chubb External"
+        AtsProvider.ORACLE, CHUBB, "Chubb"
     )
     assert await oracle.probe(http, UWH) == Board(AtsProvider.ORACLE, UWH, "UW Health")
     # Mount Sinai never named its site, which then carries Oracle's default name.
     assert await oracle.probe(http, SINAI) == Board(AtsProvider.ORACLE, SINAI, None)
     assert not any(ORACLE_SEARCH in call.request.url.path for call in respx_mock.calls)
+
+
+@pytest.mark.parametrize(
+    ("site_name", "company"),
+    [
+        ("Chubb External", "Chubb"),
+        ("Chubb Externe", "Chubb"),
+        ("Acme External Careers", "Acme"),
+        ("Acme - Careers", "Acme"),
+        ("ACME JOBS", "ACME"),
+        ("Acme Careers Europe", "Acme Careers Europe"),
+        ("External Affairs Group", "External Affairs Group"),
+        ("Jobsite", "Jobsite"),
+        ("Careers", None),
+        ("External Careers", None),
+    ],
+)
+async def test_oracle_site_named_for_its_audience_gives_the_company(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, site_name: str, company: str | None
+) -> None:
+    oracle_site(respx_mock, CHUBB_HOST)
+    page = oracle_page("chubb-site.html")
+    assert 'og:site_name" content="Chubb External"' in page
+    page = page.replace(
+        'og:site_name" content="Chubb External"', f'og:site_name" content="{site_name}"'
+    )
+    respx_mock.get(f"{CHUBB_HOST}{ORACLE_SITES}/CX_2001").respond(200, html=page)
+
+    assert await oracle.probe(http, CHUBB) == Board(AtsProvider.ORACLE, CHUBB, company)
 
 
 async def test_oracle_site_the_tenant_does_not_have_is_not_a_board(
@@ -2026,7 +2055,7 @@ async def test_oracle_site_without_english_is_read_in_its_own_language(
         200, html=oracle_page("chubb-site-fr.html")
     )
 
-    assert await oracle.probe(http, CHUBB) == Board(AtsProvider.ORACLE, CHUBB, "Chubb Externe")
+    assert await oracle.probe(http, CHUBB) == Board(AtsProvider.ORACLE, CHUBB, "Chubb")
     assert len(english.calls) == 1
     assert len(own.calls) == 1
 

@@ -627,15 +627,15 @@ def mock_other_oracle_site(respx_mock: respx.MockRouter, name: str) -> None:
 async def test_two_oracle_sites_with_the_same_name_stay_two_companies(
     db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
 ) -> None:
-    mock_oracle_site(respx_mock, "Careers")
-    mock_other_oracle_site(respx_mock, "Careers")
+    mock_oracle_site(respx_mock, "Join Us")
+    mock_other_oracle_site(respx_mock, "Join Us")
     first = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
 
     second = await watch_company(db, http, settings, name=None, careers_url=OTHER_ORACLE_URL)
 
     assert second.id != first.id
-    assert (first.name, first.ats_slug, first.careers_url) == ("Careers", ORACLE_SLUG, ORACLE_URL)
-    assert second.name == "Careers (wxyz.fa.us6.oraclecloud.com CX)"
+    assert (first.name, first.ats_slug, first.careers_url) == ("Join Us", ORACLE_SLUG, ORACLE_URL)
+    assert second.name == "Join Us (wxyz.fa.us6.oraclecloud.com CX)"
     assert (second.ats_slug, second.careers_url) == (OTHER_ORACLE_SLUG, OTHER_ORACLE_URL)
     assert second.watched
 
@@ -647,8 +647,8 @@ async def test_two_oracle_sites_with_the_same_name_stay_two_companies(
 async def test_sync_keeps_two_oracle_sites_with_the_same_name_apart(
     db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
 ) -> None:
-    mock_oracle_site(respx_mock, "Careers")
-    mock_other_oracle_site(respx_mock, "Careers")
+    mock_oracle_site(respx_mock, "Join Us")
+    mock_other_oracle_site(respx_mock, "Join Us")
     entries = [ORACLE_URL, OTHER_ORACLE_URL]
 
     assert await sync_preference_companies(db, http, settings, entries) == 2
