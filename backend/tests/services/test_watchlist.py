@@ -1,18 +1,22 @@
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 import pytest
 import respx
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.ats.base import Board
 from teky.config import Settings
 from teky.db.models import Company
 from teky.domain.enums import AtsProvider
+from teky.preferences import Preferences
+from teky.services import watchlist
 from teky.services.jobs import upsert_company
 from teky.services.watchlist import (
     name_from_url,
+    search_for_boards,
     sync_preference_companies,
     watch_company,
     watch_searched_boards,
@@ -698,3 +702,43 @@ async def test_a_site_takes_over_a_company_of_its_name_on_another_ats(
 
     assert (company.id, company.name) == (moved.id, "Acme Robotics")
     assert (company.ats_provider, company.ats_slug) == (AtsProvider.ORACLE, ORACLE_SLUG)
+
+
+@pytest.mark.parametrize(
+    "week",
+    [
+        # A Monday, the Sunday a late run can still fall on, and the Monday after.
+        (datetime(2026, 11, 9, 6, 13, tzinfo=UTC), 105704),
+        (datetime(2026, 11, 15, 23, 59, tzinfo=UTC), 105704),
+        (datetime(2026, 11, 16, 0, 0, tzinfo=UTC), 105705),
+    ],
+)
+async def test_board_search_takes_a_new_turn_each_week(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    week: tuple[datetime, int],
+) -> None:
+    now, turn = week
+    asked: dict[str, Any] = {}
+
+    class Clock:
+        @staticmethod
+        def now(tz: object) -> datetime:
+            return now
+
+    async def find(*args: object, **kwargs: object) -> list[Board]:
+        asked.update(kwargs)
+        return []
+
+    monkeypatch.setattr(watchlist, "datetime", Clock)
+    monkeypatch.setattr(watchlist, "find_boards", find)
+
+    prefs = Preferences(titles=["Analyst"])
+    assert await search_for_boards(committed, http, settings, prefs, deadline=0.0) == {
+        "found": 0,
+        "added": 0,
+    }
+    assert asked["turn"] == turn
+    assert asked["limit"] == settings.board_search_queries_per_week

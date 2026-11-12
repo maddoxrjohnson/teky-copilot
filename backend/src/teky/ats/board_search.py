@@ -17,14 +17,33 @@ BOARD_DOMAINS = tuple(domain for client in CLIENTS.values() for domain in client
 
 
 # Title by title, every domain for each, so a quota that runs out still covers every ATS for the
-# first titles, which preferences list most wanted first.
-def board_queries(titles: Sequence[str], location: str | None = None) -> list[str]:
+# first titles, which preferences list most wanted first. When the titles need more than `limit`
+# queries, the first titles are searched whole every time and the rest take turns in the room
+# left, so nothing past the limit is left out for good.
+def board_queries(
+    titles: Sequence[str],
+    location: str | None = None,
+    *,
+    limit: int | None = None,
+    turn: int = 0,
+) -> list[str]:
     where = f' "{location.replace(chr(34), "")}"' if location else ""
-    return [
+    queries = [
         f'site:{domain} "{title.replace(chr(34), "")}"{where}'
         for title in dict.fromkeys(t.strip() for t in titles if t.strip())
         for domain in BOARD_DOMAINS
     ]
+    if limit is None or len(queries) <= limit:
+        return queries
+    per_title = len(BOARD_DOMAINS)
+    kept = limit // per_title * per_title
+    # A limit of whole titles would leave no room, so the last of them joins the rotation.
+    if kept == limit:
+        kept = max(kept - per_title, 0)
+    rest = queries[kept:]
+    room = limit - kept
+    start = turn * room % len(rest)
+    return queries[:kept] + [rest[(start + i) % len(rest)] for i in range(room)]
 
 
 def _key(found: Found) -> Found:
@@ -44,17 +63,19 @@ async def find_boards(
     location: str | None = None,
     known: Collection[Found] = (),
     deadline: float | None = None,
+    turn: int = 0,
 ) -> list[Board]:
     """Boards hiring for these titles, each confirmed to exist. Boards in `known` aren't probed.
 
     Past `deadline` (a monotonic time) no new query or probe starts, and what was found is returned.
+    `turn` picks which of the queries past `limit` are run this time.
     """
     key = secret_value(settings.brave_api_key)
     if key is None:
         return []
     seen = {_key(found) for found in known}
     boards: list[Board] = []
-    queries = board_queries(titles, location)[:limit]
+    queries = board_queries(titles, location, limit=limit, turn=turn)
     for query in queries:
         if _past(deadline):
             log.info("board_search.deadline", boards=len(boards))

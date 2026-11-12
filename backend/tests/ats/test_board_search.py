@@ -36,6 +36,54 @@ def test_queries_without_location() -> None:
     assert board_queries(["Analyst"])[2] == 'site:jobs.lever.co "Analyst"'
 
 
+def test_queries_over_the_limit_keep_the_first_titles_and_rotate_the_rest() -> None:
+    n = len(BOARD_DOMAINS)
+    titles = ["One", "Two", "Three", "Four"]
+    every = board_queries(titles)
+    limit = 2 * n + 3
+
+    weeks = [board_queries(titles, limit=limit, turn=turn) for turn in range(len(every))]
+
+    assert all(len(week) == limit for week in weeks)
+    assert all(week[: 2 * n] == every[: 2 * n] for week in weeks)
+    assert weeks[0] == every[:limit]
+    assert weeks[1][2 * n :] == every[2 * n + 3 : 2 * n + 6]
+    # The cut part moves on each week, so no title or domain is left out for good.
+    assert {q for week in weeks for q in week} == set(every)
+    assert all(len(set(week)) == limit for week in weeks)
+
+
+def test_a_limit_of_whole_titles_still_leaves_room_to_rotate() -> None:
+    n = len(BOARD_DOMAINS)
+    titles = ["One", "Two", "Three"]
+    every = board_queries(titles)
+
+    weeks = [board_queries(titles, limit=2 * n, turn=turn) for turn in range(2)]
+
+    assert weeks[0] == every[: 2 * n]
+    assert weeks[1] == every[:n] + every[2 * n :]
+
+
+def test_queries_within_the_limit_ignore_the_turn() -> None:
+    every = board_queries(["One", "Two"])
+
+    assert board_queries(["One", "Two"], limit=len(every), turn=5) == every
+    assert board_queries(["One", "Two"], limit=0, turn=5) == []
+    assert board_queries(["One", "Two"], limit=2, turn=1) == every[2:4]
+
+
+async def test_find_boards_searches_the_turn_it_is_given(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    brave = respx_mock.get(BRAVE_URL).respond(200, json=brave_results())
+    titles = ["Analyst", "Engineer"]
+
+    await find_boards(http, with_key(settings), titles, limit=3, turn=1)
+
+    asked = [call.request.url.params["q"] for call in brave.calls]
+    assert asked == board_queries(titles)[3:6]
+
+
 async def test_find_boards_parses_result_urls(
     http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
 ) -> None:

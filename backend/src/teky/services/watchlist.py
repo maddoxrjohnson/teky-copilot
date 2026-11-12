@@ -366,6 +366,8 @@ async def search_for_boards(
         location=location,
         known=known,
         deadline=deadline,
+        # Weeks counted from a Monday, the day the search runs, so a late run keeps its own turn.
+        turn=(datetime.now(UTC).toordinal() - 1) // 7,
     )
     async with sessionmaker() as session, session.begin():
         added = await watch_searched_boards(
