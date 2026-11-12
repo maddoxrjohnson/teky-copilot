@@ -93,6 +93,13 @@ def name_from_url(url: str) -> str:
     return labels[-1].replace("-", " ").title() if labels else host
 
 
+def _name_for(careers_url: str, board: Board | None) -> str:
+    # An Oracle host is a random pod code, so only the site itself can say whose it is.
+    if board is not None and board.provider is AtsProvider.ORACLE and board.company_name:
+        return board.company_name.strip()[:_MAX_NAME]
+    return name_from_url(careers_url)
+
+
 async def watch_company(
     session: AsyncSession,
     http: httpx.AsyncClient,
@@ -104,7 +111,11 @@ async def watch_company(
     """Watch a company by name or careers page, and look for its board right away."""
     if name is None and careers_url is None:
         raise ValueError("a company name or careers URL is needed")
-    company = await upsert_company(session, name or name_from_url(careers_url or ""))
+    found = detect_embedded_ats(careers_url) if careers_url is not None else None
+    # The address may name a board that's gone, and a Taleo section may send its search to a
+    # sign-in or the employer's own site; it is then only somewhere to start looking.
+    board = await probe_found(http, found) if found is not None else None
+    company = await upsert_company(session, name or _name_for(careers_url or "", board))
     # A board that kept failing may be gone or renamed; look for it again instead of trusting it.
     failing = company.board_poll_failures > 0 or company.board_poll_error is not None
     if careers_url is not None:
@@ -121,7 +132,9 @@ async def watch_company(
     if failing:
         company.ats_provider = company.ats_slug = None
     if careers_url is not None:
-        await _board_from_careers_page(session, http, settings, company, careers_url)
+        await _board_from_careers_page(
+            session, http, settings, company, found if board is not None else None
+        )
     else:
         await discover_company_ats(session, http, company, settings=settings)
     # One flaky poll can make a good board look failing; with nothing better found, keep it.
@@ -135,15 +148,10 @@ async def _board_from_careers_page(
     http: httpx.AsyncClient,
     settings: Settings,
     company: Company,
-    careers_url: str,
+    found: Found | None,
 ) -> None:
     """The page the user pointed at beats whatever board was on file; the caller keeps the old one
     when none is found."""
-    found = detect_embedded_ats(careers_url)
-    # The address may name a board that's gone, and a Taleo section may send its search to a
-    # sign-in or the employer's own site; it is then only somewhere to start looking.
-    if found is not None and await probe_found(http, found) is None:
-        found = None
     if found is not None:
         record_discovery(company, found, datetime.now(UTC))
         await session.flush()
@@ -174,6 +182,13 @@ async def sync_preference_companies(
         known = await session.scalar(
             select(Company).where(Company.normalized_name == normalize_company_name(name))
         )
+        if known is None and is_url:
+            # A board can give the company a name its address doesn't.
+            known = await session.scalar(
+                select(Company)
+                .where(Company.careers_url == entry, Company.watch_source.is_not(None))
+                .limit(1)
+            )
         # A watch source means the user, or Teky, already decided about this company. A company
         # only met through an alert email has none, and is exactly what a preference entry adds.
         if known is not None and known.watch_source is not None:

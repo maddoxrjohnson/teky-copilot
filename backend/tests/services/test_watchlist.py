@@ -319,3 +319,69 @@ async def test_taleo_careers_url_is_only_a_board_when_its_section_lists_jobs(
     page.respond(200, html="<script>var require = {portalNo: '101'};</script>")
     company = await watch_company(db, http, settings, name="Zzyzx Health", careers_url=section)
     assert (company.ats_provider, company.ats_slug) == (AtsProvider.TALEO, "acme|external")
+
+
+ORACLE_HOST = "https://abcd.fa.us2.oraclecloud.com"
+ORACLE_URL = f"{ORACLE_HOST}/hcmUI/CandidateExperience/en/sites/CX_1"
+ORACLE_SLUG = "abcd.fa.us2.oraclecloud.com|CX_1"
+
+
+def mock_oracle_site(respx_mock: respx.MockRouter, name: str) -> respx.Route:
+    respx_mock.get(f"{ORACLE_HOST}/robots.txt").respond(404)
+    return respx_mock.get(ORACLE_URL).respond(
+        200,
+        html=f'<meta property="og:site_name" content="{name}"/><div data-sitenumber="CX_1">',
+    )
+
+
+async def test_an_oracle_careers_url_is_watched_under_the_name_its_site_gives(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    # The host is a pod code, so the address names nobody.
+    mock_oracle_site(respx_mock, "Acme Robotics")
+
+    company = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+
+    assert company.name == "Acme Robotics"
+    assert (company.ats_provider, company.ats_slug) == (AtsProvider.ORACLE, ORACLE_SLUG)
+
+    typed = await watch_company(db, http, settings, name="Acme Corp", careers_url=ORACLE_URL)
+    assert typed.name == "Acme Corp"
+
+
+async def test_sync_leaves_a_careers_url_alone_once_its_company_was_decided_on(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    site = mock_oracle_site(respx_mock, "Acme Robotics")
+    assert await sync_preference_companies(db, http, settings, [ORACLE_URL]) == 1
+    company = await upsert_company(db, "Acme Robotics")
+    assert company.ats_slug == ORACLE_SLUG
+    company.watched = False
+    await db.flush()
+    asked = len(site.calls)
+
+    assert await sync_preference_companies(db, http, settings, [ORACLE_URL]) == 0
+    assert (company.watched, len(site.calls)) == (False, asked)
+
+
+async def test_an_oracle_site_that_names_nobody_keeps_the_name_from_its_address(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_oracle_site(respx_mock, "Candidate Experience site")
+
+    company = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+
+    assert company.name == name_from_url(ORACLE_URL)
+    assert company.ats_slug == ORACLE_SLUG
+
+
+async def test_a_board_whose_address_names_the_company_keeps_that_name(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_greenhouse_board(respx_mock, "acmerobotics", "Acme Robotics Holdings")
+
+    company = await watch_company(
+        db, http, settings, name=None, careers_url="https://boards.greenhouse.io/acmerobotics"
+    )
+
+    assert (company.name, company.ats_slug) == ("Acmerobotics", "acmerobotics")
