@@ -1,5 +1,6 @@
 import dataclasses
 import re
+import unicodedata
 from html import unescape
 from typing import Any
 from urllib.parse import quote
@@ -30,8 +31,25 @@ VENDOR_DOMAIN = ".oraclecloud.com"
 DEFAULT_SITE_NAME = "candidate experience site"
 # Tenants name a site for who it's for ("Chubb External", "Chubb Externe"), after their own name.
 _AUDIENCE = frozenset(
-    {"external", "externe", "extern", "externo", "externa", "career", "careers", "jobs"}
+    {
+        "external",
+        "externe",
+        "extern",
+        "externo",
+        "externa",
+        "internal",
+        "interne",
+        "career",
+        "careers",
+        "jobs",
+        "karriere",
+        "carrière",
+        "carrières",
+        "carriere",
+        "carrieres",
+    }
 )
+_EDGES = re.compile(r"^[\W_]+|[\W_]+$")
 
 _SITE = re.compile(r"[A-Za-z0-9_]{1,32}")
 _SITE_NUMBER = re.compile(r"""data-sitenumber\s*=\s*["']([^"']*)["']""")
@@ -143,10 +161,28 @@ async def probe(http: httpx.AsyncClient, slug: str, *, site: Site | None = None)
 def _company(site_name: str) -> str:
     if site_name.strip().casefold() == DEFAULT_SITE_NAME:
         return ""
-    words = site_name.split()
-    while words and (words[-1].casefold() in _AUDIENCE or not any(c.isalnum() for c in words[-1])):
+    whole = site_name.split()
+    words = list(whole)
+    # Punctuation around a word doesn't count: "Acme (External)", "Acme - Careers".
+    while words and _bare(words[-1]) in _AUDIENCE | {""}:
         words.pop()
-    return " ".join(words)
+    if len(words) > 1 and _bare(words[0]) in _AUDIENCE and words[1].casefold() in ("at", "@"):
+        words = words[2:]
+    name = " ".join(words).rstrip(" :,;|/([-\u2013\u2014")
+    # "Acme (Global Careers)" would be left as "Acme (Global".
+    return name if _balanced(name) else " ".join(whole)
+
+
+def _bare(word: str) -> str:
+    return _EDGES.sub("", unicodedata.normalize("NFC", word)).casefold()
+
+
+def _balanced(name: str) -> bool:
+    return (
+        name.count("(") == name.count(")")
+        and name.count("[") == name.count("]")
+        and name.count('"') % 2 == 0
+    )
 
 
 async def fetch_jobs(
