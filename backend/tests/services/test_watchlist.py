@@ -611,3 +611,90 @@ async def test_sync_watches_an_undecided_company_named_after_the_address(
 
     assert await sync_preference_companies(db, http, settings, [entry]) == 1
     assert (met.watched, met.ats_slug) == (True, "acmerobotics")
+
+
+OTHER_ORACLE_URL = "https://wxyz.fa.us6.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX"
+OTHER_ORACLE_SLUG = "wxyz.fa.us6.oraclecloud.com|CX"
+
+
+def mock_other_oracle_site(respx_mock: respx.MockRouter, name: str) -> None:
+    respx_mock.get("https://wxyz.fa.us6.oraclecloud.com/robots.txt").respond(404)
+    respx_mock.get(OTHER_ORACLE_URL).respond(
+        200, html=f'<meta property="og:site_name" content="{name}"/><div data-sitenumber="CX">'
+    )
+
+
+async def test_two_oracle_sites_with_the_same_name_stay_two_companies(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_oracle_site(respx_mock, "Careers")
+    mock_other_oracle_site(respx_mock, "Careers")
+    first = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+
+    second = await watch_company(db, http, settings, name=None, careers_url=OTHER_ORACLE_URL)
+
+    assert second.id != first.id
+    assert (first.name, first.ats_slug, first.careers_url) == ("Careers", ORACLE_SLUG, ORACLE_URL)
+    assert second.name == "Careers (wxyz.fa.us6.oraclecloud.com CX)"
+    assert (second.ats_slug, second.careers_url) == (OTHER_ORACLE_SLUG, OTHER_ORACLE_URL)
+    assert second.watched
+
+    again = await watch_company(db, http, settings, name=None, careers_url=OTHER_ORACLE_URL)
+    assert again.id == second.id
+    assert await db.scalar(select(func.count()).select_from(Company)) == 2
+
+
+async def test_sync_keeps_two_oracle_sites_with_the_same_name_apart(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_oracle_site(respx_mock, "Careers")
+    mock_other_oracle_site(respx_mock, "Careers")
+    entries = [ORACLE_URL, OTHER_ORACLE_URL]
+
+    assert await sync_preference_companies(db, http, settings, entries) == 2
+    assert await sync_preference_companies(db, http, settings, entries) == 0
+
+    slugs = await db.scalars(select(Company.ats_slug).order_by(Company.ats_slug))
+    assert list(slugs) == [ORACLE_SLUG, OTHER_ORACLE_SLUG]
+
+
+async def test_a_site_takes_over_a_company_of_its_name_whose_board_keeps_failing(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    # A company that moved its site is still the same company.
+    mock_other_oracle_site(respx_mock, "Acme Robotics")
+    moved = await upsert_company(
+        db, "Acme Robotics", ats_provider=AtsProvider.ORACLE, ats_slug=ORACLE_SLUG
+    )
+    moved.board_poll_failures = 3
+    await db.flush()
+
+    company = await watch_company(db, http, settings, name=None, careers_url=OTHER_ORACLE_URL)
+
+    assert (company.id, company.name) == (moved.id, "Acme Robotics")
+    assert company.ats_slug == OTHER_ORACLE_SLUG
+
+
+async def test_a_site_takes_over_a_company_of_its_name_that_has_no_board(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_oracle_site(respx_mock, "Acme Robotics")
+    met = await upsert_company(db, "Acme Robotics")
+
+    company = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+
+    assert (company.id, company.ats_slug) == (met.id, ORACLE_SLUG)
+
+
+async def test_a_site_takes_over_a_company_of_its_name_on_another_ats(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_oracle_site(respx_mock, "Acme Robotics")
+    moved = await upsert_company(
+        db, "Acme Robotics", ats_provider=AtsProvider.GREENHOUSE, ats_slug="acmerobotics"
+    )
+
+    company = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+
+    assert (company.id, company.name) == (moved.id, "Acme Robotics")
+    assert (company.ats_provider, company.ats_slug) == (AtsProvider.ORACLE, ORACLE_SLUG)

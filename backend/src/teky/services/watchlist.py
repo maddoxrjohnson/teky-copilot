@@ -140,6 +140,29 @@ async def _holder(
     return holder
 
 
+async def _free_name(session: AsyncSession, careers_url: str, found: Found, board: Board) -> str:
+    """The name for a board no company holds yet."""
+    wanted = _name_for(careers_url, board)
+    if wanted == name_from_url(careers_url):
+        return wanted
+    # Many sites call themselves the same thing ("Careers"), so a company with a working site
+    # of its own is someone else. One on another ATS, or whose site keeps failing, has more
+    # likely moved here.
+    elsewhere = await session.scalar(
+        select(Company.id).where(
+            Company.normalized_name == normalize_company_name(wanted),
+            Company.ats_provider == found[0],
+            Company.ats_slug.is_not(None),
+            Company.board_poll_failures == 0,
+            Company.board_poll_error.is_(None),
+        )
+    )
+    if elsewhere is None:
+        return wanted
+    tail = f" ({found[1].replace('|', ' ')})"
+    return wanted[: _MAX_NAME - len(tail)] + tail
+
+
 async def watch_company(
     session: AsyncSession,
     http: httpx.AsyncClient,
@@ -159,7 +182,9 @@ async def watch_company(
     if name is None and careers_url is not None:
         company = await _holder(session, careers_url, found if board is not None else None, board)
     if company is None:
-        company = await upsert_company(session, name or _name_for(careers_url or "", board))
+        if name is None and found is not None and board is not None:
+            name = await _free_name(session, careers_url or "", found, board)
+        company = await upsert_company(session, name or name_from_url(careers_url or ""))
     # A board that kept failing may be gone or renamed; look for it again instead of trusting it.
     failing = company.board_poll_failures > 0 or company.board_poll_error is not None
     if careers_url is not None:
