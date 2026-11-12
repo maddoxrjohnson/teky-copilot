@@ -100,11 +100,15 @@ def _name_for(careers_url: str, board: Board | None) -> str:
     return name_from_url(careers_url)
 
 
+def _on_board(found: Found) -> ColumnElement[bool]:
+    return and_(Company.ats_provider == found[0], func.lower(Company.ats_slug) == found[1].lower())
+
+
 def _on_page(careers_url: str, found: Found | None) -> ColumnElement[bool]:
     same_url = Company.careers_url == careers_url
     if found is None:
         return same_url
-    return or_(same_url, and_(Company.ats_provider == found[0], Company.ats_slug == found[1]))
+    return or_(same_url, _on_board(found))
 
 
 async def _holder(
@@ -114,16 +118,14 @@ async def _holder(
     doesn't make a second one."""
     wanted = _name_for(careers_url, board)
     key = normalize_company_name(wanted)
-    # The company on the board itself comes before one that only shares the address.
+    order: list[ColumnElement[bool]] = [Company.normalized_name != key]
+    if found is not None:
+        # The company on the board itself comes before one that only shares the address.
+        order.append(_on_board(found).is_not(True))
     holder = await session.scalar(
         select(Company)
         .where(_on_page(careers_url, found))
-        .order_by(
-            Company.normalized_name != key,
-            Company.ats_slug.is_distinct_from(found[1] if found is not None else None),
-            Company.created_at,
-            Company.id,
-        )
+        .order_by(*order, Company.created_at, Company.id)
         .limit(1)
     )
     if holder is None:
@@ -224,9 +226,9 @@ async def sync_preference_companies(
         known = await session.scalar(
             select(Company).where(Company.normalized_name == normalize_company_name(name))
         )
-        if known is None and is_url:
+        if is_url and (known is None or known.watch_source is None):
             # A board can give the company a name its address doesn't.
-            known = await session.scalar(
+            decided = await session.scalar(
                 select(Company)
                 .where(
                     _on_page(entry, detect_embedded_ats(entry)),
@@ -234,6 +236,7 @@ async def sync_preference_companies(
                 )
                 .limit(1)
             )
+            known = decided or known
         # A watch source means the user, or Teky, already decided about this company. A company
         # only met through an alert email has none, and is exactly what a preference entry adds.
         if known is not None and known.watch_source is not None:

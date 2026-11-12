@@ -501,3 +501,113 @@ async def test_sync_leaves_a_board_address_alone_once_the_company_on_it_was_deci
     entry = "https://boards.greenhouse.io/acmerobotics"
     assert await sync_preference_companies(db, http, settings, [entry]) == 0
     assert (decided.watched, decided.watch_source) == (False, "discovered")
+
+
+async def test_sync_leaves_a_decided_board_alone_when_an_undecided_company_has_the_addresss_name(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_greenhouse_board(respx_mock, "acmerobotics", "Acme Robotics Holdings")
+    decided = await upsert_company(
+        db, "Acme Robotics Holdings", ats_provider=AtsProvider.GREENHOUSE, ats_slug="acmerobotics"
+    )
+    decided.watch_source = "discovered"
+    entry = "https://boards.greenhouse.io/acmerobotics"
+    # Only met through an alert email, under the name the address would give.
+    met = await upsert_company(db, name_from_url(entry))
+    await db.flush()
+
+    assert await sync_preference_companies(db, http, settings, [entry]) == 0
+    assert (decided.watched, met.watched) == (False, False)
+
+
+async def test_with_no_board_found_a_boardless_company_is_not_put_first(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    held = await upsert_company(
+        db,
+        "Acme Corp",
+        careers_url=ORACLE_URL,
+        ats_provider=AtsProvider.ORACLE,
+        ats_slug=ORACLE_SLUG,
+    )
+    held.created_at = datetime(2020, 1, 1, tzinfo=UTC)
+    newer = await upsert_company(db, "Old Co", careers_url=ORACLE_URL)
+    await db.flush()
+    respx_mock.get(f"{ORACLE_HOST}/robots.txt").respond(404)
+    respx_mock.get(ORACLE_URL).respond(500)
+    respx_mock.route().respond(404)
+
+    again = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+
+    assert again.id == held.id
+    assert newer.watched is False
+
+
+async def test_a_company_with_the_same_slug_on_another_ats_is_not_the_one_on_the_board(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_oracle_site(respx_mock, "Acme Robotics")
+    other = await upsert_company(
+        db,
+        "Old Co",
+        careers_url=ORACLE_URL,
+        ats_provider=AtsProvider.GREENHOUSE,
+        ats_slug=ORACLE_SLUG,
+    )
+    other.created_at = datetime(2020, 1, 1, tzinfo=UTC)
+    on_board = await upsert_company(
+        db, "Acme Corp", ats_provider=AtsProvider.ORACLE, ats_slug=ORACLE_SLUG
+    )
+    await db.flush()
+
+    again = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+
+    assert again.id == on_board.id
+    assert other.ats_provider is AtsProvider.GREENHOUSE
+
+
+async def test_a_board_is_matched_whatever_the_case_of_the_slug_on_file(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_greenhouse_board(respx_mock, "acmerobotics", "Acme Robotics Holdings")
+    held = await upsert_company(
+        db, "Acme Robotics Holdings", ats_provider=AtsProvider.GREENHOUSE, ats_slug="AcmeRobotics"
+    )
+    held.watch_source = "search"
+    await db.flush()
+    entry = "https://boards.greenhouse.io/acmerobotics"
+
+    assert await sync_preference_companies(db, http, settings, [entry]) == 0
+    again = await watch_company(db, http, settings, name=None, careers_url=entry)
+
+    assert again.id == held.id
+    assert await db.scalar(select(func.count()).select_from(Company)) == 1
+
+
+async def test_the_company_on_the_board_comes_first_whatever_the_case_of_its_slug(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_greenhouse_board(respx_mock, "acmerobotics", "Acme Robotics Holdings")
+    entry = "https://boards.greenhouse.io/acmerobotics"
+    stale = await upsert_company(db, "Old Co", careers_url=entry)
+    stale.created_at = datetime(2020, 1, 1, tzinfo=UTC)
+    on_board = await upsert_company(
+        db, "Acme Robotics Holdings", ats_provider=AtsProvider.GREENHOUSE, ats_slug="AcmeRobotics"
+    )
+    await db.flush()
+
+    again = await watch_company(db, http, settings, name=None, careers_url=entry)
+
+    assert again.id == on_board.id
+    assert stale.watched is False
+
+
+async def test_sync_watches_an_undecided_company_named_after_the_address(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_greenhouse_board(respx_mock, "acmerobotics", "Acme Robotics Holdings")
+    entry = "https://boards.greenhouse.io/acmerobotics"
+    met = await upsert_company(db, name_from_url(entry))
+
+    assert await sync_preference_companies(db, http, settings, [entry]) == 1
+    assert (met.watched, met.ats_slug) == (True, "acmerobotics")
