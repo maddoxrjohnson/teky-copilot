@@ -447,6 +447,23 @@ async def test_a_language_level_slow_to_list_its_choices_is_still_answered(
     assert tenant.ats.workday.drafts[EMAIL]["language1_reading"] == "5 - Native or Bilingual"
 
 
+async def test_a_search_popup_deaf_to_escape_is_closed_by_a_click_elsewhere(tenant: Tenant) -> None:
+    """Cisco's School and Skills lists stayed open over the page: the Skills one covered Degree,
+    and every search after it read that list's "No Items." as its own finds."""
+    tenant.ats.workday.popup_searches = True
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    sent = tenant.ats.workday.drafts[EMAIL]
+    assert sent["education1_school"] == ["Northfield State University"]
+    assert sent["education1_degree"] == "Bachelor's Degree"
+    assert {"Python", "Go"} <= set(sent["skills"])
+    assert "Google Ads" not in sent["skills"]
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    assert all(f["ok"] for f in form.fill_report), [f for f in form.fill_report if not f["ok"]]
+
+
 async def test_a_sign_in_box_drawn_after_the_progress_bar_is_waited_for(tenant: Tenant) -> None:
     tenant.ats.workday.slow_sign_in = True
     await tenant.prepare()

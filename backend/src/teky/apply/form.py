@@ -212,6 +212,43 @@ async def close_menus(page: Page, timeout_ms: float) -> None:
             return
         except PlaywrightError:
             continue
+    await _click_away(page, timeout_ms)
+
+
+# Somewhere a click does nothing: not on a popup, nor on anything that takes one.
+_CLEAR_SPOT_JS = """(popup) => {
+  const taken = `${popup}, a, button, input, select, textarea, label, summary, iframe, [onclick],
+    [tabindex], [contenteditable], [role=button], [role=link], [role=option], [role=listbox],
+    [role=checkbox], [role=radio], [role=switch], [role=tab], [role=treeitem], [role^=menuitem],
+    [role=combobox]`;
+  const w = window.innerWidth, h = window.innerHeight;
+  for (const x of [4, w - 4, w / 2]) {
+    for (const y of [h / 2, h / 4, (3 * h) / 4, 8, h - 8]) {
+      const hit = document.elementFromPoint(x, y);
+      if (hit && !hit.closest(taken) && getComputedStyle(hit).cursor !== "pointer") return [x, y];
+    }
+  }
+  return null;
+}"""
+
+
+async def _click_away(page: Page, timeout_ms: float) -> None:
+    """Cisco's search popups are deaf to Escape and close on a click anywhere else, the way
+    their markup says; left open, one lies over the fields below and lends its "No Items." to
+    the next search."""
+    popups = page.locator(_POPUP)
+    loop = asyncio.get_running_loop()
+    for _ in range(await popups.count()):
+        left = await popups.count()
+        spot = await page.evaluate(_CLEAR_SPOT_JS, _POPUP.removesuffix(":visible"))
+        if left == 0 or spot is None:
+            return
+        await page.mouse.click(*spot)
+        give_up = loop.time() + min(timeout_ms, _CLOSE_MS) / 1000
+        while await popups.count() >= left:
+            if loop.time() >= give_up:
+                return
+            await asyncio.sleep(0.1)
 
 
 async def extract_fields(

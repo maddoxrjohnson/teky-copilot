@@ -183,7 +183,7 @@
 
       // Only the popups; a picker's chosen items are a listbox too, and stay.
       function closeLists() {
-        document.querySelectorAll("body > [role=listbox], body > [data-behavior-click-outside-close]")
+        document.querySelectorAll("body > [role=listbox], body > [data-behavior-click-outside-close]:not([data-search-for])")
           .forEach((list) => list.remove());
         document.querySelectorAll("[aria-controls^=listbox-]").forEach((b) => b.removeAttribute("aria-controls"));
       }
@@ -193,6 +193,38 @@
           document.querySelectorAll("body > [role=listbox]").forEach((list) => list.remove());
         }
       });
+
+      // Cisco's search popups: one closes for each click that lands outside them and their boxes.
+      document.addEventListener("mousedown", (event) => {
+        const top = [...document.querySelectorAll("body > [data-search-for]")].pop();
+        if (!top || event.target.closest("[data-search-for]") || event.target.id === top.dataset.searchFor) return;
+        top.remove();
+      });
+      // The finds come a moment after a search, the popup empty and busy until then.
+      function searchPopup(input, found, onPick, searched) {
+        document.querySelectorAll(`body > [data-search-for="${input.id}"]`).forEach((old) => old.remove());
+        const popup = document.createElement("div");
+        popup.setAttribute("data-behavior-click-outside-close", "topmost");
+        popup.setAttribute("data-popper-placement", "bottom");
+        popup.dataset.searchFor = input.id;
+        const box = input.getBoundingClientRect();
+        popup.style.cssText = `position:absolute;z-index:30;width:340px;min-height:160px;background:#fff;border:1px solid #0d274d;left:${box.left + window.scrollX}px;top:${box.bottom + window.scrollY}px`;
+        const draw = () => {
+          popup.removeAttribute("aria-busy");
+          const title = searched
+            ? `<div data-automation-id="promptTitle">${found.length ? "Search Results" : "No matches found"}</div>` : "";
+          const rows = (found.length ? found : ["No Items."])
+            .map((o) => `<div role="option" aria-label="${esc(o)}"><div data-automation-id="promptOption">${esc(o)}</div></div>`)
+            .join("");
+          popup.innerHTML = `${title}<div role="listbox" tabindex="-1" data-automation-id="activeListContainer">${rows}</div>`;
+          popup.querySelectorAll("[role=option]").forEach((row, i) =>
+            row.addEventListener("click", () => found.length && onPick(found[i])));
+        };
+        document.body.append(popup);
+        if (!searched) return draw();
+        popup.setAttribute("aria-busy", "true");
+        setTimeout(draw, 400);
+      }
 
       function openList(anchor, options, onPick, { automationId = "promptOption" } = {}) {
         closeLists();
@@ -704,6 +736,7 @@
             const found = q.searchOnly && !filter
               ? []
               : choices.filter((o) => o.toLowerCase().includes(filter.toLowerCase()));
+            if (state.config.popup_searches) return searchPopup(input, found, pick, !!filter);
             if (q.name !== "skills") return openList(input, found, pick);
             // CVS's skills list sits in the field itself: open while the box has focus, deaf to
             // Escape, and gone once focus leaves.
