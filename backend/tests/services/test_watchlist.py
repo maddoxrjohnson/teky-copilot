@@ -1,10 +1,14 @@
+from datetime import UTC, datetime
+
 import httpx
 import pytest
 import respx
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.ats.base import Board
 from teky.config import Settings
+from teky.db.models import Company
 from teky.domain.enums import AtsProvider
 from teky.services.jobs import upsert_company
 from teky.services.watchlist import (
@@ -385,3 +389,115 @@ async def test_a_board_whose_address_names_the_company_keeps_that_name(
     )
 
     assert (company.name, company.ats_slug) == ("Acmerobotics", "acmerobotics")
+
+
+async def _on_oracle_board(db: AsyncSession) -> list[str]:
+    rows = await db.scalars(select(Company.name).where(Company.ats_slug == ORACLE_SLUG))
+    return sorted(rows)
+
+
+async def test_a_company_named_after_its_oracle_host_is_renamed_once_the_site_names_it(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_oracle_site(respx_mock, "Candidate Experience site")
+    first = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+    assert first.name == name_from_url(ORACLE_URL)
+
+    mock_oracle_site(respx_mock, "Acme Robotics")
+    again = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+
+    assert again.id == first.id
+    assert await _on_oracle_board(db) == ["Acme Robotics"]
+    assert await upsert_company(db, "acme robotics") is again
+
+
+async def test_a_nameless_readd_reuses_the_company_already_on_the_board(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_oracle_site(respx_mock, "Acme Robotics")
+    typed = await watch_company(db, http, settings, name="Acme Corp", careers_url=ORACLE_URL)
+    typed.watched = False
+
+    again = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+
+    assert (again.id, again.watched) == (typed.id, True)
+    assert await _on_oracle_board(db) == ["Acme Corp"]
+
+
+async def test_a_host_named_company_keeps_its_name_when_the_sites_name_is_taken(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_oracle_site(respx_mock, "Candidate Experience site")
+    first = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+    other = await upsert_company(db, "Acme Robotics")
+
+    mock_oracle_site(respx_mock, "Acme Robotics")
+    again = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+
+    assert again.id == first.id
+    assert again.name == name_from_url(ORACLE_URL)
+    assert other.ats_slug is None
+
+
+async def test_a_nameless_readd_reuses_the_company_holding_the_careers_url(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    # The site is down, so there's no board to match on, only the address.
+    held = await upsert_company(db, "Acme Robotics", careers_url=ORACLE_URL)
+    respx_mock.get(f"{ORACLE_HOST}/robots.txt").respond(404)
+    respx_mock.get(ORACLE_URL).respond(500)
+    respx_mock.route().respond(404)
+
+    again = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+
+    assert again.id == held.id
+    assert await db.scalar(select(func.count()).select_from(Company)) == 1
+
+
+async def test_the_company_on_the_board_is_reused_ahead_of_one_that_only_shares_the_address(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_oracle_site(respx_mock, "Acme Robotics")
+    stale = await upsert_company(db, "Old Co", careers_url=ORACLE_URL)
+    stale.created_at = datetime(2020, 1, 1, tzinfo=UTC)
+    on_board = await upsert_company(
+        db, "Acme Corp", ats_provider=AtsProvider.ORACLE, ats_slug=ORACLE_SLUG
+    )
+    await db.flush()
+
+    again = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+
+    assert again.id == on_board.id
+    assert stale.ats_slug is None
+
+
+async def test_a_nameless_readd_off_oracle_reuses_the_company_and_keeps_its_name(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_greenhouse_board(respx_mock, "acmerobotics", "Acme Robotics Holdings")
+    held = await upsert_company(
+        db, "Acme Robotics Holdings", ats_provider=AtsProvider.GREENHOUSE, ats_slug="acmerobotics"
+    )
+
+    again = await watch_company(
+        db, http, settings, name=None, careers_url="https://boards.greenhouse.io/acmerobotics"
+    )
+
+    assert (again.id, again.name) == (held.id, "Acme Robotics Holdings")
+    assert await db.scalar(select(func.count()).select_from(Company)) == 1
+
+
+async def test_sync_leaves_a_board_address_alone_once_the_company_on_it_was_decided_on(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_greenhouse_board(respx_mock, "acmerobotics", "Acme Robotics Holdings")
+    # Found by discovery under its own name, with no careers page on file, then unwatched.
+    decided = await upsert_company(
+        db, "Acme Robotics Holdings", ats_provider=AtsProvider.GREENHOUSE, ats_slug="acmerobotics"
+    )
+    decided.watch_source = "discovered"
+    await db.flush()
+
+    entry = "https://boards.greenhouse.io/acmerobotics"
+    assert await sync_preference_companies(db, http, settings, [entry]) == 0
+    assert (decided.watched, decided.watch_source) == (False, "discovered")

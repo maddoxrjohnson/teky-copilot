@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 import httpx
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.ats.base import Board
@@ -100,6 +100,44 @@ def _name_for(careers_url: str, board: Board | None) -> str:
     return name_from_url(careers_url)
 
 
+def _on_page(careers_url: str, found: Found | None) -> ColumnElement[bool]:
+    same_url = Company.careers_url == careers_url
+    if found is None:
+        return same_url
+    return or_(same_url, and_(Company.ats_provider == found[0], Company.ats_slug == found[1]))
+
+
+async def _holder(
+    session: AsyncSession, careers_url: str, found: Found | None, board: Board | None
+) -> Company | None:
+    """The company already on this board or careers page, so a URL given without a name
+    doesn't make a second one."""
+    wanted = _name_for(careers_url, board)
+    key = normalize_company_name(wanted)
+    # The company on the board itself comes before one that only shares the address.
+    holder = await session.scalar(
+        select(Company)
+        .where(_on_page(careers_url, found))
+        .order_by(
+            Company.normalized_name != key,
+            Company.ats_slug.is_distinct_from(found[1] if found is not None else None),
+            Company.created_at,
+            Company.id,
+        )
+        .limit(1)
+    )
+    if holder is None:
+        return None
+    # A name made from the address was only ever a stand-in for the one the site gives.
+    stand_in = normalize_company_name(name_from_url(careers_url))
+    if holder.normalized_name == stand_in and key != stand_in:
+        taken = await session.scalar(select(Company.id).where(Company.normalized_name == key))
+        if taken is None:
+            holder.name, holder.normalized_name = wanted, key
+            await session.flush()
+    return holder
+
+
 async def watch_company(
     session: AsyncSession,
     http: httpx.AsyncClient,
@@ -115,7 +153,11 @@ async def watch_company(
     # The address may name a board that's gone, and a Taleo section may send its search to a
     # sign-in or the employer's own site; it is then only somewhere to start looking.
     board = await probe_found(http, found) if found is not None else None
-    company = await upsert_company(session, name or _name_for(careers_url or "", board))
+    company = None
+    if name is None and careers_url is not None:
+        company = await _holder(session, careers_url, found if board is not None else None, board)
+    if company is None:
+        company = await upsert_company(session, name or _name_for(careers_url or "", board))
     # A board that kept failing may be gone or renamed; look for it again instead of trusting it.
     failing = company.board_poll_failures > 0 or company.board_poll_error is not None
     if careers_url is not None:
@@ -186,7 +228,10 @@ async def sync_preference_companies(
             # A board can give the company a name its address doesn't.
             known = await session.scalar(
                 select(Company)
-                .where(Company.careers_url == entry, Company.watch_source.is_not(None))
+                .where(
+                    _on_page(entry, detect_embedded_ats(entry)),
+                    Company.watch_source.is_not(None),
+                )
                 .limit(1)
             )
         # A watch source means the user, or Teky, already decided about this company. A company
