@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import re
 from collections.abc import Callable
@@ -1404,6 +1405,66 @@ async def test_taleo_unknown_job_is_gone(
     with pytest.raises(httpx.HTTPStatusError) as raised:
         await taleo.fetch_details(http, taleo_job(TEXTRON, "999999999"))
     assert raised.value.response.status_code == 404
+
+
+def taleo_detail_numbers(route: respx.Route) -> list[str]:
+    return [call.request.url.params["job"] for call in route.calls]
+
+
+@pytest.mark.parametrize("listed", [True, False])
+async def test_taleo_detail_unavailable_by_contest_number_is_read_by_id(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, listed: bool
+) -> None:
+    thr_site(respx_mock)
+    unavailable = taleo_page("textron-detail-unknown.html")
+    detail = respx_mock.get(f"{THR_HOST}/careersection/ex3/jobdetail.ftl").mock(
+        side_effect=lambda request: httpx.Response(
+            200,
+            html=taleo_page("thr-detail.html")
+            if request.url.params["job"] == "709609"
+            else unavailable,
+        )
+    )
+    job = taleo_job(THR, "709609", contest_no="26012027")
+    if listed:
+        # As the search gives it: the address by id rides along. A job read back from the
+        # database has only its id.
+        by_id = f"{THR_HOST}/careersection/ex3/jobdetail.ftl?job=709609&lang=en"
+        job = dataclasses.replace(job, other_urls=(by_id,))
+
+    read = await taleo.fetch_details(http, job)
+
+    assert taleo_detail_numbers(detail) == ["26012027", "709609"]
+    assert read.title == "Talent Management Systems Support Specialist - LMS"
+    assert read.description_text
+    assert read.apply_url == job.apply_url
+
+
+async def test_taleo_detail_unavailable_under_both_numbers_is_gone(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    thr_site(respx_mock)
+    detail = respx_mock.get(f"{THR_HOST}/careersection/ex3/jobdetail.ftl").respond(
+        200, html=taleo_page("textron-detail-unknown.html")
+    )
+
+    with pytest.raises(httpx.HTTPStatusError) as raised:
+        await taleo.fetch_details(http, taleo_job(THR, "709609", contest_no="26012027"))
+    assert raised.value.response.status_code == 404
+    assert taleo_detail_numbers(detail) == ["26012027", "709609"]
+
+
+async def test_taleo_detail_read_by_contest_number_asks_once(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    taleo_site(respx_mock, TEXTRON_HOST, "textron", "textron-jobsearch.html")
+    detail = respx_mock.get(f"{TEXTRON_HOST}/careersection/textron/jobdetail.ftl").respond(
+        200, html=taleo_page("textron-detail.html")
+    )
+
+    await taleo.fetch_details(http, taleo_job(TEXTRON, "1540407", contest_no="343159"))
+
+    assert taleo_detail_numbers(detail) == ["343159"]
 
 
 async def test_taleo_probe(http: httpx.AsyncClient, respx_mock: respx.MockRouter) -> None:

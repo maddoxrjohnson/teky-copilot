@@ -291,14 +291,20 @@ async def fetch_details(
     http: httpx.AsyncClient, job: AtsJob, *, site: Site | None = None
 ) -> AtsJob:
     site = site or Site(http, job.slug)
-    number = httpx.URL(job.apply_url).params.get("job") or job.job_id.rpartition(":")[2]
-    response = await site.get(
-        f"/careersection/{site.section}/jobdetail.ftl", {"job": number, "lang": "en"}
-    )
-    response.raise_for_status()
-    html = response.text
-    # A job that's closed or unknown still answers 200, with a page saying it's unavailable.
-    if _UNAVAILABLE in html:
+    # Some tenants may only answer to one of a job's two numbers, so the id is tried when the
+    # contest number in its address finds nothing.
+    listed = [httpx.URL(url).params.get("job") for url in (job.apply_url, *job.other_urls)]
+    numbers = dict.fromkeys(n for n in (*listed, job.job_id.rpartition(":")[2]) if n)
+    for number in numbers:
+        response = await site.get(
+            f"/careersection/{site.section}/jobdetail.ftl", {"job": number, "lang": "en"}
+        )
+        response.raise_for_status()
+        html = response.text
+        if _UNAVAILABLE not in html:
+            break
+    else:
+        # A job that's closed or unknown still answers 200, with a page saying it's unavailable.
         httpx.Response(404, request=response.request).raise_for_status()
     fields = _fields(html)
     posting = _job_posting(html)
