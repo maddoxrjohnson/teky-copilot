@@ -112,7 +112,9 @@ async def _fill_form(
         # Past a login wall or a CAPTCHA the form isn't the real one yet, if there is one at all.
         reached = not blockers
         steps: list[_Step] = []
-        while not blockers:
+        # A doubtful answer or one the page didn't take doesn't end the reading: what gets
+        # reviewed and approved has to be the whole form, not the pages up to the first doubt.
+        while reached:
             try:
                 step = await _prepare_step(
                     adapter,
@@ -132,7 +134,7 @@ async def _fill_form(
                 break
             moved, problems = await _advance(adapter, page)
             blockers += _page_blockers(problems)
-            if not moved:
+            if not moved or problems:
                 break
         fields = [f for step in steps for f in step.fields]
         # Answers a person gave for pages this run never reached wait for the next one.

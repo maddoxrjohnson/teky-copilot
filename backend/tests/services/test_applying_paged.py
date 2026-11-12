@@ -8,6 +8,7 @@ from teky.apply.form import FormField
 from teky.apply.sheet import Answer
 from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ReviewKind
 from teky.services import applying
 from teky.services.applying import (
     DRY_RUN_REASON,
@@ -65,7 +66,7 @@ async def test_prepare_fills_each_page_with_its_own_answers(
     assert len(prepared.fill_report) == 4
 
 
-async def test_an_answer_the_page_wont_take_stops_prepare_on_the_next_page(
+async def test_an_answer_the_page_wont_take_doesnt_keep_prepare_from_the_later_pages(
     harness: Harness, adapter: PagedAdapter
 ) -> None:
     adapter.wrong = [{"#email"}]
@@ -74,12 +75,74 @@ async def test_an_answer_the_page_wont_take_stops_prepare_on_the_next_page(
     assert await harness.prepare(app) is None
 
     assert app.status is ApplicationStatus.NEEDS_HUMAN
-    # Next is still pressed, and the page it reaches is left unread.
+    # One review has to cover the whole form, so every page is still read and filled in.
+    assert adapter.filled_on == [0, 1, 2]
+    stored = await harness.form(app)
+    assert [f["key"] for f in stored.fields] == [f.key for f in form()]
+    assert [(b["reason"], b["field_key"]) for b in stored.blockers] == [("fill_mismatch", "#email")]
+
+
+async def test_a_form_stopped_on_one_answer_is_whole_when_it_is_approved_and_sent(
+    harness: Harness, adapter: PagedAdapter
+) -> None:
+    adapter.wrong = [{"#email"}]
+    app = await harness.application()
+    assert await harness.prepare(app) is None
+    await harness.approve(app, ReviewKind.NEEDS_HUMAN)
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.SUBMITTED
+
+    assert adapter.submits == 1
+    assert adapter.filled_on == [0, 1, 2, 0, 1, 2]
+
+
+async def test_a_sign_in_on_the_next_page_still_stops_prepare_after_an_answer_that_didnt_take(
+    harness: Harness, adapter: PagedAdapter
+) -> None:
+    adapter.wrong = [{"#email"}]
+    adapter.walls = {1: ["sign in to continue"]}
+    app = await harness.application()
+
+    assert await harness.prepare(app) is None
+
     assert adapter.filled_on == [0]
-    assert adapter.at == 1
     stored = await harness.form(app)
     assert [f["key"] for f in stored.fields] == ["#first_name", "#email"]
-    assert [(b["reason"], b["field_key"]) for b in stored.blockers] == [("fill_mismatch", "#email")]
+    assert [(b["reason"], b["detail"]) for b in stored.blockers][1:] == [
+        ("page", "sign in to continue")
+    ]
+
+
+async def test_a_page_next_wont_leave_still_stops_prepare_after_an_answer_that_didnt_take(
+    harness: Harness, adapter: PagedAdapter
+) -> None:
+    adapter.wrong = [{"#email"}]
+    adapter.stuck = {1: KEPT_ON_EXPERIENCE}
+    app = await harness.application()
+
+    assert await harness.prepare(app) is None
+
+    assert adapter.filled_on == [0, 1]
+    stored = await harness.form(app)
+    assert [b["reason"] for b in stored.blockers] == ["fill_mismatch", "page"]
+
+
+async def test_a_question_left_open_on_a_page_is_reported_with_an_earlier_pages_problem(
+    harness: Harness, adapter: PagedAdapter
+) -> None:
+    adapter.wrong = [{"#email"}]
+    adapter.paged[1].append(CLEARANCE)
+    app = await harness.application()
+
+    assert await harness.prepare(app) is None
+
+    assert adapter.filled_on == [0, 1]
+    assert adapter.at == 1
+    stored = await harness.form(app)
+    assert [(b["reason"], b["field_key"]) for b in stored.blockers] == [
+        ("fill_mismatch", "#email"),
+        ("required_unanswered", "#clearance"),
+    ]
 
 
 async def test_a_last_page_with_nothing_to_fill_in_is_still_a_form(
