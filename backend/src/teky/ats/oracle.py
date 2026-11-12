@@ -54,8 +54,9 @@ _EDGES = re.compile(r"^[\W_]+|[\W_]+$")
 _SITE = re.compile(r"[A-Za-z0-9_]{1,32}")
 _SITE_NUMBER = re.compile(r"""data-sitenumber\s*=\s*["']([^"']*)["']""")
 _SITE_NAME = re.compile(r"""<meta\s+property=["']og:site_name["']\s+content=["']([^"']*)["']""")
-_SITES = "/hcmUI/CandidateExperience/en/sites"
-_SITE_PAGE = re.compile(r"/hcmUI/CandidateExperience/[^/]+(/sites/.*)")
+_LANGUAGE = "en"
+_SITES = f"/hcmUI/CandidateExperience/{_LANGUAGE}/sites"
+_SITE_PAGE = re.compile(r"/hcmUI/CandidateExperience/([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*)(/sites/.*)")
 _API = "/hcmRestApi/resources/latest"
 _KEPT_FIELDS = {
     "category": "Category",
@@ -89,15 +90,16 @@ def _elsewhere(
 ) -> httpx.Response | None:
     # A site number the tenant doesn't have is sent to its default site, which is another
     # board: a redirect to any other page is handed back and never followed. A language the
-    # site doesn't have is sent to the same page in the one it does, and that is followed.
-    if target.host != asked.host or _in_any_language(target.path) != _in_any_language(asked.path):
+    # site doesn't have is sent to the same page in the one it does, and that is followed, but
+    # only from the English address: two languages sending to each other would never end.
+    if target.host != asked.host:
         return response
-    return None
-
-
-def _in_any_language(path: str) -> str:
-    page = _SITE_PAGE.fullmatch(path)
-    return page.group(1) if page else path
+    if target.path == asked.path:
+        return None
+    here, there = _SITE_PAGE.fullmatch(asked.path), _SITE_PAGE.fullmatch(target.path)
+    if here and there and here.group(1) == _LANGUAGE and here.group(2) == there.group(2):
+        return None
+    return response
 
 
 class Site(CareerSite):

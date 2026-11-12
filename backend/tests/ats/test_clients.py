@@ -2099,6 +2099,50 @@ async def test_oracle_other_site_in_another_language_is_not_a_board(
     assert not job.calls
 
 
+async def test_oracle_follows_a_language_with_a_region(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    oracle_site(respx_mock, CHUBB_HOST)
+    english = respx_mock.get(f"{CHUBB_HOST}{ORACLE_SITES}/CX_2001")
+    for language in ("fr-CA", "zh-Hans-CN", "fil"):
+        address = f"{CHUBB_HOST}{ORACLE_SITES.replace('/en/', f'/{language}/')}/CX_2001"
+        own = respx_mock.get(address).respond(200, html=oracle_page("chubb-site-fr.html"))
+        english.respond(302, headers={"location": address})
+        assert await oracle.probe(http, CHUBB) == Board(AtsProvider.ORACLE, CHUBB, "Chubb")
+        assert len(own.calls) == 1
+
+
+async def test_oracle_same_site_under_something_that_is_no_language_is_not_a_board(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    oracle_site(respx_mock, CHUBB_HOST)
+    english = respx_mock.get(f"{CHUBB_HOST}{ORACLE_SITES}/CX_2001")
+    for part in ("preview", "e2", "fr_CA", "fr-", "12"):
+        address = f"{CHUBB_HOST}{ORACLE_SITES.replace('/en/', f'/{part}/')}/CX_2001"
+        other = respx_mock.get(address).respond(200, html=oracle_page("chubb-site.html"))
+        english.respond(302, headers={"location": address})
+        assert await oracle.probe(http, CHUBB) is None
+        assert not other.calls
+
+
+async def test_oracle_languages_that_send_to_each_other_are_not_a_board(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    oracle_site(respx_mock, CHUBB_HOST)
+    french = ORACLE_SITES.replace("/en/", "/fr/")
+    english = respx_mock.get(f"{CHUBB_HOST}{ORACLE_SITES}/CX_2001").respond(
+        302, headers={"location": f"{french}/CX_2001"}
+    )
+    own = respx_mock.get(f"{CHUBB_HOST}{french}/CX_2001")
+
+    # Only the English address was ours to ask for: where the other language sends is not read.
+    for back in (f"{ORACLE_SITES}/CX_2001", f"{ORACLE_SITES.replace('/en/', '/de/')}/CX_2001"):
+        own.respond(302, headers={"location": back})
+        assert await oracle.probe(http, CHUBB) is None
+    assert len(english.calls) == 2
+    assert len(own.calls) == 2
+
+
 async def test_oracle_hands_back_a_redirect_to_a_blocked_platform(
     http: httpx.AsyncClient, respx_mock: respx.MockRouter
 ) -> None:
