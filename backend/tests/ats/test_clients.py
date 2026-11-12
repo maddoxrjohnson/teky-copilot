@@ -2013,6 +2013,42 @@ async def test_oracle_site_the_tenant_does_not_have_is_not_a_board(
         assert await oracle.probe(http, slug) is None
 
 
+async def test_oracle_site_without_english_is_read_in_its_own_language(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    oracle_site(respx_mock, CHUBB_HOST)
+    french = ORACLE_SITES.replace("/en/", "/fr/")
+    # A language the site doesn't have is sent to the same site in the one it does.
+    english = respx_mock.get(f"{CHUBB_HOST}{ORACLE_SITES}/CX_2001").respond(
+        302, headers={"location": f"{CHUBB_HOST}{french}/CX_2001"}
+    )
+    own = respx_mock.get(f"{CHUBB_HOST}{french}/CX_2001").respond(
+        200, html=oracle_page("chubb-site-fr.html")
+    )
+
+    assert await oracle.probe(http, CHUBB) == Board(AtsProvider.ORACLE, CHUBB, "Chubb Externe")
+    assert len(english.calls) == 1
+    assert len(own.calls) == 1
+
+
+async def test_oracle_other_site_in_another_language_is_not_a_board(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    oracle_site(respx_mock, CHUBB_HOST)
+    french = ORACLE_SITES.replace("/en/", "/fr/")
+    slug = CHUBB.replace("CX_2001", "CX_9999")
+    unknown = respx_mock.get(f"{CHUBB_HOST}{ORACLE_SITES}/CX_9999")
+    default = respx_mock.get(f"{CHUBB_HOST}{french}/CX_2001").respond(
+        200, html=oracle_page("chubb-site-fr.html")
+    )
+    job = respx_mock.get(f"{CHUBB_HOST}{french}/CX_9999/job/1").respond(200, html="")
+    for location in (f"{french}/CX_2001", f"{french}/CX_9999/job/1", "/hcmUI/fr/sites/CX_9999"):
+        unknown.respond(302, headers={"location": location})
+        assert await oracle.probe(http, slug) is None
+    assert not default.calls
+    assert not job.calls
+
+
 async def test_oracle_hands_back_a_redirect_to_a_blocked_platform(
     http: httpx.AsyncClient, respx_mock: respx.MockRouter
 ) -> None:

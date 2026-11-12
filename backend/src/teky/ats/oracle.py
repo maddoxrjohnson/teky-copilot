@@ -33,6 +33,7 @@ _SITE = re.compile(r"[A-Za-z0-9_]{1,32}")
 _SITE_NUMBER = re.compile(r"""data-sitenumber\s*=\s*["']([^"']*)["']""")
 _SITE_NAME = re.compile(r"""<meta\s+property=["']og:site_name["']\s+content=["']([^"']*)["']""")
 _SITES = "/hcmUI/CandidateExperience/en/sites"
+_SITE_PAGE = re.compile(r"/hcmUI/CandidateExperience/[^/]+(/sites/.*)")
 _API = "/hcmRestApi/resources/latest"
 _KEPT_FIELDS = {
     "category": "Category",
@@ -65,10 +66,16 @@ def _elsewhere(
     asked: httpx.URL, response: httpx.Response, target: httpx.URL
 ) -> httpx.Response | None:
     # A site number the tenant doesn't have is sent to its default site, which is another
-    # board: a redirect to any other page is handed back and never followed.
-    if target.host != asked.host or target.path != asked.path:
+    # board: a redirect to any other page is handed back and never followed. A language the
+    # site doesn't have is sent to the same page in the one it does, and that is followed.
+    if target.host != asked.host or _in_any_language(target.path) != _in_any_language(asked.path):
         return response
     return None
+
+
+def _in_any_language(path: str) -> str:
+    page = _SITE_PAGE.fullmatch(path)
+    return page.group(1) if page else path
 
 
 class Site(CareerSite):
