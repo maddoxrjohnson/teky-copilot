@@ -5,6 +5,7 @@ are the dashboard's, and only answer requests from it.
 """
 
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -19,6 +20,7 @@ from teky.api.schemas.common import ErrorBody
 from teky.api.schemas.copilot import (
     AnswersOut,
     AnswersRequest,
+    CopilotGmail,
     CopilotMe,
     DescriptionSaved,
     FilledReport,
@@ -45,7 +47,9 @@ from teky.queue import enqueue_rescore
 from teky.services import copilot
 from teky.services.descriptions import set_description
 from teky.services.events import record_event
+from teky.services.gmail_access import gmail_status
 from teky.services.listings import Listing, SendOutcome, send_listing
+from teky.services.notifications import gmail_connect_link
 
 router = APIRouter(prefix="/copilot", tags=["copilot"])
 
@@ -106,8 +110,18 @@ async def revoke_pairing(session: SessionDep, pairing_id: uuid.UUID) -> Response
 
 
 @extension.get("/me")
-async def me(pairing: PairingDep) -> CopilotMe:
-    return CopilotMe(pairing_id=pairing.id)
+async def me(session: SessionDep, settings: SettingsDep, pairing: PairingDep) -> CopilotMe:
+    now = datetime.now(UTC)
+    status = await gmail_status(session, settings, now)
+    return CopilotMe(
+        pairing_id=pairing.id,
+        gmail=CopilotGmail(
+            connected=status.connected,
+            expired=status.expired,
+            expires_soon=status.expires_soon(now),
+            connect_url=None if settings.demo else gmail_connect_link(settings),
+        ),
+    )
 
 
 def _queued_out(item: copilot.Queued, pdf_url: str) -> QueuedApplication:

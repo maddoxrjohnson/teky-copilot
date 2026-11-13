@@ -49,7 +49,7 @@ async def test_due_email_without_gmail_tells_the_user(
 
     result = await outreach_jobs.send_outreach(ctx)
 
-    assert "teky auth gmail" in result["blocked"]
+    assert "from Settings in the dashboard" in result["blocked"]
     [note] = await db.scalars(
         select(Notification).where(Notification.kind == NotificationKind.OUTREACH_ATTENTION)
     )

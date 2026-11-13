@@ -437,10 +437,10 @@ class TestSending:
         await h.send(at=LATER + timedelta(minutes=5))
 
         assert report.blocked is not None
-        assert "teky auth gmail" in report.blocked
+        assert "from Settings in the dashboard" in report.blocked
         assert h.gmail.sent == []
         [note] = await h.notes(NotificationKind.OUTREACH_ATTENTION)
-        assert "teky auth gmail" in note.payload["reason"]
+        assert "from Settings in the dashboard" in note.payload["reason"]
         await h.db.refresh(draft)
         assert draft.status is OutreachStatus.SCHEDULED
 

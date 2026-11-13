@@ -37,6 +37,7 @@ from teky.services.applying.types import (
     AlreadyClicked,
     CodeSource,
     HandoffOutcome,
+    MailUnavailable,
     NothingPrepared,
     OpenWorkspace,
     VerifySource,
@@ -144,7 +145,11 @@ async def _watch(
             and await adapter.code_requested(page)
         ):
             code_tried = True
-            code = await code_source(company, datetime.now(UTC))
+            try:
+                code = await code_source(company, datetime.now(UTC))
+            except MailUnavailable:
+                # The user has the window in front of them to type it in.
+                code = None
             if code is not None:
                 with contextlib.suppress(PlaywrightError, FillError):
                     await adapter.enter_code(page, code)

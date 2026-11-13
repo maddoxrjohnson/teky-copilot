@@ -78,6 +78,7 @@ async def schedule_digest(
     settings: Settings,
     zone: ZoneInfo,
     now: datetime | None = None,
+    gmail_lapsed: bool = False,
 ) -> bool:
     """Queue today's digest once the local digest hour comes; False if not due or already queued."""
     now = now or datetime.now(UTC)
@@ -86,6 +87,7 @@ async def schedule_digest(
         return False
     async with sessionmaker() as session, session.begin():
         payload = await build_digest(session, day_start=day_start(now, zone), now=now)
+        payload["gmail_lapsed"] = gmail_lapsed
         return await notify(
             session, NotificationKind.DIGEST, payload, dedupe_key=f"digest:{local.date()}"
         )

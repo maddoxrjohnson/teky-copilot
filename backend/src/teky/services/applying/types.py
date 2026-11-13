@@ -58,6 +58,17 @@ CodeSource = Callable[[str, datetime], Awaitable[str | None]]
 VerifySource = Callable[[str, datetime], Awaitable[str | None]]
 
 
+class MailUnavailable(Exception):
+    """Raised by a code or verify source when the inbox can't be read at all, as opposed to
+    the email not having come: `why` is what the person is told, e.g. "Gmail access lapsed",
+    and `reconnect` whether connecting Gmail again would fix it."""
+
+    def __init__(self, why: str, *, reconnect: bool = True) -> None:
+        super().__init__(why)
+        self.why = why
+        self.reconnect = reconnect
+
+
 AdapterFor = Callable[[str], Adapter]
 
 

@@ -81,7 +81,8 @@ async def test_settings_show_no_secrets(settings: Settings) -> None:
         "github_configured": False,
         "hunter_configured": False,
         "gmail_send_blocker": (
-            "Gmail isn't connected, so outreach email can't be sent; run `teky auth gmail`"
+            "Gmail isn't connected, so outreach email can't be sent; "
+            "connect it from Settings in the dashboard"
         ),
         "gmail": {
             "connected": False,
@@ -89,6 +90,7 @@ async def test_settings_show_no_secrets(settings: Settings) -> None:
             "expires_at": None,
             "expired": False,
             "expires_soon": False,
+            "connect_url": "http://localhost:8000/api/gmail/connect",
         },
     }
     assert "secret" not in resp.text
@@ -149,6 +151,7 @@ async def test_settings_show_when_gmail_access_runs_out(
         "expires_at": expires.isoformat().replace("+00:00", "Z"),
         "expired": False,
         "expires_soon": True,
+        "connect_url": "http://localhost:8000/api/gmail/connect",
     }
 
 

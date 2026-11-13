@@ -96,6 +96,7 @@ describe("SettingsView", () => {
             expires_at: "2026-10-25T09:00:00Z",
             expired: false,
             expires_soon: false,
+            connect_url: "http://localhost:8000/api/gmail/connect",
           },
         }),
       ),
@@ -104,7 +105,11 @@ describe("SettingsView", () => {
 
     expect(await screen.findByRole("heading", { name: "Gmail" })).toBeInTheDocument();
     expect(field("Connection")).toHaveTextContent("Connected");
-    expect(field("Expires")).toHaveTextContent(/Oct 25, 2026/);
+    expect(field("Good until")).toHaveTextContent(/Oct 25, 2026/);
+    expect(screen.getByRole("link", { name: "Reconnect Gmail" })).toHaveAttribute(
+      "href",
+      "http://localhost:8000/api/gmail/connect",
+    );
   });
 
   it("flags a lapsed Gmail token and one that never expires", async () => {
@@ -155,5 +160,49 @@ describe("SettingsView", () => {
     renderWithProviders(<SettingsView />);
     expect(await screen.findByRole("heading", { name: "Gmail" })).toBeInTheDocument();
     expect(screen.queryByText("Job-alert emails")).not.toBeInTheDocument();
+  });
+
+  it("offers to connect Gmail, except in the demo", async () => {
+    const never = { connected: false, connected_at: null, expires_at: null };
+    const gmail = { ...makeAppSettings().gmail, ...never };
+    server.use(mockApi.get("/api/settings", () => makeAppSettings({ gmail })));
+    const { unmount } = renderWithProviders(<SettingsView />);
+    expect(await screen.findByRole("link", { name: "Connect Gmail" })).toHaveAttribute(
+      "href",
+      "http://localhost:8000/api/gmail/connect",
+    );
+    expect(field("Connection")).toHaveTextContent("Not connected");
+    unmount();
+
+    server.use(mockApi.get("/api/settings", () => makeAppSettings({ demo: true, gmail })));
+    renderWithProviders(<SettingsView />);
+    expect(await screen.findByRole("heading", { name: "Gmail" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Connect Gmail/ })).not.toBeInTheDocument();
+  });
+
+  it("describes Gmail by what it's used for", async () => {
+    server.use(mockApi.get("/api/settings", () => makeAppSettings()));
+    const { unmount } = renderWithProviders(<SettingsView />);
+    expect(await screen.findByText(/Reads job alerts and sends from your account/)).toBeVisible();
+    unmount();
+
+    server.use(mockApi.get("/api/settings", () => makeAppSettings({ alert_emails: false })));
+    renderWithProviders(<SettingsView />);
+    expect(
+      await screen.findByText(
+        /Reads confirmations and security codes, and sends from your account/,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/teky auth gmail/)).not.toBeInTheDocument();
+  });
+
+  it("says so once Gmail is connected and tidies the address", async () => {
+    window.history.replaceState(null, "", "/settings?gmail=connected");
+    server.use(mockApi.get("/api/settings", () => makeAppSettings()));
+    renderWithProviders(<SettingsView />);
+
+    expect(await screen.findByText("Gmail is connected")).toBeVisible();
+    expect(window.location.search).toBe("");
+    expect(window.location.pathname).toBe("/settings");
   });
 });

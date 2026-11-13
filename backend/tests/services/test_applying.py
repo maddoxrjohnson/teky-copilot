@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.apply.adapters.base import (
     CAPTCHA_AFTER_SUBMIT,
     CODE_REQUESTED,
+    EmailCheck,
     FieldFill,
     FillReport,
     SubmitResult,
@@ -34,6 +35,7 @@ from teky.services.applying import (
     AnswerEdit,
     AnswersLocked,
     InvalidAnswer,
+    MailUnavailable,
     SubmitOutcome,
     WrongChannel,
     edit_answers,
@@ -618,6 +620,59 @@ async def test_a_code_that_never_comes_leaves_it_to_try_again(harness: Harness) 
     assert harness.adapter.codes == []
 
 
+async def test_a_code_gmail_couldnt_be_read_for_says_why(harness: Harness) -> None:
+    harness.adapter.result = SubmitResult(confirmed=False, url=FORM_URL, blocker=CODE_REQUESTED)
+
+    async def lapsed(company: str, since: datetime) -> str | None:
+        raise MailUnavailable("Gmail access lapsed")
+
+    app = await harness.ready()
+    outcome = await harness.submit(app, apply_dry_run=False, code_source=lapsed)
+
+    assert outcome is SubmitOutcome.NEEDS_HUMAN
+    assert app.failure_reason is not None
+    assert "Gmail access lapsed, so Teky couldn't read it" in app.failure_reason
+    assert "reconnect Gmail in Settings, then finish it in a window" in app.failure_reason
+    assert app.applied_at is None
+
+
+async def test_a_gmail_problem_reconnecting_wont_fix_isnt_blamed_on_access(
+    harness: Harness,
+) -> None:
+    harness.adapter.result = SubmitResult(confirmed=False, url=FORM_URL, blocker=CODE_REQUESTED)
+
+    async def broken(company: str, since: datetime) -> str | None:
+        raise MailUnavailable("Teky couldn't open Gmail (see the worker log)", reconnect=False)
+
+    app = await harness.ready()
+    await harness.submit(app, apply_dry_run=False, code_source=broken)
+
+    assert app.failure_reason is not None
+    assert "but Teky couldn't open Gmail (see the worker log), so it went unread" in (
+        app.failure_reason
+    )
+    assert "reconnect" not in app.failure_reason
+    assert app.failure_reason.endswith("finish it in a window")
+
+
+async def test_an_email_check_gmail_couldnt_be_read_for_says_why(harness: Harness) -> None:
+    harness.adapter.email_wanted = EmailCheck(tenant="acme.example.com", since=datetime.now(UTC))
+    harness.adapter.blockers = ["the site wants the account's email address confirmed first"]
+
+    async def lapsed(tenant: str, since: datetime) -> str | None:
+        raise MailUnavailable("Gmail access lapsed")
+
+    app = await harness.application()
+    assert await harness.prepare(app, verify_source=lapsed) is None
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason is not None
+    assert app.failure_reason.startswith(
+        "Gmail access lapsed, so Teky couldn't read the email that confirms the account"
+    )
+    assert "reconnect Gmail in Settings" in app.failure_reason
+
+
 async def test_a_captcha_after_the_click_says_so(harness: Harness) -> None:
     harness.adapter.result = SubmitResult(
         confirmed=False, url=FORM_URL, blocker=CAPTCHA_AFTER_SUBMIT
@@ -1048,3 +1103,53 @@ async def test_a_hand_off_only_takes_a_confirmation_the_page_came_to(
     )
 
     assert result is outcome
+
+
+async def test_a_hand_off_carries_on_when_gmail_cant_be_read_for_the_code(
+    harness: Harness,
+) -> None:
+    clearance = form()[0].model_copy(
+        update={"key": "#clearance", "label": "Describe your clearance", "kind": "textarea"}
+    )
+    harness.adapter.pages = [[*form(), clearance]]
+    app = await harness.application()
+    await harness.prepare(app)
+    window = StubWindow(harness.browser.artifacts)
+    looks = [(False, FORM_URL), (False, FORM_URL), (True, THANKS_URL)]
+
+    async def confirmed(_: object) -> bool:
+        look, window.stub.url = looks.pop(0) if len(looks) > 1 else looks[0]
+        return look
+
+    harness.adapter.confirmed = confirmed  # type: ignore[method-assign]
+    harness.adapter.code_step = True
+    asked: list[str] = []
+
+    async def lapsed(company: str, since: datetime) -> str | None:
+        asked.append(company)
+        raise MailUnavailable("Gmail access lapsed")
+
+    @asynccontextmanager
+    async def open_window(application_id: uuid.UUID) -> AsyncIterator[applying.Workspace]:
+        yield window
+
+    async def reveal(_: object) -> None:
+        pass
+
+    result = await applying.hand_off(
+        harness.sessions,
+        app.id,
+        settings=harness.settings,
+        open_window=open_window,
+        adapter_for=harness.browser.adapter_for,
+        code_source=lapsed,
+        watch_s=0.5,
+        poll_s=0.01,
+        linger_s=0,
+        reveal=reveal,
+    )
+
+    # The user typed the code in themselves, and the watch saw it go through.
+    assert result is applying.HandoffOutcome.SUBMITTED
+    assert asked == ["Acme"]
+    assert harness.adapter.codes == []

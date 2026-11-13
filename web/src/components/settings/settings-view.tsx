@@ -1,20 +1,31 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
+import { toast } from "sonner";
 
 import { ErrorState } from "@/components/error-state";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/client";
 import { formatDateTime, plural, timeAgo } from "@/lib/format";
 import type { AppSettings, GmailStatus, Preferences } from "@/lib/api/types";
+import { gmailUse } from "@/lib/gmail";
 import { useAppSettings, usePreferences } from "@/lib/queries/settings";
 
 import { AtsAccountsCard } from "./ats-accounts-card";
 import { CopilotCard } from "./copilot-card";
 
 export function SettingsView() {
+  useGmailConnectedToast();
   return (
     <div className="max-w-3xl space-y-6">
       <p
@@ -151,6 +162,7 @@ function AppSettingsCards() {
         lookback={s.gmail_lookback_days}
         alertEmails={s.alert_emails}
         sendersOnly={s.gmail_ats_senders_only}
+        demo={s.demo}
       />
 
       <OutreachCard settings={s} />
@@ -191,28 +203,50 @@ function AppSettingsCards() {
 
 const WARN = "text-amber-800 dark:text-amber-300";
 
+/** Google's consent sends the browser back here with ?gmail=connected. */
+function useGmailConnectedToast() {
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("gmail") !== "connected") return;
+    toast.success("Gmail is connected");
+    url.searchParams.delete("gmail");
+    // So a reload doesn't say it again.
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  }, []);
+}
+
 function GmailCard({
   gmail,
   label,
   lookback,
   alertEmails,
   sendersOnly,
+  demo,
 }: {
   gmail: GmailStatus;
   label: string;
   lookback: number;
   alertEmails: boolean | null;
   sendersOnly: boolean;
+  demo: boolean;
 }) {
+  const use = gmailUse(alertEmails);
   return (
     <Card>
       <CardHeader>
         <CardTitle>
           <h2>Gmail</h2>
         </CardTitle>
-        <CardDescription>
-          Reads job alerts and sends from your account. Reconnect with <code>teky auth gmail</code>.
-        </CardDescription>
+        <CardDescription>{use.charAt(0).toUpperCase() + use.slice(1)}.</CardDescription>
+        {demo ? null : (
+          <CardAction>
+            <Button size="sm" variant={gmail.connected ? "outline" : "default"} asChild>
+              <a href={gmail.connect_url}>
+                {gmail.connected ? "Reconnect Gmail" : "Connect Gmail"}
+              </a>
+            </Button>
+          </CardAction>
+        )}
       </CardHeader>
       <CardContent>
         <Fields>
@@ -228,10 +262,11 @@ function GmailCard({
           {gmail.connected_at ? (
             <Field label="Connected on">{formatDateTime(gmail.connected_at)}</Field>
           ) : null}
-          {gmail.connected ? (
-            <Field label="Expires">
+          {/* Once lapsed, the date says nothing the connection line doesn't. */}
+          {gmail.connected && !gmail.expired ? (
+            <Field label="Good until">
               {gmail.expires_at ? (
-                <span className={gmail.expires_soon || gmail.expired ? WARN : undefined}>
+                <span className={gmail.expires_soon ? WARN : undefined}>
                   {formatDateTime(gmail.expires_at)} ({timeAgo(gmail.expires_at)})
                 </span>
               ) : (

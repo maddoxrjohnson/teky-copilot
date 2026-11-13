@@ -265,6 +265,17 @@ async def test_the_digest_is_scheduled_once_at_the_local_hour(
     assert note.kind is NotificationKind.DIGEST
     assert note.dedupe_key == "digest:2026-10-20"
     assert note.payload["date"] == "2026-10-20"
+    assert note.payload["gmail_lapsed"] is False
+
+
+def test_the_digest_says_gmail_was_paused(settings: Settings) -> None:
+    assert "Gmail" not in render_digest(digest_payload(), settings).text
+
+    message = render_digest(digest_payload(gmail_lapsed=True), settings)
+
+    # Held while Gmail is out, so it's only ever read once Gmail is back.
+    assert "Gmail was paused when this digest was made" in message.text
+    assert "waited until Gmail was reconnected" in message.html
 
 
 def test_notifications_go_to_the_configured_address_or_the_profile(settings: Settings) -> None:

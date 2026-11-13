@@ -72,7 +72,11 @@ class GmailAccessLapsed(GmailAuthError):
     pass
 
 
-LAPSED = "Gmail access lapsed; run `teky auth gmail` to reconnect"
+class GmailNotConnected(GmailAuthError):
+    pass
+
+
+LAPSED = "Gmail access lapsed; reconnect Gmail from Settings in the dashboard"
 
 
 class Mailbox(Protocol):
@@ -249,7 +253,9 @@ async def save_credentials(
 async def load_credentials(session: AsyncSession, cipher: TokenCipher) -> Credentials:
     token = await load_token(session, cipher, PROVIDER)
     if token is None:
-        raise GmailAuthError("Gmail isn't connected yet; run `teky auth gmail`")
+        raise GmailNotConnected(
+            "Gmail isn't connected yet; connect it from Settings in the dashboard"
+        )
     row = (
         await session.execute(
             select(OAuthCredential.scopes, OAuthCredential.expired_at).where(

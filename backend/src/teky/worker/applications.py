@@ -1,7 +1,7 @@
 import contextlib
 import functools
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -22,6 +22,8 @@ from teky.apply.browser import (
 from teky.apply.profile import ProfileError, load_profile
 from teky.config import Settings
 from teky.domain.state import InvalidTransition
+from teky.ingest.gmail import GmailAccessLapsed, GmailAuthError, GmailClient, GmailNotConnected
+from teky.ingest.service import open_gmail
 from teky.ingest.tokens import TokenCipher, TokenStoreError
 from teky.services import applying, confirmations, outside_applications, security_codes, sweep
 from teky.services.applying import AdapterFor, OpenWorkspace, WrongChannel
@@ -93,9 +95,29 @@ async def prepare_application(ctx: dict[str, Any], application_id: str) -> str |
     return str(form.id) if form else None
 
 
+async def _read_mail[T](
+    ctx: dict[str, Any], event: str, work: Callable[[GmailClient], Awaitable[T]]
+) -> T:
+    # Unlike with_gmail, an inbox that can't be opened is raised, so the reason left for the
+    # person says Gmail stopped it rather than that no email came.
+    try:
+        async with open_gmail(ctx["sessionmaker"], ctx["settings"]) as gmail:
+            return await work(gmail)
+    except (GmailAuthError, TokenStoreError) as exc:
+        log.error(event, error=str(exc))
+        if isinstance(exc, GmailAccessLapsed):
+            raise applying.MailUnavailable("Gmail access lapsed") from exc
+        if isinstance(exc, GmailNotConnected):
+            raise applying.MailUnavailable("Gmail isn't connected") from exc
+        # A key or stored-token problem, which connecting again in Settings may not fix.
+        raise applying.MailUnavailable(
+            "Teky couldn't open Gmail (see the worker log)", reconnect=False
+        ) from exc
+
+
 def _code_source(ctx: dict[str, Any]) -> applying.CodeSource:
     async def from_gmail(company: str, since: datetime) -> str | None:
-        return await with_gmail(
+        return await _read_mail(
             ctx,
             "worker.code_gmail_unavailable",
             # Short of the submit deadline, which also covers the refill and resubmit.
@@ -107,7 +129,7 @@ def _code_source(ctx: dict[str, Any]) -> applying.CodeSource:
 
 def _verify_source(ctx: dict[str, Any]) -> applying.VerifySource:
     async def from_gmail(tenant: str, since: datetime) -> str | None:
-        return await with_gmail(
+        return await _read_mail(
             ctx,
             "worker.verify_gmail_unavailable",
             lambda gmail: security_codes.wait_for_verification(gmail, tenant, since, timeout_s=120),

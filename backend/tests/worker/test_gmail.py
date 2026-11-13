@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from pydantic import SecretStr
@@ -9,7 +10,8 @@ from teky.config import Settings
 from teky.db.models import Notification, OAuthCredential
 from teky.domain.enums import NotificationKind
 from teky.ingest.gmail import PROVIDER
-from teky.ingest.tokens import TokenCipher, save_token
+from teky.ingest.tokens import TokenCipher, mark_expired, save_token
+from teky.services.applying import MailUnavailable
 from teky.worker import applications as application_jobs
 from teky.worker import main
 from teky.worker import notifications as notification_jobs
@@ -57,3 +59,46 @@ async def test_outside_applications_are_looked_for_hourly_unless_gmail_is_unavai
     for unavailable in (demo, keyed):
         ctx = {"settings": unavailable, "sessionmaker": committed, "llm": None}
         assert await application_jobs.import_outside_applications(ctx) == 0
+
+
+@pytest.mark.db
+async def test_a_code_source_says_when_gmail_itself_is_the_problem(
+    committed: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    keyed = settings.model_copy(update={"secret_key": SecretStr("a long enough test key")})
+    ctx = {"settings": keyed, "sessionmaker": committed}
+    code_source = application_jobs._code_source(ctx)
+    verify_source = application_jobs._verify_source(ctx)
+    with pytest.raises(MailUnavailable, match="Gmail isn't connected"):
+        await code_source("Acme", datetime.now(UTC))
+
+    async with committed() as session, session.begin():
+        await save_token(session, TokenCipher(keyed), PROVIDER, '{"token": "t"}', ["a"])
+        await mark_expired(session, PROVIDER)
+    with pytest.raises(MailUnavailable, match="Gmail access lapsed"):
+        await code_source("Acme", datetime.now(UTC))
+    with pytest.raises(MailUnavailable, match="Gmail access lapsed"):
+        await verify_source("acme.example.com", datetime.now(UTC))
+
+
+@pytest.mark.db
+async def test_the_digest_notes_when_gmail_has_lapsed(
+    committed: async_sessionmaker[AsyncSession], settings: Settings, tmp_path: Path
+) -> None:
+    keyed = settings.model_copy(
+        update={
+            "secret_key": SecretStr("a long enough test key"),
+            # No preferences, so the digest hour is in UTC.
+            "preferences_path": tmp_path / "missing.yaml",
+            "digest_hour": datetime.now(UTC).hour,
+        }
+    )
+    async with committed() as session, session.begin():
+        await save_token(session, TokenCipher(keyed), PROVIDER, '{"token": "t"}', ["a"])
+        await mark_expired(session, PROVIDER)
+
+    assert await notification_jobs.daily_digest({"settings": keyed, "sessionmaker": committed})
+
+    async with committed() as session:
+        [payload] = list(await session.scalars(select(Notification.payload)))
+    assert payload["gmail_lapsed"] is True

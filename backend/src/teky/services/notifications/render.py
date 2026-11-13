@@ -83,25 +83,27 @@ def render_outreach_attention(payload: dict[str, Any], settings: Settings) -> Me
     return Message(subject="Teky outreach needs you", text=text, html=body)
 
 
-RECONNECT_COMMAND = "cd ~/teky/backend && uv run teky auth gmail"
+def gmail_connect_link(settings: Settings) -> str:
+    return f"{settings.public_url.rstrip('/')}/api/gmail/connect"
 
 
 def render_gmail_expiring(payload: dict[str, Any], settings: Settings) -> Message:
     at = datetime.fromisoformat(payload["expires_at"]).astimezone(UTC)
     expires = f"{at:%a %b} {at.day}, {at:%H:%M} UTC"
+    reads = "confirmations or security codes"
+    if payload.get("alert_emails"):
+        reads = f"job alerts, {reads}"
+    connect = gmail_connect_link(settings)
     link = f"{settings.web_origin.rstrip('/')}/settings"
+    gap = f"Until you reconnect, Teky can't read {reads}, and no outreach or notification goes out."
     text = (
-        f"Google stops letting Teky into Gmail around {expires}, when the token from your last "
-        "`teky auth gmail` runs out. Until you reconnect, alerts aren't read and no outreach or "
-        "notification goes out.\n\n"
-        f"Reconnect from the machine Teky runs on:\n\n    {RECONNECT_COMMAND}\n\n{link}\n"
+        f"Google stops letting Teky into Gmail around {expires}, when the access from your "
+        f"last connection runs out. {gap}\n\nReconnect Gmail: {connect}\n\nSettings: {link}\n"
     )
     body = (
         f"<p>Google stops letting Teky into Gmail around <b>{html.escape(expires)}</b>, when the "
-        "token from your last <code>teky auth gmail</code> runs out. Until you reconnect, alerts "
-        "aren't read and no outreach or notification goes out.</p>"
-        "<p>Reconnect from the machine Teky runs on:</p>"
-        f"<pre>{html.escape(RECONNECT_COMMAND)}</pre>"
+        f"access from your last connection runs out. {html.escape(gap)}</p>"
+        f'<p><a href="{html.escape(connect)}">Reconnect Gmail</a></p>'
         f'<p><a href="{html.escape(link)}">Open settings</a></p>'
     )
     return Message(subject="Teky: Gmail access expires tomorrow", text=text, html=body)
@@ -158,6 +160,15 @@ def render_digest(payload: dict[str, Any], settings: Settings) -> Message:
     ]
     text: list[str] = [f"Teky digest for {payload['date']}", ""]
     body: list[str] = [f"<h2>Teky digest for {html.escape(payload['date'])}</h2>"]
+    if payload.get("gmail_lapsed"):
+        # The outbox holds mail while Gmail is out, so this is only read once it's back.
+        paused = (
+            "Gmail was paused when this digest was made: its access had lapsed, so Teky couldn't "
+            "read mail or send from your account, and this email waited until Gmail was "
+            "reconnected."
+        )
+        text += [paused, ""]
+        body.append(f"<p><b>{html.escape(paused)}</b></p>")
     for heading, items, reason in sections:
         text.append(f"{heading}: {len(items)}")
         body.append(f"<h3>{heading}: {len(items)}</h3>")

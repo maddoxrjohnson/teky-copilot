@@ -207,6 +207,7 @@ async def test_digest_is_scheduled_in_the_users_timezone(
     assert steps.kwargs["schedule_digest"] == {
         "settings": ctx["settings"],
         "zone": ZoneInfo("America/New_York"),
+        "gmail_lapsed": False,
     }
 
 

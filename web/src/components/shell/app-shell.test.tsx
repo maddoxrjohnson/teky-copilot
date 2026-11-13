@@ -53,7 +53,8 @@ describe("AppShell", () => {
     server.use(mockApi.get("/api/settings", () => makeAppSettings({ gmail })));
     renderWithProviders(<AppShell>content</AppShell>);
     const banner = await screen.findByText(/Gmail access lapsed/);
-    expect(banner.parentElement).toHaveTextContent("run teky auth gmail to reconnect");
+    expect(banner.parentElement).toHaveTextContent("until you reconnect");
+    expect(screen.getByRole("link", { name: "Reconnect Gmail" })).toBeVisible();
   });
 
   it("warns a day before Gmail access expires", async () => {

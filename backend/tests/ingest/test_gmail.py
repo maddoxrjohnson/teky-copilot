@@ -310,7 +310,7 @@ class RefusingMessages(FakeMessages):
 
 async def test_a_refused_refresh_reads_as_lapsed_access() -> None:
     gmail = GmailClient(credentials(), service=FakeService(RefusingMessages([], {})))
-    with pytest.raises(GmailAccessLapsed, match="teky auth gmail"):
+    with pytest.raises(GmailAccessLapsed, match="reconnect Gmail from Settings"):
         await gmail.list_message_ids("label:x")
     assert gmail.lapsed
 

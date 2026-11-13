@@ -13,9 +13,11 @@ class GmailStatusOut(BaseModel):
     connected_at: datetime | None
     # When Google is expected to drop the token; null when it doesn't expire on a schedule.
     expires_at: datetime | None
-    # Google refused the token, or its expiry passed; only `teky auth gmail` brings it back.
+    # Google refused the token, or its expiry passed; only connecting Gmail again brings it back.
     expired: bool
     expires_soon: bool
+    # Where the browser goes to connect or reconnect Gmail, on the API's public address.
+    connect_url: str
 
 
 class SettingsOut(BaseModel):

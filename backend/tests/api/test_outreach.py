@@ -160,10 +160,10 @@ async def test_approving_an_email_without_the_send_scope_is_refused(
 
     assert resp.status_code == 409
     assert resp.json()["code"] == "gmail_send_blocked"
-    assert "teky auth gmail" in resp.json()["detail"]
+    assert "from Settings in the dashboard" in resp.json()["detail"]
     assert len(await reviews_for(db, out["id"], ReviewStatus.PENDING)) == 1  # type: ignore[arg-type]
     thread = (await client.get(f"/api/outreach-drafts/{out['id']}/thread")).json()
-    assert "teky auth gmail" in thread["send_blocker"]
+    assert "from Settings in the dashboard" in thread["send_blocker"]
 
 
 async def test_approving_an_email_schedules_it(

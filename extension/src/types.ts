@@ -58,6 +58,18 @@ export interface CopilotAnswers extends AnswerSheet {
   review_url: string | null;
 }
 
+export interface CopilotMe {
+  ok: boolean;
+  pairing_id: string;
+  // connect_url is null in the demo, which never connects Gmail.
+  gmail: {
+    connected: boolean;
+    expired: boolean;
+    expires_soon: boolean;
+    connect_url: string | null;
+  };
+}
+
 export interface QueuedApplication {
   application_id: string;
   job: {

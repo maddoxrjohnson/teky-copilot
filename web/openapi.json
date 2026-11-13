@@ -6192,6 +6192,36 @@
         "type": "object",
         "title": "ContactPatch"
       },
+      "CopilotGmail": {
+        "properties": {
+          "connected": {
+            "type": "boolean",
+            "title": "Connected"
+          },
+          "expired": {
+            "type": "boolean",
+            "title": "Expired"
+          },
+          "expires_soon": {
+            "type": "boolean",
+            "title": "Expires Soon"
+          },
+          "connect_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connect Url"
+          }
+        },
+        "type": "object",
+        "required": ["connected", "expired", "expires_soon", "connect_url"],
+        "title": "CopilotGmail"
+      },
       "CopilotMe": {
         "properties": {
           "ok": {
@@ -6204,10 +6234,13 @@
             "type": "string",
             "format": "uuid",
             "title": "Pairing Id"
+          },
+          "gmail": {
+            "$ref": "#/components/schemas/CopilotGmail"
           }
         },
         "type": "object",
-        "required": ["pairing_id"],
+        "required": ["pairing_id", "gmail"],
         "title": "CopilotMe"
       },
       "DailyCaps": {
@@ -6888,10 +6921,21 @@
           "expires_soon": {
             "type": "boolean",
             "title": "Expires Soon"
+          },
+          "connect_url": {
+            "type": "string",
+            "title": "Connect Url"
           }
         },
         "type": "object",
-        "required": ["connected", "connected_at", "expires_at", "expired", "expires_soon"],
+        "required": [
+          "connected",
+          "connected_at",
+          "expires_at",
+          "expired",
+          "expires_soon",
+          "connect_url"
+        ],
         "title": "GmailStatusOut"
       },
       "HandoffQueued": {

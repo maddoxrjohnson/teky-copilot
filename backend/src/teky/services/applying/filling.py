@@ -30,7 +30,7 @@ from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
 from teky.services.applying.prepared_forms import form_fields, form_sheet, get_prepared
 from teky.services.applying.target import _Target
-from teky.services.applying.types import Blocker, VerifySource, _Run
+from teky.services.applying.types import Blocker, MailUnavailable, VerifySource, _Run
 from teky.services.workflow import transition_application
 
 log = structlog.get_logger()
@@ -72,20 +72,36 @@ async def _human_answers(
     }
 
 
-async def _open(adapter: Adapter, page: Page, url: str, verify_source: VerifySource | None) -> None:
+async def _open(
+    adapter: Adapter, page: Page, url: str, verify_source: VerifySource | None
+) -> str | None:
+    """Open the form, confirming the account's email first if the site asks; says why when
+    that couldn't even be tried because the inbox can't be read."""
     await adapter.open(page, url)
     check = await adapter.email_check(page)
     if check is None or verify_source is None:
-        return
+        return None
     # The applicant's own inbox, for the account Teky made to apply with.
-    proof = await verify_source(check.tenant, check.since)
+    try:
+        proof = await verify_source(check.tenant, check.since)
+    except MailUnavailable as exc:
+        if exc.reconnect:
+            return (
+                f"{exc.why}, so Teky couldn't read the email that confirms the account; "
+                "reconnect Gmail in Settings and try again"
+            )
+        return (
+            f"{exc.why}, so the email that confirms the account went unread; "
+            "try again, or finish it in a window"
+        )
     if proof is None:
-        return
+        return None
     try:
         await adapter.verify_email(page, proof)
     except (FillError, PlaywrightError) as exc:
         # Left on the page that asks for it, which detect_blockers reports.
         log.warning("apply.verify_failed", error=type(exc).__name__)
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,8 +123,11 @@ async def _fill_form(
     adapter = run.adapter_for(target.url)
     async with run.open_workspace(application_id) as workspace:
         page = workspace.page
-        await _open(adapter, page, target.url, run.verify_source)
+        unread = await _open(adapter, page, target.url, run.verify_source)
         blockers = await _detected(adapter, page)
+        # Only when the page is stuck behind the check, which is what it explains.
+        if unread and blockers:
+            blockers.insert(0, Blocker(reason="page", detail=unread))
         # Past a login wall or a CAPTCHA the form isn't the real one yet, if there is one at all.
         reached = not blockers
         steps: list[_Step] = []

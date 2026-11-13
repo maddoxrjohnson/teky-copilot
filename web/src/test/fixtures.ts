@@ -419,6 +419,7 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
       expires_at: "2026-10-25T09:00:00Z",
       expired: false,
       expires_soon: false,
+      connect_url: "http://localhost:8000/api/gmail/connect",
     },
     ...overrides,
   };

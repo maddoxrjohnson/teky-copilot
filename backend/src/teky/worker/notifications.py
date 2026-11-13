@@ -4,9 +4,9 @@ from zoneinfo import ZoneInfo
 
 from teky.preferences import PreferencesError, load_preferences
 from teky.services import notifications
-from teky.services.gmail_access import queue_expiry_reminder
+from teky.services.gmail_access import gmail_status, queue_expiry_reminder
 from teky.services.notifications import batch_window, has_due, open_notifier, schedule_digest
-from teky.worker.base import scheduled_run
+from teky.worker.base import preferences, scheduled_run
 
 
 async def dispatch_notifications(ctx: dict[str, Any]) -> dict[str, int]:
@@ -32,7 +32,11 @@ async def daily_digest(ctx: dict[str, Any]) -> bool:
         zone = load_preferences(settings.preferences_path).zone
     except PreferencesError:
         zone = ZoneInfo("UTC")
-    return await schedule_digest(ctx["sessionmaker"], settings=settings, zone=zone)
+    async with ctx["sessionmaker"]() as session:
+        lapsed = (await gmail_status(session, settings)).expired
+    return await schedule_digest(
+        ctx["sessionmaker"], settings=settings, zone=zone, gmail_lapsed=lapsed
+    )
 
 
 async def remind_gmail_expiry(ctx: dict[str, Any]) -> bool:
@@ -44,4 +48,11 @@ async def remind_gmail_expiry(ctx: dict[str, Any]) -> bool:
     ) as running:
         if not running:
             return False
-        return await queue_expiry_reminder(ctx["sessionmaker"], settings=settings)
+
+        def alert_emails() -> bool:
+            prefs = preferences(settings, "worker.remind_gmail_expiry_no_preferences")
+            return prefs is not None and prefs.discovery.alert_emails
+
+        return await queue_expiry_reminder(
+            ctx["sessionmaker"], settings=settings, alert_emails=alert_emails
+        )

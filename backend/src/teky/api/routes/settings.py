@@ -13,6 +13,7 @@ from teky.ingest.tokens import TokenCipher, TokenStoreError
 from teky.preferences import Preferences, PreferencesError, load_preferences
 from teky.services.ats_accounts import list_accounts, reveal_password
 from teky.services.gmail_access import gmail_status
+from teky.services.notifications import gmail_connect_link
 from teky.services.outreach import send_blocker
 
 router = APIRouter(tags=["settings"])
@@ -54,6 +55,7 @@ async def get_app_settings(session: SessionDep, settings: SettingsDep) -> Settin
             expires_at=gmail.expires_at,
             expired=gmail.expired,
             expires_soon=gmail.expires_soon(now),
+            connect_url=gmail_connect_link(settings),
         ),
     )
 

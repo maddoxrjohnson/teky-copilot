@@ -9,9 +9,9 @@ from teky.services.notifications.outbox import (
     notify,
 )
 from teky.services.notifications.render import (
-    RECONNECT_COMMAND,
     application_link,
     combine,
+    gmail_connect_link,
     outreach_link,
     render,
     render_digest,
@@ -30,7 +30,6 @@ from teky.services.notifications.transport import (
 
 __all__ = [
     "MAX_ATTEMPTS",
-    "RECONNECT_COMMAND",
     "DispatchReport",
     "GmailNotifier",
     "LogNotifier",
@@ -42,6 +41,7 @@ __all__ = [
     "build_digest",
     "combine",
     "dispatch_notifications",
+    "gmail_connect_link",
     "has_due",
     "notify",
     "open_notifier",

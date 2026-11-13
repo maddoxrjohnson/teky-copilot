@@ -84,9 +84,12 @@ async def test_the_reminder_waits_for_the_last_day(
     assert not await queue_expiry_reminder(sessions, settings=keyed, now=early)
     assert await reminders(db) == []
 
-    assert await queue_expiry_reminder(sessions, settings=keyed, now=EXPIRES - timedelta(hours=23))
+    last_day = EXPIRES - timedelta(hours=23)
+    assert await queue_expiry_reminder(
+        sessions, settings=keyed, now=last_day, alert_emails=lambda: True
+    )
     [note] = await reminders(db)
-    assert note.payload == {"expires_at": EXPIRES.isoformat()}
+    assert note.payload == {"expires_at": EXPIRES.isoformat(), "alert_emails": True}
     assert note.available_at <= datetime.now(UTC)
 
 
@@ -129,9 +132,20 @@ async def test_reconnecting_clears_the_expiry(db: AsyncSession, keyed: Settings)
     assert status.connected_at > CONNECTED
 
 
-def test_the_reminder_says_how_to_reconnect(settings: Settings) -> None:
-    message = render_gmail_expiring({"expires_at": EXPIRES.isoformat()}, settings)
+def test_the_reminder_links_to_reconnecting(settings: Settings) -> None:
+    hosted = settings.model_copy(update={"public_url": "https://teky.example.com/"})
+    message = render_gmail_expiring({"expires_at": EXPIRES.isoformat()}, hosted)
     assert message.subject == "Teky: Gmail access expires tomorrow"
-    assert "cd ~/teky/backend && uv run teky auth gmail" in message.text
     assert "Tue Oct 20, 09:00 UTC" in message.text
-    assert "cd ~/teky/backend &amp;&amp; uv run teky auth gmail" in message.html
+    assert "Reconnect Gmail: https://teky.example.com/api/gmail/connect" in message.text
+    assert f"{settings.web_origin}/settings" in message.text
+    assert 'href="https://teky.example.com/api/gmail/connect"' in message.html
+    assert "teky auth gmail" not in message.text + message.html
+    assert "job alerts" not in message.text
+
+
+def test_the_reminder_mentions_job_alerts_only_when_they_are_read(settings: Settings) -> None:
+    payload = {"expires_at": EXPIRES.isoformat(), "alert_emails": True}
+    message = render_gmail_expiring(payload, settings)
+    assert "job alerts, confirmations or security codes" in message.text
+    assert "job alerts" in message.html

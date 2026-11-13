@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -54,6 +55,7 @@ async def queue_expiry_reminder(
     *,
     settings: Settings,
     now: datetime | None = None,
+    alert_emails: Callable[[], bool] = lambda: False,
 ) -> bool:
     """Queue the "expires tomorrow" email once per consent; False if not due or already queued."""
     now = now or datetime.now(UTC)
@@ -66,7 +68,7 @@ async def queue_expiry_reminder(
         return await notify(
             session,
             NotificationKind.GMAIL_EXPIRING,
-            {"expires_at": status.expires_at.isoformat()},
+            {"expires_at": status.expires_at.isoformat(), "alert_emails": alert_emails()},
             # Keyed by the consent, so reconnecting gets the new connection its own reminder.
             dedupe_key=f"gmail-expiring:{status.connected_at.isoformat()}",
         )

@@ -36,6 +36,7 @@ from teky.services.applying.types import (
     DRY_RUN_REASON,
     AdapterFor,
     CodeSource,
+    MailUnavailable,
     OpenWorkspace,
     SubmitOutcome,
     VerifySource,
@@ -234,8 +235,10 @@ async def _refill_and_submit(
     adapter = run.adapter_for(target.url)
     async with run.open_workspace(application_id) as workspace:
         page = workspace.page
-        await _open(adapter, page, target.url, run.verify_source)
+        unverified = await _open(adapter, page, target.url, run.verify_source)
         problems = await adapter.detect_blockers(page)
+        if unverified and problems:
+            problems.insert(0, unverified)
         if not problems:
             problems = await _refill(adapter, page, fields, sheet, target.documents)
         # A demo never submits, whatever was approved.
@@ -256,9 +259,13 @@ async def _refill_and_submit(
             return SubmitOutcome.SKIPPED
         clicked_at = datetime.now(UTC)
         result = await adapter.submit(page)
+        unread: MailUnavailable | None = None
         if result.blocker == CODE_REQUESTED and run.code_source is not None:
             # The applicant's own inbox, for an application they approved to go in.
-            code = await run.code_source(target.job.company, clicked_at)
+            try:
+                code = await run.code_source(target.job.company, clicked_at)
+            except MailUnavailable as exc:
+                code, unread = None, exc
             if code is not None:
                 # The resubmit's request carries the code too.
                 async with workspace.untraced(code):
@@ -281,16 +288,26 @@ async def _refill_and_submit(
         application_id,
         screenshot=shot,
         event=("submit_unconfirmed", payload),
-        reason=_unconfirmed_reason(result),
+        reason=_unconfirmed_reason(result, unread),
         # Without its code the ATS holds the application, so it can be tried again.
         clicked=result.clicked and result.blocker != CODE_REQUESTED,
     )
     return SubmitOutcome.NEEDS_HUMAN
 
 
-def _unconfirmed_reason(result: SubmitResult) -> str:
+def _unconfirmed_reason(result: SubmitResult, unread: MailUnavailable | None = None) -> str:
     if not result.clicked:
         return f"couldn't submit: {result.blocker or 'no submit button'}"
+    if result.blocker == CODE_REQUESTED and unread and unread.reconnect:
+        return (
+            f"{CODE_REQUESTED}, but {unread.why}, so Teky couldn't read it and it didn't go "
+            "through; reconnect Gmail in Settings, then finish it in a window"
+        )
+    if result.blocker == CODE_REQUESTED and unread:
+        return (
+            f"{CODE_REQUESTED}, but {unread.why}, so it went unread and didn't go through; "
+            "finish it in a window"
+        )
     if result.blocker == CODE_REQUESTED:
         return (
             f"{CODE_REQUESTED}, and Teky couldn't find or use it, so it didn't go through; "

@@ -1611,6 +1611,17 @@ export interface components {
       /** Check In Note */
       check_in_note?: string | null;
     };
+    /** CopilotGmail */
+    CopilotGmail: {
+      /** Connected */
+      connected: boolean;
+      /** Expired */
+      expired: boolean;
+      /** Expires Soon */
+      expires_soon: boolean;
+      /** Connect Url */
+      connect_url: string | null;
+    };
     /** CopilotMe */
     CopilotMe: {
       /**
@@ -1624,6 +1635,7 @@ export interface components {
        * Format: uuid
        */
       pairing_id: string;
+      gmail: components["schemas"]["CopilotGmail"];
     };
     /** DailyCaps */
     DailyCaps: {
@@ -1947,6 +1959,8 @@ export interface components {
       expired: boolean;
       /** Expires Soon */
       expires_soon: boolean;
+      /** Connect Url */
+      connect_url: string;
     };
     /** HandoffQueued */
     HandoffQueued: {

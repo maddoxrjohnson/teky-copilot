@@ -9,12 +9,13 @@ import httpx
 import pytest
 import respx
 from asgi_lifespan import LifespanManager
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from teky.api.app import create_app
+from teky.api.routes import copilot as copilot_routes
 from teky.apply.answers import DraftAnswer, DraftAnswers
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import (
@@ -41,6 +42,8 @@ from teky.domain.enums import (
     Workplace,
 )
 from teky.domain.outreach import OutreachStatus
+from teky.ingest.gmail import PROVIDER
+from teky.ingest.tokens import TokenCipher, mark_expired, save_token
 from teky.llm.base import LLMUnavailable, Message
 from teky.llm.fake import FakeLLM
 from teky.preferences import load_preferences
@@ -164,8 +167,38 @@ class TestPairing:
         assert token not in listed.text
         me = await client.get("/api/copilot/me", headers=auth(token))
         assert me.status_code == 200
-        assert me.json() == {"ok": True, "pairing_id": pairing["id"]}
+        assert me.json() == {
+            "ok": True,
+            "pairing_id": pairing["id"],
+            "gmail": {
+                "connected": False,
+                "expired": False,
+                "expires_soon": False,
+                "connect_url": "http://localhost:8000/api/gmail/connect",
+            },
+        }
         assert (await client.get("/api/copilot/pairings")).json()[0]["last_used_at"] is not None
+
+    async def test_me_says_when_gmail_needs_reconnecting(
+        self, client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings, token: str
+    ) -> None:
+        keyed = api_settings.model_copy(update={"secret_key": SecretStr("a long enough test key")})
+        await save_token(db, TokenCipher(keyed), PROVIDER, '{"token": "t"}', ["a"])
+        await mark_expired(db, PROVIDER)
+
+        gmail = (await client.get("/api/copilot/me", headers=auth(token))).json()["gmail"]
+
+        assert gmail["connected"] is True
+        assert gmail["expired"] is True
+        assert gmail["expires_soon"] is False
+        assert gmail["connect_url"].endswith("/api/gmail/connect")
+
+    async def test_me_offers_no_gmail_link_in_the_demo(
+        self, api_settings: Settings, db: AsyncSession
+    ) -> None:
+        demo = api_settings.model_copy(update={"demo": True})
+        me = await copilot_routes.me(db, demo, CopilotPairing(id=uuid.uuid4()))
+        assert me.gmail.connect_url is None
 
     async def test_the_token_response_is_never_cached(self, client: httpx.AsyncClient) -> None:
         resp = await client.post("/api/copilot/pairings", json={"label": "laptop"})

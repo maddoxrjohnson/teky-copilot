@@ -1,5 +1,6 @@
 import type {
   CopilotAnswers,
+  CopilotMe,
   DescriptionSaved,
   FillSummary,
   FormField,
@@ -103,7 +104,7 @@ export class Api {
   }
 
   me() {
-    return this.json<{ ok: boolean; pairing_id: string }>("/api/copilot/me");
+    return this.json<CopilotMe>("/api/copilot/me");
   }
 
   queue() {

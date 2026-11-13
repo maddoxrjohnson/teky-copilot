@@ -34,9 +34,18 @@ class PairingOut(ORMModel):
     revoked_at: datetime | None
 
 
+class CopilotGmail(BaseModel):
+    connected: bool
+    expired: bool
+    expires_soon: bool
+    # Where to send the user to connect or reconnect Gmail; null in the demo, which never does.
+    connect_url: str | None
+
+
 class CopilotMe(BaseModel):
     ok: Literal[True] = True
     pairing_id: uuid.UUID
+    gmail: CopilotGmail
 
 
 class QueuedJob(BaseModel):

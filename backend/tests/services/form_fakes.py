@@ -22,6 +22,7 @@ from teky.services import applying
 from teky.services.applying import (
     CodeSource,
     SubmitOutcome,
+    VerifySource,
     Workspace,
     get_prepared,
     submit_application,
@@ -80,6 +81,8 @@ class FakeAdapter:
     after_code_result: SubmitResult | None = None
     code_step: bool = False
     codes: list[str] = field(default_factory=list)
+    # Set when the site wants the account's email address confirmed first.
+    email_wanted: EmailCheck | None = None
     fail_open: Exception | None = None
     opened: list[str] = field(default_factory=list)
     fills: list[list[Answer]] = field(default_factory=list)
@@ -162,7 +165,7 @@ class FakeAdapter:
         return []
 
     async def email_check(self, page: Page) -> EmailCheck | None:
-        return None
+        return self.email_wanted
 
     async def verify_email(self, page: Page, proof: str) -> None:
         raise AssertionError("the fake site sends no email")
@@ -361,7 +364,9 @@ class Harness:
     ) -> Application:
         return await seed(self.db, self.resume, status)
 
-    async def prepare(self, app: Application) -> PreparedForm | None:
+    async def prepare(
+        self, app: Application, *, verify_source: VerifySource | None = None
+    ) -> PreparedForm | None:
         form = await applying.prepare_application(
             self.sessions,
             app.id,
@@ -370,6 +375,7 @@ class Harness:
             llm=None,
             open_workspace=self.browser.open,
             adapter_for=self.browser.adapter_for,
+            verify_source=verify_source,
         )
         await self.db.refresh(app)
         return form

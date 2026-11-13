@@ -14,7 +14,7 @@ from teky.ingest.gmail import LAPSED, PROVIDER, SEND_SCOPE, SentMessage, ThreadM
 from teky.services.notifications import notify
 
 EDITABLE = frozenset({OutreachStatus.DRAFT, OutreachStatus.PENDING_REVIEW})
-_RECONNECT = "run `teky auth gmail` again and allow sending"
+_RECONNECT = "reconnect Gmail from Settings in the dashboard and allow sending"
 
 Verdict = Literal["ours", "reply", "auto_reply", "bounce"]
 
@@ -56,7 +56,10 @@ async def send_blocker(session: AsyncSession) -> str | None:
         )
     ).first()
     if row is None:
-        return "Gmail isn't connected, so outreach email can't be sent; run `teky auth gmail`"
+        return (
+            "Gmail isn't connected, so outreach email can't be sent; "
+            "connect it from Settings in the dashboard"
+        )
     scopes, expired_at = row
     if expired_at is not None:
         return LAPSED
