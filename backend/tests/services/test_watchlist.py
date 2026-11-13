@@ -357,6 +357,30 @@ async def test_an_oracle_careers_url_is_watched_under_the_name_its_site_gives(
     assert typed.name == "Acme Corp"
 
 
+async def test_an_oracle_careers_url_with_the_sites_name_is_watched_under_its_number(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    mock_oracle_site(respx_mock, "Acme Robotics")
+    by_name = f"{ORACLE_HOST}/hcmUI/CandidateExperience/en/sites/careers"
+    respx_mock.get(by_name).respond(
+        200,
+        html='<meta property="og:site_name" content="Acme Robotics"/>'
+        f'<base href="/" data-apibaseurl="{ORACLE_HOST}:443" data-sitenumber="CX_1">',
+    )
+
+    company = await watch_company(db, http, settings, name=None, careers_url=by_name)
+
+    assert company.name == "Acme Robotics"
+    assert (company.ats_provider, company.ats_slug) == (AtsProvider.ORACLE, ORACLE_SLUG)
+
+    # The same board under its number is the same company.
+    again = await watch_company(db, http, settings, name=None, careers_url=ORACLE_URL)
+    assert again.id == company.id
+    other = await watch_company(db, http, settings, name=None, careers_url=by_name)
+    assert other.id == company.id
+    assert await _on_oracle_board(db) == ["Acme Robotics"]
+
+
 async def test_sync_leaves_a_careers_url_alone_once_its_company_was_decided_on(
     db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
 ) -> None:

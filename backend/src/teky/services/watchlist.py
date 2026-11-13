@@ -178,9 +178,11 @@ async def watch_company(
     # The address may name a board that's gone, and a Taleo section may send its search to a
     # sign-in or the employer's own site; it is then only somewhere to start looking.
     board = await probe_found(http, found) if found is not None else None
+    # The board says which one it is; the address may have used the site's name for it.
+    found = (board.provider, board.slug) if board is not None else None
     company = None
     if name is None and careers_url is not None:
-        company = await _holder(session, careers_url, found if board is not None else None, board)
+        company = await _holder(session, careers_url, found, board)
     if company is None:
         if name is None and found is not None and board is not None:
             name = await _free_name(session, careers_url or "", found, board)
@@ -201,9 +203,7 @@ async def watch_company(
     if failing:
         company.ats_provider = company.ats_slug = None
     if careers_url is not None:
-        await _board_from_careers_page(
-            session, http, settings, company, found if board is not None else None
-        )
+        await _board_from_careers_page(session, http, settings, company, found)
     else:
         await discover_company_ats(session, http, company, settings=settings)
     # One flaky poll can make a good board look failing; with nothing better found, keep it.

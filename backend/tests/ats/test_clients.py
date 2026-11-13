@@ -24,7 +24,7 @@ from teky.ats import (
     workday,
 )
 from teky.ats.base import BoardNotFound
-from teky.ats.clients import CLIENTS, SEARCHED, fetch_board
+from teky.ats.clients import CLIENTS, SEARCHED, Visits, fetch_board
 from teky.ats.resolver import resolve
 from teky.domain.enums import AtsProvider, Workplace
 from teky.http import BlockedHostError, RefusedHost
@@ -2055,12 +2055,41 @@ async def test_oracle_site_the_tenant_does_not_have_is_not_a_board(
     assert len(unknown.calls) == 1
     assert not default.calls
 
-    # A page that answers for another site isn't this one either.
+    # A page that answers for another site of the tenant is that site's board.
     unknown.respond(200, html=oracle_page("chubb-site.html"))
+    assert await oracle.probe(http, slug) == Board(AtsProvider.ORACLE, CHUBB, "Chubb")
+    # A page that answers for a site on another pod isn't this one.
+    unknown.respond(200, html=oracle_page("uwhealth-site.html"))
     assert await oracle.probe(http, slug) is None
     for status in (404, 410):
         unknown.respond(status)
         assert await oracle.probe(http, slug) is None
+
+
+ORACLE_OWN_HOST = "https://eeho.fa.us2.oraclecloud.com"
+ORACLE_OWN = "eeho.fa.us2.oraclecloud.com|CX_45001"
+
+
+async def test_oracle_site_asked_for_by_name_is_the_board_under_its_number(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    oracle_site(respx_mock, ORACLE_OWN_HOST)
+    by_name = respx_mock.get(f"{ORACLE_OWN_HOST}{ORACLE_SITES}/jobsearch").respond(
+        200, html=oracle_page("oracle-site-by-name.html")
+    )
+    slug = ORACLE_OWN.replace("CX_45001", "jobsearch")
+
+    assert await oracle.probe(http, slug) == Board(AtsProvider.ORACLE, ORACLE_OWN, "Oracle")
+    assert await Visits(http).probe(AtsProvider.ORACLE, slug) == Board(
+        AtsProvider.ORACLE, ORACLE_OWN, "Oracle"
+    )
+
+    # The number alone, with no pod beside it, could be any tenant's.
+    page = oracle_page("oracle-site-by-name.html")
+    by_name.respond(200, html=page.replace("data-apibaseurl", "data-other"))
+    assert await oracle.probe(http, slug) is None
+    by_name.respond(200, html=page.replace("eeho.fa.us2", "abcd.fa.us6"))
+    assert await oracle.probe(http, slug) is None
 
 
 async def test_oracle_site_without_english_is_read_in_its_own_language(

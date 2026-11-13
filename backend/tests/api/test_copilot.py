@@ -601,6 +601,29 @@ class TestSendingAJobTekyLacks:
         [request] = await requests_for(db, job.id)
         assert (request["apply"], request["apply_url"]) == ("external", board)
 
+    async def test_an_oracle_apply_link_with_the_sites_name_is_pinned_under_its_number(
+        self, client: httpx.AsyncClient, db: AsyncSession, token: str, respx_mock: respx.MockRouter
+    ) -> None:
+        pod = "https://abcd.fa.us2.oraclecloud.com"
+        site = f"{pod}/hcmUI/CandidateExperience/en/sites/careers"
+        respx_mock.get(f"{pod}/robots.txt").respond(404)
+        respx_mock.get(site).respond(
+            200, html=f'<base href="/" data-apibaseurl="{pod}:443" data-sitenumber="CX_1">'
+        )
+        apply = {"kind": "external", "url": f"{site}/job/4400"}
+
+        resp = await client.post(
+            "/api/copilot/jobs", headers=auth(token), json=sent_page(apply=apply)
+        )
+
+        assert resp.status_code == 200
+        job = await db.get_one(Job, uuid.UUID(resp.json()["job_id"]))
+        company = await db.get_one(Company, job.company_id)
+        assert (company.ats_provider, company.ats_slug) == (
+            AtsProvider.ORACLE,
+            "abcd.fa.us2.oraclecloud.com|CX_1",
+        )
+
     @pytest.mark.parametrize(
         ("status", "apply", "moved"),
         [

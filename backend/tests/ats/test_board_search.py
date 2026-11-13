@@ -108,6 +108,45 @@ async def test_find_boards_parses_result_urls(
     assert hosts == {"api.search.brave.com", "boards-api.greenhouse.io", "api.lever.co"}
 
 
+POD = "https://abcd.fa.us2.oraclecloud.com"
+POD_SITES = f"{POD}/hcmUI/CandidateExperience/en/sites"
+NAMED_SITE = (
+    '<base href="/hcmUI/CandidateExperience/en/sites/careers"'
+    ' data-apibaseurl="https://abcd.fa.us2.oraclecloud.com:443" data-sitenumber="CX_1">'
+    '<meta property="og:site_name" content="Acme Robotics"/>'
+)
+
+
+async def test_an_oracle_site_found_by_its_name_is_the_board_under_its_number(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    respx_mock.get(BRAVE_URL).respond(
+        200,
+        json=brave_results(
+            f"{POD_SITES}/careers/job/12", f"{POD_SITES}/CX_1/job/40", f"{POD_SITES}/careers"
+        ),
+    )
+    respx_mock.get(f"{POD}/robots.txt").respond(404)
+    by_name = respx_mock.get(f"{POD_SITES}/careers").respond(200, html=NAMED_SITE)
+    by_number = respx_mock.get(f"{POD_SITES}/CX_1").respond(200, html=NAMED_SITE)
+    board = Board(AtsProvider.ORACLE, "abcd.fa.us2.oraclecloud.com|CX_1", "Acme Robotics")
+
+    assert await find_boards(http, with_key(settings), ["Analyst"], limit=1) == [board]
+    assert (len(by_name.calls), len(by_number.calls)) == (1, 0)
+
+    # The number's address failing once doesn't hide the board its name then finds.
+    respx_mock.get(BRAVE_URL).respond(
+        200, json=brave_results(f"{POD_SITES}/CX_1/job/40", f"{POD_SITES}/careers")
+    )
+    by_number.respond(503)
+    assert await find_boards(http, with_key(settings), ["Analyst"], limit=1) == [board]
+    by_number.respond(200, html=NAMED_SITE)
+
+    # A board already on file under its number isn't handed back under its name.
+    known = [(AtsProvider.ORACLE, board.slug)]
+    assert await find_boards(http, with_key(settings), ["Analyst"], limit=1, known=known) == []
+
+
 async def test_known_and_missing_boards_are_left_out(
     http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
 ) -> None:

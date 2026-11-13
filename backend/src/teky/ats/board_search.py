@@ -73,7 +73,9 @@ async def find_boards(
     key = secret_value(settings.brave_api_key)
     if key is None:
         return []
-    seen = {_key(found) for found in known}
+    have = {_key(found) for found in known}
+    # Addresses already asked about; one board can have several.
+    seen = set(have)
     boards: list[Board] = []
     queries = board_queries(titles, location, limit=limit, turn=turn)
     for query in queries:
@@ -99,7 +101,13 @@ async def find_boards(
                 break
             seen.add(_key(found))
             board = await probe_found(http, found)
-            if board is not None:
+            if board is None:
+                continue
+            # The address may have named the board another way than the board does.
+            listed = _key((board.provider, board.slug))
+            if listed not in have:
+                have.add(listed)
+                seen.add(listed)
                 boards.append(board)
     log.info("board_search.done", queries=len(queries), boards=len(boards))
     return boards

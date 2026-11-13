@@ -167,8 +167,14 @@ async def probe(http: httpx.AsyncClient, slug: str, *, site: Site | None = None)
         return None
     # The search answers for any site number, so only the page says the site is this one.
     number = _SITE_NUMBER.search(html)
-    if number is None or number.group(1) != site.site:
+    if number is None:
         return None
+    if number.group(1) != site.site:
+        # A site's name works in its address where the number goes; the board is the one
+        # the page names, when that is on this pod.
+        slug = page_slug(html) or ""
+        if slug.partition("|")[0] != site.host:
+            return None
     named = _SITE_NAME.search(html)
     name = _company(unescape(named.group(1))) if named else ""
     return Board(AtsProvider.ORACLE, slug, name or None)

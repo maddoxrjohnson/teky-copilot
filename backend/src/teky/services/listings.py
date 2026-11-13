@@ -330,8 +330,9 @@ async def _link_apply_page(
     if known_ats(company) is None:
         # An address can name a board that's gone or a section that lists nothing; pinned, it
         # would stop the company's real board from ever being looked for.
-        if board is not None and await probe_found(http, board) is None:
-            board = None
+        probed = await probe_found(http, board) if board is not None else None
+        # The board says which one it is; the address may have used another name for it.
+        board = (probed.provider, probed.slug) if probed is not None else None
         if board is not None:
             company.ats_provider, company.ats_slug = board
         else:
