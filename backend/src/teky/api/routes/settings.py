@@ -42,6 +42,7 @@ async def get_app_settings(session: SessionDep, settings: SettingsDep) -> Settin
         daily_caps=prefs.daily_caps if prefs else None,
         outreach=prefs.outreach if prefs else None,
         timezone=prefs.timezone if prefs else None,
+        alert_emails=prefs.discovery.alert_emails if prefs else None,
         llm_configured=settings.anthropic_api_key is not None,
         brave_configured=_has(settings.brave_api_key),
         github_configured=_has(settings.github_token),

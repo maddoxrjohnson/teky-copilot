@@ -70,6 +70,7 @@ async def test_settings_show_no_secrets(settings: Settings) -> None:
         "outreach": load_preferences(EXAMPLE).outreach.model_dump(),
         "timezone": load_preferences(EXAMPLE).timezone,
         "gmail_alert_label": keyed.gmail_alert_label,
+        "alert_emails": True,
         "gmail_lookback_days": keyed.gmail_lookback_days,
         "ingest_interval_minutes": keyed.ingest_interval_minutes,
         "llm_model_smart": keyed.llm_model_smart,
@@ -100,7 +101,17 @@ async def test_settings_without_preferences(settings: Settings, tmp_path: Path) 
         body = (await c.get("/api/settings")).json()
     assert body["daily_caps"] is None
     assert body["outreach"] is None
+    assert body["alert_emails"] is None
     assert body["llm_configured"] is (settings.anthropic_api_key is not None)
+
+
+@pytest.mark.db
+async def test_settings_show_alert_emails_switched_off(settings: Settings, tmp_path: Path) -> None:
+    prefs = tmp_path / "preferences.yaml"
+    prefs.write_text("titles: [Analyst]\ndiscovery:\n  alert_emails: false\n")
+    async with client_with(settings.model_copy(update={"preferences_path": prefs})) as c:
+        body = (await c.get("/api/settings")).json()
+    assert body["alert_emails"] is False
 
 
 def test_no_settings_field_is_named_like_a_secret() -> None:

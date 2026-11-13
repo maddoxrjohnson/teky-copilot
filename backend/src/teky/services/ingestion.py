@@ -92,6 +92,8 @@ class IngestionReport:
     finished_at: datetime | None = None
     counts: IngestionCounts = field(default_factory=IngestionCounts)
     errors: list[str] = field(default_factory=list)
+    # False when preferences switch alert emails off, so no mail was looked for.
+    alert_emails: bool = True
 
     def add_error(self, where: str, exc: BaseException) -> None:
         if len(self.errors) < MAX_ERRORS:
@@ -104,6 +106,7 @@ class IngestionReport:
             "finished_at": self.finished_at.isoformat() if self.finished_at else None,
             "counts": asdict(self.counts),
             "errors": self.errors,
+            "alert_emails": self.alert_emails,
         }
 
 
@@ -133,7 +136,7 @@ async def run_ingestion(
 ) -> IngestionReport:
     # Without a mailbox the run still scores and applies to the jobs that came in some other
     # way, such as a board poll; gmail_error says why there is none.
-    report = IngestionReport()
+    report = IngestionReport(alert_emails=prefs.discovery.alert_emails)
     if gmail_error is not None:
         report.add_error("gmail", gmail_error)
     async with advisory_lock(sessionmaker, Lock.INGEST_RUN) as acquired:
@@ -148,7 +151,7 @@ async def run_ingestion(
                 master=master,
                 report=report,
             )
-            if gmail is not None:
+            if gmail is not None and report.alert_emails:
                 await run.emails(gmail)
             await run.jobs()
             await run.apply()

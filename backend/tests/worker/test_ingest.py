@@ -7,11 +7,11 @@ from typing import Any
 import httpx
 import pytest
 import structlog.testing
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
-from teky.db.models import Event, Job
+from teky.db.models import Event, IngestedEmail, Job
 from teky.domain.enums import EntityType
 from teky.ingest.gmail import GmailAuthError
 from teky.llm.fake import FakeLLM
@@ -22,6 +22,7 @@ from teky.worker import discovery as discovery_jobs
 from teky.worker import main
 from tests.factories import make_job
 from tests.fakes import FakeQueue
+from tests.gmail_fakes import FakeGmail
 from tests.resume.samples import small_master
 
 
@@ -163,3 +164,66 @@ async def test_a_disconnected_gmail_does_not_stop_pending_jobs_being_scored(
     assert job is not None
     assert job.fit_score == 0.5
     assert [event.payload for event in runs] == [payload]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("lapsed", [False, True])
+async def test_alerts_skipped_when_off(
+    monkeypatch: pytest.MonkeyPatch,
+    committed: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    tmp_path: Path,
+    lapsed: bool,
+) -> None:
+    gmail = FakeGmail()
+    opened: list[object] = []
+
+    @asynccontextmanager
+    async def fake_open(*args: object) -> AsyncIterator[FakeGmail]:
+        opened.append(args)
+        if lapsed:
+            raise GmailAuthError("token expired")
+        yield gmail
+
+    monkeypatch.setattr(discovery_jobs, "open_gmail", fake_open)
+    async with committed() as session, session.begin():
+        await make_job(session, "Platform Engineer")
+    prefs = tmp_path / "preferences.yaml"
+    prefs.write_text("titles: [Platform Engineer]\ndiscovery:\n  alert_emails: false\n")
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(404)))
+    ctx = {
+        "settings": settings.model_copy(update={"preferences_path": prefs}),
+        "sessionmaker": committed,
+        "master": small_master(),
+        "http": http,
+        "llm": FakeLLM({"FitScore": [FitScore(score=0.5, reasons=["fine"])]}),
+        "redis": FakeQueue(),
+    }
+
+    payload = await discovery_jobs.ingest_now(ctx)
+    await http.aclose()
+
+    assert (opened, gmail.searches) == ([], [])
+    assert (payload["status"], payload["errors"]) == ("finished", [])
+    assert payload["alert_emails"] is False
+    assert (payload["counts"]["emails_listed"], payload["counts"]["scored"]) == (0, 1)
+    async with committed() as session:
+        assert await session.scalar(select(func.count()).select_from(IngestedEmail)) == 0
+
+
+@pytest.mark.db
+async def test_a_demo_stays_a_failed_run_with_alert_emails_off(
+    committed: async_sessionmaker[AsyncSession], settings: Settings, tmp_path: Path
+) -> None:
+    prefs = tmp_path / "preferences.yaml"
+    prefs.write_text("titles: [Platform Engineer]\ndiscovery:\n  alert_emails: false\n")
+    ctx = {
+        "settings": settings.model_copy(update={"preferences_path": prefs, "demo": True}),
+        "sessionmaker": committed,
+        "master": small_master(),
+    }
+
+    payload = await discovery_jobs.ingest_now(ctx)
+
+    assert payload["status"] == "failed"
+    assert payload["errors"] == ["setup: GmailAuthError: demo mode never connects to Gmail"]

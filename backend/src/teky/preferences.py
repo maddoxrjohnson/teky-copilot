@@ -63,6 +63,8 @@ class Discovery(Schema):
     companies: list[str] = []
     # Turn off to stop reading company job boards on a schedule.
     poll_boards: bool = True
+    # Turn off to stop reading job-alert emails. Gmail is still used for everything else.
+    alert_emails: bool = True
 
 
 class Preferences(Schema):

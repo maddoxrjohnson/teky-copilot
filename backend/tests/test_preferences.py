@@ -15,7 +15,14 @@ def test_the_example_file_loads() -> None:
 
 def test_preferences_discovery_defaults() -> None:
     prefs = Preferences(titles=["Analyst"])
-    assert prefs.discovery == Discovery(companies=[], poll_boards=True)
+    assert prefs.discovery == Discovery(companies=[], poll_boards=True, alert_emails=True)
+
+
+def test_alert_emails_can_be_switched_off(tmp_path: Path) -> None:
+    path = tmp_path / "preferences.yaml"
+    path.write_text("titles: [Analyst]\ndiscovery:\n  alert_emails: false\n")
+    discovery = load_preferences(path).discovery
+    assert (discovery.alert_emails, discovery.poll_boards) == (False, True)
 
 
 def test_a_missing_file_says_where_to_start(tmp_path: Path) -> None:

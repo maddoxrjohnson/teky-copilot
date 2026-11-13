@@ -10,7 +10,15 @@ from sqlalchemy.orm import selectinload
 
 from teky.config import Settings
 from teky.db.locks import Lock
-from teky.db.models import Application, Company, CopilotPairing, Event, Job, JobSourceRecord
+from teky.db.models import (
+    Application,
+    Company,
+    CopilotPairing,
+    Event,
+    IngestedEmail,
+    Job,
+    JobSourceRecord,
+)
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import (
     ApplicationChannel,
@@ -23,7 +31,7 @@ from teky.http import PoliteTransport, is_blocked_host
 from teky.ingest.fallback import ExtractedJob, ExtractedJobs
 from teky.llm.base import LLMError
 from teky.llm.fake import FakeLLM, LLMCall
-from teky.preferences import DailyCaps, ExcludedKeywords, Preferences
+from teky.preferences import DailyCaps, Discovery, ExcludedKeywords, Preferences
 from teky.resume.models import MasterResume, load_master
 from teky.services.copilot import create_pairing
 from teky.services.descriptions import set_description, shelve
@@ -296,6 +304,42 @@ async def test_run_without_gmail_scores_pending_jobs(
     assert len(llm.calls) == 1
     assert (await job_titled(committed, "Software Engineer, Platform")).fit_score == 0.85
     assert (mailbox.queries, mailbox.fetched) == ([], [])
+
+
+async def test_alerts_skipped_when_off(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    async with committed() as session, session.begin():
+        await make_job(session, "Software Engineer, Platform")
+    mailbox = alerts()
+    off = PREFS.model_copy(update={"discovery": Discovery(alert_emails=False)})
+
+    report = await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=FakeQueue(),
+        settings=settings,
+        master=master,
+        mailbox=mailbox,
+        prefs=off,
+    )
+
+    assert (mailbox.queries, mailbox.fetched) == ([], [])
+    assert (report.status, report.errors) == (RunStatus.FINISHED, [])
+    assert report.payload()["alert_emails"] is False
+    # Jobs that came in some other way are still scored.
+    assert (report.counts.emails_listed, report.counts.postings, report.counts.scored) == (0, 0, 1)
+    async with committed() as session:
+        assert await session.scalar(select(func.count()).select_from(IngestedEmail)) == 0
+        run_event = await session.scalar(
+            select(Event).where(Event.entity_type == EntityType.INGEST_RUN)
+        )
+    assert run_event is not None
+    assert run_event.payload["alert_emails"] is False
 
 
 async def test_a_second_run_over_the_same_alerts_changes_nothing(

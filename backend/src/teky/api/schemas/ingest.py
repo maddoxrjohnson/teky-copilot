@@ -20,6 +20,8 @@ class IngestRunOut(BaseModel):
     finished_at: datetime | None
     counts: IngestionCounts
     errors: list[str]
+    # False when alert emails were switched off. Runs from before the switch all read them.
+    alert_emails: bool = True
 
     @model_validator(mode="before")
     @classmethod

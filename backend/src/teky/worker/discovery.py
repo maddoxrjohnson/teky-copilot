@@ -51,15 +51,18 @@ async def ingest_now(ctx: dict[str, Any]) -> dict[str, Any]:
         async with AsyncExitStack() as stack:
             gmail = None
             gmail_error: GmailAuthError | TokenStoreError | None = None
-            try:
-                gmail = await stack.enter_async_context(open_gmail(sessionmaker, settings))
-            except (GmailAuthError, TokenStoreError) as exc:
-                # Demo mode never has a mailbox; it stays a no-op there, as before.
-                if settings.demo:
-                    raise
-                # Jobs from board polls still need scoring and applying to without a mailbox.
-                log.warning("worker.ingest_without_gmail", error=str(exc))
-                gmail_error = exc
+            # Alerts are all this run reads mail for, so with them off a lapsed Gmail is no
+            # error. A demo still asks: being refused is what stops its run.
+            if prefs.discovery.alert_emails or settings.demo:
+                try:
+                    gmail = await stack.enter_async_context(open_gmail(sessionmaker, settings))
+                except (GmailAuthError, TokenStoreError) as exc:
+                    # Demo mode never has a mailbox; it stays a no-op there, as before.
+                    if settings.demo:
+                        raise
+                    # Jobs from board polls still need scoring and applying to without a mailbox.
+                    log.warning("worker.ingest_without_gmail", error=str(exc))
+                    gmail_error = exc
             report = await run_ingestion(
                 sessionmaker,
                 gmail,

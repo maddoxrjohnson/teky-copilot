@@ -378,7 +378,7 @@ export function makePreferences(overrides: Partial<Preferences> = {}): Preferenc
       connection_note_chars: 200,
       auto_suggest: true,
     },
-    discovery: { companies: [], poll_boards: true },
+    discovery: { companies: [], poll_boards: true, alert_emails: true },
     timezone: "America/New_York",
     ...overrides,
   };
@@ -393,6 +393,7 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
     digest_hour: 8,
     daily_caps: { applications_per_day: 10, outreach_per_day: 5 },
     gmail_alert_label: "teky-alerts",
+    alert_emails: true,
     gmail_lookback_days: 14,
     ingest_interval_minutes: 30,
     llm_model_smart: "claude-sonnet-5-5",

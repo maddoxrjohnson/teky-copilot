@@ -1653,6 +1653,11 @@ export interface components {
        * @default true
        */
       poll_boards: boolean;
+      /**
+       * Alert Emails
+       * @default true
+       */
+      alert_emails: boolean;
     };
     /** Education */
     Education: {
@@ -1948,6 +1953,11 @@ export interface components {
       counts: components["schemas"]["IngestionCounts"];
       /** Errors */
       errors: string[];
+      /**
+       * Alert Emails
+       * @default true
+       */
+      alert_emails: boolean;
     };
     /** IngestionCounts */
     IngestionCounts: {
@@ -2780,7 +2790,8 @@ export interface components {
       /**
        * @default {
        *       "companies": [],
-       *       "poll_boards": true
+       *       "poll_boards": true,
+       *       "alert_emails": true
        *     }
        */
       discovery: components["schemas"]["Discovery"];
@@ -3181,6 +3192,8 @@ export interface components {
       timezone: string | null;
       /** Gmail Alert Label */
       gmail_alert_label: string;
+      /** Alert Emails */
+      alert_emails: boolean | null;
       /** Gmail Lookback Days */
       gmail_lookback_days: number;
       /** Ingest Interval Minutes */

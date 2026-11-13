@@ -6181,6 +6181,11 @@
             "type": "boolean",
             "title": "Poll Boards",
             "default": true
+          },
+          "alert_emails": {
+            "type": "boolean",
+            "title": "Alert Emails",
+            "default": true
           }
         },
         "additionalProperties": false,
@@ -6832,6 +6837,11 @@
             },
             "type": "array",
             "title": "Errors"
+          },
+          "alert_emails": {
+            "type": "boolean",
+            "title": "Alert Emails",
+            "default": true
           }
         },
         "type": "object",
@@ -8753,7 +8763,8 @@
             "$ref": "#/components/schemas/Discovery",
             "default": {
               "companies": [],
-              "poll_boards": true
+              "poll_boards": true,
+              "alert_emails": true
             }
           },
           "timezone": {
@@ -9852,6 +9863,17 @@
             "type": "string",
             "title": "Gmail Alert Label"
           },
+          "alert_emails": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Emails"
+          },
           "gmail_lookback_days": {
             "type": "integer",
             "title": "Gmail Lookback Days"
@@ -9910,6 +9932,7 @@
           "outreach",
           "timezone",
           "gmail_alert_label",
+          "alert_emails",
           "gmail_lookback_days",
           "ingest_interval_minutes",
           "llm_model_smart",

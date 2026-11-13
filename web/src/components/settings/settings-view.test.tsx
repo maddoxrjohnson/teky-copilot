@@ -119,4 +119,24 @@ describe("SettingsView", () => {
     renderWithProviders(<SettingsView />);
     expect(await screen.findByText("Doesn’t expire")).toBeInTheDocument();
   });
+
+  it("says whether job-alert emails are read", async () => {
+    server.use(mockApi.get("/api/settings", () => makeAppSettings()));
+    const { unmount } = renderWithProviders(<SettingsView />);
+    expect(await screen.findByRole("heading", { name: "Gmail" })).toBeInTheDocument();
+    expect(field("Job-alert emails")).toHaveTextContent("On");
+    unmount();
+
+    server.use(mockApi.get("/api/settings", () => makeAppSettings({ alert_emails: false })));
+    renderWithProviders(<SettingsView />);
+    expect(await screen.findByRole("heading", { name: "Gmail" })).toBeInTheDocument();
+    expect(field("Job-alert emails")).toHaveTextContent("Off");
+  });
+
+  it("leaves the job-alert line out when the preferences can't be read", async () => {
+    server.use(mockApi.get("/api/settings", () => makeAppSettings({ alert_emails: null })));
+    renderWithProviders(<SettingsView />);
+    expect(await screen.findByRole("heading", { name: "Gmail" })).toBeInTheDocument();
+    expect(screen.queryByText("Job-alert emails")).not.toBeInTheDocument();
+  });
 });

@@ -35,6 +35,8 @@ class SettingsOut(BaseModel):
     outreach: Outreach | None
     timezone: str | None
     gmail_alert_label: str
+    # Whether job-alert emails are read, from preferences.yaml; null when it is missing or invalid.
+    alert_emails: bool | None
     gmail_lookback_days: int
     ingest_interval_minutes: int
     llm_model_smart: str

@@ -145,7 +145,12 @@ function AppSettingsCards() {
         </CardContent>
       </Card>
 
-      <GmailCard gmail={s.gmail} label={s.gmail_alert_label} lookback={s.gmail_lookback_days} />
+      <GmailCard
+        gmail={s.gmail}
+        label={s.gmail_alert_label}
+        lookback={s.gmail_lookback_days}
+        alertEmails={s.alert_emails}
+      />
 
       <OutreachCard settings={s} />
 
@@ -189,10 +194,12 @@ function GmailCard({
   gmail,
   label,
   lookback,
+  alertEmails,
 }: {
   gmail: GmailStatus;
   label: string;
   lookback: number;
+  alertEmails: boolean | null;
 }) {
   return (
     <Card>
@@ -229,6 +236,9 @@ function GmailCard({
               )}
             </Field>
           ) : null}
+          {alertEmails === null ? null : (
+            <Field label="Job-alert emails">{alertEmails ? "On" : "Off"}</Field>
+          )}
           <Field label="Gmail label">
             <code>{label}</code>
           </Field>

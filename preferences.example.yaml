@@ -61,7 +61,7 @@ outreach:
   # to the best two. Nothing goes out until you approve each one in review.
   auto_suggest: true
 
-# Optional: finding jobs straight from company job boards.
+# Optional: where Teky looks for jobs.
 # discovery:
 #   # Companies to watch for new jobs, by name or careers page URL.
 #   companies:
@@ -69,6 +69,8 @@ outreach:
 #     - https://careers.example.com
 #   # false stops the scheduled reading of company boards.
 #   poll_boards: true
+#   # false stops the reading of job-alert emails. Gmail is still used for everything else.
+#   alert_emails: true
 
 # The daily caps reset at midnight here.
 timezone: America/New_York
