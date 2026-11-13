@@ -259,3 +259,37 @@ async def test_enterprise_ats_downgrade_turns_them_into_other(settings: Settings
     finally:
         await engine.dispose()
         await drop_database(scratch)
+
+
+async def test_resume_mode_upgrade_defaults_and_downgrade(settings: Settings) -> None:
+    url = make_url(str(settings.database_url))
+    scratch = url.set(database=f"{url.database}_migrations").render_as_string(hide_password=False)
+    config = alembic_config(scratch)
+    await recreate_database(scratch)
+    engine = create_engine(scratch)
+    try:
+        await asyncio.to_thread(command.upgrade, config, "0024")
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("insert into resume_versions (tex_source) values ('\\documentclass')")
+            )
+        await asyncio.to_thread(command.upgrade, config, "0025")
+        async with engine.connect() as conn:
+            assert await conn.scalar(text("select original from resume_versions")) is False
+            labels = await conn.scalar(text("select enum_range(null::resume_mode)::text[]"))
+            assert labels == ["as_is", "tailored"]
+
+        await asyncio.to_thread(command.downgrade, config, "0024")
+        async with engine.connect() as conn:
+            columns = await conn.scalars(
+                text(
+                    "select column_name from information_schema.columns "
+                    "where (table_name, column_name) in "
+                    "(('applications', 'resume_mode'), ('resume_versions', 'original'))"
+                )
+            )
+            assert columns.all() == []
+            assert await conn.scalar(text("select to_regtype('resume_mode')")) is None
+    finally:
+        await engine.dispose()
+        await drop_database(scratch)

@@ -53,6 +53,8 @@ function describe(event: Event): Line {
         tone: "bad",
       };
     }
+    case "tailoring_skipped":
+      return { title: "Resume on hold", detail: text(p.reason) };
     case "tailoring_failed":
       return {
         title: "Tailoring failed",

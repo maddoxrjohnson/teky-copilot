@@ -135,6 +135,7 @@ export function makeApplication(overrides: Partial<Application> = {}): Applicati
     status: "pending_review",
     channel: "ats",
     resume_version_id: null,
+    resume_mode: null,
     failure_reason: null,
     submitted_at: null,
     applied_at: null,
@@ -317,6 +318,7 @@ export function makeResumeVersion(overrides: Partial<ResumeVersion> = {}): Resum
     source_fact_ids: [],
     verified: true,
     tailored: null,
+    original: false,
     created_at: NOW,
     updated_at: NOW,
     ...overrides,
@@ -381,6 +383,7 @@ export function makePreferences(overrides: Partial<Preferences> = {}): Preferenc
     },
     discovery: { companies: [], poll_boards: true, alert_emails: true },
     timezone: "America/New_York",
+    resume_mode: "tailored",
     ...overrides,
   };
 }

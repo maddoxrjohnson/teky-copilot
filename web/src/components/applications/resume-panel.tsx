@@ -9,25 +9,99 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiUrl } from "@/lib/api/client";
-import type { Event } from "@/lib/api/types";
-import { useMasterResume, useResumeVersion } from "@/lib/queries/resume";
+import { cn } from "@/lib/utils";
+import type { Application, Event } from "@/lib/api/types";
+import { canTailor } from "@/lib/application-actions";
+import { useSetResumeMode } from "@/lib/queries/applications";
+import { useMasterResume, useResumeImport, useResumeVersion } from "@/lib/queries/resume";
 import { diffResume, unreadableFacts } from "@/lib/resume-diff";
 
 import { ResumeDiff } from "./resume-diff";
 
-export function ResumePanel({ versionId, events }: { versionId: string | null; events: Event[] }) {
+export function ResumePanel({
+  application,
+  events,
+}: {
+  application: Application;
+  events: Event[];
+}) {
+  const versionId = application.resume_version_id;
   const version = useResumeVersion(versionId);
   const master = useMasterResume();
+  const setMode = useSetResumeMode();
 
   if (!versionId) {
+    // Shown only while the app is still waiting on one, which is when the reason is current.
+    const waiting = canTailor(application)
+      ? events.findLast((event) => event.kind === "tailoring_skipped")
+      : undefined;
+    const reason = typeof waiting?.payload.reason === "string" ? waiting.payload.reason : null;
     return (
-      <p className="text-muted-foreground text-sm">
-        No tailored resume yet. Re-tailor to generate one.
-      </p>
+      <div className="space-y-3">
+        <p className="text-muted-foreground text-sm first-letter:uppercase">
+          {reason
+            ? `${reason}.`
+            : application.resume_mode === "as_is"
+              ? "Your resume isn't attached yet."
+              : "No tailored resume yet. Re-tailor to generate one."}
+        </p>
+        {canTailor(application) && application.resume_mode !== "as_is" && (
+          <UseAsIs application={application} />
+        )}
+      </div>
     );
   }
 
   const pdfUrl = apiUrl(`/api/resume-versions/${versionId}/pdf`);
+  const original = version.data?.original === true;
+  const switchable = version.data !== undefined && canTailor(application);
+  const noMaster = master.isError ? "Teky has no master resume to tailor from yet." : null;
+  const pdf = (
+    <iframe
+      src={pdfUrl}
+      title={original ? "Your resume PDF" : "Tailored resume PDF"}
+      className="h-[75vh] w-full rounded-md border bg-white"
+    />
+  );
+
+  if (original) {
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge
+            variant="secondary"
+            className="bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+          >
+            Your resume, unchanged
+          </Badge>
+          {switchable && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-auto"
+              disabled={noMaster !== null || setMode.isPending}
+              aria-describedby={noMaster ? "no-master-reason" : undefined}
+              onClick={() => setMode.mutate({ id: application.id, mode: "tailored" })}
+            >
+              Switch to tailored
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" className={switchable ? undefined : "ml-auto"} asChild>
+            <ExternalLink href={pdfUrl}>
+              <ExternalLinkIcon aria-hidden />
+              Open PDF
+            </ExternalLink>
+          </Button>
+        </div>
+        {switchable && noMaster && (
+          <p id="no-master-reason" className="text-muted-foreground text-xs">
+            {noMaster}
+          </p>
+        )}
+        {pdf}
+      </div>
+    );
+  }
 
   return (
     <Tabs defaultValue="pdf">
@@ -48,7 +122,8 @@ export function ResumePanel({ versionId, events }: { versionId: string | null; e
             {version.data.verified ? "Verified readable" : "Not verified"}
           </Badge>
         )}
-        <Button variant="ghost" size="sm" className="ml-auto" asChild>
+        {switchable && <UseAsIs application={application} className="ml-auto" />}
+        <Button variant="ghost" size="sm" className={switchable ? undefined : "ml-auto"} asChild>
           <Link href={`/resume?version=${versionId}`}>View on master resume</Link>
         </Button>
         <Button variant="ghost" size="sm" asChild>
@@ -87,12 +162,34 @@ export function ResumePanel({ versionId, events }: { versionId: string | null; e
       </TabsContent>
 
       <TabsContent value="pdf" className="pt-4">
-        <iframe
-          src={pdfUrl}
-          title="Tailored resume PDF"
-          className="h-[75vh] w-full rounded-md border bg-white"
-        />
+        {pdf}
       </TabsContent>
     </Tabs>
+  );
+}
+
+function UseAsIs({ application, className }: { application: Application; className?: string }) {
+  const upload = useResumeImport();
+  const setMode = useSetResumeMode();
+  const id = `no-upload-${application.id}`;
+  const missing = upload.data?.status === "none";
+
+  return (
+    <div className={cn("flex flex-wrap items-center gap-2", className)}>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={missing || setMode.isPending}
+        aria-describedby={missing ? id : undefined}
+        onClick={() => setMode.mutate({ id: application.id, mode: "as_is" })}
+      >
+        Use my resume as it is
+      </Button>
+      {missing && (
+        <span id={id} className="text-muted-foreground text-xs">
+          Upload your resume in Settings first.
+        </span>
+      )}
+    </div>
   );
 }

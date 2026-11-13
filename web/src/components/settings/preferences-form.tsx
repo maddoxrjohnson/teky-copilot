@@ -28,6 +28,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   },
   discovery: { companies: [], poll_boards: true, alert_emails: true },
   timezone: "UTC",
+  resume_mode: "tailored",
 };
 
 function knownZones(): string[] {

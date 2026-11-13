@@ -7,17 +7,20 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from teky.apply.profile import load_profile
 from teky.config import Settings
 from teky.db.models import Application, Notification, ResumeVersion
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, ReviewKind, ReviewStatus
+from teky.domain.enums import ApplicationChannel, ResumeMode, ReviewKind, ReviewStatus
 from teky.domain.state import InvalidTransition
 from teky.llm.base import LLMError
 from teky.llm.fake import FakeLLM
+from teky.resume.importer import original_pdf
 from teky.resume.models import MasterResume, TailoredBullet, TailoredSnapshot, load_master
 from teky.resume.pdf import extract_text, missing_bullets
 from teky.services import tailoring
-from teky.services.tailoring import tailor_application
+from teky.services.applying.target import _target
+from teky.services.tailoring import attach_original, tailor_application
 from teky.services.workflow import transition_application
 from tests.factories import events_for, make_application, make_job, reviews_for
 from tests.fakes import FakeQueue
@@ -61,6 +64,21 @@ class Harness:
         await self.db.refresh(app)
         return version
 
+    def upload(self, data: bytes) -> None:
+        path = original_pdf(self.settings)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    async def attach(self, app: Application, **settings: object) -> ResumeVersion | None:
+        version = await attach_original(
+            self.sessions,
+            app.id,
+            settings=self.settings.model_copy(update=settings),
+            queue=self.queue,
+        )
+        await self.db.refresh(app)
+        return version
+
     async def payloads(self, app: Application, kind: str) -> list[dict[str, Any]]:
         return [event.payload for event in await events_for(self.db, app.id) if event.kind == kind]
 
@@ -76,7 +94,13 @@ def harness(db: AsyncSession, settings: Settings, master: MasterResume, tmp_path
     sessions = async_sessionmaker(
         bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
     )
-    isolated = settings.model_copy(update={"artifacts_dir": tmp_path / "artifacts"})
+    isolated = settings.model_copy(
+        update={
+            "artifacts_dir": tmp_path / "artifacts",
+            # Its folder holds the uploaded original.pdf, which no test may read for real.
+            "resume_path": tmp_path / "resume" / "master.yaml",
+        }
+    )
     return Harness(db, sessions, isolated, master, FakeQueue())
 
 
@@ -418,3 +442,147 @@ async def test_failing_to_retailor_leaves_the_review_in_place(harness: Harness) 
     assert await harness.run(app, llm) is None
     assert app.status is ApplicationStatus.PENDING_REVIEW
     assert len(await harness.payloads(app, "tailoring_failed")) == 1
+
+
+UPLOADED = b"%PDF-1.7\nJordan Rivera's resume, as uploaded\n%%EOF\n"
+
+
+async def test_as_is_attaches_the_uploaded_pdf_unchanged(harness: Harness) -> None:
+    harness.upload(UPLOADED)
+    app = await harness.application()
+
+    version = await harness.attach(app)
+
+    assert version is not None
+    assert app.status is ApplicationStatus.TAILORED
+    assert app.resume_version_id == version.id
+    stored = await harness.db.get_one(ResumeVersion, version.id)
+    assert (stored.original, stored.verified, stored.tailored) == (True, True, None)
+    assert (stored.tex_source, stored.source_fact_ids, stored.job_id) == ("", [], app.job_id)
+    assert stored.pdf_path is not None
+    assert await asyncio.to_thread(Path(stored.pdf_path).read_bytes) == UPLOADED
+    assert Path(stored.pdf_path).is_relative_to(harness.settings.artifacts_dir)
+    assert await harness.payloads(app, "resume_attached") == [
+        {"resume_version_id": str(version.id), "original": True}
+    ]
+    assert harness.queue.jobs == {f"prepare:{app.id}": ("prepare_application", (str(app.id),))}
+
+
+async def test_as_is_sends_a_copilot_application_straight_to_review(harness: Harness) -> None:
+    harness.upload(UPLOADED)
+    app = await harness.application(channel=ApplicationChannel.COPILOT)
+
+    assert await harness.attach(app) is not None
+    assert app.status is ApplicationStatus.PENDING_REVIEW
+    assert harness.queue.jobs == {}
+
+
+async def test_as_is_replaces_a_tailored_resume_in_review(harness: Harness) -> None:
+    harness.upload(UPLOADED)
+    app = await harness.application(ApplicationStatus.PENDING_REVIEW)
+    tailored = app.resume_version_id
+
+    version = await harness.attach(app)
+
+    assert version is not None
+    assert app.resume_version_id not in (None, tailored)
+    assert app.status is ApplicationStatus.TAILORED
+    assert f"prepare:{app.id}" in harness.queue.jobs
+
+
+async def test_a_new_upload_leaves_earlier_attachments_alone(harness: Harness) -> None:
+    harness.upload(UPLOADED)
+    first = await harness.attach(await harness.application())
+    again = await harness.attach(await harness.application())
+    harness.upload(b"%PDF-1.7\na newer resume\n%%EOF\n")
+    later = await harness.attach(await harness.application())
+
+    assert first is not None
+    assert again is not None
+    assert later is not None
+    assert first.pdf_path == again.pdf_path != later.pdf_path
+    assert first.pdf_path is not None
+    assert await asyncio.to_thread(Path(first.pdf_path).read_bytes) == UPLOADED
+
+
+async def test_without_an_upload_as_is_waits(harness: Harness) -> None:
+    app = await harness.application()
+
+    assert await harness.attach(app) is None
+    # Nothing to fix on the application itself, so no needs_human; uploading lets it go on.
+    assert app.status is ApplicationStatus.MATCHED
+    assert app.resume_version_id is None
+    assert await harness.payloads(app, "tailoring_skipped") == [
+        {"reason": "no resume uploaded yet: upload one in Settings"}
+    ]
+    assert await reviews_for(harness.db, app.id) == []
+    assert harness.queue.jobs == {}
+
+
+@pytest.mark.parametrize("status", [ApplicationStatus.TAILORED, ApplicationStatus.APPROVED])
+async def test_as_is_only_changes_tailorable_applications(
+    harness: Harness, status: ApplicationStatus
+) -> None:
+    harness.upload(UPLOADED)
+    app = await harness.application(status)
+
+    with pytest.raises(InvalidTransition):
+        await harness.attach(app)
+
+
+async def test_waiting_for_an_upload_is_recorded_once(harness: Harness) -> None:
+    app = await harness.application()
+
+    for _ in range(3):
+        assert await harness.attach(app) is None
+
+    assert len(await harness.payloads(app, "tailoring_skipped")) == 1
+
+
+async def test_the_demo_never_attaches_the_real_upload(harness: Harness) -> None:
+    # The demo's resume folder is the real one, which may hold someone's upload.
+    harness.upload(UPLOADED)
+    app = await harness.application()
+
+    assert await harness.attach(app, demo=True) is None
+    assert app.resume_version_id is None
+    assert len(await harness.payloads(app, "tailoring_skipped")) == 1
+    assert not (harness.settings.artifacts_dir / "resumes").exists()
+
+
+@pytest.mark.usefixtures("readable")
+async def test_switching_to_as_is_while_tailoring_attaches_the_upload(
+    monkeypatch: pytest.MonkeyPatch, harness: Harness, one_page: str
+) -> None:
+    harness.upload(UPLOADED)
+    app = await harness.application()
+    tailor = tailoring._tailor
+
+    async def switched_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        async with harness.sessions() as session, session.begin():
+            (await session.get_one(Application, app.id)).resume_mode = ResumeMode.AS_IS
+        return await tailor(*args, **kwargs)
+
+    monkeypatch.setattr(tailoring, "_tailor", switched_meanwhile)
+
+    version = await harness.run(app, tectonic_bin=one_page)
+
+    assert version is not None
+    assert version.original
+    assert app.resume_version_id == version.id
+    assert app.status is ApplicationStatus.TAILORED
+    assert await harness.payloads(app, "resume_tailored") == []
+    assert f"prepare:{app.id}" in harness.queue.jobs
+
+
+async def test_an_attached_upload_goes_to_the_form_under_the_users_name(harness: Harness) -> None:
+    harness.upload(UPLOADED)
+    app = await harness.application()
+    assert await harness.attach(app) is not None
+
+    target = await _target(harness.db, app, harness.settings)
+
+    resume = target.documents.resume
+    assert resume is not None
+    assert resume.name == f"{load_profile(harness.settings.profile_path).full_name} Resume.pdf"
+    assert await asyncio.to_thread(resume.read_bytes) == UPLOADED

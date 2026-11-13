@@ -18,6 +18,7 @@ import type {
   InterviewKind,
   PreparedForm,
   QueryOf,
+  ResumeMode,
 } from "@/lib/api/types";
 
 import { queryKeys } from "./keys";
@@ -70,13 +71,11 @@ export function isWorking(application: Application, work: QueuedWork | null) {
   return application.updated_at === work.since;
 }
 
-function trackWork(queryClient: QueryClient, id: string, kind: QueuedWork["kind"]) {
+function trackWork(queryClient: QueryClient, id: string, kind: QueuedWork["kind"], since?: string) {
   const application = queryClient.getQueryData<Application>(queryKeys.applications.detail(id));
-  if (!application) return;
-  queryClient.setQueryData<QueuedWork>(queryKeys.queuedWork(id), {
-    kind,
-    since: application.updated_at,
-  });
+  const from = since ?? application?.updated_at;
+  if (!from) return;
+  queryClient.setQueryData<QueuedWork>(queryKeys.queuedWork(id), { kind, since: from });
 }
 
 /** The work this page is waiting on for the application, or null once it has settled. */
@@ -207,6 +206,36 @@ export function useTailorApplication() {
       error: "Could not re-tailor",
     },
   );
+}
+
+/** Pick this application's resume; null follows the preferences. A change remakes it. */
+export function useSetResumeMode() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, mode }: { id: string; mode: ResumeMode | null }) =>
+      unwrap(
+        api.PUT("/api/applications/{application_id}/resume-mode", {
+          params: { path: { application_id: id } },
+          body: { mode },
+        }),
+      ),
+    onSuccess: ({ queued, effective_mode, updated_at }, { id }) => {
+      if (queued) {
+        // Saving the choice already changed the application; the new resume changes it again.
+        trackWork(queryClient, id, "tailor", updated_at);
+        const title =
+          effective_mode === "as_is" ? "Switching to your resume" : "Re-tailoring queued";
+        toast.success(title, { description: "This takes a moment." });
+      } else {
+        toast.info("Resume choice saved", {
+          description: "The resume attached already matches, or a run is waiting to start.",
+        });
+      }
+    },
+    onError: (error) => toast.error("Could not switch the resume", { description: error.message }),
+    onSettled: (_data, _error, { id }) => invalidateApplication(queryClient, id),
+  });
 }
 
 /** The filled-in form, or null when it hasn't been prepared yet. */

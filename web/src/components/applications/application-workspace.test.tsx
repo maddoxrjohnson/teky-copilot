@@ -262,6 +262,22 @@ describe("ApplicationWorkspace", () => {
     );
   });
 
+  it("says an original resume goes out as it is when approving", async () => {
+    const { application } = seed();
+    server.use(
+      mockApi.get("/api/resume-versions/{version_id}", () =>
+        makeResumeVersion({ id: application.resume_version_id!, original: true }),
+      ),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(await screen.findByText("Your resume, unchanged")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    const dialog = await screen.findByRole("dialog", { name: "Approve this application?" });
+    expect(dialog).toHaveTextContent("with your own resume and answers shown here");
+    expect(dialog).not.toHaveTextContent("tailored");
+  });
+
   it("withdraws a submitted application after confirming", async () => {
     const { application } = seed({ status: "submitted" });
     let withdrawn: string | undefined;

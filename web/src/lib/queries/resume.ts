@@ -11,6 +11,14 @@ export function useMasterResume() {
   });
 }
 
+/** The last resume upload and how reading it went; "none" until one is uploaded. */
+export function useResumeImport() {
+  return useQuery({
+    queryKey: queryKeys.resume.upload,
+    queryFn: ({ signal }) => unwrap(api.GET("/api/resume/import", { signal })),
+  });
+}
+
 export function useResumeVersion(id: string | null) {
   return useQuery({
     queryKey: queryKeys.resume.version(id ?? ""),

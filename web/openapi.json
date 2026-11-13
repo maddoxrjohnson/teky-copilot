@@ -1121,6 +1121,78 @@
         }
       }
     },
+    "/api/applications/{application_id}/resume-mode": {
+      "put": {
+        "tags": ["applications"],
+        "summary": "Put Resume Mode",
+        "description": "Choose this application's resume: the uploaded PDF as it is, or one tailored to the job.\nWhen that changes the resume it gets, a new one is made, as with POST /tailor.",
+        "operationId": "put_resume_mode_api_applications__application_id__resume_mode_put",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeModeIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumeModeSet"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
     "/api/applications/{application_id}/prepare": {
       "post": {
         "tags": ["applications"],
@@ -5875,6 +5947,16 @@
             ],
             "title": "Resume Version Id"
           },
+          "resume_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResumeMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "failure_reason": {
             "anyOf": [
               {
@@ -5967,6 +6049,7 @@
           "status",
           "channel",
           "resume_version_id",
+          "resume_mode",
           "failure_reason",
           "submitted_at",
           "applied_at",
@@ -10069,6 +10152,12 @@
             "type": "string",
             "title": "Timezone",
             "default": "UTC"
+          },
+          "resume_mode": {
+            "type": "string",
+            "enum": ["as_is", "tailored"],
+            "title": "Resume Mode",
+            "default": "tailored"
           }
         },
         "additionalProperties": false,
@@ -11225,6 +11314,63 @@
         "title": "ResumeImportOut",
         "description": "An uploaded resume being read into drafts, which are saved only once the user confirms\nthem. \"none\" until a PDF is uploaded."
       },
+      "ResumeMode": {
+        "type": "string",
+        "enum": ["as_is", "tailored"],
+        "title": "ResumeMode"
+      },
+      "ResumeModeIn": {
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResumeMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["mode"],
+        "title": "ResumeModeIn"
+      },
+      "ResumeModeSet": {
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Application Id"
+          },
+          "resume_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResumeMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effective_mode": {
+            "$ref": "#/components/schemas/ResumeMode"
+          },
+          "queued": {
+            "type": "boolean",
+            "title": "Queued"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": ["application_id", "resume_mode", "effective_mode", "queued", "updated_at"],
+        "title": "ResumeModeSet"
+      },
       "ResumeVersionOut": {
         "properties": {
           "id": {
@@ -11265,6 +11411,10 @@
               }
             ]
           },
+          "original": {
+            "type": "boolean",
+            "title": "Original"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -11283,6 +11433,7 @@
           "source_fact_ids",
           "verified",
           "tailored",
+          "original",
           "created_at",
           "updated_at"
         ],

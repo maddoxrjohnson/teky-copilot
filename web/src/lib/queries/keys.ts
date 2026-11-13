@@ -47,6 +47,7 @@ export const queryKeys = {
   resume: {
     all: ["resume"] as const,
     master: ["resume", "master"] as const,
+    upload: ["resume", "upload"] as const,
     version: (id: string) => ["resume", "versions", id] as const,
   },
   copilot: {

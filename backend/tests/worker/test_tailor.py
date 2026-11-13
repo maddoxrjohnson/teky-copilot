@@ -6,9 +6,19 @@ import pytest
 
 from teky.config import Settings, get_settings
 from teky.db.models import ResumeVersion
+from teky.domain.enums import ResumeMode
 from teky.worker import applications as application_jobs
 from teky.worker import main
 from tests.resume.samples import small_master, write_master
+
+
+@pytest.fixture(autouse=True)
+def tailored(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The tailor job reads the application's resume mode first, and these tests have no database.
+    async def mode(*args: object) -> ResumeMode:
+        return ResumeMode.TAILORED
+
+    monkeypatch.setattr(application_jobs, "resume_mode", mode)
 
 
 def worker_ctx(settings: Settings, tmp_path: Path) -> dict[str, Any]:

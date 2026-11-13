@@ -43,6 +43,7 @@ export type ContactKind = Schemas["ContactKind"];
 export type EmailStatus = Schemas["EmailStatus"];
 export type Event = Schemas["EventOut"];
 export type ResumeVersion = Schemas["ResumeVersionOut"];
+export type ResumeMode = Schemas["ResumeMode"];
 export type TailoredSnapshot = Schemas["TailoredSnapshot"];
 export type MasterResume = Schemas["MasterResume"];
 export type Fact = Schemas["Fact"];

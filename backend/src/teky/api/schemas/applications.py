@@ -8,7 +8,7 @@ from teky.apply.adapters.base import FieldFill
 from teky.apply.form import FormField
 from teky.apply.sheet import Answer, Unanswered
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus, InterviewKind
-from teky.domain.enums import ApplicationChannel
+from teky.domain.enums import ApplicationChannel, ResumeMode
 from teky.services.applying import AnswerEdit, Blocker
 
 
@@ -27,6 +27,8 @@ class ApplicationOut(ORMModel):
     status: ApplicationStatus
     channel: ApplicationChannel
     resume_version_id: uuid.UUID | None
+    # This application's own choice of resume; null follows the preferences.
+    resume_mode: ResumeMode | None
     failure_reason: str | None
     submitted_at: datetime | None
     # When the submit button was clicked; set even if no confirmation followed.
@@ -48,6 +50,25 @@ class ApplicationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     job_id: uuid.UUID
+
+
+class ResumeModeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Null goes back to following the preferences.
+    mode: ResumeMode | None
+
+
+class ResumeModeSet(BaseModel):
+    application_id: uuid.UUID
+    resume_mode: ResumeMode | None
+    # The mode the application's next resume is made with.
+    effective_mode: ResumeMode
+    # True when a new resume is on its way; false when the attached one already fits the mode,
+    # or a tailor job for the application was already queued or running.
+    queued: bool
+    # The application's updated_at with the change saved, for the page to watch from.
+    updated_at: datetime
 
 
 class TailorQueued(BaseModel):

@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
@@ -81,6 +81,8 @@ class Preferences(Schema):
     discovery: Discovery = Discovery()
     # Daily caps reset at local midnight, not UTC midnight.
     timezone: str = "UTC"
+    # "as_is" attaches the uploaded PDF unchanged; an application can override it.
+    resume_mode: Literal["as_is", "tailored"] = "tailored"
 
     @field_validator("timezone")
     @classmethod

@@ -239,7 +239,14 @@ async def _applications(session: AsyncSession, since: datetime, until: datetime)
         .subquery()
     )
     rows = await session.execute(
-        select(Application, Job.title, Company.name, first_source.c.source, ResumeVersion.tailored)
+        select(
+            Application,
+            Job.title,
+            Company.name,
+            first_source.c.source,
+            ResumeVersion.tailored,
+            ResumeVersion.original,
+        )
         .join(Job, Job.id == Application.job_id)
         .join(Company, Company.id == Job.company_id)
         .outerjoin(first_source, first_source.c.job_id == Application.job_id)
@@ -254,13 +261,13 @@ async def _applications(session: AsyncSession, since: datetime, until: datetime)
             company=company,
             status=app.status,
             platform=source or "unknown",
-            resume=_resume(app, snapshot),
+            resume=_resume(app, snapshot, original=bool(original)),
             outcome=app.outcome,
             outcome_at=app.outcome_at,
             submitted_at=app.submitted_at,
             reached={app.status},
         )
-        for app, title, company, source, snapshot in rows
+        for app, title, company, source, snapshot, original in rows
     }
     if not apps:
         return []
@@ -298,9 +305,11 @@ def _stage(kind: str, payload: dict[str, Any], created_at: datetime) -> Intervie
     )
 
 
-def _resume(app: Application, snapshot: dict[str, Any] | None) -> str:
+def _resume(app: Application, snapshot: dict[str, Any] | None, *, original: bool) -> str:
     if app.channel is ApplicationChannel.OUTSIDE:
         return "outside"
+    if original:
+        return "as_is"
     return "tailored" if _rewrote(snapshot) else "master"
 
 

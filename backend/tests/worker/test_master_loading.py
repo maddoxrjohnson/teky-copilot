@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
 from teky.db.models import Event
-from teky.domain.enums import EntityType
+from teky.domain.enums import EntityType, ResumeMode
 from teky.worker import applications as application_jobs
 from teky.worker import base as worker_base
 from teky.worker import discovery as discovery_jobs
@@ -25,6 +25,15 @@ def cap(monkeypatch: pytest.MonkeyPatch) -> structlog.testing.CapturingLogger:
     logger = structlog.testing.CapturingLogger()
     monkeypatch.setattr(worker_base, "log", logger)
     return logger
+
+
+@pytest.fixture(autouse=True)
+def tailored(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The tailor job reads the application's resume mode first, and these tests have no database.
+    async def mode(*args: object) -> ResumeMode:
+        return ResumeMode.TAILORED
+
+    monkeypatch.setattr(application_jobs, "resume_mode", mode)
 
 
 @pytest.fixture

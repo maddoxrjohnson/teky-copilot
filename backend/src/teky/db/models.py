@@ -40,6 +40,7 @@ from teky.domain.enums import (
     NotificationKind,
     NotificationStatus,
     OutreachChannel,
+    ResumeMode,
     ReviewKind,
     ReviewStatus,
     Workplace,
@@ -158,6 +159,8 @@ class ResumeVersion(UUIDPrimaryKey, TimestampMixin, Base):
     verified: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     # A TailoredSnapshot; null for versions made before tailoring recorded one.
     tailored: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # The user's uploaded PDF, attached as it is, with no tex behind it.
+    original: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
 
 class Application(UUIDPrimaryKey, TimestampMixin, Base):
@@ -174,6 +177,8 @@ class Application(UUIDPrimaryKey, TimestampMixin, Base):
         pg_enum(ApplicationChannel, "application_channel")
     )
     resume_version_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("resume_versions.id"))
+    # Overrides the preferences' resume mode for this application; null follows them.
+    resume_mode: Mapped[ResumeMode | None] = mapped_column(pg_enum(ResumeMode, "resume_mode"))
     failure_reason: Mapped[str | None] = mapped_column(Text)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Committed just before the submit button is clicked, so a crash mid-submit can never lead to

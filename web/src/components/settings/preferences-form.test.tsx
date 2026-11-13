@@ -51,6 +51,7 @@ describe("editing search preferences", () => {
         auto_suggest: false,
       },
       discovery: { companies: ["Acme"], poll_boards: false, alert_emails: true },
+      resume_mode: "as_is",
     });
     const saved = servePreferences(original);
     const { user } = renderWithProviders(<SettingsView />);
@@ -252,6 +253,7 @@ describe("editing search preferences", () => {
         },
         discovery: { companies: [], poll_boards: true, alert_emails: true },
         timezone: "UTC",
+        resume_mode: "tailored",
       },
     ]);
     expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();

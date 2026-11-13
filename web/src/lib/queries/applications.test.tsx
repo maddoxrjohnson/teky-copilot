@@ -15,6 +15,7 @@ import {
   usePrepareApplication,
   useQueuedWork,
   useRecordOutcome,
+  useSetResumeMode,
   useTailorApplication,
   useWithdrawApplication,
 } from "./applications";
@@ -204,5 +205,53 @@ describe("useApplication polling", () => {
     const after = polls;
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(polls).toBe(after);
+  }, 20_000);
+
+  it("keeps checking after a resume switch, which itself changes the application", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const before = makeApplication({
+      status: "pending_review",
+      updated_at: "2026-10-20T12:00:00Z",
+    });
+    // The switch saves the choice, so the application comes back changed before any new resume.
+    const switched = {
+      ...before,
+      resume_mode: "as_is" as const,
+      updated_at: "2026-10-20T12:01:00Z",
+    };
+    let current = before;
+    let polls = 0;
+    server.use(
+      mockApi.get("/api/applications/{application_id}", () => {
+        polls += 1;
+        return current;
+      }),
+      mockApi.put("/api/applications/{application_id}/resume-mode", () => {
+        current = switched;
+        return {
+          application_id: before.id,
+          resume_mode: "as_is" as const,
+          effective_mode: "as_is" as const,
+          queued: true,
+          updated_at: switched.updated_at,
+        };
+      }),
+    );
+    const { result } = renderHookWithProviders(() => ({
+      application: useApplication(before.id),
+      work: useQueuedWork(before.id),
+      setMode: useSetResumeMode(),
+    }));
+    await waitFor(() => expect(result.current.application.isSuccess).toBe(true));
+
+    act(() => result.current.setMode.mutate({ id: before.id, mode: "as_is" }));
+    await waitFor(() => expect(result.current.work?.since).toBe(switched.updated_at));
+    await waitFor(() =>
+      expect(result.current.application.data?.updated_at).toBe(switched.updated_at),
+    );
+    const seen = polls;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(polls).toBeGreaterThan(seen + 5);
+    expect(result.current.work).not.toBeNull();
   }, 20_000);
 });

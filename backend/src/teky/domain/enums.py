@@ -54,6 +54,12 @@ class ApplicationChannel(StrEnum):
     OUTSIDE = "outside"
 
 
+class ResumeMode(StrEnum):
+    # The PDF the user uploaded, attached unchanged.
+    AS_IS = "as_is"
+    TAILORED = "tailored"
+
+
 class OutreachChannel(StrEnum):
     EMAIL = "email"
     LINKEDIN = "linkedin"

@@ -31,4 +31,20 @@ describe("StatusTimeline", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it("says why the resume is on hold", () => {
+    renderWithProviders(
+      <StatusTimeline
+        events={[
+          makeEvent({
+            kind: "tailoring_skipped",
+            payload: { reason: "no resume uploaded yet: upload one in Settings" },
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Resume on hold")).toBeInTheDocument();
+    expect(screen.getByText("no resume uploaded yet: upload one in Settings")).toBeInTheDocument();
+  });
 });

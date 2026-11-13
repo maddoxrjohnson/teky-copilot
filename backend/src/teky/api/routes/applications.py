@@ -21,15 +21,17 @@ from teky.api.schemas.applications import (
     OutcomePatch,
     PreparedFormOut,
     PrepareQueued,
+    ResumeModeIn,
+    ResumeModeSet,
     TailorQueued,
 )
 from teky.api.schemas.common import Page
 from teky.apply import windows_chrome
 from teky.apply.adapters.base import FieldFill
 from teky.apply.browser import has_display
-from teky.db.models import Application, Job, PreparedForm, in_flight
+from teky.db.models import Application, Job, PreparedForm, ResumeVersion, in_flight
 from teky.domain.applications import TAILORABLE, ApplicationStatus
-from teky.domain.enums import ApplicationChannel
+from teky.domain.enums import ApplicationChannel, EntityType, ResumeMode
 from teky.queue import enqueue_handoff, enqueue_prepare, enqueue_tailor
 from teky.services.applying import (
     PREPARABLE,
@@ -43,6 +45,8 @@ from teky.services.applying import (
 )
 from teky.services.copilot import NotQueued, in_chrome, send_to_chrome, take_back_from_chrome
 from teky.services.descriptions import NeedsDescription
+from teky.services.events import record_event
+from teky.services.tailoring import effective_mode
 from teky.services.workflow import (
     channel_for,
     create_application,
@@ -117,6 +121,46 @@ async def post_tailor(
         raise Conflict(f"application {app.id} is {app.status}, which can't be tailored")
     queued = await enqueue_tailor(queue, app.id)
     return TailorQueued(application_id=app.id, queued=queued)
+
+
+@router.put("/{application_id}/resume-mode")
+async def put_resume_mode(
+    session: SessionDep,
+    queue: QueueDep,
+    settings: SettingsDep,
+    application_id: uuid.UUID,
+    body: ResumeModeIn,
+) -> ResumeModeSet:
+    """Choose this application's resume: the uploaded PDF as it is, or one tailored to the job.
+    When that changes the resume it gets, a new one is made, as with POST /tailor."""
+    # The demo's resume folder is the real one, which may hold someone's upload.
+    if settings.demo:
+        raise Conflict("the demo can't save changes")
+    app = await get_or_404(session, Application, application_id)
+    if app.status not in TAILORABLE:
+        raise Conflict(f"application {app.id} is {app.status}, so its resume can't change")
+    before = effective_mode(app, settings)
+    app.resume_mode = body.mode
+    after = effective_mode(app, settings)
+    record_event(session, EntityType.APPLICATION, app.id, "resume_mode_set", {"mode": body.mode})
+    attached = (
+        await session.get(ResumeVersion, app.resume_version_id) if app.resume_version_id else None
+    )
+    # The preferences may have changed since the resume was made, so it's checked too.
+    mismatched = attached is not None and attached.original != (after is ResumeMode.AS_IS)
+    await session.flush()
+    updated_at = app.updated_at
+    # The tailor job must find the new mode, so it's committed before queueing.
+    await session.commit()
+    retailor = before is not after or mismatched or attached is None
+    queued = await enqueue_tailor(queue, application_id) if retailor else False
+    return ResumeModeSet(
+        application_id=application_id,
+        resume_mode=body.mode,
+        effective_mode=after,
+        queued=queued,
+        updated_at=updated_at,
+    )
 
 
 @router.post("/{application_id}/prepare", status_code=status.HTTP_202_ACCEPTED)

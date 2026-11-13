@@ -260,6 +260,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/applications/{application_id}/resume-mode": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Put Resume Mode
+     * @description Choose this application's resume: the uploaded PDF as it is, or one tailored to the job.
+     *     When that changes the resume it gets, a new one is made, as with POST /tailor.
+     */
+    put: operations["put_resume_mode_api_applications__application_id__resume_mode_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/applications/{application_id}/prepare": {
     parameters: {
       query?: never;
@@ -1424,6 +1445,7 @@ export interface components {
       channel: components["schemas"]["ApplicationChannel"];
       /** Resume Version Id */
       resume_version_id: string | null;
+      resume_mode: components["schemas"]["ResumeMode"] | null;
       /** Failure Reason */
       failure_reason: string | null;
       /** Submitted At */
@@ -3198,6 +3220,12 @@ export interface components {
        * @default UTC
        */
       timezone: string;
+      /**
+       * Resume Mode
+       * @default tailored
+       * @enum {string}
+       */
+      resume_mode: "as_is" | "tailored";
     };
     /** PrepareQueued */
     PrepareQueued: {
@@ -3598,6 +3626,32 @@ export interface components {
        */
       warnings: string[];
     };
+    /**
+     * ResumeMode
+     * @enum {string}
+     */
+    ResumeMode: "as_is" | "tailored";
+    /** ResumeModeIn */
+    ResumeModeIn: {
+      mode: components["schemas"]["ResumeMode"] | null;
+    };
+    /** ResumeModeSet */
+    ResumeModeSet: {
+      /**
+       * Application Id
+       * Format: uuid
+       */
+      application_id: string;
+      resume_mode: components["schemas"]["ResumeMode"] | null;
+      effective_mode: components["schemas"]["ResumeMode"];
+      /** Queued */
+      queued: boolean;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
     /** ResumeVersionOut */
     ResumeVersionOut: {
       /**
@@ -3612,6 +3666,8 @@ export interface components {
       /** Verified */
       verified: boolean;
       tailored: components["schemas"]["TailoredSnapshot"] | null;
+      /** Original */
+      original: boolean;
       /**
        * Created At
        * Format: date-time
@@ -4812,6 +4868,59 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["TailorQueued"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  put_resume_mode_api_applications__application_id__resume_mode_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        application_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ResumeModeIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResumeModeSet"];
         };
       };
       /** @description Not Found */

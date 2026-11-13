@@ -72,5 +72,9 @@ outreach:
 #   # false stops the reading of job-alert emails. Gmail is still used for everything else.
 #   alert_emails: true
 
+# Optional: "as_is" sends the resume PDF you uploaded, unchanged, instead of one tailored to
+# each job.
+# resume_mode: tailored
+
 # The daily caps reset at midnight here.
 timezone: America/New_York

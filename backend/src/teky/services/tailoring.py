@@ -1,20 +1,25 @@
 import asyncio
+import hashlib
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 
 import structlog
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
-from teky.db.models import Application, Company, Job, ResumeVersion
+from teky.db.models import Application, Company, Event, Job, ResumeVersion
 from teky.domain.applications import TAILORABLE, ApplicationStatus, application_machine
-from teky.domain.enums import ApplicationChannel, EntityType
+from teky.domain.enums import ApplicationChannel, EntityType, ResumeMode
 from teky.domain.jobs import usable_description
 from teky.domain.state import InvalidTransition
 from teky.llm.base import LLM, LLMError
+from teky.preferences import PreferencesError, load_preferences
 from teky.queue import JobQueue, enqueue_prepare
 from teky.resume.compiler import CompileError, Compiler
 from teky.resume.fit import FitError, FitResult, ensure_fits_one_page
+from teky.resume.importer import original_pdf
 from teky.resume.models import BulletOutcome, MasterResume, TailoredBullet, TailoredSnapshot
 from teky.resume.pdf import extract_text, missing_bullets
 from teky.resume.tailor import TailorError, TailorResult, tailor_resume
@@ -83,15 +88,124 @@ async def tailor_application(
 
     async with sessionmaker() as session, session.begin():
         app = await session.get_one(Application, application_id, with_for_update=True)
-        version = await store_resume(
-            session, app, master=master, result=result, fit=fit, missing=missing
-        )
-        advanced = await _advance(session, app, version, missing)
+        if effective_mode(app, settings) is ResumeMode.AS_IS:
+            # Switched while tailoring ran, when queueing the switch found this run in the way.
+            advanced = await _attach(session, app, settings)
+        else:
+            version = await store_resume(
+                session, app, master=master, result=result, fit=fit, missing=missing
+            )
+            advanced = await _advance(session, app, version, missing)
         prepare = app.status is ApplicationStatus.TAILORED
     # Queued only once committed, so the prepare job finds the application tailored.
     if advanced is not None and prepare and queue is not None:
         await enqueue_prepare(queue, application_id)
     return advanced
+
+
+def preferred_mode(settings: Settings) -> ResumeMode:
+    # Without readable preferences Teky tailors, as it always has.
+    try:
+        return ResumeMode(load_preferences(settings.preferences_path).resume_mode)
+    except PreferencesError:
+        return ResumeMode.TAILORED
+
+
+def effective_mode(app: Application, settings: Settings) -> ResumeMode:
+    return app.resume_mode or preferred_mode(settings)
+
+
+async def resume_mode(
+    sessionmaker: async_sessionmaker[AsyncSession], application_id: uuid.UUID, settings: Settings
+) -> ResumeMode:
+    async with sessionmaker() as session:
+        return effective_mode(await session.get_one(Application, application_id), settings)
+
+
+async def attach_original(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    *,
+    settings: Settings,
+    queue: JobQueue | None = None,
+) -> ResumeVersion | None:
+    """Give the application the PDF the user uploaded, unchanged, and move it on the way
+    tailoring would. None, with the application left waiting, when nothing was uploaded."""
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id, with_for_update=True)
+        if app.status not in TAILORABLE:
+            raise InvalidTransition(app.status, ApplicationStatus.TAILORED)
+        advanced = await _attach(session, app, settings)
+        prepare = app.status is ApplicationStatus.TAILORED
+    if advanced is not None and prepare and queue is not None:
+        await enqueue_prepare(queue, application_id)
+    return advanced
+
+
+NO_UPLOAD = "no resume uploaded yet: upload one in Settings"
+
+
+async def _attach(
+    session: AsyncSession, app: Application, settings: Settings
+) -> ResumeVersion | None:
+    try:
+        # The demo's resume folder is the real one, which may hold someone's upload.
+        if settings.demo:
+            raise FileNotFoundError(original_pdf(settings))
+        pdf = await asyncio.to_thread(_keep_original, settings)
+    except FileNotFoundError:
+        log.warning("tailoring.no_original", application_id=str(app.id))
+        await _skip(session, app, NO_UPLOAD)
+        return None
+    version = ResumeVersion(
+        job_id=app.job_id,
+        tex_source="",
+        pdf_path=str(pdf),
+        source_fact_ids=[],
+        verified=True,
+        tailored=None,
+        original=True,
+    )
+    session.add(version)
+    await session.flush()
+    record_event(
+        session,
+        EntityType.APPLICATION,
+        app.id,
+        "resume_attached",
+        {"resume_version_id": str(version.id), "original": True},
+    )
+    return await _advance(session, app, version, [])
+
+
+async def _skip(session: AsyncSession, app: Application, reason: str) -> None:
+    # Ingestion queues every matched application again each run; one note of why it waits is enough.
+    newest = await session.scalar(
+        select(Event)
+        .where(Event.entity_type == EntityType.APPLICATION, Event.entity_id == app.id)
+        .order_by(Event.id.desc())
+        .limit(1)
+    )
+    if (
+        newest is not None
+        and newest.kind == "tailoring_skipped"
+        and newest.payload == {"reason": reason}
+    ):
+        return
+    record_event(session, EntityType.APPLICATION, app.id, "tailoring_skipped", {"reason": reason})
+
+
+def _keep_original(settings: Settings) -> Path:
+    # A copy named by its bytes, so a later upload never changes what an earlier application
+    # sent, and the same upload is only stored once.
+    data = original_pdf(settings).read_bytes()
+    target = settings.artifacts_dir / "resumes" / f"original-{hashlib.sha256(data).hexdigest()}.pdf"
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(f"{target.name}.{uuid.uuid4().hex}.part")
+        partial.write_bytes(data)
+        partial.replace(target)
+    return target
 
 
 async def store_resume(

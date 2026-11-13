@@ -11,6 +11,7 @@ import type { Application } from "@/lib/api/types";
 import { canTailor } from "@/lib/application-actions";
 import { humanize } from "@/lib/format";
 import { useTailorApplication } from "@/lib/queries/applications";
+import { useResumeVersion } from "@/lib/queries/resume";
 import { useAppSettings } from "@/lib/queries/settings";
 import {
   useApproveReviewItem,
@@ -24,6 +25,8 @@ export function ReviewActions({ application, title }: { application: Application
   const reject = useRejectReviewItem();
   const tailor = useTailorApplication();
   const settings = useAppSettings();
+  const version = useResumeVersion(application.resume_version_id);
+  const resume = version.data?.original ? "your own resume" : "the tailored resume";
   const [confirming, setConfirming] = useState(false);
   const [forReal, setForReal] = useState(false);
   const [rejecting, setRejecting] = useState(false);
@@ -98,8 +101,8 @@ export function ReviewActions({ application, title }: { application: Application
           application.channel === "copilot"
             ? `This moves ${title} to the copilot queue. The extension fills in the answers shown here, and you submit it yourself.`
             : settings.data?.apply_dry_run === false || live
-              ? `This clears ${title} to be submitted through the employer’s ATS, with the tailored resume and answers shown here.`
-              : `Teky fills in ${title} on the employer’s ATS with the tailored resume and answers shown here, then stops before submitting (dry run).`
+              ? `This clears ${title} to be submitted through the employer’s ATS, with ${resume} and answers shown here.`
+              : `Teky fills in ${title} on the employer’s ATS with ${resume} and answers shown here, then stops before submitting (dry run).`
         }
         confirmLabel={live ? "Approve and submit" : "Approve"}
         pending={approve.isPending}

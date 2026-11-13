@@ -16,4 +16,12 @@ export const handlers = [
   mockApi.get("/api/settings", () => makeAppSettings()),
   mockApi.get("/api/settings/ats-accounts", () => []),
   mockApi.get("/api/analytics", () => makeAnalytics()),
+  mockApi.get("/api/resume/import", () => ({
+    status: "none" as const,
+    uploaded_at: null,
+    error: null,
+    master: null,
+    profile: null,
+    warnings: [],
+  })),
 ];

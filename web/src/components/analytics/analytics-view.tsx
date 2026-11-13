@@ -84,6 +84,7 @@ export function AnalyticsView() {
 const RESUMES: Record<string, string> = {
   tailored: "Tailored resume",
   master: "Master resume",
+  as_is: "Your resume, unchanged",
   outside: "Applied yourself",
 };
 

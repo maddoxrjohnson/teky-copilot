@@ -15,6 +15,8 @@ class ResumeVersionOut(ORMModel):
     source_fact_ids: list[str]
     verified: bool
     tailored: TailoredSnapshot | None
+    # The user's uploaded PDF, unchanged.
+    original: bool
     created_at: datetime
     updated_at: datetime
 

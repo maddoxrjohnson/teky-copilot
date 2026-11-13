@@ -237,11 +237,8 @@ function Workspace({ application }: { application: Application }) {
               <TabsTrigger value="form">Form</TabsTrigger>
             </TabsList>
             <TabsContent value="resume" className="space-y-6">
-              <Section title="Tailored resume">
-                <ResumePanel
-                  versionId={application.resume_version_id}
-                  events={events.data?.items ?? []}
-                />
+              <Section title="Resume">
+                <ResumePanel application={application} events={events.data?.items ?? []} />
               </Section>
             </TabsContent>
             <TabsContent value="form">

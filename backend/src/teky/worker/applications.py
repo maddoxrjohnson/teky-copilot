@@ -21,6 +21,7 @@ from teky.apply.browser import (
 )
 from teky.apply.profile import ProfileError, load_profile
 from teky.config import Settings
+from teky.domain.enums import ResumeMode
 from teky.domain.state import InvalidTransition
 from teky.ingest.gmail import GmailAccessLapsed, GmailAuthError, GmailClient, GmailNotConnected
 from teky.ingest.service import open_gmail
@@ -29,24 +30,30 @@ from teky.services import applying, confirmations, outside_applications, securit
 from teky.services.applying import AdapterFor, OpenWorkspace, WrongChannel
 from teky.services.ats_accounts import AccountStore
 from teky.services.sign_ins import SignInStore
-from teky.services.tailoring import tailor_application
+from teky.services.tailoring import attach_original, resume_mode, tailor_application
 from teky.worker.base import master_resume, preferences, scheduled_run, with_gmail
 
 log = structlog.get_logger()
 
 
 async def tailor(ctx: dict[str, Any], application_id: str) -> str | None:
-    if (master := master_resume(ctx["settings"], "worker.tailor_no_master")) is None:
-        log.warning("worker.tailor_failed", application_id=application_id)
-        return None
-    version = await tailor_application(
-        ctx["sessionmaker"],
-        uuid.UUID(application_id),
-        llm=ctx["llm"],
-        master=master,
-        settings=ctx["settings"],
-        queue=ctx["redis"],
-    )
+    settings = ctx["settings"]
+    app_id = uuid.UUID(application_id)
+    if await resume_mode(ctx["sessionmaker"], app_id, settings) is ResumeMode.AS_IS:
+        version = await attach_original(
+            ctx["sessionmaker"], app_id, settings=settings, queue=ctx["redis"]
+        )
+    elif (master := master_resume(settings, "worker.tailor_no_master")) is None:
+        version = None
+    else:
+        version = await tailor_application(
+            ctx["sessionmaker"],
+            app_id,
+            llm=ctx["llm"],
+            master=master,
+            settings=settings,
+            queue=ctx["redis"],
+        )
     if version is None:
         log.warning("worker.tailor_failed", application_id=application_id)
         return None

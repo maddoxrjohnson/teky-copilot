@@ -226,6 +226,23 @@ async def test_an_application_sent_outside_teky_counts_when_it_was_sent(
     assert body["by_resume"] == [{"key": "outside", "total": 1, "responded": 0, "rate": 0.0}]
 
 
+async def test_an_uploaded_resume_sent_as_it_is_counts_as_its_own(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await make_application(
+        db, await seeded_job(db, JobSource.GREENHOUSE, 2), ApplicationStatus.SUBMITTED
+    )
+    version = await db.get_one(ResumeVersion, app.resume_version_id)
+    version.original = True
+    app.created_at = at(2)
+    app.submitted_at = at(3)
+    await db.flush()
+
+    body = (await client.get("/api/analytics", params=MAY)).json()
+
+    assert body["by_resume"] == [{"key": "as_is", "total": 1, "responded": 0, "rate": 0.0}]
+
+
 async def test_analytics_for_an_empty_range(client: httpx.AsyncClient) -> None:
     resp = await client.get("/api/analytics", params={"start": "2020-01-06", "end": "2020-01-19"})
     body = resp.json()
