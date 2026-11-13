@@ -16,12 +16,12 @@ from urllib.parse import urlsplit
 import structlog
 
 from teky.domain.jobs import normalize_company_name
+from teky.ingest import senders
 from teky.ingest.gmail import Mailbox
 from teky.network.search import mentions
 
 log = structlog.get_logger()
 
-SENDERS = ("greenhouse-mail.io", "greenhouse.io")
 # "Copy and paste this code into the security code field on your application: gukTkqh1"
 CODE = re.compile(r"\bcode\b[^:\n]{0,80}:\s*([A-Za-z0-9]{6,12})\b", re.IGNORECASE)
 _TAGS = re.compile(r"<[^>]+>")
@@ -31,7 +31,8 @@ SLACK = timedelta(minutes=2)
 
 def code_query(company: str, since: datetime) -> str:
     after = int((since - SLACK).timestamp())
-    return f'after:{after} from:({" OR ".join(SENDERS)}) "security code" "{_named(company)}"'
+    allowed = " OR ".join(senders.GREENHOUSE)
+    return f'after:{after} from:({allowed}) "security code" "{_named(company)}"'
 
 
 def code_in(subject: str, body: str, company: str) -> str | None:
@@ -68,8 +69,6 @@ def _named(company: str) -> str:
     return normalize_company_name(company).replace('"', "")
 
 
-# Workday tenants send as <tenant>@myworkday.com.
-WORKDAY_SENDERS = ("myworkday.com", "myworkdayjobs.com")
 _LINK = re.compile(r"https?://[^\s\"'<>]+")
 _VERIFY_PATH = re.compile(r"activat|verif|confirm", re.IGNORECASE)
 _VERIFY_CODE = re.compile(
@@ -80,14 +79,13 @@ _VERIFY_CODE = re.compile(
 # IBMid's sign-in code: "Please use the following verification code: V5331-123456". The
 # page shows the "V5331-" part itself and wants only the digits after it.
 IBM_TENANT = "login.ibm.com"
-IBM_SENDERS = ("iam.ibm.com",)
 _IBM_CODE = re.compile(r"\b[A-Z]\d{4}-(\d{6})\b")
 
 
 def verification_query(since: datetime, tenant: str = "") -> str:
     after = int((since - SLACK).timestamp())
-    senders = IBM_SENDERS if tenant == IBM_TENANT else WORKDAY_SENDERS
-    return f"after:{after} from:({' OR '.join(senders)})"
+    allowed = senders.IBM if tenant == IBM_TENANT else senders.WORKDAY
+    return f"after:{after} from:({' OR '.join(allowed)})"
 
 
 def verification_in(text: str, markup: str, tenant: str) -> str | None:

@@ -19,6 +19,7 @@ from teky.apply.escalation import CONFIRMATION
 from teky.db.models import Application, Company, Event, Job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, EntityType
+from teky.ingest import senders
 from teky.ingest.gmail import Mailbox
 from teky.ingest.message import MailMessage
 from teky.network.search import mentions
@@ -27,14 +28,6 @@ from teky.services.workflow import transition_application
 
 log = structlog.get_logger()
 
-ATS_SENDERS = (
-    "ashbyhq.com",
-    "greenhouse-mail.io",
-    "greenhouse.io",
-    "lever.co",
-    "smartrecruiters.com",
-    "myworkday.com",
-)
 LOOKBACK = timedelta(days=7)
 # The click and the email's timestamp can be a few minutes apart either way.
 SLACK = timedelta(minutes=10)
@@ -94,10 +87,10 @@ async def awaiting_confirmation(session: AsyncSession, *, now: datetime) -> list
 
 
 def confirmation_query(waiting: Waiting) -> str:
-    senders = [*ATS_SENDERS, *([waiting.domain] if waiting.domain else [])]
+    allowed = [*senders.CONFIRMATIONS, *([waiting.domain] if waiting.domain else [])]
     company = waiting.company.replace('"', "")
     after = int((waiting.since - SLACK).timestamp())
-    return f'after:{after} from:({" OR ".join(senders)}) "{company}"'
+    return f'after:{after} from:({" OR ".join(allowed)}) "{company}"'
 
 
 def confirms(message: MailMessage, waiting: Waiting, *, needs_title: bool) -> bool:
