@@ -68,6 +68,19 @@ _SEARCH_LINK = re.compile(r"search|results|all jobs|openings", re.I)
 def detect_embedded_ats(text: str) -> Found | None:
     # Boards embedded through JSON config arrive with escaped slashes.
     text = text.replace("\\/", "/")
+    return _oracle_page(text) or _most_linked(text)
+
+
+def _oracle_page(text: str) -> Found | None:
+    # An Oracle site's own page says which board it is, whatever else it links to; the
+    # addresses on it may use the site's name where the board has its number.
+    if "oraclecloud.com" not in text.casefold():
+        return None
+    own = oracle.page_slug(text)
+    return (AtsProvider.ORACLE, own) if own else None
+
+
+def _most_linked(text: str) -> Found | None:
     hits: Counter[Found] = Counter()
     for provider, pattern in _EMBEDS:
         for match in pattern.findall(text):

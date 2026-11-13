@@ -53,6 +53,10 @@ _EDGES = re.compile(r"^[\W_]+|[\W_]+$")
 
 _SITE = re.compile(r"[A-Za-z0-9_]{1,32}")
 _SITE_NUMBER = re.compile(r"""data-sitenumber\s*=\s*["']([^"']*)["']""")
+_BASE = re.compile(r"<base\b[^<>]*>", re.IGNORECASE)
+_API_HOST = re.compile(
+    r"""data-apibaseurl\s*=\s*["']https://([A-Za-z0-9.-]+)(?::443)?/?["']""", re.IGNORECASE
+)
 _SITE_NAME = re.compile(r"""<meta\s+property=["']og:site_name["']\s+content=["']([^"']*)["']""")
 _LANGUAGE = "en"
 _SITES = f"/hcmUI/CandidateExperience/{_LANGUAGE}/sites"
@@ -83,6 +87,16 @@ def parse_slug(slug: str) -> tuple[str, str]:
     if slug_for(host, site) != slug:
         raise ValueError(f"oracle slug must be <host>|<site>, got {slug!r}")
     return host, site
+
+
+def page_slug(html: str) -> str | None:
+    # An employer's own domain can stand in front of a site, and the site's name can stand in
+    # its address where the number goes. The page's <base> names the pod and the number.
+    for tag in _BASE.findall(html):
+        host, number = _API_HOST.search(tag), _SITE_NUMBER.search(tag)
+        if host and number and (slug := slug_for(host.group(1), number.group(1))):
+            return slug
+    return None
 
 
 def _elsewhere(

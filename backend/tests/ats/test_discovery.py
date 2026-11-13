@@ -785,6 +785,60 @@ def test_oracle_detected_from_page_text_and_its_own_pages() -> None:
         assert detect_page_ats(url, oracle_page(page)) == (AtsProvider.ORACLE, slug)
 
 
+ORACLE_OWN = "eeho.fa.us2.oraclecloud.com"
+
+
+@pytest.mark.parametrize(
+    ("url", "page"),
+    [
+        # The employer's own domain in front of the site: no address on the page names it.
+        ("https://careers.oracle.com/en/sites/jobsearch", "oracle-vanity-site.html"),
+        ("https://careers.oracle.com/en/sites/jobsearch/job/344708", "oracle-vanity-job.html"),
+        # The pod's address with the site's name where its number goes.
+        (f"https://{ORACLE_OWN}{ORACLE_SITES}/jobsearch", "oracle-site-by-name.html"),
+    ],
+)
+def test_oracle_page_names_its_own_pod_and_site_number(url: str, page: str) -> None:
+    assert detect_page_ats(url, oracle_page(page)) == (
+        AtsProvider.ORACLE,
+        f"{ORACLE_OWN}|CX_45001",
+    )
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        '<base data-apibaseurl="https://eeho.fa.us2.oraclecloud.com.evil.com:443"'
+        ' data-sitenumber="CX_1"/>',
+        '<base data-apibaseurl="https://acme.example:443" data-sitenumber="CX_1"/>',
+        '<base data-apibaseurl="https://eeho.fa.us2.oraclecloud.com:443" data-sitenumber=""/>',
+        '<base data-apibaseurl="https://eeho.fa.us2.oraclecloud.com:443"/>'
+        '<div data-sitenumber="CX_1"></div>',
+    ],
+)
+def test_oracle_page_tag_needs_an_oracle_host_and_a_site_number(tag: str) -> None:
+    assert detect_page_ats("https://careers.acme.example/en/sites/jobs", tag) is None
+
+
+def test_oracle_page_tag_outvotes_other_boards_linked_from_the_page() -> None:
+    page = oracle_page("oracle-vanity-site.html") + (
+        '<a href="https://boards.greenhouse.io/acme">A</a>'
+        '<a href="https://boards.greenhouse.io/acme/jobs/1">B</a>'
+    )
+    assert detect_page_ats("https://careers.oracle.com/en/sites/jobsearch", page) == (
+        AtsProvider.ORACLE,
+        f"{ORACLE_OWN}|CX_45001",
+    )
+
+
+def test_oracle_page_tag_reads_either_attribute_order() -> None:
+    tag = "<base data-sitenumber='CX_1' href='/x' data-apibaseurl='https://EIMY.fa.us6.oraclecloud.com'>"
+    assert detect_page_ats("https://careers.acme.example/", tag) == (
+        AtsProvider.ORACLE,
+        "eimy.fa.us6.oraclecloud.com|CX_1",
+    )
+
+
 async def test_a_trimmed_name_counts_when_its_board_lists_the_posting(
     http: httpx.AsyncClient, respx_mock: respx.MockRouter
 ) -> None:
