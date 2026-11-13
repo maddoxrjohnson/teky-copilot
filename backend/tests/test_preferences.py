@@ -25,6 +25,12 @@ def test_alert_emails_can_be_switched_off(tmp_path: Path) -> None:
     assert (discovery.alert_emails, discovery.poll_boards) == (False, True)
 
 
+@pytest.mark.parametrize("zone", ["Asia/Calcutta", "America/New_York"])
+def test_zones_the_browser_lists_are_accepted(zone: str) -> None:
+    # Browsers still list old names like Asia/Calcutta; the tzdata package keeps them loadable.
+    assert Preferences(titles=["Engineer"], timezone=zone).timezone == zone
+
+
 def test_a_missing_file_says_where_to_start(tmp_path: Path) -> None:
     with pytest.raises(PreferencesError, match=r"copy preferences\.example\.yaml"):
         load_preferences(tmp_path / "preferences.yaml")

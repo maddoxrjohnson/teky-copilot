@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { ErrorState } from "@/components/error-state";
@@ -23,6 +23,7 @@ import { useAppSettings, usePreferences } from "@/lib/queries/settings";
 
 import { AtsAccountsCard } from "./ats-accounts-card";
 import { CopilotCard } from "./copilot-card";
+import { PreferencesForm } from "./preferences-form";
 
 export function SettingsView() {
   useGmailConnectedToast();
@@ -32,9 +33,9 @@ export function SettingsView() {
         role="note"
         className="bg-muted/50 text-muted-foreground rounded-lg border px-3 py-2 text-sm"
       >
-        Preferences come from <code>preferences.yaml</code> and the rest from the backend’s{" "}
-        <code>TEKY_*</code> environment variables, so change them there. Only the extension’s
-        pairings, the accounts Teky made and the watched companies are managed here.
+        Search preferences are edited here. The other settings come from the backend’s{" "}
+        <code>TEKY_*</code> environment variables, so change them there. The extension’s pairings,
+        the accounts Teky made and the watched companies are managed here too.
       </p>
       <PreferencesCard />
       <AppSettingsCards />
@@ -46,6 +47,12 @@ export function SettingsView() {
 
 function PreferencesCard() {
   const preferences = usePreferences();
+  const settings = useAppSettings();
+  // Editing waits for the settings so the demo never flashes an Edit button or a form.
+  const canEdit = settings.isSuccess && !settings.data.demo;
+  const [editing, setEditing] = useState(false);
+  const missing =
+    preferences.error instanceof ApiError && preferences.error.code === "preferences_missing";
 
   return (
     <Card>
@@ -53,27 +60,53 @@ function PreferencesCard() {
         <CardTitle>
           <h2>Search preferences</h2>
         </CardTitle>
-        <CardDescription>What the fit scorer looks for, from preferences.yaml.</CardDescription>
+        <CardDescription>What the fit scorer looks for.</CardDescription>
+        {preferences.data && !editing && canEdit ? (
+          <CardAction>
+            {/* Not while refetching, so the form never opens from stale data. */}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={preferences.isFetching}
+              onClick={() => setEditing(true)}
+            >
+              Edit
+            </Button>
+          </CardAction>
+        ) : null}
       </CardHeader>
       <CardContent>
-        {preferences.isPending ? (
-          <CardSkeleton />
-        ) : preferences.isError ? (
-          preferences.error instanceof ApiError &&
-          preferences.error.code === "preferences_missing" ? (
-            <p className="text-muted-foreground text-sm">
-              There is no <code>preferences.yaml</code> yet. Copy{" "}
-              <code>preferences.example.yaml</code> next to it and edit it.
-            </p>
-          ) : (
-            <ErrorState
-              title="Couldn’t read preferences."
-              error={preferences.error}
-              onRetry={preferences.refetch}
+        {/* Data wins over a failed background refetch, so an open form stays open. */}
+        {preferences.data ? (
+          editing && canEdit ? (
+            <PreferencesForm
+              initial={preferences.data}
+              onCancel={() => setEditing(false)}
+              onSaved={() => setEditing(false)}
             />
+          ) : (
+            <PreferencesList preferences={preferences.data} />
+          )
+        ) : preferences.isPending ? (
+          <CardSkeleton />
+        ) : missing ? (
+          settings.isPending ? (
+            <CardSkeleton />
+          ) : canEdit ? (
+            <PreferencesForm initial={null} />
+          ) : (
+            <p className="text-muted-foreground text-sm">
+              {settings.isSuccess
+                ? "There are no preferences in the demo, and it can’t save any."
+                : "There are no preferences yet. Reload once the settings load to add them."}
+            </p>
           )
         ) : (
-          <PreferencesList preferences={preferences.data} />
+          <ErrorState
+            title="Couldn’t read preferences."
+            error={preferences.error}
+            onRetry={preferences.refetch}
+          />
         )}
       </CardContent>
     </Card>

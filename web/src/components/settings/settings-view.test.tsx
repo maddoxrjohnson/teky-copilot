@@ -32,7 +32,7 @@ describe("SettingsView", () => {
     expect(screen.getByRole("textbox")).toHaveAccessibleName("Label");
   });
 
-  it("explains a missing preferences.yaml without hiding the rest", async () => {
+  it("offers a form for missing preferences without hiding the rest", async () => {
     server.use(
       mockApi.get("/api/preferences", () =>
         apiError(404, "preferences_missing", "preferences.yaml not found"),
@@ -41,7 +41,7 @@ describe("SettingsView", () => {
     );
     renderWithProviders(<SettingsView />);
 
-    expect(await screen.findByText(/There is no/)).toHaveTextContent("preferences.yaml");
+    expect(await screen.findByRole("textbox", { name: "Titles" })).toBeInTheDocument();
     expect(await screen.findByText("Unknown until preferences.yaml loads")).toBeInTheDocument();
     expect(field("Email cap")).toHaveTextContent("Unknown");
   });

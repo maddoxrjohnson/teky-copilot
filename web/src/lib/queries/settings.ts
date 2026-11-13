@@ -1,6 +1,8 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
 import { api, unwrap } from "@/lib/api/client";
+import type { Preferences } from "@/lib/api/types";
 
 import { queryKeys } from "./keys";
 
@@ -36,5 +38,20 @@ export function useRevealPassword() {
           headers: { "Content-Type": "application/json" },
         }),
       ),
+  });
+}
+
+export function useSavePreferences() {
+  const queryClient = useQueryClient();
+
+  // The form shows the error inline, so no error toast here.
+  return useMutation({
+    mutationFn: (body: Preferences) => unwrap(api.PUT("/api/preferences", { body })),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(queryKeys.preferences, saved);
+      toast.success("Preferences saved");
+    },
+    // The settings page derives its caps, time zone and alert-email flag from the preferences.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.settings }),
   });
 }
