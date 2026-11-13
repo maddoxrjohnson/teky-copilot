@@ -107,6 +107,9 @@ _ABBREVIATIONS = {
     "mgr": "manager",
     "dev": "developer",
     "fullstack": "full stack",
+    "ba": "business analyst",
+    "bsa": "business systems analyst",
+    "sr": "senior",
 }
 _TITLE_NOISE = frozenset(
     {"remote", "hybrid", "onsite", "us", "usa", "full", "time", "fulltime", "m", "f", "d", "w"}

@@ -521,6 +521,42 @@ def test_a_yes_no_question_about_education_is_not_answered_with_a_name_or_date(
         assert deterministic_answer(field(label, "radio", options), profile, master=master) is None
 
 
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Will you graduate within the next 12 months?",
+        "Are you a current student?",
+        "Are you currently enrolled in a university degree program?",
+        "Is your expected graduation date before June 2027?",
+    ],
+)
+def test_a_degree_finished_years_ago_does_not_answer_a_student_question(
+    experienced_profile: Profile, experienced_master: MasterResume, label: str
+) -> None:
+    for options in (YES_NO, ["Select One", "Yes", "No"]):
+        f = field(label, "radio", options)
+        assert deterministic_answer(f, experienced_profile, master=experienced_master) is None
+
+
+@pytest.mark.parametrize(
+    ("label", "kind", "expected"),
+    [
+        ("What is your expected graduation date?", "text", "May 2016"),
+        ("Graduation date", "date", "2016-05-14"),
+        ("Graduation year", "text", "2016"),
+    ],
+)
+def test_a_graduation_date_years_ago_is_given_as_it_is(
+    experienced_profile: Profile,
+    experienced_master: MasterResume,
+    label: str,
+    kind: FieldKind,
+    expected: str,
+) -> None:
+    f = field(label, kind)
+    assert answer(f, experienced_profile, experienced_master).value == expected
+
+
 def test_education_questions_ibm_asks(profile: Profile, master: MasterResume) -> None:
     attended = field(
         "Attended university or higher education degree program?", "radio", ["Yes", "No"]

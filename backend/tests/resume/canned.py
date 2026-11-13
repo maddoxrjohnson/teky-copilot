@@ -9,6 +9,8 @@ from teky.resume.verify import RewriteVerdicts
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 MASTER = FIXTURES / "master.yaml"
+# A second made-up person, years into a career in another field.
+EXPERIENCED = FIXTURES / "experienced"
 JOB_DESCRIPTION = (FIXTURES / "platform_engineer_job.txt").read_text()
 JOB_TITLE = "Backend Engineer, Platform (New Grad)"
 COMPANY = "Lumen Freight"

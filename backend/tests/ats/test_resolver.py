@@ -94,6 +94,17 @@ CASES = [
     Case("Software Engineer", "Austin, TX", "Software Engineer", "London, United Kingdom", False),
     Case("Software Engineer", "San Diego, CA", "Software Engineer", "San Francisco, CA", False),
     Case("Software Engineer", "Portland, OR", "Software Engineer", "Portland, ME", False),
+    # Titles outside engineering, at levels past the first job.
+    Case("Senior Business Analyst", "Madison, WI", "Senior Business Analyst", "Madison, WI", True),
+    Case("Sr. Business Analyst", "Madison, WI", "Senior Business Analyst", "Madison, WI", True),
+    Case("Sr BA", "Madison, WI", "Senior Business Analyst", "Madison, WI", True),
+    Case("BSA", "Madison, WI", "Business Systems Analyst", "Madison, WI", True),
+    Case("Lead Business Analyst", "Madison, WI", "Senior Business Analyst", "Madison, WI", False),
+    Case("Principal Business Analyst", "Madison, WI", "Business Analyst", "Madison, WI", False),
+    Case("Senior Associate, Business Analysis", "Madison, WI", "Associate, Business Analysis",
+         "Madison, WI", False),
+    Case("Business Analyst", "Madison, WI", "Business Analyst Manager", "Madison, WI", False),
+    Case("Business Analyst", "Madison, WI", "Director, Business Analysis", "Madison, WI", False),
 ]  # fmt: skip
 
 
@@ -192,11 +203,84 @@ def test_nothing_to_compare() -> None:
         ("Senior Software Engineer", "Software Engineer, New Grad", 0.0, 0.6),
         ("Software Engineer I", "Software Engineer", 0.9, 0.99),
         ("Full Stack Engineer 5", "Full-stack Engineer 4", 0.0, 0.6),
+        # An abbreviation is a whole word, never the start of a longer one.
+        ("Bar Manager", "Business Analyst Manager", 0.0, 0.6),
     ],
 )
 def test_title_similarity(a: str, b: str, low: float, high: float) -> None:
     score, _ = title_similarity(a, b)
     assert low <= score <= high
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("Senior Business Analyst", "Senior Business Analyst"),
+        ("Sr. Business Analyst", "Senior Business Analyst"),
+        ("Sr Business Analyst", "Senior Business Analyst"),
+        ("Sr. BA", "Senior Business Analyst"),
+        ("BSA II", "Business Systems Analyst II"),
+        ("Sr. Associate, Business Analysis", "Senior Associate, Business Analysis"),
+    ],
+)
+def test_the_same_title_written_another_way_costs_nothing(a: str, b: str) -> None:
+    score, reasons = title_similarity(a, b)
+    assert score == 1.0
+    assert len(reasons) == 1
+
+
+@pytest.mark.parametrize(
+    ("title", "level"),
+    [
+        ("Sr Business Analyst", "senior"),
+        ("Sr. Business Analyst", "senior"),
+        ("Senior Associate Business Analyst", "senior"),
+        ("Lead Business Analyst", "lead"),
+        ("Principal Business Analyst", "principal"),
+    ],
+)
+def test_level_words_are_read_off_any_title(title: str, level: str) -> None:
+    _, reasons = title_similarity(title, "Business Analyst")
+    assert reasons[1:] == [f"level only on one side: {level}"]
+
+
+# "Associate" is a word of the job's name, never a level: an Associate Director is not a junior
+# Director, and "Associate Scientist" must not be taken for "Scientist I".
+@pytest.mark.parametrize(
+    ("a", "b", "score"),
+    [
+        ("Research Associate II", "Research Associate I", 0.55),
+        ("Associate Scientist II", "Associate Scientist I", 0.55),
+        ("Senior Sales Associate", "Sales Associate", 0.85),
+        ("Sr. Associate, Business Analysis", "Associate, Business Analysis", 0.85),
+        ("Principal Associate, Data Science", "Associate, Data Science", 0.82),
+        ("Associate Director, Product", "Director, Product", 0.7619),
+        ("Associate Product Manager", "Product Manager", 0.75),
+        ("Associate Vice President", "Vice President", 0.7368),
+        ("Associate General Counsel", "General Counsel", 0.75),
+        ("Associate Partner", "Partner", 0.5833),
+        ("Associate Professor", "Professor", 0.6429),
+        ("Senior Associate Director", "Senior Director", 0.6154),
+        ("Associate Scientist", "Scientist I", 0.6029),
+    ],
+)
+def test_associate_is_an_ordinary_word(a: str, b: str, score: float) -> None:
+    assert title_similarity(a, b)[0] == pytest.approx(score, abs=1e-4)
+    assert title_similarity(b, a)[0] == pytest.approx(score, abs=1e-4)
+
+
+def test_picks_the_right_grade_of_associate_among_siblings() -> None:
+    board = [ats_job(f"Research Associate {grade}", "Madison, WI") for grade in ("I", "II")]
+    result = resolve(alert("Research Associate II", "Madison, WI"), board, threshold=THRESHOLD)
+    assert result.job is not None
+    assert result.job.title == "Research Associate II"
+
+
+# A PM manages a product, a program or a project, and the letters don't say which.
+@pytest.mark.parametrize("manager", ["Project", "Product"])
+def test_pm_is_not_spelled_out(manager: str) -> None:
+    score, _ = title_similarity("Senior PM, Payments", f"Senior {manager} Manager, Payments")
+    assert score == pytest.approx(0.3143, abs=1e-4)
 
 
 @pytest.mark.parametrize(

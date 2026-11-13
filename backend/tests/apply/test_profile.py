@@ -5,7 +5,9 @@ import pytest
 
 from teky.apply.profile import Profile, ProfileError, load_profile, resolve_education
 from teky.config import REPO_ROOT
-from teky.resume.models import MasterResume
+from teky.preferences import load_preferences
+from teky.resume.models import MasterResume, load_master
+from tests.resume.canned import EXPERIENCED
 
 MINIMAL = """\
 legal_name: {first: Sam, last: Lee}
@@ -25,6 +27,20 @@ def test_the_example_file_loads() -> None:
     assert profile.eeo.veteran == "not_veteran"
     assert profile.eeo.gender == "decline"
     assert profile.answer_bank
+
+
+def test_the_experienced_fixture_loads() -> None:
+    profile = load_profile(EXPERIENCED / "profile.yaml")
+    master = load_master(EXPERIENCED / "master.yaml")
+    prefs = load_preferences(EXPERIENCED / "prefs.yaml")
+    assert profile.full_name == master.contact.name == "Morgan Ellis"
+    assert [job.org for job in master.experience] == [
+        "Northfield Health Systems",
+        "Calder Logistics Group",
+        "Pinecrest Mutual Insurance",
+    ]
+    assert not master.projects
+    assert "Senior Business Analyst" in prefs.titles
 
 
 def test_eeo_answers_default_to_declining(tmp_path: Path) -> None:

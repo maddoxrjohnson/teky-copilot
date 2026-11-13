@@ -1,12 +1,14 @@
+from datetime import date
+
 import pytest
 
-from teky.apply.profile import load_profile
+from teky.apply.profile import WorkPeriod, load_profile
 from teky.db.models import Job
 from teky.domain.enums import Workplace
 from teky.llm.fake import FakeLLM
 from teky.llm.untrusted import UNTRUSTED_NOTE
 from teky.preferences import ExcludedKeywords, Preferences
-from teky.resume.models import load_master
+from teky.resume.models import Education, Experience, MasterResume, load_master
 from teky.services.scoring import (
     FitScore,
     describe_candidate,
@@ -14,7 +16,9 @@ from teky.services.scoring import (
     prefilter,
     score_fit,
 )
-from tests.resume.canned import FIXTURES, MASTER
+from tests.resume.canned import EXPERIENCED, FIXTURES, MASTER
+
+TODAY = date(2026, 11, 13)
 
 PREFS = Preferences(
     titles=["Software Engineer"],
@@ -116,6 +120,262 @@ def test_the_candidate_includes_citizenship_and_clearance() -> None:
     assert "Clearance: no security clearance yet; willing to get one" in described
     # Without the answers, nothing is claimed either way.
     assert "citizen" not in describe_candidate(load_master(MASTER), profile)
+
+
+STUDENT = """\
+B.S. in Computer Science, Minor in Mathematics, Northfield State University (May 2026)
+Authorized to work in the US without sponsorship
+Software Engineering Intern, Platform at Cobalt Labs (May 2025 to Aug 2025)
+Backend Developer Intern at Meridian Health Systems (May 2024 to Aug 2024)
+Undergraduate Research Assistant at Northfield State University, Systems Lab (Jan 2024 to May 2026)
+Project: LedgerLite (TypeScript, React, Node.js, PostgreSQL)
+Project: TinyKV (Rust, gRPC)
+Project: CourseQ (Python, Django, Redis, Docker)
+Languages: Python, Go, Rust, TypeScript, Java, SQL, C
+Frameworks: FastAPI, Django, React, Node.js, gRPC
+Infrastructure: PostgreSQL, Redis, Kafka, Docker, Kubernetes, Helm, GitHub Actions
+Tools: Git, Linux, OpenTelemetry, Grafana, k6, Ansible"""
+
+
+def test_a_student_is_described_exactly_as_before() -> None:
+    master = load_master(MASTER)
+    profile = load_profile(FIXTURES / "profile.yaml")
+
+    # The research job ran for over two years, but all of it while studying.
+    assert describe_candidate(master, profile, today=TODAY) == STUDENT
+    assert describe_candidate(master, today=TODAY) == STUDENT.replace(
+        "Authorized to work in the US without sponsorship\n", ""
+    )
+    assert describe_candidate(master, profile) == STUDENT
+
+
+def test_work_before_and_during_school_does_not_make_a_student_experienced() -> None:
+    master = load_master(MASTER)
+    crew = Experience(
+        id="crew",
+        org="Acme",
+        role="Crew Member",
+        start="Jun 2019",
+        end="Jul 2022",
+        bullets=master.experience[0].bullets,
+    )
+    master = master.model_copy(update={"experience": [*master.experience, crew]})
+
+    # Three years of it, but none since the degree was finished in May 2026.
+    described = describe_candidate(master, load_profile(FIXTURES / "profile.yaml"), today=TODAY)
+
+    assert described == STUDENT.replace(
+        "Project: LedgerLite", "Crew Member at Acme (Jun 2019 to Jul 2022)\nProject: LedgerLite"
+    )
+
+
+DEGREE = "B.B.A. in Management Information Systems, Lakeshore State University"
+NINE_YEARS = (
+    "9 years of experience, most recently Senior Business Analyst at Northfield Health Systems"
+)
+
+
+def _degree_first(described: str) -> bool:
+    return described.startswith(DEGREE) and "years of experience" not in described
+
+
+def test_an_experienced_candidate_leads_with_their_work() -> None:
+    master = load_master(EXPERIENCED / "master.yaml")
+    profile = load_profile(EXPERIENCED / "profile.yaml")
+
+    described = describe_candidate(master, profile, today=TODAY).split("\n")
+
+    assert described[:7] == [
+        NINE_YEARS,
+        "US citizen",
+        "Authorized to work in the US without sponsorship",
+        f"{DEGREE} (May 2016)",
+        "Senior Business Analyst at Northfield Health Systems (Mar 2022 to Present)",
+        "Business Systems Analyst at Calder Logistics Group (Jul 2019 to Feb 2022)",
+        "Associate Business Analyst at Pinecrest Mutual Insurance (Aug 2017 to Jun 2019)",
+    ]
+    assert described[7].startswith("Analysis: ")
+    assert describe_candidate(master, today=TODAY).split("\n")[:2] == [described[0], described[3]]
+
+
+def _morgan(**changes: object) -> MasterResume:
+    return load_master(EXPERIENCED / "master.yaml").model_copy(update=changes)
+
+
+def _job(number: int, start: str, end: str) -> Experience:
+    return Experience(
+        id=f"job{number}",
+        org=f"Org {number}",
+        role=f"Role {number}",
+        start=start,
+        end=end,
+        bullets=_morgan().experience[0].bullets,
+    )
+
+
+def _with_jobs(*stretches: tuple[str, str]) -> MasterResume:
+    return _morgan(experience=[_job(i, start, end) for i, (start, end) in enumerate(stretches)])
+
+
+def _mba(start: str | None, end: str) -> Education:
+    return Education(school="Lakeshore State University", degree="M.B.A.", start=start, end=end)
+
+
+@pytest.mark.parametrize(
+    ("stretches", "today", "lead"),
+    [
+        # Rounded down, with the current job counted up to today.
+        ([("Aug 2017", "Present")], date(2027, 6, 30), "9 years of experience, most recently"),
+        ([("Aug 2017", "Present")], date(2027, 7, 1), "10 years of experience, most recently"),
+        # Two jobs held at once cover the time once.
+        ([("Jan 2021", "Dec 2022"), ("Jan 2020", "Dec 2021")], TODAY, "3 years of experience"),
+        ([("Dec 2024", "Present")], TODAY, "2 years of experience, most recently Role 0 at Org 0"),
+        # The job held latest, wherever the resume lists it.
+        ([("Jan 2018", "Dec 2019"), ("Jan 2020", "Dec 2023")], TODAY,
+         "6 years of experience, most recently Role 1 at Org 1"),
+        # A current job comes before one that started after it and has ended.
+        ([("Jan 2020", "Dec 2023"), ("Jan 2018", "Present")], TODAY,
+         "8 years of experience, most recently Role 1 at Org 1"),
+        # Started together, the one still held.
+        ([("Jan 2020", "Dec 2021"), ("Jan 2020", "Present")], TODAY,
+         "6 years of experience, most recently Role 1 at Org 1"),
+        ([("Jan 2020", "Present"), ("Jan 2020", "Dec 2021")], TODAY,
+         "6 years of experience, most recently Role 0 at Org 0"),
+        # A bare year starts in January and ends in December.
+        ([("2020", "2021")], TODAY, "2 years of experience"),
+        # Under two years, the degree still comes first.
+        ([("Jan 2025", "Present")], TODAY, DEGREE),
+        ([("Jan 2020", "Jun 2020"), ("Jan 2022", "Jun 2022")], TODAY, DEGREE),
+    ],
+)  # fmt: skip
+def test_years_of_experience(stretches: list[tuple[str, str]], today: date, lead: str) -> None:
+    assert describe_candidate(_with_jobs(*stretches), today=today).startswith(lead)
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        ("2017-08", "Present"),
+        ("2017-08-14", "current"),
+        ("08/2017", "Now"),
+        ("August 2017", ""),
+        ("Aug. 2017", "present"),
+    ],
+)
+def test_dates_are_read_however_they_are_written(start: str, end: str) -> None:
+    described = describe_candidate(_with_jobs((start, end)), today=TODAY)
+
+    assert described.startswith("9 years of experience, most recently Role 0 at Org 0")
+
+
+def test_bare_years_with_no_school_on_the_resume() -> None:
+    master = _with_jobs(("2012", "2018"), ("Jan 2019", "Present")).model_copy(
+        update={"education": []}
+    )
+
+    assert describe_candidate(master, today=TODAY).startswith(
+        "14 years of experience, most recently Role 1 at Org 1"
+    )
+
+
+@pytest.mark.parametrize(
+    "stretch",
+    [
+        ("sometime in 2019", "Dec 2020"),
+        ("Jan 2019", "late 2020"),
+        ("", "Dec 2020"),
+        ("13/2019", "Dec 2020"),
+        ("Jan 2021", "Dec 2020"),
+    ],
+)
+def test_a_job_date_that_cannot_be_read_leaves_the_years_unstated(stretch: tuple[str, str]) -> None:
+    # The other job alone would make nine years, but that would be a number from half the story.
+    described = describe_candidate(_with_jobs(("Aug 2017", "Present"), stretch), today=TODAY)
+
+    assert _degree_first(described)
+
+
+@pytest.mark.parametrize("start", ["Aug 2019", None])
+def test_a_later_degree_earned_while_working_takes_no_years_away(start: str | None) -> None:
+    master = _morgan()
+    master = master.model_copy(update={"education": [*master.education, _mba(start, "May 2022")]})
+
+    assert describe_candidate(master, today=TODAY).startswith(NINE_YEARS)
+
+
+def test_a_degree_dated_by_its_year_alone() -> None:
+    school = _morgan().education[0].model_copy(update={"end": "2016"})
+
+    assert describe_candidate(_morgan(education=[school]), today=TODAY).startswith(NINE_YEARS)
+
+
+def test_a_job_held_wholly_while_studying_is_left_out_of_the_years() -> None:
+    master = _with_jobs(("Jun 2013", "May 2016"), ("Jan 2023", "Present"))
+
+    assert describe_candidate(master, today=TODAY).startswith(
+        "3 years of experience, most recently Role 1 at Org 1"
+    )
+
+
+@pytest.mark.parametrize("end", ["May 2027", "Present", "", "Expected 2027"])
+def test_studying_now_or_until_an_unreadable_date_leads_with_the_degree(end: str) -> None:
+    master = _morgan()
+    master = master.model_copy(update={"education": [*master.education, _mba("Aug 2025", end)]})
+
+    assert _degree_first(describe_candidate(master, today=TODAY))
+
+
+def test_a_school_start_that_cannot_be_read_leaves_the_years_unstated() -> None:
+    master = _morgan()
+    master = master.model_copy(
+        update={"education": [*master.education, _mba("Fall 2019", "May 2022")]}
+    )
+
+    assert _degree_first(describe_candidate(master, today=TODAY))
+
+
+def test_a_job_not_yet_started_is_not_the_most_recent() -> None:
+    master = _morgan()
+    master = master.model_copy(
+        update={"experience": [_job(0, "Jan 2027", "Present"), *master.experience]}
+    )
+
+    assert describe_candidate(master, today=TODAY).startswith(NINE_YEARS)
+
+
+def test_the_resume_gives_the_jobs_even_when_the_profile_lists_fewer() -> None:
+    history = [WorkPeriod(entry="northfield", start=date(2024, 3, 4))]
+    profile = load_profile(EXPERIENCED / "profile.yaml").model_copy(
+        update={"work_history": history}
+    )
+
+    described = describe_candidate(_morgan(), profile, today=TODAY).split("\n")
+
+    # The years are counted from the same three jobs the lines below list.
+    assert described[0] == NINE_YEARS
+    assert [line.split(" (")[0] for line in described[4:7]] == [
+        "Senior Business Analyst at Northfield Health Systems",
+        "Business Systems Analyst at Calder Logistics Group",
+        "Associate Business Analyst at Pinecrest Mutual Insurance",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("graduation", "experienced"),
+    [(date(2016, 5, 14), True), (date(2027, 5, 15), False), (None, False)],
+)
+def test_the_profile_dates_the_degree_when_the_resume_lists_no_school(
+    graduation: date | None, experienced: bool
+) -> None:
+    profile = load_profile(EXPERIENCED / "profile.yaml")
+    assert profile.education is not None
+    school = profile.education.model_copy(update={"graduation": graduation})
+    profile = profile.model_copy(update={"education": school})
+
+    described = describe_candidate(_morgan(education=[]), profile, today=TODAY)
+
+    assert described.startswith(NINE_YEARS) is experienced
+    assert ("years of experience" in described) is experienced
 
 
 def test_preferences_say_where_most_and_whether_travel_suits() -> None:

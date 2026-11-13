@@ -1,0 +1,51 @@
+# A made-up person well past their first job, so matching, scoring and form answers are tested
+# for someone other than a new graduate.
+
+legal_name:
+  first: Morgan
+  last: Ellis
+email: morgan.ellis@example.com
+phone: (555) 013-7742
+
+address:
+  street: 48 Sample Ridge Rd
+  city: Madison
+  state: WI
+  zip: "53703"
+  country: United States
+
+links:
+  linkedin: https://www.linkedin.com/in/morgan-ellis-example
+
+work_authorization:
+  authorized_us: true
+  needs_sponsorship_now: false
+  needs_sponsorship_future: false
+  us_citizen: true
+
+willing_to_relocate: false
+salary_expectation:
+  min: 105000
+  max: 125000
+  currency: USD
+
+education:
+  school: Lakeshore State University
+  degree: B.B.A. in Management Information Systems
+  major: Management Information Systems
+  graduation: 2016-05-14
+
+eeo:
+  veteran: not_veteran
+
+answer_bank:
+  - patterns:
+      - How did you hear about this job?
+      - How did you hear about us?
+    answer: Company careers page
+    kind: choice
+  - patterns:
+      - Are you at least 18 years of age?
+      - Are you 18 or older?
+    answer: "Yes"
+    kind: yes_no

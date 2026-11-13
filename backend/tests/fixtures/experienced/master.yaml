@@ -1,0 +1,97 @@
+# The resume of the made-up person in profile.yaml: about nine years of work at three employers,
+# a degree finished long ago and no projects.
+
+contact:
+  name: Morgan Ellis
+  email: morgan.ellis@example.com
+  phone: (555) 013-7742
+  location: Madison, WI
+  links:
+    - label: linkedin.com/in/morgan-ellis-example
+      url: https://www.linkedin.com/in/morgan-ellis-example
+
+education:
+  - school: Lakeshore State University
+    degree: B.B.A. in Management Information Systems
+    location: Green Bay, WI
+    start: Aug 2012
+    end: May 2016
+
+experience:
+  - id: northfield
+    org: Northfield Health Systems
+    role: Senior Business Analyst
+    location: Madison, WI
+    start: Mar 2022
+    end: Present
+    bullets:
+      - id: exp.northfield.1
+        text: >-
+          Led requirements for a patient-scheduling replacement across 14 clinics, running 40+
+          stakeholder workshops and turning them into 220 user stories with acceptance criteria
+        tags: [requirements, stakeholder-management, healthcare]
+      - id: exp.northfield.2
+        text: >-
+          Mapped current and future-state billing workflows in BPMN and removed 9 manual
+          hand-offs, cutting claim rework by 18%
+        tags: [process-mapping, bpmn, billing]
+      - id: exp.northfield.3
+        text: >-
+          Wrote SQL validation queries and Power BI dashboards that the revenue-cycle team uses
+          to track denial rates weekly
+        tags: [sql, power-bi, reporting]
+      - id: exp.northfield.4
+        text: >-
+          Coordinated user acceptance testing with 60 testers over three release cycles and
+          signed off go-live with zero severity-one defects
+        tags: [uat, testing, release]
+
+  - id: calder
+    org: Calder Logistics Group
+    role: Business Systems Analyst
+    location: Milwaukee, WI
+    start: Jul 2019
+    end: Feb 2022
+    bullets:
+      - id: exp.calder.1
+        text: >-
+          Gathered requirements for a warehouse management system rollout to 6 distribution
+          centers and wrote the functional specifications the vendor built against
+        tags: [requirements, erp, logistics]
+      - id: exp.calder.2
+        text: >-
+          Configured carrier-rating rules and order workflows in the ERP, reducing manual order
+          corrections by 30%
+        tags: [erp, configuration]
+      - id: exp.calder.3
+        text: >-
+          Trained 85 warehouse supervisors and wrote the job aids still used for onboarding
+        tags: [training, documentation]
+
+  - id: pinecrest
+    org: Pinecrest Mutual Insurance
+    role: Associate Business Analyst
+    location: Madison, WI
+    start: Aug 2017
+    end: Jun 2019
+    bullets:
+      - id: exp.pinecrest.1
+        text: >-
+          Documented policy-administration requirements for the claims intake team and kept a
+          backlog of 150 items groomed in Jira
+        tags: [requirements, jira, insurance]
+      - id: exp.pinecrest.2
+        text: >-
+          Built Excel models that reconciled premium data between two systems, finding $240K in
+          unbilled endorsements
+        tags: [excel, data-analysis]
+
+skills:
+  Analysis: [Requirements elicitation, Process mapping, User stories, UAT, Gap analysis]
+  Tools: [SQL, Power BI, Excel, Jira, Confluence, Visio]
+  Methods: [Agile, Scrum, BPMN, Waterfall]
+
+extras:
+  Certifications:
+    - id: extra.cbap
+      text: Certified Business Analysis Professional (CBAP), 2021

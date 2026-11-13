@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, date, datetime
 
 from pydantic import BaseModel, Field
 
@@ -115,8 +116,107 @@ _CLEARANCE = {
 }
 
 
-def describe_candidate(master: MasterResume, profile: Profile | None = None) -> str:
-    lines = [f"{school.degree}, {school.school} ({school.end})" for school in master.education]
+# With this much work since their last degree, a candidate is described by it before the degree.
+EXPERIENCED_MONTHS = 24
+_MONTH_NAMES = (
+    "january", "february", "march", "april", "may", "june", "july", "august", "september",
+    "october", "november", "december",
+)  # fmt: skip
+_NAMED_MONTH = re.compile(r"([a-z]{3,9})\.?\s+(\d{4})")
+_NUMBERED_MONTH = re.compile(r"(?P<year>\d{4})-(?P<month>\d{2})(?:-\d{2})?|(\d{1,2})/(\d{4})")
+_ONGOING = frozenset({"", "present", "current", "now"})
+
+
+def _month_number(year: int | str, month: int) -> int | None:
+    return int(year) * 12 + month if 1 <= month <= 12 else None
+
+
+def _read_month(value: str | date | None, today: date, *, end: bool = False) -> int | None:
+    # A count of months, so two dates can be compared and the months between them listed. None
+    # is a date that can't be read, which is not the same as an end left open.
+    if isinstance(value, date):
+        return _month_number(value.year, value.month)
+    text = (value or "").strip().lower()
+    if end and text in _ONGOING:
+        return _month_number(today.year, today.month)
+    if re.fullmatch(r"\d{4}", text):
+        return _month_number(text, 12 if end else 1)
+    if named := _NAMED_MONTH.fullmatch(text):
+        # Three letters are enough to tell the months apart, so "Sept" and "Sep." both read.
+        months = [n for n, name in enumerate(_MONTH_NAMES, 1) if name.startswith(named[1])]
+        return _month_number(named[2], months[0]) if months else None
+    if numbered := _NUMBERED_MONTH.fullmatch(text):
+        year, month = numbered["year"] or numbered[4], numbered["month"] or numbered[3]
+        return _month_number(year, int(month))
+    return None
+
+
+def _schools(
+    master: MasterResume, profile: Profile | None, today: date
+) -> list[tuple[int, int]] | None:
+    dated: list[tuple[str | date | None, str | date | None]]
+    if master.education:
+        dated = [(school.start, school.end) for school in master.education]
+    elif profile is not None and profile.education is not None:
+        dated = [(profile.education.start, profile.education.graduation)]
+    else:
+        dated = []
+    schools: list[tuple[int, int]] = []
+    for began, ended in dated:
+        finished = _read_month(ended, today, end=True)
+        if finished is None:
+            return None
+        entered = _read_month(began, today)
+        if began and entered is None:
+            return None
+        # A school that doesn't say when it began covers only the month it ended.
+        schools.append((entered or finished, finished))
+    return schools
+
+
+def _experience(master: MasterResume, profile: Profile | None, today: date) -> str | None:
+    this_month = today.year * 12 + today.month
+    # The resume's jobs only, never the profile's work history: they are the ones listed further
+    # down, so the years and the lines agree. One date that can't be read, or that runs
+    # backwards, and no number is given.
+    jobs = []
+    for job in master.experience:
+        start, end = _read_month(job.start, today), _read_month(job.end, today, end=True)
+        if start is None or end is None:
+            return None
+        if start > this_month:
+            continue
+        if end < start:
+            return None
+        jobs.append((start, end, job))
+
+    schools = _schools(master, profile, today)
+    if schools is None:
+        return None
+
+    # Someone still studying has an end of today or later, so nothing counts as after it.
+    graduated = max((finished for _, finished in schools), default=0)
+    since: set[int] = set()
+    counted: set[int] = set()
+    for start, end, _ in jobs:
+        last = min(end, this_month)
+        since.update(month for month in range(start, last + 1) if month > graduated)
+        # A job held wholly while at a school is part of studying there.
+        if not any(began <= start and last <= finished for began, finished in schools):
+            counted.update(range(start, last + 1))
+    if len(since) < EXPERIENCED_MONTHS:
+        return None
+    # The job held latest, so a current job comes before a short one that started after it.
+    _, _, latest = max(jobs, key=lambda held: (min(held[1], this_month), held[0]))
+    return f"{len(counted) // 12} years of experience, most recently {latest.role} at {latest.org}"
+
+
+def describe_candidate(
+    master: MasterResume, profile: Profile | None = None, *, today: date | None = None
+) -> str:
+    schools = [f"{school.degree}, {school.school} ({school.end})" for school in master.education]
+    experience = _experience(master, profile, today or datetime.now(UTC).date())
+    lines = [experience] if experience else schools
     if profile is not None:
         auth = profile.work_authorization
         if auth.us_citizen is not None:
@@ -125,6 +225,8 @@ def describe_candidate(master: MasterResume, profile: Profile | None = None) -> 
             lines.append("Authorized to work in the US without sponsorship")
         if auth.clearance is not None:
             lines.append(f"Clearance: {_CLEARANCE[auth.clearance]}")
+    if experience:
+        lines += schools
     lines += [f"{e.role} at {e.org} ({e.start} to {e.end})" for e in master.experience]
     lines += [
         f"Project: {p.name}" + (f" ({', '.join(p.tech)})" if p.tech else "")

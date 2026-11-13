@@ -9,7 +9,7 @@ from teky.apply.browser import launch_browser, new_context
 from teky.apply.profile import Profile, load_profile
 from teky.resume.models import MasterResume, load_master
 from tests.apply.mock_ats import LOCAL, MockATS
-from tests.resume.canned import FIXTURES, MASTER
+from tests.resume.canned import EXPERIENCED, FIXTURES, MASTER
 
 
 @pytest.fixture(scope="session")
@@ -20,6 +20,16 @@ def profile() -> Profile:
 @pytest.fixture(scope="session")
 def master() -> MasterResume:
     return load_master(MASTER)
+
+
+@pytest.fixture(scope="session")
+def experienced_profile() -> Profile:
+    return load_profile(EXPERIENCED / "profile.yaml")
+
+
+@pytest.fixture(scope="session")
+def experienced_master() -> MasterResume:
+    return load_master(EXPERIENCED / "master.yaml")
 
 
 @pytest.fixture(scope="session")
