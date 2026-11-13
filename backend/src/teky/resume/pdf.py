@@ -1,6 +1,7 @@
 import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
+from typing import IO
 
 from pypdf import PdfReader
 
@@ -11,8 +12,21 @@ def page_count(pdf: Path) -> int:
     return len(PdfReader(pdf).pages)
 
 
-def extract_text(pdf: Path) -> str:
-    return "\n".join(page.extract_text() for page in PdfReader(pdf).pages)
+def open_pdf(pdf: Path | IO[bytes]) -> PdfReader:
+    """A reader, unlocked when the PDF only has an owner password (which limits editing, not
+    reading). One that needs a password to open is left locked, and its pages raise."""
+    reader = PdfReader(pdf)
+    if reader.is_encrypted:
+        reader.decrypt("")
+    return reader
+
+
+def reader_text(reader: PdfReader) -> str:
+    return "\n".join(page.extract_text() for page in reader.pages)
+
+
+def extract_text(pdf: Path | IO[bytes]) -> str:
+    return reader_text(open_pdf(pdf))
 
 
 # Symbols that tell claims apart ("C" from "C++" and "C#", "70" from "70%").

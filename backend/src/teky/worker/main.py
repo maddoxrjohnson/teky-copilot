@@ -14,6 +14,7 @@ from teky.http import create_http_client
 from teky.llm.factory import create_llm
 from teky.logging import configure_logging
 from teky.observability.tracing import configure_tracing, instrument_engine, traced_task
+from teky.resume.importer import IMPORT_JOB_TIMEOUT
 from teky.worker.applications import (
     confirm_applications,
     handoff_application,
@@ -35,6 +36,7 @@ from teky.worker.discovery import (
 )
 from teky.worker.notifications import daily_digest, dispatch_notifications, remind_gmail_expiry
 from teky.worker.outreach import discover_contacts, send_outreach, suggest_outreach, track_outreach
+from teky.worker.resume import import_resume
 
 log = structlog.get_logger()
 
@@ -103,6 +105,7 @@ class WorkerSettings:
             func(discover_contacts, keep_result=0, timeout=_DISCOVER_TIMEOUT),
             # Discovery, then two drafts from the smart model.
             func(suggest_outreach, keep_result=0, timeout=_DISCOVER_TIMEOUT + 300),
+            func(import_resume, keep_result=0, timeout=IMPORT_JOB_TIMEOUT),
         ]
     )
     cron_jobs: ClassVar = _instrumented(

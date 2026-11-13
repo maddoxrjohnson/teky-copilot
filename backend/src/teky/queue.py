@@ -66,3 +66,9 @@ async def enqueue_rescore(queue: JobQueue, job_id: uuid.UUID) -> bool:
     """Return False when a rescore of this job is already queued or running."""
     job = await queue.enqueue_job("rescore_job", str(job_id), _job_id=f"rescore:{job_id}")
     return job is not None
+
+
+async def enqueue_import_resume(queue: JobQueue, sha256: str) -> bool:
+    """Return False when this same upload is already being read."""
+    job = await queue.enqueue_job("import_resume", sha256, _job_id=f"import_resume:{sha256}")
+    return job is not None

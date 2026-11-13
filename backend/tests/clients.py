@@ -10,8 +10,10 @@ from tests.fakes import FakeQueue
 
 
 @asynccontextmanager
-async def client_with(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(settings, queue=FakeQueue())
+async def client_with(
+    settings: Settings, queue: FakeQueue | None = None
+) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app(settings, queue=queue or FakeQueue())
     async with (
         LifespanManager(app) as manager,
         httpx.AsyncClient(

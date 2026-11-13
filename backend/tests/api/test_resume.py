@@ -1,18 +1,38 @@
+import hashlib
+import io
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
+from pypdf import PdfReader, PdfWriter
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import Job, ResumeVersion
+from teky.resume import importer
+from teky.resume.importer import (
+    MAX_PAGES,
+    MAX_UPLOAD_BYTES,
+    STUCK_AFTER,
+    ImportState,
+    ProfileDraft,
+    import_state_path,
+    original_pdf,
+    read_import_state,
+    store_upload,
+)
 from teky.resume.models import MasterResume, TailoredSnapshot, load_master
+from teky.resume.pdf import extract_text
+from teky.storage.yaml_files import write_yaml
 from tests.clients import client_with
 from tests.factories import make_application, make_job
-from tests.resume.samples import blank_pdf
+from tests.fakes import FakeQueue
+from tests.resume.samples import blank_pdf, small_master, text_pdf, write_master
 
 EXAMPLE = REPO_ROOT / "resume/example.yaml"
 
@@ -164,3 +184,305 @@ async def test_master_resume_missing(settings: Settings, tmp_path: Path) -> None
         resp = await c.get("/api/resume/master")
     assert resp.status_code == 404
     assert resp.json()["code"] == "not_found"
+
+
+RESUME_LINES = [
+    "Morgan Ellis",
+    "morgan@example.com",
+    "Acme Corp, Engineer, 2021 to Present",
+    "Built the billing service used by every team",
+]
+
+
+@pytest.fixture
+def resume_dir(settings: Settings, tmp_path: Path) -> Settings:
+    return settings.model_copy(update={"resume_path": tmp_path / "master.yaml", "demo": False})
+
+
+async def upload(
+    settings: Settings, data: bytes, queue: FakeQueue | None = None, **kwargs: Any
+) -> httpx.Response:
+    async with client_with(settings, queue) as c:
+        return await c.post(
+            "/api/resume/upload", files={"file": ("resume.pdf", data, "application/pdf")}, **kwargs
+        )
+
+
+async def test_an_upload_is_stored_and_queued_for_reading(resume_dir: Settings) -> None:
+    data = text_pdf(RESUME_LINES)
+    queue = FakeQueue()
+    resp = await upload(resume_dir, data, queue)
+    assert resp.status_code == 202
+    assert resp.headers["cache-control"] == "no-store"
+    body = resp.json()
+    assert body["status"] == "reading"
+    assert body["master"] is None
+    pdf = original_pdf(resume_dir)
+    assert pdf.read_bytes() == data
+    assert pdf.stat().st_mode & 0o777 == 0o600
+    sha = hashlib.sha256(data).hexdigest()
+    state = read_import_state(resume_dir)
+    assert state is not None
+    assert (state.status, state.sha256) == ("reading", sha)
+    assert queue.jobs == {f"import_resume:{sha}": ("import_resume", (sha,))}
+    # Nothing is saved as the master until it is confirmed.
+    assert not resume_dir.resume_path.exists()
+
+
+def previous_upload(settings: Settings) -> tuple[bytes, bytes]:
+    old = text_pdf(["Jordan Rivera", *RESUME_LINES[1:]])
+    store_upload(settings, old, datetime.now(UTC))
+    return original_pdf(settings).read_bytes(), import_state_path(settings).read_bytes()
+
+
+BOUNDARY = "teky-test-boundary"
+MB = 1024 * 1024
+
+
+class StreamedForm:
+    """A multipart body of `megabytes` MB sent a megabyte at a time, counting what was read."""
+
+    def __init__(self, megabytes: int) -> None:
+        self.megabytes = megabytes
+        self.sent = 0
+
+    @property
+    def length(self) -> int:
+        return len(self.head) + self.megabytes * MB + len(self.tail)
+
+    head = (
+        f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="file"; '
+        'filename="resume.pdf"\r\nContent-Type: application/pdf\r\n\r\n'
+    ).encode()
+    tail = f"\r\n--{BOUNDARY}--\r\n".encode()
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield self.head
+        for _ in range(self.megabytes):
+            self.sent += 1
+            yield b"0" * MB
+        yield self.tail
+
+
+async def post_streamed(
+    settings: Settings, form: StreamedForm, headers: dict[str, str]
+) -> httpx.Response:
+    async with client_with(settings) as c:
+        return await c.post(
+            "/api/resume/upload",
+            content=form,
+            headers={"Content-Type": f"multipart/form-data; boundary={BOUNDARY}", **headers},
+        )
+
+
+async def test_a_body_over_the_limit_is_refused_before_it_is_read(resume_dir: Settings) -> None:
+    before = previous_upload(resume_dir)
+    form = StreamedForm(8)
+    resp = await post_streamed(resume_dir, form, {"Content-Length": str(form.length)})
+    assert resp.status_code == 413
+    assert resp.json()["code"] == "too_large"
+    assert form.sent == 0
+    assert (original_pdf(resume_dir).read_bytes(), import_state_path(resume_dir).read_bytes()) == (
+        before
+    )
+
+
+async def test_a_body_with_no_length_is_cut_off_at_the_limit(resume_dir: Settings) -> None:
+    form = StreamedForm(12)
+    resp = await post_streamed(resume_dir, form, {})
+    assert "content-length" not in resp.request.headers
+    assert resp.status_code == 413
+    # Stopped a little past 5 MB, not after the whole body.
+    assert form.sent <= MAX_UPLOAD_BYTES // MB + 1
+    assert not original_pdf(resume_dir).exists()
+
+
+async def test_a_file_just_over_the_limit_is_refused(resume_dir: Settings) -> None:
+    # Fits under the body allowance for the form's own bytes, but not as a file.
+    resp = await upload(resume_dir, b"%PDF-" + b"0" * MAX_UPLOAD_BYTES)
+    assert resp.status_code == 413
+    assert resp.json()["code"] == "too_large"
+
+
+@pytest.mark.parametrize("data", [b"just some text", b"%PDF-1.4\nnot really a pdf"])
+async def test_something_other_than_a_pdf_is_refused(resume_dir: Settings, data: bytes) -> None:
+    resp = await upload(resume_dir, data)
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "not_pdf"
+    assert not original_pdf(resume_dir).exists()
+
+
+async def test_a_long_pdf_is_refused(resume_dir: Settings) -> None:
+    resp = await upload(resume_dir, text_pdf(RESUME_LINES, pages=MAX_PAGES + 1))
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "too_long"
+
+
+async def test_a_pdf_with_no_text_is_refused_and_the_last_upload_kept(
+    resume_dir: Settings,
+) -> None:
+    before = previous_upload(resume_dir)
+    queue = FakeQueue()
+    resp = await upload(resume_dir, text_pdf([]), queue)
+    assert resp.status_code == 422
+    assert resp.json() == {
+        "detail": "This PDF has no text; export it from Word as a PDF and upload that.",
+        "code": "no_text",
+    }
+    assert (original_pdf(resume_dir).read_bytes(), import_state_path(resume_dir).read_bytes()) == (
+        before
+    )
+    assert queue.jobs == {}
+
+
+async def test_the_demo_takes_no_upload(resume_dir: Settings) -> None:
+    demo = resume_dir.model_copy(update={"demo": True})
+    resp = await upload(demo, text_pdf(RESUME_LINES))
+    assert resp.status_code == 409
+    assert not original_pdf(demo).exists()
+
+
+async def test_the_import_is_none_before_any_upload(resume_dir: Settings) -> None:
+    async with client_with(resume_dir) as c:
+        resp = await c.get("/api/resume/import")
+    assert resp.status_code == 200
+    assert resp.headers["cache-control"] == "no-store"
+    assert resp.json()["status"] == "none"
+
+
+async def test_a_ready_import_carries_its_drafts(resume_dir: Settings) -> None:
+    master = small_master()
+    profile = ProfileDraft.model_validate({"legal_name": {"first": "Morgan", "last": "Ellis"}})
+    write_yaml(
+        import_state_path(resume_dir),
+        ImportState(
+            status="ready",
+            sha256="a" * 64,
+            uploaded_at=datetime.now(UTC),
+            master=master,
+            profile=profile,
+            warnings=["Left out Analyst at Globex: it has no bullet points."],
+        ),
+    )
+    async with client_with(resume_dir) as c:
+        body = (await c.get("/api/resume/import")).json()
+    assert body["status"] == "ready"
+    assert MasterResume.model_validate(body["master"]) == master
+    assert ProfileDraft.model_validate(body["profile"]) == profile
+    assert body["warnings"] == ["Left out Analyst at Globex: it has no bullet points."]
+    assert "sha256" not in body
+
+
+async def test_saving_the_master_writes_it(resume_dir: Settings) -> None:
+    master = small_master()
+    async with client_with(resume_dir) as c:
+        resp = await c.put("/api/resume/master", json=master.model_dump(mode="json"))
+    assert resp.status_code == 200
+    assert load_master(resume_dir.resume_path) == master
+
+
+async def test_an_invalid_master_leaves_the_file_alone(resume_dir: Settings) -> None:
+    write_master(resume_dir.resume_path, small_master())
+    before = resume_dir.resume_path.read_bytes()
+    body = small_master().model_dump(mode="json")
+    body["experience"][0]["bullets"] = []
+    async with client_with(resume_dir) as c:
+        resp = await c.put("/api/resume/master", json=body)
+        demo = resume_dir.model_copy(update={"demo": True})
+    async with client_with(demo) as c:
+        refused = await c.put("/api/resume/master", json=small_master().model_dump(mode="json"))
+    assert resp.status_code == 422
+    assert refused.status_code == 409
+    assert resume_dir.resume_path.read_bytes() == before
+
+
+def encrypted_pdf(**passwords: str) -> bytes:
+    reader = PdfReader(io.BytesIO(text_pdf(RESUME_LINES)))
+    writer = PdfWriter(clone_from=reader)
+    writer.encrypt(algorithm="AES-128", **passwords)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+async def test_a_pdf_locked_only_against_editing_is_read(resume_dir: Settings) -> None:
+    data = encrypted_pdf(user_password="", owner_password="owner-secret")
+    resp = await upload(resume_dir, data)
+    assert resp.status_code == 202
+    assert "Morgan Ellis" in extract_text(original_pdf(resume_dir))
+
+
+async def test_a_pdf_that_needs_a_password_to_open_is_refused(resume_dir: Settings) -> None:
+    data = encrypted_pdf(user_password="open-secret", owner_password="owner-secret")
+    resp = await upload(resume_dir, data)
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "not_pdf"
+
+
+async def test_a_pdf_that_breaks_the_reader_is_refused(
+    resume_dir: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object, **__: object) -> None:
+        raise RecursionError("deeply nested objects")
+
+    monkeypatch.setattr(importer, "PdfReader", broken)
+    resp = await upload(resume_dir, text_pdf(RESUME_LINES))
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "not_pdf"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"data": {"note": "hello"}},
+        {"files": [("file", ("a.pdf", b"%PDF-", "application/pdf"))] * 2},
+    ],
+)
+async def test_anything_but_one_file_is_refused(
+    resume_dir: Settings, extra: dict[str, Any]
+) -> None:
+    files = extra.get("files") or {
+        "file": ("resume.pdf", text_pdf(RESUME_LINES), "application/pdf")
+    }
+    async with client_with(resume_dir) as c:
+        resp = await c.post("/api/resume/upload", files=files, data=extra.get("data"))
+    assert resp.status_code == 400
+    assert not original_pdf(resume_dir).exists()
+
+
+async def test_a_form_without_the_file_is_refused(resume_dir: Settings) -> None:
+    async with client_with(resume_dir) as c:
+        resp = await c.post(
+            "/api/resume/upload",
+            files={"resume": ("resume.pdf", text_pdf(RESUME_LINES), "application/pdf")},
+        )
+    assert resp.status_code == 422
+    assert not original_pdf(resume_dir).exists()
+
+
+class DownQueue(FakeQueue):
+    async def enqueue_job(self, function: str, *args: Any, _job_id: str | None = None) -> None:
+        raise ConnectionError("redis is down")
+
+
+async def test_an_upload_that_cannot_be_queued_fails_instead_of_reading_forever(
+    resume_dir: Settings,
+) -> None:
+    resp = await upload(resume_dir, text_pdf(RESUME_LINES), DownQueue())
+    assert resp.status_code == 503
+    state = read_import_state(resume_dir)
+    assert state is not None
+    assert state.status == "failed"
+    assert state.error
+
+
+async def test_a_read_stuck_for_too_long_shows_as_failed(resume_dir: Settings) -> None:
+    long_ago = datetime.now(UTC) - STUCK_AFTER - timedelta(minutes=1)
+    store_upload(resume_dir, text_pdf(RESUME_LINES), long_ago)
+    async with client_with(resume_dir) as c:
+        body = (await c.get("/api/resume/import")).json()
+    assert body["status"] == "failed"
+    assert body["error"]
+    store_upload(resume_dir, text_pdf(RESUME_LINES), datetime.now(UTC))
+    async with client_with(resume_dir) as c:
+        assert (await c.get("/api/resume/import")).json()["status"] == "reading"

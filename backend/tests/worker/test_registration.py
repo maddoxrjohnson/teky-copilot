@@ -33,6 +33,7 @@ def test_worker_functions_and_their_tries() -> None:
         "handoff_application": 1,
         "discover_contacts": None,
         "suggest_outreach": None,
+        "import_resume": None,
     }
     assert {f.keep_result_s for f in WorkerSettings.functions} == {0}
     assert WorkerSettings.keep_result == 0

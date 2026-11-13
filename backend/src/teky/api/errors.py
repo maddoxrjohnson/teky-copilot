@@ -14,6 +14,7 @@ from teky.apply.profile import ProfileError, ProfileMissing
 from teky.db.base import Base
 from teky.domain.state import InvalidTransition
 from teky.preferences import PreferencesError, PreferencesMissing
+from teky.resume.importer import NotAPdf, PdfHasNoText, PdfTooLong, UploadTooLarge
 from teky.services.applying import AnswersLocked, InvalidAnswer
 from teky.services.copilot import NotQueued
 from teky.services.descriptions import DescriptionRefused, DescriptionTooShort, NeedsDescription
@@ -71,6 +72,10 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     OutreachError: (status.HTTP_409_CONFLICT, "outreach_error"),
     UnsavableText: (status.HTTP_422_UNPROCESSABLE_CONTENT, "unsavable"),
     SaveFailed: (status.HTTP_500_INTERNAL_SERVER_ERROR, "save_failed"),
+    UploadTooLarge: (status.HTTP_413_CONTENT_TOO_LARGE, "too_large"),
+    NotAPdf: (status.HTTP_422_UNPROCESSABLE_CONTENT, "not_pdf"),
+    PdfTooLong: (status.HTTP_422_UNPROCESSABLE_CONTENT, "too_long"),
+    PdfHasNoText: (status.HTTP_422_UNPROCESSABLE_CONTENT, "no_text"),
 }
 
 

@@ -9,7 +9,7 @@ import structlog.testing
 from pydantic import BaseModel, ConfigDict
 
 from teky.config import Settings
-from teky.llm.base import LLMError, LLMUnavailable
+from teky.llm.base import LLMError, LLMNotConfigured, LLMUnavailable
 from teky.llm.claude import AnthropicLLM
 
 
@@ -142,6 +142,16 @@ async def test_an_outage_raises_unavailable_after_the_sdk_gives_up(status: int) 
         await ask(llm)
 
 
+@pytest.mark.parametrize(("status", "configured"), [(401, False), (403, False), (429, True)])
+async def test_a_refused_key_is_not_configured(status: int, configured: bool) -> None:
+    error = {"type": "error", "error": {"type": "authentication_error", "message": "bad key"}}
+    llm = make_llm(lambda _: httpx2.Response(status, json=error))
+
+    with pytest.raises(LLMUnavailable) as raised:
+        await ask(llm)
+    assert isinstance(raised.value, LLMNotConfigured) is not configured
+
+
 async def test_a_dropped_connection_is_unavailable() -> None:
     def drop(request: httpx2.Request) -> httpx2.Response:
         raise httpx2.ConnectError("connection refused", request=request)
@@ -164,7 +174,7 @@ async def test_no_key_or_login_is_unavailable(monkeypatch: pytest.MonkeyPatch) -
         pytest.skip("a login profile supplied credentials")
     llm = AnthropicLLM(Settings(_env_file=None), client=client)  # type: ignore[call-arg]
 
-    with pytest.raises(LLMUnavailable, match="no Anthropic API key"):
+    with pytest.raises(LLMNotConfigured, match="no Anthropic API key"):
         await ask(llm)
 
 

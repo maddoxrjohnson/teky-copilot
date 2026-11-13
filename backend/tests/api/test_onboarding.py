@@ -10,10 +10,13 @@ from teky.config import REPO_ROOT, Settings
 from teky.db.models import CopilotPairing
 from teky.ingest.gmail import PROVIDER
 from teky.ingest.tokens import mark_expired
+from teky.resume.importer import store_upload
 from tests.api.test_settings import connect
 from tests.resume.canned import MASTER
+from tests.resume.samples import text_pdf
 
 pytestmark = pytest.mark.db
+NOW = datetime(2026, 1, 5, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -100,3 +103,12 @@ async def test_a_file_that_is_not_utf8_is_not_done(
     assert resp.status_code == 200
     assert resp.json()["preferences"] is False
     assert resp.json()["profile"] is False
+
+
+async def test_an_uploaded_resume_counts_before_it_is_confirmed(
+    client: httpx.AsyncClient, api_settings: Settings
+) -> None:
+    store_upload(api_settings, text_pdf(["Morgan Ellis", "Built the billing service " * 4]), NOW)
+    body = (await client.get("/api/onboarding")).json()
+    assert body["resume"] is True
+    assert not api_settings.resume_path.exists()

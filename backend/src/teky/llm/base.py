@@ -19,6 +19,11 @@ class LLMUnavailable(LLMError):
     pass
 
 
+# No key, or one Anthropic refuses: down until someone fixes the setup, not just for a while.
+class LLMNotConfigured(LLMUnavailable):
+    pass
+
+
 class LLM(Protocol):
     async def structured[T: BaseModel](
         self,

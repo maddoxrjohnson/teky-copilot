@@ -145,3 +145,26 @@ class TestCrossSiteWrites:
         ours = await client.post("/api/ingest/run", headers={"Origin": settings.web_origin})
         cli = await client.post("/api/ingest/run")
         assert ours.status_code == cli.status_code == 202
+
+
+async def test_only_the_resume_upload_takes_a_form(settings: Settings, tmp_path: Path) -> None:
+    # A folder of its own, so nothing could land beside the real master resume.
+    ours = settings.model_copy(update={"resume_path": tmp_path / "master.yaml", "demo": False})
+    files = {"file": ("resume.pdf", b"%PDF-", "application/pdf")}
+    async with client_with(ours) as c:
+        elsewhere = await c.post("/api/ingest/run", files=files)
+        as_json = await c.post("/api/resume/upload", json={"file": "x"})
+        # Through to the route, which refuses the file itself.
+        upload = await c.post(
+            "/api/resume/upload", headers={"Origin": ours.web_origin}, files=files
+        )
+        cross_site = await c.post(
+            "/api/resume/upload", headers={"Origin": "https://evil.example"}, files=files
+        )
+    assert elsewhere.status_code == 415
+    assert as_json.status_code == 415
+    assert as_json.json()["detail"] == "send multipart/form-data"
+    assert upload.status_code == 422
+    assert upload.json()["code"] == "not_pdf"
+    assert cross_site.status_code == 403
+    assert not (tmp_path / "original.pdf").exists()

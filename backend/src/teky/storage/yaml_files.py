@@ -73,22 +73,25 @@ def _checked_dump(model: BaseModel) -> str:
 
 
 def write_yaml(path: Path, model: BaseModel) -> None:
+    write_bytes(path, _checked_dump(model).encode("utf-8"))
+
+
+def write_bytes(path: Path, data: bytes) -> None:
     # Resolved, so a symlinked file stays a symlink and the new file lands beside its target.
     target = path.resolve()
-    text = _checked_dump(model)
     with _lock_for(target):
         try:
-            _replace(target, text)
+            _replace(target, data)
         except OSError as exc:
             raise SaveFailed(f"couldn't save {target.name}: {exc}") from exc
 
 
-def _replace(target: Path, text: str) -> None:
+def _replace(target: Path, data: bytes) -> None:
     # mkstemp makes the file 0600, which the profile wants anyway.
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=TEMP_PREFIX, suffix=TEMP_SUFFIX)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, target)

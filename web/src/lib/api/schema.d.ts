@@ -577,6 +577,41 @@ export interface paths {
     };
     /** Get Master Resume */
     get: operations["get_master_resume_api_resume_master_get"];
+    /** Put Master Resume */
+    put: operations["put_master_resume_api_resume_master_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/resume/upload": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Upload Resume */
+    post: operations["upload_resume_api_resume_upload_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/resume/import": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Resume Import */
+    get: operations["get_resume_import_api_resume_import_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1804,6 +1839,52 @@ export interface components {
        * @default true
        */
       alert_emails: boolean;
+    };
+    /** DraftAddress */
+    DraftAddress: {
+      /** Street */
+      street: string | null;
+      /** City */
+      city: string | null;
+      /** State */
+      state: string | null;
+      /** Zip */
+      zip: string | null;
+      /** Country */
+      country: string | null;
+    };
+    /** DraftEducation */
+    DraftEducation: {
+      /** School */
+      school: string | null;
+      /** Degree */
+      degree: string | null;
+      /** Major */
+      major: string | null;
+      /** Gpa */
+      gpa: string | null;
+      /** Start */
+      start: string | null;
+      /** Graduation */
+      graduation: string | null;
+    };
+    /** DraftLegalName */
+    DraftLegalName: {
+      /** First */
+      first: string | null;
+      /** Middle */
+      middle: string | null;
+      /** Last */
+      last: string | null;
+    };
+    /** DraftLinks */
+    DraftLinks: {
+      /** Linkedin */
+      linkedin: string | null;
+      /** Github */
+      github: string | null;
+      /** Portfolio */
+      portfolio: string | null;
     };
     /** EEO */
     "EEO-Input": {
@@ -3261,6 +3342,26 @@ export interface components {
        */
       answer_bank: components["schemas"]["BankAnswer-Output"][];
     };
+    /**
+     * ProfileDraft
+     * @description The parts of a Profile a resume can tell, under the same names, all to be confirmed.
+     */
+    ProfileDraft: {
+      /** @default {} */
+      legal_name: components["schemas"]["DraftLegalName"];
+      /** Preferred Name */
+      preferred_name: string | null;
+      /** Email */
+      email: string | null;
+      /** Phone */
+      phone: string | null;
+      /** @default {} */
+      address: components["schemas"]["DraftAddress"];
+      /** @default {} */
+      links: components["schemas"]["DraftLinks"];
+      /** @default {} */
+      education: components["schemas"]["DraftEducation"];
+    };
     /** ProfileEducation */
     "ProfileEducation-Input": {
       /** School */
@@ -3473,6 +3574,29 @@ export interface components {
       applications: number;
       /** Outreach */
       outreach: number;
+    };
+    /**
+     * ResumeImportOut
+     * @description An uploaded resume being read into drafts, which are saved only once the user confirms
+     *     them. "none" until a PDF is uploaded.
+     */
+    ResumeImportOut: {
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "none" | "reading" | "ready" | "failed";
+      /** Uploaded At */
+      uploaded_at: string | null;
+      /** Error */
+      error: string | null;
+      master: components["schemas"]["MasterResume"] | null;
+      profile: components["schemas"]["ProfileDraft"] | null;
+      /**
+       * Warnings
+       * @default []
+       */
+      warnings: string[];
     };
     /** ResumeVersionOut */
     ResumeVersionOut: {
@@ -5653,6 +5777,185 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["MasterResume"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  put_master_resume_api_resume_master_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MasterResume"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MasterResume"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  upload_resume_api_resume_upload_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "multipart/form-data": {
+          /** Format: binary */
+          file: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResumeImportOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Content Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_resume_import_api_resume_import_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResumeImportOut"];
         };
       };
       /** @description Not Found */

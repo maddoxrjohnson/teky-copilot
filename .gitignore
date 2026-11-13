@@ -40,6 +40,7 @@ resume/master.yaml
 preferences.yaml
 /profile.yaml
 resume/*.local.*
+resume/.import.lock
 # a save in progress; a copy of profile.yaml or preferences.yaml
 .teky-save-*.tmp
 

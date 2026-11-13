@@ -8,7 +8,7 @@ from opentelemetry import trace
 from pydantic import BaseModel, ValidationError
 
 from teky.config import Settings
-from teky.llm.base import LLMError, LLMUnavailable, Message
+from teky.llm.base import LLMError, LLMNotConfigured, LLMUnavailable, Message
 from teky.observability.metrics import LLM_CALLS, LLM_COST, LLM_TOKENS
 from teky.observability.tracing import tracer
 
@@ -68,7 +68,7 @@ class AnthropicLLM:
             system_block["cache_control"] = {"type": "ephemeral"}
         client = self.client
         if client.api_key is None and client.auth_token is None and client.custom_auth is None:
-            raise LLMUnavailable("no Anthropic API key or login is set up")
+            raise LLMNotConfigured("no Anthropic API key or login is set up")
         with tracer.start_as_current_span(
             f"llm {schema.__name__}",
             kind=trace.SpanKind.CLIENT,
@@ -108,6 +108,11 @@ class AnthropicLLM:
                 fallbacks="default",
             )
         except anthropic.APIError as exc:
+            # A missing or revoked key fails every request until it's fixed, so it counts as
+            # down rather than as an answer to give up on.
+            if isinstance(exc, anthropic.APIStatusError) and exc.status_code in (401, 403):
+                LLM_CALLS.labels(model, "unavailable").inc()
+                raise LLMNotConfigured(f"{model} refused the API key: {exc}") from exc
             if _transient(exc):
                 LLM_CALLS.labels(model, "unavailable").inc()
                 raise LLMUnavailable(f"{model} request failed: {exc}") from exc
@@ -140,9 +145,7 @@ def _transient(exc: anthropic.APIError) -> bool:
     if not isinstance(exc, anthropic.APIStatusError):
         return False
     status = exc.status_code
-    # A missing or revoked key fails every request until it's fixed, not just this one, so it
-    # counts as down rather than as an answer to give up on.
-    return status in (401, 403, 408, 409, 429) or status >= 500
+    return status in (408, 409, 429) or status >= 500
 
 
 def _record(span: trace.Span, response: BetaMessage, schema: type[BaseModel]) -> None:
