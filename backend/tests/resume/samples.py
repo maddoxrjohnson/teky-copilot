@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import yaml
 from pypdf import PdfWriter
 
 from teky.resume.models import MasterResume
@@ -74,6 +75,11 @@ def full_master() -> MasterResume:
             ],
         },
     )
+
+
+def write_master(path: Path, master: MasterResume) -> Path:
+    path.write_text(yaml.safe_dump(master.model_dump(mode="json")), encoding="utf-8")
+    return path
 
 
 def blank_pdf(path: Path, pages: int) -> Path:

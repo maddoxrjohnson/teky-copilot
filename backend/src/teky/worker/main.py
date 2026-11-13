@@ -14,7 +14,6 @@ from teky.http import create_http_client
 from teky.llm.factory import create_llm
 from teky.logging import configure_logging
 from teky.observability.tracing import configure_tracing, instrument_engine, traced_task
-from teky.resume.models import load_master
 from teky.worker.applications import (
     confirm_applications,
     handoff_application,
@@ -51,7 +50,6 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx["engine"] = engine
     ctx["sessionmaker"] = create_sessionmaker(engine)
     ctx["llm"] = create_llm(settings)
-    ctx["master"] = load_master(settings.resume_path)
     # One client for the worker, so its per-host rate limits hold across every task.
     ctx["http"] = create_http_client(settings)
     log.info("worker.started", resume=str(settings.resume_path))

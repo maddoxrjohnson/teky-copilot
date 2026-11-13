@@ -11,6 +11,7 @@ from teky.ingest.gmail import GmailAuthError, GmailClient
 from teky.ingest.service import open_gmail
 from teky.ingest.tokens import TokenStoreError
 from teky.preferences import Preferences, PreferencesError, load_preferences
+from teky.resume.models import MasterResume, MasterResumeError, read_master
 
 log = structlog.get_logger()
 
@@ -32,6 +33,15 @@ def preferences(settings: Settings, event: str) -> Preferences | None:
         return load_preferences(settings.preferences_path)
     except PreferencesError as exc:
         log.error(event, error=str(exc))
+        return None
+
+
+def master_resume(settings: Settings, event: str) -> MasterResume | None:
+    try:
+        # Read for every job, so a resume saved while the worker runs is used by its next job.
+        return read_master(settings.resume_path)
+    except MasterResumeError as exc:
+        log.error(event, path=str(settings.resume_path), error=str(exc))
         return None
 
 

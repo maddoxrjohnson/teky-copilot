@@ -8,7 +8,7 @@ from teky.ingest.gmail import GmailAuthError
 from teky.ingest.service import open_gmail
 from teky.ingest.tokens import TokenStoreError
 from teky.services import contacts, outreach, suggestions
-from teky.worker.base import preferences, scheduled_run, with_gmail
+from teky.worker.base import master_resume, preferences, scheduled_run, with_gmail
 
 log = structlog.get_logger()
 
@@ -40,6 +40,8 @@ async def track_outreach(ctx: dict[str, Any]) -> dict[str, int]:
     sessionmaker = ctx["sessionmaker"]
     if (prefs := preferences(settings, "worker.outreach_not_configured")) is None:
         return {}
+    if (master := master_resume(settings, "worker.outreach_no_master")) is None:
+        return {}
     async with scheduled_run(
         ctx, "worker.track_outreach_skipped", late_after=timedelta(minutes=15)
     ) as running:
@@ -49,7 +51,7 @@ async def track_outreach(ctx: dict[str, Any]) -> dict[str, int]:
             sessionmaker,
             with_mail=lambda read: with_gmail(ctx, "worker.outreach_gmail_unavailable", read),
             llm=ctx["llm"],
-            master=ctx["master"],
+            master=master,
             settings=settings,
             prefs=prefs,
         )
@@ -58,14 +60,17 @@ async def track_outreach(ctx: dict[str, Any]) -> dict[str, int]:
 async def discover_contacts(
     ctx: dict[str, Any], company_id: str, application_id: str | None = None
 ) -> int:
+    settings = ctx["settings"]
+    if (master := master_resume(settings, "worker.contacts_no_master")) is None:
+        return 0
     ranked = await contacts.discover_contacts(
         ctx["sessionmaker"],
         uuid.UUID(company_id),
         uuid.UUID(application_id) if application_id else None,
         http=ctx["http"],
         llm=ctx["llm"],
-        settings=ctx["settings"],
-        school=contacts.candidate_school(ctx["settings"], ctx["master"]),
+        settings=settings,
+        school=contacts.candidate_school(settings, master),
     )
     return len(ranked)
 
@@ -74,12 +79,14 @@ async def suggest_outreach(ctx: dict[str, Any], application_id: str) -> int:
     settings = ctx["settings"]
     if (prefs := preferences(settings, "worker.suggest_not_configured")) is None:
         return 0
+    if (master := master_resume(settings, "worker.suggest_no_master")) is None:
+        return 0
     drafted = await suggestions.suggest_outreach(
         ctx["sessionmaker"],
         uuid.UUID(application_id),
         http=ctx["http"],
         llm=ctx["llm"],
-        master=ctx["master"],
+        master=master,
         settings=settings,
         prefs=prefs,
     )

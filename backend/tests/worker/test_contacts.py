@@ -11,7 +11,7 @@ from teky.resume.models import Education
 from teky.services import contacts
 from teky.worker import base as worker_base
 from teky.worker import outreach as outreach_jobs
-from tests.resume.samples import small_master
+from tests.resume.samples import small_master, write_master
 
 pytestmark = pytest.mark.db
 
@@ -20,6 +20,7 @@ async def test_discovery_gets_the_sessionmaker_and_the_users_school(
     monkeypatch: pytest.MonkeyPatch,
     committed: async_sessionmaker[AsyncSession],
     settings: Settings,
+    tmp_path: Path,
 ) -> None:
     school = Education(
         school="Northfield State University", degree="B.S. Computer Science", end="2027"
@@ -42,8 +43,12 @@ async def test_discovery_gets_the_sessionmaker_and_the_users_school(
     ctx = {
         "sessionmaker": committed,
         # No profile.yaml, so the school comes from the resume.
-        "settings": settings.model_copy(update={"profile_path": settings.profile_path / "nope"}),
-        "master": master,
+        "settings": settings.model_copy(
+            update={
+                "profile_path": settings.profile_path / "nope",
+                "resume_path": write_master(tmp_path / "master.yaml", master),
+            }
+        ),
         "http": "h",
         "llm": "l",
     }

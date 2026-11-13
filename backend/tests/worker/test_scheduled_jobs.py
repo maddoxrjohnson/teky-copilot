@@ -18,6 +18,7 @@ from teky.worker import base as worker_base
 from teky.worker import discovery as discovery_jobs
 from teky.worker import notifications as notification_jobs
 from teky.worker import outreach as outreach_jobs
+from tests.resume.samples import small_master, write_master
 
 pytestmark = pytest.mark.db
 
@@ -39,12 +40,12 @@ def ctx(
 ) -> dict[str, Any]:
     prefs = tmp_path / "preferences.yaml"
     prefs.write_text("titles: [Analyst]\ntimezone: America/New_York\n")
+    master = write_master(tmp_path / "master.yaml", small_master())
     return {
-        "settings": settings.model_copy(update={"preferences_path": prefs}),
+        "settings": settings.model_copy(update={"preferences_path": prefs, "resume_path": master}),
         "sessionmaker": committed,
         "redis": None,
         "llm": "the llm",
-        "master": "the master",
     }
 
 
@@ -118,7 +119,7 @@ async def test_tracking_reports_what_each_step_did(ctx: dict[str, Any], steps: S
     for drafting in ["draft_due_check_ins", "draft_due_follow_ups"]:
         assert steps.args[drafting] == (ctx["sessionmaker"],)
         given = steps.kwargs[drafting]
-        assert (given["llm"], given["master"]) == ("the llm", "the master")
+        assert (given["llm"], given["master"]) == ("the llm", small_master())
         assert given["settings"] is ctx["settings"]
         assert given["prefs"].titles == ["Analyst"]
 

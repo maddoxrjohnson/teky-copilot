@@ -15,6 +15,7 @@ from teky.ingest.gmail import GmailAuthError
 from teky.ingest.service import open_gmail
 from teky.ingest.tokens import TokenStoreError
 from teky.preferences import PreferencesError, load_preferences
+from teky.resume.models import MasterResumeError, read_master
 from teky.services import board_polling, watchlist
 from teky.services.ingestion import (
     IngestionReport,
@@ -23,7 +24,12 @@ from teky.services.ingestion import (
     rescore_described,
     run_ingestion,
 )
-from teky.worker.base import polling_prefs, preferences, scheduled_run
+from teky.worker.base import (
+    master_resume,
+    polling_prefs,
+    preferences,
+    scheduled_run,
+)
 
 log = structlog.get_logger()
 
@@ -48,6 +54,7 @@ async def ingest_now(ctx: dict[str, Any]) -> dict[str, Any]:
     try:
         # Reread every run, so edits to the file apply without restarting the worker.
         prefs = load_preferences(settings.preferences_path)
+        master = read_master(settings.resume_path)
         async with AsyncExitStack() as stack:
             gmail = None
             gmail_error: GmailAuthError | TokenStoreError | None = None
@@ -71,10 +78,10 @@ async def ingest_now(ctx: dict[str, Any]) -> dict[str, Any]:
                 queue=ctx["redis"],
                 settings=settings,
                 prefs=prefs,
-                master=ctx["master"],
+                master=master,
                 gmail_error=gmail_error,
             )
-    except (PreferencesError, GmailAuthError, TokenStoreError) as exc:
+    except (PreferencesError, MasterResumeError, GmailAuthError, TokenStoreError) as exc:
         log.error("worker.ingest_not_configured", error=str(exc))
         report = IngestionReport(status=RunStatus.FAILED)
         report.add_error("setup", exc)
@@ -146,6 +153,8 @@ async def rescore_job(ctx: dict[str, Any], job_id: str) -> dict[str, Any]:
     settings = ctx["settings"]
     if (prefs := preferences(settings, "worker.rescore_not_configured")) is None:
         return {}
+    if (master := master_resume(settings, "worker.rescore_no_master")) is None:
+        return {}
     report = await rescore_described(
         ctx["sessionmaker"],
         uuid.UUID(job_id),
@@ -154,6 +163,6 @@ async def rescore_job(ctx: dict[str, Any], job_id: str) -> dict[str, Any]:
         queue=ctx["redis"],
         settings=settings,
         prefs=prefs,
-        master=ctx["master"],
+        master=master,
     )
     return report.payload()

@@ -23,7 +23,7 @@ from teky.worker import main
 from tests.factories import make_job
 from tests.fakes import FakeQueue
 from tests.gmail_fakes import FakeGmail
-from tests.resume.samples import small_master
+from tests.resume.samples import small_master, write_master
 
 
 def test_ingest_runs_on_the_configured_interval() -> None:
@@ -71,7 +71,6 @@ async def test_missing_preferences_are_recorded_as_a_failed_run(
     ctx = {
         "settings": settings.model_copy(update={"preferences_path": tmp_path / "missing.yaml"}),
         "sessionmaker": committed,
-        "master": small_master(),
     }
 
     payload = await discovery_jobs.ingest_now(ctx)
@@ -131,13 +130,13 @@ async def test_a_disconnected_gmail_does_not_stop_pending_jobs_being_scored(
         await make_job(session, "Platform Engineer")
     prefs = tmp_path / "preferences.yaml"
     prefs.write_text("titles: [Platform Engineer]\n")
+    master = write_master(tmp_path / "master.yaml", small_master())
     # No ATS knows the company.
     http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(404)))
     llm = FakeLLM({"FitScore": [FitScore(score=0.5, reasons=["fine"])]})
     ctx = {
-        "settings": settings.model_copy(update={"preferences_path": prefs}),
+        "settings": settings.model_copy(update={"preferences_path": prefs, "resume_path": master}),
         "sessionmaker": committed,
-        "master": small_master(),
         "http": http,
         "llm": llm,
         "redis": FakeQueue(),
@@ -190,11 +189,11 @@ async def test_alerts_skipped_when_off(
         await make_job(session, "Platform Engineer")
     prefs = tmp_path / "preferences.yaml"
     prefs.write_text("titles: [Platform Engineer]\ndiscovery:\n  alert_emails: false\n")
+    master = write_master(tmp_path / "master.yaml", small_master())
     http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(404)))
     ctx = {
-        "settings": settings.model_copy(update={"preferences_path": prefs}),
+        "settings": settings.model_copy(update={"preferences_path": prefs, "resume_path": master}),
         "sessionmaker": committed,
-        "master": small_master(),
         "http": http,
         "llm": FakeLLM({"FitScore": [FitScore(score=0.5, reasons=["fine"])]}),
         "redis": FakeQueue(),
@@ -217,10 +216,12 @@ async def test_a_demo_stays_a_failed_run_with_alert_emails_off(
 ) -> None:
     prefs = tmp_path / "preferences.yaml"
     prefs.write_text("titles: [Platform Engineer]\ndiscovery:\n  alert_emails: false\n")
+    master = write_master(tmp_path / "master.yaml", small_master())
     ctx = {
-        "settings": settings.model_copy(update={"preferences_path": prefs, "demo": True}),
+        "settings": settings.model_copy(
+            update={"preferences_path": prefs, "resume_path": master, "demo": True}
+        ),
         "sessionmaker": committed,
-        "master": small_master(),
     }
 
     payload = await discovery_jobs.ingest_now(ctx)

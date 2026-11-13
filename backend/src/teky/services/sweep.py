@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.config import Settings
 from teky.preferences import PreferencesError, load_preferences
 from teky.queue import JobQueue, enqueue_prepare, enqueue_submit, enqueue_suggest_outreach
+from teky.resume.models import MasterResumeError, read_master
 from teky.services import applying, suggestions
 
 
@@ -22,8 +23,11 @@ async def sweep_applications(
             to_submit, to_suggest = [], []
         else:
             to_submit = await applying.due_for_submit(session, prefs=prefs)
-            auto = prefs.outreach.auto_suggest
-            to_suggest = await suggestions.due_for_suggestions(session) if auto else []
+            to_suggest = (
+                await suggestions.due_for_suggestions(session)
+                if prefs.outreach.auto_suggest and _has_master(settings)
+                else []
+            )
     for app_id in to_prepare:
         counts["prepare"] += await enqueue_prepare(queue, app_id)
     for app_id in to_submit:
@@ -34,3 +38,13 @@ async def sweep_applications(
         async with sessionmaker() as session, session.begin():
             counts["suggest"] += await suggestions.mark_suggested(session, app_id)
     return counts
+
+
+def _has_master(settings: Settings) -> bool:
+    # Suggesting needs the master, and an application is marked once its job is queued, so a
+    # job that skipped for want of one would never be queued again.
+    try:
+        read_master(settings.resume_path)
+    except MasterResumeError:
+        return False
+    return True

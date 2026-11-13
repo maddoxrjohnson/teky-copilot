@@ -30,17 +30,20 @@ from teky.services.applying import AdapterFor, OpenWorkspace, WrongChannel
 from teky.services.ats_accounts import AccountStore
 from teky.services.sign_ins import SignInStore
 from teky.services.tailoring import tailor_application
-from teky.worker.base import preferences, scheduled_run, with_gmail
+from teky.worker.base import master_resume, preferences, scheduled_run, with_gmail
 
 log = structlog.get_logger()
 
 
 async def tailor(ctx: dict[str, Any], application_id: str) -> str | None:
+    if (master := master_resume(ctx["settings"], "worker.tailor_no_master")) is None:
+        log.warning("worker.tailor_failed", application_id=application_id)
+        return None
     version = await tailor_application(
         ctx["sessionmaker"],
         uuid.UUID(application_id),
         llm=ctx["llm"],
-        master=ctx["master"],
+        master=master,
         settings=ctx["settings"],
         queue=ctx["redis"],
     )
@@ -77,13 +80,15 @@ async def prepare_application(ctx: dict[str, Any], application_id: str) -> str |
     if settings.demo:
         log.info("worker.demo_skips_browser", application_id=application_id)
         return None
+    if (master := master_resume(settings, "worker.prepare_no_master")) is None:
+        return None
     try:
         async with _browsing(settings, "prepare") as open_workspace:
             form = await applying.prepare_application(
                 ctx["sessionmaker"],
                 uuid.UUID(application_id),
                 settings=settings,
-                master=ctx["master"],
+                master=master,
                 llm=ctx["llm"],
                 open_workspace=open_workspace,
                 adapter_for=_adapters(ctx),

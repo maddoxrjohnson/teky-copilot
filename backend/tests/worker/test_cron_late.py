@@ -21,6 +21,7 @@ from teky.worker import discovery as discovery_jobs
 from teky.worker import main
 from teky.worker import notifications as notification_jobs
 from teky.worker import outreach as outreach_jobs
+from tests.resume.samples import small_master, write_master
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,7 @@ def ctx(
     ready = settings.model_copy(
         update={
             "preferences_path": prefs,
+            "resume_path": write_master(tmp_path / "master.yaml", small_master()),
             "ingest_interval_minutes": INGEST_EVERY,
             "adzuna_app_id": "app-id",
             "adzuna_app_key": SecretStr("app-key"),
@@ -106,7 +108,6 @@ def ctx(
         "redis": None,
         "http": None,
         "llm": None,
-        "master": None,
     }
 
 

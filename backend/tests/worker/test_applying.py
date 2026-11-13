@@ -2,6 +2,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -18,6 +19,7 @@ from teky.worker import applications as application_jobs
 from teky.worker import main
 from tests.factories import make_application
 from tests.fakes import FakeQueue
+from tests.resume.samples import small_master, write_master
 
 
 def registered() -> dict[str | None, Any]:
@@ -48,7 +50,7 @@ async def test_submit_does_nothing_without_preferences(settings: Settings) -> No
 
 @pytest.mark.db
 async def test_the_sweep_queues_lost_work_and_hands_stuck_submits_to_a_person(
-    db: AsyncSession, settings: Settings
+    db: AsyncSession, settings: Settings, tmp_path: Path
 ) -> None:
     stale = await make_application(db, status=ApplicationStatus.TAILORED)
     fresh = await make_application(db, status=ApplicationStatus.TAILORED)
@@ -65,7 +67,10 @@ async def test_the_sweep_queues_lost_work_and_hands_stuck_submits_to_a_person(
     queue = FakeQueue()
     ctx = {
         "settings": settings.model_copy(
-            update={"preferences_path": REPO_ROOT / "preferences.example.yaml"}
+            update={
+                "preferences_path": REPO_ROOT / "preferences.example.yaml",
+                "resume_path": write_master(tmp_path / "master.yaml", small_master()),
+            }
         ),
         "redis": queue,
         "sessionmaker": async_sessionmaker(

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 # `like this` marks a code span: monospace on the page, plain text everywhere else.
 CODE_SPAN = re.compile(r"`([^`]+)`")
@@ -127,6 +127,20 @@ class MasterResume(Schema):
 
 def load_master(path: Path) -> MasterResume:
     return MasterResume.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
+class MasterResumeError(Exception):
+    pass
+
+
+def read_master(path: Path) -> MasterResume:
+    # load_master, with every way the file can be missing or unusable as one error.
+    try:
+        return load_master(path)
+    except FileNotFoundError as exc:
+        raise MasterResumeError(f"no master resume at {path}") from exc
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError) as exc:
+        raise MasterResumeError(f"can't use the master resume at {path}: {exc}") from exc
 
 
 class TailoredBullet(Schema):
