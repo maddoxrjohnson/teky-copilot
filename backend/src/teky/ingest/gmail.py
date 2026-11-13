@@ -2,6 +2,7 @@ import asyncio
 import base64
 import html
 import json
+import os
 import random
 import time
 from collections.abc import Awaitable, Callable
@@ -13,9 +14,11 @@ from typing import Any, Protocol
 import structlog
 from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
+from google_auth_oauthlib.flow import Flow, InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
+from oauthlib.oauth2 import OAuth2Error
+from requests import RequestException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -167,6 +170,66 @@ def run_consent_flow(settings: Settings) -> Credentials:
     )
     if not credentials.refresh_token:
         raise GmailAuthError("Google sent no refresh token; run `teky auth gmail` again")
+    return credentials
+
+
+TOKEN_TIMEOUT_SECONDS = 30
+# Google may grant fewer scopes than asked; oauthlib raises on that unless relaxed, and
+# save_credentials records what was actually granted. Set once here, not per sign-in, since
+# changing the environment from a worker thread races other threads reading it.
+if not os.environ.get("OAUTHLIB_RELAX_TOKEN_SCOPE"):
+    os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = "1"
+
+
+def callback_url(settings: Settings) -> str:
+    return settings.public_url.rstrip("/") + "/api/gmail/callback"
+
+
+def web_flow(settings: Settings, *, code_verifier: str | None = None) -> Flow:
+    secrets = settings.google_client_secrets
+    redirect = callback_url(settings)
+    create = (
+        'create a "Web application" OAuth client in Google Cloud Console with the redirect URI '
+        f"{redirect}, download its JSON and point TEKY_GOOGLE_CLIENT_SECRETS at it"
+    )
+    try:
+        config = json.loads(secrets.read_text())
+    except FileNotFoundError as exc:
+        raise GmailAuthError(f"no OAuth client at {secrets}; {create}") from exc
+    except (OSError, ValueError) as exc:
+        raise GmailAuthError(f"{secrets} isn't a readable OAuth client file; {create}") from exc
+    if not isinstance(config, dict) or "web" not in config:
+        if isinstance(config, dict) and "installed" in config:
+            raise GmailAuthError(
+                f"{secrets} is a Desktop app OAuth client, which only `teky auth gmail` can use; "
+                f"to connect from the dashboard, {create}"
+            )
+        raise GmailAuthError(f"{secrets} isn't a web OAuth client; {create}")
+    web = config["web"]
+    # The library checks every part but the secret, which the callback needs to finish.
+    if not isinstance(web, dict) or not web.get("client_secret"):
+        raise GmailAuthError(f"{secrets} is missing parts of the OAuth client; {create}")
+    try:
+        flow: Flow = Flow.from_client_config(
+            config, scopes=list(SCOPES), redirect_uri=redirect, code_verifier=code_verifier
+        )
+    except ValueError as exc:
+        raise GmailAuthError(f"{secrets} is missing parts of the OAuth client; {create}") from exc
+    return flow
+
+
+def finish_web_flow(settings: Settings, code: str, code_verifier: str) -> Credentials:
+    flow = web_flow(settings, code_verifier=code_verifier)
+    try:
+        # code= rather than the full callback URL, which oauthlib refuses over plain http.
+        flow.fetch_token(code=code, timeout=TOKEN_TIMEOUT_SECONDS)
+    except OAuth2Error as exc:
+        raise GmailAuthError(f"Google refused the sign-in ({exc.error})") from exc
+    except RequestException as exc:
+        raise GmailAuthError(f"couldn't reach Google to finish the sign-in ({exc})") from exc
+    credentials: Credentials = flow.credentials
+    if not credentials.refresh_token:
+        raise GmailAuthError("Google sent no refresh token")
     return credentials
 
 

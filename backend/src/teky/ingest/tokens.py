@@ -48,9 +48,9 @@ class TokenCipher:
     def encrypt(self, token: str) -> bytes:
         return self._fernet.encrypt(token.encode())
 
-    def decrypt(self, blob: bytes) -> str:
+    def decrypt(self, blob: bytes, *, ttl: int | None = None) -> str:
         try:
-            return self._fernet.decrypt(blob).decode()
+            return self._fernet.decrypt(blob, ttl).decode()
         except InvalidToken as exc:
             raise TokenStoreError(
                 "stored token can't be decrypted; TEKY_SECRET_KEY changed? set the old one as "

@@ -69,7 +69,7 @@ plugins = ["pydantic.mypy"]
 packages = ["teky"]
 
 [[tool.mypy.overrides]]
-module = ["arq.*", "googleapiclient.*", "google_auth_oauthlib.*"]
+module = ["arq.*", "googleapiclient.*", "google_auth_oauthlib.*", "oauthlib.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

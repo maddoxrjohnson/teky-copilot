@@ -1,3 +1,5 @@
+import time
+
 import pytest
 from pydantic import SecretStr
 from sqlalchemy import select
@@ -92,3 +94,17 @@ async def test_rotating_reencrypts_every_stored_token(db: AsyncSession, settings
         await load_token(db, TokenCipher(keyed(settings)), "gmail")
     with pytest.raises(TokenStoreError):
         await reveal_password(db, TokenCipher(keyed(settings)), account.id)
+
+
+def test_cipher_refuses_a_blob_older_than_the_ttl(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cipher = TokenCipher(keyed(settings))
+    blob = cipher.encrypt("state")
+    assert cipher.decrypt(blob, ttl=600) == "state"
+
+    later = time.time() + 601
+    monkeypatch.setattr("cryptography.fernet.time.time", lambda: later)
+    with pytest.raises(TokenStoreError):
+        cipher.decrypt(blob, ttl=600)
+    assert cipher.decrypt(blob) == "state"
