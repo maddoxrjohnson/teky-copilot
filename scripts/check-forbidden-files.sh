@@ -4,7 +4,7 @@
 set -euo pipefail
 
 notes='(^|/)(AGENTS\.md|CLAUDE(\.local)?\.md|PROGRESS\.md|progress\.md|NOTES\.md|\.claude/|\.notes/)'
-personal='^(resume/master\.yaml|resume\.tex|profile\.yaml|preferences\.yaml|secrets/)|(^|/)\.env(\..+)?$'
+personal='^(resume/master\.yaml|resume\.tex|profile\.yaml|preferences\.yaml|secrets/)|(^|/)\.env(\..+)?$|(^|/)\.teky-save-[^/]*\.tmp$'
 
 if [[ "${1:-}" == "--all" ]]; then
   files=$(git ls-files)

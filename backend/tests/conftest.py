@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from teky.api.app import create_app
 from teky.api.deps import get_session, get_sessionmaker
-from teky.config import Settings
+from teky.config import REPO_ROOT, Settings
 from teky.db.base import Base
 from teky.db.session import create_engine, create_sessionmaker
 from teky.http import create_http_client
@@ -27,8 +27,14 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
     base = Settings(env="test", _env_file=None)  # type: ignore[call-arg]
     url = make_url(str(base.database_url))
     test_url = url.set(database=f"{url.database}_test")
+    # Copies of the examples, so no test reads or overwrites the real profile.yaml.
+    files = tmp_path_factory.mktemp("files")
+    profile = shutil.copy(REPO_ROOT / "profile.example.yaml", files / "profile.yaml")
+    prefs = shutil.copy(REPO_ROOT / "preferences.example.yaml", files / "preferences.yaml")
     return base.model_copy(
         update={
+            "profile_path": profile,
+            "preferences_path": prefs,
             "database_url": test_url.render_as_string(hide_password=False),
             # The API only serves files from here, and every test's tmp_path is inside it.
             "artifacts_dir": tmp_path_factory.getbasetemp(),

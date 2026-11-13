@@ -199,5 +199,5 @@ def load_profile(path: Path) -> Profile:
         raise ProfileMissing(f"no profile at {path}; copy profile.example.yaml there and edit it")
     try:
         return Profile.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
-    except (yaml.YAMLError, ValidationError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError) as exc:
         raise ProfileError(f"{path} is invalid: {exc}") from exc

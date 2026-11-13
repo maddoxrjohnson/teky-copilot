@@ -45,3 +45,10 @@ def test_invalid_files_are_rejected(tmp_path: Path, body: str) -> None:
     path.write_text(body)
     with pytest.raises(PreferencesError, match="is invalid"):
         load_preferences(path)
+
+
+def test_a_file_that_is_not_utf8_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "preferences.yaml"
+    path.write_bytes("titles: [Café Manager]\n".encode("latin-1"))
+    with pytest.raises(PreferencesError):
+        load_preferences(path)

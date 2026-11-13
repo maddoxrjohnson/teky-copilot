@@ -40,6 +40,8 @@ resume/master.yaml
 preferences.yaml
 /profile.yaml
 resume/*.local.*
+# a save in progress; a copy of profile.yaml or preferences.yaml
+.teky-save-*.tmp
 
 # generated artifacts
 var/

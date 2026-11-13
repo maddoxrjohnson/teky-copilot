@@ -103,5 +103,5 @@ def load_preferences(path: Path) -> Preferences:
         )
     try:
         return Preferences.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
-    except (yaml.YAMLError, ValidationError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError) as exc:
         raise PreferencesError(f"{path} is invalid: {exc}") from exc

@@ -3004,6 +3004,199 @@
             }
           }
         }
+      },
+      "put": {
+        "tags": ["settings"],
+        "summary": "Put Preferences",
+        "operationId": "put_preferences_api_preferences_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profile": {
+      "get": {
+        "tags": ["settings"],
+        "summary": "Get Profile",
+        "operationId": "get_profile_api_profile_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["settings"],
+        "summary": "Put Profile",
+        "operationId": "put_profile_api_profile_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Profile-Input"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/settings": {
@@ -3165,6 +3358,55 @@
               }
             },
             "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/onboarding": {
+      "get": {
+        "tags": ["onboarding"],
+        "summary": "Get Onboarding",
+        "operationId": "get_onboarding_api_onboarding_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -4959,6 +5201,92 @@
   },
   "components": {
     "schemas": {
+      "Address-Input": {
+        "properties": {
+          "street": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Street"
+          },
+          "city": {
+            "type": "string",
+            "title": "City"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "zip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zip"
+          },
+          "country": {
+            "type": "string",
+            "title": "Country",
+            "default": "United States"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["city", "state"],
+        "title": "Address"
+      },
+      "Address-Output": {
+        "properties": {
+          "street": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Street"
+          },
+          "city": {
+            "type": "string",
+            "title": "City"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "zip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zip"
+          },
+          "country": {
+            "type": "string",
+            "title": "Country",
+            "default": "United States"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["street", "city", "state", "zip", "country"],
+        "title": "Address"
+      },
       "Analytics": {
         "properties": {
           "start": {
@@ -5669,6 +5997,60 @@
         ],
         "title": "AtsProvider"
       },
+      "BankAnswer-Input": {
+        "properties": {
+          "patterns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Patterns"
+          },
+          "answer": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Answer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["text", "yes_no", "choice", "number"],
+            "title": "Kind",
+            "default": "text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["patterns", "answer"],
+        "title": "BankAnswer"
+      },
+      "BankAnswer-Output": {
+        "properties": {
+          "patterns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Patterns"
+          },
+          "answer": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Answer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["text", "yes_no", "choice", "number"],
+            "title": "Kind",
+            "default": "text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["patterns", "answer", "kind"],
+        "title": "BankAnswer"
+      },
       "Blocker": {
         "properties": {
           "reason": {
@@ -6364,6 +6746,99 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Discovery"
+      },
+      "EEO-Input": {
+        "properties": {
+          "gender": {
+            "type": "string",
+            "enum": ["male", "female", "non_binary", "decline"],
+            "title": "Gender",
+            "default": "decline"
+          },
+          "race": {
+            "type": "string",
+            "enum": [
+              "american_indian",
+              "asian",
+              "black",
+              "hispanic",
+              "pacific_islander",
+              "white",
+              "two_or_more",
+              "decline"
+            ],
+            "title": "Race",
+            "default": "decline"
+          },
+          "hispanic_latino": {
+            "type": "string",
+            "enum": ["yes", "no", "decline"],
+            "title": "Hispanic Latino",
+            "default": "decline"
+          },
+          "veteran": {
+            "type": "string",
+            "enum": ["not_veteran", "protected_veteran", "decline"],
+            "title": "Veteran",
+            "default": "decline"
+          },
+          "disability": {
+            "type": "string",
+            "enum": ["yes", "no", "decline"],
+            "title": "Disability",
+            "default": "decline"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "EEO"
+      },
+      "EEO-Output": {
+        "properties": {
+          "gender": {
+            "type": "string",
+            "enum": ["male", "female", "non_binary", "decline"],
+            "title": "Gender",
+            "default": "decline"
+          },
+          "race": {
+            "type": "string",
+            "enum": [
+              "american_indian",
+              "asian",
+              "black",
+              "hispanic",
+              "pacific_islander",
+              "white",
+              "two_or_more",
+              "decline"
+            ],
+            "title": "Race",
+            "default": "decline"
+          },
+          "hispanic_latino": {
+            "type": "string",
+            "enum": ["yes", "no", "decline"],
+            "title": "Hispanic Latino",
+            "default": "decline"
+          },
+          "veteran": {
+            "type": "string",
+            "enum": ["not_veteran", "protected_veteran", "decline"],
+            "title": "Veteran",
+            "default": "decline"
+          },
+          "disability": {
+            "type": "string",
+            "enum": ["yes", "no", "decline"],
+            "title": "Disability",
+            "default": "decline"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["gender", "race", "hispanic_latino", "veteran", "disability"],
+        "title": "EEO"
       },
       "Education": {
         "properties": {
@@ -7812,6 +8287,108 @@
         ],
         "title": "Kpis"
       },
+      "Language-Input": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "fluent": {
+            "type": "boolean",
+            "title": "Fluent",
+            "default": true
+          },
+          "native": {
+            "type": "boolean",
+            "title": "Native",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["name"],
+        "title": "Language"
+      },
+      "Language-Output": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "fluent": {
+            "type": "boolean",
+            "title": "Fluent",
+            "default": true
+          },
+          "native": {
+            "type": "boolean",
+            "title": "Native",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["name", "fluent", "native"],
+        "title": "Language"
+      },
+      "LegalName-Input": {
+        "properties": {
+          "first": {
+            "type": "string",
+            "minLength": 1,
+            "title": "First"
+          },
+          "middle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Middle"
+          },
+          "last": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Last"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["first", "last"],
+        "title": "LegalName"
+      },
+      "LegalName-Output": {
+        "properties": {
+          "first": {
+            "type": "string",
+            "minLength": 1,
+            "title": "First"
+          },
+          "middle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Middle"
+          },
+          "last": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Last"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["first", "middle", "last"],
+        "title": "LegalName"
+      },
       "Link": {
         "properties": {
           "label": {
@@ -7850,6 +8427,87 @@
         "type": "object",
         "required": ["draft_id", "contact", "body", "note_fits"],
         "title": "LinkedInDraft"
+      },
+      "Links-Input": {
+        "properties": {
+          "linkedin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedin"
+          },
+          "github": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github"
+          },
+          "portfolio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Links"
+      },
+      "Links-Output": {
+        "properties": {
+          "linkedin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedin"
+          },
+          "github": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github"
+          },
+          "portfolio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["linkedin", "github", "portfolio"],
+        "title": "Links"
       },
       "ListingDescription": {
         "properties": {
@@ -7983,6 +8641,34 @@
         "type": "object",
         "required": ["url"],
         "title": "MatchRequest"
+      },
+      "OnboardingOut": {
+        "properties": {
+          "resume": {
+            "type": "boolean",
+            "title": "Resume"
+          },
+          "profile": {
+            "type": "boolean",
+            "title": "Profile"
+          },
+          "preferences": {
+            "type": "boolean",
+            "title": "Preferences"
+          },
+          "gmail": {
+            "type": "boolean",
+            "title": "Gmail"
+          },
+          "extension": {
+            "type": "boolean",
+            "title": "Extension"
+          }
+        },
+        "type": "object",
+        "required": ["resume", "profile", "preferences", "gmail", "extension"],
+        "title": "OnboardingOut",
+        "description": "Which setup steps are done; a file that is there but invalid counts as not done."
       },
       "OutcomePatch": {
         "properties": {
@@ -9096,6 +9782,386 @@
         ],
         "title": "PreparedFormOut"
       },
+      "Profile-Input": {
+        "properties": {
+          "legal_name": {
+            "$ref": "#/components/schemas/LegalName-Input"
+          },
+          "preferred_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Name"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "phone": {
+            "type": "string",
+            "title": "Phone"
+          },
+          "address": {
+            "$ref": "#/components/schemas/Address-Input"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links-Input",
+            "default": {}
+          },
+          "work_authorization": {
+            "$ref": "#/components/schemas/WorkAuthorization-Input"
+          },
+          "earliest_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earliest Start"
+          },
+          "willing_to_relocate": {
+            "type": "boolean",
+            "title": "Willing To Relocate",
+            "default": false
+          },
+          "salary_expectation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SalaryRange-Input"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "education": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileEducation-Input"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "work_history": {
+            "items": {
+              "$ref": "#/components/schemas/WorkPeriod-Input"
+            },
+            "type": "array",
+            "title": "Work History",
+            "default": []
+          },
+          "languages": {
+            "items": {
+              "$ref": "#/components/schemas/Language-Input"
+            },
+            "type": "array",
+            "title": "Languages",
+            "default": []
+          },
+          "eeo": {
+            "$ref": "#/components/schemas/EEO-Input",
+            "default": {
+              "gender": "decline",
+              "race": "decline",
+              "hispanic_latino": "decline",
+              "veteran": "decline",
+              "disability": "decline"
+            }
+          },
+          "answer_bank": {
+            "items": {
+              "$ref": "#/components/schemas/BankAnswer-Input"
+            },
+            "type": "array",
+            "title": "Answer Bank",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["legal_name", "email", "phone", "address", "work_authorization"],
+        "title": "Profile"
+      },
+      "Profile-Output": {
+        "properties": {
+          "legal_name": {
+            "$ref": "#/components/schemas/LegalName-Output"
+          },
+          "preferred_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Name"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "phone": {
+            "type": "string",
+            "title": "Phone"
+          },
+          "address": {
+            "$ref": "#/components/schemas/Address-Output"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links-Output",
+            "default": {}
+          },
+          "work_authorization": {
+            "$ref": "#/components/schemas/WorkAuthorization-Output"
+          },
+          "earliest_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earliest Start"
+          },
+          "willing_to_relocate": {
+            "type": "boolean",
+            "title": "Willing To Relocate",
+            "default": false
+          },
+          "salary_expectation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SalaryRange-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "education": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileEducation-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "work_history": {
+            "items": {
+              "$ref": "#/components/schemas/WorkPeriod-Output"
+            },
+            "type": "array",
+            "title": "Work History",
+            "default": []
+          },
+          "languages": {
+            "items": {
+              "$ref": "#/components/schemas/Language-Output"
+            },
+            "type": "array",
+            "title": "Languages",
+            "default": []
+          },
+          "eeo": {
+            "$ref": "#/components/schemas/EEO-Output",
+            "default": {
+              "gender": "decline",
+              "race": "decline",
+              "hispanic_latino": "decline",
+              "veteran": "decline",
+              "disability": "decline"
+            }
+          },
+          "answer_bank": {
+            "items": {
+              "$ref": "#/components/schemas/BankAnswer-Output"
+            },
+            "type": "array",
+            "title": "Answer Bank",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "legal_name",
+          "preferred_name",
+          "email",
+          "phone",
+          "address",
+          "links",
+          "work_authorization",
+          "earliest_start",
+          "willing_to_relocate",
+          "salary_expectation",
+          "education",
+          "work_history",
+          "languages",
+          "eeo",
+          "answer_bank"
+        ],
+        "title": "Profile"
+      },
+      "ProfileEducation-Input": {
+        "properties": {
+          "school": {
+            "type": "string",
+            "title": "School"
+          },
+          "degree": {
+            "type": "string",
+            "title": "Degree"
+          },
+          "major": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Major"
+          },
+          "gpa": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpa"
+          },
+          "gpa_only_when_required": {
+            "type": "boolean",
+            "title": "Gpa Only When Required",
+            "default": false
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "graduation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graduation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["school", "degree"],
+        "title": "ProfileEducation"
+      },
+      "ProfileEducation-Output": {
+        "properties": {
+          "school": {
+            "type": "string",
+            "title": "School"
+          },
+          "degree": {
+            "type": "string",
+            "title": "Degree"
+          },
+          "major": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Major"
+          },
+          "gpa": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpa"
+          },
+          "gpa_only_when_required": {
+            "type": "boolean",
+            "title": "Gpa Only When Required",
+            "default": false
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "graduation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graduation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "school",
+          "degree",
+          "major",
+          "gpa",
+          "gpa_only_when_required",
+          "start",
+          "graduation"
+        ],
+        "title": "ProfileEducation"
+      },
       "Project": {
         "properties": {
           "id": {
@@ -9873,6 +10939,52 @@
         "type": "string",
         "enum": ["finished", "skipped", "failed"],
         "title": "RunStatus"
+      },
+      "SalaryRange-Input": {
+        "properties": {
+          "min": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Min"
+          },
+          "max": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Max"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "USD"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["min", "max"],
+        "title": "SalaryRange"
+      },
+      "SalaryRange-Output": {
+        "properties": {
+          "min": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Min"
+          },
+          "max": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Max"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "USD"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["min", "max", "currency"],
+        "title": "SalaryRange"
       },
       "SendOutcome": {
         "type": "string",
@@ -10661,6 +11773,158 @@
           "replies"
         ],
         "title": "WeekActivity"
+      },
+      "WorkAuthorization-Input": {
+        "properties": {
+          "authorized_us": {
+            "type": "boolean",
+            "title": "Authorized Us"
+          },
+          "needs_sponsorship_now": {
+            "type": "boolean",
+            "title": "Needs Sponsorship Now"
+          },
+          "needs_sponsorship_future": {
+            "type": "boolean",
+            "title": "Needs Sponsorship Future"
+          },
+          "us_citizen": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Us Citizen"
+          },
+          "clearance": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["none", "willing", "secret", "top_secret"]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clearance"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["authorized_us", "needs_sponsorship_now", "needs_sponsorship_future"],
+        "title": "WorkAuthorization"
+      },
+      "WorkAuthorization-Output": {
+        "properties": {
+          "authorized_us": {
+            "type": "boolean",
+            "title": "Authorized Us"
+          },
+          "needs_sponsorship_now": {
+            "type": "boolean",
+            "title": "Needs Sponsorship Now"
+          },
+          "needs_sponsorship_future": {
+            "type": "boolean",
+            "title": "Needs Sponsorship Future"
+          },
+          "us_citizen": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Us Citizen"
+          },
+          "clearance": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["none", "willing", "secret", "top_secret"]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clearance"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "authorized_us",
+          "needs_sponsorship_now",
+          "needs_sponsorship_future",
+          "us_citizen",
+          "clearance"
+        ],
+        "title": "WorkAuthorization"
+      },
+      "WorkPeriod-Input": {
+        "properties": {
+          "entry": {
+            "type": "string",
+            "title": "Entry"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["entry", "start"],
+        "title": "WorkPeriod",
+        "description": "One stretch at a job on the master resume, for forms that want a From and To per entry:\na summer internship held twice is two."
+      },
+      "WorkPeriod-Output": {
+        "properties": {
+          "entry": {
+            "type": "string",
+            "title": "Entry"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["entry", "start", "end"],
+        "title": "WorkPeriod",
+        "description": "One stretch at a job on the master resume, for forms that want a From and To per entry:\na summer internship held twice is two."
       },
       "Workplace": {
         "type": "string",

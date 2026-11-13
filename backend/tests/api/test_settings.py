@@ -1,5 +1,8 @@
+import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -8,6 +11,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.api.schemas.settings import SettingsOut
+from teky.apply.profile import load_profile
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import OAuthCredential
 from teky.ingest.gmail import LAPSED, PROVIDER
@@ -17,6 +21,7 @@ from teky.redaction import is_secret_key
 from tests.clients import client_with
 
 EXAMPLE = REPO_ROOT / "preferences.example.yaml"
+EXAMPLE_PROFILE = REPO_ROOT / "profile.example.yaml"
 
 
 async def test_preferences(settings: Settings) -> None:
@@ -167,3 +172,153 @@ async def test_settings_report_a_refused_gmail_token(
     assert body["gmail"]["expired"] is True
     assert body["gmail"]["expires_soon"] is False
     assert body["gmail_send_blocker"] == LAPSED
+
+
+def profile_body() -> dict[str, Any]:
+    return load_profile(EXAMPLE_PROFILE).model_dump(mode="json")
+
+
+async def test_profile(settings: Settings) -> None:
+    async with client_with(settings.model_copy(update={"profile_path": EXAMPLE_PROFILE})) as c:
+        resp = await c.get("/api/profile")
+    assert resp.status_code == 200
+    assert resp.json() == profile_body()
+    assert resp.headers["Cache-Control"] == "no-store"
+
+
+async def test_profile_missing(settings: Settings, tmp_path: Path) -> None:
+    missing = tmp_path / "profile.yaml"
+    async with client_with(settings.model_copy(update={"profile_path": missing})) as c:
+        resp = await c.get("/api/profile")
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "profile_missing"
+
+
+async def test_profile_invalid(settings: Settings, tmp_path: Path) -> None:
+    broken = tmp_path / "profile.yaml"
+    broken.write_text("email: x\n")
+    async with client_with(settings.model_copy(update={"profile_path": broken})) as c:
+        resp = await c.get("/api/profile")
+    assert resp.status_code == 500
+    assert resp.json()["code"] == "profile_invalid"
+
+
+async def test_save_profile(settings: Settings, tmp_path: Path) -> None:
+    path = tmp_path / "profile.yaml"
+    body = profile_body() | {"preferred_name": "Jo"}
+    async with client_with(settings.model_copy(update={"profile_path": path})) as c:
+        resp = await c.put("/api/profile", json=body)
+        again = await c.get("/api/profile")
+    assert resp.status_code == 200
+    assert resp.json() == body
+    assert resp.headers["Cache-Control"] == "no-store"
+    assert again.json() == body
+    assert load_profile(path).preferred_name == "Jo"
+
+
+async def test_save_profile_declining_every_eeo_question(
+    settings: Settings, tmp_path: Path
+) -> None:
+    path = tmp_path / "profile.yaml"
+    declined = dict.fromkeys(
+        ["gender", "race", "hispanic_latino", "veteran", "disability"], "decline"
+    )
+    body = profile_body() | {"eeo": declined}
+    async with client_with(settings.model_copy(update={"profile_path": path})) as c:
+        resp = await c.put("/api/profile", json=body)
+    assert resp.status_code == 200
+    assert load_profile(path).eeo.model_dump() == declined
+
+
+async def test_an_invalid_profile_is_not_saved(settings: Settings, tmp_path: Path) -> None:
+    path = tmp_path / "profile.yaml"
+    path.write_bytes(EXAMPLE_PROFILE.read_bytes())
+    body = profile_body()
+    body["legal_name"]["first"] = ""
+    async with client_with(settings.model_copy(update={"profile_path": path})) as c:
+        resp = await c.put("/api/profile", json=body)
+    assert resp.status_code == 422
+    assert "body.legal_name.first" in resp.json()["detail"]
+    assert path.read_bytes() == EXAMPLE_PROFILE.read_bytes()
+
+
+async def test_save_preferences(settings: Settings, tmp_path: Path) -> None:
+    path = tmp_path / "preferences.yaml"
+    body = load_preferences(EXAMPLE).model_dump(mode="json")
+    body["discovery"]["alert_emails"] = False
+    async with client_with(settings.model_copy(update={"preferences_path": path})) as c:
+        resp = await c.put("/api/preferences", json=body)
+        again = await c.get("/api/preferences")
+    assert resp.status_code == 200
+    assert resp.json() == body
+    assert again.json() == body
+    assert load_preferences(path).discovery.alert_emails is False
+
+
+async def test_an_unknown_timezone_is_not_saved(settings: Settings, tmp_path: Path) -> None:
+    path = tmp_path / "preferences.yaml"
+    path.write_bytes(EXAMPLE.read_bytes())
+    body = load_preferences(EXAMPLE).model_dump(mode="json") | {"timezone": "Mars/Olympus"}
+    async with client_with(settings.model_copy(update={"preferences_path": path})) as c:
+        resp = await c.put("/api/preferences", json=body)
+    assert resp.status_code == 422
+    assert "body.timezone" in resp.json()["detail"]
+    assert path.read_bytes() == EXAMPLE.read_bytes()
+
+
+async def test_the_demo_saves_nothing(settings: Settings, tmp_path: Path) -> None:
+    profile, prefs = tmp_path / "profile.yaml", tmp_path / "preferences.yaml"
+    profile.write_bytes(EXAMPLE_PROFILE.read_bytes())
+    prefs.write_bytes(EXAMPLE.read_bytes())
+    demo = settings.model_copy(
+        update={"demo": True, "profile_path": profile, "preferences_path": prefs}
+    )
+    async with client_with(demo) as c:
+        saved_profile = await c.put("/api/profile", json=profile_body())
+        saved_prefs = await c.put(
+            "/api/preferences", json=load_preferences(EXAMPLE).model_dump(mode="json")
+        )
+    assert saved_profile.status_code == 409
+    assert saved_prefs.status_code == 409
+    assert profile.read_bytes() == EXAMPLE_PROFILE.read_bytes()
+    assert prefs.read_bytes() == EXAMPLE.read_bytes()
+
+
+@pytest.mark.parametrize("title", ["a\ud800b", "a\x85b"])
+async def test_text_that_would_not_read_back_is_not_saved(
+    settings: Settings, tmp_path: Path, title: str
+) -> None:
+    path = tmp_path / "preferences.yaml"
+    path.write_bytes(EXAMPLE.read_bytes())
+    body = load_preferences(EXAMPLE).model_dump(mode="json") | {"titles": [title]}
+    async with client_with(settings.model_copy(update={"preferences_path": path})) as c:
+        # Escaped, as a browser sends it; httpx can't encode a lone surrogate itself.
+        resp = await c.put(
+            "/api/preferences",
+            content=json.dumps(body),
+            headers={"Content-Type": "application/json"},
+        )
+        again = await c.get("/api/preferences")
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "unsavable"
+    assert "titles" in resp.json()["detail"]
+    assert path.read_bytes() == EXAMPLE.read_bytes()
+    assert again.status_code == 200
+
+
+async def test_a_failed_write_is_reported(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "preferences.yaml"
+    path.write_bytes(EXAMPLE.read_bytes())
+
+    def boom(*_: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", boom)
+    body = load_preferences(EXAMPLE).model_dump(mode="json")
+    async with client_with(settings.model_copy(update={"preferences_path": path})) as c:
+        resp = await c.put("/api/preferences", json=body)
+    assert resp.status_code == 500
+    assert resp.json()["code"] == "save_failed"
+    assert path.read_bytes() == EXAMPLE.read_bytes()

@@ -8,13 +8,15 @@ from teky.api.deps import SessionDep, SettingsDep
 from teky.api.errors import Conflict, NotFound
 from teky.api.schemas.common import ErrorBody
 from teky.api.schemas.settings import AtsAccountOut, AtsPasswordOut, GmailStatusOut, SettingsOut
-from teky.config import secret_value
+from teky.apply.profile import Profile, load_profile
+from teky.config import Settings, secret_value
 from teky.ingest.tokens import TokenCipher, TokenStoreError
 from teky.preferences import Preferences, PreferencesError, load_preferences
 from teky.services.ats_accounts import list_accounts, reveal_password
 from teky.services.gmail_access import gmail_status
 from teky.services.notifications import gmail_connect_link
 from teky.services.outreach import send_blocker
+from teky.storage.yaml_files import write_yaml
 
 router = APIRouter(tags=["settings"])
 
@@ -28,6 +30,52 @@ router = APIRouter(tags=["settings"])
 )
 def get_preferences(settings: SettingsDep) -> Preferences:
     return load_preferences(settings.preferences_path)
+
+
+# Sync routes, so the file write runs in the threadpool rather than on the event loop.
+@router.put(
+    "/preferences",
+    responses={
+        status.HTTP_409_CONFLICT: {"model": ErrorBody},
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorBody},
+    },
+)
+def put_preferences(settings: SettingsDep, prefs: Preferences) -> Preferences:
+    _refuse_in_demo(settings)
+    write_yaml(settings.preferences_path, prefs)
+    return prefs
+
+
+@router.get(
+    "/profile",
+    responses={
+        status.HTTP_404_NOT_FOUND: {"model": ErrorBody},
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorBody},
+    },
+)
+def get_profile(settings: SettingsDep, response: Response) -> Profile:
+    response.headers["Cache-Control"] = "no-store"
+    return load_profile(settings.profile_path)
+
+
+@router.put(
+    "/profile",
+    responses={
+        status.HTTP_409_CONFLICT: {"model": ErrorBody},
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorBody},
+    },
+)
+def put_profile(settings: SettingsDep, profile: Profile, response: Response) -> Profile:
+    _refuse_in_demo(settings)
+    write_yaml(settings.profile_path, profile)
+    response.headers["Cache-Control"] = "no-store"
+    return profile
+
+
+def _refuse_in_demo(settings: Settings) -> None:
+    # The demo reads the repo's example files, which a save would overwrite.
+    if settings.demo:
+        raise Conflict("the demo can't save changes")
 
 
 @router.get("/settings")

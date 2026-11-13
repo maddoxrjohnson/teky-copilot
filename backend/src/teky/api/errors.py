@@ -26,6 +26,7 @@ from teky.services.outreach import (
     UnacknowledgedWarnings,
 )
 from teky.services.workflow import MissingResume, NotSubmitted, ReviewAlreadyResolved
+from teky.storage.yaml_files import SaveFailed, UnsavableText
 
 _UNIQUE_VIOLATION = "23505"
 _FOREIGN_KEY_VIOLATION = "23503"
@@ -68,6 +69,8 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     CannotDraft: (status.HTTP_409_CONFLICT, "cannot_draft"),
     UnacknowledgedWarnings: (status.HTTP_409_CONFLICT, "unacknowledged_warnings"),
     OutreachError: (status.HTTP_409_CONFLICT, "outreach_error"),
+    UnsavableText: (status.HTTP_422_UNPROCESSABLE_CONTENT, "unsavable"),
+    SaveFailed: (status.HTTP_500_INTERNAL_SERVER_ERROR, "save_failed"),
 }
 
 

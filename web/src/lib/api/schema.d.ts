@@ -696,7 +696,26 @@ export interface paths {
     };
     /** Get Preferences */
     get: operations["get_preferences_api_preferences_get"];
-    put?: never;
+    /** Put Preferences */
+    put: operations["put_preferences_api_preferences_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/profile": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Profile */
+    get: operations["get_profile_api_profile_get"];
+    /** Put Profile */
+    put: operations["put_profile_api_profile_put"];
     post?: never;
     delete?: never;
     options?: never;
@@ -749,6 +768,23 @@ export interface paths {
     put?: never;
     /** Post Ats Password */
     post: operations["post_ats_password_api_settings_ats_accounts__account_id__password_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/onboarding": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Onboarding */
+    get: operations["get_onboarding_api_onboarding_get"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -1173,6 +1209,38 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** Address */
+    "Address-Input": {
+      /** Street */
+      street?: string | null;
+      /** City */
+      city: string;
+      /** State */
+      state: string;
+      /** Zip */
+      zip?: string | null;
+      /**
+       * Country
+       * @default United States
+       */
+      country: string;
+    };
+    /** Address */
+    "Address-Output": {
+      /** Street */
+      street: string | null;
+      /** City */
+      city: string;
+      /** State */
+      state: string;
+      /** Zip */
+      zip: string | null;
+      /**
+       * Country
+       * @default United States
+       */
+      country: string;
+    };
     /** Analytics */
     Analytics: {
       /**
@@ -1461,6 +1529,32 @@ export interface components {
       | "successfactors"
       | "taleo"
       | "oracle";
+    /** BankAnswer */
+    "BankAnswer-Input": {
+      /** Patterns */
+      patterns: string[];
+      /** Answer */
+      answer: string;
+      /**
+       * Kind
+       * @default text
+       * @enum {string}
+       */
+      kind: "text" | "yes_no" | "choice" | "number";
+    };
+    /** BankAnswer */
+    "BankAnswer-Output": {
+      /** Patterns */
+      patterns: string[];
+      /** Answer */
+      answer: string;
+      /**
+       * Kind
+       * @default text
+       * @enum {string}
+       */
+      kind: "text" | "yes_no" | "choice" | "number";
+    };
     /** Blocker */
     Blocker: {
       /** Reason */
@@ -1710,6 +1804,88 @@ export interface components {
        * @default true
        */
       alert_emails: boolean;
+    };
+    /** EEO */
+    "EEO-Input": {
+      /**
+       * Gender
+       * @default decline
+       * @enum {string}
+       */
+      gender: "male" | "female" | "non_binary" | "decline";
+      /**
+       * Race
+       * @default decline
+       * @enum {string}
+       */
+      race:
+        | "american_indian"
+        | "asian"
+        | "black"
+        | "hispanic"
+        | "pacific_islander"
+        | "white"
+        | "two_or_more"
+        | "decline";
+      /**
+       * Hispanic Latino
+       * @default decline
+       * @enum {string}
+       */
+      hispanic_latino: "yes" | "no" | "decline";
+      /**
+       * Veteran
+       * @default decline
+       * @enum {string}
+       */
+      veteran: "not_veteran" | "protected_veteran" | "decline";
+      /**
+       * Disability
+       * @default decline
+       * @enum {string}
+       */
+      disability: "yes" | "no" | "decline";
+    };
+    /** EEO */
+    "EEO-Output": {
+      /**
+       * Gender
+       * @default decline
+       * @enum {string}
+       */
+      gender: "male" | "female" | "non_binary" | "decline";
+      /**
+       * Race
+       * @default decline
+       * @enum {string}
+       */
+      race:
+        | "american_indian"
+        | "asian"
+        | "black"
+        | "hispanic"
+        | "pacific_islander"
+        | "white"
+        | "two_or_more"
+        | "decline";
+      /**
+       * Hispanic Latino
+       * @default decline
+       * @enum {string}
+       */
+      hispanic_latino: "yes" | "no" | "decline";
+      /**
+       * Veteran
+       * @default decline
+       * @enum {string}
+       */
+      veteran: "not_veteran" | "protected_veteran" | "decline";
+      /**
+       * Disability
+       * @default decline
+       * @enum {string}
+       */
+      disability: "yes" | "no" | "decline";
     };
     /** Education */
     Education: {
@@ -2351,6 +2527,54 @@ export interface components {
       /** Outreach Reply Rate */
       outreach_reply_rate: number | null;
     };
+    /** Language */
+    "Language-Input": {
+      /** Name */
+      name: string;
+      /**
+       * Fluent
+       * @default true
+       */
+      fluent: boolean;
+      /**
+       * Native
+       * @default false
+       */
+      native: boolean;
+    };
+    /** Language */
+    "Language-Output": {
+      /** Name */
+      name: string;
+      /**
+       * Fluent
+       * @default true
+       */
+      fluent: boolean;
+      /**
+       * Native
+       * @default false
+       */
+      native: boolean;
+    };
+    /** LegalName */
+    "LegalName-Input": {
+      /** First */
+      first: string;
+      /** Middle */
+      middle?: string | null;
+      /** Last */
+      last: string;
+    };
+    /** LegalName */
+    "LegalName-Output": {
+      /** First */
+      first: string;
+      /** Middle */
+      middle: string | null;
+      /** Last */
+      last: string;
+    };
     /** Link */
     Link: {
       /** Label */
@@ -2370,6 +2594,24 @@ export interface components {
       body: string;
       /** Note Fits */
       note_fits: boolean;
+    };
+    /** Links */
+    "Links-Input": {
+      /** Linkedin */
+      linkedin?: string | null;
+      /** Github */
+      github?: string | null;
+      /** Portfolio */
+      portfolio?: string | null;
+    };
+    /** Links */
+    "Links-Output": {
+      /** Linkedin */
+      linkedin: string | null;
+      /** Github */
+      github: string | null;
+      /** Portfolio */
+      portfolio: string | null;
     };
     /**
      * ListingDescription
@@ -2437,6 +2679,22 @@ export interface components {
       title?: string | null;
       /** Company */
       company?: string | null;
+    };
+    /**
+     * OnboardingOut
+     * @description Which setup steps are done; a file that is there but invalid counts as not done.
+     */
+    OnboardingOut: {
+      /** Resume */
+      resume: boolean;
+      /** Profile */
+      profile: boolean;
+      /** Preferences */
+      preferences: boolean;
+      /** Gmail */
+      gmail: boolean;
+      /** Extension */
+      extension: boolean;
     };
     /** OutcomePatch */
     OutcomePatch: {
@@ -2907,6 +3165,142 @@ export interface components {
       /** Confirmation Text */
       confirmation_text: string | null;
     };
+    /** Profile */
+    "Profile-Input": {
+      legal_name: components["schemas"]["LegalName-Input"];
+      /** Preferred Name */
+      preferred_name?: string | null;
+      /** Email */
+      email: string;
+      /** Phone */
+      phone: string;
+      address: components["schemas"]["Address-Input"];
+      /** @default {} */
+      links: components["schemas"]["Links-Input"];
+      work_authorization: components["schemas"]["WorkAuthorization-Input"];
+      /** Earliest Start */
+      earliest_start?: string | null;
+      /**
+       * Willing To Relocate
+       * @default false
+       */
+      willing_to_relocate: boolean;
+      salary_expectation?: components["schemas"]["SalaryRange-Input"] | null;
+      education?: components["schemas"]["ProfileEducation-Input"] | null;
+      /**
+       * Work History
+       * @default []
+       */
+      work_history: components["schemas"]["WorkPeriod-Input"][];
+      /**
+       * Languages
+       * @default []
+       */
+      languages: components["schemas"]["Language-Input"][];
+      /**
+       * @default {
+       *       "gender": "decline",
+       *       "race": "decline",
+       *       "hispanic_latino": "decline",
+       *       "veteran": "decline",
+       *       "disability": "decline"
+       *     }
+       */
+      eeo: components["schemas"]["EEO-Input"];
+      /**
+       * Answer Bank
+       * @default []
+       */
+      answer_bank: components["schemas"]["BankAnswer-Input"][];
+    };
+    /** Profile */
+    "Profile-Output": {
+      legal_name: components["schemas"]["LegalName-Output"];
+      /** Preferred Name */
+      preferred_name: string | null;
+      /** Email */
+      email: string;
+      /** Phone */
+      phone: string;
+      address: components["schemas"]["Address-Output"];
+      /** @default {} */
+      links: components["schemas"]["Links-Output"];
+      work_authorization: components["schemas"]["WorkAuthorization-Output"];
+      /** Earliest Start */
+      earliest_start: string | null;
+      /**
+       * Willing To Relocate
+       * @default false
+       */
+      willing_to_relocate: boolean;
+      salary_expectation: components["schemas"]["SalaryRange-Output"] | null;
+      education: components["schemas"]["ProfileEducation-Output"] | null;
+      /**
+       * Work History
+       * @default []
+       */
+      work_history: components["schemas"]["WorkPeriod-Output"][];
+      /**
+       * Languages
+       * @default []
+       */
+      languages: components["schemas"]["Language-Output"][];
+      /**
+       * @default {
+       *       "gender": "decline",
+       *       "race": "decline",
+       *       "hispanic_latino": "decline",
+       *       "veteran": "decline",
+       *       "disability": "decline"
+       *     }
+       */
+      eeo: components["schemas"]["EEO-Output"];
+      /**
+       * Answer Bank
+       * @default []
+       */
+      answer_bank: components["schemas"]["BankAnswer-Output"][];
+    };
+    /** ProfileEducation */
+    "ProfileEducation-Input": {
+      /** School */
+      school: string;
+      /** Degree */
+      degree: string;
+      /** Major */
+      major?: string | null;
+      /** Gpa */
+      gpa?: string | null;
+      /**
+       * Gpa Only When Required
+       * @default false
+       */
+      gpa_only_when_required: boolean;
+      /** Start */
+      start?: string | null;
+      /** Graduation */
+      graduation?: string | null;
+    };
+    /** ProfileEducation */
+    "ProfileEducation-Output": {
+      /** School */
+      school: string;
+      /** Degree */
+      degree: string;
+      /** Major */
+      major: string | null;
+      /** Gpa */
+      gpa: string | null;
+      /**
+       * Gpa Only When Required
+       * @default false
+       */
+      gpa_only_when_required: boolean;
+      /** Start */
+      start: string | null;
+      /** Graduation */
+      graduation: string | null;
+    };
     /** Project */
     Project: {
       /** Id */
@@ -3189,6 +3583,30 @@ export interface components {
      * @enum {string}
      */
     RunStatus: "finished" | "skipped" | "failed";
+    /** SalaryRange */
+    "SalaryRange-Input": {
+      /** Min */
+      min: number;
+      /** Max */
+      max: number;
+      /**
+       * Currency
+       * @default USD
+       */
+      currency: string;
+    };
+    /** SalaryRange */
+    "SalaryRange-Output": {
+      /** Min */
+      min: number;
+      /** Max */
+      max: number;
+      /**
+       * Currency
+       * @default USD
+       */
+      currency: string;
+    };
     /**
      * SendOutcome
      * @enum {string}
@@ -3443,6 +3861,64 @@ export interface components {
       outreach_sent: number;
       /** Replies */
       replies: number;
+    };
+    /** WorkAuthorization */
+    "WorkAuthorization-Input": {
+      /** Authorized Us */
+      authorized_us: boolean;
+      /** Needs Sponsorship Now */
+      needs_sponsorship_now: boolean;
+      /** Needs Sponsorship Future */
+      needs_sponsorship_future: boolean;
+      /** Us Citizen */
+      us_citizen?: boolean | null;
+      /** Clearance */
+      clearance?: ("none" | "willing" | "secret" | "top_secret") | null;
+    };
+    /** WorkAuthorization */
+    "WorkAuthorization-Output": {
+      /** Authorized Us */
+      authorized_us: boolean;
+      /** Needs Sponsorship Now */
+      needs_sponsorship_now: boolean;
+      /** Needs Sponsorship Future */
+      needs_sponsorship_future: boolean;
+      /** Us Citizen */
+      us_citizen: boolean | null;
+      /** Clearance */
+      clearance: ("none" | "willing" | "secret" | "top_secret") | null;
+    };
+    /**
+     * WorkPeriod
+     * @description One stretch at a job on the master resume, for forms that want a From and To per entry:
+     *     a summer internship held twice is two.
+     */
+    "WorkPeriod-Input": {
+      /** Entry */
+      entry: string;
+      /**
+       * Start
+       * Format: date
+       */
+      start: string;
+      /** End */
+      end?: string | null;
+    };
+    /**
+     * WorkPeriod
+     * @description One stretch at a job on the master resume, for forms that want a From and To per entry:
+     *     a summer internship held twice is two.
+     */
+    "WorkPeriod-Output": {
+      /** Entry */
+      entry: string;
+      /**
+       * Start
+       * Format: date
+       */
+      start: string;
+      /** End */
+      end: string | null;
     };
     /**
      * Workplace
@@ -5565,6 +6041,182 @@ export interface operations {
       };
     };
   };
+  put_preferences_api_preferences_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Preferences"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Preferences"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_profile_api_profile_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Profile-Output"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  put_profile_api_profile_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Profile-Input"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Profile-Output"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   get_app_settings_api_settings_get: {
     parameters: {
       query?: never;
@@ -5677,6 +6329,53 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AtsPasswordOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_onboarding_api_onboarding_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OnboardingOut"];
         };
       };
       /** @description Not Found */

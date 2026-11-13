@@ -87,3 +87,10 @@ def test_invalid_files_are_rejected(tmp_path: Path, extra: str) -> None:
     path.write_text(MINIMAL + extra)
     with pytest.raises(ProfileError, match="is invalid"):
         load_profile(path)
+
+
+def test_a_file_that_is_not_utf8_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "profile.yaml"
+    path.write_bytes("legal_name:\n  first: André\n".encode("latin-1"))
+    with pytest.raises(ProfileError):
+        load_profile(path)
