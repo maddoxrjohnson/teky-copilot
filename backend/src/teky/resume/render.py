@@ -32,6 +32,7 @@ def render(master: MasterResume, tailored: TailoredResume | None, template: Path
     return env.get_template(template.name).render(
         contact=master.contact,
         education=master.education,
+        education_first=master.education_first,
         experience=experience,
         projects=projects,
         skills=skills,

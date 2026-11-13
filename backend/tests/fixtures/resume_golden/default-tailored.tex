@@ -1,0 +1,79 @@
+\documentclass[letterpaper,11pt]{article}
+
+\usepackage[margin=0.5in]{geometry}
+\usepackage{fontspec}
+\setmainfont{lmroman10-regular.otf}[
+  BoldFont = lmroman10-bold.otf,
+  ItalicFont = lmroman10-italic.otf,
+  BoldItalicFont = lmroman10-bolditalic.otf,
+  Ligatures = {TeX, NoCommon},
+  Kerning = Off,
+]
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\raggedright
+\hyphenpenalty=10000
+\exhyphenpenalty=10000
+
+\titleformat{\section}{\large\bfseries}{}{0pt}{}[\vspace{-4pt}\rule{\textwidth}{0.4pt}]
+\titlespacing*{\section}{0pt}{8pt}{4pt}
+\setlist[itemize]{leftmargin=1.4em, label=\textbullet, topsep=1pt, itemsep=0pt, parsep=1pt}
+
+\newcommand{\entry}[4]{%
+  \textbf{#1}\hfill #2\par
+  \textit{#3}\hfill \textit{#4}\par
+}
+
+\begin{document}
+
+\begin{center}
+  {\LARGE\bfseries Jordan Rivera}\par\vspace{3pt}
+  jordan.rivera@example.com ~\textbar{} (555) 014-2290 ~\textbar{} Columbus, OH ~\textbar{} \href{https://github.com/jordan-rivera-example}{github.com/jordan-rivera-example} ~\textbar{} \href{https://www.linkedin.com/in/jordan-rivera-example}{linkedin.com/in/jordan-rivera-example}
+\end{center}
+
+\section{Education}
+\entry{Northfield State University}{Columbus, OH}{B.S. in Computer Science, Minor in Mathematics \enspace GPA: 3.78/4.00}{Aug 2022 -- May 2026}
+\textit{Coursework:} Algorithms, Operating Systems, Distributed Systems, Database Systems, Machine Learning, Compilers\par
+\vspace{2pt}
+
+\section{Experience}
+\entry{Cobalt Labs}{Chicago, IL}{Software Engineering Intern, Platform}{May 2025 -- Aug 2025}
+\begin{itemize}
+  \item Built a Go rate-limiting service backed by Redis that enforces per-tenant quotas across 40+ internal APIs, cutting noisy-neighbor incidents by 70\%
+  \item Replaced a nightly cron reconciliation job with an event-driven Kafka consumer, cutting billing data staleness from 24 hours to under 2 minutes
+  \item Migrated 12 services from hand-written Kubernetes manifests to a shared Helm chart, removing 3,000 lines of duplicated YAML
+  \item Improved observability by adding OpenTelemetry tracing to the gateway request path and building Grafana dashboards the on-call rotation uses for triage
+\end{itemize}
+\entry{Meridian Health Systems}{Cleveland, OH}{Backend Developer Intern}{May 2024 -- Aug 2024}
+\begin{itemize}
+  \item Cut patient search page load time from 4.1 s to 0.6 s by tuning slow PostgreSQL queries with composite indexes and query rewrites
+  \item Designed REST endpoints in Python and FastAPI for appointment scheduling used by 18 clinics, with p95 latency under 120 ms
+  \item Containerized the legacy Flask admin tool with Docker and set up GitHub Actions CI, shortening release prep from a day to 20 minutes
+\end{itemize}
+\entry{Northfield State University, Systems Lab}{Columbus, OH}{Undergraduate Research Assistant}{Jan 2024 -- May 2026}
+\begin{itemize}
+  \item Benchmarked consensus protocols (Raft, EPaxos) on a 32-node cluster and co-authored a workshop paper on tail latency under partial network partitions
+\end{itemize}
+
+\section{Projects}
+\textbf{TinyKV}\enspace\textbar\enspace \textit{Rust, gRPC}\hfill \href{https://github.com/jordan-rivera-example/tinykv}{github.com/jordan-rivera-example/tinykv}\par
+\begin{itemize}
+  \item Replicated writes across three nodes with Raft over gRPC, sustaining 45k writes per second on a laptop
+  \item Wrote a log-structured key-value store in Rust with a write-ahead log, compaction and crash recovery verified by randomized fault tests
+\end{itemize}
+
+\section{Skills}
+\textbf{Languages:} Go, Python, SQL, Rust\par
+\textbf{Infrastructure:} Kafka, PostgreSQL, Redis, Kubernetes, Docker, Helm\par
+\textbf{Tools:} OpenTelemetry, Grafana, k6, Git, Linux\par
+
+\section{Leadership}
+\begin{itemize}
+  \item Vice President, NSU ACM chapter: organized a 150-person hackathon and weekly interview-prep sessions
+\end{itemize}
+
+\end{document}

@@ -28,7 +28,19 @@ class TailorError(Exception):
     pass
 
 
-Seniority = Literal["intern", "new_grad", "junior", "mid", "senior", "staff", "unknown"]
+Seniority = Literal[
+    "intern",
+    "new_grad",
+    "junior",
+    "mid",
+    "senior",
+    "lead",
+    "staff",
+    "principal",
+    "manager",
+    "director",
+    "unknown",
+]
 
 
 class JobRequirements(Schema):
@@ -95,16 +107,16 @@ You tailor a candidate's resume to one job posting by choosing, ordering and lig
 facts from their master resume, which is below. Every bullet must stay true to its fact.
 
 Choosing and ordering:
-- Return every experience entry and the project entries worth showing for this job, most \
-relevant first, and within each entry its bullets most relevant first. Leave out projects and \
-bullets that don't help. The resume must fit on one page: whole projects and extras are cut \
+- Return every experience entry, plus any project entries worth showing for this job, most \
+relevant first, and within each entry its bullets most relevant first. Leave out bullets and \
+projects that don't help. The resume must fit on one page: whole projects and extras are cut \
 lowest relevance first, then bullets from the bottom of each entry, so rank carefully.
 - Each bullet cites the fact_id of one fact listed under that same entry, and each fact is \
 used at most once.
 - relevance: score each entry and each extra you return from 0 (no use for this job) to 10 \
 (exactly what it screens for), whatever section it sits in.
-- extras: the leadership and other extra items worth showing, by fact_id, most relevant first. \
-They go on the page as written.
+- extras: the certifications, leadership and other extra items worth showing, by fact_id, \
+most relevant first. They go on the page as written.
 - skills: for each category worth showing, its skills most relevant first. Use only the \
 category names and skills listed in the master resume.
 

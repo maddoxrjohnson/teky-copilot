@@ -87,6 +87,8 @@ class MasterResume(Schema):
     projects: list[Project] = []
     skills: dict[str, list[str]] = {}
     extras: dict[str, list[Fact]] = {}
+    # Someone years into a career leads with their jobs; a student leads with their degree.
+    education_first: bool = True
 
     @model_validator(mode="after")
     def _ids_are_unique(self) -> Self:

@@ -29,6 +29,18 @@
   \textit{#3}\hfill \textit{#4}\par
 }
 
+((* macro education_section() *))
+((* if education *))
+\section{Education}
+((* for school in education *))
+\entry{((( school.school )))}{((( school.location )))}{((( school.degree ))) ((* if school.gpa *))\enspace GPA: ((( school.gpa )))((* endif *))}{((* if school.start *))((( school.start ))) -- ((* endif *))((( school.end )))}
+((* if school.coursework *))
+\textit{Coursework:} ((( school.coursework | map(attribute="text") | join(", ") )))\par
+((* endif *))
+\vspace{2pt}
+((* endfor *))
+((* endif *))
+((* endmacro *))
 \begin{document}
 
 \begin{center}
@@ -40,16 +52,8 @@
 
 \end{center}
 
-((* if education *))
-\section{Education}
-((* for school in education *))
-\entry{((( school.school )))}{((( school.location )))}{((( school.degree ))) ((* if school.gpa *))\enspace GPA: ((( school.gpa )))((* endif *))}{((* if school.start *))((( school.start ))) -- ((* endif *))((( school.end )))}
-((* if school.coursework *))
-\textit{Coursework:} ((( school.coursework | map(attribute="text") | join(", ") )))\par
-((* endif *))
-\vspace{2pt}
-((* endfor *))
-((* endif *))
+((* if education_first *))
+((( education_section() | raw )))((* endif *))
 
 ((* if experience *))
 \section{Experience}
@@ -63,6 +67,9 @@
 ((* endfor *))
 ((* endif *))
 
+((* if not education_first *))
+((( education_section() | raw )))
+((* endif *))
 ((* for section in projects | map(attribute="0.section") | unique *))
 \section{((( section )))}
 ((* for project, bullets in projects if project.section == section *))

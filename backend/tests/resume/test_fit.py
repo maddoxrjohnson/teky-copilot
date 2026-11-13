@@ -11,9 +11,10 @@ from teky.resume.fit import (
     next_cut,
     sacrifice_order,
 )
-from teky.resume.models import MasterResume, TailoredResume
+from teky.resume.models import MasterResume, TailoredResume, load_master
 from teky.resume.pdf import extract_text, missing_bullets, page_count
 from teky.resume.render import render
+from tests.resume.canned import EXPERIENCED
 from tests.resume.samples import blank_pdf, full_master, small_master
 
 RELEVANCE = {
@@ -309,3 +310,39 @@ async def test_example_resume_fits_one_page_and_reads_back(
     assert result.tex != untrimmed
     assert missing_bullets(extract_text(result.pdf_path), result.tailored.bullets) == []
     assert compiler.path_for(result.tex) == result.pdf_path
+
+
+async def test_a_resume_with_only_jobs_trims_bullets_and_keeps_every_job(
+    tmp_path: Path, template: Path
+) -> None:
+    master = load_master(EXPERIENCED / "master.yaml")
+
+    result = await ensure_fits_one_page(
+        master, TailoredResume.from_master(master), template, FakeCompiler(tmp_path, capacity=6)
+    )
+
+    assert [e.entry_id for e in result.tailored.entries] == ["northfield", "calder", "pinecrest"]
+    assert result.tailored.extras == []
+    assert result.dropped_sections == ["Certifications"]
+    assert len(result.tailored.bullets) == 6
+
+
+@pytest.mark.tectonic
+@pytest.mark.parametrize("name", ["default.tex.j2", "jake.tex.j2"])
+async def test_an_experienced_resume_fits_one_page_with_experience_first(
+    artifacts_dir: Path, template: Path, name: str
+) -> None:
+    master = load_master(EXPERIENCED / "master.yaml")
+
+    result = await ensure_fits_one_page(
+        master,
+        TailoredResume.from_master(master),
+        template.with_name(name),
+        Compiler(artifacts_dir),
+    )
+
+    text = extract_text(result.pdf_path)
+    assert result.pages == 1
+    assert result.dropped_fact_ids == []
+    assert text.index("Experience") < text.index("Education")
+    assert missing_bullets(text, result.tailored.bullets) == []

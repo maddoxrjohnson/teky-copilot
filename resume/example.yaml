@@ -13,6 +13,9 @@ contact:
     - label: linkedin.com/in/jordan-rivera-example
       url: https://www.linkedin.com/in/jordan-rivera-example
 
+# Set to false once your jobs matter more than your degree: Experience then goes above Education.
+education_first: true
+
 education:
   - school: Northfield State University
     degree: B.S. in Computer Science, Minor in Mathematics

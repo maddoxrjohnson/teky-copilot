@@ -4,10 +4,18 @@ import pytest
 from pypdf import PdfReader
 
 from teky.resume.compiler import CompileError, Compiler
-from teky.resume.models import MasterResume, TailoredBullet, TailoredEntry, TailoredResume
+from teky.resume.models import (
+    MasterResume,
+    TailoredBullet,
+    TailoredEntry,
+    TailoredResume,
+    load_master,
+)
 from teky.resume.pdf import extract_text, missing_bullets
 from teky.resume.render import render
 from teky.resume.structure import TailoringError
+from teky.resume.tailor import to_tailored
+from tests.resume.canned import EXPERIENCED, FIXTURES, draft
 from tests.resume.conftest import JAKE_TEMPLATE
 from tests.resume.samples import full_master, small_master
 
@@ -15,6 +23,39 @@ from tests.resume.samples import full_master, small_master
 def bullets(entry_id: str, *pairs: tuple[str, str]) -> TailoredEntry:
     return TailoredEntry(
         entry_id=entry_id, bullets=[TailoredBullet(fact_id=f, text=t) for f, t in pairs]
+    )
+
+
+# Captured before resumes could put Experience first: the student layout must not move a byte.
+@pytest.mark.parametrize("name", ["default", "jake"])
+@pytest.mark.parametrize("tailored", [False, True])
+def test_the_student_resume_renders_as_it_always_has(
+    master: MasterResume, template: Path, name: str, tailored: bool
+) -> None:
+    tailoring = to_tailored(master, draft(master), None) if tailored else None
+    golden = FIXTURES / "resume_golden" / f"{name}{'-tailored' if tailored else ''}.tex"
+
+    tex = render(master, tailoring, template.with_name(f"{name}.tex.j2"))
+
+    assert tex == golden.read_text()
+
+
+@pytest.mark.parametrize("name", ["default.tex.j2", "jake.tex.j2"])
+def test_experience_can_come_before_education(template: Path, name: str) -> None:
+    master = load_master(EXPERIENCED / "master.yaml")
+    assert not master.education_first
+
+    tex = render(master, None, template.with_name(name))
+    first = render(
+        master.model_copy(update={"education_first": True}), None, template.with_name(name)
+    )
+
+    assert tex.count("\\section{Education}") == tex.count("\\section{Experience}") == 1
+    assert tex.index("\\section{Experience}") < tex.index("\\section{Education}")
+    assert tex.index("\\section{Education}") < tex.index("Skills}")
+    assert first.index("\\section{Education}") < first.index("\\section{Experience}")
+    assert sorted(filter(str.strip, tex.splitlines())) == sorted(
+        filter(str.strip, first.splitlines())
     )
 
 

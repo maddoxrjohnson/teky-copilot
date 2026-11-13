@@ -97,6 +97,25 @@
 %%%%%%  RESUME STARTS HERE  %%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 
+((* macro education_section() *))
+((* if education *))
+
+%-----------EDUCATION-----------
+\section{Education}
+  \resumeSubHeadingListStart
+((* for school in education *))
+    \resumeSubheading
+      {((( school.school )))}{((( school.location )))}
+      {((( school.degree )))((* if school.gpa *)), GPA: ((( school.gpa )))((* endif *))}{((* if school.start *))((( school.start ))) -- ((* endif *))((( school.end )))}
+((* if school.coursework *))
+      \resumeItemListStart
+        \resumeItem{\textbf{Relevant Coursework:} ((( school.coursework | map(attribute="text") | join(", ") )))}
+      \resumeItemListEnd
+((* endif *))
+((* endfor *))
+  \resumeSubHeadingListEnd
+((* endif *))
+((* endmacro *))
 \begin{document}
 
 %----------HEADING----------
@@ -116,23 +135,8 @@
 ((* endfor *))
 \end{center}
 
-((* if education *))
-
-%-----------EDUCATION-----------
-\section{Education}
-  \resumeSubHeadingListStart
-((* for school in education *))
-    \resumeSubheading
-      {((( school.school )))}{((( school.location )))}
-      {((( school.degree )))((* if school.gpa *)), GPA: ((( school.gpa )))((* endif *))}{((* if school.start *))((( school.start ))) -- ((* endif *))((( school.end )))}
-((* if school.coursework *))
-      \resumeItemListStart
-        \resumeItem{\textbf{Relevant Coursework:} ((( school.coursework | map(attribute="text") | join(", ") )))}
-      \resumeItemListEnd
-((* endif *))
-((* endfor *))
-  \resumeSubHeadingListEnd
-((* endif *))
+((* if education_first *))
+((( education_section() | raw )))((* endif *))
 
 ((* if experience *))
 
@@ -154,6 +158,9 @@
   \resumeSubHeadingListEnd
 ((* endif *))
 
+((* if not education_first *))
+((( education_section() | raw )))
+((* endif *))
 ((* for section in projects | map(attribute="0.section") | unique *))
 
 %-----------((( section | upper )))-----------

@@ -2359,6 +2359,11 @@ export interface components {
       extras: {
         [key: string]: components["schemas"]["Fact"][];
       };
+      /**
+       * Education First
+       * @default true
+       */
+      education_first: boolean;
     };
     /** MatchOut */
     MatchOut: {

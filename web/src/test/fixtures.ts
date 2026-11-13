@@ -273,6 +273,7 @@ export function makeMasterResume(overrides: Partial<MasterResume> = {}): MasterR
       links: [],
     },
     education: [],
+    education_first: true,
     experience: [
       {
         id: "exp-acme",

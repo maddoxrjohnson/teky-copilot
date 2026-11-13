@@ -10,6 +10,8 @@ contact:
     - label: linkedin.com/in/morgan-ellis-example
       url: https://www.linkedin.com/in/morgan-ellis-example
 
+education_first: false
+
 education:
   - school: Lakeshore State University
     degree: B.B.A. in Management Information Systems

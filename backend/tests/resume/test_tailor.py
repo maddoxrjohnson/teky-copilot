@@ -5,7 +5,7 @@ import pytest
 
 from teky.llm.base import LLMError
 from teky.llm.fake import FakeLLM
-from teky.resume.models import MasterResume
+from teky.resume.models import MasterResume, load_master
 from teky.resume.render import render
 from teky.resume.structure import ViolationKind
 from teky.resume.tailor import (
@@ -21,6 +21,7 @@ from teky.resume.tailor import (
 from teky.resume.verify import RewriteVerdicts, find_violations
 from tests.resume.canned import (
     COMPANY,
+    EXPERIENCED,
     EXTRAS,
     JOB_DESCRIPTION,
     JOB_TITLE,
@@ -350,3 +351,49 @@ def test_a_copy_that_only_lost_its_backticks_gets_them_back() -> None:
     tailored = to_tailored(master, TailorDraft.model_validate(data), None)
 
     assert tailored.bullets[0].text == "Spawned jobs with `posix_spawn`"
+
+
+@pytest.mark.parametrize("level", ["lead", "principal", "manager", "director"])
+def test_postings_above_senior_keep_their_level(level: str) -> None:
+    requirements = REQUIREMENTS.model_dump() | {"seniority": level}
+
+    assert JobRequirements.model_validate(requirements).seniority == level
+
+
+async def test_a_resume_with_only_jobs_tailors_and_puts_experience_first(template: Path) -> None:
+    master = load_master(EXPERIENCED / "master.yaml")
+    llm = FakeLLM()
+    llm.add(
+        JobRequirements,
+        JobRequirements(
+            must_have=["requirements elicitation", "SQL", "UAT"],
+            nice_to_have=["Power BI", "CBAP"],
+            responsibilities=["Lead requirements for clinical systems"],
+            seniority="lead",
+            keywords=["business analyst", "stakeholder workshops"],
+        ),
+    )
+    llm.add(
+        TailorDraft,
+        TailorDraft.model_validate(
+            {
+                "entries": [
+                    {
+                        "entry_id": job.id,
+                        "relevance": 9 - i,
+                        "bullets": [{"fact_id": f.id, "text": f.text} for f in job.bullets],
+                    }
+                    for i, job in enumerate(master.experience)
+                ],
+                "extras": [{"fact_id": "extra.cbap", "relevance": 8}],
+                "skills": [{"category": c, "items": i} for c, i in master.skills.items()],
+            }
+        ),
+    )
+
+    result = await tailor(llm, master)
+    tex = render(master, result.tailored, template)
+
+    assert (result.attempts, result.violations) == (1, [])
+    assert [e.entry_id for e in result.tailored.entries] == ["northfield", "calder", "pinecrest"]
+    assert tex.index("\\section{Experience}") < tex.index("\\section{Education}")
