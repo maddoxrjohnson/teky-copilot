@@ -3194,6 +3194,8 @@ export interface components {
       gmail_alert_label: string;
       /** Alert Emails */
       alert_emails: boolean | null;
+      /** Gmail Ats Senders Only */
+      gmail_ats_senders_only: boolean;
       /** Gmail Lookback Days */
       gmail_lookback_days: number;
       /** Ingest Interval Minutes */

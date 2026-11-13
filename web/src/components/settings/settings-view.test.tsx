@@ -133,6 +133,23 @@ describe("SettingsView", () => {
     expect(field("Job-alert emails")).toHaveTextContent("Off");
   });
 
+  it("says which mail Teky searches", async () => {
+    server.use(mockApi.get("/api/settings", () => makeAppSettings()));
+    const { unmount } = renderWithProviders(<SettingsView />);
+    expect(await screen.findByRole("heading", { name: "Gmail" })).toBeInTheDocument();
+    expect(field("Mail Teky searches")).toHaveTextContent("Whole inbox, for application mail");
+    unmount();
+
+    server.use(
+      mockApi.get("/api/settings", () => makeAppSettings({ gmail_ats_senders_only: true })),
+    );
+    renderWithProviders(<SettingsView />);
+    expect(await screen.findByRole("heading", { name: "Gmail" })).toBeInTheDocument();
+    expect(field("Mail Teky searches")).toHaveTextContent(
+      "Job-application senders and companies you applied to",
+    );
+  });
+
   it("leaves the job-alert line out when the preferences can't be read", async () => {
     server.use(mockApi.get("/api/settings", () => makeAppSettings({ alert_emails: null })));
     renderWithProviders(<SettingsView />);

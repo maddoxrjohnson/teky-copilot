@@ -37,6 +37,9 @@ class SettingsOut(BaseModel):
     gmail_alert_label: str
     # Whether job-alert emails are read, from preferences.yaml; null when it is missing or invalid.
     alert_emails: bool | None
+    # True when application mail is only looked for among mail from ATS senders and companies
+    # applied to; false when the whole inbox is searched for it.
+    gmail_ats_senders_only: bool
     gmail_lookback_days: int
     ingest_interval_minutes: int
     llm_model_smart: str

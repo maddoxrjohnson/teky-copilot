@@ -115,6 +115,9 @@ same platform, such as application updates or messages, is recorded and skipped.
 Teky reads job alerts only from `label:teky-alerts newer_than:14d`. The label name comes from
 `TEKY_GMAIL_ALERT_LABEL` (default `teky-alerts`). Outside the label it only searches mail from the
 last 180 days about applications, by phrases like "thanks for applying" or "other candidates".
+With `TEKY_GMAIL_ATS_SENDERS_ONLY=true` that search is limited to mail from job-application
+senders (Greenhouse, Workday and the like) and from companies you have a submitted application
+with; LinkedIn Easy Apply notices are then not read.
 
 1. In Gmail, paste this into the search bar:
 

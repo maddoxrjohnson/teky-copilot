@@ -71,6 +71,7 @@ async def test_settings_show_no_secrets(settings: Settings) -> None:
         "timezone": load_preferences(EXAMPLE).timezone,
         "gmail_alert_label": keyed.gmail_alert_label,
         "alert_emails": True,
+        "gmail_ats_senders_only": False,
         "gmail_lookback_days": keyed.gmail_lookback_days,
         "ingest_interval_minutes": keyed.ingest_interval_minutes,
         "llm_model_smart": keyed.llm_model_smart,
@@ -112,6 +113,13 @@ async def test_settings_show_alert_emails_switched_off(settings: Settings, tmp_p
     async with client_with(settings.model_copy(update={"preferences_path": prefs})) as c:
         body = (await c.get("/api/settings")).json()
     assert body["alert_emails"] is False
+
+
+@pytest.mark.db
+async def test_settings_show_when_only_application_senders_are_searched(settings: Settings) -> None:
+    async with client_with(settings.model_copy(update={"gmail_ats_senders_only": True})) as c:
+        body = (await c.get("/api/settings")).json()
+    assert body["gmail_ats_senders_only"] is True
 
 
 def test_no_settings_field_is_named_like_a_secret() -> None:

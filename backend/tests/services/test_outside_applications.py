@@ -847,3 +847,220 @@ async def test_a_form_the_user_sent_from_teky_s_window_is_not_counted_again(
 def test_a_label_with_a_space_is_quoted_in_the_search(settings: Settings) -> None:
     spaced = settings.model_copy(update={"gmail_alert_label": "job alerts"})
     assert outside_query(spaced, 30).startswith('newer_than:30d -label:"job alerts" -from:me (')
+
+
+SEARCHED_PHRASES = (
+    '("thank you for applying" OR "thanks for applying" OR "application received" OR '
+    '"received your application" OR "your application was sent" OR "application submitted" OR '
+    '"thank you for your application" OR "submitting your application" OR "interview" OR '
+    '"phone screen" OR "next step" OR "assessment" OR "coding challenge" OR "hackerrank" OR '
+    '"codesignal" OR "other candidates" OR "not moving forward" OR "not be moving forward" OR '
+    '"move forward with" OR "your candidacy" OR "not been selected" OR '
+    '"position has been filled" OR "reviewed your resume" OR "your background" OR "great fit" OR '
+    '"good fit" OR "stay in touch" OR "keep in touch" OR "encourage you to apply" OR '
+    '"apply again")'
+)
+ATS_SENDERS = (
+    "greenhouse-mail.io OR greenhouse.io OR myworkday.com OR myworkdayjobs.com OR iam.ibm.com OR "
+    "ashbyhq.com OR lever.co OR smartrecruiters.com OR icims.com OR successfactors.com OR "
+    "successfactors.eu OR taleo.net OR oraclecloud.com OR eightfold.ai OR jobvite.com OR "
+    "workablemail.com"
+)
+
+
+def whole_inbox(settings: Settings) -> Settings:
+    return settings.model_copy(
+        update={"gmail_alert_label": "teky-alerts", "gmail_ats_senders_only": False}
+    )
+
+
+def senders_only(settings: Settings) -> Settings:
+    return whole_inbox(settings).model_copy(update={"gmail_ats_senders_only": True})
+
+
+def test_the_whole_inbox_search_is_unchanged(settings: Settings) -> None:
+    expected = f"newer_than:30d -label:teky-alerts -from:me {SEARCHED_PHRASES}"
+    assert outside_query(whole_inbox(settings), 30) == expected
+    assert outside_query(whole_inbox(settings), 30, ["acme.example"]) == expected
+
+
+def test_senders_only_searches_mail_from_the_application_senders(settings: Settings) -> None:
+    assert outside_query(senders_only(settings), 30) == (
+        f"newer_than:30d -label:teky-alerts -from:me from:({ATS_SENDERS}) {SEARCHED_PHRASES}"
+    )
+
+
+async def applied(db: AsyncSession, company: str, *, days_ago: int) -> None:
+    app = await make_application(
+        db, await make_job(db, company=company), ApplicationStatus.SUBMITTED
+    )
+    app.submitted_at = NOW - timedelta(days=days_ago)
+    await db.flush()
+
+
+async def test_senders_only_adds_the_companies_applied_to_lately(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    await upsert_company(db, "Acme", domain="acme.example")
+    await upsert_company(db, "Hooli", domain="hooli.example")
+    await upsert_company(db, "Initech", domain="initech.example")
+    await applied(db, "Hooli", days_ago=40)
+    await applied(db, "Acme", days_ago=60)
+    await applied(db, "Acme", days_ago=10)
+    await applied(db, "Globex", days_ago=10)
+    await applied(db, "Initech", days_ago=181)
+    mailbox = FakeMailbox()
+
+    await run(sessions, mailbox, FakeLLM({}), senders_only(settings))
+
+    # Newest application first, each company once; none for Globex, which has no domain.
+    assert mailbox.queries == [
+        "newer_than:180d -label:teky-alerts -from:me "
+        f"from:({ATS_SENDERS} OR acme.example OR hooli.example) {SEARCHED_PHRASES}"
+    ]
+
+
+async def test_senders_only_counts_a_company_only_once_an_application_went_in(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    await upsert_company(db, "Acme", domain="acme.example")
+    await upsert_company(db, "Hooli", domain="hooli.example")
+    await upsert_company(db, "Initech", domain="initech.example")
+    # Teky matched this one by itself; nothing was ever sent.
+    await make_application(db, await make_job(db, company="Acme"), ApplicationStatus.MATCHED)
+    await applied(db, "Hooli", days_ago=5)
+    # Made long before the search reaches back, sent within it.
+    late = await make_application(
+        db, await make_job(db, company="Initech"), ApplicationStatus.SUBMITTED
+    )
+    late.created_at = NOW - timedelta(days=300)
+    late.submitted_at = NOW - timedelta(days=3)
+    await db.flush()
+    mailbox = FakeMailbox()
+
+    await run(sessions, mailbox, FakeLLM({}), senders_only(settings))
+
+    assert mailbox.queries == [
+        "newer_than:180d -label:teky-alerts -from:me "
+        f"from:({ATS_SENDERS} OR initech.example OR hooli.example) {SEARCHED_PHRASES}"
+    ]
+
+
+async def test_the_whole_inbox_search_leaves_the_companies_out(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    await upsert_company(db, "Acme", domain="acme.example")
+    await applied(db, "Acme", days_ago=10)
+    mailbox = FakeMailbox()
+
+    await run(sessions, mailbox, FakeLLM({}), whole_inbox(settings))
+
+    assert mailbox.queries == [f"newer_than:180d -label:teky-alerts -from:me {SEARCHED_PHRASES}"]
+
+
+@pytest.mark.parametrize(
+    "domain",
+    [
+        "acme.example OR me",
+        'acme".example',
+        "acme.example)",
+        "(acme.example",
+        "-acme.example",
+        "acme_co.example",
+        "acme.example\n",
+        "\u212aacme.example",
+        "",
+    ],
+)
+def test_a_domain_that_is_no_plain_hostname_stays_out_of_the_search(
+    settings: Settings, domain: str
+) -> None:
+    query = outside_query(senders_only(settings), 30, [domain, "globex.example"])
+
+    assert query == (
+        "newer_than:30d -label:teky-alerts -from:me "
+        f"from:({ATS_SENDERS} OR globex.example) {SEARCHED_PHRASES}"
+    )
+
+
+def test_senders_only_stops_at_fifty_company_domains(settings: Settings) -> None:
+    domains = [f"company-{n}.example" for n in range(51)]
+
+    query = outside_query(senders_only(settings), 30, domains)
+
+    assert query.count(".example") == 50
+    assert "company-49.example" in query
+    assert "company-50.example" not in query
+
+
+def test_a_domain_left_out_of_the_search_takes_no_place_among_the_fifty(
+    settings: Settings,
+) -> None:
+    domains = ["acme.example OR me", *(f"company-{n}.example" for n in range(50))]
+
+    query = outside_query(senders_only(settings), 30, domains)
+
+    assert query.count(".example") == 50
+    assert "company-49.example" in query
+
+
+# Gmail's from: also finds these: a display name, a longer domain and one that only starts alike.
+@pytest.mark.parametrize(
+    "message",
+    [
+        mail(sender="payroll@other.example", sender_name="ADP.com Payroll"),
+        mail(sender="no-reply@other.example", sender_name="jobs@greenhouse.io"),
+        mail(sender="someone@lever.co.uk"),
+        mail(sender="x@greenhouse.io.other.example"),
+        mail(sender="x@notgreenhouse.io"),
+        mail(sender="greenhouse.io"),
+    ],
+)
+async def test_senders_only_never_shows_the_model_mail_from_any_other_sender(
+    db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    message: MailMessage,
+) -> None:
+    mailbox = FakeMailbox(message)
+    llm = FakeLLM({"ApplicationEmail": [confirmed()]})
+
+    assert await run(sessions, mailbox, llm, senders_only(settings)) == []
+    assert await run(sessions, mailbox, llm, senders_only(settings)) == []
+
+    assert llm.calls == []
+    assert await outside_apps(db) == []
+    # On record as read, so it isn't fetched again every hour.
+    assert mailbox.fetched == ["g1"]
+    seen = await db.scalar(select(IngestedEmail).where(IngestedEmail.gmail_id == "g1"))
+    assert seen is not None
+    assert seen.parsed_count == 0
+
+
+@pytest.mark.parametrize(
+    "sender",
+    ["no-reply@us.greenhouse-mail.io", "careers@acme.example", "talent@mail.acme.example"],
+)
+async def test_senders_only_reads_mail_from_a_searched_sender(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings, sender: str
+) -> None:
+    await upsert_company(db, "Acme", domain="Acme.Example")
+    await applied(db, "Acme", days_ago=10)
+    llm = FakeLLM({"ApplicationEmail": [confirmed()]})
+
+    recorded = await run(sessions, FakeMailbox(mail(sender=sender)), llm, senders_only(settings))
+
+    assert len(llm.calls) == 1
+    assert len(recorded) == 1
+
+
+async def test_the_whole_inbox_search_reads_mail_from_any_sender(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    message = mail(sender="payroll@other.example", sender_name="ADP.com Payroll")
+    llm = FakeLLM({"ApplicationEmail": [confirmed()]})
+
+    recorded = await run(sessions, FakeMailbox(message), llm, whole_inbox(settings))
+
+    assert len(llm.calls) == 1
+    assert len(recorded) == 1

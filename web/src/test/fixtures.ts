@@ -394,6 +394,7 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
     daily_caps: { applications_per_day: 10, outreach_per_day: 5 },
     gmail_alert_label: "teky-alerts",
     alert_emails: true,
+    gmail_ats_senders_only: false,
     gmail_lookback_days: 14,
     ingest_interval_minutes: 30,
     llm_model_smart: "claude-sonnet-5-5",

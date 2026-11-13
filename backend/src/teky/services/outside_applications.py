@@ -5,10 +5,17 @@ company who wrote back, saved as a contact along with any date they asked to hea
 Recorded applications count in the dashboard and keep Teky from applying to the role again by
 itself too soon. Mail about LinkedIn Easy Apply is read like any other; Teky never goes to
 LinkedIn itself.
+
+With TEKY_GMAIL_ATS_SENDERS_ONLY on, only mail from the senders in `ingest.senders` and from
+companies applied to is read. LinkedIn Easy Apply notices are then not read. Mail from a company's
+own address is only found once Teky knows that company's mail domain and has a submitted
+application there. Mail from a listed sender that matches a phrase is still read, whatever it is
+about.
 """
 
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
@@ -26,6 +33,7 @@ from teky.domain.applications import ApplicationOutcome, ApplicationStatus, Inte
 from teky.domain.contacts import contact_key
 from teky.domain.enums import ApplicationChannel, ContactKind, EmailStatus, EntityType, JobSource
 from teky.domain.jobs import JobPosting, normalize_company_name, normalize_text
+from teky.ingest import senders
 from teky.ingest.gmail import Mailbox, quote_label
 from teky.ingest.message import MailMessage
 from teky.llm.base import LLM, LLMError, LLMUnavailable
@@ -77,6 +85,11 @@ MAX_PER_RUN = 50
 # An email that can't be fetched or read stops the run, so nothing after it is read out of order;
 # after this many runs in a row it's taken for one that never will be, and skipped.
 MAX_READ_ATTEMPTS = 5
+# Keeps the senders-only search short; Gmail's limit on the search text is undocumented.
+MAX_COMPANY_DOMAINS = 50
+HOSTNAME = re.compile(
+    r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+", re.ASCII | re.IGNORECASE
+)
 # A confirmation this close to a submit already on the role is most likely about that one:
 # Teky's own submit, or the same application confirmed by the ATS and again by LinkedIn.
 SAME_APPLICATION = timedelta(days=30)
@@ -180,10 +193,45 @@ class Later:
     note: str | None
 
 
-def outside_query(settings: Settings, lookback_days: int) -> str:
+def outside_query(
+    settings: Settings, lookback_days: int, company_domains: Sequence[str] = ()
+) -> str:
     label = quote_label(settings.gmail_alert_label)
     phrases = " OR ".join(f'"{phrase}"' for phrase in PHRASES)
-    return f"newer_than:{lookback_days}d -label:{label} -from:me ({phrases})"
+    if not settings.gmail_ats_senders_only:
+        return f"newer_than:{lookback_days}d -label:{label} -from:me ({phrases})"
+    # An application made outside Teky at a company Teky has never seen is then only found when
+    # its mail comes from an ATS sender.
+    allowed = " OR ".join(searched_senders(company_domains))
+    return f"newer_than:{lookback_days}d -label:{label} -from:me from:({allowed}) ({phrases})"
+
+
+def searched_senders(company_domains: Sequence[str]) -> list[str]:
+    # Only plain hostnames go in, so nothing stored in the database can change what the search
+    # means.
+    companies = list(dict.fromkeys(d.lower() for d in company_domains if HOSTNAME.fullmatch(d)))
+    return list(dict.fromkeys([*senders.APPLICATION_MAIL, *companies[:MAX_COMPANY_DOMAINS]]))
+
+
+def _from_searched(message: MailMessage, allowed: Sequence[str]) -> bool:
+    # Gmail's from: is loose: it also finds a display name, or a longer domain, that holds one of
+    # these. The address itself decides.
+    domain = message.sender_domain if "@" in message.sender else ""
+    return any(domain == sender or domain.endswith(f".{sender}") for sender in allowed)
+
+
+async def applied_company_domains(session: AsyncSession, *, since: datetime) -> list[str]:
+    """The mail domains of companies applied to since then, the newest application first."""
+    # Only applications that went in: Teky makes one for every job it matches, sent or not.
+    rows = await session.scalars(
+        select(Company.domain)
+        .join(Job, Job.company_id == Company.id)
+        .join(Application, Application.job_id == Job.id)
+        .where(Company.domain.is_not(None), Application.submitted_at >= since)
+        .group_by(Company.domain)
+        .order_by(func.max(Application.submitted_at).desc(), Company.domain)
+    )
+    return [domain for domain in rows if domain]
 
 
 async def import_from_email(
@@ -196,7 +244,15 @@ async def import_from_email(
     lookback_days: int = 180,
 ) -> list[uuid.UUID]:
     now = now or datetime.now(UTC)
-    ids = await mailbox.list_message_ids(outside_query(settings, lookback_days))
+    domains: list[str] = []
+    allowed: list[str] | None = None
+    if settings.gmail_ats_senders_only:
+        async with sessionmaker() as session:
+            domains = await applied_company_domains(
+                session, since=now - timedelta(days=lookback_days)
+            )
+        allowed = searched_senders(domains)
+    ids = await mailbox.list_message_ids(outside_query(settings, lookback_days, domains))
     async with sessionmaker() as session:
         seen = set(
             await session.scalars(
@@ -216,7 +272,12 @@ async def import_from_email(
     for gmail_id in [i for i in reversed(ids) if i not in seen][:MAX_PER_RUN]:
         try:
             message = await mailbox.get_message(gmail_id)
-            read = await read_email(message, llm=llm, model=settings.llm_model_fast)
+            if allowed is not None and not _from_searched(message, allowed):
+                # Kept on record like any email with nothing in it, so it isn't fetched again.
+                log.info("outside.other_sender", gmail_id=gmail_id)
+                read = None
+            else:
+                read = await read_email(message, llm=llm, model=settings.llm_model_fast)
         except LLMUnavailable:
             log.warning("outside.llm_unavailable", gmail_id=gmail_id)
             break

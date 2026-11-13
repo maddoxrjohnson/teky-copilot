@@ -150,6 +150,7 @@ function AppSettingsCards() {
         label={s.gmail_alert_label}
         lookback={s.gmail_lookback_days}
         alertEmails={s.alert_emails}
+        sendersOnly={s.gmail_ats_senders_only}
       />
 
       <OutreachCard settings={s} />
@@ -195,11 +196,13 @@ function GmailCard({
   label,
   lookback,
   alertEmails,
+  sendersOnly,
 }: {
   gmail: GmailStatus;
   label: string;
   lookback: number;
   alertEmails: boolean | null;
+  sendersOnly: boolean;
 }) {
   return (
     <Card>
@@ -239,6 +242,11 @@ function GmailCard({
           {alertEmails === null ? null : (
             <Field label="Job-alert emails">{alertEmails ? "On" : "Off"}</Field>
           )}
+          <Field label="Mail Teky searches">
+            {sendersOnly
+              ? "Job-application senders and companies you applied to"
+              : "Whole inbox, for application mail"}
+          </Field>
           <Field label="Gmail label">
             <code>{label}</code>
           </Field>

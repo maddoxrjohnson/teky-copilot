@@ -12,3 +12,24 @@ CONFIRMATIONS = (
     "smartrecruiters.com",
     "myworkday.com",
 )
+
+# Mail about an application: the senders above plus the other applicant tracking systems. No
+# payroll or HR suites, which also send an employer's own mail to its staff.
+APPLICATION_MAIL = tuple(
+    dict.fromkeys(
+        (
+            *GREENHOUSE,
+            *WORKDAY,
+            *IBM,
+            *CONFIRMATIONS,
+            "icims.com",
+            "successfactors.com",
+            "successfactors.eu",
+            "taleo.net",
+            "oraclecloud.com",
+            "eightfold.ai",
+            "jobvite.com",
+            "workablemail.com",
+        )
+    )
+)

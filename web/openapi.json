@@ -9874,6 +9874,10 @@
             ],
             "title": "Alert Emails"
           },
+          "gmail_ats_senders_only": {
+            "type": "boolean",
+            "title": "Gmail Ats Senders Only"
+          },
           "gmail_lookback_days": {
             "type": "integer",
             "title": "Gmail Lookback Days"
@@ -9933,6 +9937,7 @@
           "timezone",
           "gmail_alert_label",
           "alert_emails",
+          "gmail_ats_senders_only",
           "gmail_lookback_days",
           "ingest_interval_minutes",
           "llm_model_smart",
