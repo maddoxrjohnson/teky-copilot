@@ -10027,6 +10027,10 @@
             "type": "string",
             "title": "Token"
           },
+          "connection_code": {
+            "type": "string",
+            "title": "Connection Code"
+          },
           "label": {
             "anyOf": [
               {
@@ -10045,7 +10049,7 @@
           }
         },
         "type": "object",
-        "required": ["id", "token", "label", "created_at"],
+        "required": ["id", "token", "connection_code", "label", "created_at"],
         "title": "PairingCreated"
       },
       "PairingOut": {

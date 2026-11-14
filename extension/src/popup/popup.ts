@@ -1,7 +1,15 @@
-import { Api, ApiError, loadSettings, saveSettings } from "../api";
+import {
+  Api,
+  ApiError,
+  loadSettings,
+  normalizeBaseUrl,
+  parseConnectionCode,
+  saveSettings,
+} from "../api";
 import {
   NOTE_LIMIT,
   type AnswerSheet,
+  type CopilotMe,
   type FormField,
   type JobSent,
   type Match,
@@ -20,6 +28,11 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 const status = $<HTMLSpanElement>("status");
 const settings = $<HTMLDetailsElement>("settings");
+const codeInput = $<HTMLInputElement>("code");
+const connectButton = $<HTMLButtonElement>("connect");
+const gmailNotice = $<HTMLDivElement>("gmail");
+const gmailText = $<HTMLParagraphElement>("gmail-text");
+const gmailLink = $<HTMLAnchorElement>("gmail-connect");
 const baseUrlInput = $<HTMLInputElement>("base-url");
 const reviewLink = $<HTMLAnchorElement>("review-link");
 const tokenInput = $<HTMLInputElement>("token");
@@ -41,6 +54,7 @@ let tab: chrome.tabs.Tab | null = null;
 let queue: QueuedApplication[] = [];
 let drafts: OutreachDraft[] = [];
 let match: Match | null = null;
+let gmail: CopilotMe["gmail"] | null = null;
 // Chosen by refresh() when the page is a sure match; render() selects it once the options exist.
 let preselect: string | null = null;
 // One action at a time: two fills at once would write two applications into one form.
@@ -146,8 +160,40 @@ function render() {
   draftCount.className = draft && !draft.note_fits ? "error" : "muted";
   draftSelect.disabled = running;
   saveButton.disabled = running;
+  connectButton.disabled = running;
+  renderGmail();
   insertButton.disabled = running || !connected || !draft || !onPage();
   sentButton.disabled = running || !connected || !draft;
+}
+
+// Same wording as the dashboard's Gmail banner.
+function renderGmail() {
+  const url = api && gmail?.connect_url ? gmail.connect_url : null;
+  const text = !url
+    ? ""
+    : !gmail?.connected
+      ? "Gmail isn't connected — until you connect it, Teky can't read confirmations and security codes."
+      : gmail.expired
+        ? "Gmail access lapsed — until you reconnect, Teky can't read confirmations and security codes."
+        : gmail.expires_soon
+          ? "Gmail access ends soon — reconnect to keep it working."
+          : "";
+  gmailNotice.hidden = !text;
+  gmailText.textContent = text;
+  gmailLink.textContent = gmail?.connected ? "Reconnect Gmail" : "Connect Gmail";
+  // Only ever links to a page on the Teky the extension is paired with.
+  const ours = !!url && !!api && sameOrigin(url, api.baseUrl);
+  gmailLink.hidden = !ours;
+  if (ours && url) gmailLink.href = url;
+  else gmailLink.removeAttribute("href");
+}
+
+function sameOrigin(url: string, origin: string) {
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return false;
+  }
 }
 
 async function refresh() {
@@ -170,12 +216,14 @@ async function connect() {
   baseUrlInput.value = saved.baseUrl;
   tokenInput.value = saved.token;
   api = null;
+  gmail = null;
   if (!saved.token) {
     settings.open = true;
     return;
   }
-  const candidate = new Api(saved.baseUrl, saved.token);
-  await candidate.me();
+  const candidate = new Api(saved.baseUrl, saved.token, saved.accessId, saved.accessSecret);
+  const me = await candidate.me();
+  gmail = me.gmail ?? null;
   api = candidate;
   await refresh();
 }
@@ -367,10 +415,31 @@ async function markSent() {
   say(`Recorded the note to ${draft.contact.name} as sent.`);
 }
 
+$<HTMLFormElement>("code-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void busy(connectButton, async () => {
+    await saveSettings(parseConnectionCode(codeInput.value));
+    codeInput.value = "";
+    await connect();
+    if (api) settings.open = false;
+    say("Connected to Teky.");
+  });
+});
 $<HTMLFormElement>("settings-form").addEventListener("submit", (event) => {
   event.preventDefault();
   void busy(saveButton, async () => {
-    await saveSettings({ baseUrl: baseUrlInput.value, token: tokenInput.value });
+    const baseUrl = normalizeBaseUrl(baseUrlInput.value);
+    const stored = await loadSettings();
+    // Never send one server's token or Access secret to another; a token typed for the new
+    // address is kept.
+    const same = stored.baseUrl === baseUrl;
+    const token = tokenInput.value.trim();
+    await saveSettings({
+      baseUrl,
+      token: same || token !== stored.token.trim() ? token : "",
+      accessId: same ? stored.accessId : "",
+      accessSecret: same ? stored.accessSecret : "",
+    });
     await connect();
     if (api) settings.open = false;
     say(api ? "Connected to Teky." : "Saved. Paste a pairing token to connect.");

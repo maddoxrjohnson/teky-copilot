@@ -29,6 +29,7 @@ function renderStep(extension: boolean) {
         label: null,
         created_at: "2026-11-13T09:00:00Z",
         token: "one-time-token",
+        connection_code: "eyJ2IjoxfQ",
       };
     }),
   );
@@ -41,9 +42,20 @@ describe("pairing the browser extension", () => {
     const { user } = renderStep(false);
     expect(await screen.findByText(/fills in job applications/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Pair the extension" }));
-    expect(await screen.findByLabelText("Pairing token")).toHaveValue("one-time-token");
+    expect(await screen.findByLabelText("Connection code")).toHaveValue("eyJ2IjoxfQ");
+    expect(screen.getByText("Advanced")).toBeVisible();
     expect(await screen.findByText("Paired")).toBeVisible();
     expect(screen.getByRole("button", { name: "Next" })).toBeVisible();
+  });
+
+  it("links the extension download and says how to install it", async () => {
+    renderStep(false);
+    const link = await screen.findByRole("link", { name: "Download the extension" });
+    expect(link).toHaveAttribute("href", "/teky-copilot.zip");
+    const steps = screen.getByRole("list", { name: "Install steps" });
+    expect(steps).toHaveTextContent("chrome://extensions");
+    expect(steps).toHaveTextContent("Developer mode");
+    expect(steps).toHaveTextContent("Load unpacked");
   });
 
   it("can be skipped, or left to go back", async () => {

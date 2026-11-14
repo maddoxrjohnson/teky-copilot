@@ -49,6 +49,10 @@ class Settings(BaseSettings):
     # Public hostnames a proxy or tunnel forwards here, like teky.example.com; localhost is
     # always accepted.
     allowed_hosts: list[str] = []
+    # A Cloudflare Access service token the extension sends so Access lets it through to a
+    # hosted Teky; both go into the extension's connection code.
+    access_client_id: str | None = None
+    access_client_secret: SecretStr | None = None
     # Off on a hosted Teky where nobody drafts or sends cold email: no outreach crons or
     # suggestions, and the dashboard hides it.
     outreach_enabled: bool = True

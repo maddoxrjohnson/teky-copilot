@@ -3134,6 +3134,8 @@ export interface components {
       id: string;
       /** Token */
       token: string;
+      /** Connection Code */
+      connection_code: string;
       /** Label */
       label: string | null;
       /**

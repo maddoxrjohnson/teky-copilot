@@ -219,7 +219,7 @@ test("settings show the preferences file and running config", async ({ page }) =
   ).toBeVisible();
 });
 
-test("pairing the extension shows its token once", async ({ page }) => {
+test("pairing the extension shows its connection code once", async ({ page }) => {
   await page.goto("/settings");
   // The pairings load on the client, so once they show the form is hydrated and keeps its input.
   // The onboarding spec may have paired one already.
@@ -229,8 +229,8 @@ test("pairing the extension shows its token once", async ({ page }) => {
   await page.getByLabel("Label").fill("e2e browser");
   await page.getByRole("button", { name: "Pair the extension" }).click();
 
-  await expect(page.getByLabel("Pairing token")).not.toHaveValue("");
+  await expect(page.getByLabel("Connection code")).not.toHaveValue("");
   await expect(page.getByRole("list", { name: "Pairings" })).toContainText("e2e browser");
   await page.getByRole("button", { name: "Done" }).click();
-  await expect(page.getByLabel("Pairing token")).toHaveCount(0);
+  await expect(page.getByLabel("Connection code")).toHaveCount(0);
 });

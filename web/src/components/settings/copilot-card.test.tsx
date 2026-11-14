@@ -23,7 +23,7 @@ function pairing(overrides: Partial<CopilotPairing> = {}): CopilotPairing {
 }
 
 describe("CopilotCard", () => {
-  it("pairs a browser and shows the token once", async () => {
+  it("pairs a browser and shows the connection code once", async () => {
     let pairings: CopilotPairing[] = [];
     let sent: unknown;
     server.use(
@@ -34,7 +34,13 @@ describe("CopilotCard", () => {
           sent = await request.json();
           const created = pairing({ label: "Work laptop" });
           pairings = [created];
-          return { id: created.id, token: "tok-secret-123", label: "Work laptop", created_at: NOW };
+          return {
+            id: created.id,
+            token: "tok-secret-123",
+            connection_code: "code-secret-456",
+            label: "Work laptop",
+            created_at: NOW,
+          };
         },
         201,
       ),
@@ -45,21 +51,32 @@ describe("CopilotCard", () => {
     await user.type(screen.getByLabelText("Label"), "Work laptop");
     await user.click(screen.getByRole("button", { name: "Pair the extension" }));
 
-    const token = await screen.findByLabelText("Pairing token");
+    const code = await screen.findByLabelText("Connection code");
+    expect(code).toHaveValue("code-secret-456");
+    expect(code).toHaveAttribute("readonly");
+    // The bare token waits under Advanced, for pairing by hand.
+    const token = screen.getByLabelText("Pairing token");
+    expect(token).not.toBeVisible();
+    await user.click(screen.getByText("Advanced"));
+    expect(token).toBeVisible();
     expect(token).toHaveValue("tok-secret-123");
-    expect(token).toHaveAttribute("readonly");
     expect(sent).toEqual({ label: "Work laptop" });
     const list = await screen.findByRole("list", { name: "Pairings" });
     expect(list).toHaveTextContent("Work laptop");
     expect(list).toHaveTextContent("never used");
     expect(list).not.toHaveTextContent("tok-secret-123");
 
-    await user.click(screen.getByRole("button", { name: "Copy" }));
+    expect(list).not.toHaveTextContent("code-secret-456");
+
+    await user.click(screen.getByRole("button", { name: "Copy connection code" }));
+    expect(await navigator.clipboard.readText()).toBe("code-secret-456");
+    expect(await screen.findByText("Connection code copied")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Copy pairing token" }));
     expect(await navigator.clipboard.readText()).toBe("tok-secret-123");
     expect(await screen.findByText("Token copied")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.queryByLabelText("Pairing token")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Connection code")).not.toBeInTheDocument();
   });
 
   it("revokes a pairing", async () => {

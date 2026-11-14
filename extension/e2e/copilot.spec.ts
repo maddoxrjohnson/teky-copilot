@@ -106,9 +106,11 @@ const test = base.extend<
 test.describe.configure({ mode: "serial" });
 
 async function connect(popup: Page, token: string) {
-  const settings = popup.locator("#settings");
-  if (!(await settings.evaluate((el: HTMLDetailsElement) => el.open))) {
-    await settings.locator("summary").click();
+  for (const id of ["#settings", "#advanced"]) {
+    const details = popup.locator(id);
+    if (!(await details.evaluate((el: HTMLDetailsElement) => el.open))) {
+      await details.locator(":scope > summary").click();
+    }
   }
   await popup.getByLabel("API base URL").fill(API_URL);
   await popup.getByLabel("Pairing token").fill(token);
@@ -139,10 +141,18 @@ test("an unpaired popup asks for a token", async ({ pages }) => {
 
   await expect(popup.locator("#status")).toHaveText("Not connected");
   await expect(popup.getByRole("button", { name: "Fill this form" })).toBeDisabled();
-  await popup.getByLabel("API base URL").fill("https://teky.example.com");
+  const code = Buffer.from(JSON.stringify({ v: 1, url: API_URL, token: "whatever" })).toString(
+    "base64url",
+  );
+  await popup.getByLabel("Connection code").fill(code);
+  await popup.getByRole("button", { name: "Connect" }).click();
+  await expect(popup.locator("#message")).toContainText("rejected the pairing token");
+
+  await popup.locator("#advanced > summary").click();
+  await popup.getByLabel("API base URL").fill("http://teky.example.com");
   await popup.getByLabel("Pairing token").fill("whatever");
   await popup.getByRole("button", { name: "Save" }).click();
-  await expect(popup.locator("#message")).toContainText("has to run on this machine");
+  await expect(popup.locator("#message")).toContainText("https://");
 
   await popup.getByLabel("API base URL").fill(API_URL);
   await popup.getByRole("button", { name: "Save" }).click();

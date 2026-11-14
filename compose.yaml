@@ -74,6 +74,8 @@ services:
   web:
     build:
       context: ./web
+      additional_contexts:
+        extension: ./extension
       # Inlined into the bundle at build time, so it's a build argument, not a runtime variable.
       args:
         NEXT_PUBLIC_API_URL: http://localhost:8000

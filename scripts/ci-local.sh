@@ -102,8 +102,8 @@ while IFS= read -r f; do
     web/package.json | web/pnpm-lock.yaml | web/pnpm-workspace.yaml) note web "$f"; note audit_node "$f" ;;
     web/*) note web "$f" ;;
     extension/e2e/* | extension/playwright.config.ts) note extension "$f"; note e2e "$f" ;;
-    extension/package.json | extension/pnpm-lock.yaml | extension/pnpm-workspace.yaml) note extension "$f"; note audit_node "$f" ;;
-    extension/*) note extension "$f" ;;
+    extension/package.json | extension/pnpm-lock.yaml | extension/pnpm-workspace.yaml) note extension "$f"; note audit_node "$f"; note images "$f" ;;
+    extension/*) note extension "$f"; note images "$f" ;;
     scripts/check-openapi.sh) note openapi "$f" ;;
     scripts/e2e-api.sh) note e2e "$f" ;;
   esac
@@ -297,7 +297,7 @@ fi
 
 if [[ -n "${why[images]:-}" ]]; then
   step "images: backend" docker buildx build --build-context resume=./resume backend
-  step "images: web" docker buildx build web
+  step "images: web" docker buildx build --build-context extension=./extension web
 fi
 
 echo

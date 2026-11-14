@@ -56,6 +56,8 @@ services:
   web:
     build:
       context: ./web
+      additional_contexts:
+        extension: ./extension
       # Inlined into the bundle at build time; the image's default (same origin) needs a proxy.
       args:
         NEXT_PUBLIC_API_URL: http://localhost:8000

@@ -125,3 +125,14 @@ button:disabled {
   overflow: auto;
   margin: 6px 0 2px;
 }
+
+.notice {
+  margin-top: 10px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.notice p {
+  margin: 0 0 6px;
+}

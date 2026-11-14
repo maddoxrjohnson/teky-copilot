@@ -22,6 +22,8 @@ class PairingCreated(BaseModel):
     id: uuid.UUID
     # Shown this once; only its hash is stored.
     token: str
+    # The address, token and any Cloudflare Access keys in one string for the extension.
+    connection_code: str
     label: str | None
     created_at: datetime
 

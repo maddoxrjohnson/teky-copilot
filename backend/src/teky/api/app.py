@@ -34,7 +34,11 @@ LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 
 
 def _cors(
-    app: ASGIApp, origin: str, origin_regex: str | None = None, expose: Sequence[str] = ()
+    app: ASGIApp,
+    origin: str,
+    origin_regex: str | None = None,
+    expose: Sequence[str] = (),
+    headers: Sequence[str] = (),
 ) -> CORSMiddleware:
     return CORSMiddleware(
         app,
@@ -44,7 +48,7 @@ def _cors(
         # bearer token, so credentialed requests stay off.
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", *headers],
         expose_headers=expose,
     )
 
@@ -63,6 +67,9 @@ class SplitCORS:
             settings.web_origin,
             extension_origins(settings.copilot_extension_ids),
             expose=["Content-Disposition"],
+            # Cloudflare Access hands the preflight to us, and the extension's real requests
+            # carry its service token so Access lets them through.
+            headers=["CF-Access-Client-Id", "CF-Access-Client-Secret"],
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:

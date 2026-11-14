@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { Api, fileName, normalizeBaseUrl, toBase64 } from "../src/api";
+import { Api, fileName, normalizeBaseUrl, parseConnectionCode, toBase64 } from "../src/api";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -8,17 +8,84 @@ describe("normalizeBaseUrl", () => {
   it("accepts the API on this machine", () => {
     expect(normalizeBaseUrl("http://localhost:8000/")).toBe("http://localhost:8000");
     expect(normalizeBaseUrl(" http://127.0.0.1:9000/api ")).toBe("http://127.0.0.1:9000");
+    expect(normalizeBaseUrl("http://[::1]:8000")).toBe("http://[::1]:8000");
+  });
+
+  it("accepts a Teky on another machine over https", () => {
+    expect(normalizeBaseUrl("https://teky.example.com/api/")).toBe("https://teky.example.com");
   });
 
   it.each([
     "https://www.linkedin.com",
     "https://app.joinhandshake.com",
     "https://www.indeed.com",
-    "https://teky.example.com",
+    "http://teky.example.com",
+    "http://192.168.1.20:8000",
+    "https://user:pass@teky.example.com",
+    "http://user@localhost:8000",
     "file:///etc/passwd",
     "localhost:8000",
   ])("refuses %s", (url) => {
     expect(() => normalizeBaseUrl(url)).toThrow();
+  });
+
+  it("says to use https for another machine", () => {
+    expect(() => normalizeBaseUrl("http://teky.example.com")).toThrow("https://");
+  });
+});
+
+const encode = (value: unknown, pad = false) => {
+  const code = btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_");
+  return pad ? code : code.replace(/=+$/, "");
+};
+
+describe("parseConnectionCode", () => {
+  const access = { access_id: "id.access", access_secret: "s3cret?>" };
+
+  it.each([false, true])("reads a code with Access credentials (padded: %s)", (pad) => {
+    const code = encode({ v: 1, url: "https://teky.example.com", token: "tok", ...access }, pad);
+    expect(parseConnectionCode(`  ${code}\n`)).toEqual({
+      baseUrl: "https://teky.example.com",
+      token: "tok",
+      accessId: "id.access",
+      accessSecret: "s3cret?>",
+    });
+  });
+
+  it("reads a code without Access credentials", () => {
+    expect(
+      parseConnectionCode(encode({ v: 1, url: "http://localhost:8000/", token: "t" })),
+    ).toEqual({ baseUrl: "http://localhost:8000", token: "t", accessId: "", accessSecret: "" });
+  });
+
+  it.each([
+    ["garbage", "not a code!"],
+    ["not JSON", btoa("hello").replace(/=+$/, "")],
+    ["a JSON list", encode([1])],
+    ["the wrong version", encode({ v: 2, url: "https://teky.example.com", token: "t" })],
+    ["no token", encode({ v: 1, url: "https://teky.example.com" })],
+    ["an empty token", encode({ v: 1, url: "https://teky.example.com", token: "" })],
+    [
+      "one Access field",
+      encode({ v: 1, url: "https://teky.example.com", token: "t", access_id: "id" }),
+    ],
+    [
+      "a non-string Access field",
+      encode({
+        v: 1,
+        url: "https://teky.example.com",
+        token: "t",
+        access_id: "id",
+        access_secret: 1,
+      }),
+    ],
+  ])("refuses %s", (_name, code) => {
+    expect(() => parseConnectionCode(code)).toThrow("connection code");
+  });
+
+  it("says what's wrong with the address in a code for plain http off this machine", () => {
+    const code = encode({ v: 1, url: "http://teky.example.com", token: "t" });
+    expect(() => parseConnectionCode(code)).toThrow("https://");
   });
 });
 
@@ -92,6 +159,35 @@ describe("Api", () => {
       status: 422,
       code: "description_too_short",
     });
+  });
+
+  it("sends Cloudflare Access credentials only when it has both", async () => {
+    const fetch = vi.fn().mockImplementation(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetch);
+    await new Api("https://teky.example.com", "t", "id.access", "s3cret").me();
+    await new Api("https://teky.example.com", "t", "id.access", "").me();
+    await new Api("http://localhost:8000", "t").me();
+
+    const headers = fetch.mock.calls.map(([, init]) => new Headers((init as RequestInit).headers));
+    expect(headers[0]?.get("CF-Access-Client-Id")).toBe("id.access");
+    expect(headers[0]?.get("CF-Access-Client-Secret")).toBe("s3cret");
+    for (const h of headers.slice(1)) {
+      expect(h.get("CF-Access-Client-Id")).toBeNull();
+      expect(h.get("CF-Access-Client-Secret")).toBeNull();
+    }
+  });
+
+  it("never follows a redirect, and says Access turned it away", async () => {
+    const redirected = { ok: false, status: 0, type: "opaqueredirect" } as Response;
+    const fetch = vi.fn().mockResolvedValue(redirected);
+    vi.stubGlobal("fetch", fetch);
+    const api = new Api("https://teky.example.com", "t", "id.access", "wrong");
+
+    await expect(api.me()).rejects.toMatchObject({
+      status: 0,
+      message: expect.stringMatching(/Cloudflare Access.*connection code/s),
+    });
+    expect((fetch.mock.calls[0] as [URL, RequestInit])[1].redirect).toBe("manual");
   });
 
   it("won't follow a resume link off the local API", async () => {

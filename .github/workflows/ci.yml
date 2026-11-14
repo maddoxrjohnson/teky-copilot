@@ -205,6 +205,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: web
+          build-contexts: extension=./extension
           push: false
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web

@@ -11,21 +11,42 @@
       <span id="status" class="status">Not connected</span>
     </header>
 
+    <div id="gmail" class="notice" role="status" hidden>
+      <p id="gmail-text"></p>
+      <a id="gmail-connect" target="_blank" rel="noreferrer" hidden>Reconnect Gmail</a>
+    </div>
+
     <details id="settings">
       <summary>Settings</summary>
-      <form id="settings-form">
-        <label>API base URL <input id="base-url" type="url" required /></label>
+      <form id="code-form">
         <label>
-          Pairing token
+          Connection code
           <input
-            id="token"
+            id="code"
             type="password"
             autocomplete="off"
-            placeholder="Paste from the dashboard"
+            spellcheck="false"
+            placeholder="Paste from Teky"
           />
         </label>
-        <button id="save" type="submit">Save</button>
+        <button id="connect" type="submit">Connect</button>
       </form>
+      <details id="advanced">
+        <summary>Advanced</summary>
+        <form id="settings-form">
+          <label>API base URL <input id="base-url" type="url" required /></label>
+          <label>
+            Pairing token
+            <input
+              id="token"
+              type="password"
+              autocomplete="off"
+              placeholder="Paste from the dashboard"
+            />
+          </label>
+          <button id="save" type="submit">Save</button>
+        </form>
+      </details>
     </details>
 
     <section>

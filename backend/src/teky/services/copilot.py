@@ -5,7 +5,9 @@ fills it from an approved application; the user clicks submit and tells Teky the
 a page to an application uses only the URL and text the extension sends.
 """
 
+import base64
 import hashlib
+import json
 import re
 import secrets
 import uuid
@@ -25,7 +27,7 @@ from teky.apply.answers import map_answers
 from teky.apply.form import FormField
 from teky.apply.profile import load_profile
 from teky.apply.sheet import Answer, AnswerSheet, Documents, JobContext, Unanswered, norm
-from teky.config import Settings
+from teky.config import Settings, secret_value
 from teky.db.models import (
     Application,
     Contact,
@@ -91,6 +93,18 @@ async def create_pairing(session: AsyncSession, label: str | None) -> tuple[Copi
     record_event(session, EntityType.COPILOT_PAIRING, pairing.id, "created", {"label": label})
     await session.flush()
     return pairing, token
+
+
+def connection_code(settings: Settings, token: str) -> str:
+    """Everything the extension needs to reach this Teky, as one string to paste."""
+    parts = urlsplit(settings.public_url)
+    code: dict[str, object] = {"v": 1, "url": f"{parts.scheme}://{parts.netloc}", "token": token}
+    access_id = settings.access_client_id or None
+    access_secret = secret_value(settings.access_client_secret)
+    if access_id and access_secret:
+        code |= {"access_id": access_id, "access_secret": access_secret}
+    raw = json.dumps(code, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
 async def revoke_pairing(session: AsyncSession, pairing: CopilotPairing) -> None:

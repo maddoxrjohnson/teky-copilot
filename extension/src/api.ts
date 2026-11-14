@@ -13,17 +13,21 @@ import type {
   Resume,
   SentListing,
 } from "./types";
+import { isPlatform } from "./page/listing";
 
 export const DEFAULT_BASE_URL = "http://localhost:8000";
 
 export interface Settings {
   baseUrl: string;
   token: string;
+  // A Cloudflare Access service token, for a Teky behind Access on another machine.
+  accessId: string;
+  accessSecret: string;
 }
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-// The extension only ever talks to the Teky API on this machine, never to a job site.
+// Teky on this machine over http, or on another one over https; never a job site.
 export function normalizeBaseUrl(input: string): string {
   let url: URL;
   try {
@@ -34,22 +38,68 @@ export function normalizeBaseUrl(input: string): string {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new Error("The API URL has to start with http:// or https://.");
   }
-  if (!LOOPBACK.has(url.hostname)) {
-    throw new Error("The Teky API has to run on this machine (localhost or 127.0.0.1).");
+  if (url.username || url.password) {
+    throw new Error("Leave the user name and password out of the API URL.");
   }
+  if (url.protocol === "http:" && !LOOPBACK.has(url.hostname)) {
+    throw new Error("Use https:// for a Teky on another machine.");
+  }
+  if (isPlatform(url.href)) throw new Error("That's a job site, not Teky.");
   return url.origin;
 }
 
+const NOT_A_CODE = "That isn't a Teky connection code. Copy it again from Teky.";
+
+// The dashboard's code is base64url JSON: {v: 1, url, token, access_id?, access_secret?}.
+export function parseConnectionCode(code: string): Settings {
+  let data: unknown;
+  try {
+    const b64 = code.trim().replace(/-/g, "+").replace(/_/g, "/");
+    const binary = atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw new Error(NOT_A_CODE);
+  }
+  if (typeof data !== "object" || data === null || Array.isArray(data)) throw new Error(NOT_A_CODE);
+  const { v, url, token, access_id, access_secret } = data as Record<string, unknown>;
+  if (v !== 1 || typeof url !== "string" || typeof token !== "string" || !token.trim()) {
+    throw new Error(NOT_A_CODE);
+  }
+  const noAccess = access_id === undefined && access_secret === undefined;
+  const withAccess =
+    typeof access_id === "string" &&
+    !!access_id &&
+    typeof access_secret === "string" &&
+    !!access_secret;
+  if (!noAccess && !withAccess) throw new Error(NOT_A_CODE);
+  // A bad address keeps its own message: it's a server setting to fix, not a bad copy.
+  return {
+    baseUrl: normalizeBaseUrl(url),
+    token: token.trim(),
+    accessId: withAccess ? access_id : "",
+    accessSecret: withAccess ? access_secret : "",
+  };
+}
+
 export async function loadSettings(): Promise<Settings> {
-  const stored = await chrome.storage.local.get(["baseUrl", "token"]);
+  const stored = await chrome.storage.local.get(["baseUrl", "token", "accessId", "accessSecret"]);
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
   return {
     baseUrl: typeof stored.baseUrl === "string" ? stored.baseUrl : DEFAULT_BASE_URL,
-    token: typeof stored.token === "string" ? stored.token : "",
+    token: text(stored.token),
+    accessId: text(stored.accessId),
+    accessSecret: text(stored.accessSecret),
   };
 }
 
 export async function saveSettings(settings: Settings): Promise<Settings> {
-  const saved = { baseUrl: normalizeBaseUrl(settings.baseUrl), token: settings.token.trim() };
+  const saved: Settings = {
+    baseUrl: normalizeBaseUrl(settings.baseUrl),
+    token: settings.token.trim(),
+    accessId: settings.accessId.trim(),
+    accessSecret: settings.accessSecret.trim(),
+  };
   await chrome.storage.local.set(saved);
   return saved;
 }
@@ -70,6 +120,8 @@ export class Api {
   constructor(
     baseUrl: string,
     private readonly token: string,
+    private readonly accessId = "",
+    private readonly accessSecret = "",
   ) {
     this.baseUrl = normalizeBaseUrl(baseUrl);
   }
@@ -79,12 +131,23 @@ export class Api {
     if (url.origin !== this.baseUrl) throw new Error(`Refusing to call ${url.origin}.`);
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${this.token}`);
+    if (this.accessId && this.accessSecret) {
+      headers.set("CF-Access-Client-Id", this.accessId);
+      headers.set("CF-Access-Client-Secret", this.accessSecret);
+    }
     if (init.body) headers.set("Content-Type", "application/json");
     let response: Response;
     try {
-      response = await fetch(url, { ...init, headers, credentials: "omit" });
+      // A redirect is Access's login page or something moving the token elsewhere; never follow it.
+      response = await fetch(url, { ...init, headers, credentials: "omit", redirect: "manual" });
     } catch {
       throw new ApiError(0, `Can't reach Teky at ${this.baseUrl}. Is it running?`);
+    }
+    if (response.type === "opaqueredirect" || response.status === 0) {
+      throw new ApiError(
+        0,
+        "Cloudflare Access (or the server) turned the extension away. Paste a new connection code from Teky.",
+      );
     }
     if (!response.ok) {
       const { message, code } = await errorBody(response);

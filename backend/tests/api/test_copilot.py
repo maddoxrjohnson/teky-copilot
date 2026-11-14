@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import json
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -48,6 +50,7 @@ from teky.llm.base import LLMUnavailable, Message
 from teky.llm.fake import FakeLLM
 from teky.preferences import load_preferences
 from teky.services.applying import SubmitOutcome, due_for_submit, submit_application
+from teky.services.copilot import connection_code
 from teky.services.events import record_event
 from teky.services.jobs import upsert_company, upsert_job_from_source
 from teky.services.workflow import resolve_review, transition_application
@@ -152,6 +155,61 @@ async def linkedin_draft(
 
 async def event_kinds(db: AsyncSession, entity_id: uuid.UUID) -> list[str]:
     return [e.kind for e in await events_for(db, entity_id)]
+
+
+def decode_code(code: str) -> dict[str, Any]:
+    decoded: dict[str, Any] = json.loads(base64.urlsafe_b64decode(code + "=" * (-len(code) % 4)))
+    return decoded
+
+
+class TestConnectionCode:
+    @pytest.fixture
+    def api_settings(self, settings: Settings) -> Settings:
+        return settings.model_copy(
+            update={
+                "profile_path": FIXTURES / "profile.yaml",
+                "resume_path": MASTER,
+                "public_url": "https://teky.example.com/some/path/",
+                "access_client_id": "id.access",
+                "access_client_secret": SecretStr("not a real secret"),
+            }
+        )
+
+    async def test_the_code_carries_the_address_token_and_access_keys(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        created = (await client.post("/api/copilot/pairings", json={"label": "laptop"})).json()
+
+        code = created["connection_code"]
+        assert "=" not in code
+        assert decode_code(code) == {
+            "v": 1,
+            "url": "https://teky.example.com",
+            "token": created["token"],
+            "access_id": "id.access",
+            "access_secret": "not a real secret",
+        }
+        me = await client.get("/api/copilot/me", headers=auth(decode_code(code)["token"]))
+        assert me.status_code == 200
+
+    @pytest.mark.parametrize(
+        "update",
+        [
+            {},
+            {"access_client_id": "id.access"},
+            {"access_client_secret": SecretStr("not a real secret")},
+            {"access_client_id": "", "access_client_secret": SecretStr("")},
+        ],
+    )
+    def test_access_keys_go_in_only_when_both_are_set(
+        self, settings: Settings, update: dict[str, Any]
+    ) -> None:
+        ours = settings.model_copy(update={"public_url": "http://localhost:8000", **update})
+        assert decode_code(connection_code(ours, "tok")) == {
+            "v": 1,
+            "url": "http://localhost:8000",
+            "token": "tok",
+        }
 
 
 class TestPairing:

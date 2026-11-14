@@ -65,6 +65,29 @@ async def test_cors_lets_the_dashboard_in_and_nobody_else(settings: Settings) ->
     assert "access-control-allow-origin" not in extension.headers
 
 
+async def test_the_extension_may_send_cloudflare_access_headers_on_its_routes(
+    settings: Settings,
+) -> None:
+    preflight = {
+        "Origin": EXTENSION,
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": (
+            "cf-access-client-id,cf-access-client-secret,authorization"
+        ),
+    }
+    async with client_with(settings) as c:
+        extension = await c.options("/api/copilot/me", headers=preflight)
+        dashboard = await c.options(
+            "/api/settings", headers={**preflight, "Origin": settings.web_origin}
+        )
+    assert extension.status_code == 200
+    assert extension.headers["access-control-allow-origin"] == EXTENSION
+    allowed = extension.headers["access-control-allow-headers"].lower()
+    assert "cf-access-client-id" in allowed
+    assert "cf-access-client-secret" in allowed
+    assert dashboard.status_code == 400
+
+
 async def test_cors_allows_only_the_headers_clients_send(settings: Settings) -> None:
     async with client_with(settings) as c:
         resp = await c.options(
