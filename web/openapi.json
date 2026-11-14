@@ -11972,6 +11972,14 @@
             ],
             "title": "Gmail Send Blocker"
           },
+          "handoff_available": {
+            "type": "boolean",
+            "title": "Handoff Available"
+          },
+          "outreach_enabled": {
+            "type": "boolean",
+            "title": "Outreach Enabled"
+          },
           "gmail": {
             "$ref": "#/components/schemas/GmailStatusOut"
           }
@@ -11998,6 +12006,8 @@
           "github_configured",
           "hunter_configured",
           "gmail_send_blocker",
+          "handoff_available",
+          "outreach_enabled",
           "gmail"
         ],
         "title": "SettingsOut",

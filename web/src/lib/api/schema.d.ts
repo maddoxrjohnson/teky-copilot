@@ -3880,6 +3880,10 @@ export interface components {
       hunter_configured: boolean;
       /** Gmail Send Blocker */
       gmail_send_blocker: string | null;
+      /** Handoff Available */
+      handoff_available: boolean;
+      /** Outreach Enabled */
+      outreach_enabled: boolean;
       gmail: components["schemas"]["GmailStatusOut"];
     };
     /** SubmittedOut */

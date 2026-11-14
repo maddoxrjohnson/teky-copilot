@@ -37,6 +37,17 @@ async def test_other_hosts_are_refused(settings: Settings) -> None:
     assert resp.status_code == 400
 
 
+async def test_a_listed_public_hostname_is_let_in(settings: Settings) -> None:
+    hosted = settings.model_copy(update={"allowed_hosts": ["teky.example.com"]})
+    async with client_with(hosted) as c:
+        listed = await c.get("/health", headers={"Host": "teky.example.com"})
+        unlisted = await c.get("/health", headers={"Host": "attacker.example"})
+        local = await c.get("/health", headers={"Host": "localhost:8000"})
+    assert listed.status_code == 200
+    assert unlisted.status_code == 400
+    assert local.status_code == 200
+
+
 async def test_cors_lets_the_dashboard_in_and_nobody_else(settings: Settings) -> None:
     preflight = {"Access-Control-Request-Method": "PATCH"}
     async with client_with(settings) as c:

@@ -419,6 +419,8 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
     github_configured: true,
     hunter_configured: false,
     gmail_send_blocker: null,
+    handoff_available: true,
+    outreach_enabled: true,
     gmail: {
       connected: true,
       connected_at: "2026-10-18T09:00:00Z",

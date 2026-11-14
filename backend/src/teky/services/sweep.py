@@ -25,7 +25,9 @@ async def sweep_applications(
             to_submit = await applying.due_for_submit(session, prefs=prefs)
             to_suggest = (
                 await suggestions.due_for_suggestions(session)
-                if prefs.outreach.auto_suggest and _has_master(settings)
+                if settings.outreach_enabled
+                and prefs.outreach.auto_suggest
+                and _has_master(settings)
                 else []
             )
     for app_id in to_prepare:

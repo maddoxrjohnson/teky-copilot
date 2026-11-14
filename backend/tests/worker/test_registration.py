@@ -2,7 +2,8 @@ import inspect
 import uuid
 
 from teky import queue
-from teky.worker.main import WorkerSettings
+from teky.config import Settings
+from teky.worker.main import WorkerSettings, _cron_jobs
 from tests.fakes import FakeQueue
 
 
@@ -39,8 +40,10 @@ def test_worker_functions_and_their_tries() -> None:
     assert WorkerSettings.keep_result == 0
 
 
-def test_cron_jobs_and_their_tries() -> None:
-    assert {c.name: c.max_tries for c in WorkerSettings.cron_jobs} == {
+def test_cron_jobs_and_their_tries(settings: Settings) -> None:
+    # Built from the test settings, not .env, which turns outreach off on a hosted checkout.
+    jobs = _cron_jobs(settings.model_copy(update={"outreach_enabled": True}))
+    assert {c.name: c.max_tries for c in jobs} == {
         "cron:ingest": 1,
         "cron:sweep_applications": 1,
         "cron:dispatch_notifications": 1,
@@ -54,4 +57,13 @@ def test_cron_jobs_and_their_tries() -> None:
         "cron:poll_adzuna": 1,
         "cron:search_boards": 1,
     }
-    assert len(WorkerSettings.cron_jobs) == 12
+    assert len(jobs) == 12
+
+
+def test_no_outreach_crons_when_outreach_is_off(settings: Settings) -> None:
+    names = {c.name for c in _cron_jobs(settings.model_copy(update={"outreach_enabled": False}))}
+    assert "cron:send_outreach" not in names
+    assert "cron:track_outreach" not in names
+    assert len(names) == 10
+    # Still registered, so a suggestion queued before the switch runs out harmlessly.
+    assert "suggest_outreach" in {f.name for f in WorkerSettings.functions}

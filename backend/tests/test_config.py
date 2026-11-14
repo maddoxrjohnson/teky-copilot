@@ -38,3 +38,15 @@ def test_the_resume_template_is_picked_by_a_repo_relative_path() -> None:
     )
     assert settings.resume_template == REPO_ROOT / "resume/templates/jake.tex.j2"
     assert settings.resume_template.is_file()
+
+
+@pytest.mark.parametrize("host", ["*", " * "])
+def test_allowed_hosts_refuses_a_bare_wildcard(host: str) -> None:
+    # Starlette reads "*" as any Host at all, which would undo the DNS-rebinding guard.
+    with pytest.raises(ValueError, match="allowed_hosts"):
+        Settings(allowed_hosts=[host], _env_file=None)  # type: ignore[call-arg]
+
+
+def test_allowed_hosts_keeps_named_hosts() -> None:
+    settings = Settings(allowed_hosts=["teky.example.com"], _env_file=None)  # type: ignore[call-arg]
+    assert settings.allowed_hosts == ["teky.example.com"]

@@ -16,6 +16,7 @@ from teky.worker import applications as application_jobs
 from teky.worker import main
 from tests.factories import make_application, make_job
 from tests.fakes import FakeQueue
+from tests.resume.samples import small_master, write_master
 
 
 def person(**fields: object) -> Contact:
@@ -115,6 +116,34 @@ async def test_the_sweep_leaves_suggestions_alone_when_turned_off(
     queue = FakeQueue()
     ctx = {
         "settings": settings.model_copy(update={"preferences_path": prefs}),
+        "redis": queue,
+        "sessionmaker": async_sessionmaker(
+            bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+        ),
+    }
+
+    counts = await application_jobs.sweep_applications(ctx)
+
+    assert counts["suggest"] == 0
+    assert f"suggest:{app.id}" not in queue.jobs
+    await db.refresh(app)
+    assert app.outreach_suggested_at is None
+
+
+@pytest.mark.db
+async def test_the_sweep_suggests_nothing_when_outreach_is_off(
+    db: AsyncSession, settings: Settings, tmp_path: Path
+) -> None:
+    app = await make_application(db, status=ApplicationStatus.APPROVED)
+    queue = FakeQueue()
+    ctx = {
+        "settings": settings.model_copy(
+            update={
+                "outreach_enabled": False,
+                "preferences_path": REPO_ROOT / "preferences.example.yaml",
+                "resume_path": write_master(tmp_path / "master.yaml", small_master()),
+            }
+        ),
         "redis": queue,
         "sessionmaker": async_sessionmaker(
             bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"

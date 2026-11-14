@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     # Chrome extension ids allowed to call the copilot API; empty allows any extension, which
     # still needs a pairing token from the dashboard.
     copilot_extension_ids: list[str] = []
+    # Public hostnames a proxy or tunnel forwards here, like teky.example.com; localhost is
+    # always accepted.
+    allowed_hosts: list[str] = []
+    # Off on a hosted Teky where nobody drafts or sends cold email: no outreach crons or
+    # suggestions, and the dashboard hides it.
+    outreach_enabled: bool = True
 
     resume_path: Path = REPO_ROOT / "resume/master.yaml"
     resume_template: Path = REPO_ROOT / "resume/templates/default.tex.j2"
@@ -155,6 +161,15 @@ class Settings(BaseSettings):
         if 60 % minutes:
             raise ValueError("ingest_interval_minutes must divide 60")
         return minutes
+
+    @field_validator("allowed_hosts")
+    @classmethod
+    def _named_hosts_only(cls, hosts: list[str]) -> list[str]:
+        hosts = [h.strip() for h in hosts]
+        # Starlette reads "*" as any Host at all, which would undo the DNS-rebinding guard.
+        if "*" in hosts:
+            raise ValueError("allowed_hosts must name hosts; '*' would accept any Host")
+        return hosts
 
     @model_validator(mode="after")
     def _demo_is_harmless(self) -> "Settings":

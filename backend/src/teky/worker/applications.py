@@ -14,7 +14,6 @@ from teky.apply.adapters import Accounts, adapter_for
 from teky.apply.browser import (
     ApplySession,
     application_session,
-    has_display,
     hide_window,
     open_browser,
     show_window,
@@ -196,7 +195,7 @@ async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
 
 async def handoff_application(ctx: dict[str, Any], application_id: str) -> str:
     settings = ctx["settings"]
-    if settings.demo or not (windows_chrome.available() or has_display()):
+    if not windows_chrome.can_open_window(settings):
         log.info("worker.handoff_skipped", application_id=application_id)
         return "no_window"
 

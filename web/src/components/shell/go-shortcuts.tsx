@@ -1,11 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { isTypingTarget } from "@/lib/keyboard";
 
-import { navItems } from "./nav-items";
+import { useNavItems } from "./nav-items";
 
 const CHORD_TIMEOUT_MS = 1000;
 
@@ -17,26 +17,27 @@ const CHORD_TIMEOUT_MS = 1000;
  */
 export function GoShortcuts() {
   const router = useRouter();
+  const navItems = useNavItems();
+  // Kept outside the effect so a "g" survives the effect rerunning when settings load.
+  const pendingSince = useRef(0);
 
   useEffect(() => {
-    let pendingSince = 0;
-
     function onKeyDown(event: KeyboardEvent) {
       if (event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) return;
 
-      if (pendingSince && Date.now() - pendingSince < CHORD_TIMEOUT_MS) {
-        pendingSince = 0;
+      if (pendingSince.current && Date.now() - pendingSince.current < CHORD_TIMEOUT_MS) {
+        pendingSince.current = 0;
         event.preventDefault();
         const item = navItems.find((i) => i.shortcut === event.key);
         if (item) router.push(item.href);
         return;
       }
-      pendingSince = event.key === "g" ? Date.now() : 0;
+      pendingSince.current = event.key === "g" ? Date.now() : 0;
     }
 
     window.addEventListener("keydown", onKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [router]);
+  }, [router, navItems]);
 
   return null;
 }

@@ -8,6 +8,7 @@ from teky.api.deps import SessionDep, SettingsDep
 from teky.api.errors import Conflict, NotFound
 from teky.api.schemas.common import ErrorBody
 from teky.api.schemas.settings import AtsAccountOut, AtsPasswordOut, GmailStatusOut, SettingsOut
+from teky.apply import windows_chrome
 from teky.apply.profile import Profile, load_profile
 from teky.config import Settings, secret_value
 from teky.ingest.tokens import TokenCipher, TokenStoreError
@@ -97,6 +98,7 @@ async def get_app_settings(session: SessionDep, settings: SettingsDep) -> Settin
         github_configured=_has(settings.github_token),
         hunter_configured=_has(settings.hunter_api_key),
         gmail_send_blocker=await send_blocker(session),
+        handoff_available=windows_chrome.can_open_window(settings),
         gmail=GmailStatusOut(
             connected=gmail.connected,
             connected_at=gmail.connected_at,

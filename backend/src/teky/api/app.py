@@ -28,7 +28,8 @@ from teky.observability.metrics import MetricsMiddleware
 from teky.observability.tracing import configure_tracing, instrument_engine
 from teky.queue import JobQueue
 
-# Teky only ever listens on this machine; any other Host is a DNS-rebinding page.
+# Always accepted, plus TEKY_ALLOWED_HOSTS behind a public hostname; any other Host is a
+# DNS-rebinding page.
 LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 
 
@@ -119,7 +120,7 @@ def create_app(
         extension_ids=settings.copilot_extension_ids,
     )
     app.add_middleware(SplitCORS, settings=settings)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS + settings.allowed_hosts)
     app.add_middleware(SecurityHeaders, web_origin=settings.web_origin)
     app.add_middleware(MetricsMiddleware)
     register_error_handlers(app)

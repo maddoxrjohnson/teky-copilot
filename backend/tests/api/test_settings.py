@@ -11,6 +11,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.api.schemas.settings import SettingsOut
+from teky.apply import windows_chrome
 from teky.apply.profile import load_profile
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import OAuthCredential
@@ -50,7 +51,10 @@ async def test_preferences_invalid(settings: Settings, tmp_path: Path) -> None:
 
 
 @pytest.mark.db
-async def test_settings_show_no_secrets(settings: Settings) -> None:
+async def test_settings_show_no_secrets(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":0")
     keyed = settings.model_copy(
         update={
             "preferences_path": EXAMPLE,
@@ -89,6 +93,8 @@ async def test_settings_show_no_secrets(settings: Settings) -> None:
             "Gmail isn't connected, so outreach email can't be sent; "
             "connect it from Settings in the dashboard"
         ),
+        "handoff_available": True,
+        "outreach_enabled": True,
         "gmail": {
             "connected": False,
             "connected_at": None,
@@ -100,6 +106,28 @@ async def test_settings_show_no_secrets(settings: Settings) -> None:
     }
     assert "secret" not in resp.text
     assert "database_url" not in body
+
+
+@pytest.mark.db
+async def test_settings_say_when_no_window_can_be_opened(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":0")
+    async with client_with(settings.model_copy(update={"demo": True})) as c:
+        assert (await c.get("/api/settings")).json()["handoff_available"] is False
+
+    monkeypatch.delenv("DISPLAY")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(windows_chrome, "available", lambda: False)
+    async with client_with(settings) as c:
+        assert (await c.get("/api/settings")).json()["handoff_available"] is False
+
+
+@pytest.mark.db
+async def test_settings_show_outreach_switched_off(settings: Settings) -> None:
+    async with client_with(settings.model_copy(update={"outreach_enabled": False})) as c:
+        body = (await c.get("/api/settings")).json()
+    assert body["outreach_enabled"] is False
 
 
 @pytest.mark.db

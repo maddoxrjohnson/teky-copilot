@@ -34,6 +34,7 @@ import {
 } from "@/lib/queries/applications";
 import { useEvents } from "@/lib/queries/events";
 import { useJob } from "@/lib/queries/jobs";
+import { useAppSettings } from "@/lib/queries/settings";
 
 import { ApplicationStatusBadge } from "./application-status-badge";
 import { channelLabel } from "./channel";
@@ -90,6 +91,9 @@ function BackToTekyButton({ application }: { application: Application }) {
 
 function HandoffButton({ application }: { application: Application }) {
   const handoff = useHandoffApplication();
+  // On a server there's no screen for the window to open on.
+  const available = useAppSettings().data?.handoff_available ?? true;
+  if (!available) return null;
   return (
     <span className="flex flex-col items-end gap-1">
       <Button
@@ -148,7 +152,8 @@ function Workspace({ application }: { application: Application }) {
   const { title, company_name } = application.job;
   // Sent by the user without Teky, so there's no resume, form or review to show.
   const outside = application.channel === "outside";
-  const people = (
+  const outreach = useAppSettings().data?.outreach_enabled ?? true;
+  const people = outreach && (
     <Section title="People">
       <PeopleSection companyId={application.job.company_id} applicationId={application.id} />
     </Section>

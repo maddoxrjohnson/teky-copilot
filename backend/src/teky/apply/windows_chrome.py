@@ -23,7 +23,8 @@ from pathlib import Path
 import structlog
 from playwright.async_api import Browser, Playwright
 
-from teky.apply.browser import WINDOW, resolver_rules
+from teky.apply.browser import WINDOW, has_display, resolver_rules
+from teky.config import Settings
 
 log = structlog.get_logger()
 
@@ -75,6 +76,13 @@ def chrome_exe() -> Path | None:
 
 def available() -> bool:
     return in_wsl() and chrome_exe() is not None and shutil.which("node.exe") is not None
+
+
+def can_open_window(settings: Settings) -> bool:
+    """Whether a handed-over form can open in a window on the user's screen."""
+    # The display check first: available() reads /proc and searches the Windows PATH, slow
+    # enough to stall the event loop on every settings fetch.
+    return not settings.demo and (has_display() or available())
 
 
 @cache

@@ -149,7 +149,7 @@ async def test_a_hand_off_window_is_sized_by_the_users_screen(
     monkeypatch.setattr(application_jobs.windows_chrome, "windows_chrome", browser)
     monkeypatch.setattr(application_jobs, "async_playwright", browser)
     monkeypatch.setattr(application_jobs, "open_browser", browser)
-    monkeypatch.setattr(application_jobs, "has_display", lambda: True)
+    monkeypatch.setattr(application_jobs.windows_chrome, "has_display", lambda: True)
     monkeypatch.setattr(application_jobs, "application_session", session)
     monkeypatch.setattr(application_jobs, "hide_window", nothing)
     monkeypatch.setattr(application_jobs.applying, "hand_off", hand_off)

@@ -53,6 +53,11 @@ class SettingsOut(BaseModel):
     hunter_configured: bool
     # Why outreach email can't go out right now (Gmail not connected or not allowed to send).
     gmail_send_blocker: str | None
+    # Whether "Finish in a window" can open a form on this machine's screen; false on a server
+    # or in the demo, so the dashboard leaves the button out.
+    handoff_available: bool
+    # False on a hosted Teky: the dashboard hides Outreach and the people on an application.
+    outreach_enabled: bool
     gmail: GmailStatusOut
 
 

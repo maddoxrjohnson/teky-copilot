@@ -215,6 +215,17 @@ describe("ApplicationWorkspace", () => {
     expect(screen.getByRole("button", { name: "Find people" })).toBeEnabled();
   });
 
+  it("shows no people when outreach is off", async () => {
+    const { application } = seed();
+    server.use(mockApi.get("/api/settings", () => makeAppSettings({ outreach_enabled: false })));
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await screen.findByRole("heading", { level: 1, name: "Backend Engineer" });
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "People" })).not.toBeInTheDocument(),
+    );
+  });
+
   it("approves only after confirming", async () => {
     const { application, item } = seed();
     let approvedId: string | undefined;
@@ -494,6 +505,25 @@ describe("ApplicationWorkspace", () => {
 
     await waitFor(() => expect(handedOff).toBe(application.id));
     expect(await screen.findByText("Opening a window on your screen")).toBeInTheDocument();
+  });
+
+  it("offers no window to finish in when Teky can't open one here", async () => {
+    const { application } = seed({
+      status: "needs_human",
+      failure_reason: "a CAPTCHA came up after clicking submit, so it didn't go through",
+    });
+    server.use(
+      mockApi.get("/api/settings", () => makeAppSettings({ handoff_available: false })),
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        makePreparedForm({ application_id: application.id }),
+      ),
+    );
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(await screen.findByRole("button", { name: "Finish in my Chrome" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Finish in a window" })).not.toBeInTheDocument(),
+    );
   });
 
   it("sends a stuck form to the Chrome extension", async () => {

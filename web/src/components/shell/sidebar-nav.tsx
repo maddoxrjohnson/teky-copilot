@@ -5,10 +5,11 @@ import { usePathname } from "next/navigation";
 
 import { cn } from "@/lib/utils";
 
-import { isActive, navItems } from "./nav-items";
+import { isActive, useNavItems } from "./nav-items";
 
 export function SidebarNav({ className }: { className?: string }) {
   const pathname = usePathname();
+  const navItems = useNavItems();
 
   return (
     <nav aria-label="Main" className={className}>

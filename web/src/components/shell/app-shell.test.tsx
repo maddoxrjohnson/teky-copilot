@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { makeAppSettings, makeReviewItem, page } from "@/test/fixtures";
@@ -88,5 +88,24 @@ describe("AppShell", () => {
     await user.click(screen.getByLabelText("Search"));
     await user.keyboard("go");
     expect(navigation.push).not.toHaveBeenCalled();
+  });
+
+  it("shows Outreach in the nav by default", async () => {
+    renderWithProviders(<AppShell>content</AppShell>);
+    expect(await screen.findByRole("link", { name: /pending review/ })).toBeVisible();
+    expect(screen.getAllByRole("link", { name: /Outreach/ }).length).toBeGreaterThan(0);
+  });
+
+  it("leaves Outreach out of the nav and its shortcut when outreach is off", async () => {
+    server.use(mockApi.get("/api/settings", () => makeAppSettings({ outreach_enabled: false })));
+    const { user } = renderWithProviders(<AppShell>content</AppShell>);
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /Outreach/ })).not.toBeInTheDocument(),
+    );
+
+    await user.keyboard("go");
+    expect(navigation.push).not.toHaveBeenCalled();
+    await user.keyboard("gj");
+    expect(navigation.push).toHaveBeenCalledWith("/jobs");
   });
 });
