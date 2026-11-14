@@ -137,3 +137,25 @@ export function StepActions({
     </div>
   );
 }
+
+/** For a step with nothing to save: Next once it's done, otherwise a way past it. */
+export function SkipActions({
+  done,
+  onBack,
+  onNext,
+}: {
+  done: boolean;
+  onBack: () => void;
+  onNext: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t pt-4">
+      <Button type="button" variant="outline" onClick={onBack}>
+        Back
+      </Button>
+      <Button type="button" variant={done ? "default" : "outline"} onClick={onNext}>
+        {done ? "Next" : "Skip for now"}
+      </Button>
+    </div>
+  );
+}

@@ -43,6 +43,7 @@ export function ReviewStep({
     return {
       source: useDraft ? draft : (master.data ?? null),
       warnings: useDraft ? (imported.data?.warnings ?? []) : [],
+      reviewedUpload: useDraft ? (imported.data?.uploaded_at ?? null) : null,
     };
   });
 
@@ -70,7 +71,13 @@ export function ReviewStep({
   }
 
   return (
-    <ReviewForm initial={start.source} warnings={start.warnings} onNext={onNext} onBack={onBack} />
+    <ReviewForm
+      initial={start.source}
+      warnings={start.warnings}
+      reviewedUpload={start.reviewedUpload}
+      onNext={onNext}
+      onBack={onBack}
+    />
   );
 }
 
@@ -103,11 +110,13 @@ function blankToNull(text: string | null | undefined) {
 function ReviewForm({
   initial,
   warnings,
+  reviewedUpload,
   onNext,
   onBack,
 }: {
   initial: MasterResume;
   warnings: string[];
+  reviewedUpload: string | null;
   onNext: () => void;
   onBack: () => void;
 }) {
@@ -141,32 +150,30 @@ function ReviewForm({
     const found = check(resume);
     setErrors(found);
     if (Object.keys(found).length > 0) return;
-    save.mutate(
-      {
-        ...resume,
-        contact: {
-          ...contact,
-          name: contact.name.trim(),
-          email: contact.email.trim(),
-          phone: blankToNull(contact.phone),
-          location: blankToNull(contact.location),
-        },
-        experience: resume.experience.map((job) => ({
-          ...job,
-          org: job.org.trim(),
-          role: job.role.trim(),
-          start: job.start.trim(),
-          end: job.end.trim(),
-        })),
-        education: resume.education.map((school) => ({
-          ...school,
-          school: school.school.trim(),
-          degree: school.degree.trim(),
-          end: school.end.trim(),
-        })),
+    const body: MasterResume = {
+      ...resume,
+      contact: {
+        ...contact,
+        name: contact.name.trim(),
+        email: contact.email.trim(),
+        phone: blankToNull(contact.phone),
+        location: blankToNull(contact.location),
       },
-      { onSuccess: onNext },
-    );
+      experience: resume.experience.map((job) => ({
+        ...job,
+        org: job.org.trim(),
+        role: job.role.trim(),
+        start: job.start.trim(),
+        end: job.end.trim(),
+      })),
+      education: resume.education.map((school) => ({
+        ...school,
+        school: school.school.trim(),
+        degree: school.degree.trim(),
+        end: school.end.trim(),
+      })),
+    };
+    save.mutate({ body, reviewedUpload }, { onSuccess: onNext });
   }
 
   return (

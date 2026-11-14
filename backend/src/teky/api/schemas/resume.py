@@ -33,6 +33,8 @@ class ResumeImportOut(BaseModel):
     master: MasterResume | None = None
     profile: ProfileDraft | None = None
     warnings: list[str] = []
+    # True once the master was saved after this read.
+    confirmed: bool = False
 
     @classmethod
     def of(cls, state: ImportState | None) -> "ResumeImportOut":
@@ -45,4 +47,5 @@ class ResumeImportOut(BaseModel):
             master=state.master,
             profile=state.profile,
             warnings=state.warnings,
+            confirmed=state.confirmed,
         )

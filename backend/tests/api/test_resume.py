@@ -370,7 +370,104 @@ async def test_a_ready_import_carries_its_drafts(resume_dir: Settings) -> None:
     assert MasterResume.model_validate(body["master"]) == master
     assert ProfileDraft.model_validate(body["profile"]) == profile
     assert body["warnings"] == ["Left out Analyst at Globex: it has no bullet points."]
+    assert body["confirmed"] is False
     assert "sha256" not in body
+
+
+def ready_import(settings: Settings, **fields: Any) -> None:
+    state = ImportState(
+        status="ready", sha256="a" * 64, uploaded_at=datetime.now(UTC), master=small_master()
+    )
+    write_yaml(import_state_path(settings), state.model_copy(update=fields))
+
+
+def reviewed(state: ImportState) -> dict[str, str]:
+    return {"reviewed_upload": state.uploaded_at.isoformat()}
+
+
+async def test_saving_the_reviewed_draft_confirms_its_import(resume_dir: Settings) -> None:
+    ready_import(resume_dir)
+    state = read_import_state(resume_dir)
+    assert state is not None
+    async with client_with(resume_dir) as c:
+        resp = await c.put(
+            "/api/resume/master",
+            json=small_master().model_dump(mode="json"),
+            params=reviewed(state),
+        )
+        body = (await c.get("/api/resume/import")).json()
+    assert resp.status_code == 200
+    assert body["confirmed"] is True
+    state = read_import_state(resume_dir)
+    assert state is not None
+    assert (state.status, state.confirmed) == ("ready", True)
+
+
+async def test_saving_without_naming_the_upload_confirms_nothing(resume_dir: Settings) -> None:
+    ready_import(resume_dir)
+    async with client_with(resume_dir) as c:
+        resp = await c.put("/api/resume/master", json=small_master().model_dump(mode="json"))
+    assert resp.status_code == 200
+    state = read_import_state(resume_dir)
+    assert state is not None
+    assert state.confirmed is False
+
+
+async def test_saving_an_older_review_leaves_a_newer_upload_unconfirmed(
+    resume_dir: Settings,
+) -> None:
+    # One tab reviews an upload while another replaces it with a newer one.
+    ready_import(resume_dir)
+    older = read_import_state(resume_dir)
+    assert older is not None
+    ready_import(resume_dir, sha256="b" * 64, uploaded_at=older.uploaded_at + timedelta(minutes=1))
+    async with client_with(resume_dir) as c:
+        await c.put(
+            "/api/resume/master",
+            json=small_master().model_dump(mode="json"),
+            params=reviewed(older),
+        )
+    state = read_import_state(resume_dir)
+    assert state is not None
+    assert (state.sha256, state.confirmed) == ("b" * 64, False)
+
+
+async def test_saving_the_master_leaves_an_unfinished_read_unconfirmed(
+    resume_dir: Settings,
+) -> None:
+    ready_import(resume_dir, status="reading", master=None)
+    state = read_import_state(resume_dir)
+    assert state is not None
+    async with client_with(resume_dir) as c:
+        await c.put(
+            "/api/resume/master",
+            json=small_master().model_dump(mode="json"),
+            params=reviewed(state),
+        )
+    state = read_import_state(resume_dir)
+    assert state is not None
+    assert (state.status, state.confirmed) == ("reading", False)
+
+
+async def test_a_new_upload_needs_confirming_again(resume_dir: Settings) -> None:
+    ready_import(resume_dir, confirmed=True)
+    resp = await upload(resume_dir, text_pdf(RESUME_LINES))
+    assert resp.json()["confirmed"] is False
+    state = read_import_state(resume_dir)
+    assert state is not None
+    assert state.confirmed is False
+
+
+async def test_an_import_saved_before_confirming_existed_still_reads(
+    resume_dir: Settings,
+) -> None:
+    import_state_path(resume_dir).write_text(
+        f"status: failed\nsha256: {'a' * 64}\nuploaded_at: 2026-11-01T00:00:00Z\nerror: nope\n",
+        encoding="utf-8",
+    )
+    async with client_with(resume_dir) as c:
+        body = (await c.get("/api/resume/import")).json()
+    assert (body["status"], body["confirmed"]) == ("failed", False)
 
 
 async def test_saving_the_master_writes_it(resume_dir: Settings) -> None:

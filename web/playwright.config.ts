@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
+import { DATA_DIR } from "./e2e/data-dir";
+
 // Ports of their own, so the suite can run next to a dev stack on 3000 and 8000.
 const API_PORT = 8100;
 const WEB_PORT = 3100;
@@ -35,9 +37,11 @@ export default defineConfig({
           process.env.E2E_DATABASE_URL ?? "postgresql+asyncpg://teky:teky@localhost:5432/teky_e2e",
         TEKY_REDIS_URL: process.env.E2E_REDIS_URL ?? "redis://localhost:6379/15",
         TEKY_WEB_ORIGIN: WEB_URL,
-        TEKY_RESUME_PATH: "resume/example.yaml",
-        TEKY_PREFERENCES_PATH: "preferences.example.yaml",
-        TEKY_PROFILE_PATH: "profile.example.yaml",
+        // A throwaway copy of the example files, which the onboarding spec deletes and restores.
+        E2E_DATA_DIR: DATA_DIR,
+        TEKY_RESUME_PATH: `${DATA_DIR}/resume/master.yaml`,
+        TEKY_PREFERENCES_PATH: `${DATA_DIR}/preferences.yaml`,
+        TEKY_PROFILE_PATH: `${DATA_DIR}/profile.yaml`,
         // Overrides any key in the repo's .env, so the suite never calls the real model.
         TEKY_ANTHROPIC_API_KEY: "",
         TEKY_ARTIFACTS_DIR: "var/e2e",

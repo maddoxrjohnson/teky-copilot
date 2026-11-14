@@ -55,10 +55,19 @@ export function useUploadResume() {
 export function useSaveMasterResume() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: MasterResume) => unwrap(api.PUT("/api/resume/master", { body })),
+    // reviewedUpload: the uploaded_at of the draft this was saved from, which marks it checked.
+    mutationFn: ({ body, reviewedUpload }: { body: MasterResume; reviewedUpload: string | null }) =>
+      unwrap(
+        api.PUT("/api/resume/master", {
+          body,
+          params: { query: reviewedUpload ? { reviewed_upload: reviewedUpload } : {} },
+        }),
+      ),
     onSuccess: (saved) => {
       queryClient.setQueryData(queryKeys.resume.master, saved);
       void queryClient.invalidateQueries({ queryKey: queryKeys.onboarding });
+      // Saving marks the read upload as checked.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.resume.upload });
     },
   });
 }

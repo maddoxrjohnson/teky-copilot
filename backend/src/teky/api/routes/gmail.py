@@ -3,7 +3,7 @@ import hmac
 import json
 import re
 import secrets
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Request, Response, status
 from fastapi.responses import PlainTextResponse, RedirectResponse
@@ -18,10 +18,16 @@ router = APIRouter(prefix="/gmail", tags=["gmail"])
 COOKIE = "teky_gmail_oauth"
 COOKIE_PATH = "/api/gmail"
 STATE_SECONDS = 600
-STALE = "This Gmail sign-in is stale or wasn't started here; start again from Settings."
+STALE = (
+    "This Gmail sign-in is stale or wasn't started here; start again from Settings or the setup "
+    "page."
+)
 DEMO = "the demo doesn't connect to Gmail"
 # Google's error codes, so a crafted link can't put its own words on Teky's page.
 _ERROR_CODE = re.compile(r"[a-z_]{1,40}")
+# Where the browser lands afterwards: the page that started, never one named by the callback.
+ReturnPage = Literal["settings", "onboarding"]
+_PLACE: dict[ReturnPage, str] = {"settings": "Settings", "onboarding": "the setup page"}
 
 _PLAIN = {"content": {"text/plain": {}}, "description": "A plain-text explanation"}
 _RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -42,7 +48,7 @@ def _plain(detail: str, code: int = status.HTTP_400_BAD_REQUEST) -> PlainTextRes
     status_code=status.HTTP_302_FOUND,
     responses=_RESPONSES,
 )
-async def connect_gmail(settings: SettingsDep) -> Response:
+async def connect_gmail(settings: SettingsDep, then: ReturnPage = "settings") -> Response:
     """Send the browser to Google's consent screen."""
     if settings.demo:
         return _plain(DEMO, status.HTTP_409_CONFLICT)
@@ -56,7 +62,9 @@ async def connect_gmail(settings: SettingsDep) -> Response:
     nonce = secrets.token_urlsafe(32)
     # The verifier rides in the encrypted state, so nothing is kept server side between the two
     # requests; the cookie ties the state to the browser that started.
-    state = cipher.encrypt(json.dumps({"nonce": nonce, "verifier": verifier})).decode()
+    state = cipher.encrypt(
+        json.dumps({"nonce": nonce, "verifier": verifier, "then": then})
+    ).decode()
     url, _ = flow.authorization_url(access_type="offline", prompt="consent", state=state)
     resp = RedirectResponse(url, status_code=status.HTTP_302_FOUND)
     resp.set_cookie(
@@ -81,26 +89,28 @@ async def gmail_callback(
     state: str | None = None,
     error: str | None = None,
 ) -> Response:
-    """Where Google sends the browser back; saves the token and returns to Settings."""
+    """Where Google sends the browser back; saves the token and returns to the page that
+    started."""
     if settings.demo:
         return _plain(DEMO, status.HTTP_409_CONFLICT)
     if error is not None:
         shown = f" ({error})" if _ERROR_CODE.fullmatch(error) else ""
+        place = _place(settings, state, request.cookies.get(COOKIE))
         return _plain(
-            f"Google says you didn't give Teky access{shown}; connect again from "
-            "Settings when you're ready."
+            f"Google says you didn't give Teky access{shown}; connect again from {place} when "
+            "you're ready."
         )
     checked = _checked(settings, state, request.cookies.get(COOKIE), code)
     if isinstance(checked, str):
         return _plain(checked)
-    cipher, verifier, code = checked
+    cipher, verifier, then, code = checked
     try:
         credentials = await asyncio.to_thread(finish_web_flow, settings, code, verifier)
     except GmailAuthError as exc:
-        return _plain(f"{exc}; start again from Settings.")
+        return _plain(f"{exc}; start again from {_PLACE[then]}.")
     await save_credentials(session, cipher, credentials, consented=True)
     resp = RedirectResponse(
-        f"{settings.web_origin}/settings?gmail=connected", status_code=status.HTTP_302_FOUND
+        f"{settings.web_origin}/{then}?gmail=connected", status_code=status.HTTP_302_FOUND
     )
     resp.delete_cookie(COOKIE, path=COOKIE_PATH)
     return resp
@@ -108,8 +118,9 @@ async def gmail_callback(
 
 def _checked(
     settings: Settings, state: str | None, nonce: str | None, code: str | None
-) -> tuple[TokenCipher, str, str] | str:
-    """Cipher, PKCE verifier and code for a callback that may go ahead, else why it may not."""
+) -> tuple[TokenCipher, str, ReturnPage, str] | str:
+    """Cipher, PKCE verifier, return page and code for a callback that may go ahead, else why it
+    may not."""
     try:
         cipher = TokenCipher(settings)
     except TokenStoreError as exc:
@@ -117,13 +128,23 @@ def _checked(
     if nonce is None:
         # The cookie belongs to the address that started; Google returns to public_url.
         return f"{STALE} Open Teky at {settings.public_url} if you used another address."
-    verifier = _verifier(cipher, state, nonce)
-    if verifier is None or not code:
+    sealed = _sealed(cipher, state, nonce)
+    if sealed is None or not code:
         return STALE
-    return cipher, verifier, code
+    verifier, then = sealed
+    return cipher, verifier, then, code
 
 
-def _verifier(cipher: TokenCipher, state: str | None, nonce: str) -> str | None:
+def _place(settings: Settings, state: str | None, nonce: str | None) -> str:
+    """Where to start again, by the sealed return page when the state is good."""
+    try:
+        sealed = _sealed(TokenCipher(settings), state, nonce) if nonce is not None else None
+    except TokenStoreError:
+        sealed = None
+    return "Settings or the setup page" if sealed is None else _PLACE[sealed[1]]
+
+
+def _sealed(cipher: TokenCipher, state: str | None, nonce: str) -> tuple[str, ReturnPage] | None:
     if not state:
         return None
     try:
@@ -135,4 +156,8 @@ def _verifier(cipher: TokenCipher, state: str | None, nonce: str) -> str | None:
     expected, verifier = sealed.get("nonce"), sealed.get("verifier")
     if not isinstance(expected, str) or not isinstance(verifier, str):
         return None
-    return verifier if hmac.compare_digest(expected.encode(), nonce.encode()) else None
+    if not hmac.compare_digest(expected.encode(), nonce.encode()):
+        return None
+    # A state sealed before the wizard existed has no return page.
+    then: ReturnPage = "onboarding" if sealed.get("then") == "onboarding" else "settings"
+    return verifier, then

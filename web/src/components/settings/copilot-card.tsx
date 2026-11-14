@@ -1,8 +1,7 @@
 "use client";
 
-import { CopyIcon, PlugIcon } from "lucide-react";
+import { PlugIcon } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
-import { toast } from "sonner";
 
 import { ErrorState } from "@/components/error-state";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +13,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { CopilotPairing, CopilotPairingCreated } from "@/lib/api/types";
 import { timeAgo } from "@/lib/format";
 import { useCopilotPairings, useCreatePairing, useRevokePairing } from "@/lib/queries/copilot";
+
+import { PairingToken } from "./pairing-token";
 
 export function CopilotCard() {
   const pairings = useCopilotPairings();
@@ -61,7 +62,7 @@ export function CopilotCard() {
           </Button>
         </form>
 
-        {created && <NewToken pairing={created} onDone={() => setCreated(null)} />}
+        {created && <PairingToken pairing={created} onDone={() => setCreated(null)} />}
 
         {pairings.isPending ? (
           <div className="space-y-2" aria-busy="true" aria-label="Loading">
@@ -85,45 +86,6 @@ export function CopilotCard() {
         )}
       </CardContent>
     </Card>
-  );
-}
-
-function NewToken({ pairing, onDone }: { pairing: CopilotPairingCreated; onDone: () => void }) {
-  const tokenId = useId();
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(pairing.token);
-      toast.success("Token copied");
-    } catch {
-      toast.error("Couldn’t copy; select the token and copy it yourself");
-    }
-  }
-
-  return (
-    <div role="status" className="space-y-2 rounded-lg border border-sky-500/40 p-3">
-      <Label htmlFor={tokenId}>Pairing token</Label>
-      <div className="flex gap-2">
-        <Input
-          id={tokenId}
-          readOnly
-          value={pairing.token}
-          className="font-mono"
-          onFocus={(event) => event.currentTarget.select()}
-        />
-        <Button type="button" variant="outline" onClick={copy}>
-          <CopyIcon aria-hidden />
-          Copy
-        </Button>
-      </div>
-      <p className="text-muted-foreground text-xs">
-        Paste it into the extension’s settings. Teky only keeps a hash of it, so this is the only
-        time it’s shown.
-      </p>
-      <Button type="button" size="sm" variant="ghost" onClick={onDone}>
-        Done
-      </Button>
-    </div>
   );
 }
 

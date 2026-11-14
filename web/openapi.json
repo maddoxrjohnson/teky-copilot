@@ -2505,50 +2505,70 @@
             }
           },
           "404": {
-            "description": "Not Found",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
-            }
+            },
+            "description": "Not Found"
           },
           "409": {
-            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
-            }
+            },
+            "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
-            }
+            },
+            "description": "Unprocessable Content"
           }
         }
       },
       "put": {
         "tags": ["resume"],
         "summary": "Put Master Resume",
+        "description": "`reviewed_upload` is the uploaded_at of the import this was saved from, if any.",
         "operationId": "put_master_resume_api_resume_master_put",
+        "parameters": [
+          {
+            "name": "reviewed_upload",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reviewed Upload"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/MasterResume"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -2562,44 +2582,44 @@
             }
           },
           "404": {
-            "description": "Not Found",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
-            }
+            },
+            "description": "Not Found"
           },
           "409": {
-            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
-            }
+            },
+            "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
-            }
+            },
+            "description": "Unprocessable Content"
           },
           "500": {
-            "description": "Internal Server Error",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
-            }
+            },
+            "description": "Internal Server Error"
           }
         }
       }
@@ -3691,41 +3711,54 @@
         "summary": "Connect Gmail",
         "description": "Send the browser to Google's consent screen.",
         "operationId": "connect_gmail_api_gmail_connect_get",
+        "parameters": [
+          {
+            "name": "then",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": ["settings", "onboarding"],
+              "type": "string",
+              "default": "settings",
+              "title": "Then"
+            }
+          }
+        ],
         "responses": {
           "302": {
             "description": "Successful Response"
           },
           "404": {
-            "description": "Not Found",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
-            }
+            },
+            "description": "Not Found"
           },
           "409": {
-            "description": "A plain-text explanation",
             "content": {
               "text/plain": {}
-            }
+            },
+            "description": "A plain-text explanation"
           },
           "422": {
-            "description": "Unprocessable Content",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
-            }
+            },
+            "description": "Unprocessable Content"
           },
           "400": {
-            "description": "A plain-text explanation",
             "content": {
               "text/plain": {}
-            }
+            },
+            "description": "A plain-text explanation"
           }
         }
       }
@@ -3734,7 +3767,7 @@
       "get": {
         "tags": ["gmail"],
         "summary": "Gmail Callback",
-        "description": "Where Google sends the browser back; saves the token and returns to Settings.",
+        "description": "Where Google sends the browser back; saves the token and returns to the page that\nstarted.",
         "operationId": "gmail_callback_api_gmail_callback_get",
         "parameters": [
           {
@@ -11307,10 +11340,23 @@
             "type": "array",
             "title": "Warnings",
             "default": []
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": false
           }
         },
         "type": "object",
-        "required": ["status", "uploaded_at", "error", "master", "profile", "warnings"],
+        "required": [
+          "status",
+          "uploaded_at",
+          "error",
+          "master",
+          "profile",
+          "warnings",
+          "confirmed"
+        ],
         "title": "ResumeImportOut",
         "description": "An uploaded resume being read into drafts, which are saved only once the user confirms\nthem. \"none\" until a PDF is uploaded."
       },

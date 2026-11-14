@@ -745,6 +745,7 @@ export function makeResumeImport(overrides: Partial<ResumeImport> = {}): ResumeI
     master: null,
     profile: null,
     warnings: [],
+    confirmed: false,
     ...overrides,
   };
 }

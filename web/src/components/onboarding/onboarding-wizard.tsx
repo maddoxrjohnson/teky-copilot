@@ -10,13 +10,29 @@ import { useOnboarding } from "@/lib/queries/onboarding";
 import { useMasterResume, useResumeImport } from "@/lib/queries/resume";
 import { cn } from "@/lib/utils";
 
+import { DoneStep } from "./done-step";
+import { ExtensionStep } from "./extension-step";
+import { GmailStep } from "./gmail-step";
 import { PreferencesStep } from "./preferences-step";
 import { ProfileStep } from "./profile-step";
 import { ResumeStep } from "./resume-step";
 import { ReviewStep } from "./review-step";
 
-const STEPS = ["Your resume", "Check what Teky read", "A few questions", "What you’re looking for"];
+const STEPS = [
+  "Your resume",
+  "Check what Teky read",
+  "A few questions",
+  "What you’re looking for",
+  "Gmail",
+  "Browser extension",
+  "Done",
+];
 const LAST = STEPS.length;
+
+/** A read upload he hasn't checked yet, which wins over an older saved resume. */
+function unreviewed(imported: ResumeImport | undefined) {
+  return imported?.status === "ready" && !imported.confirmed;
+}
 
 /** Where to open: the first step that isn't done yet, or the last one when all are. */
 export function firstUnfinishedStep(
@@ -24,9 +40,25 @@ export function firstUnfinishedStep(
   imported: ResumeImport | undefined,
   hasMaster: boolean,
 ): number {
+  if (unreviewed(imported)) return 2;
   if (!hasMaster) return imported?.status === "ready" ? 2 : 1;
   if (!onboarding.profile) return 3;
+  if (!onboarding.preferences) return 4;
+  if (!onboarding.gmail) return 5;
+  if (!onboarding.extension) return 6;
   return LAST;
+}
+
+/** Google's consent sends the browser back here with ?gmail=connected. */
+function useGmailConnectedToast() {
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("gmail") !== "connected") return;
+    toast.success("Gmail is connected");
+    url.searchParams.delete("gmail");
+    // So a reload doesn't say it again.
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  }, []);
 }
 
 export function OnboardingWizard() {
@@ -34,11 +66,13 @@ export function OnboardingWizard() {
   const imported = useResumeImport();
   const master = useMasterResume();
   const [chosen, setChosen] = useState<number | null>(null);
-  // Set by an upload in this visit, so the review shows the new draft over an older saved resume.
+  // Set by an upload in this visit, or one found unchecked on load, so the review shows the new
+  // draft over an older saved resume.
   const [freshUpload, setFreshUpload] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   // Counts moves between steps, so focus follows a move but not the first load.
   const [moves, setMoves] = useState(0);
+  useGmailConnectedToast();
 
   useEffect(() => {
     if (moves > 0) heading.current?.focus();
@@ -60,12 +94,11 @@ export function OnboardingWizard() {
     }
     // Picked once: the steps refetch these queries, which must not move him or blank the page.
     setChosen(firstUnfinishedStep(onboarding.data, imported.data, master.isSuccess));
+    setFreshUpload(unreviewed(imported.data));
     return null;
   }
 
   const step = chosen;
-  const status = onboarding.data;
-  const done = Boolean(status?.resume && status.profile && status.preferences);
   const go = (next: number) => {
     setChosen(next);
     setMoves((count) => count + 1);
@@ -105,13 +138,6 @@ export function OnboardingWizard() {
         </ol>
       </nav>
 
-      {step === LAST && done ? (
-        <p role="note" className="bg-muted/50 rounded-lg border px-3 py-2 text-sm">
-          You’re set up so far: your resume, your answers and your search are saved. You can go back
-          to any step to change it.
-        </p>
-      ) : null}
-
       <section aria-labelledby="onboarding-step-title" className="space-y-4">
         <h2
           id="onboarding-step-title"
@@ -138,14 +164,20 @@ export function OnboardingWizard() {
           />
         ) : step === 3 ? (
           <ProfileStep onNext={() => go(4)} onBack={() => go(2)} />
-        ) : (
+        ) : step === 4 ? (
           <PreferencesStep
             onNext={() => {
               toast.success("Your search is saved");
-              go(LAST);
+              go(5);
             }}
             onBack={() => go(3)}
           />
+        ) : step === 5 ? (
+          <GmailStep onNext={() => go(6)} onBack={() => go(4)} />
+        ) : step === 6 ? (
+          <ExtensionStep onNext={() => go(LAST)} onBack={() => go(5)} />
+        ) : (
+          <DoneStep onGo={go} />
         )}
       </section>
     </div>

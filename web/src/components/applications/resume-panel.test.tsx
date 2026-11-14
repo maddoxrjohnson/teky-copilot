@@ -39,6 +39,7 @@ function seed({
       master: null,
       profile: null,
       warnings: [],
+      confirmed: false,
     })),
     mockApi.get("/api/applications/{application_id}", () => {
       fetched += 1;

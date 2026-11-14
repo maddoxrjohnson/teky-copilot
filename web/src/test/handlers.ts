@@ -23,5 +23,14 @@ export const handlers = [
     master: null,
     profile: null,
     warnings: [],
+    confirmed: false,
+  })),
+  // Set up already, so the shell doesn't send tests to the wizard.
+  mockApi.get("/api/onboarding", () => ({
+    resume: true,
+    profile: true,
+    preferences: true,
+    gmail: true,
+    extension: true,
   })),
 ];

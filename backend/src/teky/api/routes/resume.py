@@ -21,6 +21,7 @@ from teky.resume.importer import (
     MAX_UPLOAD_BYTES,
     UNQUEUED,
     UploadTooLarge,
+    confirm_import,
     finish_import,
     read_import_state,
     shown_state,
@@ -44,9 +45,14 @@ def get_master_resume(master: MasterDep) -> MasterResume:
         status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorBody},
     },
 )
-def put_master_resume(settings: SettingsDep, master: MasterResume) -> MasterResume:
+def put_master_resume(
+    settings: SettingsDep, master: MasterResume, reviewed_upload: datetime | None = None
+) -> MasterResume:
+    """`reviewed_upload` is the uploaded_at of the import this was saved from, if any."""
     _refuse_in_demo(settings)
     write_yaml(settings.resume_path, master)
+    if reviewed_upload is not None:
+        confirm_import(settings, reviewed_upload)
     return master
 
 

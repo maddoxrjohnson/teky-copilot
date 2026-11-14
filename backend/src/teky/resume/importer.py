@@ -405,6 +405,8 @@ class ImportState(BaseModel):
     master: MasterResume | None = None
     profile: ProfileDraft | None = None
     warnings: list[str] = []
+    # Set once he saves the master after this read, so a later visit doesn't review it again.
+    confirmed: bool = False
 
 
 def original_pdf(settings: Settings) -> Path:
@@ -463,6 +465,18 @@ def store_upload(settings: Settings, data: bytes, now: datetime) -> ImportState:
         write_bytes(original_pdf(settings), data)
         write_yaml(import_state_path(settings), state)
     return state
+
+
+def confirm_import(settings: Settings, uploaded_at: datetime) -> None:
+    """Mark the finished read of the upload made at `uploaded_at` as reviewed, once the master is
+    saved from it. A newer upload stays unconfirmed. Blocking."""
+    with import_lock(settings):
+        state = read_import_state(settings)
+        if state is None or state.status != "ready" or state.confirmed:
+            return
+        if state.uploaded_at != uploaded_at:
+            return
+        write_yaml(import_state_path(settings), state.model_copy(update={"confirmed": True}))
 
 
 UNREACHABLE = "Teky couldn't reach the AI model to read your resume. Upload it again in a while."

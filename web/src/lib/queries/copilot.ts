@@ -23,7 +23,11 @@ export function useCreatePairing() {
     mutationFn: (label: string | null) =>
       unwrap(api.POST("/api/copilot/pairings", { body: { label } })),
     onError: (error) => toast.error("Could not pair", { description: error.message }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.copilot.pairings }),
+    onSettled: () => {
+      // The setup wizard shows whether a browser is paired.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.onboarding });
+      return queryClient.invalidateQueries({ queryKey: queryKeys.copilot.pairings });
+    },
   });
 }
 

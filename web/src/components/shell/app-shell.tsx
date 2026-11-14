@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { DemoBanner } from "./demo-banner";
 import { GmailBanner } from "./gmail-banner";
 import { GoShortcuts } from "./go-shortcuts";
+import { OnboardingRedirect } from "./onboarding-redirect";
 import { PendingReviewCount } from "./pending-review-count";
 import { SidebarNav } from "./sidebar-nav";
 
@@ -45,6 +46,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </main>
       </div>
       <GoShortcuts />
+      <OnboardingRedirect />
     </div>
   );
 }

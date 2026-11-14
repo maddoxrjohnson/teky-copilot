@@ -598,7 +598,10 @@ export interface paths {
     };
     /** Get Master Resume */
     get: operations["get_master_resume_api_resume_master_get"];
-    /** Put Master Resume */
+    /**
+     * Put Master Resume
+     * @description `reviewed_upload` is the uploaded_at of the import this was saved from, if any.
+     */
     put: operations["put_master_resume_api_resume_master_put"];
     post?: never;
     delete?: never;
@@ -876,7 +879,8 @@ export interface paths {
     };
     /**
      * Gmail Callback
-     * @description Where Google sends the browser back; saves the token and returns to Settings.
+     * @description Where Google sends the browser back; saves the token and returns to the page that
+     *     started.
      */
     get: operations["gmail_callback_api_gmail_callback_get"];
     put?: never;
@@ -3625,6 +3629,11 @@ export interface components {
        * @default []
        */
       warnings: string[];
+      /**
+       * Confirmed
+       * @default false
+       */
+      confirmed: boolean;
     };
     /**
      * ResumeMode
@@ -5919,7 +5928,9 @@ export interface operations {
   };
   put_master_resume_api_resume_master_put: {
     parameters: {
-      query?: never;
+      query?: {
+        reviewed_upload?: string | null;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -6821,7 +6832,9 @@ export interface operations {
   };
   connect_gmail_api_gmail_connect_get: {
     parameters: {
-      query?: never;
+      query?: {
+        then?: "settings" | "onboarding";
+      };
       header?: never;
       path?: never;
       cookie?: never;

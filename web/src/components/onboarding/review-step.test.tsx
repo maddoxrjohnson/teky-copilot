@@ -12,6 +12,8 @@ import { ReviewStep } from "./review-step";
 
 configure({ asyncUtilTimeout: 3000 });
 
+const UPLOADED_AT = "2026-11-13T09:00:00.123456Z";
+
 const draft = makeMasterResume({
   contact: {
     name: "Morgan Elis",
@@ -33,11 +35,20 @@ const draft = makeMasterResume({
   ],
 });
 
+// The upload each save said it reviewed.
+let reviewed: (string | null)[] = [];
+
 function serve({
-  imported = makeResumeImport({ status: "ready", master: draft, warnings: ["Check the dates."] }),
+  imported = makeResumeImport({
+    status: "ready",
+    master: draft,
+    warnings: ["Check the dates."],
+    uploaded_at: UPLOADED_AT,
+  }),
   saved = null as MasterResume | null,
 } = {}) {
   const puts: MasterResume[] = [];
+  reviewed = [];
   server.use(
     mockApi.get("/api/resume/import", () => imported),
     mockApi.get("/api/resume/master", () =>
@@ -46,6 +57,7 @@ function serve({
     mockApi.put("/api/resume/master", async ({ request }) => {
       const body = (await request.json()) as MasterResume;
       puts.push(body);
+      reviewed.push(new URL(request.url).searchParams.get("reviewed_upload"));
       return body;
     }),
   );
@@ -117,6 +129,32 @@ describe("checking what Teky read", () => {
 
     expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("Morgan Ellis");
     expect(screen.queryByText("Check the dates.")).not.toBeInTheDocument();
+  });
+
+  it("says which upload it reviewed when saving the draft", async () => {
+    serve();
+    const { user, props } = renderStep();
+
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+
+    await vi.waitFor(() => expect(props.onNext).toHaveBeenCalled());
+    expect(reviewed).toEqual([UPLOADED_AT]);
+  });
+
+  it("names no upload when saving the saved resume", async () => {
+    serve({
+      imported: makeResumeImport({ status: "ready", master: draft, confirmed: true }),
+      saved: makeMasterResume(),
+    });
+    const { user, props } = renderStep();
+
+    expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue(
+      makeMasterResume().contact.name,
+    );
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    await vi.waitFor(() => expect(props.onNext).toHaveBeenCalled());
+    expect(reviewed).toEqual([null]);
   });
 
   it("prefers a fresh upload over an older saved resume", async () => {

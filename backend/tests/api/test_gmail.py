@@ -175,6 +175,52 @@ async def test_callback_saves_the_token_and_returns_to_settings(
 
 
 @pytest.mark.db
+async def test_callback_returns_to_the_setup_wizard_when_it_started_there(
+    client: httpx.AsyncClient, api_settings: Settings, google: Google
+) -> None:
+    resp = await client.get("/api/gmail/connect", params={"then": "onboarding"})
+    query = parse_qs(urlsplit(resp.headers["location"]).query)
+    state, nonce = query["state"][0], resp.cookies[COOKIE]
+    assert json.loads(TokenCipher(api_settings).decrypt(state.encode()))["then"] == "onboarding"
+
+    resp = await callback(client, state, nonce)
+
+    assert resp.status_code == 302
+    assert resp.headers["location"] == "http://localhost:3000/onboarding?gmail=connected"
+
+
+@pytest.mark.db
+async def test_callback_ignores_a_return_page_that_was_not_sealed(
+    client: httpx.AsyncClient, google: Google
+) -> None:
+    state, nonce = await connect(client)
+
+    resp = await callback(client, state, nonce, then="onboarding")
+
+    assert resp.headers["location"] == "http://localhost:3000/settings?gmail=connected"
+
+
+@pytest.mark.db
+async def test_a_state_from_before_return_pages_goes_to_settings(
+    client: httpx.AsyncClient, api_settings: Settings, google: Google
+) -> None:
+    _, nonce = await connect(client)
+    old = json.dumps({"nonce": nonce, "verifier": "v" * 43})
+    state = TokenCipher(api_settings).encrypt(old).decode()
+
+    resp = await callback(client, state, nonce)
+
+    assert resp.headers["location"] == "http://localhost:3000/settings?gmail=connected"
+
+
+@pytest.mark.db
+async def test_connect_refuses_an_unknown_return_page(client: httpx.AsyncClient) -> None:
+    resp = await client.get("/api/gmail/connect", params={"then": "https://evil.example"})
+
+    assert resp.status_code == 422
+
+
+@pytest.mark.db
 async def test_callback_keeps_fewer_scopes_than_asked(
     client: httpx.AsyncClient,
     db: AsyncSession,
@@ -237,7 +283,7 @@ async def test_callback_refuses_a_state_it_did_not_start(
 
     assert resp.status_code == 400
     assert resp.headers["content-type"].startswith("text/plain")
-    assert "start again from Settings" in resp.text
+    assert "start again from Settings or the setup page" in resp.text
     assert google.sent == []
     assert await saved(db) is None
 
@@ -271,6 +317,47 @@ async def test_a_refused_code_is_a_plain_error(
     assert resp.headers["content-type"].startswith("text/plain")
     assert "invalid_grant" in resp.text
     assert await saved(db) is None
+
+
+async def connect_from_the_wizard(client: httpx.AsyncClient) -> tuple[str, str]:
+    resp = await client.get("/api/gmail/connect", params={"then": "onboarding"})
+    query = parse_qs(urlsplit(resp.headers["location"]).query)
+    return query["state"][0], resp.cookies[COOKIE]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("wizard", "place"), [(False, "from Settings."), (True, "from the setup page.")]
+)
+async def test_a_refused_code_names_where_to_start_again(
+    client: httpx.AsyncClient, google: Google, wizard: bool, place: str
+) -> None:
+    google.status = 400
+    google.body = {"error": "invalid_grant", "error_description": "Bad Request"}
+    state, nonce = await (connect_from_the_wizard(client) if wizard else connect(client))
+
+    resp = await callback(client, state, nonce)
+
+    assert resp.text.endswith(f"start again {place}")
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("wizard", "place"), [(False, "from Settings"), (True, "from the setup page")]
+)
+async def test_declining_names_where_to_connect_again(
+    client: httpx.AsyncClient, google: Google, wizard: bool, place: str
+) -> None:
+    state, nonce = await (connect_from_the_wizard(client) if wizard else connect(client))
+    client.cookies.clear()
+
+    resp = await client.get(
+        "/api/gmail/callback",
+        params={"error": "access_denied", "state": state},
+        headers={"Cookie": f"{COOKIE}={nonce}"},
+    )
+
+    assert f"connect again {place} when you're ready" in resp.text
 
 
 @pytest.mark.db
