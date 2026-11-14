@@ -79,6 +79,30 @@ describe("CopilotCard", () => {
     expect(screen.queryByLabelText("Connection code")).not.toBeInTheDocument();
   });
 
+  it("shows how to get the extension, open while nothing is paired", async () => {
+    server.use(mockApi.get("/api/copilot/pairings", () => []));
+    renderWithProviders(<CopilotCard />);
+    await screen.findByText("No browser is paired yet.");
+
+    const details = screen.getByText("How to install the extension").closest("details")!;
+    expect(details).toHaveAttribute("open");
+    expect(screen.getByRole("link", { name: "Download the extension" })).toHaveAttribute(
+      "href",
+      "/teky-copilot.zip",
+    );
+    expect(screen.getByRole("list", { name: "Install steps" })).toBeVisible();
+  });
+
+  it("folds the install steps away once a browser is paired", async () => {
+    server.use(mockApi.get("/api/copilot/pairings", () => [pairing()]));
+    renderWithProviders(<CopilotCard />);
+    await screen.findByRole("list", { name: "Pairings" });
+
+    const details = screen.getByText("How to install the extension").closest("details")!;
+    expect(details).not.toHaveAttribute("open");
+    expect(screen.getByRole("list", { name: "Install steps" })).not.toBeVisible();
+  });
+
   it("revokes a pairing", async () => {
     let pairings = [pairing(), pairing({ id: "old", label: "Old desktop", revoked_at: NOW })];
     let revoked: unknown;

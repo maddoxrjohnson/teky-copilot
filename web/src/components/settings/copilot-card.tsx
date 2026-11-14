@@ -14,6 +14,7 @@ import type { CopilotPairing, CopilotPairingCreated } from "@/lib/api/types";
 import { timeAgo } from "@/lib/format";
 import { useCopilotPairings, useCreatePairing, useRevokePairing } from "@/lib/queries/copilot";
 
+import { InstallExtension } from "./install-extension";
 import { PairingToken } from "./pairing-token";
 
 export function CopilotCard() {
@@ -45,6 +46,11 @@ export function CopilotCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <details open={pairings.data?.length === 0} className="space-y-3 text-sm">
+          <summary className="cursor-pointer font-medium">How to install the extension</summary>
+          <InstallExtension />
+        </details>
+
         <form onSubmit={pair} className="flex flex-wrap items-end gap-2">
           <div className="min-w-48 flex-1 space-y-1">
             <Label htmlFor={labelId}>Label</Label>

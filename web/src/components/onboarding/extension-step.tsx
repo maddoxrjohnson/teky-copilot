@@ -1,8 +1,9 @@
 "use client";
 
-import { CheckIcon, DownloadIcon, PlugIcon } from "lucide-react";
+import { CheckIcon, PlugIcon } from "lucide-react";
 import { useState } from "react";
 
+import { InstallExtension } from "@/components/settings/install-extension";
 import { PairingToken } from "@/components/settings/pairing-token";
 import { Button } from "@/components/ui/button";
 import type { CopilotPairingCreated } from "@/lib/api/types";
@@ -25,27 +26,7 @@ export function ExtensionStep({ onNext, onBack }: { onNext: () => void; onBack: 
         it here: Teky gives you a one-time code to paste into the extension’s settings.
       </p>
 
-      <a
-        href="/teky-copilot.zip"
-        download
-        className="inline-flex items-center gap-2 font-medium underline underline-offset-4"
-      >
-        <DownloadIcon aria-hidden className="size-4" />
-        Download the extension
-      </a>
-      <ol className="list-decimal space-y-1 pl-5" aria-label="Install steps">
-        <li>Open the downloaded file and choose Extract all, so you get a normal folder.</li>
-        <li>
-          In Chrome, type <span className="font-mono">chrome://extensions</span> into the address
-          bar and press Enter.
-        </li>
-        <li>Turn on Developer mode, in the top right corner.</li>
-        <li>Click Load unpacked and pick the folder you extracted.</li>
-        <li>
-          Come back here, click Pair the extension, and paste the connection code into the
-          extension’s Connection code box.
-        </li>
-      </ol>
+      <InstallExtension />
 
       {paired ? (
         <p className="flex items-center gap-2 font-medium">
