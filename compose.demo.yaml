@@ -54,7 +54,11 @@ services:
       retries: 30
 
   web:
-    build: ./web
+    build:
+      context: ./web
+      # Inlined into the bundle at build time; the image's default (same origin) needs a proxy.
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
     ports: ["127.0.0.1:3000:3000"]
     depends_on:
       api: { condition: service_healthy }
