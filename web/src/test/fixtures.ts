@@ -17,7 +17,10 @@ import type {
   Page,
   Preferences,
   PreparedForm,
+  Profile,
+  ProfileDraft,
   RankedContact,
+  ResumeImport,
   ResumeVersion,
   ReviewItem,
   TailoredSnapshot,
@@ -673,4 +676,75 @@ export function makeBusyAnalytics(): Analytics {
       },
     ],
   });
+}
+
+export function makeProfile(overrides: Partial<Profile> = {}): Profile {
+  return {
+    legal_name: { first: "Morgan", middle: null, last: "Ellis" },
+    preferred_name: null,
+    email: "morgan.ellis@example.com",
+    phone: "555-0100",
+    address: {
+      street: null,
+      city: "Springfield",
+      state: "IL",
+      zip: null,
+      country: "United States",
+    },
+    links: { linkedin: null, github: null, portfolio: null },
+    work_authorization: {
+      authorized_us: true,
+      needs_sponsorship_now: false,
+      needs_sponsorship_future: false,
+      us_citizen: null,
+      clearance: null,
+    },
+    earliest_start: null,
+    willing_to_relocate: false,
+    salary_expectation: null,
+    education: null,
+    work_history: [],
+    languages: [],
+    eeo: {
+      gender: "decline",
+      race: "decline",
+      hispanic_latino: "decline",
+      veteran: "decline",
+      disability: "decline",
+    },
+    answer_bank: [],
+    ...overrides,
+  };
+}
+
+export function makeProfileDraft(overrides: Partial<ProfileDraft> = {}): ProfileDraft {
+  return {
+    legal_name: { first: "Riley", middle: null, last: "Park" },
+    preferred_name: null,
+    email: "riley.park@example.com",
+    phone: "555-0123",
+    address: { street: null, city: "Riverton", state: "WY", zip: null, country: null },
+    links: { linkedin: null, github: null, portfolio: null },
+    education: {
+      school: null,
+      degree: null,
+      major: null,
+      gpa: null,
+      start: null,
+      graduation: null,
+    },
+    ...overrides,
+  };
+}
+
+export function makeResumeImport(overrides: Partial<ResumeImport> = {}): ResumeImport {
+  return {
+    status: "none",
+    uploaded_at: null,
+    error: null,
+    master: null,
+    profile: null,
+    warnings: [],
+    ...overrides,
+  };
 }

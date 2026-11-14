@@ -60,6 +60,8 @@ export const queryKeys = {
     range: (query: QueryOf<"/api/analytics"> = {}) => ["analytics", query] as const,
   },
   preferences: ["preferences"] as const,
+  profile: ["profile"] as const,
+  onboarding: ["onboarding"] as const,
   settings: ["settings"] as const,
   atsAccounts: ["ats-accounts"] as const,
   watchlist: ["watchlist"] as const,

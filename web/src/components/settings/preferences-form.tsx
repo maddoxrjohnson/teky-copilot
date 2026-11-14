@@ -39,7 +39,7 @@ function knownZones(): string[] {
   }
 }
 
-function browserZone() {
+export function browserZone() {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone;
   } catch {
@@ -48,7 +48,7 @@ function browserZone() {
 }
 
 /** One entry per line: trimmed, blank lines and repeats dropped. */
-function toList(text: string): string[] {
+export function toList(text: string): string[] {
   return [
     ...new Set(
       text

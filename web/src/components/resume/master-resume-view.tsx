@@ -70,7 +70,7 @@ export function MasterResumeView() {
   );
 }
 
-function Resume({ resume }: { resume: MasterResume }) {
+export function Resume({ resume }: { resume: MasterResume }) {
   const { contact, education, experience, projects, skills, extras } = resume;
 
   return (
