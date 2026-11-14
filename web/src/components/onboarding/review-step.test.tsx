@@ -77,15 +77,15 @@ describe("checking what Teky read", () => {
     expect(await screen.findByText("Check the dates.")).toBeVisible();
     expect(screen.getByText("Cut p99 latency by 40%")).toBeVisible();
 
-    const name = screen.getByRole("textbox", { name: "Name" });
-    await user.clear(name);
-    await user.type(name, "Morgan Ellis");
+    // Pasted, not typed: key by key this ran past 5 s under the pre-push load.
+    await user.clear(screen.getByRole("textbox", { name: "Name" }));
+    await user.paste("Morgan Ellis");
     const job = within(screen.getByRole("group", { name: "Job 1" }));
     await user.clear(job.getByRole("textbox", { name: "Role" }));
-    await user.type(job.getByRole("textbox", { name: "Role" }), "Business Analyst");
+    await user.paste("Business Analyst");
     const school = within(screen.getByRole("group", { name: "School 1" }));
     await user.clear(school.getByRole("textbox", { name: "End" }));
-    await user.type(school.getByRole("textbox", { name: "End" }), "Dec 2015");
+    await user.paste("Dec 2015");
     await user.click(screen.getByRole("button", { name: "Next" }));
 
     await vi.waitFor(() => expect(props.onNext).toHaveBeenCalled());
@@ -97,7 +97,7 @@ describe("checking what Teky read", () => {
         education: [{ ...draft.education[0], end: "Dec 2015" }],
       },
     ]);
-  });
+  }, 15_000);
 
   it("won't save with a required box empty", async () => {
     const puts = serve();
@@ -107,8 +107,11 @@ describe("checking what Teky read", () => {
     await user.clear(job.getByRole("textbox", { name: "Organization" }));
     await user.click(screen.getByRole("button", { name: "Next" }));
 
-    expect(job.getByRole("textbox", { name: "Organization" })).toHaveAccessibleDescription(
-      "Fill this in.",
+    // Validation renders after the click settles, which can lag under load.
+    await waitFor(() =>
+      expect(job.getByRole("textbox", { name: "Organization" })).toHaveAccessibleDescription(
+        "Fill this in.",
+      ),
     );
     expect(puts).toEqual([]);
     expect(props.onNext).not.toHaveBeenCalled();

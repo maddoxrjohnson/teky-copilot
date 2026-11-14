@@ -80,7 +80,8 @@ describe("editing search preferences", () => {
     expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
     expect(field("Minimum fit")).toHaveTextContent("75%");
     expect(screen.getByText("ML Engineer")).toBeInTheDocument();
-  });
+    // Many steps; the default 5 s ran out under the pre-push load.
+  }, 15_000);
 
   it("cancel discards the edits", async () => {
     const saved = servePreferences(makePreferences());
