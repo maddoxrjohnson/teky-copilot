@@ -53,3 +53,6 @@ var/
 .idea/
 .vscode/
 /resume.tex
+
+# a hosted Teky's tunnel rules, with its hostname
+/deploy/cloudflared.yml

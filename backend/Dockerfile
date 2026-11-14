@@ -26,8 +26,12 @@ COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
 
 FROM python:3.13-slim
+# compose.prod.yaml keeps personal files in a volume at /data; an empty volume takes these
+# directories and their owner on first mount, and the YAML writes don't create parents.
 RUN useradd --create-home --uid 1000 teky \
-    && install -d -o teky -g teky /app/var/artifacts
+    && install -d -o teky -g teky /app/var/artifacts \
+        /data /data/resume /data/artifacts /data/sign-ins \
+    && install -d -m 700 -o teky -g teky /data/secrets
 WORKDIR /app
 COPY --from=tectonic /usr/local/bin/tectonic /usr/local/bin/tectonic
 COPY --from=build --chown=teky:teky /app /app

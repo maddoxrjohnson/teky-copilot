@@ -1,0 +1,14 @@
+# Copy to deploy/cloudflared.yml (gitignored) and put the real hostname in all three places
+# (a stale httpHostHeader makes the API answer every request with 400).
+# compose.prod.yaml mounts it into cloudflared, which runs with TUNNEL_TOKEN from deploy/.env.tunnel;
+# the tunnel must be locally managed (`cloudflared tunnel create`), or the dashboard's rules win.
+ingress:
+  - hostname: teky.example.com
+    path: ^/(api/.*|health)$
+    service: http://api:8000
+    originRequest:
+      # The API checks Host against TEKY_ALLOWED_HOSTS; spelled out rather than relied on.
+      httpHostHeader: teky.example.com
+  - hostname: teky.example.com
+    service: http://web:3000
+  - service: http_status:404

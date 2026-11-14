@@ -3,4 +3,14 @@
 .mypy_cache
 .ruff_cache
 .pytest_cache
+.hypothesis
 tests
+# Personal and local files; the Dockerfile copies only named paths, but the context stays clean.
+var
+.env*
+**/profile.yaml
+**/preferences.yaml
+**/master.yaml
+**/original.pdf
+**/*.local.yaml
+**/secrets

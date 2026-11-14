@@ -1,4 +1,19 @@
 node_modules
 .next
+.next-*
+*.tsbuildinfo
 # A local .env.local would otherwise bake its NEXT_PUBLIC_ values into the image.
 .env*
+# Playwright's suite and what it leaves behind; the build never reads them.
+e2e
+playwright.config.ts
+test-results
+playwright-report
+blob-report
+playwright
+coverage
+var
+**/profile.yaml
+**/preferences.yaml
+**/*.local.yaml
+**/secrets

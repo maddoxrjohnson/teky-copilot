@@ -91,13 +91,13 @@ while IFS= read -r f; do
       pkg=${f#backend/tests/}
       tests[tests/${pkg%%/*}]=1
       ;;
-    backend/Dockerfile) note images "$f" ;;
+    backend/Dockerfile | backend/.dockerignore) note images "$f" ;;
     backend/pyproject.toml | backend/uv.lock) note backend_lint "$f"; note audit_python "$f"; full_suite "$f" ;;
     backend/*) note backend_lint "$f"; full_suite "$f" ;;
     resume/*) tests[tests/resume]=1; tests[tests/api]=1; note images "$f" ;;
     profile.example.yaml | preferences.example.yaml) full_suite "$f"; note e2e "$f" ;;
     web/openapi.json) note openapi "$f"; note web "$f" ;;
-    web/Dockerfile) note images "$f" ;;
+    web/Dockerfile | web/.dockerignore) note images "$f" ;;
     web/e2e/* | web/playwright.config.ts) note web "$f"; note e2e "$f" ;;
     web/package.json | web/pnpm-lock.yaml | web/pnpm-workspace.yaml) note web "$f"; note audit_node "$f" ;;
     web/*) note web "$f" ;;
@@ -106,6 +106,7 @@ while IFS= read -r f; do
     extension/*) note extension "$f"; note images "$f" ;;
     scripts/check-openapi.sh) note openapi "$f" ;;
     scripts/e2e-api.sh) note e2e "$f" ;;
+    compose.prod.yaml | deploy/* | scripts/check-image-files.sh) note images "$f" ;;
   esac
 done <<<"$files"
 
@@ -154,7 +155,7 @@ fi
 [[ -n "${why[e2e]:-}" ]] && echo "  e2e            web and extension Playwright suites  <- ${why[e2e]}"
 [[ -n "${why[audit_python]:-}" ]] && echo "  audit          pip-audit on backend/uv.lock  <- ${why[audit_python]}"
 [[ -n "${why[audit_node]:-}" ]] && echo "  audit          pnpm audit --audit-level high  <- ${why[audit_node]}"
-[[ -n "${why[images]:-}" ]] && echo "  images         docker build backend and web  <- ${why[images]}"
+[[ -n "${why[images]:-}" ]] && echo "  images         compose.prod.yaml config, docker build backend and web, image file check  <- ${why[images]}"
 for s in "${skipped[@]}"; do echo "  skipped        $s"; done
 [[ $mode == full ]] && echo "  not run        CodeQL (needs GitHub; run the codeql workflow by hand)"
 ((plan_only)) && exit 0
@@ -296,8 +297,10 @@ if [[ -n "${why[audit_node]:-}" ]]; then
 fi
 
 if [[ -n "${why[images]:-}" ]]; then
-  step "images: backend" docker buildx build --build-context resume=./resume backend
-  step "images: web" docker buildx build --build-context extension=./extension web
+  step "images: compose.prod.yaml" docker compose --env-file deploy/env.example -f compose.prod.yaml config -q
+  step "images: backend" docker buildx build --load -t teky-ci-backend --build-context resume=./resume backend
+  step "images: web" docker buildx build --load -t teky-ci-web --build-context extension=./extension web
+  step "images: no personal files" scripts/check-image-files.sh teky-ci-backend teky-ci-web
 fi
 
 echo

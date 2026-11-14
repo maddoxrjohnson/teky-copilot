@@ -1,0 +1,131 @@
+# A hosted Teky behind Cloudflare Tunnel; deploy/README.md is the runbook. Run it as
+#   docker compose --env-file deploy/.env -f compose.prod.yaml <command>
+# with the tunnel token alone in deploy/.env.tunnel.
+# The project name keeps it apart from the local dev stack (project "teky") and its volumes.
+name: teky-prod
+
+x-logging: &logging
+  logging:
+    driver: local
+    options:
+      max-size: 20m
+      max-file: "5"
+
+x-backend: &backend
+  <<: *logging
+  build:
+    context: ./backend
+    additional_contexts:
+      resume: ./resume
+  # Not required, so `config` can check this file against deploy/env.example; a server without
+  # deploy/.env still stops at the missing POSTGRES_PASSWORD below.
+  env_file:
+    - path: deploy/.env
+      required: false
+  # These win over env_file and the shell. The three switches are fixed here on purpose: turning
+  # one off is an edit to this file that git shows, not a stray variable.
+  environment:
+    TEKY_ENV: prod
+    TEKY_LOG_JSON: "true"
+    TEKY_APPLY_DRY_RUN: "true"
+    TEKY_OUTREACH_ENABLED: "false"
+    TEKY_GMAIL_ATS_SENDERS_ONLY: "true"
+    TEKY_DATABASE_URL: postgresql+asyncpg://teky:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/teky
+    TEKY_REDIS_URL: redis://redis:6379/0
+    TEKY_PROFILE_PATH: /data/profile.yaml
+    TEKY_PREFERENCES_PATH: /data/preferences.yaml
+    TEKY_RESUME_PATH: /data/resume/master.yaml
+    TEKY_GOOGLE_CLIENT_SECRETS: /data/secrets/google_client.json
+    TEKY_ARTIFACTS_DIR: /data/artifacts
+    TEKY_SIGN_INS_DIR: /data/sign-ins
+  volumes:
+    - teky-data:/data
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  postgres:
+    <<: *logging
+    image: postgres:17
+    environment:
+      POSTGRES_USER: teky
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: teky
+    volumes: [pgdata:/var/lib/postgresql/data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U teky -d teky"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    <<: *logging
+    image: redis:7-alpine
+    volumes: [redis-data:/data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+
+  api:
+    <<: *backend
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      retries: 10
+
+  worker:
+    <<: *backend
+    command: ["arq", "teky.worker.main.WorkerSettings"]
+    # Chromium crashes on Docker's default 64 MB /dev/shm.
+    shm_size: 1gb
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    <<: *logging
+    build:
+      context: ./web
+      additional_contexts:
+        extension: ./extension
+      # Empty: the dashboard calls the API on its own origin, through the tunnel's path rules.
+      args:
+        NEXT_PUBLIC_API_URL: ""
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      retries: 10
+    depends_on:
+      api: { condition: service_healthy }
+
+  cloudflared:
+    <<: *logging
+    image: cloudflare/cloudflared:2026.10.7
+    command: ["tunnel", "--no-autoupdate", "--config", "/etc/cloudflared/config.yml", "run"]
+    # Its own file, so the token never sits in the API's or the worker's environment (the worker
+    # runs Chromium on outside pages).
+    env_file:
+      - path: deploy/.env.tunnel
+        required: false
+    volumes:
+      - { type: bind, source: ./deploy/cloudflared.yml, target: /etc/cloudflared/config.yml, read_only: true, bind: { create_host_path: false } }
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+      web: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  redis-data:
+  teky-data:
