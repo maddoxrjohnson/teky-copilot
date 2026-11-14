@@ -22,6 +22,7 @@ On a fresh Ubuntu or Debian server:
 
 ```sh
 curl -fsSL https://get.docker.com | sh
+sudo apt-get install -y rsync     # for the off-server backup copy (section 11)
 sudo usermod -aG docker "$USER"   # log out and back in afterwards
 ```
 
@@ -170,7 +171,7 @@ dc up -d
 code has it. Do it in this order, while the newer commit is still checked out:
 
 ```sh
-# 1. back up first (section 11): a downgrade that drops a column loses its data
+deploy/backup.sh  # back up first (section 11): a downgrade that drops a column loses its data
 dc stop api worker
 dc run --rm migrate alembic history | head  # find the revision the older commit expects
 dc run --rm migrate alembic downgrade <that revision>  # skip if no migration was added since
@@ -193,4 +194,94 @@ Logs are JSON lines, kept by Docker's `local` driver: 5 files of 20 MB per conta
 
 ## 11. Backups
 
-See the backup section (Task 14).
+`deploy/backup.sh` writes one dated directory (UTC, like `20261114-033012`) holding:
+
+- `teky.dump`: the whole database (`pg_dump -Fc`)
+- `teky-data.tar`: the whole `teky-prod_teky-data` volume, owners and modes kept
+- `logs.txt.gz`: the last 25 hours of every container's logs
+- `SHA256SUMS`
+
+It does not hold the Redis job queue (a lost queue only means a few jobs run again) or
+`deploy/.env`. Keep a copy of `deploy/.env` in a password manager: `TEKY_SECRET_KEY` in it
+decrypts the stored Gmail tokens and ATS passwords, and a restore without it loses them.
+
+The dump and the tar hold personal data, so the backup directory is 0700 and its files 0600.
+After a good run, backups older than `BACKUP_KEEP_DAYS` (default 7) are removed from the server
+and those older than `BACKUP_REMOTE_KEEP_DAYS` (default 30) from the remote. A failed run
+removes nothing. A run refuses to start, again removing nothing, when the disk has less free
+than twice the last backup plus 1 GiB (2 GiB before the first one).
+
+### Settings
+
+```sh
+cp deploy/backup.env.example deploy/.env.backup && chmod 600 deploy/.env.backup
+sudo install -d -o "$USER" -m 700 /var/backups/teky
+```
+
+Backup settings live in `deploy/.env.backup` (gitignored), never in `deploy/.env`, which is the
+API's environment. Without `BACKUP_REMOTE` the backups stay on the server only.
+
+Set `BACKUP_PING_URL` to a check on healthchecks.io (or anything like it) with a one-day
+period: each good run pings it and a failed one pings `<url>/fail`, so a backup that breaks
+gets an email instead of going unnoticed.
+
+### Off-server copy (Hetzner storage box)
+
+Turn on SSH support for the box in the Hetzner console, then:
+
+```sh
+ssh-keygen -t ed25519 -f ~/.ssh/teky-backup -N ''
+ssh-keyscan -p 23 u123456.your-storagebox.de >> ~/.ssh/known_hosts
+cat ~/.ssh/teky-backup.pub | ssh -p 23 u123456@u123456.your-storagebox.de install-ssh-key
+ssh -p 23 -i ~/.ssh/teky-backup u123456@u123456.your-storagebox.de mkdir teky
+```
+
+and set `BACKUP_REMOTE=u123456@u123456.your-storagebox.de:teky`, `BACKUP_SSH_PORT=23` and
+`BACKUP_SSH_KEY=/home/<you>/.ssh/teky-backup` in `deploy/.env.backup`. Keep the storage
+box's password in the password manager next to `deploy/.env`. Each run uploads every local
+backup the remote doesn't fully have yet, so a failed upload is finished the next night; a
+remote directory without `SHA256SUMS` is one that didn't finish.
+
+### Nightly timer
+
+Edit `User`, `WorkingDirectory` and `ExecStart` in `deploy/teky-backup.service` to your user
+(it must be in the docker group) and checkout, then:
+
+```sh
+sudo cp deploy/teky-backup.service deploy/teky-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now teky-backup.timer
+systemctl list-timers teky-backup.timer        # next run around 03:30
+sudo systemctl start teky-backup.service       # one now, by hand
+journalctl -u teky-backup.service -n 20        # ends with "wrote /var/backups/teky/<date>"
+```
+
+`deploy/backup.sh` also runs fine by hand from the checkout.
+
+### Restore
+
+```sh
+deploy/restore.sh /var/backups/teky/<date>         # checks SHA256SUMS, says what it will replace
+deploy/restore.sh /var/backups/teky/<date> --yes
+```
+
+It stops api, worker and web, then backs up the current state as a normal dated backup and
+prints its name, so a wrong restore can be undone by restoring that one. Only then does it
+replace the database and everything in the data volume, run `migrate`, and start again whatever
+was running. If `migrate` fails it starts nothing and says so. If the current database can't
+be dumped, the restore refuses; `--no-backup` skips that backup when you're sure. It also works
+with the stack down (it starts postgres alone and leaves the rest down; `dc up -d` afterwards).
+
+On a new server:
+
+1. Do sections 1 to 7, putting `deploy/.env` back from the password manager instead of making a
+   new one, so `TEKY_SECRET_KEY` still matches. `dc up -d` creates the volumes.
+2. Redo the Settings and storage box steps above: `deploy/.env.backup`, the `install -d` of
+   `/var/backups/teky`, the ssh key (install it with the storage box password), and
+   `known_hosts`.
+3. Copy the backup down, keeping its 0600 modes, then restore it:
+
+```sh
+rsync -rtp -e 'ssh -p 23 -i ~/.ssh/teky-backup' u123456@u123456.your-storagebox.de:teky/<date> /var/backups/teky/
+deploy/restore.sh /var/backups/teky/<date> --yes
+```

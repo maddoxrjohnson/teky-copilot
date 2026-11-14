@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up the hosted Teky nightly
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=20min
+# Runs at boot if the server was off at 03:30.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
