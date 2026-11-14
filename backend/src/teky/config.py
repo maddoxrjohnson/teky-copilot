@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -13,6 +14,8 @@ _DEMO_FILES = {
     "profile_path": "profile.example.yaml",
     "preferences_path": "preferences.example.yaml",
 }
+
+_HOSTNAME = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")
 
 
 class Settings(BaseSettings):
@@ -53,6 +56,13 @@ class Settings(BaseSettings):
     # hosted Teky; both go into the extension's connection code.
     access_client_id: str | None = None
     access_client_secret: SecretStr | None = None
+    # With both set, every request but /health needs a valid Access token, so a gap in the Access
+    # apps can't leave the API open. The team's own host, like myteam.cloudflareaccess.com, and
+    # the AUD tag of each Access app for this hostname.
+    access_team_domain: str | None = None
+    access_audiences: list[str] = []
+    # Refuses to start without the two above, so a hosted Teky can't lose its check by accident.
+    access_required: bool = False
     # Off on a hosted Teky where nobody drafts or sends cold email: no outreach crons or
     # suggestions, and the dashboard hides it.
     outreach_enabled: bool = True
@@ -174,6 +184,34 @@ class Settings(BaseSettings):
         if "*" in hosts:
             raise ValueError("allowed_hosts must name hosts; '*' would accept any Host")
         return hosts
+
+    @field_validator("access_team_domain")
+    @classmethod
+    def _bare_hostname(cls, domain: str | None) -> str | None:
+        if domain is None:
+            return None
+        domain = domain.strip().lower()
+        if not _HOSTNAME.fullmatch(domain):
+            raise ValueError(
+                "access_team_domain must be a bare hostname, like t.cloudflareaccess.com"
+            )
+        return domain
+
+    @model_validator(mode="after")
+    def _access_check_complete(self) -> "Settings":
+        if bool(self.access_team_domain) != bool(self.access_audiences):
+            raise ValueError(
+                "set both TEKY_ACCESS_TEAM_DOMAIN and TEKY_ACCESS_AUDIENCES, or neither"
+            )
+        if self.access_required and not self.access_check:
+            raise ValueError(
+                "TEKY_ACCESS_REQUIRED needs TEKY_ACCESS_TEAM_DOMAIN and TEKY_ACCESS_AUDIENCES"
+            )
+        return self
+
+    @property
+    def access_check(self) -> bool:
+        return bool(self.access_team_domain and self.access_audiences)
 
     @model_validator(mode="after")
     def _demo_is_harmless(self) -> "Settings":

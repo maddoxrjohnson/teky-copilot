@@ -10,6 +10,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from teky import __version__
+from teky.api.access import AccessGuard
 from teky.api.errors import register_error_handlers
 from teky.api.routes import api_router, health, metrics
 from teky.api.security import (
@@ -127,6 +128,13 @@ def create_app(
         extension_ids=settings.copilot_extension_ids,
     )
     app.add_middleware(SplitCORS, settings=settings)
+    if settings.access_team_domain:
+        app.add_middleware(
+            AccessGuard,
+            team_domain=settings.access_team_domain,
+            audiences=settings.access_audiences,
+            client_id=settings.access_client_id,
+        )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS + settings.allowed_hosts)
     app.add_middleware(SecurityHeaders, web_origin=settings.web_origin)
     app.add_middleware(MetricsMiddleware)

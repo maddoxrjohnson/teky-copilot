@@ -50,3 +50,60 @@ def test_allowed_hosts_refuses_a_bare_wildcard(host: str) -> None:
 def test_allowed_hosts_keeps_named_hosts() -> None:
     settings = Settings(allowed_hosts=["teky.example.com"], _env_file=None)  # type: ignore[call-arg]
     assert settings.allowed_hosts == ["teky.example.com"]
+
+
+def _settings(**values: object) -> Settings:
+    return Settings(**values, _env_file=None)  # type: ignore[arg-type]
+
+
+def test_the_access_check_is_off_by_default() -> None:
+    settings = _settings()
+    assert settings.access_team_domain is None
+    assert not settings.access_check
+
+
+def test_the_access_check_is_on_with_a_team_domain_and_audiences() -> None:
+    settings = _settings(access_team_domain="myteam.cloudflareaccess.com", access_audiences=["a"])
+    assert settings.access_check
+
+
+@pytest.mark.parametrize(
+    "domain",
+    [
+        "https://myteam.cloudflareaccess.com",
+        "myteam.cloudflareaccess.com/cdn-cgi",
+        "myteam.cloudflareaccess.com:443",
+        "user@myteam.cloudflareaccess.com",
+        "my team.cloudflareaccess.com",
+        "",
+    ],
+)
+def test_the_access_team_domain_must_be_a_bare_hostname(domain: str) -> None:
+    with pytest.raises(ValueError, match="access_team_domain"):
+        _settings(access_team_domain=domain, access_audiences=["a"])
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"access_team_domain": "myteam.cloudflareaccess.com"},
+        {"access_audiences": ["a"]},
+    ],
+)
+def test_the_access_check_needs_both_the_domain_and_audiences(values: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="TEKY_ACCESS_TEAM_DOMAIN"):
+        _settings(**values)
+
+
+def test_requiring_access_without_its_settings_refuses_to_start() -> None:
+    with pytest.raises(ValueError, match="TEKY_ACCESS_REQUIRED"):
+        _settings(access_required=True)
+
+
+def test_requiring_access_with_its_settings_starts() -> None:
+    settings = _settings(
+        access_required=True,
+        access_team_domain="myteam.cloudflareaccess.com",
+        access_audiences=["a"],
+    )
+    assert settings.access_check

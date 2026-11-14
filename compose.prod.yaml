@@ -22,12 +22,13 @@ x-backend: &backend
   env_file:
     - path: deploy/.env
       required: false
-  # These win over env_file and the shell. The three switches are fixed here on purpose: turning
-  # one off is an edit to this file that git shows, not a stray variable.
+  # These win over env_file and the shell. The switches are fixed here on purpose: turning one
+  # off is an edit to this file that git shows, not a stray variable.
   environment:
     TEKY_ENV: prod
     TEKY_LOG_JSON: "true"
     TEKY_APPLY_DRY_RUN: "true"
+    TEKY_ACCESS_REQUIRED: "true"
     TEKY_OUTREACH_ENABLED: "false"
     TEKY_GMAIL_ATS_SENDERS_ONLY: "true"
     TEKY_DATABASE_URL: postgresql+asyncpg://teky:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/teky

@@ -99,10 +99,14 @@ specific path wins over a shorter one, which is what makes the split below work.
 
 `/health` can stay behind the main app; the containers check it from inside.
 
-Nothing on the server checks that Access is in front of it, so a missing or mistyped Access app
-leaves every page and API route open to anyone. After every change to Access, check from a
-machine that isn't signed in that both are stopped by Access (a 302 to
-`cloudflareaccess.com` or a 403; a 200 means the app is open):
+Then copy the team domain (`<team>.cloudflareaccess.com`, from Zero Trust > Settings > Custom
+Pages) into `TEKY_ACCESS_TEAM_DOMAIN` in deploy/.env, and each app's "Application Audience (AUD)
+Tag" into `TEKY_ACCESS_AUDIENCES`. The API won't start without them, and refuses with a 403 any
+request (but `/health`) that reaches it without a valid Access token.
+
+That check guards the API only: a missing or mistyped Access app still leaves the dashboard's
+pages open. After every change to Access, check from a machine that isn't signed in that both
+are stopped by Access (a 302 to `cloudflareaccess.com` or a 403; a 200 means the app is open):
 
 ```sh
 curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://teky.example.com/
