@@ -52,57 +52,57 @@ fetch one commit at a time for the same reason.
 
 ## 3. Cloudflare Tunnel and DNS
 
-The tunnel is locally managed, so its routing rules live in this repo
-(`cloudflared-config.example.yml`) rather than in the dashboard. On any machine with
-`cloudflared` installed:
+Make the tunnel in the Zero Trust dashboard: Networks > Tunnels > Create a tunnel, named after
+the person. The install screen shows commands ending in a long token starting `eyJ`; that token
+is all you need from it (cloudflared runs in Docker, not from those commands). The screen waits
+for a connector before letting you continue; leave it, open the tunnel from the list, and add two
+public hostnames (newer layouts call them routes), in this order, since the first match wins:
+
+1. The hostname with path `^/(api/.*|health)$`, service `http://api:8000`, and under
+   Additional application settings > HTTP Settings, HTTP Host Header set to the hostname. The
+   API refuses any other Host.
+2. The bare hostname, service `http://web:3000`.
+
+The tunnel shows as inactive until the stack is up. On the server:
 
 ```sh
-cloudflared tunnel login                       # opens a browser; pick the domain's zone
-cloudflared tunnel create teky
-cloudflared tunnel route dns teky teky.example.com
-cloudflared tunnel token teky                  # prints the token
-```
-
-On the server:
-
-```sh
-cp deploy/cloudflared-config.example.yml deploy/cloudflared.yml
 cp deploy/tunnel.env.example deploy/.env.tunnel && chmod 600 deploy/.env.tunnel   # paste the token
+cp deploy/cloudflared-config.example.yml deploy/cloudflared.yml
+sed -i 's/teky\.example\.com/<the hostname>/g' deploy/cloudflared.yml
 ```
 
-and replace `teky.example.com` with the real hostname in all three places. Requests for
-`/api/...` and `/health` go to the API, everything else to the dashboard.
-
-If `cloudflared tunnel info teky` or the dashboard shows the tunnel as dashboard-managed (for
-example, it was made from the Zero Trust dashboard), the dashboard's public hostname rules are
-used instead of this file. Then add the same rules there, in this order: path
-`^/(api/.*|health)$` to `http://api:8000` with HTTP Host Header set to the hostname, then the
-bare hostname to `http://web:3000`.
+compose mounts `deploy/cloudflared.yml` whether or not it is used. With a dashboard tunnel the
+dashboard's routes win, so the file only has to exist; keeping the same rules in it means a
+locally managed tunnel (`cloudflared tunnel create`) would route the same way.
 
 ## 4. Cloudflare Access
 
-In Zero Trust > Access > Applications, add self-hosted applications for the hostname. A more
-specific path wins over a shorter one, which is what makes the split below work.
+In Zero Trust > Access > Applications, add two self-hosted applications for the hostname. Each
+Access application is its own sign-in: the browser's session for one app doesn't count for
+another, and the dashboard's background requests can't follow Access's redirect to sign in
+again (they fail with "failed to fetch"). So every path the dashboard calls must sit in the
+main app, and only the extension's own paths in the second.
 
-1. **Teky** (the whole hostname): an Allow policy for the people's emails (the user's and the
-   operator's), session duration at least one week, "Bypass OPTIONS requests to origin" on. It
-   must not accept the service token: the API has no login of its own, so a token this app
-   accepts opens every dashboard route, and the token sits in every connection code and in the
-   extension's storage.
-2. **Teky copilot** (path `/api/copilot`): a Service Auth policy accepting one service token
-   (Access > Service credentials > Service tokens; its id and secret go into
-   `TEKY_ACCESS_CLIENT_ID` and `TEKY_ACCESS_CLIENT_SECRET`), plus the same email Allow policy.
-   Bypass OPTIONS on here too, or the extension popup says "Can't reach Teky".
-3. **Teky pairings** (path `/api/copilot/pairings`) and **Teky waiting** (path
-   `/api/copilot/waiting`): human-only, the email Allow policy alone. Without these a leaked
-   connection code could mint new pairings from curl, and revoking would do nothing.
+1. **Teky** (the whole hostname, no path): an Allow policy for the people's emails (the user's
+   and the operator's), session duration at least one week. It must not accept the service
+   token: the token sits in every connection code and in the extension's storage.
+2. **Teky copilot**: one destination per extension path, all on the hostname:
+   `api/copilot/me`, `api/copilot/queue`, `api/copilot/match`, `api/copilot/jobs`,
+   `api/copilot/applications` and `api/copilot/outreach`. Two policies: a Service Auth policy
+   accepting one service token (Access > Service credentials > Service tokens, non-expiring;
+   its id and secret go into `TEKY_ACCESS_CLIENT_ID` and `TEKY_ACCESS_CLIENT_SECRET`), and the
+   same email Allow policy. Turn on "Bypass OPTIONS requests to origin" (under the app's CORS
+   settings), or the extension popup says "Can't reach Teky".
 
-`/health` can stay behind the main app; the containers check it from inside.
+`/api/copilot/pairings` and `/api/copilot/waiting` belong to the dashboard and stay in the main
+app. The API refuses the service token there too (and anywhere outside the extension's paths),
+so a leaked connection code can't mint new pairings. `/health` can stay behind the main app;
+the containers check it from inside.
 
-Then copy the team domain (`<team>.cloudflareaccess.com`, from Zero Trust > Settings > Custom
-Pages) into `TEKY_ACCESS_TEAM_DOMAIN` in deploy/.env, and each app's "Application Audience (AUD)
-Tag" into `TEKY_ACCESS_AUDIENCES`. The API won't start without them, and refuses with a 403 any
-request (but `/health`) that reaches it without a valid Access token.
+Then copy the team domain (`<team>.cloudflareaccess.com`, from Zero Trust > Settings) into
+`TEKY_ACCESS_TEAM_DOMAIN` in deploy/.env, and both apps' "Application Audience (AUD) Tag" into
+`TEKY_ACCESS_AUDIENCES`. The API won't start without them, and refuses with a 403 any request
+(but `/health`) that reaches it without a valid Access token.
 
 That check guards the API only: a missing or mistyped Access app still leaves the dashboard's
 pages open. After every change to Access, check from a machine that isn't signed in that both
@@ -113,12 +113,17 @@ curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://teky.example.co
 curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://teky.example.com/api/settings
 ```
 
-After the first deploy, check that the service token gets a 403 from Access on the two
-human-only paths:
+After the first deploy, check the service token from the server (deploy/.env has it): the
+extension's paths should answer 401 from Teky (Access let it through; Teky wants a pairing),
+everything else 403 from Access.
 
 ```sh
-curl -s -o /dev/null -w '%{http_code}\n' https://teky.example.com/api/copilot/waiting \
-  -H "CF-Access-Client-Id: $ID" -H "CF-Access-Client-Secret: $SECRET"
+ID=$(grep '^TEKY_ACCESS_CLIENT_ID=' deploy/.env | cut -d= -f2-)
+SECRET=$(grep '^TEKY_ACCESS_CLIENT_SECRET=' deploy/.env | cut -d= -f2-)
+for p in /api/copilot/me /api/copilot/pairings /api/copilot/waiting /api/settings /; do
+  curl -s -o /dev/null -w "$p %{http_code}\n" https://teky.example.com$p \
+    -H "CF-Access-Client-Id: $ID" -H "CF-Access-Client-Secret: $SECRET"
+done
 ```
 
 ## 5. Google OAuth client

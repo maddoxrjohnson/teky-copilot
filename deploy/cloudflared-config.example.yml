@@ -1,7 +1,7 @@
 # Copy to deploy/cloudflared.yml (gitignored) and put the real hostname in all three places
 # (a stale httpHostHeader makes the API answer every request with 400).
-# compose.prod.yaml mounts it into cloudflared, which runs with TUNNEL_TOKEN from deploy/.env.tunnel;
-# the tunnel must be locally managed (`cloudflared tunnel create`), or the dashboard's rules win.
+# compose.prod.yaml mounts it into cloudflared, which runs with TUNNEL_TOKEN from deploy/.env.tunnel.
+# A tunnel made in the dashboard uses the dashboard's routes instead, so there it only has to exist.
 ingress:
   - hostname: teky.example.com
     path: ^/(api/.*|health)$
