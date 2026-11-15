@@ -1,6 +1,7 @@
 import uuid
 from typing import Literal
 
+import structlog
 from fastapi import APIRouter, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
@@ -47,6 +48,7 @@ from teky.services.descriptions import NeedsDescription
 from teky.services.events import record_event
 from teky.services.tailoring import effective_mode
 from teky.services.workflow import (
+    JobClosed,
     channel_for,
     create_application,
     record_interview,
@@ -54,6 +56,7 @@ from teky.services.workflow import (
     transition_application,
 )
 
+log = structlog.get_logger()
 router = APIRouter(prefix="/applications", tags=["applications"])
 
 _WITH_JOB = selectinload(Application.job).selectinload(Job.company)
@@ -90,8 +93,14 @@ async def get_application(session: SessionDep, application_id: uuid.UUID) -> App
     status_code=status.HTTP_201_CREATED,
     responses={status.HTTP_409_CONFLICT: {"model": ApplicationExists}},
 )
-async def post_application(session: SessionDep, body: ApplicationCreate) -> ApplicationOut:
+async def post_application(
+    session: SessionDep, queue: QueueDep, body: ApplicationCreate
+) -> ApplicationOut:
+    """The user asked for this one, so neither the fit score nor the daily cap holds it back,
+    as with a job sent from the extension. Review still comes before anything is sent."""
     job = await get_or_404(session, Job, body.job_id)
+    if job.closed_at is not None:
+        raise JobClosed(job)
     if not job.has_description:
         raise NeedsDescription(job)
     app = await create_application(session, job, channel_for(job))
@@ -100,6 +109,19 @@ async def post_application(session: SessionDep, body: ApplicationCreate) -> Appl
             select(Application.id).where(Application.job_id == job.id, in_flight())
         )
         raise Conflict(f"job {job.id} already has an application", application_id=existing)
+    reason = "created from the dashboard"
+    if job.fit_score is not None:
+        reason += f", fit score {job.fit_score:.2f}"
+    await transition_application(
+        session, app, ApplicationStatus.MATCHED, reason=reason, actor="human"
+    )
+    # The tailor job must find the application, so it's committed before queueing.
+    await session.commit()
+    try:
+        await enqueue_tailor(queue, app.id)
+    except Exception:
+        # The application exists either way, and the next ingest run queues every matched one.
+        log.exception("applications.tailor_not_queued", application_id=str(app.id))
     return await _out(session, app.id)
 
 

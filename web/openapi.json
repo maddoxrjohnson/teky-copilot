@@ -882,6 +882,7 @@
       "post": {
         "tags": ["applications"],
         "summary": "Post Application",
+        "description": "The user asked for this one, so neither the fit score nor the daily cap holds it back,\nas with a job sent from the extension. Review still comes before anything is sent.",
         "operationId": "post_application_api_applications_post",
         "requestBody": {
           "required": true,

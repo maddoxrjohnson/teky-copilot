@@ -91,6 +91,11 @@ def needs_company_link(job: Job) -> bool:
 _IN_FLIGHT = text(str(in_flight().compile(compile_kwargs={"literal_binds": True})))
 
 
+class JobClosed(Exception):
+    def __init__(self, job: Job) -> None:
+        super().__init__(f"job {job.id} is closed")
+
+
 async def create_application(
     session: AsyncSession, job: Job, channel: ApplicationChannel
 ) -> Application | None:

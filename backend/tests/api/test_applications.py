@@ -10,26 +10,89 @@ from teky.db.models import Application, Job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel
 from teky.services.workflow import transition_application
-from tests.factories import DESCRIPTION, make_application, make_job
+from tests.factories import DESCRIPTION, events_for, make_application, make_job
+from tests.fakes import FakeQueue
 
 pytestmark = pytest.mark.db
 
 
-async def test_create_application(client: httpx.AsyncClient, db: AsyncSession) -> None:
-    job = await make_job(db, description=DESCRIPTION)
+async def test_create_application(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue
+) -> None:
+    job = await make_job(db, description=DESCRIPTION, fit_score=0.31)
     job.ats_job_id = "4012345"
     await db.flush()
     resp = await client.post("/api/applications", json={"job_id": str(job.id)})
     assert resp.status_code == 201
     body = resp.json()
-    assert body["status"] == "discovered"
+    # Matched straight away, whatever the fit score: the user asked for it.
+    assert body["status"] == "matched"
     assert body["channel"] == "ats"
+    assert queue.jobs == {f"tailor:{body['id']}": ("tailor", (body["id"],))}
 
     fetched = await client.get(f"/api/applications/{body['id']}")
     assert fetched.json() == body
 
     events = (await client.get("/api/events", params={"entity_id": body["id"]})).json()["items"]
-    assert [(e["kind"], e["payload"]) for e in events] == [("created", {"job_id": str(job.id)})]
+    assert sorted((e["kind"], e["payload"]) for e in events) == [
+        ("created", {"job_id": str(job.id)}),
+        (
+            "status_changed",
+            {
+                "from": "discovered",
+                "to": "matched",
+                "reason": "created from the dashboard, fit score 0.31",
+                "actor": "human",
+            },
+        ),
+    ]
+
+
+async def test_a_job_with_no_fit_score_yet_can_be_applied_to(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    job = await make_job(db, description=DESCRIPTION, fit_score=None)
+    resp = await client.post("/api/applications", json={"job_id": str(job.id)})
+    assert resp.status_code == 201
+    assert resp.json()["status"] == "matched"
+    events = await events_for(db, uuid.UUID(resp.json()["id"]))
+    moved = [e.payload["reason"] for e in events if e.kind == "status_changed"]
+    assert moved == ["created from the dashboard"]
+
+
+async def test_a_copilot_application_is_matched_and_queued_too(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue
+) -> None:
+    job = await make_job(db, description=DESCRIPTION)
+    job.apply_url = "https://www.linkedin.com/jobs/view/4478132678/"
+    await db.flush()
+    body = (await client.post("/api/applications", json={"job_id": str(job.id)})).json()
+    assert (body["channel"], body["status"]) == ("copilot", "matched")
+    assert f"tailor:{body['id']}" in queue.jobs
+
+
+async def test_a_closed_job_cannot_be_applied_to(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue
+) -> None:
+    job = await make_job(db, description=DESCRIPTION, closed=True)
+    resp = await client.post("/api/applications", json={"job_id": str(job.id)})
+    assert resp.status_code == 422
+    assert resp.json() == {"detail": f"job {job.id} is closed", "code": "job_closed"}
+    assert await db.scalar(select(func.count()).select_from(Application)) == 0
+    assert queue.jobs == {}
+
+
+async def test_the_application_is_made_even_when_the_queue_is_down(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def down(*args: object, **kwargs: object) -> None:
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(queue, "enqueue_job", down)
+    job = await make_job(db, description=DESCRIPTION)
+    resp = await client.post("/api/applications", json={"job_id": str(job.id)})
+    assert resp.status_code == 201
+    assert resp.json()["status"] == "matched"
 
 
 @pytest.mark.parametrize(
@@ -111,7 +174,7 @@ async def test_a_job_applied_to_before_can_be_applied_to_again(
 
     assert again.status_code == 201
     assert again.json()["id"] != str(first.id)
-    assert again.json()["status"] == "discovered"
+    assert again.json()["status"] == "matched"
 
 
 async def test_create_application_for_missing_job(client: httpx.AsyncClient) -> None:

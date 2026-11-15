@@ -45,7 +45,7 @@ describe("JobDetailView", () => {
         "/api/applications",
         async ({ request }) => {
           sent = (await request.json()) as ApplicationCreate;
-          return makeApplication({ id: "app-1", job_id: job.id, status: "discovered" });
+          return makeApplication({ id: "app-1", job_id: job.id, status: "matched" });
         },
         201,
       ),
@@ -54,7 +54,7 @@ describe("JobDetailView", () => {
 
     await user.click(await screen.findByRole("button", { name: "Create application" }));
 
-    expect(await screen.findByText("Application created (discovered).")).toBeInTheDocument();
+    expect(await screen.findByText("Application created (matched).")).toBeInTheDocument();
     expect(sent).toEqual({ job_id: job.id });
     expect(screen.queryByRole("button", { name: "Create application" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View application" })).toHaveAttribute(

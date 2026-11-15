@@ -26,7 +26,7 @@ from teky.services.outreach import (
     OutreachError,
     UnacknowledgedWarnings,
 )
-from teky.services.workflow import MissingResume, NotSubmitted, ReviewAlreadyResolved
+from teky.services.workflow import JobClosed, MissingResume, NotSubmitted, ReviewAlreadyResolved
 from teky.storage.yaml_files import SaveFailed, UnsavableText
 
 _UNIQUE_VIOLATION = "23505"
@@ -60,6 +60,8 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     DescriptionRefused: (status.HTTP_409_CONFLICT, "description_refused"),
     DescriptionTooShort: (status.HTTP_422_UNPROCESSABLE_CONTENT, "description_too_short"),
     NeedsDescription: (status.HTTP_422_UNPROCESSABLE_CONTENT, "needs_description"),
+    # Not a 409: the dashboard reads any 409 from creating as "already has an application".
+    JobClosed: (status.HTTP_422_UNPROCESSABLE_CONTENT, "job_closed"),
     ListingUnreadable: (status.HTTP_422_UNPROCESSABLE_CONTENT, "listing_unreadable"),
     NotAnApplyPage: (status.HTTP_422_UNPROCESSABLE_CONTENT, "not_an_apply_page"),
     NoJobForPage: (status.HTTP_404_NOT_FOUND, "no_job_for_page"),

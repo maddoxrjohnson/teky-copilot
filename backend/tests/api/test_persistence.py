@@ -29,6 +29,9 @@ async def test_a_request_commits_through_the_real_session(
     ):
         created = await c.post("/api/applications", json={"job_id": str(job_id)})
         assert created.status_code == 201
+        # Withdrawing relies on the request session's own commit; creating commits by itself.
+        withdrawn = await c.post(f"/api/applications/{created.json()['id']}/withdraw")
+        assert withdrawn.status_code == 200
         missing = await c.post("/api/review-items/00000000-0000-0000-0000-000000000000/approve")
         assert missing.status_code == 404
 
@@ -36,4 +39,4 @@ async def test_a_request_commits_through_the_real_session(
         status = await session.scalar(
             select(Application.status).where(Application.job_id == job_id)
         )
-    assert status is ApplicationStatus.DISCOVERED
+    assert status is ApplicationStatus.WITHDRAWN
