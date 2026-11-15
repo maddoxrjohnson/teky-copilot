@@ -11,3 +11,5 @@ class OnboardingOut(BaseModel):
     gmail: bool
     # A browser extension is paired and not revoked.
     extension: bool
+    # The uploaded PDF is on disk, so it can be sent as it is.
+    resume_pdf: bool

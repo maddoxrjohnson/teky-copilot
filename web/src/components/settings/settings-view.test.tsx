@@ -1,7 +1,8 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { makeAppSettings, makePreferences } from "@/test/fixtures";
+import type { Preferences } from "@/lib/api/types";
+import { makeAppSettings, makeMasterResume, makePreferences } from "@/test/fixtures";
 import { apiError, mockApi } from "@/test/msw";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
@@ -204,5 +205,28 @@ describe("SettingsView", () => {
     expect(await screen.findByText("Gmail is connected")).toBeVisible();
     expect(window.location.search).toBe("");
     expect(window.location.pathname).toBe("/settings");
+  });
+
+  it("keeps a resume mode switched while the preferences form was open", async () => {
+    const puts: Preferences[] = [];
+    server.use(
+      mockApi.get("/api/preferences", () => makePreferences()),
+      mockApi.get("/api/resume/master", () => makeMasterResume()),
+      mockApi.put("/api/preferences", async ({ request }) => {
+        const body = (await request.json()) as Preferences;
+        puts.push(body);
+        return body;
+      }),
+    );
+    const { user } = renderWithProviders(<SettingsView />);
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const toPdf = await screen.findByRole("button", { name: "Switch to your uploaded PDF" });
+    await waitFor(() => expect(toPdf).toBeEnabled());
+    await user.click(toPdf);
+    await waitFor(() => expect(puts).toHaveLength(1));
+
+    await user.click(await screen.findByRole("button", { name: "Save" }));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1].resume_mode).toBe("as_is");
   });
 });

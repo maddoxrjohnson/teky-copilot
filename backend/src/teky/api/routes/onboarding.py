@@ -31,6 +31,7 @@ async def get_onboarding(session: SessionDep, settings: SettingsDep) -> Onboardi
         ),
         gmail=gmail.connected and not gmail.expired,
         extension=bool(paired),
+        resume_pdf=await run_in_threadpool(lambda: original_pdf(settings).is_file()),
     )
 
 

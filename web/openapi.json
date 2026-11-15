@@ -9380,10 +9380,14 @@
           "extension": {
             "type": "boolean",
             "title": "Extension"
+          },
+          "resume_pdf": {
+            "type": "boolean",
+            "title": "Resume Pdf"
           }
         },
         "type": "object",
-        "required": ["resume", "profile", "preferences", "gmail", "extension"],
+        "required": ["resume", "profile", "preferences", "gmail", "extension", "resume_pdf"],
         "title": "OnboardingOut",
         "description": "Which setup steps are done; a file that is there but invalid counts as not done."
       },

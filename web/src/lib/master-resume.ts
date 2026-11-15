@@ -64,3 +64,23 @@ export function changeBullet(
   };
   return found ? changed : null;
 }
+
+export type TailoringReadiness =
+  { ok: true } | { ok: false; reason: string; roleId: string | null };
+
+/** Whether the master has enough in it to tailor from: a job, and at least 2 lines for each. */
+export function tailoringReadiness(master: MasterResume): TailoringReadiness {
+  if (master.experience.length === 0) {
+    return {
+      ok: false,
+      reason: "Your master resume has no jobs, so Teky can’t tailor from it yet",
+      roleId: null,
+    };
+  }
+  const short = master.experience.find((entry) => entry.bullets.length < 2);
+  if (short) {
+    const job = [short.role, short.org].filter(Boolean).join(" at ");
+    return { ok: false, reason: `Add at least 2 lines to ${job} first`, roleId: short.id };
+  }
+  return { ok: true };
+}

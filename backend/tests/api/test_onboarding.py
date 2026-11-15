@@ -49,6 +49,7 @@ async def test_nothing_is_done_at_first(client: httpx.AsyncClient) -> None:
         "preferences": False,
         "gmail": False,
         "extension": False,
+        "resume_pdf": False,
     }
 
 
@@ -63,6 +64,7 @@ async def test_everything_is_done(
         "preferences": True,
         "gmail": True,
         "extension": True,
+        "resume_pdf": False,
     }
 
 
@@ -111,4 +113,5 @@ async def test_an_uploaded_resume_counts_before_it_is_confirmed(
     store_upload(api_settings, text_pdf(["Morgan Ellis", "Built the billing service " * 4]), NOW)
     body = (await client.get("/api/onboarding")).json()
     assert body["resume"] is True
+    assert body["resume_pdf"] is True
     assert not api_settings.resume_path.exists()

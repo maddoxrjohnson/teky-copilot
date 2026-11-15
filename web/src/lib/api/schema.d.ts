@@ -2854,6 +2854,8 @@ export interface components {
       gmail: boolean;
       /** Extension */
       extension: boolean;
+      /** Resume Pdf */
+      resume_pdf: boolean;
     };
     /** OutcomePatch */
     OutcomePatch: {

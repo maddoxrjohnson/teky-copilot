@@ -2,12 +2,15 @@ import { configure, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Onboarding, ResumeImport } from "@/lib/api/types";
+import { memoryRouter } from "@/test/navigation";
 import { makeMasterResume, makePreferences, makeProfile, makeResumeImport } from "@/test/fixtures";
 import { apiError, mockApi } from "@/test/msw";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
 
 import { OnboardingWizard } from "./onboarding-wizard";
+
+vi.mock("next/navigation", () => import("@/test/navigation").then((m) => m.nextNavigationMock));
 
 configure({ asyncUtilTimeout: 3000 });
 
@@ -32,6 +35,7 @@ function serve({
     preferences,
     gmail,
     extension,
+    resume_pdf: false,
   };
   server.use(
     mockApi.get("/api/onboarding", () => onboarding),
@@ -57,6 +61,7 @@ async function currentStep() {
 afterEach(() => {
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
+  memoryRouter.reset();
 });
 
 describe("which step the wizard opens on", () => {
@@ -112,6 +117,20 @@ describe("which step the wizard opens on", () => {
       "href",
       "/review",
     );
+  });
+
+  it("opens the upload when linked to it, even once everything is done", async () => {
+    memoryRouter.reset("/onboarding?step=resume");
+    serve({ master: true, profile: true, preferences: true, gmail: true, extension: true });
+    renderWithProviders(<OnboardingWizard />);
+    expect(await currentStep()).toBe("Step 1 of 7: Your resume");
+  });
+
+  it("ignores a step it doesn't know", async () => {
+    memoryRouter.reset("/onboarding?step=gmail");
+    serve({ master: true, profile: true, preferences: true, gmail: true, extension: true });
+    renderWithProviders(<OnboardingWizard />);
+    expect(await currentStep()).toBe("Step 7 of 7: Done");
   });
 
   it("reviews a new upload that wasn't checked yet, over the saved resume", async () => {

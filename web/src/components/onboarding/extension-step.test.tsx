@@ -16,6 +16,7 @@ const SET_UP: Onboarding = {
   preferences: true,
   gmail: true,
   extension: false,
+  resume_pdf: false,
 };
 
 function renderStep(extension: boolean) {

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api, unwrap } from "@/lib/api/client";
@@ -6,11 +6,13 @@ import type { Preferences } from "@/lib/api/types";
 
 import { queryKeys } from "./keys";
 
+export const preferencesQuery = queryOptions({
+  queryKey: queryKeys.preferences,
+  queryFn: ({ signal }) => unwrap(api.GET("/api/preferences", { signal })),
+});
+
 export function usePreferences() {
-  return useQuery({
-    queryKey: queryKeys.preferences,
-    queryFn: ({ signal }) => unwrap(api.GET("/api/preferences", { signal })),
-  });
+  return useQuery(preferencesQuery);
 }
 
 export function useAppSettings() {

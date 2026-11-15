@@ -24,6 +24,7 @@ const NEW: Onboarding = {
   preferences: false,
   gmail: false,
   extension: false,
+  resume_pdf: false,
 };
 
 // How many times each check was fetched.

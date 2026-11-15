@@ -24,6 +24,7 @@ import { useAppSettings, usePreferences } from "@/lib/queries/settings";
 import { AtsAccountsCard } from "./ats-accounts-card";
 import { CopilotCard } from "./copilot-card";
 import { PreferencesForm } from "./preferences-form";
+import { ResumeModeCard } from "./resume-mode-card";
 
 export function SettingsView() {
   useGmailConnectedToast();
@@ -38,6 +39,7 @@ export function SettingsView() {
         the accounts Teky made and the watched companies are managed here too.
       </p>
       <PreferencesCard />
+      <ResumeModeCard />
       <AppSettingsCards />
       <CopilotCard />
       <AtsAccountsCard />

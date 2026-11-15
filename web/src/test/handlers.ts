@@ -32,5 +32,6 @@ export const handlers = [
     preferences: true,
     gmail: true,
     extension: true,
+    resume_pdf: true,
   })),
 ];

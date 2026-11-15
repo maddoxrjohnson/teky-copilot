@@ -10,8 +10,8 @@ import { DoneStep } from "./done-step";
 
 configure({ asyncUtilTimeout: 3000 });
 
-function renderStep(onboarding: Onboarding) {
-  server.use(mockApi.get("/api/onboarding", () => onboarding));
+function renderStep(onboarding: Omit<Onboarding, "resume_pdf">) {
+  server.use(mockApi.get("/api/onboarding", () => ({ ...onboarding, resume_pdf: false })));
   const onGo = vi.fn();
   return { ...renderWithProviders(<DoneStep onGo={onGo} />), onGo };
 }

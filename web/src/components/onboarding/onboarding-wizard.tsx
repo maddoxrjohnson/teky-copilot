@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -49,6 +50,11 @@ export function firstUnfinishedStep(
   return LAST;
 }
 
+/** ?step=resume opens the upload, e.g. from Settings, without walking a finished setup again. */
+function linkedStep(step: string | null): number | null {
+  return step === "resume" ? 1 : null;
+}
+
 /** Google's consent sends the browser back here with ?gmail=connected. */
 function useGmailConnectedToast() {
   useEffect(() => {
@@ -65,6 +71,8 @@ export function OnboardingWizard() {
   const onboarding = useOnboarding();
   const imported = useResumeImport();
   const master = useMasterResume();
+  // From the router, not window.location: a client-side link renders this before the address changes.
+  const linked = linkedStep(useSearchParams().get("step"));
   const [chosen, setChosen] = useState<number | null>(null);
   // Set by an upload in this visit, or one found unchecked on load, so the review shows the new
   // draft over an older saved resume.
@@ -93,7 +101,7 @@ export function OnboardingWizard() {
       return <Skeleton className="h-60 w-full max-w-3xl" />;
     }
     // Picked once: the steps refetch these queries, which must not move him or blank the page.
-    setChosen(firstUnfinishedStep(onboarding.data, imported.data, master.isSuccess));
+    setChosen(linked ?? firstUnfinishedStep(onboarding.data, imported.data, master.isSuccess));
     setFreshUpload(unreviewed(imported.data));
     return null;
   }
