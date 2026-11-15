@@ -22,14 +22,17 @@ done
 src=$(cd "$src" 2>/dev/null && pwd) || die "no such directory: $src"
 
 cd "$(dirname "$0")/.."
+# shellcheck source=deploy/stack.sh
+source deploy/stack.sh
 config=${TEKY_BACKUP_CONFIG:-deploy/.env.backup}
 if [[ -f "$config" ]]; then
   # shellcheck disable=SC1090
   source "$config"
 fi
-BACKUP_DIR=${BACKUP_DIR:-/var/backups/teky}
-project=${TEKY_COMPOSE_PROJECT:-teky-prod}
 env_file=${TEKY_COMPOSE_ENV_FILE:-deploy/.env}
+project=${TEKY_COMPOSE_PROJECT:-$(stack_project "$env_file")}
+BACKUP_DIR=${BACKUP_DIR:-$(stack_backup_dir "$project")}
+stack_owned_here "$project" || exit 1
 dc() { docker compose -p "$project" --env-file "$env_file" -f compose.prod.yaml "$@"; }
 volume="${project}_teky-data"
 

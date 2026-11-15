@@ -1,25 +1,32 @@
 #!/usr/bin/env bash
-# Brings the hosted stack up to origin/main whenever it moves; teky-update.timer runs it every
-# 5 minutes. Backs up first when the new commit changes migrations, and goes back to the old
+# Brings the hosted stack up to its branch on origin (UPDATE_BRANCH, main by default) whenever
+# it moves; teky-update@<checkout>.timer runs it every 5 minutes. Backs up first when the new commit changes migrations, and goes back to the old
 # commit when the new one won't build or come up healthy, unless its migrations have run.
 # deploy/README.md section 8 has the setup. Settings come from deploy/.env.update.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+# shellcheck source=deploy/stack.sh
+source deploy/stack.sh
 config=${TEKY_UPDATE_CONFIG:-deploy/.env.update}
 if [[ -f "$config" ]]; then
   # shellcheck disable=SC1090
   source "$config"
 fi
+UPDATE_BRANCH=${UPDATE_BRANCH:-main}
 UPDATE_PING_URL=${UPDATE_PING_URL:-}
 UPDATE_WAIT_TIMEOUT=${UPDATE_WAIT_TIMEOUT:-300}
 UPDATE_LOCK_WAIT=${UPDATE_LOCK_WAIT:-1800}
 UPDATE_MIN_FREE_GIB=${UPDATE_MIN_FREE_GIB:-5}
 UPDATE_BUILD_CACHE_GIB=${UPDATE_BUILD_CACHE_GIB:-5}
 UPDATE_FETCH_TRIES=${UPDATE_FETCH_TRIES:-6}
-project=${TEKY_COMPOSE_PROJECT:-teky-prod}
 env_file=${TEKY_COMPOSE_ENV_FILE:-deploy/.env}
-state_dir=${TEKY_UPDATE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/teky-update}
+project=${TEKY_COMPOSE_PROJECT:-$(stack_project "$env_file")}
+state_root=${XDG_STATE_HOME:-$HOME/.local/state}/teky-update
+state_dir=${TEKY_UPDATE_STATE_DIR:-$state_root/$project}
+# Shared by every stack on the server: builds, starts and prunes take turns, since two at once
+# don't fit in its memory and a prune can delete what another build is using.
+server_lock=${TEKY_UPDATE_SERVER_LOCK:-$state_root/server.lock}
 backup_cmd=${TEKY_UPDATE_BACKUP_CMD:-deploy/backup.sh}
 migrations=backend/migrations/versions/
 max_attempts=3
@@ -30,7 +37,7 @@ backup_dir=$(
     # shellcheck disable=SC1090
     source "$config"
   fi
-  echo "${BACKUP_DIR:-/var/backups/teky}"
+  echo "${BACKUP_DIR:-$(stack_backup_dir "$project")}"
 )
 
 say() { echo "update: $*"; }
@@ -99,16 +106,18 @@ main() {
   for v in UPDATE_WAIT_TIMEOUT UPDATE_LOCK_WAIT UPDATE_MIN_FREE_GIB UPDATE_BUILD_CACHE_GIB UPDATE_FETCH_TRIES; do
     [[ "${!v}" =~ ^[1-9][0-9]*$ ]] || die "$v must be a whole number, got '${!v}'"
   done
+  git check-ref-format "refs/heads/$UPDATE_BRANCH" || die "UPDATE_BRANCH isn't a branch name: '$UPDATE_BRANCH'"
+  stack_owned_here "$project" || exit 1
   [[ -z $(git status --porcelain --untracked-files=no) ]] ||
     die "tracked files are changed in $PWD (see git status); not updating"
 
   local fetch_failures=0
-  if ! git fetch -q --depth 1 origin main; then
+  if ! git fetch -q --depth 1 origin "refs/heads/$UPDATE_BRANCH"; then
     [[ -f "$state_dir/fetch-failures" ]] && fetch_failures=$(<"$state_dir/fetch-failures")
     fetch_failures=$((fetch_failures + 1))
     echo "$fetch_failures" >"$state_dir/fetch-failures"
-    ((fetch_failures < UPDATE_FETCH_TRIES)) || die "couldn't fetch main from origin, $fetch_failures runs in a row"
-    say "couldn't fetch main from origin; trying again next run"
+    ((fetch_failures < UPDATE_FETCH_TRIES)) || die "couldn't fetch $UPDATE_BRANCH from origin, $fetch_failures runs in a row"
+    say "couldn't fetch $UPDATE_BRANCH from origin; trying again next run"
     return 0
   fi
   rm -f "$state_dir/fetch-failures"
@@ -120,13 +129,19 @@ main() {
   new=$(git rev-parse FETCH_HEAD)
   from="$(short "$deployed") -> $(short "$new")"
 
-  # Failing again keeps the monitor down until main moves on.
+  # Failing again keeps the monitor down until the branch moves on.
   if failed_before "$new"; then
-    die "main is still at $(short "$new"), which failed before (see the earlier runs' logs); not retrying it. Delete its line in $state_dir/failed to retry"
+    die "$UPDATE_BRANCH is still at $(short "$new"), which failed before (see the earlier runs' logs); not retrying it. Delete its line in $state_dir/failed to retry"
   fi
   if [[ "$new" == "$deployed" ]]; then
     say "$(short "$new") is current"
     return 0
+  fi
+
+  mkdir -p "$(dirname "$server_lock")"
+  exec 7>"$server_lock"
+  if ! flock -w "$UPDATE_LOCK_WAIT" 7; then
+    die "$from: another Teky on this server held the update lock for $UPDATE_LOCK_WAIT seconds; trying again next run"
   fi
 
   local root free

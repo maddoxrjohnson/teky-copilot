@@ -5,6 +5,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+# shellcheck source=deploy/stack.sh
+source deploy/stack.sh
 
 # Set by restore.sh, which holds the lock and is about to restore a backup this run must not
 # prune. Read before the config is sourced, so that file can't change it.
@@ -14,15 +16,16 @@ if [[ -f "$config" ]]; then
   # shellcheck disable=SC1090
   source "$config"
 fi
-BACKUP_DIR=${BACKUP_DIR:-/var/backups/teky}
+env_file=${TEKY_COMPOSE_ENV_FILE:-deploy/.env}
+project=${TEKY_COMPOSE_PROJECT:-$(stack_project "$env_file")}
+BACKUP_DIR=${BACKUP_DIR:-$(stack_backup_dir "$project")}
+stack_owned_here "$project" || exit 1
 BACKUP_KEEP_DAYS=${BACKUP_KEEP_DAYS:-7}
 BACKUP_REMOTE=${BACKUP_REMOTE:-}
 BACKUP_REMOTE_KEEP_DAYS=${BACKUP_REMOTE_KEEP_DAYS:-30}
 BACKUP_SSH_PORT=${BACKUP_SSH_PORT:-22}
 BACKUP_SSH_KEY=${BACKUP_SSH_KEY:-}
 BACKUP_PING_URL=${BACKUP_PING_URL:-}
-project=${TEKY_COMPOSE_PROJECT:-teky-prod}
-env_file=${TEKY_COMPOSE_ENV_FILE:-deploy/.env}
 
 ping() {
   [[ -n "$BACKUP_PING_URL" && $for_restore != 1 ]] || return 0

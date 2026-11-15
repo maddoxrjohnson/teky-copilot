@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up the hosted Teky in /home/deploy/%i nightly
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=20min
+# Runs at boot if the server was off at 03:30. A second stack moves its time with a drop-in
+# (deploy/README.md section 12).
+Persistent=true
+
+[Install]
+WantedBy=timers.target

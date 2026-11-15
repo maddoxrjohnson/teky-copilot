@@ -1,7 +1,7 @@
 # Running a hosted Teky
 
 One Teky on one server, for one person, reached at one hostname through Cloudflare Tunnel and
-guarded by Cloudflare Access. Nothing on the server listens on a public port: cloudflared dials
+guarded by Cloudflare Access. A second Teky can share the server (section 12). Nothing on the server listens on a public port: cloudflared dials
 out to Cloudflare and forwards requests to the API and dashboard containers.
 
 Every command below runs from the checkout on the server and uses the same two flags, so it
@@ -11,7 +11,8 @@ helps to keep an alias:
 alias dc='docker compose --env-file deploy/.env -f compose.prod.yaml'
 ```
 
-The project is named `teky-prod`. Its volumes are `teky-prod_pgdata` (the database),
+The project is named `teky-prod` (a second stack sets its own name in its `deploy/.env`, and the
+alias then works in its checkout too). Its volumes are `teky-prod_pgdata` (the database),
 `teky-prod_teky-data` (profile, preferences, resume, Google client file, artifacts, saved
 sign-ins) and `teky-prod_redis-data` (the job queue). `dc down` keeps them; `dc down -v`
 deletes them, so never run that unless you mean to wipe the whole thing.
@@ -166,24 +167,26 @@ onboarding wizard asks for the profile, preferences and resume.
 ## 8. Update
 
 ```sh
-git fetch --depth 1 origin main
+git fetch --depth 1 origin main  # the stack's UPDATE_BRANCH (live for a first stack that follows it)
 git checkout --detach FETCH_HEAD
 dc build
 dc up -d
-git rev-parse HEAD > ~/.local/state/teky-update/deployed  # only once automatic updates are set up
+git rev-parse HEAD > ~/.local/state/teky-update/teky-prod/deployed  # once automatic updates are set up; the project's name
 ```
 
 `migrate` runs `alembic upgrade head` before the API and worker start again.
 
 ### Automatic updates
 
-`deploy/auto-update.sh` does the steps above whenever `main` moves; `teky-update.timer` runs it
-every 5 minutes. Each run logs one line saying which commit it went from and to and how it
+`deploy/auto-update.sh` does the steps above whenever the branch it follows moves
+(`UPDATE_BRANCH`, default `main`); `teky-update@<checkout>.timer` runs it every 5 minutes. Each run logs one line saying which commit it went from and to and how it
 went. A run:
 
-- does nothing when `main` is the commit it last brought up (kept in
-  `~/.local/state/teky-update/deployed`; before the first update, whatever is checked out), so
-  a run cut off partway, by a reboot say, is finished by the next one
+- does nothing when the branch is the commit it last brought up (kept in
+  `~/.local/state/teky-update/<project>/deployed`; before the first update, whatever is checked
+  out), so a run cut off partway, by a reboot say, is finished by the next one
+- with something to do, takes the server's update lock, waiting up to `UPDATE_LOCK_WAIT` for
+  another stack's update, so two stacks on one server never build, start or prune at once
 - refuses when tracked files in the checkout are changed (the gitignored `deploy/.env` and
   friends are fine), and when Docker's disk has less than `UPDATE_MIN_FREE_GIB` (default 5) free
 - only logs when GitHub can't be reached, and counts it as a failure once that has happened
@@ -202,8 +205,9 @@ went. A run:
 - after an update or a rollback, removes unused images and trims Docker's build cache to
   `UPDATE_BUILD_CACHE_GIB` (default 5); each backend change otherwise leaves about 1 GB behind
 - tries a failing commit 3 times (a run each), then gives up on it, so fix it with a newer
-  commit on `main`. To retry it, delete its line from `~/.local/state/teky-update/failed`.
-  Until `main` moves past it, every run fails again, keeping the ping check below down
+  commit on the branch. To retry it, delete its line from
+  `~/.local/state/teky-update/<project>/failed`. Until the branch moves past it, every run fails
+  again, keeping the ping check below down
 
 An update restarts the worker only when the backend image changed, and with it any browser the
 worker has open. A form being prepared at that moment is cut off: the job may start over by
@@ -222,30 +226,45 @@ grace. Every run pings it, including runs with nothing to do, and a failed one p
 `<url>/fail`, so you get an email when an update fails and when the timer stops running.
 
 The script needs the backup directory from section 11 (it shares the backups' lock), so set
-that up first. Then edit `User`, `WorkingDirectory` and `ExecStart` in
-`deploy/teky-update.service` to your user (in the docker group) and checkout, and:
+that up first. The units are templates: the instance is the checkout's directory under
+`/home/deploy` (`teky` for `~/teky`). For a user other than `deploy`, edit `User` and the paths
+in `deploy/teky-update@.service`. Then:
 
 ```sh
-sudo cp deploy/teky-update.service deploy/teky-update.timer /etc/systemd/system/
+sudo cp deploy/teky-update@.service deploy/teky-update@.timer /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now teky-update.timer
-systemctl list-timers teky-update.timer        # next run within 5 minutes
-sudo systemctl start teky-update.service       # one now, by hand
-journalctl -u teky-update.service -n 20        # ends with "is current" or "updated"
+sudo systemctl enable --now teky-update@teky.timer
+systemctl list-timers 'teky-update@*'          # next run within 5 minutes
+sudo systemctl start teky-update@teky.service  # one now, by hand
+journalctl -u teky-update@teky -n 20           # ends with "is current" or "updated"
 ```
 
-To pause updates, for example while rolling back by hand: `sudo systemctl stop teky-update.timer`
-(and `start` it again after). A reboot starts it again; `disable` it to keep it off.
+Moving an install from before these templates (units `teky-update` and `teky-backup`, state
+straight in `~/.local/state/teky-update/`): stop and remove the old units, so two backup timers
+don't fire together, and move the state into the project's directory:
+
+```sh
+sudo systemctl disable --now teky-update.timer teky-backup.timer
+sudo rm /etc/systemd/system/teky-update.{service,timer} /etc/systemd/system/teky-backup.{service,timer}
+mkdir -p ~/.local/state/teky-update/teky-prod
+mv ~/.local/state/teky-update/{deployed,failed,attempts,fetch-failures} ~/.local/state/teky-update/teky-prod/ 2>/dev/null
+```
+
+then install the templates as above.
+
+To pause updates, for example while rolling back by hand:
+`sudo systemctl stop teky-update@teky.timer` (and `start` it again after). A reboot starts it
+again; `disable` it to keep it off.
 
 ## 9. Roll back
 
 `migrate` only upgrades, so going back across a migration needs its downgrade, and only the newer
-code has it. Stop automatic updates first, or the next run puts `main` back within 5 minutes.
+code has it. Stop automatic updates first, or the next run puts the branch back within 5 minutes.
 Then do it in this order, while the newer commit is still checked out:
 
 ```sh
-sudo systemctl stop teky-update.timer
-rm -f ~/.local/state/teky-update/deployed  # it then goes by what's checked out
+sudo systemctl stop teky-update@teky.timer
+rm -f ~/.local/state/teky-update/teky-prod/deployed  # it then goes by what's checked out
 deploy/backup.sh  # back up first (section 11): a downgrade that drops a column loses its data
 dc stop api worker
 dc run --rm migrate alembic history | head  # find the revision the older commit expects
@@ -256,8 +275,8 @@ dc build
 dc up -d
 ```
 
-To come forward again, run the Update steps, or push the fix to `main` and
-`sudo systemctl start teky-update.timer`.
+To come forward again, run the Update steps, or push the fix to the branch and
+`sudo systemctl start teky-update@teky.timer`.
 
 ## 10. Logs
 
@@ -273,7 +292,7 @@ Logs are JSON lines, kept by Docker's `local` driver: 5 files of 20 MB per conta
 `deploy/backup.sh` writes one dated directory (UTC, like `20261114-033012`) holding:
 
 - `teky.dump`: the whole database (`pg_dump -Fc`)
-- `teky-data.tar`: the whole `teky-prod_teky-data` volume, owners and modes kept
+- `teky-data.tar`: the whole `<project>_teky-data` volume, owners and modes kept
 - `logs.txt.gz`: the last 25 hours of every container's logs
 - `SHA256SUMS`
 
@@ -295,7 +314,8 @@ sudo install -d -o "$USER" -m 700 /var/backups/teky
 ```
 
 Backup settings live in `deploy/.env.backup` (gitignored), never in `deploy/.env`, which is the
-API's environment. Without `BACKUP_REMOTE` the backups stay on the server only.
+API's environment. Without `BACKUP_DIR`, `teky-prod` backs up to `/var/backups/teky` and any
+other project to `/var/backups/<project>`. Without `BACKUP_REMOTE` the backups stay on the server only.
 
 Set `BACKUP_PING_URL` to a check on healthchecks.io (or anything like it) with a one-day
 period: each good run pings it and a failed one pings `<url>/fail`, so a backup that breaks
@@ -320,16 +340,16 @@ remote directory without `SHA256SUMS` is one that didn't finish.
 
 ### Nightly timer
 
-Edit `User`, `WorkingDirectory` and `ExecStart` in `deploy/teky-backup.service` to your user
-(it must be in the docker group) and checkout, then:
+A template like the update units (instance = checkout directory; for a user other than
+`deploy`, edit `User` and the paths in `deploy/teky-backup@.service`):
 
 ```sh
-sudo cp deploy/teky-backup.service deploy/teky-backup.timer /etc/systemd/system/
+sudo cp deploy/teky-backup@.service deploy/teky-backup@.timer /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now teky-backup.timer
-systemctl list-timers teky-backup.timer        # next run around 03:30
-sudo systemctl start teky-backup.service       # one now, by hand
-journalctl -u teky-backup.service -n 20        # ends with "wrote /var/backups/teky/<date>"
+sudo systemctl enable --now teky-backup@teky.timer
+systemctl list-timers 'teky-backup@*'          # next run around 03:30
+sudo systemctl start teky-backup@teky.service  # one now, by hand
+journalctl -u teky-backup@teky -n 20           # ends with "wrote /var/backups/teky/<date>"
 ```
 
 `deploy/backup.sh` also runs fine by hand from the checkout.
@@ -361,3 +381,58 @@ On a new server:
 rsync -rtp -e 'ssh -p 23 -i ~/.ssh/teky-backup' u123456@u123456.your-storagebox.de:teky/<date> /var/backups/teky/
 deploy/restore.sh /var/backups/teky/<date> --yes
 ```
+
+## 12. A second Teky on the same server
+
+A second stack, for trying each commit before the first one gets it, runs from its own checkout
+(under the same user, which the updaters' shared lock relies on) with its own project, volumes, tunnel, Access apps and secrets. Both use the same compose file,
+so they stay identical apart from `deploy/.env`. The second follows `main`; the first follows
+`live`, which moves only when you promote a commit the second is already running.
+
+On the server, as the deploy user (`teky-second` stands for its name throughout):
+
+```sh
+git clone --depth 1 --single-branch git@github-teky:<owner>/teky.git ~/teky-second && cd ~/teky-second
+cp deploy/env.example deploy/.env && chmod 600 deploy/.env
+```
+
+Fill in `deploy/.env` as in section 6, with `COMPOSE_PROJECT_NAME=teky-second`, its own
+hostname, new passwords and secret key, and the AUD tags and service token of its own Access
+apps (sections 3 and 4 again, for the new hostname and a new tunnel; its Google client needs the
+new redirect URI added, section 5). Then `deploy/.env.tunnel`, `deploy/cloudflared.yml`,
+`deploy/.env.update` and `deploy/.env.backup` as before; the backups go to
+`/var/backups/teky-second` unless `BACKUP_DIR` says otherwise, and a storage box copy needs its
+own `BACKUP_REMOTE` directory. Give it its own `UPDATE_PING_URL` and `BACKUP_PING_URL` checks:
+with one shared check, one stack's good ping hides the other's failure. Deploy it as in
+section 7, then:
+
+```sh
+sudo install -d -o "$USER" -m 700 /var/backups/teky-second
+sudo systemctl enable --now teky-update@teky-second.timer teky-backup@teky-second.timer
+# An hour after the first stack's backup:
+sudo systemctl edit teky-backup@teky-second.timer   # [Timer] OnCalendar= then OnCalendar=*-*-* 04:30:00
+docker compose ls                                   # teky-prod and teky-second, both running
+```
+
+The two updaters share one lock, so when both have something to do, one waits for the other.
+The scripts refuse to touch a project whose containers were started from another checkout, so
+a `deploy/.env` missing its `COMPOSE_PROJECT_NAME` fails instead of taking over the first stack.
+
+### Following live
+
+The updater doesn't check that a branch only moves forward, and going back across a migration
+needs section 9, so switch the first stack over in this order, with `main` not moving meanwhile:
+
+```sh
+sudo systemctl stop teky-update@teky.timer
+cat ~/.local/state/teky-update/teky-prod/deployed  # what it runs; if missing, git -C ~/teky rev-parse HEAD
+git push origin <that sha>:refs/heads/live         # from your own clone
+echo UPDATE_BRANCH=live >> ~/teky/deploy/.env.update
+sudo systemctl start teky-update@teky.timer
+journalctl -u teky-update@teky -n 5                # "<sha> is current"
+```
+
+After that, only `scripts/promote-live.sh <sha>` moves it, from your own clone with
+`deploy/.env.promote` filled in from `deploy/promote.env.example`. It refuses unless the commit
+is on `main`, is what the second stack runs now (it reads its `deployed` file over ssh) and comes
+after `live`, then pushes it to `live`; the first stack updates within 5 minutes.

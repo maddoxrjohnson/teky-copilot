@@ -1,8 +1,9 @@
 # A hosted Teky behind Cloudflare Tunnel; deploy/README.md is the runbook. Run it as
 #   docker compose --env-file deploy/.env -f compose.prod.yaml <command>
 # with the tunnel token alone in deploy/.env.tunnel.
-# The project name keeps it apart from the local dev stack (project "teky") and its volumes.
-name: teky-prod
+# The project name keeps it apart from the local dev stack (project "teky") and its volumes, and
+# a second hosted Teky on the same server sets its own in its deploy/.env.
+name: ${COMPOSE_PROJECT_NAME:-teky-prod}
 
 x-logging: &logging
   logging:

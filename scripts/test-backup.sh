@@ -5,9 +5,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-export TEKY_COMPOSE_PROJECT=${TEKY_BACKUP_TEST_PROJECT:-teky-backup-test}
-export TEKY_COMPOSE_ENV_FILE=deploy/env.example
-project=$TEKY_COMPOSE_PROJECT
+project=${TEKY_BACKUP_TEST_PROJECT:-teky-backup-test}
 # An allowlist: this deletes the project's volumes, and "teky" is the real dev database.
 if [[ "$project" != teky-backup-test* ]]; then
   echo "refusing to run against the $project project (it must start with teky-backup-test)" >&2
@@ -15,6 +13,18 @@ if [[ "$project" != teky-backup-test* ]]; then
 fi
 
 tmp=$(mktemp -d)
+# The scripts find the project in the env file, as a second stack's deploy/.env sets it.
+{
+  cat deploy/env.example
+  echo "COMPOSE_PROJECT_NAME=$project"
+} >"$tmp/env"
+export TEKY_COMPOSE_ENV_FILE="$tmp/env"
+# shellcheck source=deploy/stack.sh
+source deploy/stack.sh
+[[ $(stack_project "$tmp/env") == "$project" ]] || {
+  echo "the scripts wouldn't find the $project project in $tmp/env; stopping before they touch another" >&2
+  exit 2
+}
 dc() { docker compose -p "$project" --env-file deploy/env.example -f compose.prod.yaml "$@"; }
 cleanup() {
   dc down -v --remove-orphans >/dev/null 2>&1 || true

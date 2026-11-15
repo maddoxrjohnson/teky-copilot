@@ -1,5 +1,5 @@
 [Unit]
-Description=Update the hosted Teky every 5 minutes
+Description=Update the hosted Teky in /home/deploy/%i every 5 minutes
 
 [Timer]
 OnCalendar=*:0/5

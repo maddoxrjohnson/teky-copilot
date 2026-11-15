@@ -106,7 +106,7 @@ while IFS= read -r f; do
     extension/*) note extension "$f"; note images "$f" ;;
     scripts/check-openapi.sh) note openapi "$f" ;;
     scripts/e2e-api.sh) note e2e "$f" ;;
-    compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh) note images "$f" ;;
+    compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh) note images "$f" ;;
   esac
 done <<<"$files"
 
@@ -155,7 +155,7 @@ fi
 [[ -n "${why[e2e]:-}" ]] && echo "  e2e            web and extension Playwright suites  <- ${why[e2e]}"
 [[ -n "${why[audit_python]:-}" ]] && echo "  audit          pip-audit on backend/uv.lock  <- ${why[audit_python]}"
 [[ -n "${why[audit_node]:-}" ]] && echo "  audit          pnpm audit --audit-level high  <- ${why[audit_node]}"
-[[ -n "${why[images]:-}" ]] && echo "  images         compose.prod.yaml config, docker build backend and web, image file check, backup round trip, auto-update  <- ${why[images]}"
+[[ -n "${why[images]:-}" ]] && echo "  images         compose.prod.yaml config, docker build backend and web, image file check, backup round trip, auto-update, promote-live  <- ${why[images]}"
 for s in "${skipped[@]}"; do echo "  skipped        $s"; done
 [[ $mode == full ]] && echo "  not run        CodeQL (needs GitHub; run the codeql workflow by hand)"
 ((plan_only)) && exit 0
@@ -304,6 +304,7 @@ if [[ -n "${why[images]:-}" ]]; then
   step "images: no personal files" scripts/check-image-files.sh teky-ci-backend teky-ci-web
   step "images: backup round trip" scripts/test-backup.sh
   step "images: auto-update" scripts/test-auto-update.sh
+  step "images: promote-live" scripts/test-promote-live.sh
 fi
 
 echo

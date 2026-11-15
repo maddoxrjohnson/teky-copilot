@@ -15,6 +15,7 @@ export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
 export TEKY_UPDATE_CONFIG="$tmp/no-config" TEKY_BACKUP_CONFIG="$tmp/no-config"
 export TEKY_UPDATE_STATE_DIR="$tmp/state" BACKUP_DIR="$tmp/backups"
 export TEKY_UPDATE_BACKUP_CMD="$tmp/bin/fake-backup"
+export TEKY_UPDATE_SERVER_LOCK="$tmp/server.lock" STUB_SERVER_LOCK="$tmp/server.lock"
 export UPDATE_PING_URL=https://ping.invalid/check UPDATE_MIN_FREE_GIB=1
 export STUB_LOG="$tmp/calls" STUB_DOCKER_ROOT="$tmp"
 export PATH="$tmp/bin:$PATH"
@@ -24,10 +25,19 @@ mkdir -p "$tmp/bin"
 cat >"$tmp/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "$(git rev-parse HEAD) $*" >>"$STUB_LOG"
+unlocked() {
+  if flock -n "$STUB_SERVER_LOCK" true; then
+    echo "docker $* ran without the server lock held" >&2
+  else
+    return 1
+  fi
+}
 case " $* " in
   " info "*) echo "$STUB_DOCKER_ROOT" ;;
-  *" build "*) [[ ! -f fail-build ]] ;;
-  *" up "*) [[ ! -f fail-up && ! -f fail-migrate ]] ;;
+  *" prune "*) ! unlocked "$@" ;;
+  *" build "*) ! unlocked "$@" && [[ ! -f fail-build ]] ;;
+  *" up "*) ! unlocked "$@" && [[ ! -f fail-up && ! -f fail-migrate ]] ;;
+  *" ps "*"label=com.docker.compose.project="*) echo "${STUB_OWNER:-$PWD}" ;;
   *" ps "*) if [[ -f fail-migrate ]]; then echo 1; else echo 0; fi ;;
 esac
 EOF
@@ -62,7 +72,7 @@ git init -q --bare -b main "$tmp/origin.git"
 git init -q -b main "$dev"
 git -C "$dev" remote add origin "file://$tmp/origin.git"
 mkdir -p "$dev/deploy" "$dev/backend/migrations/versions"
-cp "$src/deploy/auto-update.sh" "$dev/deploy/"
+cp "$src/deploy/auto-update.sh" "$src/deploy/stack.sh" "$dev/deploy/"
 printf '.env\n.env.*\n' >"$dev/.gitignore"
 echo "services: {}" >"$dev/compose.prod.yaml"
 echo "# first" >"$dev/backend/migrations/versions/0001_first.py"
@@ -85,6 +95,8 @@ run() {
   : >"$STUB_LOG"
   status=0
   "$@" "$server/deploy/auto-update.sh" >"$tmp/out" 2>&1 || status=$?
+  # The stub's prune failures are swallowed by the script, so its complaint is checked here.
+  if grep -q "without the server lock" "$tmp/out"; then fail "docker ran without the server lock"; fi
 }
 head_is() { [[ $(git -C "$server" rev-parse HEAD) == "$1" ]] || fail "server should be on $1"; }
 deployed_is() { [[ $(cat "$state/deployed") == "$1" ]] || fail "deployed should be $1"; }
@@ -150,6 +162,21 @@ expect 1 "held the lock for 1 seconds"
 head_is "$c1"
 [[ $(steps) == "$c2 build
 $c1 build" ]] || fail "expected the build without the lock, then the old one rebuilt, and no up"
+
+echo "another stack's update holding the server lock too long is given up on, uncounted"
+run env UPDATE_LOCK_WAIT=1 flock -n "$TEKY_UPDATE_SERVER_LOCK"
+expect 1 "another Teky on this server held the update lock for 1 seconds"
+grep -q "attempt" "$tmp/out" && fail "waiting for another stack shouldn't count as an attempt"
+head_is "$c1"
+no_steps
+pinged /fail
+
+echo "a project whose containers belong to another checkout is refused"
+run env STUB_OWNER=/home/deploy/other
+expect 1 "belongs to /home/deploy/other"
+head_is "$c1"
+no_steps
+pinged /fail
 
 echo "update"
 run
@@ -272,5 +299,51 @@ run env UPDATE_MIN_FREE_GIB=100000000
 expect 1 "free for Docker in $tmp"
 pruned || fail "didn't prune before refusing for low disk"
 no_steps
+
+echo "a stack that follows live ignores main"
+git -C "$dev" push -q origin "$c11:refs/heads/live"
+echo "UPDATE_BRANCH=live" >"$TEKY_UPDATE_CONFIG"
+run
+expect 0 "is current"
+head_is "$c11"
+no_steps
+git -C "$dev" push -q origin "$c12:refs/heads/live"
+run
+expect 0 "updated"
+deployed_is "$c12"
+echo "UPDATE_BRANCH=bad..name" >"$TEKY_UPDATE_CONFIG"
+run
+expect 1 "isn't a branch name"
+rm "$TEKY_UPDATE_CONFIG"
+
+echo "a second stack takes its project from deploy/.env, with its own state and the shared lock"
+echo "COMPOSE_PROJECT_NAME=teky-second" >>"$server/deploy/.env"
+xdg=(env -u TEKY_UPDATE_STATE_DIR -u TEKY_UPDATE_SERVER_LOCK XDG_STATE_HOME="$tmp/xdg"
+  STUB_SERVER_LOCK="$tmp/xdg/teky-update/server.lock")
+c13=$(commit thirteen)
+run "${xdg[@]}"
+expect 0 "${c12:0:7} -> ${c13:0:7}: updated"
+[[ $(cat "$tmp/xdg/teky-update/teky-second/deployed") == "$c13" ]] || fail "deployed wasn't kept under the project's name"
+grep -q "$c13 compose -p teky-second --env-file deploy/.env -f compose.prod.yaml up " "$STUB_LOG" ||
+  fail "up didn't use the project from deploy/.env"
+c14=$(commit fourteen)
+run "${xdg[@]}" UPDATE_LOCK_WAIT=1 flock -n "$tmp/xdg/teky-update/server.lock"
+expect 1 "held the update lock"
+no_steps
+echo "COMPOSE_PROJECT_NAME=Teky Second" >>"$server/deploy/.env"
+run "${xdg[@]}"
+expect 1 "must be lowercase"
+no_steps
+
+echo "stack names and backup dirs"
+# shellcheck source=deploy/stack.sh
+source "$src/deploy/stack.sh"
+printf 'A=1\nCOMPOSE_PROJECT_NAME="teky-second" \n' >"$tmp/env"
+[[ $(stack_project "$tmp/env") == teky-second ]] || fail "quoted COMPOSE_PROJECT_NAME wasn't read"
+printf 'export COMPOSE_PROJECT_NAME=teky-third\n' >"$tmp/env"
+[[ $(stack_project "$tmp/env") == teky-third ]] || fail "exported COMPOSE_PROJECT_NAME wasn't read"
+[[ $(stack_project "$tmp/missing") == teky-prod ]] || fail "no deploy/.env should mean teky-prod"
+[[ $(stack_backup_dir teky-prod) == /var/backups/teky ]] || fail "teky-prod's backups moved"
+[[ $(stack_backup_dir teky-second) == /var/backups/teky-second ]] || fail "a second stack shares backups"
 
 echo "auto-update: all passed"
