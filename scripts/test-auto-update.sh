@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# Runs deploy/auto-update.sh against a throwaway origin and a shallow clone of it, with a stub
+# docker that fails the build, the start or the migration of any commit holding a fail-build,
+# fail-up or fail-migrate file. Needs no Docker.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+src=$PWD
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+export TEKY_UPDATE_CONFIG="$tmp/no-config" TEKY_BACKUP_CONFIG="$tmp/no-config"
+export TEKY_UPDATE_STATE_DIR="$tmp/state" BACKUP_DIR="$tmp/backups"
+export TEKY_UPDATE_BACKUP_CMD="$tmp/bin/fake-backup"
+export UPDATE_PING_URL=https://ping.invalid/check UPDATE_MIN_FREE_GIB=1
+export STUB_LOG="$tmp/calls" STUB_DOCKER_ROOT="$tmp"
+export PATH="$tmp/bin:$PATH"
+state=$TEKY_UPDATE_STATE_DIR
+
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+echo "$(git rev-parse HEAD) $*" >>"$STUB_LOG"
+case " $* " in
+  " info "*) echo "$STUB_DOCKER_ROOT" ;;
+  *" build "*) [[ ! -f fail-build ]] ;;
+  *" up "*) [[ ! -f fail-up && ! -f fail-migrate ]] ;;
+  *" ps "*) if [[ -f fail-migrate ]]; then echo 1; else echo 0; fi ;;
+esac
+EOF
+cat >"$tmp/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+echo "ping ${*: -1}" >>"$STUB_LOG"
+EOF
+cat >"$tmp/bin/fake-backup" <<'EOF'
+#!/usr/bin/env bash
+if flock -n "$BACKUP_DIR/.lock" true; then
+  echo "backup ran without the backup lock held" >&2
+  exit 1
+fi
+[[ ${TEKY_BACKUP_FOR_RESTORE:-} == 1 ]] || exit 1
+echo "$(git rev-parse HEAD) backup" >>"$STUB_LOG"
+[[ -z ${FAKE_BACKUP_FAIL:-} ]]
+EOF
+chmod +x "$tmp/bin"/*
+
+fail() {
+  echo "FAIL: $*" >&2
+  echo "--- output:" >&2
+  cat "$tmp/out" >&2
+  echo "--- calls:" >&2
+  cat "$STUB_LOG" >&2
+  exit 1
+}
+
+dev=$tmp/dev
+server=$tmp/server
+git init -q --bare -b main "$tmp/origin.git"
+git init -q -b main "$dev"
+git -C "$dev" remote add origin "file://$tmp/origin.git"
+mkdir -p "$dev/deploy" "$dev/backend/migrations/versions"
+cp "$src/deploy/auto-update.sh" "$dev/deploy/"
+printf '.env\n.env.*\n' >"$dev/.gitignore"
+echo "services: {}" >"$dev/compose.prod.yaml"
+echo "# first" >"$dev/backend/migrations/versions/0001_first.py"
+
+# commit <message> [file to create]...: fail markers last only for the commit that adds them.
+commit() {
+  local msg=$1 f
+  shift
+  rm -f "$dev/fail-build" "$dev/fail-up" "$dev/fail-migrate"
+  for f in "$@"; do
+    echo "$msg" >"$dev/$f"
+  done
+  echo "$msg" >"$dev/app.txt"
+  git -C "$dev" add -A
+  git -C "$dev" commit -q -m "$msg"
+  git -C "$dev" push -q origin HEAD:main
+  git -C "$dev" rev-parse HEAD
+}
+run() {
+  : >"$STUB_LOG"
+  status=0
+  "$@" "$server/deploy/auto-update.sh" >"$tmp/out" 2>&1 || status=$?
+}
+head_is() { [[ $(git -C "$server" rev-parse HEAD) == "$1" ]] || fail "server should be on $1"; }
+deployed_is() { [[ $(cat "$state/deployed") == "$1" ]] || fail "deployed should be $1"; }
+# The build, backup and up steps, each with the commit checked out at the time.
+steps() {
+  awk '/ compose .* build$/ { print $1, "build" } / compose .* up / { print $1, "up" }
+    / backup$/ { print $1, "backup" }' "$STUB_LOG"
+}
+no_steps() { [[ -z $(steps) ]] || fail "expected no build, up or backup"; }
+pruned() { grep -q ' image prune -f$' "$STUB_LOG" && grep -q ' builder prune -f --max-used-space 5GB$' "$STUB_LOG"; }
+pinged() { [[ $(grep '^ping ' "$STUB_LOG") == "ping $UPDATE_PING_URL$1" ]] || fail "expected one ping to '$1'"; }
+expect() {
+  [[ $status == "$1" ]] || fail "exit status $status, expected $1"
+  grep -q "$2" "$tmp/out" || fail "output doesn't say '$2'"
+}
+
+c1=$(commit one)
+git clone -q --depth 1 "file://$tmp/origin.git" "$server"
+echo "SECRET=x" >"$server/deploy/.env"
+
+echo "no-op, with no deployed file yet"
+run
+expect 0 "is current"
+no_steps
+pinged ""
+
+echo "a changed tracked file is refused"
+echo "edited" >>"$server/app.txt"
+c2=$(commit two)
+run
+expect 1 "tracked files are changed"
+head_is "$c1"
+no_steps
+pinged /fail
+git -C "$server" checkout -q -- app.txt
+
+echo "fetch failures fail only on the sixth run in a row"
+git -C "$server" remote set-url origin "file://$tmp/nowhere.git"
+for i in 1 2 3 4 5; do
+  run
+  expect 0 "couldn't fetch"
+  pinged ""
+done
+run
+expect 1 "6 runs in a row"
+pinged /fail
+git -C "$server" remote set-url origin "file://$tmp/origin.git"
+
+echo "low disk is refused"
+run env UPDATE_MIN_FREE_GIB=100000000
+expect 1 "free for Docker in $tmp"
+head_is "$c1"
+no_steps
+pinged /fail
+
+echo "an overlapping run is left alone; a backup holding the lock too long is given up on"
+mkdir -p "$state" "$BACKUP_DIR"
+run flock -n "$state/lock"
+expect 0 "another update is running"
+no_steps
+run env UPDATE_LOCK_WAIT=1 flock -n "$BACKUP_DIR/.lock"
+expect 1 "held the lock for 1 seconds"
+head_is "$c1"
+[[ $(steps) == "$c2 build
+$c1 build" ]] || fail "expected the build without the lock, then the old one rebuilt, and no up"
+
+echo "update"
+run
+expect 0 "updated"
+head_is "$c2"
+deployed_is "$c2"
+[[ $(steps) == "$c2 build
+$c2 up" ]] || fail "expected a build and an up"
+grep -q "$c2 compose -p teky-prod --env-file deploy/.env -f compose.prod.yaml up -d --wait --wait-timeout 300" "$STUB_LOG" ||
+  fail "up wasn't called as expected"
+pruned || fail "didn't prune after updating"
+pinged ""
+
+echo "a commit that rewrites auto-update.sh itself"
+{
+  head -n 1 "$dev/deploy/auto-update.sh"
+  for i in $(seq 300); do echo "# padding line $i, to move every offset in the file"; done
+  tail -n +2 "$dev/deploy/auto-update.sh"
+} >"$tmp/script" && cat "$tmp/script" >"$dev/deploy/auto-update.sh"
+c3=$(commit three)
+run
+expect 0 "updated"
+head_is "$c3"
+deployed_is "$c3"
+
+echo "build failure goes back, and the commit is given up on after three"
+c4=$(commit four fail-build)
+for i in 1 2; do
+  run
+  expect 1 "attempt $i of 3"
+  head_is "$c3"
+  [[ $(steps) == "$c4 build
+$c3 build" ]] || fail "expected the new build, then the old one rebuilt, and no up"
+  pinged /fail
+done
+run
+expect 1 "failed 3 times"
+run
+expect 1 "failed before"
+no_steps
+pinged /fail
+c5=$(commit five)
+run
+expect 0 "updated"
+deployed_is "$c5"
+
+echo "health failure without a migration rolls back"
+c6=$(commit six fail-up)
+run
+expect 1 "rolled back to"
+grep -q "attempt 1 of 3" "$tmp/out" || fail "a health failure should count as an attempt"
+head_is "$c5"
+deployed_is "$c5"
+[[ $(steps) == "$c6 build
+$c6 up
+$c5 build
+$c5 up" ]] || fail "expected the new commit built and started, then the old one"
+pruned || fail "didn't prune after rolling back"
+pinged /fail
+
+echo "a migration that fails to apply rolls back"
+c7=$(commit seven backend/migrations/versions/0002_seven.py fail-migrate)
+run
+expect 1 "rolled back to"
+head_is "$c5"
+[[ $(steps) == "$c7 build
+$c7 backup
+$c7 up
+$c5 build
+$c5 up" ]] || fail "expected a backup, the new commit, then the old one"
+
+echo "health failure after a migration ran backs up and stays put"
+c8=$(commit eight backend/migrations/versions/0002_seven.py fail-up)
+run
+expect 1 "section 9"
+head_is "$c8"
+deployed_is "$c5"
+[[ $(steps) == "$c8 build
+$c8 backup
+$c8 up" ]] || fail "expected a build, a backup and an up, then no rollback"
+run
+expect 1 "failed before"
+no_steps
+
+echo "a failed backup stops a migration update"
+c9=$(commit nine backend/migrations/versions/0002_seven.py)
+git -C "$server" checkout -q --detach "$c5"
+run env FAKE_BACKUP_FAIL=1
+expect 1 "the backup failed"
+head_is "$c5"
+[[ $(steps) == "$c9 build
+$c9 backup
+$c5 build" ]] || fail "expected no up after a failed backup"
+run
+expect 0 "updated"
+deployed_is "$c9"
+
+echo "a run cut off after the checkout is finished by the next"
+c10=$(commit ten)
+git -C "$server" fetch -q --depth 1 origin main
+git -C "$server" checkout -q --detach "$c10"
+run
+expect 0 "updated"
+deployed_is "$c10"
+[[ $(steps) == "$c10 build
+$c10 up" ]] || fail "expected the cut-off update to be built and started"
+
+echo "a damaged deployed file falls back to what's checked out"
+c11=$(commit eleven)
+printf 'c1' >"$state/deployed"
+run
+expect 0 "updated"
+deployed_is "$c11"
+
+echo "low disk is pruned first"
+run env UPDATE_MIN_FREE_GIB=100000000
+expect 0 "is current"
+c12=$(commit twelve)
+run env UPDATE_MIN_FREE_GIB=100000000
+expect 1 "free for Docker in $tmp"
+pruned || fail "didn't prune before refusing for low disk"
+no_steps
+
+echo "auto-update: all passed"

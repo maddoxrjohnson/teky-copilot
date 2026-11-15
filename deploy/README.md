@@ -170,16 +170,82 @@ git fetch --depth 1 origin main
 git checkout --detach FETCH_HEAD
 dc build
 dc up -d
+git rev-parse HEAD > ~/.local/state/teky-update/deployed  # only once automatic updates are set up
 ```
 
 `migrate` runs `alembic upgrade head` before the API and worker start again.
 
+### Automatic updates
+
+`deploy/auto-update.sh` does the steps above whenever `main` moves; `teky-update.timer` runs it
+every 5 minutes. Each run logs one line saying which commit it went from and to and how it
+went. A run:
+
+- does nothing when `main` is the commit it last brought up (kept in
+  `~/.local/state/teky-update/deployed`; before the first update, whatever is checked out), so
+  a run cut off partway, by a reboot say, is finished by the next one
+- refuses when tracked files in the checkout are changed (the gitignored `deploy/.env` and
+  friends are fine), and when Docker's disk has less than `UPDATE_MIN_FREE_GIB` (default 5) free
+- only logs when GitHub can't be reached, and counts it as a failure once that has happened
+  `UPDATE_FETCH_TRIES` (default 6, about half an hour) runs in a row
+- builds the new commit; when that fails, checks the old one out again and rebuilds it. The
+  running containers are never touched
+- then takes the backups' lock, waiting up to `UPDATE_LOCK_WAIT` (default 30 minutes) for a
+  running backup or restore, so it never changes anything during one
+- runs `deploy/backup.sh` first when the new commit adds or changes a migration, and stops if
+  that backup fails
+- when the new commit doesn't come up healthy within `UPDATE_WAIT_TIMEOUT` (default 300
+  seconds), rolls back to the old commit. The exception is a new commit whose migrations ran:
+  then it leaves it in place and says so, and you roll back by hand as in section 9. A
+  migration that fails to apply changes nothing (they all run in one transaction), so that
+  rolls back too
+- after an update or a rollback, removes unused images and trims Docker's build cache to
+  `UPDATE_BUILD_CACHE_GIB` (default 5); each backend change otherwise leaves about 1 GB behind
+- tries a failing commit 3 times (a run each), then gives up on it, so fix it with a newer
+  commit on `main`. To retry it, delete its line from `~/.local/state/teky-update/failed`.
+  Until `main` moves past it, every run fails again, keeping the ping check below down
+
+An update restarts the worker only when the backend image changed, and with it any browser the
+worker has open. A form being prepared at that moment is cut off: the job may start over by
+itself after the restart, but check it and prepare it again if it doesn't. A submit cut off is
+never rerun; 15 to 25 minutes later it's handed to you to check whether it went in. Pause
+updates around anything you don't want interrupted.
+
+Settings live in `deploy/.env.update` (gitignored):
+
+```sh
+cp deploy/update.env.example deploy/.env.update && chmod 600 deploy/.env.update
+```
+
+Set `UPDATE_PING_URL` to a second healthchecks.io check with a 5-minute period and an hour's
+grace. Every run pings it, including runs with nothing to do, and a failed one pings
+`<url>/fail`, so you get an email when an update fails and when the timer stops running.
+
+The script needs the backup directory from section 11 (it shares the backups' lock), so set
+that up first. Then edit `User`, `WorkingDirectory` and `ExecStart` in
+`deploy/teky-update.service` to your user (in the docker group) and checkout, and:
+
+```sh
+sudo cp deploy/teky-update.service deploy/teky-update.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now teky-update.timer
+systemctl list-timers teky-update.timer        # next run within 5 minutes
+sudo systemctl start teky-update.service       # one now, by hand
+journalctl -u teky-update.service -n 20        # ends with "is current" or "updated"
+```
+
+To pause updates, for example while rolling back by hand: `sudo systemctl stop teky-update.timer`
+(and `start` it again after). A reboot starts it again; `disable` it to keep it off.
+
 ## 9. Roll back
 
 `migrate` only upgrades, so going back across a migration needs its downgrade, and only the newer
-code has it. Do it in this order, while the newer commit is still checked out:
+code has it. Stop automatic updates first, or the next run puts `main` back within 5 minutes.
+Then do it in this order, while the newer commit is still checked out:
 
 ```sh
+sudo systemctl stop teky-update.timer
+rm -f ~/.local/state/teky-update/deployed  # it then goes by what's checked out
 deploy/backup.sh  # back up first (section 11): a downgrade that drops a column loses its data
 dc stop api worker
 dc run --rm migrate alembic history | head  # find the revision the older commit expects
@@ -190,7 +256,8 @@ dc build
 dc up -d
 ```
 
-To come forward again, run the Update steps.
+To come forward again, run the Update steps, or push the fix to `main` and
+`sudo systemctl start teky-update.timer`.
 
 ## 10. Logs
 
