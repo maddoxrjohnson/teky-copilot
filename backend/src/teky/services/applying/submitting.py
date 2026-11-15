@@ -301,22 +301,22 @@ def _unconfirmed_reason(result: SubmitResult, unread: MailUnavailable | None = N
     if result.blocker == CODE_REQUESTED and unread and unread.reconnect:
         return (
             f"{CODE_REQUESTED}, but {unread.why}, so Teky couldn't read it and it didn't go "
-            "through; reconnect Gmail in Settings, then finish it in a window"
+            "through; reconnect Gmail in Settings, then finish it yourself"
         )
     if result.blocker == CODE_REQUESTED and unread:
         return (
             f"{CODE_REQUESTED}, but {unread.why}, so it went unread and didn't go through; "
-            "finish it in a window"
+            "finish it yourself"
         )
     if result.blocker == CODE_REQUESTED:
         return (
             f"{CODE_REQUESTED}, and Teky couldn't find or use it, so it didn't go through; "
-            "finish it in a window"
+            "finish it yourself"
         )
     if result.blocker == CAPTCHA_AFTER_SUBMIT:
         return (
             f"{CAPTCHA_AFTER_SUBMIT}, so it didn't go through; "
-            "finish it in a window to solve the CAPTCHA and submit it yourself"
+            "finish it yourself: solve the CAPTCHA and submit it"
         )
     return "no confirmation after clicking submit; check whether it went through"
 

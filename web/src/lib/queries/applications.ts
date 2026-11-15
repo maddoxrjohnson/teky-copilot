@@ -400,7 +400,7 @@ export function useTakeBackFromChrome(id: string) {
     onSuccess: (application) => {
       queryClient.setQueryData(queryKeys.applications.detail(id), application);
       toast.success("Back with Teky", {
-        description: "Finish it in a window, or fill the form in again.",
+        description: "Fill the form in again, or finish it yourself.",
       });
     },
     onError: (error) => toast.error("Could not take it back", { description: error.message }),

@@ -614,7 +614,8 @@ async def test_a_code_that_never_comes_leaves_it_to_try_again(harness: Harness) 
     assert outcome is SubmitOutcome.NEEDS_HUMAN
     assert app.failure_reason is not None
     assert "security code" in app.failure_reason
-    assert "finish it in a window" in app.failure_reason
+    assert "finish it yourself" in app.failure_reason
+    assert "window" not in app.failure_reason
     # The ATS holds an application without its code, so nothing went in.
     assert app.applied_at is None
     assert harness.adapter.codes == []
@@ -632,7 +633,7 @@ async def test_a_code_gmail_couldnt_be_read_for_says_why(harness: Harness) -> No
     assert outcome is SubmitOutcome.NEEDS_HUMAN
     assert app.failure_reason is not None
     assert "Gmail access lapsed, so Teky couldn't read it" in app.failure_reason
-    assert "reconnect Gmail in Settings, then finish it in a window" in app.failure_reason
+    assert "reconnect Gmail in Settings, then finish it yourself" in app.failure_reason
     assert app.applied_at is None
 
 
@@ -652,7 +653,7 @@ async def test_a_gmail_problem_reconnecting_wont_fix_isnt_blamed_on_access(
         app.failure_reason
     )
     assert "reconnect" not in app.failure_reason
-    assert app.failure_reason.endswith("finish it in a window")
+    assert app.failure_reason.endswith("finish it yourself")
 
 
 async def test_an_email_check_gmail_couldnt_be_read_for_says_why(harness: Harness) -> None:
@@ -673,6 +674,22 @@ async def test_an_email_check_gmail_couldnt_be_read_for_says_why(harness: Harnes
     assert "reconnect Gmail in Settings" in app.failure_reason
 
 
+async def test_an_email_check_reconnecting_wont_fix_leaves_it_to_the_person(
+    harness: Harness,
+) -> None:
+    harness.adapter.email_wanted = EmailCheck(tenant="acme.example.com", since=datetime.now(UTC))
+    harness.adapter.blockers = ["the site wants the account's email address confirmed first"]
+
+    async def broken(tenant: str, since: datetime) -> str | None:
+        raise MailUnavailable("Teky couldn't open Gmail (see the worker log)", reconnect=False)
+
+    app = await harness.application()
+    assert await harness.prepare(app, verify_source=broken) is None
+
+    assert app.failure_reason is not None
+    assert "went unread; try again, or finish it yourself" in app.failure_reason
+
+
 async def test_a_captcha_after_the_click_says_so(harness: Harness) -> None:
     harness.adapter.result = SubmitResult(
         confirmed=False, url=FORM_URL, blocker=CAPTCHA_AFTER_SUBMIT
@@ -682,7 +699,7 @@ async def test_a_captcha_after_the_click_says_so(harness: Harness) -> None:
     assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
     assert app.failure_reason is not None
     assert app.failure_reason.startswith("a CAPTCHA came up after clicking submit")
-    assert "finish it in a window" in app.failure_reason
+    assert "finish it yourself" in app.failure_reason
     assert app.applied_at is not None
 
 

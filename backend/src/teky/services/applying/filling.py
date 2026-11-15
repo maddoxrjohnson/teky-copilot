@@ -92,7 +92,7 @@ async def _open(
             )
         return (
             f"{exc.why}, so the email that confirms the account went unread; "
-            "try again, or finish it in a window"
+            "try again, or finish it yourself"
         )
     if proof is None:
         return None
