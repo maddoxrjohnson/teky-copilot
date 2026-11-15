@@ -2,7 +2,13 @@ import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { Application, ResumeVersion } from "@/lib/api/types";
-import { makeApplication, makeEvent, makeMasterResume, makeResumeVersion } from "@/test/fixtures";
+import {
+  makeApplication,
+  makeEvent,
+  makeMasterResume,
+  makePreferences,
+  makeResumeVersion,
+} from "@/test/fixtures";
 import { apiError, mockApi } from "@/test/msw";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
@@ -29,6 +35,7 @@ function seed({
   let fetched = 0;
   server.use(
     mockApi.get("/api/resume-versions/{version_id}", () => resume),
+    mockApi.get("/api/preferences", () => makePreferences()),
     mockApi.get("/api/resume/master", () =>
       master ? makeMasterResume() : apiError(404, "not_found", "no master resume"),
     ),
@@ -128,6 +135,38 @@ describe("ResumePanel", () => {
     await user.click(button);
 
     await waitFor(() => expect(sent).toEqual([{ mode: "as_is" }]));
+  });
+
+  it("follows an as-is preference when the application has no choice of its own", async () => {
+    const { app } = seed({ version: null, application: { status: "needs_human" } });
+    server.use(mockApi.get("/api/preferences", () => makePreferences({ resume_mode: "as_is" })));
+    renderWithProviders(<ResumePanel application={app} events={[]} />);
+
+    expect(await screen.findByText("Your resume isn't attached yet.")).toBeInTheDocument();
+    expect(screen.queryByText(/Re-tailor to generate/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Use my resume as it is" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("lets the application's own choice win over an as-is preference", async () => {
+    const { app } = seed({
+      version: null,
+      application: { status: "needs_human", resume_mode: "tailored" },
+    });
+    server.use(mockApi.get("/api/preferences", () => makePreferences({ resume_mode: "as_is" })));
+    renderWithProviders(<ResumePanel application={app} events={[]} />);
+
+    expect(await screen.findByText(/Re-tailor to generate/)).toBeInTheDocument();
+  });
+
+  it("tailors, as the worker does, when the preferences can't be read", async () => {
+    const { app } = seed({ version: null, application: { status: "needs_human" } });
+    server.use(mockApi.get("/api/preferences", () => apiError(404, "not_found", "no preferences")));
+    renderWithProviders(<ResumePanel application={app} events={[]} />);
+
+    expect(await screen.findByText(/Re-tailor to generate/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use my resume as it is" })).toBeInTheDocument();
   });
 
   it("says what an application waiting for an upload is waiting for", async () => {

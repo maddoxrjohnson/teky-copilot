@@ -14,6 +14,7 @@ import type { Application, Event } from "@/lib/api/types";
 import { canTailor } from "@/lib/application-actions";
 import { useSetResumeMode } from "@/lib/queries/applications";
 import { useMasterResume, useResumeImport, useResumeVersion } from "@/lib/queries/resume";
+import { usePreferences } from "@/lib/queries/settings";
 import { diffResume, unreadableFacts } from "@/lib/resume-diff";
 
 import { ResumeDiff } from "./resume-diff";
@@ -29,8 +30,17 @@ export function ResumePanel({
   const version = useResumeVersion(versionId);
   const master = useMasterResume();
   const setMode = useSetResumeMode();
+  const preferences = usePreferences();
 
   if (!versionId) {
+    // Null follows the preferences; unreadable ones mean tailored, as in the worker.
+    const mode =
+      application.resume_mode ??
+      preferences.data?.resume_mode ??
+      (preferences.isError ? "tailored" : undefined);
+    if (mode === undefined) {
+      return <Skeleton className="h-4 w-1/2" aria-label="Loading resume" />;
+    }
     // Shown only while the app is still waiting on one, which is when the reason is current.
     const waiting = canTailor(application)
       ? events.findLast((event) => event.kind === "tailoring_skipped")
@@ -41,13 +51,11 @@ export function ResumePanel({
         <p className="text-muted-foreground text-sm first-letter:uppercase">
           {reason
             ? `${reason}.`
-            : application.resume_mode === "as_is"
+            : mode === "as_is"
               ? "Your resume isn't attached yet."
               : "No tailored resume yet. Re-tailor to generate one."}
         </p>
-        {canTailor(application) && application.resume_mode !== "as_is" && (
-          <UseAsIs application={application} />
-        )}
+        {canTailor(application) && mode !== "as_is" && <UseAsIs application={application} />}
       </div>
     );
   }
