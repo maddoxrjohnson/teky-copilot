@@ -1,21 +1,33 @@
+import asyncio
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
+import structlog
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.types import Message
 
-from teky.api.deps import MasterDep, QueueDep, SessionDep, SettingsDep
+from teky.api.deps import LLMDep, MasterDep, QueueDep, SessionDep, SettingsDep
 from teky.api.errors import Conflict, get_or_404
 from teky.api.files import artifact_file
 from teky.api.pagination import Limit, Offset, paginate
 from teky.api.schemas.common import ErrorBody, Page
-from teky.api.schemas.resume import ResumeImportOut, ResumeVersionOut
+from teky.api.schemas.resume import (
+    DroppedBullet,
+    ResumeImportOut,
+    ResumeVersionOut,
+    RoleBulletsIn,
+    RoleBulletsOut,
+    RoleQuestionsIn,
+    RoleQuestionsOut,
+)
 from teky.config import Settings
 from teky.db.models import Application, ResumeVersion
+from teky.llm.base import LLMError, LLMNotConfigured
 from teky.queue import enqueue_import_resume
 from teky.resume.importer import (
     MAX_UPLOAD_BYTES,
@@ -27,10 +39,12 @@ from teky.resume.importer import (
     shown_state,
     store_upload,
 )
-from teky.resume.models import MasterResume
+from teky.resume.interview import ask_questions, find_role, propose_bullets
+from teky.resume.models import Experience, MasterResume
 from teky.storage.yaml_files import write_yaml
 
 router = APIRouter(tags=["resume"])
+log = structlog.get_logger()
 
 
 @router.get("/resume/master")
@@ -125,6 +139,77 @@ async def _read_file(request: Request) -> bytes:
                 status.HTTP_422_UNPROCESSABLE_CONTENT, "send the PDF as the form field file"
             )
         return await upload.read(MAX_UPLOAD_BYTES + 1)
+
+
+# Under the 100 seconds Cloudflare gives a request, with room for the rest of it.
+_LLM_DEADLINE = 80
+
+_INTERVIEW_ERRORS: dict[int | str, dict[str, Any]] = {
+    status.HTTP_404_NOT_FOUND: {"model": ErrorBody},
+    status.HTTP_409_CONFLICT: {"model": ErrorBody},
+    status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ErrorBody},
+}
+
+
+@router.post(
+    "/resume/master/roles/{role_id}/questions",
+    response_model=RoleQuestionsOut,
+    responses=_INTERVIEW_ERRORS,
+)
+async def ask_role_questions(
+    settings: SettingsDep, master: MasterDep, llm: LLMDep, role_id: str, body: RoleQuestionsIn
+) -> RoleQuestionsOut | JSONResponse:
+    """Questions about one role, to draw out what its bullets could say. Nothing is saved."""
+    _refuse_in_demo(settings)
+    role = _role(master, role_id)
+    try:
+        async with asyncio.timeout(_LLM_DEADLINE):
+            questions = await ask_questions(llm, role, body.answers, model=settings.llm_model_fast)
+    except (LLMError, TimeoutError) as exc:
+        return _llm_failed(exc)
+    return RoleQuestionsOut(questions=questions)
+
+
+@router.post(
+    "/resume/master/roles/{role_id}/bullets",
+    response_model=RoleBulletsOut,
+    responses=_INTERVIEW_ERRORS,
+)
+async def propose_role_bullets(
+    settings: SettingsDep, master: MasterDep, llm: LLMDep, role_id: str, body: RoleBulletsIn
+) -> RoleBulletsOut | JSONResponse:
+    """Bullets for one role drafted from the answers, keeping only the ones both guard layers
+    trace back to them. Nothing is saved; the client saves through PUT /resume/master."""
+    _refuse_in_demo(settings)
+    role = _role(master, role_id)
+    try:
+        async with asyncio.timeout(_LLM_DEADLINE):
+            proposal = await propose_bullets(
+                llm, master, role, body.answers, model=settings.llm_model_smart
+            )
+    except (LLMError, TimeoutError) as exc:
+        return _llm_failed(exc)
+    return RoleBulletsOut(
+        bullets=proposal.bullets,
+        dropped=[DroppedBullet(text=d.text, reason=d.reason) for d in proposal.dropped],
+    )
+
+
+def _role(master: MasterResume, role_id: str) -> Experience:
+    role = find_role(master, role_id)
+    if role is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"no role {role_id} in the master resume")
+    return role
+
+
+def _llm_failed(exc: Exception) -> JSONResponse:
+    # Here rather than in the global handlers, where other routes rely on how LLM errors land.
+    if isinstance(exc, LLMNotConfigured):
+        body = ErrorBody(detail="Teky's model isn't set up", code="llm_not_configured")
+    else:
+        log.warning("resume.interview_failed", error=str(exc)[:500] or type(exc).__name__)
+        body = ErrorBody(detail="the model is unavailable; try again", code="llm_unavailable")
+    return JSONResponse(body.model_dump(), status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
 @router.get("/resume/import")

@@ -1,10 +1,12 @@
+import asyncio
 import hashlib
 import io
+import json
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
 import pytest
@@ -12,8 +14,11 @@ from pypdf import PdfReader, PdfWriter
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teky.api.routes import resume as resume_routes
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import Job, ResumeVersion
+from teky.llm.base import LLM, LLMError, LLMNotConfigured, LLMUnavailable
+from teky.llm.fake import FakeLLM, LLMCall
 from teky.resume import importer
 from teky.resume.importer import (
     MAX_PAGES,
@@ -26,8 +31,10 @@ from teky.resume.importer import (
     read_import_state,
     store_upload,
 )
+from teky.resume.interview import RoleBullets, RoleQuestions
 from teky.resume.models import MasterResume, TailoredSnapshot, load_master
 from teky.resume.pdf import extract_text
+from teky.resume.verify import RewriteVerdicts
 from teky.storage.yaml_files import write_yaml
 from tests.clients import client_with
 from tests.factories import make_application, make_job
@@ -583,3 +590,169 @@ async def test_a_read_stuck_for_too_long_shows_as_failed(resume_dir: Settings) -
     store_upload(resume_dir, text_pdf(RESUME_LINES), datetime.now(UTC))
     async with client_with(resume_dir) as c:
         assert (await c.get("/api/resume/import")).json()["status"] == "reading"
+
+
+ROLE_ANSWERS = {
+    "answers": [
+        {
+            "question": "What did you build?",
+            "answer": "I built an internal dashboard in React that showed deploy status.",
+        }
+    ]
+}
+DASHBOARD = "Built an internal React dashboard that showed deploy status"
+
+
+@pytest.fixture
+def example_master(settings: Settings) -> Settings:
+    # Nothing here writes the master, so the example file is safe to point at.
+    return settings.model_copy(update={"resume_path": EXAMPLE, "demo": False})
+
+
+async def post_role(
+    settings: Settings, llm: LLM, path: str, body: object, role: str = "cobalt"
+) -> httpx.Response:
+    async with client_with(settings, llm=llm) as c:
+        return await c.post(f"/api/resume/master/roles/{role}/{path}", json=body)
+
+
+def judge_all(call: LLMCall) -> dict[str, object]:
+    items = json.loads(call.messages[0]["content"])
+    verdict = {"supported": True, "problem": "none", "explanation": "backed by the answers"}
+    return {"verdicts": [{"fact_id": item["fact_id"], **verdict} for item in items]}
+
+
+async def test_role_questions(example_master: Settings) -> None:
+    llm = FakeLLM({"RoleQuestions": [RoleQuestions(questions=["What tools did you use?"])]})
+    resp = await post_role(example_master, llm, "questions", {"answers": []})
+    assert resp.status_code == 200
+    assert resp.json() == {"questions": ["What tools did you use?"]}
+    assert llm.calls[0].model == example_master.llm_model_fast
+
+
+async def test_role_bullets(example_master: Settings) -> None:
+    llm = FakeLLM()
+    llm.add(RoleBullets, RoleBullets(bullets=[DASHBOARD, "Led a team of 5 on the dashboard"]))
+    llm.add(RewriteVerdicts, judge_all)
+    resp = await post_role(example_master, llm, "bullets", ROLE_ANSWERS)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["bullets"] == [DASHBOARD]
+    [dropped] = body["dropped"]
+    assert dropped["text"] == "Led a team of 5 on the dashboard"
+    assert "numbers not in your answers: 5" in dropped["reason"]
+    assert {call.model for call in llm.calls} == {example_master.llm_model_smart}
+    assert load_master(EXAMPLE) == load_master(example_master.resume_path)
+
+
+@pytest.mark.parametrize("path", ["questions", "bullets"])
+async def test_role_interview_for_an_unknown_role(example_master: Settings, path: str) -> None:
+    resp = await post_role(example_master, FakeLLM(), path, ROLE_ANSWERS, role="nope")
+    assert resp.status_code == 404
+
+
+@pytest.mark.parametrize("path", ["questions", "bullets"])
+async def test_role_interview_is_refused_in_the_demo(example_master: Settings, path: str) -> None:
+    demo = example_master.model_copy(update={"demo": True})
+    resp = await post_role(demo, FakeLLM(), path, ROLE_ANSWERS)
+    assert resp.status_code == 409
+
+
+def answers(n: int, question: str = "Q?", answer: str = "A.") -> dict[str, object]:
+    return {"answers": [{"question": question, "answer": answer}] * n}
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("questions", answers(21)),
+        ("questions", answers(1, question="q" * 501)),
+        ("questions", answers(1, answer="a" * 2001)),
+        ("questions", {"answers": [], "extra": 1}),
+        ("questions", {"answers": [{"question": "Q?", "answer": "A.", "x": 1}]}),
+        ("bullets", {"answers": []}),
+        ("bullets", answers(2, answer="  ")),
+    ],
+)
+async def test_role_interview_bodies_are_capped(
+    example_master: Settings, path: str, body: object
+) -> None:
+    llm = FakeLLM()
+    resp = await post_role(example_master, llm, path, body)
+    assert resp.status_code == 422
+    assert not llm.calls
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (LLMNotConfigured("no key"), "llm_not_configured"),
+        (LLMUnavailable("overloaded"), "llm_unavailable"),
+        (LLMError("bad answer"), "llm_unavailable"),
+    ],
+)
+async def test_role_interview_model_failures_are_503(
+    example_master: Settings, error: LLMError, code: str
+) -> None:
+    resp = await post_role(example_master, FakeLLM({"RoleQuestions": [error]}), "questions", {})
+    assert resp.status_code == 503
+    assert resp.json()["code"] == code
+
+
+async def test_role_bullets_are_not_returned_when_the_judge_fails(
+    example_master: Settings,
+) -> None:
+    llm = FakeLLM()
+    llm.add(RoleBullets, RoleBullets(bullets=[DASHBOARD]))
+    llm.add(RewriteVerdicts, LLMUnavailable("timed out"))
+    resp = await post_role(example_master, llm, "bullets", ROLE_ANSWERS)
+    assert resp.status_code == 503
+    assert resp.json()["code"] == "llm_unavailable"
+    assert DASHBOARD not in resp.text
+
+
+class SlowLLM:
+    async def structured(self, **_: object) -> NoReturn:
+        await asyncio.sleep(10)
+        raise AssertionError("should have timed out")
+
+
+async def test_a_slow_model_is_cut_off(
+    example_master: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(resume_routes, "_LLM_DEADLINE", 0.05)
+    resp = await post_role(example_master, SlowLLM(), "questions", {})
+    assert resp.status_code == 503
+    assert resp.json()["code"] == "llm_unavailable"
+
+
+async def test_blank_answers_do_not_count_toward_the_cap(example_master: Settings) -> None:
+    body = {"answers": [{"question": "Q?", "answer": ""}] * 25 + ROLE_ANSWERS["answers"]}
+    llm = FakeLLM({"RoleQuestions": [RoleQuestions(questions=["Which tools?"])]})
+    resp = await post_role(example_master, llm, "questions", body)
+    assert resp.status_code == 200
+
+
+@pytest.mark.parametrize("path", ["questions", "bullets"])
+async def test_role_interview_caps_the_answer_text_in_all(
+    example_master: Settings, path: str
+) -> None:
+    llm = FakeLLM()
+    resp = await post_role(example_master, llm, path, answers(6, answer="a" * 1700))
+    assert resp.status_code == 422
+    assert not llm.calls
+
+
+async def test_role_interview_counts_the_questions_too(example_master: Settings) -> None:
+    llm = FakeLLM()
+    body = answers(19, question="q" * 500, answer="a" * 40)
+    resp = await post_role(example_master, llm, "questions", body)
+    assert resp.status_code == 422
+    assert not llm.calls
+
+
+async def test_role_interview_bounds_even_blank_answers(example_master: Settings) -> None:
+    llm = FakeLLM()
+    resp = await post_role(example_master, llm, "questions", answers(101, answer=""))
+    assert resp.status_code == 422
+    assert not llm.calls

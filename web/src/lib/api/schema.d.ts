@@ -198,7 +198,11 @@ export interface paths {
     /** List Applications */
     get: operations["list_applications_api_applications_get"];
     put?: never;
-    /** Post Application */
+    /**
+     * Post Application
+     * @description The user asked for this one, so neither the fit score nor the daily cap holds it back,
+     *     as with a job sent from the extension. Review still comes before anything is sent.
+     */
     post: operations["post_application_api_applications_post"];
     delete?: never;
     options?: never;
@@ -621,6 +625,47 @@ export interface paths {
     put?: never;
     /** Upload Resume */
     post: operations["upload_resume_api_resume_upload_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/resume/master/roles/{role_id}/questions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Ask Role Questions
+     * @description Questions about one role, to draw out what its bullets could say. Nothing is saved.
+     */
+    post: operations["ask_role_questions_api_resume_master_roles__role_id__questions_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/resume/master/roles/{role_id}/bullets": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Propose Role Bullets
+     * @description Bullets for one role drafted from the answers, keeping only the ones both guard layers
+     *     trace back to them. Nothing is saved; the client saves through PUT /resume/master.
+     */
+    post: operations["propose_role_bullets_api_resume_master_roles__role_id__bullets_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1911,6 +1956,13 @@ export interface components {
       github: string | null;
       /** Portfolio */
       portfolio: string | null;
+    };
+    /** DroppedBullet */
+    DroppedBullet: {
+      /** Text */
+      text: string;
+      /** Reason */
+      reason: string;
     };
     /** EEO */
     "EEO-Input": {
@@ -3744,6 +3796,13 @@ export interface components {
     ReviewStatus: "pending" | "approved" | "rejected" | "dismissed";
     ReviewSubject:
       components["schemas"]["ApplicationSubject"] | components["schemas"]["OutreachSubject"];
+    /** RoleAnswer */
+    RoleAnswer: {
+      /** Question */
+      question: string;
+      /** Answer */
+      answer: string;
+    };
     /** RoleApplication */
     RoleApplication: {
       /**
@@ -3768,6 +3827,37 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+    };
+    /** RoleBulletsIn */
+    RoleBulletsIn: {
+      /**
+       * Answers
+       * @default []
+       */
+      answers: components["schemas"]["RoleAnswer"][];
+    };
+    /** RoleBulletsOut */
+    RoleBulletsOut: {
+      /** Bullets */
+      bullets: string[];
+      /** Dropped */
+      dropped: components["schemas"]["DroppedBullet"][];
+    };
+    /**
+     * RoleQuestionsIn
+     * @description The questions answered so far about a role, so the next ones follow up on them.
+     */
+    RoleQuestionsIn: {
+      /**
+       * Answers
+       * @default []
+       */
+      answers: components["schemas"]["RoleAnswer"][];
+    };
+    /** RoleQuestionsOut */
+    RoleQuestionsOut: {
+      /** Questions */
+      questions: string[];
     };
     /**
      * RunStatus
@@ -6039,6 +6129,130 @@ export interface operations {
       };
       /** @description Content Too Large */
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  ask_role_questions_api_resume_master_roles__role_id__questions_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        role_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RoleQuestionsIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RoleQuestionsOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  propose_role_bullets_api_resume_master_roles__role_id__bullets_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        role_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RoleBulletsIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RoleBulletsOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
         headers: {
           [name: string]: unknown;
         };

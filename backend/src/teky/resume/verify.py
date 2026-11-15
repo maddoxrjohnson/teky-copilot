@@ -191,6 +191,8 @@ MIN_CHARS = 20
 MAX_GROWTH = 1.25
 MAX_EXTRA_CHARS = 30
 MIN_OWN_OVERLAP = 0.5
+# About two lines on the page.
+MAX_BULLET_CHARS = 220
 
 
 class Quantity(NamedTuple):
@@ -452,27 +454,52 @@ def is_rewritten(fact: Fact, text: str) -> bool:
 def rewrite_violations(guard: Guard, entry: Entry, fact: Fact, text: str) -> list[Violation]:
     if not is_rewritten(fact, text):
         return []
-    found: list[Violation] = []
     source, text = plain_text(fact.text), plain_text(text)
+    found = _claim_violations(guard, entry, fact.id, source, text, where="the fact")
+    if problem := guard.foreign_content(fact, text):
+        found.append(Violation(fact.id, ViolationKind.FOREIGN_CONTENT, problem))
+    longest = max(len(source) * MAX_GROWTH, len(source) + MAX_EXTRA_CHARS)
+    if not min(MIN_CHARS, len(source)) <= len(text) <= longest:
+        detail = f"{len(text)} characters against {len(source)} in the fact"
+        found.append(Violation(fact.id, ViolationKind.LENGTH, detail))
+    return found
+
+
+def answer_violations(
+    guard: Guard, entry: Entry, answers: str, bullet_id: str, text: str
+) -> list[Violation]:
+    # For a new bullet drafted from the candidate's answers. It's checked for overlap with the
+    # answers rather than the master's facts, and its length is a bullet's own.
+    source, text = plain_text(answers), plain_text(text)
+    found = _claim_violations(guard, entry, bullet_id, source, text, where="your answers")
+    own = _overlap(content_words(text), content_words(source))
+    if own < MIN_OWN_OVERLAP:
+        detail = f"only {own:.0%} of its words come from your answers"
+        found.append(Violation(bullet_id, ViolationKind.FOREIGN_CONTENT, detail))
+    if not MIN_CHARS <= len(text) <= MAX_BULLET_CHARS:
+        detail = f"{len(text)} characters; a bullet takes {MIN_CHARS} to {MAX_BULLET_CHARS}"
+        found.append(Violation(bullet_id, ViolationKind.LENGTH, detail))
+    return found
+
+
+def _claim_violations(
+    guard: Guard, entry: Entry, fact_id: str, source: str, text: str, *, where: str
+) -> list[Violation]:
+    found: list[Violation] = []
 
     def flag(kind: ViolationKind, detail: str) -> None:
-        found.append(Violation(fact.id, kind, detail))
+        found.append(Violation(fact_id, kind, detail))
 
     numbers = [str(q) for q in new_quantities(source, text)]
     numbers += _added(_MAGNITUDES, source, text)
     if numbers:
-        flag(ViolationKind.NEW_NUMBER, f"numbers not in the fact: {', '.join(numbers)}")
+        flag(ViolationKind.NEW_NUMBER, f"numbers not in {where}: {', '.join(numbers)}")
     if terms := guard.unsupported_terms(entry, source, text):
-        flag(ViolationKind.NEW_TERM, f"terms not in the fact: {', '.join(terms)}")
+        flag(ViolationKind.NEW_TERM, f"terms not in {where}: {', '.join(terms)}")
     if words := _added(_INFLATIONS, source, text):
-        flag(ViolationKind.SCOPE, f"scope or ownership not in the fact: {', '.join(words)}")
+        flag(ViolationKind.SCOPE, f"scope or ownership not in {where}: {', '.join(words)}")
     if words := _added(_NEGATIONS, source, text):
-        flag(ViolationKind.NEGATION, f"negation not in the fact: {', '.join(words)}")
-    if problem := guard.foreign_content(fact, text):
-        flag(ViolationKind.FOREIGN_CONTENT, problem)
-    longest = max(len(source) * MAX_GROWTH, len(source) + MAX_EXTRA_CHARS)
-    if not min(MIN_CHARS, len(source)) <= len(text) <= longest:
-        flag(ViolationKind.LENGTH, f"{len(text)} characters against {len(source)} in the fact")
+        flag(ViolationKind.NEGATION, f"negation not in {where}: {', '.join(words)}")
     return found
 
 

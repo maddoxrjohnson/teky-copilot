@@ -2711,6 +2711,168 @@
         }
       }
     },
+    "/api/resume/master/roles/{role_id}/questions": {
+      "post": {
+        "tags": ["resume"],
+        "summary": "Ask Role Questions",
+        "description": "Questions about one role, to draw out what its bullets could say. Nothing is saved.",
+        "operationId": "ask_role_questions_api_resume_master_roles__role_id__questions_post",
+        "parameters": [
+          {
+            "name": "role_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Role Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleQuestionsIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleQuestionsOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/resume/master/roles/{role_id}/bullets": {
+      "post": {
+        "tags": ["resume"],
+        "summary": "Propose Role Bullets",
+        "description": "Bullets for one role drafted from the answers, keeping only the ones both guard layers\ntrace back to them. Nothing is saved; the client saves through PUT /resume/master.",
+        "operationId": "propose_role_bullets_api_resume_master_roles__role_id__bullets_post",
+        "parameters": [
+          {
+            "name": "role_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Role Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleBulletsIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleBulletsOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
     "/api/resume/import": {
       "get": {
         "tags": ["resume"],
@@ -7287,6 +7449,21 @@
         "required": ["linkedin", "github", "portfolio"],
         "title": "DraftLinks"
       },
+      "DroppedBullet": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": ["text", "reason"],
+        "title": "DroppedBullet"
+      },
       "EEO-Input": {
         "properties": {
           "gender": {
@@ -11626,6 +11803,24 @@
           }
         }
       },
+      "RoleAnswer": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Question"
+          },
+          "answer": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Answer"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["question", "answer"],
+        "title": "RoleAnswer"
+      },
       "RoleApplication": {
         "properties": {
           "id": {
@@ -11689,6 +11884,74 @@
           "created_at"
         ],
         "title": "RoleApplication"
+      },
+      "RoleBulletsIn": {
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/RoleAnswer"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Answers",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RoleBulletsIn"
+      },
+      "RoleBulletsOut": {
+        "properties": {
+          "bullets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Bullets"
+          },
+          "dropped": {
+            "items": {
+              "$ref": "#/components/schemas/DroppedBullet"
+            },
+            "type": "array",
+            "title": "Dropped"
+          }
+        },
+        "type": "object",
+        "required": ["bullets", "dropped"],
+        "title": "RoleBulletsOut"
+      },
+      "RoleQuestionsIn": {
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/RoleAnswer"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Answers",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RoleQuestionsIn",
+        "description": "The questions answered so far about a role, so the next ones follow up on them."
+      },
+      "RoleQuestionsOut": {
+        "properties": {
+          "questions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Questions"
+          }
+        },
+        "type": "object",
+        "required": ["questions"],
+        "title": "RoleQuestionsOut"
       },
       "RunStatus": {
         "type": "string",
