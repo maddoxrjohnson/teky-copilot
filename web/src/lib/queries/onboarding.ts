@@ -52,9 +52,12 @@ export function useUploadResume() {
   });
 }
 
-export function useSaveMasterResume() {
+export const saveMasterKey = ["resume", "master", "save"] as const;
+
+export function useSaveMasterResume({ onSaved }: { onSaved?: (saved: MasterResume) => void } = {}) {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: saveMasterKey,
     // reviewedUpload: the uploaded_at of the draft this was saved from, which marks it checked.
     mutationFn: ({ body, reviewedUpload }: { body: MasterResume; reviewedUpload: string | null }) =>
       unwrap(
@@ -68,6 +71,7 @@ export function useSaveMasterResume() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.onboarding });
       // Saving marks the read upload as checked.
       void queryClient.invalidateQueries({ queryKey: queryKeys.resume.upload });
+      onSaved?.(saved);
     },
   });
 }
