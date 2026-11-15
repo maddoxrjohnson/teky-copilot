@@ -254,7 +254,8 @@ node_checks() {
   step "$dir: format:check" in_dir "$dir" pnpm format:check
   step "$dir: lint" in_dir "$dir" pnpm lint
   step "$dir: typecheck" in_dir "$dir" pnpm typecheck
-  step "$dir: test" in_dir "$dir" pnpm test
+  # Two workers: with more, single tests time out at their 5 s limit after the backend run.
+  step "$dir: test" in_dir "$dir" pnpm test --maxWorkers=2
   [[ $mode == full ]] && step "$dir: build" in_dir "$dir" pnpm build
 }
 
