@@ -157,6 +157,9 @@ class WorkerSettings:
     # mid-run) falls back to this. A kept result blocks requeueing under the same job id, so a
     # button like "Finish in a window" would stay dead for the hour arq keeps it by default.
     keep_result = 0
+    # On SIGTERM (an update's restart) a running prepare or submit gets to finish its form.
+    # compose.prod.yaml's stop_grace_period must stay longer: raise it with TEKY_APPLY_DEADLINE.
+    job_completion_wait = _APPLY_TIMEOUT + 30
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(str(_settings.redis_url))

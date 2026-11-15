@@ -8,6 +8,8 @@ from pathlib import Path
 import uvicorn
 from alembic import command
 from alembic.config import Config
+from arq.connections import ArqRedis, RedisSettings, create_pool
+from arq.constants import in_progress_key_prefix, job_key_prefix
 from playwright.async_api import async_playwright
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
@@ -21,6 +23,7 @@ from teky.ingest.tokens import TokenCipher, TokenStoreError, rotate_tokens
 from teky.preferences import load_preferences
 from teky.resume.models import load_master
 from teky.resume.render import render
+from teky.services.busy import busy_reason
 from teky.services.demo import DemoRefused, seed_demo
 from teky.services.descriptions import repair_platform_applications
 from teky.services.sign_ins import SignInStore
@@ -68,6 +71,10 @@ def main() -> None:
         "sources-report", help="count the new jobs each source brought in, per week"
     )
     sources.add_argument("--weeks", type=int, default=8)
+    sub.add_parser(
+        "busy",
+        help="exit 3 and say why when a restart now would cut off an application or a send",
+    )
 
     args = parser.parse_args()
     if args.command == "serve":
@@ -88,6 +95,11 @@ def main() -> None:
         asyncio.run(_repair_platform_applications(settings))
     elif args.command == "sources-report":
         asyncio.run(_sources_report(settings, args.weeks))
+    elif args.command == "busy":
+        reason = asyncio.run(_busy(settings))
+        if reason:
+            sys.stdout.write(f"{reason}\n")
+            sys.exit(3)
 
 
 def _serve(host: str, port: int, *, reload: bool = False) -> None:
@@ -258,6 +270,35 @@ async def _sources_report(settings: Settings, weeks: int) -> None:
     sys.stdout.write(
         f"\n{polled} of {alerts} alert jobs in this window were also found by a board poll.\n"
     )
+
+
+async def running_job_ids(redis: ArqRedis) -> list[str]:
+    ids = []
+    async for key in redis.scan_iter(match=f"{in_progress_key_prefix}*"):
+        job_id = key.decode().removeprefix(in_progress_key_prefix)
+        # A job's own key goes when it finishes, but a cron's in-progress key stays a minute
+        # longer to stop it running twice.
+        if await redis.exists(f"{job_key_prefix}{job_id}"):
+            ids.append(job_id)
+    return ids
+
+
+async def _in_progress_job_ids(settings: Settings) -> list[str]:
+    redis = await create_pool(RedisSettings.from_dsn(str(settings.redis_url)))
+    try:
+        return await running_job_ids(redis)
+    finally:
+        await redis.aclose()
+
+
+async def _busy(settings: Settings) -> str | None:
+    job_ids = await _in_progress_job_ids(settings)
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session:
+            return await busy_reason(session, job_ids, datetime.now(UTC))
+    finally:
+        await engine.dispose()
 
 
 def _counts(week: SourceWeek) -> tuple[int, int, int]:

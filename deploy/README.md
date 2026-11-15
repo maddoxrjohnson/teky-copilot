@@ -185,6 +185,8 @@ went. A run:
 - does nothing when the branch is the commit it last brought up (kept in
   `~/.local/state/teky-update/<project>/deployed`; before the first update, whatever is checked
   out), so a run cut off partway, by a reboot say, is finished by the next one
+- waits while Teky is in the middle of something a restart would cut off (see below), checking
+  before the build and again just before the restart
 - with something to do, takes the server's update lock, waiting up to `UPDATE_LOCK_WAIT` for
   another stack's update, so two stacks on one server never build, start or prune at once
 - refuses when tracked files in the checkout are changed (the gitignored `deploy/.env` and
@@ -209,11 +211,21 @@ went. A run:
   `~/.local/state/teky-update/<project>/failed`. Until the branch moves past it, every run fails
   again, keeping the ping check below down
 
-An update restarts the worker only when the backend image changed, and with it any browser the
-worker has open. A form being prepared at that moment is cut off: the job may start over by
-itself after the restart, but check it and prepare it again if it doesn't. A submit cut off is
-never rerun; 15 to 25 minutes later it's handed to you to check whether it went in. Pause
-updates around anything you don't want interrupted.
+An update waits while this Teky is preparing, submitting, tailoring a resume, reading an
+uploaded resume or sending outreach, or while the extension is filling an application (one is
+waiting for it and it has talked to Teky in the last 10 minutes). Each such run logs
+`<from> -> <to>: waiting: <why>`, counts no attempt and tries again 5 minutes later:
+
+```sh
+journalctl -u teky-update@teky -n 20 | grep waiting:
+```
+
+Still waiting after `UPDATE_BUSY_ALERT_HOURS` (default 6), each run fails and pings `/fail` so
+you hear about whatever is stuck, but it never restarts in the middle of it. Someone just
+browsing the dashboard doesn't hold an update back: the restart is a blip of about 30 seconds,
+and a save made during it fails with an error and can be made again. Something that starts
+between the last check and the restart still gets to finish: the worker stops taking jobs and
+waits up to about 7 minutes for running ones before it stops.
 
 Settings live in `deploy/.env.update` (gitignored):
 

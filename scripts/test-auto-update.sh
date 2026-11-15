@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Runs deploy/auto-update.sh against a throwaway origin and a shallow clone of it, with a stub
 # docker that fails the build, the start or the migration of any commit holding a fail-build,
-# fail-up or fail-migrate file. Needs no Docker.
+# fail-up or fail-migrate file, and answers `teky busy` from STUB_BUSY (only while STUB_BUSY_ON,
+# if set, is checked out) or STUB_BUSY_EXIT, with the services in STUB_DOWN stopped. Needs no
+# Docker.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -34,6 +36,16 @@ unlocked() {
 }
 case " $* " in
   " info "*) echo "$STUB_DOCKER_ROOT" ;;
+  *" exec -T "*" teky busy ")
+    service=${*: -3:1}
+    [[ " ${STUB_DOWN:-} " != *" $service "* ]] || exit 1
+    [[ -z ${STUB_BUSY_EXIT:-} ]] || exit "$STUB_BUSY_EXIT"
+    if [[ -n ${STUB_BUSY:-} && ${STUB_BUSY_ON:-$(git rev-parse HEAD)} == $(git rev-parse HEAD) ]]; then
+      echo "$STUB_BUSY"
+      exit 3
+    fi
+    ;;
+  *" ps --status running -q "*) [[ " ${STUB_DOWN:-} " == *" ${*: -1} "* ]] || echo 0123abcd ;;
   *" prune "*) ! unlocked "$@" ;;
   *" build "*) ! unlocked "$@" && [[ ! -f fail-build ]] ;;
   *" up "*) ! unlocked "$@" && [[ ! -f fail-up && ! -f fail-migrate ]] ;;
@@ -316,13 +328,91 @@ run
 expect 1 "isn't a branch name"
 rm "$TEKY_UPDATE_CONFIG"
 
+echo "busy before the build waits, without building or counting an attempt"
+b1=$(commit busy-one)
+run env STUB_BUSY="preparing application x"
+expect 0 "${c12:0:7} -> ${b1:0:7}: waiting: preparing application x"
+grep -q "attempt" "$tmp/out" && fail "waiting shouldn't count as an attempt"
+head_is "$c12"
+deployed_is "$c12"
+no_steps
+pinged ""
+[[ -f $state/busy-since ]] || fail "busy-since wasn't recorded"
+since=$(($(date +%s) - 60))
+echo "$since" >"$state/busy-since"
+
+echo "busy only once built goes back to the running commit, and idle before it keeps the clock"
+run env STUB_BUSY="submitting application x" STUB_BUSY_ON="$b1"
+expect 0 "waiting: submitting application x"
+head_is "$c12"
+deployed_is "$c12"
+[[ $(steps) == "$b1 build
+$c12 build" ]] || fail "expected the new build, then the old one rebuilt, and no up"
+[[ $(cat "$state/busy-since") == "$since" ]] || fail "busy-since should keep when it started"
+pinged ""
+
+echo "busy past UPDATE_BUSY_ALERT_HOURS fails the run, still without updating"
+echo $(($(date +%s) - 7 * 3600)) >"$state/busy-since"
+run env STUB_BUSY="preparing application x"
+expect 1 "waiting: preparing application x, for 7 hours now"
+head_is "$c12"
+no_steps
+pinged /fail
+run env STUB_BUSY="preparing application x" STUB_BUSY_ON="$b1"
+expect 1 "waiting: preparing application x, for 7 hours now"
+head_is "$c12"
+[[ $(steps) == "$b1 build
+$c12 build" ]] || fail "expected the alert only after going back to the running commit"
+run env UPDATE_BUSY_ALERT_HOURS=soon
+expect 1 "UPDATE_BUSY_ALERT_HOURS must be a whole number"
+
+echo "a run that ends any other way than waiting starts the clock again"
+echo $(($(date +%s) - 7 * 3600)) >"$state/busy-since"
+run env UPDATE_MIN_FREE_GIB=100000000
+expect 1 "free for Docker"
+[[ ! -e $state/busy-since ]] || fail "busy-since should go when a run doesn't end waiting"
+
+echo "idle again, the update lands and busy-since goes"
+run
+expect 0 "updated"
+deployed_is "$b1"
+[[ ! -e $state/busy-since ]] || fail "busy-since should go once it's idle"
+
+echo "busy after the migration backup goes back without starting"
+b2=$(commit busy-two backend/migrations/versions/0003_busy.py)
+run env STUB_BUSY="tailoring the resume for application x" STUB_BUSY_ON="$b2"
+expect 0 "waiting: tailoring the resume for application x"
+head_is "$b1"
+deployed_is "$b1"
+[[ $(steps) == "$b2 build
+$b2 backup
+$b1 build" ]] || fail "expected the build and backup, then the old one rebuilt, and no up"
+flock -n "$BACKUP_DIR/.lock" true || fail "the backup lock should be released"
+rm "$state/busy-since"
+
+echo "an image without teky busy updates anyway"
+run env STUB_BUSY_EXIT=2
+expect 0 "couldn't tell whether it's busy (exit 2); updating anyway"
+deployed_is "$b2"
+
+echo "with the api down the worker is asked, and with both down it's idle"
+b3=$(commit busy-three)
+run env STUB_DOWN=api STUB_BUSY="submitting application x"
+expect 0 "waiting: submitting application x"
+head_is "$b2"
+grep -q " exec -T worker teky busy$" "$STUB_LOG" || fail "the worker wasn't asked"
+run env STUB_DOWN="api worker" STUB_BUSY="submitting application x"
+expect 0 "updated"
+grep -q "couldn't tell" "$tmp/out" && fail "stopped containers shouldn't be reported"
+deployed_is "$b3"
+
 echo "a second stack takes its project from deploy/.env, with its own state and the shared lock"
 echo "COMPOSE_PROJECT_NAME=teky-second" >>"$server/deploy/.env"
 xdg=(env -u TEKY_UPDATE_STATE_DIR -u TEKY_UPDATE_SERVER_LOCK XDG_STATE_HOME="$tmp/xdg"
   STUB_SERVER_LOCK="$tmp/xdg/teky-update/server.lock")
 c13=$(commit thirteen)
 run "${xdg[@]}"
-expect 0 "${c12:0:7} -> ${c13:0:7}: updated"
+expect 0 "${b3:0:7} -> ${c13:0:7}: updated"
 [[ $(cat "$tmp/xdg/teky-update/teky-second/deployed") == "$c13" ]] || fail "deployed wasn't kept under the project's name"
 grep -q "$c13 compose -p teky-second --env-file deploy/.env -f compose.prod.yaml up " "$STUB_LOG" ||
   fail "up didn't use the project from deploy/.env"

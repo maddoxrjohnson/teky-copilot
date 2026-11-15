@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
@@ -7,7 +8,7 @@ from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.cli import demo_database_url, main
+from teky.cli import demo_database_url, main, running_job_ids
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
@@ -199,3 +200,55 @@ async def test_sources_report_prints_a_table_and_the_overlap(
     assert out[0].split() == ["week", "source", "via", "new", "passed", "fit>=0.6"]
     assert any(line.split()[1:3] == ["greenhouse", "alert"] for line in out[1:-2])
     assert out[-1] == "0 of 1 alert jobs in this window were also found by a board poll."
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    "case", [([], 0, ""), (["rescore:x", "prepare:abc"], 3, "preparing application abc\n")]
+)
+async def test_busy_exits_3_with_the_reason(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[list[str], int, str],
+) -> None:
+    job_ids, status, out = case
+
+    async def in_progress(_: Settings) -> list[str]:
+        return job_ids
+
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("teky.cli._in_progress_job_ids", in_progress)
+    monkeypatch.setattr("sys.argv", ["teky", "busy"])
+
+    try:
+        await asyncio.to_thread(main)
+        exited = 0
+    except SystemExit as exc:
+        exited = int(exc.code or 0)
+
+    assert (exited, capsys.readouterr().out) == (status, out)
+
+
+class FakeRedis:
+    def __init__(self, *keys: str) -> None:
+        self.keys = {key.encode() for key in keys}
+
+    async def scan_iter(self, match: str) -> AsyncIterator[bytes]:
+        for key in self.keys:
+            if key.decode().startswith(match.removesuffix("*")):
+                yield key
+
+    async def exists(self, key: str) -> int:
+        return int(key.encode() in self.keys)
+
+
+async def test_a_finished_cron_jobs_lingering_in_progress_key_isnt_running() -> None:
+    redis = FakeRedis(
+        "arq:in-progress:cron:send_outreach:1",
+        "arq:in-progress:prepare:abc",
+        "arq:job:prepare:abc",
+        "arq:job:submit:queued-not-started",
+    )
+    assert await running_job_ids(redis) == ["prepare:abc"]  # type: ignore[arg-type]

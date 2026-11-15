@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Brings the hosted stack up to its branch on origin (UPDATE_BRANCH, main by default) whenever
 # it moves; teky-update@<checkout>.timer runs it every 5 minutes. Backs up first when the new commit changes migrations, and goes back to the old
-# commit when the new one won't build or come up healthy, unless its migrations have run.
+# commit when the new one won't build or come up healthy, unless its migrations have run. Waits
+# while the stack is filling or submitting something.
 # deploy/README.md section 8 has the setup. Settings come from deploy/.env.update.
 set -euo pipefail
 
@@ -20,6 +21,7 @@ UPDATE_LOCK_WAIT=${UPDATE_LOCK_WAIT:-1800}
 UPDATE_MIN_FREE_GIB=${UPDATE_MIN_FREE_GIB:-5}
 UPDATE_BUILD_CACHE_GIB=${UPDATE_BUILD_CACHE_GIB:-5}
 UPDATE_FETCH_TRIES=${UPDATE_FETCH_TRIES:-6}
+UPDATE_BUSY_ALERT_HOURS=${UPDATE_BUSY_ALERT_HOURS:-6}
 env_file=${TEKY_COMPOSE_ENV_FILE:-deploy/.env}
 project=${TEKY_COMPOSE_PROJECT:-$(stack_project "$env_file")}
 state_root=${XDG_STATE_HOME:-$HOME/.local/state}/teky-update
@@ -85,6 +87,47 @@ migrate_succeeded() {
   [[ $(dc ps -a --format '{{.ExitCode}}' migrate 2>/dev/null) == 0 ]]
 }
 
+# Whether a restart now would cut off an application or a send, with the reason in busy_why.
+# Images from before `teky busy` existed can't answer, so anything but a clear answer counts as
+# idle: an update is never held back by a check that can't run.
+busy() {
+  local service status
+  # The worker runs prepares and submits by itself, so it's asked when the api is down.
+  for service in api worker; do
+    status=0
+    busy_why=$(timeout 60 docker compose -p "$project" --env-file "$env_file" -f compose.prod.yaml \
+      exec -T "$service" teky busy) || status=$?
+    if ((status == 3)); then
+      busy_why=${busy_why%%$'\n'*}
+      busy_why=${busy_why:-teky busy gave no reason}
+      return 0
+    fi
+    ((status)) || return 1
+    if [[ -n $(dc ps --status running -q "$service" 2>/dev/null) ]]; then
+      say "couldn't tell whether it's busy (exit $status); updating anyway"
+      return 1
+    fi
+  done
+  return 1
+}
+
+# The next run tries again, uncounted. Waiting past UPDATE_BUSY_ALERT_HOURS fails the run so the
+# monitor notices something stuck, but the update still waits for it.
+wait_while_busy() {
+  local since now
+  waited=1
+  now=$(date +%s)
+  since=$(cat "$state_dir/busy-since" 2>/dev/null || true)
+  if ! [[ $since =~ ^[0-9]+$ ]]; then
+    since=$now
+    echo "$since" >"$state_dir/busy-since"
+  fi
+  if ((now - since > UPDATE_BUSY_ALERT_HOURS * 3600)); then
+    die "$from: waiting: $busy_why, for $(((now - since) / 3600)) hours now; it still won't be restarted until that's done"
+  fi
+  say "$from: waiting: $busy_why"
+}
+
 prune() {
   # Every backend change leaves a dangling image of about a gigabyte.
   docker image prune -f >/dev/null || say "couldn't prune images"
@@ -100,10 +143,13 @@ main() {
     return 0
   fi
   # Every run pings, no-ops included, so the monitor also notices the timer stopping.
-  trap 'status=$?; if ((status)); then ping /fail; else ping ""; fi' EXIT
+  # busy-since counts runs that ended waiting in a row; any other ending starts the clock again.
+  waited=0
+  trap 'status=$?; ((waited)) || rm -f "$state_dir/busy-since"; if ((status)); then ping /fail; else ping ""; fi' EXIT
 
   local v
-  for v in UPDATE_WAIT_TIMEOUT UPDATE_LOCK_WAIT UPDATE_MIN_FREE_GIB UPDATE_BUILD_CACHE_GIB UPDATE_FETCH_TRIES; do
+  for v in UPDATE_WAIT_TIMEOUT UPDATE_LOCK_WAIT UPDATE_MIN_FREE_GIB UPDATE_BUILD_CACHE_GIB UPDATE_FETCH_TRIES \
+    UPDATE_BUSY_ALERT_HOURS; do
     [[ "${!v}" =~ ^[1-9][0-9]*$ ]] || die "$v must be a whole number, got '${!v}'"
   done
   git check-ref-format "refs/heads/$UPDATE_BRANCH" || die "UPDATE_BRANCH isn't a branch name: '$UPDATE_BRANCH'"
@@ -137,6 +183,12 @@ main() {
     say "$(short "$new") is current"
     return 0
   fi
+  # Checked before the build too, so a busy stack doesn't cost a build every run.
+  local busy_why
+  if busy; then
+    wait_while_busy
+    return 0
+  fi
 
   mkdir -p "$(dirname "$server_lock")"
   exec 7>"$server_lock"
@@ -166,7 +218,6 @@ main() {
     dc build || die "$from: build failed ($note), and rebuilding $(short "$deployed") failed too; the containers still run it, but check before restarting anything"
     die "$from: build failed ($note); back on $(short "$deployed")"
   fi
-
   (umask 077 && mkdir -p "$backup_dir") || die "can't create $backup_dir for the backup lock"
   exec 9>"$backup_dir/.lock"
   if ! flock -w "$UPDATE_LOCK_WAIT" 9; then
@@ -184,6 +235,17 @@ main() {
       dc build || true
       die "$from: the backup failed, so nothing was updated"
     fi
+  fi
+
+  # Checked again last, since the build and the waits for the lock can take half an hour, and a
+  # tailor or a handoff outlasts the worker's wait at shutdown. A backup made above runs again on
+  # the next try; it's only a copy, so that costs time, not data.
+  if busy; then
+    exec 9>&-
+    git checkout -q --detach "$deployed"
+    dc build || die "$from: waiting: $busy_why, but rebuilding $(short "$deployed") failed; the containers still run it, but check before restarting anything"
+    wait_while_busy
+    return 0
   fi
 
   say "starting $(short "$new")"
