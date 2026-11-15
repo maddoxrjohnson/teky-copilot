@@ -77,7 +77,7 @@ async def test_a_closed_job_cannot_be_applied_to(
     job = await make_job(db, description=DESCRIPTION, closed=True)
     resp = await client.post("/api/applications", json={"job_id": str(job.id)})
     assert resp.status_code == 422
-    assert resp.json() == {"detail": f"job {job.id} is closed", "code": "job_closed"}
+    assert resp.json() == {"detail": "this posting has closed", "code": "job_closed"}
     assert await db.scalar(select(func.count()).select_from(Application)) == 0
     assert queue.jobs == {}
 

@@ -12,9 +12,11 @@ import { applicationConflict, useCreateApplication } from "@/lib/queries/applica
 export function CreateApplicationButton({
   jobId,
   inFlightId,
+  closed = false,
 }: {
   jobId: string;
   inFlightId?: string;
+  closed?: boolean;
 }) {
   const create = useCreateApplication();
   const conflict = applicationConflict(create.error);
@@ -29,6 +31,14 @@ export function CreateApplicationButton({
         >
           View application
         </Link>
+      </p>
+    );
+  }
+
+  if (closed && !create.isSuccess) {
+    return (
+      <p role="status" className="text-muted-foreground text-sm">
+        This posting has closed.
       </p>
     );
   }

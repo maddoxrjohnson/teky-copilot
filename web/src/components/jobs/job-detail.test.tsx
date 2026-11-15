@@ -142,6 +142,39 @@ describe("JobDetailView", () => {
     );
   });
 
+  it("offers no application for a closed posting", async () => {
+    const job = serveJob({ closed_at: "2026-10-20T12:00:00Z" });
+    renderWithProviders(<JobDetailView id={job.id} />);
+
+    expect(await screen.findByText("This posting has closed.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create application" })).not.toBeInTheDocument();
+  });
+
+  it("still links to an application on its way after the posting closed", async () => {
+    const job = serveJob({ closed_at: "2026-10-20T12:00:00Z" });
+    server.use(
+      mockApi.get("/api/jobs/{job_id}", () => ({
+        ...job,
+        previous_applications: [
+          {
+            id: "app-now",
+            job_id: job.id,
+            status: "matched" as const,
+            channel: "ats" as const,
+            outcome: "none" as const,
+            submitted_at: null,
+            applied_at: null,
+            created_at: "2026-10-19T15:00:00Z",
+          },
+        ],
+      })),
+    );
+    renderWithProviders(<JobDetailView id={job.id} />);
+
+    expect(await screen.findByText(/on its way/)).toBeInTheDocument();
+    expect(screen.queryByText("This posting has closed.")).not.toBeInTheDocument();
+  });
+
   it("links to the application the job already has", async () => {
     const job = serveJob();
     server.use(

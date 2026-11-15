@@ -90,7 +90,11 @@ function JobDetailContent({ job }: { job: JobDetail }) {
               </ExternalLink>
             </Button>
             {job.has_description && (
-              <CreateApplicationButton jobId={job.id} inFlightId={inFlight?.id} />
+              <CreateApplicationButton
+                jobId={job.id}
+                inFlightId={inFlight?.id}
+                closed={job.closed_at !== null}
+              />
             )}
           </>
         }
