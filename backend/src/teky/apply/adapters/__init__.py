@@ -10,6 +10,7 @@ from teky.apply.adapters.boards import AshbyAdapter, GreenhouseAdapter, LeverAda
 from teky.apply.adapters.eightfold import EightfoldAdapter
 from teky.apply.adapters.generic import GenericAdapter
 from teky.apply.adapters.ibm import IbmAdapter, SignIns
+from teky.apply.adapters.icims import IcimsAdapter
 from teky.apply.adapters.workday import Accounts, WorkdayAdapter
 from teky.apply.adapters.workday_account import WORKDAY_ACCOUNT
 from teky.apply.browser import pause
@@ -26,6 +27,7 @@ __all__ = [
     "GenericAdapter",
     "GreenhouseAdapter",
     "IbmAdapter",
+    "IcimsAdapter",
     "LeverAdapter",
     "SignIns",
     "SubmitResult",
@@ -38,6 +40,7 @@ _BOARDS: tuple[type[GenericAdapter], ...] = (
     LeverAdapter,
     AshbyAdapter,
     EightfoldAdapter,
+    IcimsAdapter,
 )
 
 
