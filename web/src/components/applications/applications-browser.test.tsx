@@ -83,6 +83,36 @@ describe("ApplicationsBrowser", () => {
     );
   });
 
+  it("shows practice runs only when asked, through the URL", async () => {
+    memoryRouter.reset("/applications?page=2");
+    const applications = serveApplications(30);
+    const { user } = renderWithProviders(<ApplicationsBrowser />);
+
+    expect(await screen.findByRole("link", { name: "Role 26" })).toBeInTheDocument();
+    expect(applications.last().get("practice")).toBeNull();
+
+    await user.click(screen.getByRole("combobox", { name: "Show" }));
+    await user.click(screen.getByRole("option", { name: "Practice runs" }));
+
+    expect(memoryRouter.searchParams.get("practice")).toBe("true");
+    expect(memoryRouter.searchParams.get("page")).toBeNull();
+    await waitFor(() =>
+      expect(Object.fromEntries(applications.last())).toEqual({
+        practice: "true",
+        limit: "25",
+        offset: "0",
+      }),
+    );
+  });
+
+  it("says when there are no practice runs", async () => {
+    memoryRouter.reset("/applications?practice=true");
+    serveApplications(0);
+    renderWithProviders(<ApplicationsBrowser />);
+
+    expect(await screen.findByText("No practice runs.")).toBeInTheDocument();
+  });
+
   it("pages with Next and Previous", async () => {
     serveApplications(30);
     const { user } = renderWithProviders(<ApplicationsBrowser />);

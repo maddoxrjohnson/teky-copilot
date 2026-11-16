@@ -293,3 +293,47 @@ async def test_resume_mode_upgrade_defaults_and_downgrade(settings: Settings) ->
     finally:
         await engine.dispose()
         await drop_database(scratch)
+
+
+async def test_practice_upgrade_defaults_and_downgrade(settings: Settings) -> None:
+    url = make_url(str(settings.database_url))
+    scratch = url.set(database=f"{url.database}_migrations").render_as_string(hide_password=False)
+    config = alembic_config(scratch)
+    await recreate_database(scratch)
+    engine = create_engine(scratch)
+    try:
+        await asyncio.to_thread(command.upgrade, config, "0025")
+        async with engine.begin() as conn:
+            company = await conn.scalar(
+                text(
+                    "insert into companies (name, normalized_name) values ('Acme', 'acme') "
+                    "returning id"
+                )
+            )
+            job = await conn.scalar(
+                text(
+                    "insert into jobs (company_id, title, apply_url, dedupe_key, role_key) "
+                    "values (:company, 'Engineer', 'https://example.com/1', 'e', 'e') returning id"
+                ),
+                {"company": company},
+            )
+            await conn.execute(
+                text("insert into applications (job_id, channel) values (:job, 'ats')"),
+                {"job": job},
+            )
+        await asyncio.to_thread(command.upgrade, config, "0026")
+        async with engine.connect() as conn:
+            assert await conn.scalar(text("select practice from applications")) is False
+
+        await asyncio.to_thread(command.downgrade, config, "0025")
+        async with engine.connect() as conn:
+            columns = await conn.scalars(
+                text(
+                    "select column_name from information_schema.columns "
+                    "where table_name = 'applications' and column_name = 'practice'"
+                )
+            )
+            assert columns.all() == []
+    finally:
+        await engine.dispose()
+        await drop_database(scratch)

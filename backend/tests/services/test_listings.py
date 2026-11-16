@@ -62,6 +62,14 @@ async def test_an_application_since_the_send_answers_it(db: AsyncSession) -> Non
     assert await pending(db) == []
 
 
+async def test_a_practice_run_doesnt_answer_a_send(db: AsyncSession) -> None:
+    job = await scored(db)
+    asked(db, job)
+    await make_application(db, job, ApplicationStatus.PENDING_REVIEW, practice=True)
+
+    assert await pending(db) == [job.id]
+
+
 async def test_easy_apply_stays_with_the_user_even_with_an_ats_listing(db: AsyncSession) -> None:
     easy, external = await scored(db, ats=True), await scored(db, ats=True)
 

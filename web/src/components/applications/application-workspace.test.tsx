@@ -289,6 +289,30 @@ describe("ApplicationWorkspace", () => {
     expect(dialog).not.toHaveTextContent("tailored");
   });
 
+  it("offers no approval on a practice run until it's made real", async () => {
+    const { application } = seed({ practice: true });
+    let current = application;
+    let madeReal: string | undefined;
+    server.use(
+      mockApi.get("/api/applications/{application_id}", () => current),
+      mockApi.post("/api/applications/{application_id}/make-real", ({ params }) => {
+        madeReal = String(params.application_id);
+        current = { ...application, practice: false };
+        return current;
+      }),
+    );
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(await screen.findByText(/practice run/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Make this a real application" }));
+
+    await waitFor(() => expect(madeReal).toBe(application.id));
+    expect(await screen.findByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(screen.queryByText(/practice run/)).not.toBeInTheDocument();
+  });
+
   it("withdraws a submitted application after confirming", async () => {
     const { application } = seed({ status: "submitted" });
     let withdrawn: string | undefined;

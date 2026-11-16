@@ -177,6 +177,16 @@ def render_digest(payload: dict[str, Any], settings: Settings) -> Message:
         if rows:
             body.append(f"<ul>{''.join(rows)}</ul>")
         text.append("")
+    # A digest queued before practice runs existed has no such key.
+    practice = payload.get("practice") or {}
+    if practice.get("total"):
+        line = (
+            f"Practice runs in the last day: {practice['total']} "
+            f"({practice['reached_review']} reached review, "
+            f"{practice['needs_human']} needed a person, {practice['failed']} failed)"
+        )
+        text.append(line)
+        body.append(f"<p>{html.escape(line)}</p>")
     if payload["pending_outreach"]:
         text.append(f"Outreach drafts waiting: {payload['pending_outreach']}")
         body.append(f"<p>Outreach drafts waiting: {payload['pending_outreach']}</p>")

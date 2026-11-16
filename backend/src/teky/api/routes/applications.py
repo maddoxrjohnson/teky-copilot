@@ -66,11 +66,14 @@ _WITH_JOB = selectinload(Application.job).selectinload(Job.company)
 async def list_applications(
     session: SessionDep,
     status: ApplicationStatus | None = None,
+    practice: bool = False,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> Page[ApplicationOut]:
+    """Real applications, or with `practice` only the practice runs."""
     stmt = (
         select(Application)
+        .where(Application.practice.is_(practice))
         .options(_WITH_JOB)
         .order_by(Application.updated_at.desc(), Application.id)
     )
@@ -106,7 +109,9 @@ async def post_application(
     app = await create_application(session, job, channel_for(job))
     if app is None:
         existing = await session.scalar(
-            select(Application.id).where(Application.job_id == job.id, in_flight())
+            select(Application.id).where(
+                Application.job_id == job.id, in_flight(), Application.practice.is_(False)
+            )
         )
         raise Conflict(f"job {job.id} already has an application", application_id=existing)
     reason = "created from the dashboard"
@@ -130,6 +135,17 @@ async def post_withdraw(session: SessionDep, application_id: uuid.UUID) -> Appli
     """Take an application back. A withdrawn one never stops Teky applying to the role again."""
     app = await get_or_404(session, Application, application_id)
     await transition_application(session, app, ApplicationStatus.WITHDRAWN, actor="human")
+    return await _out(session, app.id)
+
+
+@router.post("/{application_id}/make-real")
+async def post_make_real(session: SessionDep, application_id: uuid.UUID) -> ApplicationOut:
+    """Turn a practice run into a real application, which review can then approve."""
+    app = await get_or_404(session, Application, application_id)
+    if app.practice:
+        app.practice = False
+        record_event(session, EntityType.APPLICATION, app.id, "made_real", {})
+        await session.flush()
     return await _out(session, app.id)
 
 

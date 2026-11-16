@@ -73,6 +73,40 @@ async def test_one_approval_can_submit_for_real(
     assert queue.jobs
 
 
+async def test_a_practice_application_cannot_be_approved(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue
+) -> None:
+    app = await _pending_application(db)
+    app.practice = True
+    await db.flush()
+    [item_id] = await db.scalars(select(ReviewItem.id).where(ReviewItem.subject_id == app.id))
+
+    resp = await client.post(f"/api/review-items/{item_id}/approve", json={"submit_for_real": True})
+
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "practice_application"
+    fetched = (await client.get(f"/api/applications/{app.id}")).json()
+    assert (fetched["status"], fetched["submit_live"]) == ("pending_review", False)
+    assert not queue.jobs
+    # Made real, it goes through review like any other.
+    await client.post(f"/api/applications/{app.id}/make-real")
+    resp = await client.post(f"/api/review-items/{item_id}/approve")
+    assert resp.status_code == 200
+
+
+async def test_practice_applications_stay_out_of_the_review_queue(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await _pending_application(db)
+    app.practice = True
+    await db.flush()
+
+    assert (await client.get("/api/review-items")).json()["total"] == 0
+    # The application's own page still finds its review.
+    own = await client.get("/api/review-items", params={"subject_id": str(app.id)})
+    assert own.json()["total"] == 1
+
+
 async def test_reject_without_body(
     client: httpx.AsyncClient,
     db: AsyncSession,

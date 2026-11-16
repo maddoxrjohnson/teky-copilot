@@ -197,6 +197,9 @@ class Application(UUIDPrimaryKey, TimestampMixin, Base):
         server_default="none",
     )
     outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A dry-run practice fill: it never emails the user, never counts in their stats and can't be
+    # approved until it's made real.
+    practice: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
     job: Mapped[Job] = relationship(lazy="raise")
 

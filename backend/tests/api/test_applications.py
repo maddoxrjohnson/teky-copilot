@@ -284,3 +284,44 @@ async def test_an_application_can_be_withdrawn(client: httpx.AsyncClient, db: As
     assert resp.json()["status"] == "withdrawn"
     # Withdrawn is final.
     assert (await client.post(f"/api/applications/{app.id}/withdraw")).status_code == 409
+
+
+async def test_practice_applications_are_listed_only_when_asked_for(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    real = await make_application(db)
+    practice = await make_application(db, practice=True)
+
+    default = (await client.get("/api/applications")).json()
+    assert [a["id"] for a in default["items"]] == [str(real.id)]
+    assert default["items"][0]["practice"] is False
+    shown = (await client.get("/api/applications", params={"practice": "true"})).json()
+    assert [a["id"] for a in shown["items"]] == [str(practice.id)]
+    assert shown["items"][0]["practice"] is True
+
+
+async def test_a_practice_application_can_be_made_real(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await make_application(db, status=ApplicationStatus.TAILORED, practice=True)
+    await transition_application(db, app, ApplicationStatus.PENDING_REVIEW)
+
+    resp = await client.post(f"/api/applications/{app.id}/make-real")
+
+    assert resp.status_code == 200
+    assert (resp.json()["practice"], resp.json()["status"]) == (False, "pending_review")
+    assert "made_real" in [e.kind for e in await events_for(db, app.id)]
+    assert (await client.get("/api/applications")).json()["total"] == 1
+
+
+async def test_creating_a_real_application_replaces_a_practice_run(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    job = await make_job(db, fit_score=0.9, description=DESCRIPTION)
+    practice = await make_application(db, job, ApplicationStatus.PENDING_REVIEW, practice=True)
+
+    resp = await client.post("/api/applications", json={"job_id": str(job.id)})
+
+    assert resp.status_code == 201
+    assert resp.json()["practice"] is False
+    assert (await client.get(f"/api/applications/{practice.id}")).json()["status"] == "withdrawn"

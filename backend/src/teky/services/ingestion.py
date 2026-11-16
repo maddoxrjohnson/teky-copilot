@@ -437,6 +437,7 @@ class _Run:
                     Application.created_at >= start_of_day,
                     holds_job(),
                     Application.channel != ApplicationChannel.OUTSIDE,
+                    Application.practice.is_(False),
                 )
             )
             # Only a job with a description, and a score that read it, can be tailored for.

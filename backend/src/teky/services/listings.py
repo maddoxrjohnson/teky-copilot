@@ -427,6 +427,7 @@ async def pending_requests(session: AsyncSession) -> list[tuple[uuid.UUID, dict[
     )
     answered = exists().where(
         Application.job_id == Job.id,
+        Application.practice.is_(False),
         or_(holds_job(), Application.created_at >= Event.created_at),
     )
     rows = await session.execute(

@@ -6,10 +6,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
-from teky.db.models import Application, Company, Job, ReviewItem
+from teky.db.models import Application, Company, Event, Job, ReviewItem
 from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
-from teky.domain.enums import NotificationKind, ReviewKind, ReviewStatus
+from teky.domain.enums import EntityType, NotificationKind, ReviewKind, ReviewStatus
 from teky.services.notifications.outbox import notify
 
 
@@ -25,6 +25,7 @@ async def build_digest(
         select(Application, Job.title, Company.name)
         .join(Job, Application.job_id == Job.id)
         .join(Company, Job.company_id == Company.id)
+        .where(Application.practice.is_(False))
     )
     pending = await session.execute(
         with_job.join(ReviewItem, ReviewItem.subject_id == Application.id)
@@ -48,6 +49,18 @@ async def build_digest(
     new_jobs = await session.scalar(
         select(func.count()).select_from(Job).where(Job.created_at >= since)
     )
+    # By prepare runs, not creation, so a practice run prepared again today counts too.
+    prepared = select(Event.entity_id).where(
+        Event.entity_type == EntityType.APPLICATION,
+        Event.kind.in_(("form_prepared", "prepare_failed")),
+        Event.created_at >= since,
+    )
+    by_status = await session.execute(
+        select(Application.status, func.count())
+        .where(Application.practice.is_(True), Application.id.in_(prepared))
+        .group_by(Application.status)
+    )
+    practice: dict[ApplicationStatus, int] = {status: count for status, count in by_status}
     top_jobs = await session.execute(
         select(Job.title, Company.name, Job.fit_score)
         .join(Company, Job.company_id == Company.id)
@@ -64,6 +77,12 @@ async def build_digest(
             _app_item(app, title, company) | {"reason": app.failure_reason}
             for app, title, company in stuck
         ],
+        "practice": {
+            "total": sum(practice.values()),
+            "reached_review": practice.get(ApplicationStatus.PENDING_REVIEW, 0),
+            "needs_human": practice.get(ApplicationStatus.NEEDS_HUMAN, 0),
+            "failed": practice.get(ApplicationStatus.FAILED, 0),
+        },
         "new_jobs": new_jobs or 0,
         "top_new_jobs": [
             {"title": title, "company": company, "fit_score": score}

@@ -794,6 +794,7 @@
       "get": {
         "tags": ["applications"],
         "summary": "List Applications",
+        "description": "Real applications, or with `practice` only the practice runs.",
         "operationId": "list_applications_api_applications_get",
         "parameters": [
           {
@@ -810,6 +811,16 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "name": "practice",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Practice"
             }
           },
           {
@@ -1005,6 +1016,68 @@
         "summary": "Post Withdraw",
         "description": "Take an application back. A withdrawn one never stops Teky applying to the role again.",
         "operationId": "post_withdraw_api_applications__application_id__withdraw_post",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/applications/{application_id}/make-real": {
+      "post": {
+        "tags": ["applications"],
+        "summary": "Post Make Real",
+        "description": "Turn a practice run into a real application, which review can then approve.",
+        "operationId": "post_make_real_api_applications__application_id__make_real_post",
         "parameters": [
           {
             "name": "application_id",
@@ -6224,6 +6297,10 @@
             ],
             "title": "Outcome At"
           },
+          "practice": {
+            "type": "boolean",
+            "title": "Practice"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -6254,6 +6331,7 @@
           "sent_to_chrome",
           "outcome",
           "outcome_at",
+          "practice",
           "created_at",
           "updated_at",
           "job"

@@ -520,6 +520,7 @@ async def _already_known(session: AsyncSession, job: Job, at: datetime) -> bool:
         .join(Job, Job.id == Application.job_id)
         .where(
             Job.role_key == job.role_key,
+            Application.practice.is_(False),
             or_(
                 in_flight(),
                 Application.submitted_at.between(at - SAME_APPLICATION, at + SAME_APPLICATION),

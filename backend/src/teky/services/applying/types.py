@@ -149,5 +149,5 @@ class SubmitOutcome(StrEnum):
     NEEDS_HUMAN = "needs_human"
     # Today's cap is used up; the application stays approved for tomorrow.
     CAPPED = "capped"
-    # Not approved (any more), already submitted, or not an ATS application.
+    # Not approved (any more), already submitted, not an ATS application, or a practice run.
     SKIPPED = "skipped"

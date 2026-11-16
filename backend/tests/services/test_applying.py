@@ -863,6 +863,18 @@ async def test_an_application_not_approved_is_left_alone(harness: Harness) -> No
     assert app.status is ApplicationStatus.PENDING_REVIEW
 
 
+async def test_a_practice_application_is_never_submitted(harness: Harness) -> None:
+    app = await harness.ready()
+    # Approved before it was marked practice, which approval itself refuses.
+    app.practice = True
+    await harness.db.flush()
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.SKIPPED
+    assert app.status is ApplicationStatus.APPROVED
+    assert harness.adapter.submits == 0
+    assert await applying.due_for_submit(harness.db, prefs=prefs(cap=5)) == []
+
+
 async def test_a_crash_while_submitting_goes_to_a_human(harness: Harness) -> None:
     app = await harness.ready()
     harness.adapter.fail_open = TimeoutError()

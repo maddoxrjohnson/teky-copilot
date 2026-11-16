@@ -46,7 +46,7 @@ from teky.services.jobs import upsert_job_from_source
 from teky.services.listings import ApplyKind, Listing, send_listing
 from teky.services.scoring import FitScore
 from teky.services.workflow import create_application, transition_application
-from tests.factories import make_job, posting
+from tests.factories import make_application, make_job, posting
 from tests.fakes import FakeQueue
 from tests.ingest.samples import FakeMailbox, load_email, mail
 from tests.resume.canned import MASTER
@@ -851,6 +851,30 @@ async def test_a_rescore_waits_while_a_pass_holds_the_lock(
     assert llm.calls == []
     job = await job_titled(committed, "Platform Engineer")
     assert job.fit_provisional
+
+
+async def test_practice_runs_dont_use_up_the_daily_cap(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    ats: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    async with committed() as session, session.begin():
+        await make_application(session, status=ApplicationStatus.PENDING_REVIEW, practice=True)
+    capped = PREFS.model_copy(update={"daily_caps": DailyCaps(applications_per_day=1)})
+
+    report = await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=FakeQueue(),
+        settings=settings,
+        master=master,
+        prefs=capped,
+    )
+
+    assert (report.counts.applied, report.counts.over_cap) == (1, 0)
 
 
 async def test_a_withdrawn_application_without_a_description_does_not_block_a_new_one(

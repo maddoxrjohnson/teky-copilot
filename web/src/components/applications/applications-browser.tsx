@@ -51,16 +51,33 @@ export function ApplicationsBrowser() {
   const searchParams = useSearchParams();
   const setParams = useSetSearchParams();
   const status = STATUSES.find((s) => s === searchParams.get("status"));
+  const practice = searchParams.get("practice") === "true";
   const { offset, setOffset } = usePageParam(PAGE_SIZE);
   const applications = useApplications({
     limit: PAGE_SIZE,
     offset,
     ...(status && { status }),
+    ...(practice && { practice }),
   });
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Label htmlFor="application-practice">Show</Label>
+        <Select
+          value={practice ? "practice" : "real"}
+          onValueChange={(value) =>
+            setParams({ practice: value === "practice" ? "true" : null, page: null })
+          }
+        >
+          <SelectTrigger id="application-practice" className="w-44">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="real">Real applications</SelectItem>
+            <SelectItem value="practice">Practice runs</SelectItem>
+          </SelectContent>
+        </Select>
         <Label htmlFor="application-status">Status</Label>
         <Select
           value={status ?? "all"}
@@ -112,7 +129,11 @@ export function ApplicationsBrowser() {
                 ) : applications.data.items.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={4} className="text-muted-foreground py-10 text-center">
-                      {status ? `No ${humanize(status)} applications.` : "No applications yet."}
+                      {practice
+                        ? `No ${status ? `${humanize(status)} ` : ""}practice runs.`
+                        : status
+                          ? `No ${humanize(status)} applications.`
+                          : "No applications yet."}
                     </TableCell>
                   </TableRow>
                 ) : (

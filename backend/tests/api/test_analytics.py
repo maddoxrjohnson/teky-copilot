@@ -243,6 +243,18 @@ async def test_an_uploaded_resume_sent_as_it_is_counts_as_its_own(
     assert body["by_resume"] == [{"key": "as_is", "total": 1, "responded": 0, "rate": 0.0}]
 
 
+async def test_practice_applications_stay_out_of_analytics(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await seeded_app(db, JobSource.GREENHOUSE, ApplicationStatus.PENDING_REVIEW, day=13)
+    app.practice = True
+    await db.flush()
+
+    body = (await client.get("/api/analytics", params=MAY)).json()
+    assert body["kpis"]["applications"] == 0
+    assert body["applications"] == []
+
+
 async def test_analytics_for_an_empty_range(client: httpx.AsyncClient) -> None:
     resp = await client.get("/api/analytics", params={"start": "2020-01-06", "end": "2020-01-19"})
     body = resp.json()

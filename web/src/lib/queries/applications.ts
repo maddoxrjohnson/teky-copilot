@@ -408,6 +408,27 @@ export function useTakeBackFromChrome(id: string) {
   });
 }
 
+/** Turn a practice run into a real application, which review can then approve. */
+export function useMakeApplicationReal(id: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.POST("/api/applications/{application_id}/make-real", {
+          params: { path: { application_id: id } },
+        }),
+      ),
+    onSuccess: (application) => {
+      queryClient.setQueryData(queryKeys.applications.detail(id), application);
+      toast.success("It's a real application now");
+    },
+    onError: (error) => toast.error("Could not make it real", { description: error.message }),
+    // It moves from the practice list to the real one and joins the review queue.
+    onSettled: () => invalidateApplication(queryClient, id),
+  });
+}
+
 /** Take an application back; Teky never counts a withdrawn one against applying again. */
 export function useWithdrawApplication(id: string) {
   const queryClient = useQueryClient();

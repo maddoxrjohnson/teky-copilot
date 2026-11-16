@@ -309,7 +309,9 @@ async def _reconcile(
         return 0
     # A job someone is applying to stays open: its application carries on regardless.
     under_way = exists().where(
-        Application.job_id == Job.id, Application.status != ApplicationStatus.DISCOVERED
+        Application.job_id == Job.id,
+        Application.status != ApplicationStatus.DISCOVERED,
+        Application.practice.is_(False),
     )
     gone = (*_on_board(company), Job.ats_job_id.not_in(list(listed)), ~under_way)
     await session.execute(

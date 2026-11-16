@@ -26,7 +26,13 @@ from teky.services.outreach import (
     OutreachError,
     UnacknowledgedWarnings,
 )
-from teky.services.workflow import JobClosed, MissingResume, NotSubmitted, ReviewAlreadyResolved
+from teky.services.workflow import (
+    JobClosed,
+    MissingResume,
+    NotSubmitted,
+    PracticeApplication,
+    ReviewAlreadyResolved,
+)
 from teky.storage.yaml_files import SaveFailed, UnsavableText
 
 _UNIQUE_VIOLATION = "23505"
@@ -52,6 +58,7 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     ReviewAlreadyResolved: (status.HTTP_409_CONFLICT, "already_resolved"),
     MissingResume: (status.HTTP_409_CONFLICT, "missing_resume"),
     NotSubmitted: (status.HTTP_409_CONFLICT, "not_submitted"),
+    PracticeApplication: (status.HTTP_409_CONFLICT, "practice_application"),
     InvalidAnswer: (status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_answer"),
     AnswersLocked: (status.HTTP_409_CONFLICT, "answers_locked"),
     PreferencesMissing: (status.HTTP_404_NOT_FOUND, "preferences_missing"),

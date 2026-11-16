@@ -71,6 +71,13 @@ async def list_review_items(
         stmt = stmt.where(ReviewItem.kind == kind)
     if subject_id is not None:
         stmt = stmt.where(ReviewItem.subject_id == subject_id)
+    else:
+        # Practice runs wait on their own application page, not in the user's queue.
+        stmt = stmt.where(
+            ReviewItem.subject_id.not_in(
+                select(Application.id).where(Application.practice.is_(True))
+            )
+        )
     page = await paginate(session, stmt, ReviewItemOut, limit, offset)
     await _attach_subjects(session, page.items)
     return page

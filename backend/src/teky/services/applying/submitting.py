@@ -112,7 +112,11 @@ async def _start_submit(
     # Serializes every submit's count-then-claim, so two workers can't both take the last slot.
     await session.execute(select(func.pg_advisory_xact_lock(Lock.APPLY_DAILY_CAP)))
     await session.refresh(app, with_for_update=True)
-    if app.channel is not ApplicationChannel.ATS or app.status is not ApplicationStatus.APPROVED:
+    if (
+        app.channel is not ApplicationChannel.ATS
+        or app.status is not ApplicationStatus.APPROVED
+        or app.practice
+    ):
         return SubmitOutcome.SKIPPED
     form = await get_prepared(session, app.id)
     if form is None or (problem := await _not_ready(session, app, form)):
@@ -379,6 +383,7 @@ async def due_for_submit(
         .where(
             Application.status == ApplicationStatus.APPROVED,
             Application.channel == ApplicationChannel.ATS,
+            Application.practice.is_(False),
         )
         .order_by(Application.updated_at)
         .limit(room)

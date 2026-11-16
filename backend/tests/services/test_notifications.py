@@ -12,9 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.config import Settings
 from teky.db.models import Notification
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import NotificationKind, NotificationStatus
+from teky.domain.enums import EntityType, NotificationKind, NotificationStatus
 from teky.ingest.gmail import PROVIDER
 from teky.ingest.tokens import TokenCipher, save_token
+from teky.services.events import record_event
 from teky.services.notifications import (
     MAX_ATTEMPTS,
     GmailNotifier,
@@ -94,6 +95,12 @@ async def test_stuck_again_for_the_same_reason_sends_no_second_alert(db: AsyncSe
 async def test_other_moves_queue_nothing(db: AsyncSession) -> None:
     app = await make_application(db, status=ApplicationStatus.TAILORED)
     await transition_application(db, app, ApplicationStatus.PENDING_REVIEW)
+    assert await pending(db) == []
+
+
+async def test_a_practice_application_stuck_queues_no_email(db: AsyncSession) -> None:
+    app = await make_application(db, status=ApplicationStatus.TAILORED, practice=True)
+    await transition_application(db, app, ApplicationStatus.NEEDS_HUMAN, reason="captcha")
     assert await pending(db) == []
 
 
@@ -223,6 +230,52 @@ async def test_the_digest_lists_what_waits_and_what_went_out(db: AsyncSession) -
     assert [i["application_id"] for i in payload["submitted_today"]] == [str(sent.id)]
     assert payload["new_jobs"] == 4
     assert payload["top_new_jobs"] == [{"title": "SRE", "company": "Core", "fit_score": 0.9}]
+
+
+async def test_the_digest_sums_up_practice_runs_apart_from_real_work(db: AsyncSession) -> None:
+    long_ago = datetime.now(UTC) - timedelta(days=3)
+    reviewed = await make_application(db, status=ApplicationStatus.TAILORED, practice=True)
+    await transition_application(db, reviewed, ApplicationStatus.PENDING_REVIEW)
+    # Made days ago and prepared again today: it's today's practice all the same.
+    reviewed.created_at = long_ago
+    record_event(db, EntityType.APPLICATION, reviewed.id, "form_prepared", {})
+    for reason in ("captcha", "login wall"):
+        stuck = await make_application(db, status=ApplicationStatus.TAILORED, practice=True)
+        await transition_application(db, stuck, ApplicationStatus.NEEDS_HUMAN, reason=reason)
+        record_event(db, EntityType.APPLICATION, stuck.id, "prepare_failed", {})
+        # Twice in a day is still one run's worth of practice.
+        record_event(db, EntityType.APPLICATION, stuck.id, "prepare_failed", {})
+    old = await make_application(db, status=ApplicationStatus.FAILED, practice=True)
+    old_run = record_event(db, EntityType.APPLICATION, old.id, "form_prepared", {})
+    await db.flush()
+    old_run.created_at = long_ago
+    await db.flush()
+
+    payload = await build_digest(
+        db, day_start=datetime.now(UTC) - timedelta(hours=1), now=datetime.now(UTC)
+    )
+
+    assert payload["pending_reviews"] == []
+    assert payload["needs_human"] == []
+    assert payload["practice"] == {"total": 3, "reached_review": 1, "needs_human": 2, "failed": 0}
+
+
+async def test_the_digest_has_no_practice_line_without_practice_runs(db: AsyncSession) -> None:
+    payload = await build_digest(db, day_start=datetime.now(UTC), now=datetime.now(UTC))
+    assert payload["practice"]["total"] == 0
+
+
+def test_the_digest_renders_practice_runs_only_when_there_were_some(settings: Settings) -> None:
+    practice = {"total": 3, "reached_review": 1, "needs_human": 2, "failed": 0}
+    message = render_digest(digest_payload(practice=practice), settings)
+    assert (
+        "Practice runs in the last day: 3 (1 reached review, 2 needed a person, 0 failed)"
+        in message.text
+    )
+    assert "Practice runs in the last day: 3" in message.html
+
+    quiet = render_digest(digest_payload(), settings)
+    assert "Practice" not in quiet.text
 
 
 def test_the_digest_renders_counts_and_links(settings: Settings) -> None:

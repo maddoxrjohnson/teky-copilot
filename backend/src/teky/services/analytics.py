@@ -252,7 +252,12 @@ async def _applications(session: AsyncSession, since: datetime, until: datetime)
         .outerjoin(first_source, first_source.c.job_id == Application.job_id)
         .outerjoin(ResumeVersion, ResumeVersion.id == Application.resume_version_id)
         # One withdrawn for want of a description never got near the company.
-        .where(Application.created_at >= since, Application.created_at < until, holds_job())
+        .where(
+            Application.created_at >= since,
+            Application.created_at < until,
+            holds_job(),
+            Application.practice.is_(False),
+        )
     )
     apps = {
         app.id: _App(

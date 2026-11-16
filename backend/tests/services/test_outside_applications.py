@@ -145,6 +145,19 @@ async def test_a_job_teky_already_knows_is_matched_by_company_and_title(
     assert await db.scalar(select(func.count()).select_from(Job)) == jobs
 
 
+async def test_a_practice_run_doesnt_hide_a_real_application(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    job = await make_job(db, TITLE, company="Affirm")
+    await make_application(db, job, ApplicationStatus.PENDING_REVIEW, practice=True)
+
+    recorded = await run(
+        sessions, FakeMailbox(mail()), FakeLLM({"ApplicationEmail": [confirmed()]}), settings
+    )
+
+    assert len(recorded) == 1
+
+
 async def test_teky_s_own_recent_submit_is_not_counted_twice(
     db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
 ) -> None:

@@ -51,6 +51,14 @@ class MissingResume(Exception):
         self.app = app
 
 
+class PracticeApplication(Exception):
+    def __init__(self, app: Application) -> None:
+        super().__init__(
+            f"application {app.id} is a practice run; make it a real application to approve it"
+        )
+        self.app = app
+
+
 class NotSubmitted(Exception):
     def __init__(self, app: Application) -> None:
         super().__init__(f"application {app.id} is {app.status}; only submitted ones have outcomes")
@@ -99,7 +107,8 @@ class JobClosed(Exception):
 async def create_application(
     session: AsyncSession, job: Job, channel: ApplicationChannel
 ) -> Application | None:
-    """Return None when the job already has an application on its way."""
+    """Return None when the job already has a real application on its way. A practice run in
+    the way is withdrawn to make room."""
     stmt = (
         insert(Application)
         .values(job_id=job.id, status=ApplicationStatus.DISCOVERED, channel=channel)
@@ -107,9 +116,37 @@ async def create_application(
         .returning(Application)
     )
     app = await session.scalar(stmt)
+    if app is None and await _retire_practice(session, job):
+        app = await session.scalar(stmt)
     if app is not None:
         record_event(session, EntityType.APPLICATION, app.id, "created", {"job_id": str(job.id)})
     return app
+
+
+async def _retire_practice(session: AsyncSession, job: Job) -> bool:
+    practice = await session.scalar(
+        select(Application)
+        .where(Application.job_id == job.id, in_flight(), Application.practice.is_(True))
+        .with_for_update()
+    )
+    if practice is None:
+        return False
+    # Set directly: the state machine only lets a real application be withdrawn from a few
+    # states, and a practice run has nothing at the company to take back.
+    src = practice.status
+    reason = "replaced by a real application"
+    practice.status = ApplicationStatus.WITHDRAWN
+    practice.failure_reason = None
+    record_event(
+        session,
+        EntityType.APPLICATION,
+        practice.id,
+        "replaced_by_real",
+        _moved(src, ApplicationStatus.WITHDRAWN, reason, "system"),
+    )
+    await _sync_review(session, practice.id, None, reason, "system")
+    await session.flush()
+    return True
 
 
 def may_auto_apply(*, now: datetime, settings: Settings) -> ColumnElement[bool]:
@@ -135,15 +172,20 @@ def may_auto_apply(*, now: datetime, settings: Settings) -> ColumnElement[bool]:
             Application.updated_at >= since,
         ),
     )
-    return ~exists().where(Application.job_id == role.id, role.role_key == Job.role_key, blocking)
+    return ~exists().where(
+        Application.job_id == role.id,
+        role.role_key == Job.role_key,
+        Application.practice.is_(False),
+        blocking,
+    )
 
 
 async def role_applications(session: AsyncSession, role_key: str) -> list[Application]:
-    """Every application to any posting of the role, newest first."""
+    """Every real application to any posting of the role, newest first."""
     rows = await session.scalars(
         select(Application)
         .join(Job, Job.id == Application.job_id)
-        .where(Job.role_key == role_key)
+        .where(Job.role_key == role_key, Application.practice.is_(False))
         .order_by(Application.created_at.desc(), Application.id)
     )
     return list(rows)
@@ -185,7 +227,7 @@ async def transition_application(
     )
     APPLICATION_TRANSITIONS.labels(src, to).inc()
     await _sync_review(session, app.id, APPLICATION_REVIEWS.get(to), reason, actor)
-    if to is ApplicationStatus.NEEDS_HUMAN and not quiet:
+    if to is ApplicationStatus.NEEDS_HUMAN and not quiet and not app.practice:
         # In the same transaction as the move, so the notification exists exactly when it happened.
         # Getting stuck again on the same thing, say after preparing it once more, isn't news.
         digest = hashlib.sha256((reason or "").encode()).hexdigest()[:16]
@@ -351,6 +393,8 @@ def _check_application(app: Application, to: ApplicationStatus) -> None:
     application_machine.check(app.status, to)
     if to is ApplicationStatus.APPROVED and app.resume_version_id is None:
         raise MissingResume(app)
+    if to is ApplicationStatus.APPROVED and app.practice:
+        raise PracticeApplication(app)
 
 
 async def _claim(session: AsyncSession, item: ReviewItem) -> None:

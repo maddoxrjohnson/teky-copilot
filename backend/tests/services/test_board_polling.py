@@ -284,6 +284,26 @@ async def test_missing_job_with_an_application_under_way_stays_open(
     assert job.board_missed_polls == 0
 
 
+async def test_a_practice_run_doesnt_keep_a_missing_job_open(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db)
+    route = board(respx_mock)
+    route.respond(200, json={"jobs": [gh_job(1, "Business Analyst")]})
+    llm = FakeLLM({"TitleTriage": [pick("Analyst")]})
+    await poll_board(db, http, llm, settings, PREFS, company, now=NOW)
+    (job,) = await jobs_of(db, company)
+    await make_application(db, job, ApplicationStatus.PENDING_REVIEW, practice=True)
+    route.respond(200, json={"jobs": [gh_job(2, "Forklift Operator")]})
+    llm.add(TitleTriage, TitleTriage(relevant=[]))
+
+    for hours in (6, 12, 18):
+        await poll_board(db, http, llm, settings, PREFS, company, now=NOW + timedelta(hours=hours))
+
+    (job,) = await jobs_of(db, company)
+    assert job.closed_at is not None
+
+
 async def test_alert_job_and_polled_job_merge(
     db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
 ) -> None:

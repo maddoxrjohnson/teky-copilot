@@ -136,6 +136,17 @@ async def test_job_detail_lists_earlier_applications_to_the_role(
     assert len(fresh["previous_applications"]) == 1
 
 
+async def test_job_detail_leaves_practice_runs_out(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    job = await make_job(db, description=DESCRIPTION)
+    await make_application(db, job, ApplicationStatus.NEEDS_HUMAN, practice=True)
+
+    body = (await client.get(f"/api/jobs/{job.id}")).json()
+
+    assert body["previous_applications"] == []
+
+
 async def test_job_detail_not_found(client: httpx.AsyncClient) -> None:
     resp = await client.get(f"/api/jobs/{uuid.uuid4()}")
     assert resp.status_code == 404

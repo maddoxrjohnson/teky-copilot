@@ -16,7 +16,7 @@ from teky.llm.fake import FakeLLM
 from teky.resume.models import load_master
 from teky.services.ingestion import run_ingestion
 from teky.services.workflow import create_application
-from tests.factories import DESCRIPTION, make_application, make_job
+from tests.factories import DESCRIPTION, events_for, make_application, make_job
 from tests.fakes import FakeQueue
 from tests.ingest.samples import FakeMailbox
 from tests.resume.canned import MASTER
@@ -50,6 +50,22 @@ async def test_only_one_application_per_job_is_on_its_way(
     assert await create_application(db, job, ApplicationChannel.ATS) is None
 
 
+@pytest.mark.parametrize("on_its_way", [S.DISCOVERED, S.TAILORED, S.PENDING_REVIEW])
+async def test_a_real_application_takes_over_from_a_practice_run(
+    db: AsyncSession, on_its_way: ApplicationStatus
+) -> None:
+    practice = await make_application(db, status=on_its_way, practice=True)
+    job = await db.get_one(Job, practice.job_id)
+
+    real = await create_application(db, job, ApplicationChannel.ATS)
+
+    assert real is not None
+    assert not real.practice
+    await db.refresh(practice)
+    assert practice.status is S.WITHDRAWN
+    assert "replaced_by_real" in [e.kind for e in await events_for(db, practice.id)]
+
+
 @pytest.fixture
 async def http(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
     fast = settings.model_copy(update={"http_requests_per_second": 1000.0, "http_burst": 100})
@@ -72,6 +88,7 @@ async def reposted(
     days_ago: int,
     outcome: ApplicationOutcome = ApplicationOutcome.NONE,
     same_posting: bool = False,
+    practice: bool = False,
 ) -> Job:
     """A role applied to before, now open again under a new posting that fits well."""
     async with committed() as session, session.begin():
@@ -80,7 +97,9 @@ async def reposted(
             session, "Platform Engineer", company="Fabrikam", fit_score=0.9, description=DESCRIPTION
         )
         new.role_key = old.role_key
-        app = await make_application(session, new if same_posting else old, status)
+        app = await make_application(
+            session, new if same_posting else old, status, practice=practice
+        )
         at = NOW - timedelta(days=days_ago)
         if status in (S.SUBMITTED, S.WITHDRAWN):
             app.submitted_at = app.applied_at = at
@@ -198,6 +217,19 @@ async def test_a_withdrawn_application_frees_its_own_posting_too(
         )
     assert len(statuses) == 2
     assert S.WITHDRAWN in statuses
+
+
+@pytest.mark.parametrize("same_posting", [False, True])
+async def test_a_practice_run_never_holds_teky_back(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    same_posting: bool,
+) -> None:
+    job = await reposted(
+        committed, S.PENDING_REVIEW, days_ago=1, same_posting=same_posting, practice=True
+    )
+    assert await applied_to(committed, http, settings, job)
 
 
 async def test_the_waits_come_from_the_settings(

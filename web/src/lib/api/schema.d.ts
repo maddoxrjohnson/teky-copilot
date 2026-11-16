@@ -195,7 +195,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List Applications */
+    /**
+     * List Applications
+     * @description Real applications, or with `practice` only the practice runs.
+     */
     get: operations["list_applications_api_applications_get"];
     put?: never;
     /**
@@ -241,6 +244,26 @@ export interface paths {
      * @description Take an application back. A withdrawn one never stops Teky applying to the role again.
      */
     post: operations["post_withdraw_api_applications__application_id__withdraw_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/applications/{application_id}/make-real": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Post Make Real
+     * @description Turn a practice run into a real application, which review can then approve.
+     */
+    post: operations["post_make_real_api_applications__application_id__make_real_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1513,6 +1536,8 @@ export interface components {
       outcome: components["schemas"]["ApplicationOutcome"];
       /** Outcome At */
       outcome_at: string | null;
+      /** Practice */
+      practice: boolean;
       /**
        * Created At
        * Format: date-time
@@ -4761,6 +4786,7 @@ export interface operations {
     parameters: {
       query?: {
         status?: components["schemas"]["ApplicationStatus"] | null;
+        practice?: boolean;
         limit?: number;
         offset?: number;
       };
@@ -4909,6 +4935,55 @@ export interface operations {
     };
   };
   post_withdraw_api_applications__application_id__withdraw_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        application_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApplicationOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  post_make_real_api_applications__application_id__make_real_post: {
     parameters: {
       query?: never;
       header?: never;

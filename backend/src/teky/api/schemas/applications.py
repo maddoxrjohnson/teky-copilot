@@ -39,6 +39,7 @@ class ApplicationOut(ORMModel):
     sent_to_chrome: bool = False
     outcome: ApplicationOutcome
     outcome_at: datetime | None
+    practice: bool
     created_at: datetime
     updated_at: datetime
     job: JobSummary

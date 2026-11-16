@@ -4,6 +4,7 @@ import {
   AppWindowIcon,
   ArrowLeftIcon,
   FileTextIcon,
+  FlaskConicalIcon,
   GlobeIcon,
   MailCheckIcon,
   TriangleAlertIcon,
@@ -40,6 +41,7 @@ import { ApplicationStatusBadge } from "./application-status-badge";
 import { channelLabel } from "./channel";
 import { FormPanel } from "./form-panel";
 import { JobSummary } from "./job-summary";
+import { MakeRealButton } from "./make-real-button";
 import { OutcomeSelect } from "./outcome-select";
 import { PrepareButton } from "./prepare-button";
 import { ResumePanel } from "./resume-panel";
@@ -184,7 +186,10 @@ function Workspace({ application }: { application: Application }) {
                   </ExternalLink>
                 </Button>
               )}
-              <ReviewActions application={application} title={`${title} at ${company_name}`} />
+              {/* The API refuses to approve a practice run, so it isn't offered. */}
+              {!application.practice && (
+                <ReviewActions application={application} title={`${title} at ${company_name}`} />
+              )}
             </>
           )
         }
@@ -202,6 +207,20 @@ function Workspace({ application }: { application: Application }) {
             counts in your stats and Teky won’t apply to the role again too soon.
           </span>
         </p>
+      )}
+
+      {application.practice && (
+        <div
+          role="note"
+          className="text-muted-foreground mb-6 flex flex-wrap items-start gap-2 rounded-lg border p-3 text-sm"
+        >
+          <FlaskConicalIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">
+            This is a practice run: Teky filled in the form to practise and won’t email you about
+            it, count it in your stats or submit it.
+          </span>
+          <MakeRealButton application={application} />
+        </div>
       )}
 
       {application.failure_reason && (
