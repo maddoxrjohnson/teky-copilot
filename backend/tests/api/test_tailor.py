@@ -10,7 +10,7 @@ from teky.db.models import Application, ResumeVersion
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ResumeMode
 from tests.clients import client_with
-from tests.factories import events_for, make_application
+from tests.factories import events_for, make_application, make_job
 from tests.fakes import FakeQueue
 
 pytestmark = pytest.mark.db
@@ -65,6 +65,30 @@ async def test_tailor_conflicts_outside_matched_and_review(
 async def test_tailor_missing_application(client: httpx.AsyncClient, queue: FakeQueue) -> None:
     resp = await client.post(f"/api/applications/{uuid.uuid4()}/tailor")
     assert resp.status_code == 404
+    assert queue.jobs == {}
+
+
+async def test_a_closed_posting_is_not_tailored_again(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue
+) -> None:
+    job = await make_job(db, closed=True)
+    app = await make_application(db, job, status=ApplicationStatus.MATCHED)
+    resp = await client.post(f"/api/applications/{app.id}/tailor")
+    assert resp.status_code == 422
+    assert resp.json() == {"detail": "this posting has closed", "code": "job_closed"}
+    assert queue.jobs == {}
+
+
+async def test_a_closed_posting_keeps_its_resume_mode(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue
+) -> None:
+    job = await make_job(db, closed=True)
+    app = await make_application(db, job, status=ApplicationStatus.PENDING_REVIEW)
+    resp = await client.put(f"/api/applications/{app.id}/resume-mode", json={"mode": "as_is"})
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "job_closed"
+    await db.refresh(app)
+    assert app.resume_mode is None
     assert queue.jobs == {}
 
 

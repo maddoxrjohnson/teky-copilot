@@ -133,6 +133,13 @@ async def post_withdraw(session: SessionDep, application_id: uuid.UUID) -> Appli
     return await _out(session, app.id)
 
 
+async def _refuse_closed(session: AsyncSession, app: Application) -> None:
+    # A new resume for a posting that's gone would only spend model tokens.
+    job = await session.get(Job, app.job_id)
+    if job is not None and job.closed_at is not None:
+        raise JobClosed(job)
+
+
 @router.post("/{application_id}/tailor", status_code=status.HTTP_202_ACCEPTED)
 async def post_tailor(
     session: SessionDep, queue: QueueDep, application_id: uuid.UUID
@@ -140,6 +147,7 @@ async def post_tailor(
     app = await get_or_404(session, Application, application_id)
     if app.status not in TAILORABLE:
         raise Conflict(f"application {app.id} is {app.status}, which can't be tailored")
+    await _refuse_closed(session, app)
     queued = await enqueue_tailor(queue, app.id)
     return TailorQueued(application_id=app.id, queued=queued)
 
@@ -160,6 +168,7 @@ async def put_resume_mode(
     app = await get_or_404(session, Application, application_id)
     if app.status not in TAILORABLE:
         raise Conflict(f"application {app.id} is {app.status}, so its resume can't change")
+    await _refuse_closed(session, app)
     before = effective_mode(app, settings)
     app.resume_mode = body.mode
     after = effective_mode(app, settings)
