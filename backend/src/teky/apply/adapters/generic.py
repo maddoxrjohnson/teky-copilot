@@ -609,8 +609,15 @@ class GenericAdapter:
         options = (await menu_for(page, control)).get_by_role("option")
         try:
             await options.first.wait_for(timeout=self.settle_ms)
-        except PlaywrightError as exc:
-            raise FillError(f"no suggestions for {search!r}") from exc
+        except PlaywrightError:
+            # Typing alone doesn't always open react-select's menu; the arrow key does. Its list
+            # is only pointed at once it's open, so the menu is looked up again.
+            await control.press("ArrowDown")
+            options = (await menu_for(page, control)).get_by_role("option")
+            try:
+                await options.first.wait_for(timeout=self.settle_ms)
+            except PlaywrightError as exc:
+                raise FillError(f"no suggestions for {search!r}") from exc
         texts = [clean(t) for t in await options.all_inner_texts()]
         choice = pick_option(texts, [value, search])
         if choice is None:

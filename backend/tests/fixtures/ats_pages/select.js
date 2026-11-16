@@ -1,7 +1,9 @@
 // A stand-in for react-select as Greenhouse renders it: the options exist in the DOM only while
 // the menu is open, and the choice is kept in a hidden input for the form post.
 //
-// <div class="select-shell" data-name="..." data-options='["Yes","No"]' [data-async]>
+// <div class="select-shell" data-name="..." data-options='["Yes","No"]' [data-async] [data-opens-on-key]>
+// data-opens-on-key is the job-boards location box: typing only records the text, and the
+// menu opens on ArrowDown (or a click) a moment later, as the geocode lookup comes back.
 //   ... <input role="combobox" id="..."> ...
 // </div>
 (() => {
@@ -37,6 +39,8 @@
       close();
     };
 
+    const opensOnKey = shell.dataset.opensOnKey !== undefined;
+
     const open = () => {
       close();
       const typed = input.value.toLowerCase();
@@ -67,11 +71,14 @@
       input.setAttribute("aria-controls", listboxId);
     };
 
-    control.addEventListener("mousedown", () => setTimeout(open));
+    const openLater = () => setTimeout(open, opensOnKey ? 300 : 0);
+
+    control.addEventListener("mousedown", openLater);
     input.addEventListener("focus", open);
-    input.addEventListener("input", open);
+    if (!opensOnKey) input.addEventListener("input", open);
     input.addEventListener("blur", close);
     input.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown" && opensOnKey && !menu) openLater();
       if (event.key === "Escape") close();
       if (event.key === "Enter" && menu) {
         event.preventDefault();

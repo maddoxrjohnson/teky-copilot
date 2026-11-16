@@ -206,6 +206,37 @@ async def test_refilling_with_new_answers_replaces_the_old_ones(
 
 
 @pytest.mark.browser
+async def test_greenhouse_location_opens_on_a_key_press_capture(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("greenhouse-location-city")[0])
+    await page.evaluate(
+        """() => {
+            const shell = document.querySelector("#candidate-location").closest(".select-shell");
+            shell.dataset.name = "candidate-location";
+            shell.dataset.options = JSON.stringify([
+                "Columbus, Ohio, United States",
+                "Columbia, Missouri, United States",
+            ]);
+            shell.dataset.async = "";
+            shell.dataset.opensOnKey = "";
+            // The phone's country list was open when the page was saved; a real page hides it.
+            document.querySelector("[aria-label='List of countries']").hidden = true;
+        }"""
+    )
+    await page.add_script_tag(path=str(PAGES / "select.js"))
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    # What the real page read as: a combobox with no options to list until something is typed.
+    location = FormField(
+        key="#candidate-location", label="Location (City)", kind="combobox", required=True
+    )
+    report = await adapter.fill(
+        page, [answer("#candidate-location", "Columbus, OH")], documents, fields=[location]
+    )
+    assert outcome(report) == {"#candidate-location": ("Columbus, Ohio, United States", True)}
+
+
+@pytest.mark.browser
 async def test_fill_reports_what_did_not_stick(
     page: Page, ats: MockATS, documents: Documents
 ) -> None:

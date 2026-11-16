@@ -166,6 +166,7 @@ async def test_greenhouse_posts_what_was_filled(page: Page, ats: MockATS) -> Non
     await page.click("#question_32541503")
     await page.click("[role=option]:text-is('Yes')")
     await page.fill("#candidate-location", "Colum")
+    await page.press("#candidate-location", "ArrowDown")
     await page.click("[role=option]:text-is('Columbus, Ohio, United States')")
     await page.check("#question_32541508_1")
     await page.check("#question_32541508_3")
