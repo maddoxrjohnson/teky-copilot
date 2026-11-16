@@ -70,6 +70,7 @@ class Settings(BaseSettings):
     resume_path: Path = REPO_ROOT / "resume/master.yaml"
     resume_template: Path = REPO_ROOT / "resume/templates/default.tex.j2"
     artifacts_dir: Path = REPO_ROOT / "var/artifacts"
+    practice_dir: Path = REPO_ROOT / "var/practice"
     # Encrypted browser sign-ins a person made once, like the Google login IBM accepts.
     sign_ins_dir: Path = REPO_ROOT / "var/sign-ins"
     tectonic_bin: str = "tectonic"
@@ -237,6 +238,7 @@ class Settings(BaseSettings):
         "resume_path",
         "resume_template",
         "artifacts_dir",
+        "practice_dir",
         "sign_ins_dir",
         "google_client_secrets",
         "preferences_path",

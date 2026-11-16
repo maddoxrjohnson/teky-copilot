@@ -25,7 +25,7 @@ from teky.llm.factory import create_llm
 from teky.preferences import load_preferences
 from teky.resume.models import load_master
 from teky.resume.render import render
-from teky.services import practice
+from teky.services import practice, practice_report
 from teky.services.busy import busy_reason
 from teky.services.demo import DemoRefused, seed_demo
 from teky.services.descriptions import repair_platform_applications
@@ -126,6 +126,7 @@ def _add_practice(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") ->
     run.add_argument("--n", type=int, default=5)
     again = steps.add_parser("prepare", help="prepare practice applications again")
     again.add_argument("ids", nargs="+", type=uuid.UUID)
+    steps.add_parser("report", help="write the practice scoreboard and backlog under var/practice")
 
 
 def _serve(host: str, port: int, *, reload: bool = False) -> None:
@@ -328,11 +329,23 @@ async def _busy(settings: Settings) -> str | None:
 
 
 async def _practice(settings: Settings, args: argparse.Namespace) -> None:
-    if args.step != "pick" and not settings.apply_dry_run:
+    if args.step not in ("pick", "report") and not settings.apply_dry_run:
         sys.exit("teky: practice only runs with TEKY_APPLY_DRY_RUN=true")
     engine = create_engine(str(settings.database_url))
     sessionmaker = create_sessionmaker(engine)
     try:
+        if args.step == "report":
+            async with sessionmaker() as session:
+                apps, open_jobs, copilot_only = await practice_report.collect(session)
+            report = practice_report.build_report(
+                apps, open_jobs=open_jobs, copilot_only=copilot_only
+            )
+            sys.stdout.write(
+                practice_report.write(
+                    report, settings.practice_dir, settings.artifacts_dir, datetime.now(UTC)
+                )
+            )
+            return
         if args.step == "prepare":
             ids = list(args.ids)
         else:

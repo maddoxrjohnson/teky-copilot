@@ -72,6 +72,16 @@ def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").lower()
 
 
+def fillable(job: Job) -> bool:
+    """Whether Teky has a company or ATS link to fill, rather than a board or an email."""
+    host = _host(job.apply_url)
+    return (
+        channel_for(job) is not ApplicationChannel.COPILOT
+        and bool(host)
+        and not is_blocked_host(host)
+    )
+
+
 def _ats(provider: AtsProvider | None) -> str:
     return provider.value if provider else "unknown"
 
@@ -173,10 +183,10 @@ async def pick(session: AsyncSession, n: int, *, now: datetime, resume: bool = F
     groups: dict[tuple[str, str], deque[_Candidate]] = defaultdict(deque)
     link_misses = 0
     for job, company in rows:
-        host = _host(job.apply_url)
-        if channel_for(job) is ApplicationChannel.COPILOT or not host or is_blocked_host(host):
+        if not fillable(job):
             link_misses += 1
             continue
+        host = _host(job.apply_url)
         group = _group(job.ats_provider, job.apply_url)
         groups[group].append(
             _Candidate(job.id, job.company_id, company, _ats(job.ats_provider), host, group)

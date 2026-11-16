@@ -4,9 +4,9 @@
 set -euo pipefail
 
 case "${1:-}" in
-  pick | run | prepare) ;;
+  pick | run | prepare | report) ;;
   *)
-    echo "usage: scripts/practice.sh pick|run [--n N] | prepare <app-id>..." >&2
+    echo "usage: scripts/practice.sh pick|run [--n N] | prepare <app-id>... | report" >&2
     exit 2
     ;;
 esac
