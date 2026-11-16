@@ -170,6 +170,7 @@ async def due_for_prepare(
         select(Application.id).where(
             Application.status == ApplicationStatus.TAILORED,
             Application.channel == ApplicationChannel.ATS,
+            Application.practice.is_(False),
             Application.updated_at < datetime.now(UTC) - settled_for,
         )
     )

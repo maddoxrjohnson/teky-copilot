@@ -1082,3 +1082,27 @@ async def test_an_apply_page_on_a_taleo_section_that_sends_its_search_away_is_no
     company = await company_of(committed, job)
     assert (company.ats_provider, company.ats_slug) == (None, None)
     assert company.careers_url == page
+
+
+async def test_ingestion_leaves_practice_runs_to_the_practice_command(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    ats: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    async with committed() as session, session.begin():
+        trial = await make_application(session, status=ApplicationStatus.MATCHED, practice=True)
+    queue = FakeQueue()
+
+    await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=queue,
+        settings=settings,
+        master=master,
+        gmail=False,
+    )
+
+    assert f"tailor:{trial.id}" not in queue.jobs

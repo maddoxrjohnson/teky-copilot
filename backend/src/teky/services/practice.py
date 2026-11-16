@@ -1,0 +1,321 @@
+"""Practice runs: dry-run fills of real job forms, spread over many form systems and
+companies, to find where filling breaks."""
+
+import uuid
+from collections import defaultdict, deque
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from urllib.parse import urlsplit
+
+import structlog
+from sqlalchemy import and_, exists, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.apply.adapters.workday_sign_in import tenant_key
+from teky.db.models import Application, Company, Event, Job, in_flight
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType
+from teky.http import is_blocked_host
+from teky.services.workflow import channel_for, create_application, transition_application
+
+log = structlog.get_logger()
+
+PER_HOST_PER_HOUR = 4
+FILLS = ("form_prepared", "prepare_failed")
+# Left by a pick alone, or a run cut short before its prepare.
+WAITING = (ApplicationStatus.MATCHED, ApplicationStatus.TAILORED)
+
+
+class NotPractice(Exception):
+    def __init__(self, ids: Iterable[uuid.UUID]) -> None:
+        listed = ", ".join(str(i) for i in ids)
+        super().__init__(f"not practice applications: {listed}")
+
+
+@dataclass(frozen=True, slots=True)
+class Pick:
+    application_id: uuid.UUID
+    company: str
+    ats: str
+    host: str
+    # Started earlier and left waiting, rather than picked now.
+    resumed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Picked:
+    picks: list[Pick]
+    # Open jobs with no company or ATS link to fill, so nothing to practise on.
+    link_misses: int
+
+
+@dataclass(frozen=True, slots=True)
+class Ran:
+    application_id: uuid.UUID
+    ats: str
+    status: ApplicationStatus | None
+    reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Candidate:
+    job_id: uuid.UUID
+    company_id: uuid.UUID
+    company: str
+    ats: str
+    host: str
+    group: tuple[str, str]
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").lower()
+
+
+def _ats(provider: AtsProvider | None) -> str:
+    return provider.value if provider else "unknown"
+
+
+def _group(provider: AtsProvider | None, url: str) -> tuple[str, str]:
+    # Workday tenants sharing a myworkdaysite.com host are different companies' forms; any
+    # other URL's tenant is its host.
+    return (_ats(provider), tenant_key(url))
+
+
+class _Limits:
+    """Practice activity in the windows the limits look at. A fill (prepared or failed) counts
+    each time it happens; a pick that hasn't been filled yet holds its place until it is."""
+
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+        # (application, company, host, when, filled)
+        self.marks: list[tuple[uuid.UUID, uuid.UUID, str, datetime, bool]] = []
+
+    def allows(self, company_id: uuid.UUID, host: str, *, own: uuid.UUID | None = None) -> bool:
+        day, hour = self.now - timedelta(days=1), self.now - timedelta(hours=1)
+        # An application's own unfilled pick is the place it is about to use.
+        marks = [m for m in self.marks if m[4] or m[0] != own]
+        # One recheck a day of the same application, to confirm a fix, on top of its first fill.
+        recheck = sum(1 for m in marks if m[0] == own and m[3] >= day) <= 1
+        others = [m for m in marks if not (recheck and m[0] == own)]
+        if any(m[1] == company_id and m[3] >= day for m in others):
+            return False
+        return sum(1 for m in marks if m[2] == host and m[3] >= hour) < PER_HOST_PER_HOUR
+
+    def pick(self, app_id: uuid.UUID, company_id: uuid.UUID, host: str) -> None:
+        self.marks.append((app_id, company_id, host, self.now, False))
+
+    def fill(self, app_id: uuid.UUID, company_id: uuid.UUID, host: str) -> None:
+        self.marks = [m for m in self.marks if m[4] or m[0] != app_id]
+        self.marks.append((app_id, company_id, host, self.now, True))
+
+
+async def _limits(session: AsyncSession, now: datetime) -> _Limits:
+    limits = _Limits(now)
+    since = now - timedelta(days=1)
+    rows = await session.execute(
+        select(
+            Application.id, Job.company_id, Job.apply_url, Application.created_at, Event.created_at
+        )
+        .join(Job, Job.id == Application.job_id)
+        .outerjoin(
+            Event,
+            and_(
+                Event.entity_type == EntityType.APPLICATION,
+                Event.entity_id == Application.id,
+                Event.kind.in_(FILLS),
+                Event.created_at >= since,
+            ),
+        )
+        .where(
+            Application.practice.is_(True),
+            or_(Application.created_at >= since, Event.id.is_not(None)),
+        )
+    )
+    for app_id, company_id, url, created_at, filled_at in rows:
+        if filled_at is not None:
+            limits.marks.append((app_id, company_id, _host(url), filled_at, True))
+        else:
+            limits.marks.append((app_id, company_id, _host(url), created_at, False))
+    return limits
+
+
+async def pick(session: AsyncSession, n: int, *, now: datetime, resume: bool = False) -> Picked:
+    """Start up to n practice applications, one job per (ATS, host) group in turn, groups
+    never practised on first. With `resume`, practice runs left waiting (from a pick alone or
+    a run cut short) are taken first, so none stays in flight for good."""
+    limits = await _limits(session, now)
+    picks: list[Pick] = []
+    if resume:
+        picks = await _waiting(session, n, limits)
+
+    tried: set[tuple[str, str]] = set()
+    last_tried: dict[tuple[str, str], datetime] = {}
+    past = await session.execute(
+        select(Job.apply_url, Job.ats_provider, Application.created_at)
+        .join(Job, Job.id == Application.job_id)
+        .where(Application.practice.is_(True))
+    )
+    for url, provider, created_at in past:
+        group = _group(provider, url)
+        tried.add(group)
+        last_tried[group] = max(created_at, last_tried.get(group, created_at))
+
+    rows = await session.execute(
+        select(Job, Company.name)
+        .join(Company, Company.id == Job.company_id)
+        .where(
+            Job.closed_at.is_(None),
+            ~exists().where(Application.job_id == Job.id, in_flight()),
+        )
+        .order_by(Job.created_at.desc(), Job.id)
+    )
+    groups: dict[tuple[str, str], deque[_Candidate]] = defaultdict(deque)
+    link_misses = 0
+    for job, company in rows:
+        host = _host(job.apply_url)
+        if channel_for(job) is ApplicationChannel.COPILOT or not host or is_blocked_host(host):
+            link_misses += 1
+            continue
+        group = _group(job.ats_provider, job.apply_url)
+        groups[group].append(
+            _Candidate(job.id, job.company_id, company, _ats(job.ats_provider), host, group)
+        )
+
+    order = sorted(groups, key=lambda g: (g in tried, last_tried.get(g, now), g))
+    while len(picks) < n and order:
+        for group in list(order):
+            if len(picks) >= n:
+                break
+            candidate = _next_allowed(groups[group], limits)
+            if candidate is None:
+                order.remove(group)
+                continue
+            job = await session.get_one(Job, candidate.job_id)
+            app = await create_application(session, job, ApplicationChannel.ATS, practice=True)
+            if app is None:
+                continue
+            await transition_application(
+                session, app, ApplicationStatus.MATCHED, reason="practice run", actor="practice"
+            )
+            limits.pick(app.id, candidate.company_id, candidate.host)
+            picks.append(Pick(app.id, candidate.company, candidate.ats, candidate.host))
+    return Picked(picks, link_misses)
+
+
+async def _waiting(session: AsyncSession, n: int, limits: _Limits) -> list[Pick]:
+    rows = await session.execute(
+        select(Application.id, Job.company_id, Company.name, Job.ats_provider, Job.apply_url)
+        .join(Job, Job.id == Application.job_id)
+        .join(Company, Company.id == Job.company_id)
+        .where(Application.practice.is_(True), Application.status.in_(WAITING))
+        .order_by(Application.created_at, Application.id)
+    )
+    picks: list[Pick] = []
+    for app_id, company_id, company, provider, url in rows:
+        if len(picks) >= n:
+            break
+        host = _host(url)
+        if not limits.allows(company_id, host, own=app_id):
+            continue
+        limits.fill(app_id, company_id, host)
+        picks.append(Pick(app_id, company, _ats(provider), host, resumed=True))
+    return picks
+
+
+def _next_allowed(queue: deque[_Candidate], limits: _Limits) -> _Candidate | None:
+    while queue:
+        candidate = queue.popleft()
+        if limits.allows(candidate.company_id, candidate.host):
+            return candidate
+    return None
+
+
+Step = Callable[[uuid.UUID], Awaitable[object]]
+
+
+async def run(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_ids: Iterable[uuid.UUID],
+    *,
+    tailor: Step,
+    attach: Step,
+    prepare: Step,
+) -> list[Ran]:
+    """Give each practice application a resume and fill its form, one at a time."""
+    results = []
+    for app_id in application_ids:
+        try:
+            async with sessionmaker() as session:
+                app = await session.get_one(Application, app_id)
+                job = await session.get_one(Job, app.job_id)
+                described, status = job.has_description, app.status
+            # A job with no description still has a form worth practising on, so it gets the
+            # master PDF rather than waiting for a description like a real application would.
+            if status is not ApplicationStatus.TAILORED:
+                await (tailor if described else attach)(app_id)
+            if await _status(sessionmaker, app_id) is ApplicationStatus.TAILORED:
+                await prepare(app_id)
+        except Exception:
+            log.exception("practice.run_crashed", application_id=str(app_id))
+        results.append(await _result(sessionmaker, app_id))
+    return results
+
+
+async def prepare_again(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_ids: list[uuid.UUID],
+    *,
+    prepare: Step,
+    now: datetime,
+) -> tuple[list[Ran], list[uuid.UUID]]:
+    """Prepare practice applications again, one at a time. Those that would break a limit
+    are left out and returned second, to try later."""
+    async with sessionmaker() as session:
+        rows = await session.execute(
+            select(Application.id, Job.company_id, Job.apply_url)
+            .join(Job, Job.id == Application.job_id)
+            .where(Application.id.in_(application_ids), Application.practice.is_(True))
+        )
+        places = {app_id: (company_id, _host(url)) for app_id, company_id, url in rows}
+        limits = await _limits(session, now)
+    if refused := [i for i in application_ids if i not in places]:
+        raise NotPractice(refused)
+    allowed, over = [], []
+    for app_id in application_ids:
+        company_id, host = places[app_id]
+        if limits.allows(company_id, host, own=app_id):
+            limits.fill(app_id, company_id, host)
+            allowed.append(app_id)
+        else:
+            over.append(app_id)
+    results = []
+    for app_id in allowed:
+        try:
+            await prepare(app_id)
+        except Exception:
+            log.exception("practice.prepare_crashed", application_id=str(app_id))
+        results.append(await _result(sessionmaker, app_id))
+    return results, over
+
+
+async def _status(
+    sessionmaker: async_sessionmaker[AsyncSession], app_id: uuid.UUID
+) -> ApplicationStatus:
+    async with sessionmaker() as session:
+        return (await session.get_one(Application, app_id)).status
+
+
+async def _result(sessionmaker: async_sessionmaker[AsyncSession], app_id: uuid.UUID) -> Ran:
+    async with sessionmaker() as session:
+        row = (
+            await session.execute(
+                select(Application.status, Application.failure_reason, Job.ats_provider)
+                .join(Job, Job.id == Application.job_id)
+                .where(Application.id == app_id)
+            )
+        ).one_or_none()
+    if row is None:
+        return Ran(app_id, "unknown", None, "no such application")
+    status, reason, provider = row
+    return Ran(app_id, _ats(provider), status, reason)

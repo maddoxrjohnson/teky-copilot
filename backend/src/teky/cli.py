@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import os
 import sys
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,19 +21,23 @@ from teky.config import Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
 from teky.ingest.gmail import GmailAuthError, run_consent_flow, save_credentials
 from teky.ingest.tokens import TokenCipher, TokenStoreError, rotate_tokens
+from teky.llm.factory import create_llm
 from teky.preferences import load_preferences
 from teky.resume.models import load_master
 from teky.resume.render import render
+from teky.services import practice
 from teky.services.busy import busy_reason
 from teky.services.demo import DemoRefused, seed_demo
 from teky.services.descriptions import repair_platform_applications
 from teky.services.sign_ins import SignInStore
 from teky.services.source_report import SourceWeek, alert_overlap, source_report, window_start
+from teky.services.tailoring import attach_original
+from teky.worker.applications import prepare_application, tailor
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 
 
-def main() -> None:
+def main() -> None:  # noqa: PLR0915
     settings = get_settings()
     parser = argparse.ArgumentParser(prog="teky")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -75,6 +80,7 @@ def main() -> None:
         "busy",
         help="exit 3 and say why when a restart now would cut off an application or a send",
     )
+    _add_practice(sub)
 
     args = parser.parse_args()
     if args.command == "serve":
@@ -95,11 +101,31 @@ def main() -> None:
         asyncio.run(_repair_platform_applications(settings))
     elif args.command == "sources-report":
         asyncio.run(_sources_report(settings, args.weeks))
+    elif args.command == "practice":
+        asyncio.run(_practice(settings, args))
     elif args.command == "busy":
         reason = asyncio.run(_busy(settings))
         if reason:
             sys.stdout.write(f"{reason}\n")
             sys.exit(3)
+
+
+def _add_practice(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    practise = sub.add_parser(
+        "practice", help="fill real job forms as dry-run practice, to find where filling breaks"
+    )
+    steps = practise.add_subparsers(dest="step", required=True)
+    pick = steps.add_parser(
+        "pick",
+        help="only create practice applications on a spread of open jobs; `run` fills them",
+    )
+    pick.add_argument("--n", type=int, default=5)
+    run = steps.add_parser(
+        "run", help="take practice runs left waiting, pick more, then fill each one in turn"
+    )
+    run.add_argument("--n", type=int, default=5)
+    again = steps.add_parser("prepare", help="prepare practice applications again")
+    again.add_argument("ids", nargs="+", type=uuid.UUID)
 
 
 def _serve(host: str, port: int, *, reload: bool = False) -> None:
@@ -299,6 +325,66 @@ async def _busy(settings: Settings) -> str | None:
             return await busy_reason(session, job_ids, datetime.now(UTC))
     finally:
         await engine.dispose()
+
+
+async def _practice(settings: Settings, args: argparse.Namespace) -> None:
+    if args.step != "pick" and not settings.apply_dry_run:
+        sys.exit("teky: practice only runs with TEKY_APPLY_DRY_RUN=true")
+    engine = create_engine(str(settings.database_url))
+    sessionmaker = create_sessionmaker(engine)
+    try:
+        if args.step == "prepare":
+            ids = list(args.ids)
+        else:
+            async with sessionmaker() as session, session.begin():
+                picked = await practice.pick(
+                    session, args.n, now=datetime.now(UTC), resume=args.step == "run"
+                )
+            for p in picked.picks:
+                taken = "resumed" if p.resumed else "picked"
+                sys.stdout.write(f"{taken} {p.application_id}  {p.company}  {p.ats}  {p.host}\n")
+            sys.stdout.write(
+                f"Picked {len(picked.picks)}; {picked.link_misses} open jobs have no company "
+                "or ATS link (link misses).\n"
+            )
+            if args.step == "pick":
+                return
+            ids = [p.application_id for p in picked.picks]
+        # The worker's own tasks, without a queue: each step is awaited here, in order.
+        ctx = {
+            "settings": settings,
+            "sessionmaker": sessionmaker,
+            "llm": create_llm(settings),
+            "redis": None,
+        }
+
+        async def tailor_step(app_id: uuid.UUID) -> None:
+            await tailor(ctx, str(app_id))
+
+        async def attach_step(app_id: uuid.UUID) -> None:
+            await attach_original(sessionmaker, app_id, settings=settings)
+
+        async def prepare_step(app_id: uuid.UUID) -> None:
+            await prepare_application(ctx, str(app_id))
+
+        if args.step == "prepare":
+            ran, over = await practice.prepare_again(
+                sessionmaker, ids, prepare=prepare_step, now=datetime.now(UTC)
+            )
+            for app_id in over:
+                sys.stdout.write(f"{app_id}  over limit, try later\n")
+        else:
+            ran = await practice.run(
+                sessionmaker, ids, tailor=tailor_step, attach=attach_step, prepare=prepare_step
+            )
+    except practice.NotPractice as exc:
+        sys.exit(f"teky: {exc}; practice only re-prepares practice runs")
+    finally:
+        await engine.dispose()
+    for r in ran:
+        status = r.status.value if r.status else "missing"
+        reason = f"  {r.reason}" if r.reason else ""
+        sys.stdout.write(f"{r.application_id}  {r.ats}  {status}{reason}\n")
 
 
 def _counts(week: SourceWeek) -> tuple[int, int, int]:

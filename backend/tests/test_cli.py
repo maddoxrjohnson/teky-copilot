@@ -1,6 +1,8 @@
 import asyncio
+import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from google.oauth2.credentials import Credentials
@@ -18,7 +20,7 @@ from teky.ingest.tokens import TokenCipher, load_token, save_token
 from teky.services.ats_accounts import get_or_create, reveal_password
 from teky.services.descriptions import LEGACY_NO_DESCRIPTION
 from teky.services.workflow import transition_application
-from tests.factories import make_application, make_job
+from tests.factories import DESCRIPTION, make_application, make_job
 
 
 def test_render_resume_prints_latex(
@@ -252,3 +254,85 @@ async def test_a_finished_cron_jobs_lingering_in_progress_key_isnt_running() -> 
         "arq:job:submit:queued-not-started",
     )
     assert await running_job_ids(redis) == ["prepare:abc"]  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("step", [["run"], ["prepare", "00000000-0000-0000-0000-000000000001"]])
+def test_practice_refuses_to_prepare_unless_dry_run_is_on(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, step: list[str]
+) -> None:
+    live = settings.model_copy(update={"apply_dry_run": False})
+
+    async def never(*_: object, **__: object) -> None:
+        raise AssertionError("nothing may be prepared with dry run off")
+
+    monkeypatch.setattr("teky.cli.get_settings", lambda: live)
+    monkeypatch.setattr("teky.cli.prepare_application", never)
+    monkeypatch.setattr("teky.cli.tailor", never)
+    monkeypatch.setattr("sys.argv", ["teky", "practice", *step])
+    with pytest.raises(SystemExit, match="TEKY_APPLY_DRY_RUN"):
+        main()
+
+
+@pytest.mark.db
+async def test_practice_prepare_refuses_a_real_application(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+) -> None:
+    async with committed() as session, session.begin():
+        real = await make_application(session, status=ApplicationStatus.NEEDS_HUMAN)
+
+    async def never(*_: object, **__: object) -> None:
+        raise AssertionError("a real application must not be prepared as practice")
+
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("teky.cli.create_llm", lambda _: None)
+    monkeypatch.setattr("teky.cli.prepare_application", never)
+    monkeypatch.setattr("sys.argv", ["teky", "practice", "prepare", str(real.id)])
+    with pytest.raises(SystemExit, match=str(real.id)):
+        await asyncio.to_thread(main)
+
+
+@pytest.mark.db
+async def test_practice_run_picks_then_tailors_and_prepares_through_the_worker(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        job = await make_job(session, description=DESCRIPTION)
+    calls: list[tuple[str, str]] = []
+
+    # The worker's tasks run on main's own event loop, so they use the sessions it made.
+    async def tailored(ctx: dict[str, Any], app_id: str) -> None:
+        assert ctx["redis"] is None
+        calls.append(("tailor", app_id))
+        async with ctx["sessionmaker"]() as session, session.begin():
+            app = await session.get_one(Application, uuid.UUID(app_id))
+            await transition_application(session, app, ApplicationStatus.TAILORED)
+
+    async def prepared(ctx: dict[str, Any], app_id: str) -> None:
+        calls.append(("prepare", app_id))
+        async with ctx["sessionmaker"]() as session, session.begin():
+            app = await session.get_one(Application, uuid.UUID(app_id))
+            await transition_application(
+                session, app, ApplicationStatus.NEEDS_HUMAN, reason="unknown question"
+            )
+
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("teky.cli.create_llm", lambda _: None)
+    monkeypatch.setattr("teky.cli.tailor", tailored)
+    monkeypatch.setattr("teky.cli.prepare_application", prepared)
+    monkeypatch.setattr("sys.argv", ["teky", "practice", "run", "--n", "3"])
+
+    await asyncio.to_thread(main)
+
+    async with committed() as session:
+        app = await session.scalar(select(Application).where(Application.job_id == job.id))
+    assert app is not None
+    assert app.practice
+    assert calls == [("tailor", str(app.id)), ("prepare", str(app.id))]
+    out = capsys.readouterr().out
+    assert f"picked {app.id}  Acme  unknown  boards.greenhouse.io" in out
+    assert f"{app.id}  unknown  needs_human  unknown question" in out

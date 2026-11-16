@@ -66,6 +66,15 @@ async def test_a_real_application_takes_over_from_a_practice_run(
     assert "replaced_by_real" in [e.kind for e in await events_for(db, practice.id)]
 
 
+async def test_a_practice_run_never_replaces_another(db: AsyncSession) -> None:
+    running = await make_application(db, status=S.TAILORED, practice=True)
+    job = await db.get_one(Job, running.job_id)
+
+    assert await create_application(db, job, ApplicationChannel.ATS, practice=True) is None
+    await db.refresh(running)
+    assert running.status is S.TAILORED
+
+
 @pytest.fixture
 async def http(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
     fast = settings.model_copy(update={"http_requests_per_second": 1000.0, "http_burst": 100})

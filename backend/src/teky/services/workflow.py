@@ -105,18 +105,23 @@ class JobClosed(Exception):
 
 
 async def create_application(
-    session: AsyncSession, job: Job, channel: ApplicationChannel
+    session: AsyncSession, job: Job, channel: ApplicationChannel, *, practice: bool = False
 ) -> Application | None:
     """Return None when the job already has a real application on its way. A practice run in
-    the way is withdrawn to make room."""
+    the way is withdrawn to make room for a real one, never for another practice run."""
     stmt = (
         insert(Application)
-        .values(job_id=job.id, status=ApplicationStatus.DISCOVERED, channel=channel)
+        .values(
+            job_id=job.id,
+            status=ApplicationStatus.DISCOVERED,
+            channel=channel,
+            practice=practice,
+        )
         .on_conflict_do_nothing(index_elements=[Application.job_id], index_where=_IN_FLIGHT)
         .returning(Application)
     )
     app = await session.scalar(stmt)
-    if app is None and await _retire_practice(session, job):
+    if app is None and not practice and await _retire_practice(session, job):
         app = await session.scalar(stmt)
     if app is not None:
         record_event(session, EntityType.APPLICATION, app.id, "created", {"job_id": str(job.id)})

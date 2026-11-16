@@ -1,0 +1,397 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from teky.db.models import Application, Event, Job
+from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import AtsProvider, EntityType
+from teky.services import practice
+from teky.services.applying import due_for_prepare
+from teky.services.practice import NotPractice
+from tests.factories import DESCRIPTION, make_application, make_job
+
+pytestmark = pytest.mark.db
+
+S = ApplicationStatus
+NOW = datetime.now(UTC)
+
+
+async def job_at(
+    db: AsyncSession,
+    url: str,
+    *,
+    company: str,
+    ats: AtsProvider | None = AtsProvider.GREENHOUSE,
+    description: str | None = None,
+) -> Job:
+    job = await make_job(db, company=company, description=description)
+    job.apply_url = url
+    job.ats_provider = ats
+    job.ats_job_id = str(uuid.uuid4()) if ats else None
+    await db.flush()
+    return job
+
+
+async def practised(db: AsyncSession, job: Job, *, ago: timedelta) -> Application:
+    app = await make_application(db, job, S.WITHDRAWN, practice=True)
+    app.created_at = NOW - ago
+    await db.flush()
+    return app
+
+
+async def test_pick_spreads_over_ats_and_host_groups_before_repeating(db: AsyncSession) -> None:
+    for i in range(3):
+        await job_at(db, f"https://boards.greenhouse.io/acme{i}/jobs/{i}", company=f"Green {i}")
+    await job_at(db, "https://jobs.lever.co/beta/1", company="Beta", ats=AtsProvider.LEVER)
+    await job_at(
+        db,
+        "https://cvs.wd1.myworkdayjobs.com/en-US/careers/job/1",
+        company="Cvs",
+        ats=AtsProvider.WORKDAY,
+    )
+
+    picked = await practice.pick(db, 3, now=NOW)
+
+    assert sorted(p.ats for p in picked.picks) == ["greenhouse", "lever", "workday"]
+    apps = list(await db.scalars(select(Application)))
+    assert len(apps) == 3
+    assert all(a.practice and a.status is S.MATCHED for a in apps)
+
+
+async def test_pick_prefers_groups_never_practised_on(db: AsyncSession) -> None:
+    old = await job_at(db, "https://jobs.lever.co/beta/1", company="Old", ats=AtsProvider.LEVER)
+    await practised(db, old, ago=timedelta(days=3))
+    await job_at(db, "https://jobs.lever.co/beta/2", company="Beta", ats=AtsProvider.LEVER)
+    await job_at(db, "https://jobs.ashbyhq.com/gamma/1", company="Gamma", ats=AtsProvider.ASHBY)
+
+    picked = await practice.pick(db, 1, now=NOW)
+
+    assert [p.ats for p in picked.picks] == ["ashby"]
+
+
+async def test_pick_tells_workday_tenants_on_a_shared_host_apart(db: AsyncSession) -> None:
+    shared = "https://wd1.myworkdaysite.com/recruiting/{}/External/job/1"
+    acme = await job_at(db, shared.format("acme"), company="Acme", ats=AtsProvider.WORKDAY)
+    await practised(db, acme, ago=timedelta(days=2))
+    lever = await job_at(db, "https://jobs.lever.co/zeta/1", company="Zeta", ats=AtsProvider.LEVER)
+    await practised(db, lever, ago=timedelta(days=3))
+    await job_at(db, shared.format("beta"), company="Beta", ats=AtsProvider.WORKDAY)
+    await job_at(db, "https://jobs.lever.co/zeta/2", company="Zed", ats=AtsProvider.LEVER)
+
+    picked = await practice.pick(db, 1, now=NOW)
+
+    assert [p.company for p in picked.picks] == ["Beta"]
+
+
+async def test_pick_never_takes_a_blocked_host(db: AsyncSession) -> None:
+    await job_at(db, "https://www.linkedin.com/jobs/view/1", company="Linked")
+    await job_at(db, "https://www.indeed.com/viewjob?jk=1", company="Indeed Co", ats=None)
+
+    picked = await practice.pick(db, 5, now=NOW)
+
+    assert picked.picks == []
+    assert picked.link_misses == 2
+    assert await db.scalar(select(Application.id)) is None
+
+
+async def test_a_job_with_no_company_or_ats_link_is_a_link_miss(db: AsyncSession) -> None:
+    await job_at(db, "https://www.linkedin.com/comm/jobs/view/9", company="Copilot", ats=None)
+    await job_at(db, "https://careers.delta.example/jobs/1", company="Delta", ats=None)
+
+    picked = await practice.pick(db, 5, now=NOW)
+
+    assert [(p.company, p.ats, p.host) for p in picked.picks] == [
+        ("Delta", "unknown", "careers.delta.example")
+    ]
+    assert picked.link_misses == 1
+
+
+async def test_pick_skips_jobs_with_an_application_on_its_way(db: AsyncSession) -> None:
+    real = await job_at(db, "https://boards.greenhouse.io/a/jobs/1", company="Real")
+    await make_application(db, real, S.PENDING_REVIEW)
+    running = await job_at(db, "https://jobs.lever.co/b/1", company="Running", ats=None)
+    await make_application(db, running, S.TAILORED, practice=True)
+
+    picked = await practice.pick(db, 5, now=NOW)
+
+    assert picked.picks == []
+
+
+async def test_pick_takes_one_job_per_company_per_day(db: AsyncSession) -> None:
+    done = await job_at(db, "https://boards.greenhouse.io/acme/jobs/1", company="Acme")
+    await practised(db, done, ago=timedelta(hours=20))
+    await job_at(db, "https://jobs.lever.co/acme/2", company="Acme", ats=AtsProvider.LEVER)
+    await job_at(db, "https://jobs.lever.co/beta/1", company="Beta", ats=AtsProvider.LEVER)
+    await job_at(db, "https://jobs.lever.co/beta/2", company="Beta", ats=AtsProvider.LEVER)
+
+    picked = await practice.pick(db, 5, now=NOW)
+
+    assert [p.company for p in picked.picks] == ["Beta"]
+
+
+async def test_a_company_practised_on_yesterday_can_go_again(db: AsyncSession) -> None:
+    done = await job_at(db, "https://boards.greenhouse.io/acme/jobs/1", company="Acme")
+    await practised(db, done, ago=timedelta(hours=25))
+    await job_at(db, "https://boards.greenhouse.io/acme/jobs/2", company="Acme")
+
+    picked = await practice.pick(db, 5, now=NOW)
+
+    assert [p.company for p in picked.picks] == ["Acme"]
+
+
+async def test_pick_holds_an_ats_host_to_four_runs_an_hour(db: AsyncSession) -> None:
+    for i in range(3):
+        done = await job_at(db, f"https://jobs.lever.co/old{i}/1", company=f"Old {i}")
+        await practised(db, done, ago=timedelta(minutes=30))
+    gone = await job_at(db, "https://jobs.lever.co/older/1", company="Older")
+    await practised(db, gone, ago=timedelta(minutes=90))
+    for i in range(3):
+        await job_at(db, f"https://jobs.lever.co/new{i}/1", company=f"New {i}")
+
+    picked = await practice.pick(db, 5, now=NOW)
+
+    assert len(picked.picks) == 1
+    assert picked.picks[0].host == "jobs.lever.co"
+
+
+async def test_pick_skips_closed_jobs(db: AsyncSession) -> None:
+    job = await job_at(db, "https://jobs.lever.co/c/1", company="Closed")
+    job.closed_at = NOW
+    await db.flush()
+
+    assert (await practice.pick(db, 5, now=NOW)).picks == []
+
+
+@pytest.fixture
+def sessions(db: AsyncSession) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+
+
+class Steps:
+    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+        self.sessions = sessions
+        self.calls: list[tuple[str, uuid.UUID]] = []
+
+    async def _move(self, app_id: uuid.UUID, *to: ApplicationStatus) -> None:
+        async with self.sessions() as session, session.begin():
+            app = await session.get_one(Application, app_id)
+            app.status = to[-1]
+            if to[-1] is S.NEEDS_HUMAN:
+                app.failure_reason = "a question nobody answered"
+
+    async def tailor(self, app_id: uuid.UUID) -> None:
+        self.calls.append(("tailor", app_id))
+        await self._move(app_id, S.TAILORED)
+
+    async def attach(self, app_id: uuid.UUID) -> None:
+        self.calls.append(("attach", app_id))
+        await self._move(app_id, S.TAILORED)
+
+    async def prepare(self, app_id: uuid.UUID) -> None:
+        self.calls.append(("prepare", app_id))
+        await self._move(app_id, S.NEEDS_HUMAN)
+
+
+async def test_run_tailors_then_prepares_each_application(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    described = await job_at(db, "https://jobs.lever.co/a/1", company="A", description=DESCRIPTION)
+    bare = await job_at(db, "https://jobs.lever.co/b/1", company="B")
+    first = await make_application(db, described, S.MATCHED, practice=True)
+    second = await make_application(db, bare, S.MATCHED, practice=True)
+    steps = Steps(sessions)
+
+    ran = await practice.run(
+        sessions,
+        [first.id, second.id],
+        tailor=steps.tailor,
+        attach=steps.attach,
+        prepare=steps.prepare,
+    )
+
+    assert steps.calls == [
+        ("tailor", first.id),
+        ("prepare", first.id),
+        ("attach", second.id),
+        ("prepare", second.id),
+    ]
+    assert [(r.status, r.reason) for r in ran] == [
+        (S.NEEDS_HUMAN, "a question nobody answered")
+    ] * 2
+
+
+async def test_run_skips_the_prepare_when_tailoring_gave_up(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    job = await job_at(db, "https://jobs.lever.co/a/1", company="A", description=DESCRIPTION)
+    app = await make_application(db, job, S.MATCHED, practice=True)
+    steps = Steps(sessions)
+
+    async def crash(app_id: uuid.UUID) -> None:
+        raise RuntimeError("compile failed")
+
+    ran = await practice.run(
+        sessions, [app.id], tailor=crash, attach=steps.attach, prepare=steps.prepare
+    )
+
+    assert steps.calls == []
+    assert ran[0].status is S.MATCHED
+
+
+async def test_prepare_again_refuses_a_real_application(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    real = await make_application(db, status=S.NEEDS_HUMAN)
+    trial = await make_application(db, status=S.NEEDS_HUMAN, practice=True)
+    steps = Steps(sessions)
+
+    with pytest.raises(NotPractice, match=str(real.id)):
+        await practice.prepare_again(sessions, [trial.id, real.id], prepare=steps.prepare, now=NOW)
+    assert steps.calls == []
+
+    ran, over = await practice.prepare_again(sessions, [trial.id], prepare=steps.prepare, now=NOW)
+    assert over == []
+    assert steps.calls == [("prepare", trial.id)]
+    assert ran[0].status is S.NEEDS_HUMAN
+
+
+async def filled(
+    db: AsyncSession, app: Application, *, ago: timedelta, kind: str = "form_prepared"
+) -> None:
+    db.add(
+        Event(
+            entity_type=EntityType.APPLICATION,
+            entity_id=app.id,
+            kind=kind,
+            payload={},
+            created_at=NOW - ago,
+        )
+    )
+    await db.flush()
+
+
+async def test_the_worker_never_prepares_a_practice_run_by_itself(db: AsyncSession) -> None:
+    real = await make_application(db, status=S.TAILORED)
+    trial = await make_application(db, status=S.TAILORED, practice=True)
+    for app in (real, trial):
+        app.updated_at = NOW - timedelta(hours=1)
+    await db.flush()
+
+    due = await due_for_prepare(db)
+
+    assert real.id in due
+    assert trial.id not in due
+
+
+async def test_a_fill_today_holds_the_company_back_however_old_the_pick(db: AsyncSession) -> None:
+    old = await job_at(db, "https://boards.greenhouse.io/acme/jobs/1", company="Acme")
+    app = await practised(db, old, ago=timedelta(days=5))
+    await filled(db, app, ago=timedelta(hours=2), kind="prepare_failed")
+    await job_at(db, "https://jobs.lever.co/acme/2", company="Acme", ats=AtsProvider.LEVER)
+
+    assert (await practice.pick(db, 5, now=NOW)).picks == []
+
+
+async def test_every_fill_this_hour_counts_against_the_host(db: AsyncSession) -> None:
+    for i in range(2):
+        done = await job_at(db, f"https://jobs.lever.co/old{i}/1", company=f"Old {i}")
+        app = await practised(db, done, ago=timedelta(days=3))
+        await filled(db, app, ago=timedelta(minutes=50))
+        await filled(db, app, ago=timedelta(minutes=10))
+    await job_at(db, "https://jobs.lever.co/new/1", company="New")
+
+    assert (await practice.pick(db, 5, now=NOW)).picks == []
+
+
+async def test_resuming_takes_practice_runs_left_waiting_first(db: AsyncSession) -> None:
+    waiting = await job_at(db, "https://jobs.lever.co/a/1", company="A", ats=AtsProvider.LEVER)
+    left = await make_application(db, waiting, S.TAILORED, practice=True)
+    left.created_at = NOW - timedelta(hours=3)
+    await job_at(db, "https://jobs.ashbyhq.com/b/1", company="B", ats=AtsProvider.ASHBY)
+    await db.flush()
+
+    first = await practice.pick(db, 1, now=NOW, resume=True)
+
+    assert [(p.application_id, p.resumed) for p in first.picks] == [(left.id, True)]
+    assert len(list(await db.scalars(select(Application)))) == 1
+
+
+async def test_resuming_leaves_a_waiting_run_that_would_break_a_limit(db: AsyncSession) -> None:
+    done = await job_at(db, "https://jobs.lever.co/a/1", company="A", ats=AtsProvider.LEVER)
+    app = await practised(db, done, ago=timedelta(days=2))
+    await filled(db, app, ago=timedelta(hours=1))
+    other = await job_at(db, "https://jobs.lever.co/a/2", company="A", ats=AtsProvider.LEVER)
+    left = await make_application(db, other, S.MATCHED, practice=True)
+    await job_at(db, "https://jobs.ashbyhq.com/b/1", company="B", ats=AtsProvider.ASHBY)
+
+    picked = await practice.pick(db, 5, now=NOW, resume=True)
+
+    assert [(p.company, p.resumed) for p in picked.picks] == [("B", False)]
+    assert left.id not in [p.application_id for p in picked.picks]
+
+
+async def test_prepare_again_allows_one_recheck_a_day_and_refuses_a_second(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    once = await make_application(
+        db,
+        await job_at(db, "https://jobs.lever.co/a/1", company="A"),
+        S.NEEDS_HUMAN,
+        practice=True,
+    )
+    await filled(db, once, ago=timedelta(hours=3))
+    twice = await make_application(
+        db,
+        await job_at(db, "https://jobs.ashbyhq.com/b/1", company="B"),
+        S.NEEDS_HUMAN,
+        practice=True,
+    )
+    await filled(db, twice, ago=timedelta(hours=5))
+    await filled(db, twice, ago=timedelta(hours=2))
+    steps = Steps(sessions)
+
+    ran, over = await practice.prepare_again(
+        sessions, [once.id, twice.id], prepare=steps.prepare, now=NOW
+    )
+
+    assert over == [twice.id]
+    assert steps.calls == [("prepare", once.id)]
+    assert [r.application_id for r in ran] == [once.id]
+
+
+async def test_prepare_again_is_held_back_by_another_fill_at_the_company(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    other = await make_application(
+        db,
+        await job_at(db, "https://jobs.lever.co/a/1", company="A"),
+        S.NEEDS_HUMAN,
+        practice=True,
+    )
+    await filled(db, other, ago=timedelta(hours=3))
+    mine = await make_application(
+        db,
+        await job_at(db, "https://jobs.lever.co/a/2", company="A"),
+        S.NEEDS_HUMAN,
+        practice=True,
+    )
+    fresh = await make_application(
+        db,
+        await job_at(db, "https://jobs.ashbyhq.com/b/1", company="B"),
+        S.NEEDS_HUMAN,
+        practice=True,
+    )
+    steps = Steps(sessions)
+
+    ran, over = await practice.prepare_again(
+        sessions, [mine.id, fresh.id], prepare=steps.prepare, now=NOW
+    )
+
+    assert over == [mine.id]
+    assert steps.calls == [("prepare", fresh.id)]
+    assert [r.application_id for r in ran] == [fresh.id]

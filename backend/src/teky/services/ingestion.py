@@ -501,7 +501,11 @@ class _Run:
             matched = list(
                 await session.scalars(
                     select(Application.id)
-                    .where(Application.status == ApplicationStatus.MATCHED)
+                    .where(
+                        Application.status == ApplicationStatus.MATCHED,
+                        # `teky practice run` tailors its own, one at a time.
+                        Application.practice.is_(False),
+                    )
                     .order_by(Application.created_at)
                 )
             )
