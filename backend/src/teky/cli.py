@@ -5,8 +5,10 @@ import sys
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import uvicorn
+import yaml
 from alembic import command
 from alembic.config import Config
 from arq.connections import ArqRedis, RedisSettings, create_pool
@@ -17,7 +19,7 @@ from sqlalchemy.engine import make_url
 
 from teky.apply.browser import has_display
 from teky.apply.sign_in import SIGN_IN_WAIT_S, google_sign_in, sign_in_window
-from teky.config import Settings, get_settings
+from teky.config import REPO_ROOT, Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
 from teky.ingest.gmail import GmailAuthError, run_consent_flow, save_credentials
 from teky.ingest.tokens import TokenCipher, TokenStoreError, rotate_tokens
@@ -25,7 +27,7 @@ from teky.llm.factory import create_llm
 from teky.preferences import load_preferences
 from teky.resume.models import load_master
 from teky.resume.render import render
-from teky.services import practice, practice_report
+from teky.services import practice, practice_capture, practice_report
 from teky.services.busy import busy_reason
 from teky.services.demo import DemoRefused, seed_demo
 from teky.services.descriptions import repair_platform_applications
@@ -102,7 +104,9 @@ def main() -> None:  # noqa: PLR0915
     elif args.command == "sources-report":
         asyncio.run(_sources_report(settings, args.weeks))
     elif args.command == "practice":
-        asyncio.run(_practice(settings, args))
+        asyncio.run(
+            _capture(settings, args.id) if args.step == "capture" else _practice(settings, args)
+        )
     elif args.command == "busy":
         reason = asyncio.run(_busy(settings))
         if reason:
@@ -127,6 +131,10 @@ def _add_practice(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") ->
     again = steps.add_parser("prepare", help="prepare practice applications again")
     again.add_argument("ids", nargs="+", type=uuid.UUID)
     steps.add_parser("report", help="write the practice scoreboard and backlog under var/practice")
+    capture = steps.add_parser(
+        "capture", help="save a practice run's pages, scrubbed of personal details, as a fixture"
+    )
+    capture.add_argument("id", type=uuid.UUID)
 
 
 def _serve(host: str, port: int, *, reload: bool = False) -> None:
@@ -398,6 +406,34 @@ async def _practice(settings: Settings, args: argparse.Namespace) -> None:
         status = r.status.value if r.status else "missing"
         reason = f"  {r.reason}" if r.reason else ""
         sys.stdout.write(f"{r.application_id}  {r.ats}  {status}{reason}\n")
+
+
+async def _capture(settings: Settings, app_id: uuid.UUID) -> None:
+    def load(path: Path) -> dict[str, Any]:
+        return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+    # The persona the tests use, from the same examples their fixtures are frozen from.
+    scrub = practice_capture.Scrubber.from_docs(
+        load(settings.profile_path),
+        load(settings.resume_path),
+        load(REPO_ROOT / "profile.example.yaml"),
+        load(REPO_ROOT / "resume/example.yaml"),
+    )
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session:
+            got = await practice_capture.capture(
+                session,
+                app_id,
+                artifacts_dir=settings.artifacts_dir,
+                out_root=settings.practice_dir / "captures",
+                scrub=scrub,
+            )
+    except (practice.NotPractice, practice_capture.NoTrace, practice_capture.Leaked) as exc:
+        sys.exit(f"teky: {exc}")
+    finally:
+        await engine.dispose()
+    sys.stdout.write(f"Captured {got.pages} pages and {got.frames} frames to {got.out_dir}\n")
 
 
 def _counts(week: SourceWeek) -> tuple[int, int, int]:

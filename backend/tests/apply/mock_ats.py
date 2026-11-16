@@ -1,4 +1,5 @@
 import json
+import re
 import secrets
 import threading
 import time
@@ -12,6 +13,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 PAGES = Path(__file__).parents[1] / "fixtures" / "ats_pages"
+# Pages captured from practice runs (`teky practice capture`), one directory each.
+CAPTURES = Path(__file__).parents[1] / "fixtures" / "captures"
 
 _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 # The browser refuses private addresses unless they are allowed, and the mock serves on loopback.
@@ -186,9 +189,12 @@ class MockATS:
     GET /redirect?to=URL  302s to URL, for testing what the browser refuses to follow
     GET /workday/...      the mock Workday tenant's app, whatever the path; its JSON is
                           under /workday/api/ (see WorkdayTenant)
+    GET /capture/<name>/page-N  page N of the capture in captures/<name>; its frames are
+                          page-N.frame-M.html beside it
     """
 
     root: Path = PAGES
+    captures: Path = CAPTURES
     submissions: list[Submission] = field(default_factory=list)
     workday: WorkdayTenant = field(default_factory=WorkdayTenant)
     _server: ThreadingHTTPServer | None = None
@@ -211,6 +217,14 @@ class MockATS:
             self._server.shutdown()
             self._server.server_close()
             self._server = None
+
+    def capture_pages(self, name: str) -> list[str]:
+        """The URLs of a capture's pages, in the order the fill went through them."""
+        found = [
+            re.fullmatch(r"page-(\d+)\.html", p.name) for p in (self.captures / name).iterdir()
+        ]
+        numbers = sorted(int(m[1]) for m in found if m)
+        return [self.url(f"capture/{name}/page-{n}") for n in numbers]
 
     def last(self, board: str) -> Submission:
         matching = [s for s in self.submissions if s.board == board]
@@ -249,18 +263,21 @@ def _handler(ats: MockATS) -> type[BaseHTTPRequestHandler]:
             if url.path.startswith("/workday/api/"):
                 self._json(*ats.workday.handle("GET", url.path, {}))
                 return
+            if url.path.startswith("/capture/"):
+                name, _, page = url.path.removeprefix("/capture/").partition("/")
+                path = ats.captures / name / (page if page.endswith(".html") else f"{page}.html")
+                if path.parent.parent != ats.captures or not path.is_file():
+                    self.send_error(404)
+                    return
+                self._page(path)
+                return
             # Like Workday, one app answers every path on the tenant's site.
             name = "workday" if url.path.startswith("/workday/") else url.path.strip("/") or "index"
             path = ats.root / (name if Path(name).suffix else f"{name}.html")
             if path.parent != ats.root or not path.is_file():
                 self.send_error(404)
                 return
-            body = path.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", _TYPES.get(path.suffix, "application/octet-stream"))
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self._page(path)
 
         def do_POST(self) -> None:
             url = urlsplit(self.path)
@@ -276,6 +293,14 @@ def _handler(ats: MockATS) -> type[BaseHTTPRequestHandler]:
             board = url.path.removeprefix("/submit/")
             ats.submissions.append(Submission(board, fields, files))
             self._redirect(303, f"/confirmation?board={board}")
+
+        def _page(self, path: Path) -> None:
+            body = path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", _TYPES.get(path.suffix, "application/octet-stream"))
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
         def _json(self, status: int, payload: dict[str, Any]) -> None:
             body = json.dumps(payload).encode()

@@ -8,7 +8,7 @@ from playwright.async_api import Error as PlaywrightError
 from teky.apply.browser import launch_browser, new_context
 from teky.apply.profile import Profile, load_profile
 from teky.resume.models import MasterResume, load_master
-from tests.apply.mock_ats import LOCAL, MockATS
+from tests.apply.mock_ats import CAPTURES, LOCAL, MockATS
 from tests.resume.canned import EXPERIENCED, FIXTURES, MASTER
 
 
@@ -44,6 +44,7 @@ def ats_server() -> Iterator[MockATS]:
 def ats(ats_server: MockATS) -> MockATS:
     ats_server.submissions.clear()
     ats_server.workday.reset()
+    ats_server.captures = CAPTURES
     return ats_server
 
 
