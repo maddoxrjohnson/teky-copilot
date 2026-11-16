@@ -365,6 +365,10 @@ async def test_a_page_that_never_answers_stays_out_of_the_trace(
         tracing = Tracing()
 
     class StuckPage:
+        @property
+        def frames(self) -> list["StuckPage"]:
+            return [self]
+
         def is_closed(self) -> bool:
             return False
 
@@ -377,3 +381,40 @@ async def test_a_page_that_never_answers_stays_out_of_the_trace(
 
     assert not trace.recording
     assert started == []
+
+
+async def test_a_frame_gone_before_the_check_does_not_keep_the_trace_off(tmp_path: Path) -> None:
+    started: list[bool] = []
+
+    class Tracing:
+        async def start(self, **_: object) -> None:
+            started.append(True)
+
+    class Context:
+        tracing = Tracing()
+
+    class Frame:
+        def __init__(self, detached: bool) -> None:
+            self.detached = detached
+
+        def is_detached(self) -> bool:
+            return self.detached
+
+        async def evaluate(self, *_: object) -> bool:
+            if self.detached:
+                raise PlaywrightError("Frame was detached")
+            return False
+
+    class FramedPage:
+        @property
+        def frames(self) -> list[Frame]:
+            return [Frame(False), Frame(True)]
+
+        def is_closed(self) -> bool:
+            return False
+
+    trace = browser._Trace(cast(BrowserContext, Context()), tmp_path / "trace")
+    await trace.resume(cast(Page, FramedPage()))
+
+    assert trace.recording
+    assert started == [True]

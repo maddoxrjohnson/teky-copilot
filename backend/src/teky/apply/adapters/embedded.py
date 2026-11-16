@@ -1,0 +1,219 @@
+import asyncio
+import contextlib
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, NamedTuple, cast
+
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Frame, Locator, Mouse, Page
+
+from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, EmailCheck, FillReport, SubmitResult
+from teky.apply.adapters.boards import GreenhouseAdapter
+from teky.apply.adapters.generic import CLOSED_POSTING, GenericAdapter
+from teky.apply.escalation import read_signals
+from teky.apply.form import FormField
+from teky.apply.sheet import Answer, Documents
+
+# What a company page that embeds a Greenhouse board carries before the iframe is drawn.
+_EMBED_FRAME = 'iframe[src*="greenhouse.io"]'
+_EMBED_MARKERS = f"#grnhse_app, {_EMBED_FRAME}"
+
+
+class _FrameMouse:
+    """Clicks at a spot in a frame, which Page.mouse wants in the window's coordinates."""
+
+    def __init__(self, frame: Frame) -> None:
+        self._frame = frame
+
+    async def click(self, x: float, y: float) -> None:
+        box = await (await self._frame.frame_element()).bounding_box()
+        if box is not None:
+            await self._frame.page.mouse.click(box["x"] + x, box["y"] + y)
+
+
+class _FramePage:
+    """The part of Page the adapters use, answered from one child frame: what is found and
+    typed goes to the frame, what only a page has (keys, the browser context, screenshots) to
+    the page it sits in."""
+
+    def __init__(self, frame: Frame) -> None:
+        self._frame = frame
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._frame, name)
+
+    @property
+    def keyboard(self) -> Any:
+        return self._frame.page.keyboard
+
+    @property
+    def mouse(self) -> Mouse:
+        return cast(Mouse, _FrameMouse(self._frame))
+
+    @property
+    def context(self) -> Any:
+        return self._frame.page.context
+
+    @property
+    def frames(self) -> list[Frame]:
+        return self._frame.page.frames
+
+    def is_closed(self) -> bool:
+        return self._frame.page.is_closed()
+
+    async def screenshot(self, **options: Any) -> bytes:
+        return await self._frame.page.screenshot(**options)
+
+
+class _Framed(NamedTuple):
+    inner: GreenhouseAdapter
+    page: Page
+
+
+@dataclass
+class FramedAdapter(GenericAdapter):
+    """A company's careers page that embeds a Greenhouse application in an iframe. The form
+    is read and filled inside the frame, which is never opened as a page of its own; any other
+    page is handled as the generic adapter does."""
+
+    _frame: Frame | None = field(default=None, init=False, repr=False)
+
+    async def open(self, page: Page, url: str) -> None:
+        await super().open(page, url)
+        self._frame = None
+        # Without a sign of an embed, a plain page doesn't wait for a frame it won't get.
+        if not await page.locator(_EMBED_MARKERS).count():
+            return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.form_timeout_ms / 1000
+        while True:
+            self._frame = await self._find(page)
+            if self._frame is not None or loop.time() >= deadline:
+                return
+            await asyncio.sleep(0.25)
+
+    async def _follow_apply(self, page: Page) -> None:
+        # The form is already on this page in its frame; an Apply link here would open the
+        # embed as a page of its own.
+        if await page.locator(_EMBED_MARKERS).count():
+            return
+        await super()._follow_apply(page)
+
+    def _signs_of_a_form(self, page: Page) -> Locator:
+        return super()._signs_of_a_form(page).or_(page.locator(_EMBED_FRAME))
+
+    async def _find(self, page: Page) -> Frame | None:
+        """A frame of the page that Greenhouse serves and that holds its form, or says the
+        posting is closed. The host is the frame's own, not what the page's markup claims."""
+        for frame in page.frames:
+            if frame.parent_frame != page.main_frame or not GreenhouseAdapter.matches(frame.url):
+                continue
+            try:
+                if await frame.locator(GreenhouseAdapter.form_selector or "form").count():
+                    return frame
+                text = await frame.evaluate("() => document.body?.innerText ?? ''")
+            except PlaywrightError:
+                continue
+            if CLOSED_POSTING.search(text):
+                return frame
+        return None
+
+    async def _framed(self, page: Page) -> _Framed | None:
+        if self._frame is None or self._frame.is_detached():
+            self._frame = await self._find(page)
+        if self._frame is None:
+            return None
+        inner = GreenhouseAdapter(pace=self.pace, submit_timeout_s=self.submit_timeout_s)
+        return _Framed(inner, cast(Page, _FramePage(self._frame)))
+
+    async def fields(self, page: Page) -> list[FormField]:
+        if framed := await self._framed(page):
+            return await framed.inner.fields(framed.page)
+        return await super().fields(page)
+
+    async def new_fields(self, page: Page, known: Collection[str]) -> list[FormField]:
+        if framed := await self._framed(page):
+            return await framed.inner.new_fields(framed.page, known)
+        return await super().new_fields(page, known)
+
+    async def fill(
+        self,
+        page: Page,
+        answers: Sequence[Answer],
+        files: Documents,
+        *,
+        fields: Sequence[FormField] | None = None,
+        exact: bool = False,
+    ) -> FillReport:
+        if framed := await self._framed(page):
+            return await framed.inner.fill(framed.page, answers, files, fields=fields, exact=exact)
+        return await super().fill(page, answers, files, fields=fields, exact=exact)
+
+    async def upload_shown(self, page: Page, field: FormField, filename: str) -> bool:
+        if framed := await self._framed(page):
+            return await framed.inner.upload_shown(framed.page, field, filename)
+        return await super().upload_shown(page, field, filename)
+
+    async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:
+        if framed := await self._framed(page):
+            return await framed.inner.add_entries(framed.page, wanted)
+        return await super().add_entries(page, wanted)
+
+    async def next_step(self, page: Page) -> bool:
+        if framed := await self._framed(page):
+            return await framed.inner.next_step(framed.page)
+        return await super().next_step(page)
+
+    async def email_check(self, page: Page) -> EmailCheck | None:
+        if framed := await self._framed(page):
+            return await framed.inner.email_check(framed.page)
+        return await super().email_check(page)
+
+    async def code_requested(self, page: Page) -> bool:
+        if framed := await self._framed(page):
+            return await framed.inner.code_requested(framed.page)
+        return await super().code_requested(page)
+
+    async def enter_code(self, page: Page, code: str) -> None:
+        if framed := await self._framed(page):
+            await framed.inner.enter_code(framed.page, code)
+            return
+        await super().enter_code(page, code)
+
+    async def detect_blockers(self, page: Page) -> list[str]:
+        # The company page's own CAPTCHA or sign-in counts as much as the frame's.
+        blockers = await super().detect_blockers(page)
+        if framed := await self._framed(page):
+            blockers += [
+                b for b in await framed.inner.detect_blockers(framed.page) if b not in blockers
+            ]
+        return blockers
+
+    async def confirmed(self, page: Page) -> bool:
+        # The page around a form that is still there says nothing about it. Once the frame is
+        # gone, the page may have moved on to a thank-you of its own.
+        if framed := await self._framed(page):
+            return await framed.inner.confirmed(framed.page)
+        return await super().confirmed(page)
+
+    async def submit(self, page: Page, *, after_code: bool = False) -> SubmitResult:
+        framed = await self._framed(page)
+        if framed is None:
+            return await super().submit(page, after_code=after_code)
+        result = await framed.inner.submit(framed.page, after_code=after_code)
+        if result.confirmed or not result.clicked:
+            return result
+        # A page still moving on after a redirect is read as not confirmed.
+        with contextlib.suppress(PlaywrightError):
+            if await self.confirmed(page):
+                return SubmitResult(
+                    confirmed=True,
+                    confirmation_text=await self._confirmation_text(page),
+                    url=page.url,
+                )
+        if result.blocker is None:
+            # A CAPTCHA can come up on the company's page rather than in the form.
+            with contextlib.suppress(PlaywrightError):
+                if (await read_signals(page)).captcha:
+                    return result.model_copy(update={"blocker": CAPTCHA_AFTER_SUBMIT})
+        return result

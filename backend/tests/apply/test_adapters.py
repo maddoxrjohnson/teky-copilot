@@ -754,6 +754,13 @@ async def test_ashby_says_when_a_posting_is_gone(page: Page) -> None:
         ("Job not found", True),
         ("This job is no longer accepting applications.", True),
         ("Overview\nThe position has been filled.\nBack to jobs", True),
+        ("The job you are looking for is no longer open.", True),
+        ("The position you\u2019re looking for is no longer available", True),
+        (
+            "If the job you are looking for is no longer open, tell the recruiter you want to be "
+            "kept in mind for the next one, and we will do that for you.",
+            False,
+        ),
         ("We are not accepting applications from third-party recruiters.", False),
         (
             "Every applicant hears back from a person on our recruiting team, and if the job is "

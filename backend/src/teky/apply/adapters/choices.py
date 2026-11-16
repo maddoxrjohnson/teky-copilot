@@ -37,7 +37,8 @@ async def set_checked(control: Locator, checked: bool) -> None:
     if await control.evaluate(_DRAWN_BY_LABEL_JS):
         label = control.locator("xpath=ancestor::label")
         if not await label.count():
-            label = control.page.locator(
+            # Looked up in the control's own document, which may be a frame's, not the page's.
+            label = control.locator("xpath=ancestor::*[last()]").locator(
                 f"label[for={json.dumps(await control.get_attribute('id'))}]"
             )
         await label.first.click()

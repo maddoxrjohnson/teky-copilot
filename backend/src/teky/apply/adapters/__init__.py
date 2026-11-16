@@ -8,6 +8,7 @@ from teky.apply.adapters.base import (
 )
 from teky.apply.adapters.boards import AshbyAdapter, GreenhouseAdapter, LeverAdapter
 from teky.apply.adapters.eightfold import EightfoldAdapter
+from teky.apply.adapters.embedded import FramedAdapter
 from teky.apply.adapters.generic import GenericAdapter
 from teky.apply.adapters.ibm import IbmAdapter, SignIns
 from teky.apply.adapters.icims import IcimsAdapter
@@ -24,6 +25,7 @@ __all__ = [
     "EightfoldAdapter",
     "FieldFill",
     "FillReport",
+    "FramedAdapter",
     "GenericAdapter",
     "GreenhouseAdapter",
     "IbmAdapter",
@@ -58,5 +60,5 @@ def adapter_for(
         return WorkdayAdapter(pace=pace, accounts=accounts)
     if IbmAdapter.matches(url):
         return IbmAdapter(pace=pace, sign_ins=sign_ins)
-    board = next((b for b in _BOARDS if b.matches(url)), GenericAdapter)
+    board = next((b for b in _BOARDS if b.matches(url)), FramedAdapter)
     return board(pace=pace)

@@ -161,6 +161,8 @@ CLOSED_POSTING = re.compile(
     r"(?:no longer|not) accepting applications(?! (?:from|by|via|through))"
     r"|(?:job|position|posting) (?:you requested was )?not found"
     r"|(?:job|position|posting) (?:is )?no longer (?:available|open|active)"
+    r"|(?:job|position|posting) you(?:['\u2019]re| are) looking for is no longer"
+    r" (?:available|open|active)"
     r"|(?:job|position) has (?:already )?been filled"
     r"|(?:job|position|posting) (?:has been|is) closed"
     r")\b[^\n]{0,40}$",
@@ -223,7 +225,11 @@ class GenericAdapter:
     async def _drawn(self, page: Page) -> None:
         """Waits for the page to show something to act on: a form, the posting closed, a
         login, or an Apply control. Many careers pages only draw these from script."""
-        shown = (
+        with contextlib.suppress(PlaywrightError):
+            await self._signs_of_a_form(page).first.wait_for(timeout=self.form_timeout_ms)
+
+    def _signs_of_a_form(self, page: Page) -> Locator:
+        return (
             page.locator(_FORM_CONTROLS)
             .or_(page.locator("input[type=password]:visible"))
             .or_(page.get_by_text(CLOSED_POSTING))
@@ -231,8 +237,6 @@ class GenericAdapter:
             .or_(page.get_by_role("button", name=re.compile(_APPLY_WORDS, re.IGNORECASE)))
             .or_(page.locator(workday_account.SIGN_IN))
         )
-        with contextlib.suppress(PlaywrightError):
-            await shown.first.wait_for(timeout=self.form_timeout_ms)
 
     async def _goto(self, page: Page, url: str) -> None:
         # The URL came from an email or a scraped page; file: or javascript: must never load.
@@ -287,9 +291,12 @@ class GenericAdapter:
 
     async def _closed(self, page: Page) -> bool:
         # A form still on the page means the wording is about some other posting.
-        if await page.locator(FILLABLE).count():
+        if await self._form_shown(page):
             return False
         return bool(CLOSED_POSTING.search(await page.locator("body").inner_text()))
+
+    async def _form_shown(self, page: Page) -> bool:
+        return bool(await page.locator(FILLABLE).count())
 
     async def fill(
         self,

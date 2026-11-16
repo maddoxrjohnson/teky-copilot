@@ -42,6 +42,11 @@ class GreenhouseAdapter(GenericAdapter):
             await self._follow_apply(page)
         await form.scroll_into_view_if_needed()
 
+    async def _form_shown(self, page: Page) -> bool:
+        # The board's own search and filters, left on the page once a posting is gone, aren't
+        # an application.
+        return bool(await page.locator(self.form_selector or "form").count())
+
     async def _read_back(
         self, page: Page, field: FormField, current: str | list[str] | None
     ) -> str | list[str] | None:

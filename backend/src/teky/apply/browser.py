@@ -288,9 +288,19 @@ class _Trace:
         try:
             # A page stuck mid-navigation never answers; it stays out of the trace too.
             async with asyncio.timeout(_RESUME_CHECK_S):
-                if await page.evaluate(_SHOWS_JS, self.secrets):
-                    log.info("apply.trace_left_off")
-                    return
+                # A code typed into an embedded form sits in a frame the page's own evaluate
+                # never sees.
+                for frame in page.frames:
+                    try:
+                        shows = await frame.evaluate(_SHOWS_JS, self.secrets)
+                    except PlaywrightError:
+                        # A frame gone since the list was taken (an ad, a chat) can't hold it.
+                        if frame.is_detached():
+                            continue
+                        raise
+                    if shows:
+                        log.info("apply.trace_left_off")
+                        return
         except (PlaywrightError, TimeoutError):
             return
         await self.start()
@@ -337,7 +347,9 @@ async def masked_screenshot(page: Page, name: str) -> Path | None:
     path = trace.stem.with_name(f"masked-{run}-{trace.shots:02d}-{slug}.png")
     try:
         async with asyncio.timeout(_RESUME_CHECK_S):
-            await page.screenshot(path=path, full_page=True, mask=[page.locator("input, textarea")])
+            # Embedded forms keep their inputs in frames of their own.
+            masks = [frame.locator("input, textarea") for frame in page.frames]
+            await page.screenshot(path=path, full_page=True, mask=masks)
     except (PlaywrightError, TimeoutError):
         return None
     return path
