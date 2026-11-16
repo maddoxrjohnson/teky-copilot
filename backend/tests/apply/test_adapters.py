@@ -21,7 +21,7 @@ from teky.apply.adapters import (
 )
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED
 from teky.apply.adapters.choices import same_value
-from teky.apply.adapters.generic import CLOSED_POSTING
+from teky.apply.adapters.generic import CLOSED_POSTING, _pick_place
 from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.answers import map_answers
 from teky.apply.browser import application_session
@@ -234,6 +234,52 @@ async def test_greenhouse_location_opens_on_a_key_press_capture(
         page, [answer("#candidate-location", "Columbus, OH")], documents, fields=[location]
     )
     assert outcome(report) == {"#candidate-location": ("Columbus, Ohio, United States", True)}
+
+
+@pytest.mark.browser
+async def test_greenhouse_location_picks_the_profiles_state_capture(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("greenhouse-location-state")[0])
+    await page.evaluate(
+        """() => {
+            const shell = document.querySelector("#candidate-location").closest(".select-shell");
+            shell.dataset.name = "candidate-location";
+            shell.dataset.options = JSON.stringify([
+                "Columbus, Georgia, United States",
+                "Columbus, Ohio, United States",
+                "Columbus, Indiana, United States",
+                "Columbus, United States",
+            ]);
+            shell.dataset.async = "";
+            shell.dataset.opensOnKey = "";
+            // The phone's country list was open when the page was saved; a real page hides it.
+            document.querySelector("[aria-label='List of countries']").hidden = true;
+        }"""
+    )
+    await page.add_script_tag(path=str(PAGES / "select.js"))
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    location = FormField(
+        key="#candidate-location", label="Location (City)", kind="combobox", required=True
+    )
+    report = await adapter.fill(
+        page, [answer("#candidate-location", "Columbus, OH")], documents, fields=[location]
+    )
+    assert outcome(report) == {"#candidate-location": ("Columbus, Ohio, United States", True)}
+
+
+def test_pick_place_spells_out_the_state_but_never_guesses_it() -> None:
+    columbus = ["Columbus, Georgia", "Columbus, Ohio", "Columbus, Indiana"]
+    assert _pick_place(columbus, "Columbus, OH", "Columbus") == "Columbus, Ohio"
+    # Kansas is one letter off Arkansas; a wrong state is worse than a stop for a person.
+    fort_smith = ["Fort Smith, Kansas", "Fort Smith, Oklahoma"]
+    assert _pick_place(fort_smith, "Fort Smith, AR", "Fort Smith") is None
+    charlotte = ["Charlotte, South Carolina", "Charlotte, Michigan"]
+    assert _pick_place(charlotte, "Charlotte, NC", "Charlotte") is None
+    assert _pick_place(["London, United Kingdom"], "London, UK", "London") == (
+        "London, United Kingdom"
+    )
+    assert _pick_place(["Austin"], "Austin", "Austin") == "Austin"
 
 
 @pytest.mark.browser

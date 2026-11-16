@@ -35,6 +35,7 @@ from teky.apply.adapters.choices import (
     scrolled_to,
     set_checked,
 )
+from teky.apply.answers import US_STATES
 from teky.apply.browser import pause, untraced
 from teky.apply.escalation import CONFIRMATION, PageSignals, read_signals
 from teky.apply.form import SUBMITS_JS, FormField, clean, close_menus, extract_fields
@@ -69,6 +70,19 @@ _SUBMIT_WORDS = r"^(submit|send)( (my|your))?( application)?$|^apply( now)?$"
 _APPLY_WORDS = r"^\s*apply( now| for this (job|position|role))?\s*$"
 _APPLY_MARK = "data-teky-apply"
 _DIAL_CODE = re.compile(r"\+\d{1,4}")
+
+
+def _pick_place(options: Sequence[str], value: str, city: str) -> str | None:
+    """What a location menu may call "City, ST": menus spell the state out, and several states
+    have a town with the same name."""
+    code = value.rsplit(",", 1)[-1].strip().upper()
+    if "," in value and code in US_STATES:
+        # Not by spelling: "Fort Smith, Kansas" is one letter off "Fort Smith, Arkansas".
+        spelled = pick_option(options, [value, f"{city}, {US_STATES[code]}", city], close=False)
+        if spelled is not None:
+            return spelled
+    return pick_option(options, [value, city])
+
 
 # Marks the "Apply" control that opens the form, if it can't be the one that sends it: a real
 # link, or a button outside any form on a page with nothing to fill in yet. An "Apply" button
@@ -595,11 +609,11 @@ class GenericAdapter:
         # there is the path's last step.
         value = value.rsplit(PATH, 1)[-1]
         search = value.split(",", maxsplit=1)[0].strip()
-        if isinstance(current, str) and pick_option([current], [value, search]):
+        if isinstance(current, str) and _pick_place([current], value, search):
             return current
         # Already chosen, as Workday sets a phone's country code to the address's country.
         chosen = current if isinstance(current, list) and len(current) == 1 else []
-        if chosen and pick_option(chosen, [value, search]):
+        if chosen and _pick_place(chosen, value, search):
             return chosen[0]
         control = page.locator(field.key)
         await close_menus(page, self.settle_ms)
@@ -619,7 +633,7 @@ class GenericAdapter:
             except PlaywrightError as exc:
                 raise FillError(f"no suggestions for {search!r}") from exc
         texts = [clean(t) for t in await options.all_inner_texts()]
-        choice = pick_option(texts, [value, search])
+        choice = _pick_place(texts, value, search)
         if choice is None:
             # CVS's school search can say "No Items." and take the school on Enter all the same;
             # what the box shows afterwards is what decides.

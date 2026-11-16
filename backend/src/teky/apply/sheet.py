@@ -69,9 +69,11 @@ def has(text: str, phrases: Sequence[str]) -> bool:
     return any(f" {phrase} " in padded for phrase in phrases)
 
 
-def pick_option(options: Sequence[str], candidates: Sequence[str]) -> str | None:
+def pick_option(
+    options: Sequence[str], candidates: Sequence[str], close: bool = True
+) -> str | None:
     """The option that says what one of the candidates says: equal, then word prefix, then
-    close spelling. Candidates come first in preference order."""
+    close spelling unless `close` is off. Candidates come first in preference order."""
     normed = [(option, norm(option)) for option in options]
     for candidate in map(norm, candidates):
         if hit := next((o for o, n in normed if n == candidate), None):
@@ -82,6 +84,8 @@ def pick_option(options: Sequence[str], candidates: Sequence[str]) -> str | None
         # "No" starts both "No, I won't need sponsorship" and "No, but I will later".
         if len(hits) == 1:
             return hits[0]
+    if not close:
+        return None
     for candidate in map(norm, candidates):
         scored = [(fuzz.ratio(candidate, n), o) for o, n in normed]
         if scored and (best := max(scored))[0] >= 90:
