@@ -249,10 +249,16 @@ class GenericAdapter:
         must never send anything, so a control that might be a submit is left alone."""
         await self._close_notices(page)
         if await page.evaluate(_FIND_APPLY_JS, [_APPLY_MARK, _APPLY_WORDS]):
-            await page.locator(f"[{_APPLY_MARK}]").click()
+            control = page.locator(f"[{_APPLY_MARK}]")
+            if not await self._may_follow(control):
+                return
+            await control.click()
             await page.wait_for_load_state("load")
             await self._drawn(page)
             await self._close_notices(page)
+
+    async def _may_follow(self, control: Locator) -> bool:
+        return True
 
     async def _close_notices(self, page: Page) -> None:
         # A few at most; a page that keeps opening them isn't one to fight.

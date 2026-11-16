@@ -124,6 +124,52 @@ async def test_an_apply_link_to_the_embed_is_not_followed(page: Page) -> None:
     assert top == [COMPANY]
 
 
+async def test_a_form_drawn_only_after_apply_is_filled_inside_its_frame(
+    page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def no_menus(*_: object) -> list[str]:
+        return []
+
+    monkeypatch.setattr(form, "_probe_options", no_menus)
+    outer, inner = capture("greenhouse-embedded-behind-apply")
+    top = await serve(page, outer, inner)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    await adapter.open(page, COMPANY)
+
+    fields = await adapter.fields(page)
+    assert {"First Name", "Email"} <= {f.label for f in fields}
+    first = labelled(fields, r"^first name")
+    report = await adapter.fill(page, [answer(first.key, "Jordan")], Documents(), fields=fields)
+    assert report.ok, report.fields
+
+    [child] = [f for f in page.frames if f != page.main_frame]
+    assert await child.locator(first.key).input_value() == "Jordan"
+    assert page.main_frame.url == COMPANY
+    assert top == [COMPANY]
+
+
+async def test_an_apply_link_to_the_embed_is_not_followed_before_the_frame_is_drawn(
+    page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outer = f'<a href="{EMBED}">Apply</a><div id="grnhse_app"></div>'
+    top = await serve(page, outer, EMAIL_CODE_FORM)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    monkeypatch.setattr(adapter, "form_timeout_ms", 500)
+    await adapter.open(page, COMPANY)
+
+    assert top == [COMPANY]
+    assert page.main_frame.url == COMPANY
+
+
+async def test_an_apply_link_to_a_hosted_greenhouse_posting_is_followed(page: Page) -> None:
+    hosted = "https://job-boards.greenhouse.io/acme/jobs/1"
+    top = await serve(page, f'<h1>Engineer</h1><a href="{hosted}">Apply</a>', EMAIL_CODE_FORM)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    await adapter.open(page, COMPANY)
+
+    assert top == [COMPANY, hosted]
+
+
 async def test_a_closed_embedded_posting_is_reported(page: Page) -> None:
     outer, inner = capture("greenhouse-embedded-closed")
     await serve(page, outer, inner)

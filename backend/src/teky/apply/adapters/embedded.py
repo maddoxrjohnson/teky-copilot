@@ -3,6 +3,7 @@ import contextlib
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple, cast
+from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Frame, Locator, Mouse, Page
@@ -94,10 +95,22 @@ class FramedAdapter(GenericAdapter):
 
     async def _follow_apply(self, page: Page) -> None:
         # The form is already on this page in its frame; an Apply link here would open the
-        # embed as a page of its own.
-        if await page.locator(_EMBED_MARKERS).count():
+        # embed as a page of its own. An empty #grnhse_app is the page waiting for its own
+        # Apply button to draw the frame.
+        # Some pages mount the embed a moment after load, so give the frame a little time first.
+        if await page.locator("#grnhse_app").count():
+            with contextlib.suppress(PlaywrightError):
+                await page.locator(_EMBED_FRAME).first.wait_for(state="attached", timeout=2000)
+        if await page.locator(_EMBED_FRAME).count():
             return
         await super()._follow_apply(page)
+
+    async def _may_follow(self, control: Locator) -> bool:
+        # A link to the posting on Greenhouse's own board is followed; only the embed is not.
+        href = await control.evaluate("el => el.href || ''")
+        return not (
+            href and GreenhouseAdapter.matches(href) and urlsplit(href).path.startswith("/embed/")
+        )
 
     def _signs_of_a_form(self, page: Page) -> Locator:
         return super()._signs_of_a_form(page).or_(page.locator(_EMBED_FRAME))
