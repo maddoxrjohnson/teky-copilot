@@ -7,7 +7,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -147,6 +147,8 @@ class PracticeApp:
     # The latest fill got to Review with nothing for a person.
     filled: bool
     stops: tuple[RawStop, ...] = ()
+    # When its latest fill happened, as a string that sorts by time; empty if none.
+    last_fill: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +173,10 @@ class Cluster:
     def count(self) -> int:
         return len(self.application_ids)
 
+    @property
+    def key(self) -> str:
+        return f"{self.adapter} | {self.reason} | {self.label}"
+
 
 @dataclass(frozen=True, slots=True)
 class Report:
@@ -180,6 +186,8 @@ class Report:
     copilot_only: int
     stops_by_kind: dict[str, int]
     clusters: list[Cluster]
+    # The newest fill of any practice application: what tells a new practice run from a re-report.
+    last_fill: str = ""
 
 
 def build_report(apps: Sequence[PracticeApp], *, open_jobs: int, copilot_only: int) -> Report:
@@ -212,6 +220,7 @@ def build_report(apps: Sequence[PracticeApp], *, open_jobs: int, copilot_only: i
         copilot_only=copilot_only,
         stops_by_kind=by_kind,
         clusters=ordered,
+        last_fill=max((a.last_fill for a in apps), default=""),
     )
 
 
@@ -289,10 +298,10 @@ def _app(
             return PracticeApp(app_id, ats, True, False, (RawStop(code, failure),))
         return PracticeApp(app_id, ats, False, False)
     payload = event.payload
+    fill = f"{event.created_at.astimezone(UTC):%Y-%m-%dT%H:%M:%S.%f}|{event.id}"
     if event.kind == "prepare_failed":
-        return PracticeApp(
-            app_id, ats, True, False, (RawStop("prepare_failed", str(payload.get("reason", ""))),)
-        )
+        stop = RawStop("prepare_failed", str(payload.get("reason", "")))
+        return PracticeApp(app_id, ats, True, False, (stop,), fill)
     labels = {f.get("key"): str(f.get("label", "")) for f in fields}
     stops = tuple(
         RawStop(
@@ -302,7 +311,7 @@ def _app(
         )
         for b in payload.get("blockers", [])
     )
-    return PracticeApp(app_id, ats, True, not stops, stops)
+    return PracticeApp(app_id, ats, True, not stops, stops, fill)
 
 
 def _signed(n: int) -> str:
@@ -316,7 +325,7 @@ def _headline(report: Report, before: dict[str, Any] | None) -> str:
         prev = Tally(**before["total"])
         line += (
             f", {_signed(total.percent - prev.percent)} pts, {_signed(total.filled - prev.filled)}"
-            f" filled, {_signed(total.tried - prev.tried)} tried since the last report"
+            f" filled, {_signed(total.tried - prev.tried)} tried since the last practice run"
         )
     return line
 
@@ -355,7 +364,14 @@ def render(report: Report, before: dict[str, Any] | None, when: datetime) -> str
     return "\n".join(out) + "\n"
 
 
-def scoreboard_json(report: Report, when: datetime) -> dict[str, Any]:
+def scoreboard_json(
+    report: Report, when: datetime, baseline: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    snapshot = _snapshot(report, when)
+    return {**snapshot, "baseline": baseline} if baseline else snapshot
+
+
+def _snapshot(report: Report, when: datetime) -> dict[str, Any]:
     return {
         "generated_at": when.isoformat(),
         "total": {"filled": report.total.filled, "tried": report.total.tried},
@@ -363,6 +379,7 @@ def scoreboard_json(report: Report, when: datetime) -> dict[str, Any]:
         "open_jobs": report.open_jobs,
         "copilot_only": report.copilot_only,
         "stops_by_kind": report.stops_by_kind,
+        "last_fill": report.last_fill,
     }
 
 
@@ -375,6 +392,7 @@ def _newest_trace(artifacts_dir: Path, app_id: uuid.UUID) -> Path | None:
 def backlog_json(report: Report, artifacts_dir: Path) -> list[dict[str, Any]]:
     return [
         {
+            "key": c.key,
             "adapter": c.adapter,
             "reason": c.reason,
             "label": c.label,
@@ -387,17 +405,29 @@ def backlog_json(report: Report, artifacts_dir: Path) -> list[dict[str, Any]]:
     ]
 
 
+def _baseline(saved: dict[str, Any] | None, report: Report) -> dict[str, Any] | None:
+    """The numbers to compare with: the saved report if a fill happened since it was taken (it
+    is then the state before the latest run), else the baseline it already had, so reporting
+    again without a new run keeps the trend."""
+    if saved is None:
+        return None
+    if saved.get("last_fill", "") != report.last_fill:
+        return {k: v for k, v in saved.items() if k != "baseline"}
+    return saved.get("baseline")
+
+
 def write(report: Report, out_dir: Path, artifacts_dir: Path, when: datetime) -> str:
-    """Writes the scoreboard (and keeps its numbers to compare the next one against) and the
-    backlog; returns the short summary to print."""
+    """Writes the scoreboard and the backlog; returns the short summary to print. Changes are
+    shown against the numbers as they stood before the latest practice run."""
     out_dir.mkdir(parents=True, exist_ok=True)
     numbers = out_dir / "scoreboard.json"
     try:
-        before = json.loads(numbers.read_text())
+        saved = json.loads(numbers.read_text())
     except (OSError, ValueError):
-        before = None
+        saved = None
+    before = _baseline(saved, report)
     (out_dir / "scoreboard.md").write_text(render(report, before, when))
-    numbers.write_text(json.dumps(scoreboard_json(report, when), indent=2) + "\n")
+    numbers.write_text(json.dumps(scoreboard_json(report, when, before), indent=2) + "\n")
     backlog = backlog_json(report, artifacts_dir)
     (out_dir / "backlog.json").write_text(json.dumps(backlog, indent=2) + "\n")
     lines = [_headline(report, before)]

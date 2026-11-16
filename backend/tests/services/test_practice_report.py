@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -105,8 +106,10 @@ def stop(code: str, detail: str, label: str = "") -> RawStop:
     return RawStop(code, detail, label)
 
 
-def app(ats: str, *stops: RawStop, tried: bool = True, filled: bool = False) -> PracticeApp:
-    return PracticeApp(uuid.uuid4(), ats, tried, filled, stops)
+def app(
+    ats: str, *stops: RawStop, tried: bool = True, filled: bool = False, fill: str = ""
+) -> PracticeApp:
+    return PracticeApp(uuid.uuid4(), ats, tried, filled, stops, fill)
 
 
 def test_the_same_failure_on_different_jobs_is_one_cluster() -> None:
@@ -158,36 +161,130 @@ def test_scoreboard_counts_per_system_and_leaves_out_untried_runs() -> None:
     assert (report.open_jobs, report.copilot_only) == (10, 4)
 
 
-def test_a_report_shows_the_change_since_the_last_one(tmp_path: Path) -> None:
+def _report(*apps: PracticeApp) -> pr.Report:
+    return pr.build_report(list(apps), open_jobs=10, copilot_only=5)
+
+
+def test_a_report_shows_the_change_since_the_last_practice_run(tmp_path: Path) -> None:
     out = tmp_path / "practice"
-    first = pr.build_report(
-        [app("lever", filled=True), app("lever", stop("page", "found no form to fill in"))],
-        open_jobs=10,
-        copilot_only=5,
+    first = _report(
+        app("lever", filled=True, fill="1"),
+        app("lever", stop("page", "found no form to fill in"), fill="1"),
     )
     summary = pr.write(first, out, tmp_path / "artifacts", WHEN)
     assert "1 of 2 (50%)" in summary
-    assert "since the last report" not in summary
+    assert "since the last practice run" not in summary
+    assert "baseline" not in json.loads((out / "scoreboard.json").read_text())
+    assert "since the last practice run" not in pr.write(first, out, tmp_path / "artifacts", WHEN)
 
     second = pr.build_report(
         [
-            app("lever", filled=True),
-            app("lever", filled=True),
-            app("lever", stop("page", "found no form to fill in")),
-            app("ashby", filled=True),
+            app("lever", filled=True, fill="1"),
+            app("lever", filled=True, fill="2"),
+            app("lever", stop("page", "found no form to fill in"), fill="1"),
+            app("ashby", filled=True, fill="2"),
         ],
         open_jobs=10,
         copilot_only=4,
     )
     summary = pr.write(second, out, tmp_path / "artifacts", WHEN)
 
-    assert "3 of 4 (75%), +25 pts, +2 filled, +2 tried since the last report" in summary
+    assert "3 of 4 (75%), +25 pts, +2 filled, +2 tried since the last practice run" in summary
     text = (out / "scoreboard.md").read_text()
     assert "| lever | 2 of 3 | 67% | +17 pts |" in text
     assert "| ashby | 1 of 1 | 100% | new |" in text
     assert "Copilot-only (no fillable link): 4 of 10 open jobs (40%)." in text
     assert "| mechanical | 1 | +0 |" in text
-    assert json.loads((out / "scoreboard.json").read_text())["total"] == {"filled": 3, "tried": 4}
+    saved = json.loads((out / "scoreboard.json").read_text())
+    assert saved["total"] == {"filled": 3, "tried": 4}
+    assert saved["baseline"]["total"] == {"filled": 1, "tried": 2}
+    assert "baseline" not in saved["baseline"]
+
+
+def test_reporting_again_without_a_new_run_keeps_the_change_since_the_last_run(
+    tmp_path: Path,
+) -> None:
+    out, artifacts = tmp_path / "practice", tmp_path / "artifacts"
+    before_run = [
+        app("lever", filled=True, fill="1"),
+        app("lever", stop("page", "found no form to fill in"), fill="1"),
+    ]
+    after_run = [
+        *before_run,
+        app("lever", filled=True, fill="2"),
+        app("ashby", filled=True, fill="2"),
+    ]
+    pr.write(pr.build_report(before_run, open_jobs=0, copilot_only=0), out, artifacts, WHEN)
+    after = pr.build_report(after_run, open_jobs=0, copilot_only=0)
+
+    summaries = [pr.write(after, out, artifacts, WHEN) for _ in range(3)]
+
+    expected = "3 of 4 (75%), +25 pts, +2 filled, +2 tried since the last practice run"
+    assert all(expected in summary for summary in summaries)
+    text = (out / "scoreboard.md").read_text()
+    assert "| lever | 2 of 3 | 67% | +17 pts |" in text
+    assert "| ashby | 1 of 1 | 100% | new |" in text
+
+    # The next practice run is compared with the state this one left behind.
+    next_run = pr.build_report(
+        [*after_run, app("lever", filled=True, fill="3")], open_jobs=0, copilot_only=0
+    )
+    summary = pr.write(next_run, out, artifacts, WHEN)
+    assert "4 of 5 (80%), +5 pts, +1 filled, +1 tried since the last practice run" in summary
+
+
+def test_a_run_that_changes_no_numbers_resets_the_change_to_that_run(tmp_path: Path) -> None:
+    out, artifacts = tmp_path / "practice", tmp_path / "artifacts"
+    run1 = _report(app("lever", filled=True, fill="1"), app("lever", fill="1"))
+    run2 = _report(app("lever", filled=True, fill="1"), app("lever", filled=True, fill="2"))
+    pr.write(run1, out, artifacts, WHEN)
+    assert "+50 pts, +1 filled, +0 tried since" in pr.write(run2, out, artifacts, WHEN)
+    # A re-prepare that fixed nothing: same numbers, newer fill.
+    run3 = _report(app("lever", filled=True, fill="1"), app("lever", filled=True, fill="3"))
+
+    summary = pr.write(run3, out, artifacts, WHEN)
+
+    assert "2 of 2 (100%), +0 pts, +0 filled, +0 tried since the last practice run" in summary
+
+
+def test_a_change_to_how_stops_are_sorted_does_not_move_the_baseline(tmp_path: Path) -> None:
+    out, artifacts = tmp_path / "practice", tmp_path / "artifacts"
+    before = _report(app("lever", filled=True, fill="1"))
+    run = _report(
+        app("lever", filled=True, fill="2"),
+        app("lever", stop("page", "something odd"), fill="2"),
+    )
+    pr.write(before, out, artifacts, WHEN)
+    first = pr.write(run, out, artifacts, WHEN)
+    # Same fills, but the sorting now files that stop under another kind.
+    resorted = _report(
+        app("lever", filled=True, fill="2"),
+        app("lever", stop("page", "recaptcha challenge"), fill="2"),
+    )
+
+    again = pr.write(resorted, out, artifacts, WHEN)
+
+    delta = "1 of 2 (50%), -50 pts, +0 filled, +1 tried since the last practice run"
+    assert delta in first
+    assert delta in again
+    text = (out / "scoreboard.md").read_text()
+    assert "| policy | 1 | +1 |" in text
+    assert "| mechanical | 0 | +0 |" in text
+
+
+def test_numbers_saved_before_baselines_existed_become_the_baseline(tmp_path: Path) -> None:
+    out = tmp_path / "practice"
+    out.mkdir()
+    (out / "scoreboard.json").write_text(
+        json.dumps({"total": {"filled": 1, "tried": 2}, "by_ats": {}, "stops_by_kind": {}})
+    )
+    report = _report(app("lever", filled=True, fill="1"))
+
+    summary = pr.write(report, out, tmp_path / "artifacts", WHEN)
+    again = pr.write(report, out, tmp_path / "artifacts", WHEN)
+
+    assert "1 of 1 (100%), +50 pts, +0 filled, -1 tried since the last practice run" in summary
+    assert "1 of 1 (100%), +50 pts, +0 filled, -1 tried since the last practice run" in again
 
 
 def test_backlog_lists_clusters_with_their_traces(tmp_path: Path) -> None:
@@ -207,6 +304,7 @@ def test_backlog_lists_clusters_with_their_traces(tmp_path: Path) -> None:
 
     [cluster] = json.loads((tmp_path / "practice" / "backlog.json").read_text())
     assert cluster == {
+        "key": "lever | found no form to fill in | ",
         "adapter": "lever",
         "reason": "found no form to fill in",
         "label": "",
@@ -277,8 +375,13 @@ async def test_collect_reads_practice_runs_and_their_latest_fill(db: AsyncSessio
     assert by_id[waiting.id].tried is False
     assert (open_jobs, copilot_only) == (3, 1)
 
+    assert by_id[waiting.id].last_fill == ""
+    marks = [by_id[fixed.id].last_fill, by_id[stuck.id].last_fill]
+    assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}\|\d+", m) for m in marks)
+
     report = pr.build_report(apps, open_jobs=open_jobs, copilot_only=copilot_only)
     assert report.total == pr.Tally(1, 2)
+    assert report.last_fill == max(marks)
     [cluster] = report.clusters
     assert (cluster.kind, cluster.label) == (Kind.PERSONAL, "disability status")
 
