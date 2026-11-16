@@ -10,7 +10,7 @@ from datetime import date
 from typing import Literal
 
 from teky.apply.form import FormField
-from teky.apply.profile import Language, Profile, resolve_education
+from teky.apply.profile import Language, Profile, major_of, resolve_education
 from teky.apply.sheet import (
     DETERMINISTIC_CONFIDENCE,
     Answer,
@@ -119,7 +119,7 @@ def schools(profile: Profile, master: MasterResume | None) -> list[School]:
     for i, e in enumerate(resumed):
         # The profile speaks for the first school, the one being attended or last finished.
         mine = own if i == 0 else None
-        major = (mine.major if mine else None) or _major(e.degree)
+        major = (mine.major if mine else None) or major_of(e.degree)
         found.append(
             School(
                 name=e.school,
@@ -133,11 +133,6 @@ def schools(profile: Profile, master: MasterResume | None) -> list[School]:
             )
         )
     return found
-
-
-def _major(degree: str) -> str | None:
-    found = re.search(r"\bin\s+(.+?)(?:,|$)", degree)
-    return found.group(1).strip() if found else None
 
 
 # Enough to show the range without padding the application; the resume lists its strongest first.

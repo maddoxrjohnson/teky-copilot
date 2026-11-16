@@ -176,10 +176,17 @@ _MONTHS = {
 
 
 def _month_year(text: str) -> date | None:
-    match = re.fullmatch(r"\s*([A-Za-z]+)\.?\s+(\d{4})\s*", text)
-    if not match or match[1].lower() not in _MONTHS:
+    # Resumes often write the end of a degree still underway as "Expected May 2027".
+    found = [m for m in re.finditer(r"([A-Za-z]+)\.?\s+(\d{4})\b", text) if m[1].lower() in _MONTHS]
+    # In "Aug 2023 - Present" the only date is the start.
+    if not found or re.search(r"\b(present|current|now|ongoing)\b", text, re.IGNORECASE):
         return None
-    return date(int(match[2]), _MONTHS[match[1].lower()], 1)
+    return date(int(found[-1][2]), _MONTHS[found[-1][1].lower()], 1)
+
+
+def major_of(degree: str) -> str | None:
+    found = re.search(r"\bin\s+(.+?)\s*(?:[,;|(]|\bwith\b|\bminor\b|$)", degree, re.IGNORECASE)
+    return found.group(1).strip(" -/\u2013") if found else None
 
 
 def resolve_education(profile: Profile, master: MasterResume | None) -> ProfileEducation | None:
@@ -189,6 +196,7 @@ def resolve_education(profile: Profile, master: MasterResume | None) -> ProfileE
     return ProfileEducation(
         school=school.school,
         degree=school.degree,
+        major=major_of(school.degree),
         gpa=school.gpa,
         graduation=_month_year(school.end),
     )
