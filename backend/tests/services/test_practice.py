@@ -335,7 +335,7 @@ async def test_resuming_leaves_a_waiting_run_that_would_break_a_limit(db: AsyncS
     assert left.id not in [p.application_id for p in picked.picks]
 
 
-async def test_prepare_again_allows_one_recheck_a_day_and_refuses_a_second(
+async def test_prepare_again_allows_two_rechecks_a_day_and_refuses_a_third(
     db: AsyncSession, sessions: async_sessionmaker[AsyncSession]
 ) -> None:
     once = await make_application(
@@ -353,15 +353,24 @@ async def test_prepare_again_allows_one_recheck_a_day_and_refuses_a_second(
     )
     await filled(db, twice, ago=timedelta(hours=5))
     await filled(db, twice, ago=timedelta(hours=2))
+    thrice = await make_application(
+        db,
+        await job_at(db, "https://boards.greenhouse.io/c/jobs/1", company="C"),
+        S.NEEDS_HUMAN,
+        practice=True,
+    )
+    await filled(db, thrice, ago=timedelta(hours=6))
+    await filled(db, thrice, ago=timedelta(hours=4))
+    await filled(db, thrice, ago=timedelta(hours=2))
     steps = Steps(sessions)
 
     ran, over = await practice.prepare_again(
-        sessions, [once.id, twice.id], prepare=steps.prepare, now=NOW
+        sessions, [once.id, twice.id, thrice.id], prepare=steps.prepare, now=NOW
     )
 
-    assert over == [twice.id]
-    assert steps.calls == [("prepare", once.id)]
-    assert [r.application_id for r in ran] == [once.id]
+    assert over == [thrice.id]
+    assert steps.calls == [("prepare", once.id), ("prepare", twice.id)]
+    assert [r.application_id for r in ran] == [once.id, twice.id]
 
 
 async def test_prepare_again_is_held_back_by_another_fill_at_the_company(

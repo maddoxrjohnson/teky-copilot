@@ -22,6 +22,8 @@ from teky.services.workflow import channel_for, create_application, transition_a
 log = structlog.get_logger()
 
 PER_HOST_PER_HOUR = 4
+# Refills of the same application a day, to confirm fixes, on top of its first fill.
+RECHECKS_PER_DAY = 2
 FILLS = ("form_prepared", "prepare_failed")
 # Left by a pick alone, or a run cut short before its prepare.
 WAITING = (ApplicationStatus.MATCHED, ApplicationStatus.TAILORED)
@@ -105,8 +107,7 @@ class _Limits:
         day, hour = self.now - timedelta(days=1), self.now - timedelta(hours=1)
         # An application's own unfilled pick is the place it is about to use.
         marks = [m for m in self.marks if m[4] or m[0] != own]
-        # One recheck a day of the same application, to confirm a fix, on top of its first fill.
-        recheck = sum(1 for m in marks if m[0] == own and m[3] >= day) <= 1
+        recheck = sum(1 for m in marks if m[0] == own and m[3] >= day) <= RECHECKS_PER_DAY
         others = [m for m in marks if not (recheck and m[0] == own)]
         if any(m[1] == company_id and m[3] >= day for m in others):
             return False
