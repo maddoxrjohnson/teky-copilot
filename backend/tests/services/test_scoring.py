@@ -73,6 +73,35 @@ def test_remote_roles_are_rejected_when_remote_is_off() -> None:
     )
 
 
+def test_an_adzuna_town_and_state_matches_a_city_preference() -> None:
+    columbus = PREFS.model_copy(update={"locations": ["Columbus, OH"]})
+    assert prefilter(columbus, job(location="Columbus, Ohio")) is None
+
+
+@pytest.mark.parametrize(
+    ("location", "rejected"),
+    [
+        ("Remote Canada", "remote, but based in canada"),
+        ("Remote - Spain", "remote, but based in spain"),
+        ("Remote US", None),
+        ("Remote - US, Canada", None),
+        ("Remote (USA, Canada)", None),
+        ("Remote US or Canada", None),
+        ("Remote Canada or UK", "remote, but based in canada"),
+        ("Toronto, Canada", "remote, but based in canada"),
+        ("Remote - Multiple Locations", None),
+        ("Remote", None),
+    ],
+)
+def test_a_remote_role_in_another_country_is_rejected(location: str, rejected: str | None) -> None:
+    assert prefilter(PREFS, job(location=location, workplace=Workplace.REMOTE)) == rejected
+
+
+def test_a_remote_role_abroad_passes_when_that_country_is_preferred() -> None:
+    abroad = PREFS.model_copy(update={"locations": ["Toronto, Canada"]})
+    assert prefilter(abroad, job(location="Remote Canada", workplace=Workplace.REMOTE)) is None
+
+
 def test_no_preferred_locations_accepts_anywhere() -> None:
     anywhere = PREFS.model_copy(update={"locations": []})
     assert prefilter(anywhere, job(location="Denver, CO")) is None

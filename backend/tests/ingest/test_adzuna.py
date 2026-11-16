@@ -157,13 +157,72 @@ async def test_search_maps_results(
     assert posting.external_id == "4851235501"
     assert posting.company_name == "Acme"
     assert posting.title == "Data Analyst"
-    assert posting.location == "Springfield, Sangamon County"
+    assert posting.location == "Springfield, Illinois"
     assert posting.description is not None
     assert posting.description.startswith("Acme is hiring a Data Analyst")
     assert "&amp;" not in posting.description
     assert posting.apply_url == adzuna_job()["redirect_url"]
     assert posting.posted_at == datetime(2026, 11, 7, 14, 2, 11, tzinfo=UTC)
     assert posting.raw["via"] == "adzuna"
+
+
+# Areas from a captured reply (11-16): country, state, county, then the town and, in a city, the
+# neighbourhood. Adzuna's display_name is only the last two, so the state is lost.
+@pytest.mark.parametrize(
+    ("area", "display_name", "location"),
+    [
+        (
+            ["US", "Virginia", "Richmond County", "Richmond", "Capitol"],
+            "Capitol, Richmond",
+            "Richmond, Virginia",
+        ),
+        (
+            ["US", "Virginia", "Fairfax County", "Reston"],
+            "Reston, Fairfax County",
+            "Reston, Virginia",
+        ),
+        (
+            ["US", "Virginia", "Alexandria City", "Trade"],
+            "Trade, Alexandria City",
+            "Alexandria, Virginia",
+        ),
+        (
+            ["US", "Virginia", "Norfolk City", "Norfolk"],
+            "Norfolk, Norfolk City",
+            "Norfolk, Virginia",
+        ),
+        (
+            ["US", "New York", "New York City", "Manhattan", "Grand Central"],
+            "Grand Central, Manhattan",
+            "New York, New York",
+        ),
+        (["US", "New York", "New York City"], "New York City, New York", "New York City, New York"),
+        (["US", "Nevada", "Carson City"], "Carson City, Nevada", "Carson City, Nevada"),
+        (["US", "Nevada", "Carson City", "Carson City"], "Carson City", "Carson City, Nevada"),
+        (
+            ["US", "New Jersey", "Hudson County", "Hoboken"],
+            "Hoboken, Hudson County",
+            "Hoboken, New Jersey",
+        ),
+        (
+            ["US", "Virginia", "Fairfax County"],
+            "Fairfax County, Virginia",
+            "Fairfax County, Virginia",
+        ),
+        (["US", "Virginia", "", "Reston"], "Reston", "Reston"),
+        (["US", 7], "Somewhere", "Somewhere"),
+        (["US", "Texas"], "Texas, US", "Texas"),
+        (["US"], "US", "US"),
+        (None, "Springfield, Sangamon County", "Springfield, Sangamon County"),
+    ],
+)
+def test_location_is_town_and_state(
+    area: list[Any] | None, display_name: str, location: str
+) -> None:
+    job = adzuna_job(location={"display_name": display_name, "area": area})
+    posting = adzuna._posting(job)
+    assert posting is not None
+    assert posting.location == location
 
 
 async def test_search_skips_results_without_a_company(

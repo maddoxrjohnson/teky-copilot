@@ -47,6 +47,30 @@ def _text(value: Any) -> str:
     return clean(html.unescape(_TAGS.sub("", value))) if isinstance(value, str) else ""
 
 
+def _location(value: Any) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    shown = _text(value.get("display_name")) or None
+    area = value.get("area")
+    if not isinstance(area, list) or not all(isinstance(a, str) for a in area):
+        return shown
+    # Country, state, county, then town and neighbourhood. display_name is only the last two,
+    # so "Capitol, Richmond" lost its state and read as a town called Capitol.
+    parts = [_text(a) for a in area]
+    if not parts or not all(parts):
+        return shown
+    if len(parts) < 3:
+        return parts[-1]
+    state, county = parts[1], parts[2]
+    town = parts[3] if len(parts) > 3 else county
+    # Under a city that is its own county ("Alexandria City", "New York City") Adzuna lists
+    # neighbourhoods and boroughs; "Carson City" is just the town's name.
+    city = county.removesuffix(" City")
+    if city != county and len(parts) > 3 and town not in (city, county):
+        town = city
+    return f"{town}, {state}"
+
+
 def _posting(result: dict[str, Any]) -> JobPosting | None:
     company = _text((result.get("company") or {}).get("display_name"))
     title = _text(result.get("title"))
@@ -67,7 +91,7 @@ def _posting(result: dict[str, Any]) -> JobPosting | None:
         source=JobSource.ADZUNA,
         external_id=str(job_id),
         url=redirect,
-        location=_text((result.get("location") or {}).get("display_name")) or None,
+        location=_location(result.get("location")),
         description=_text(result.get("description")) or None,
         posted_at=posted_at,
         raw={"via": "adzuna", "category": (result.get("category") or {}).get("label")},

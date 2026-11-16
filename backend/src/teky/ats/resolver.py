@@ -169,6 +169,8 @@ class _Place:
     city: str | None = None
     region: str | None = None
     country: str | None = None
+    # Every country the piece names; country keeps one, for matching.
+    countries: frozenset[str] = frozenset()
 
 
 def resolve(
@@ -287,6 +289,14 @@ def location_agreement(
     return best, reason
 
 
+def countries(location: str | None, workplace: Workplace) -> set[str | None]:
+    """The countries a location names; None for a place that names none."""
+    named: set[str | None] = set()
+    for place in _places(location, workplace):
+        named |= place.countries or {None}
+    return named
+
+
 def same_city(a: str | None, workplace_a: Workplace, b: str | None, workplace_b: Workplace) -> bool:
     return any(
         pa.city and pb.city and _city_agreement(pa, pb)[0] == 1.0
@@ -325,7 +335,8 @@ def _places(location: str | None, workplace: Workplace) -> list[_Place]:
     places = [p for part in _ALTERNATIVES.split(location or "") if (p := _place(part))]
     if workplace is Workplace.REMOTE and not any(p.remote for p in places):
         country = next((p.country for p in places if p.country), None)
-        places.append(_Place(remote=True, country=country))
+        named = frozenset(c for p in places for c in p.countries)
+        places.append(_Place(remote=True, country=country, countries=named))
     return places
 
 
@@ -338,6 +349,7 @@ def _place(text: str) -> _Place | None:
     # "Remote US" and "Remote - Canada" put the country in the same piece as the word remote.
     parts = [normalize_text(_REMOTE.sub(" ", p)) for p in re.split(r"[,()\-\u2013]", text)]
     country = "us" if any(p in _COUNTRIES for p in parts) else None
+    named = frozenset({"us"} if country else set()) | {p for p in parts if p in _FOREIGN}
     country = next((p for p in parts if p in _FOREIGN), country)
     parts = [p for p in parts if p and p not in _COUNTRIES and p not in _FOREIGN]
 
@@ -353,7 +365,9 @@ def _place(text: str) -> _Place | None:
         country = "us"
     if city is None and region is None and not remote and country is None:
         return None
-    return _Place(remote=remote, city=city, region=region, country=country)
+    if country and not named:
+        named = frozenset({country})
+    return _Place(remote=remote, city=city, region=region, country=country, countries=named)
 
 
 def _state(part: str) -> str | None:

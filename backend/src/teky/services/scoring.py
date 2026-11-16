@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 from pydantic import BaseModel, Field
 
 from teky.apply.profile import Profile
-from teky.ats.resolver import location_agreement
+from teky.ats.resolver import countries, location_agreement
 from teky.db.models import Job
 from teky.domain.enums import Workplace
 from teky.llm.base import LLM
@@ -81,7 +81,16 @@ def excluded_title(prefs: Preferences, title: str) -> str | None:
 def _location_rejection(prefs: Preferences, job: Job) -> str | None:
     remote, _ = location_agreement("Remote", Workplace.REMOTE, job.location, job.workplace)
     if remote == 1.0:
-        return None if prefs.remote_ok else "remote, and remote work is off"
+        if not prefs.remote_ok:
+            return "remote, and remote work is off"
+        # Remote work usually has to be done from the country the role is in.
+        named = countries(job.location, job.workplace)
+        if None in named or "us" in named:
+            return None
+        wanted = {c for place in prefs.locations for c in countries(place, Workplace.UNKNOWN)}
+        if named & wanted:
+            return None
+        return f"remote, but based in {sorted(c for c in named if c)[0]}"
     if not prefs.locations:
         return None
     best = max(
