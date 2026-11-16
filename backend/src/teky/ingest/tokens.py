@@ -54,7 +54,8 @@ class TokenCipher:
         except InvalidToken as exc:
             raise TokenStoreError(
                 "stored token can't be decrypted; TEKY_SECRET_KEY changed? set the old one as "
-                "TEKY_PREVIOUS_SECRET_KEY and run `teky secrets rotate`, or rerun `teky auth gmail`"
+                "TEKY_PREVIOUS_SECRET_KEY and run `teky secrets rotate`, or connect Gmail again in "
+                "Settings (or rerun `teky auth gmail`)"
             ) from exc
 
     def rotate(self, blob: bytes) -> bytes:

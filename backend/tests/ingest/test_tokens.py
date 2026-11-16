@@ -35,7 +35,7 @@ def test_cipher_round_trips_and_rejects_another_key(settings: Settings) -> None:
     blob = TokenCipher(keyed(settings)).encrypt('{"token": "abc"}')
     assert b"abc" not in blob
     assert TokenCipher(keyed(settings)).decrypt(blob) == '{"token": "abc"}'
-    with pytest.raises(TokenStoreError, match="rerun `teky auth gmail`"):
+    with pytest.raises(TokenStoreError, match="connect Gmail again in"):
         TokenCipher(keyed(settings, "some other long passphrase")).decrypt(blob)
 
 

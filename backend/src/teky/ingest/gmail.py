@@ -274,7 +274,8 @@ async def load_credentials(session: AsyncSession, cipher: TokenCipher) -> Creden
         )
     except ValueError as exc:
         raise GmailAuthError(
-            f"the stored Gmail token is unusable ({exc}); run `teky auth gmail`"
+            f"the stored Gmail token is unusable ({exc}); connect Gmail again in Settings "
+            "(or run `teky auth gmail`)"
         ) from exc
     return credentials
 

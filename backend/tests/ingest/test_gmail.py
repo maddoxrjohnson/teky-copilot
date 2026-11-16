@@ -173,7 +173,7 @@ async def test_a_stored_token_without_a_refresh_token_asks_for_consent(
     )
     await save_token(db, cipher, PROVIDER, '{"token": "access"}', SCOPES)
 
-    with pytest.raises(GmailAuthError, match="run `teky auth gmail`"):
+    with pytest.raises(GmailAuthError, match="connect Gmail again in Settings"):
         await load_credentials(db, cipher)
 
 
