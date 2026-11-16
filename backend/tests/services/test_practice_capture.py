@@ -599,8 +599,12 @@ async def test_only_practice_applications_are_captured(db: AsyncSession, tmp_pat
 REAL_TRACES = Path(__file__).parents[3] / "var" / "artifacts"
 
 
-def _real_trace(app_id: str) -> list[Path]:
+def _real_trace(app_id: str, stamp: str = "") -> list[Path]:
     parts = pc.trace_parts(REAL_TRACES, uuid.UUID(app_id))
+    if stamp:
+        # Pinned to one run: later practice runs of the same application add newer traces.
+        found = pc.artifacts_for(REAL_TRACES, uuid.UUID(app_id)).glob(f"trace-prepare-{stamp}*.zip")
+        parts = sorted(found, key=lambda p: (len(p.name), p.name))
     if not parts:
         pytest.skip("needs that run's trace from var/artifacts")
     return parts
@@ -615,7 +619,7 @@ def test_a_real_workday_run_is_one_page_per_step() -> None:
 
 
 def test_a_real_embedded_greenhouse_form_is_kept_from_its_frame() -> None:
-    pages = pc.trace_pages(_real_trace("3b5f13cd-969c-4241-8cb8-c049f4c2f719"))
+    pages = pc.trace_pages(_real_trace("3b5f13cd-969c-4241-8cb8-c049f4c2f719", "20261116T170828"))
 
     hosts = [f.host for page in pages for f in page.frames.values()]
     assert len(hosts) == 1
