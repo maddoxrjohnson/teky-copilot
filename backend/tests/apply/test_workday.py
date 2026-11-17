@@ -425,6 +425,36 @@ async def test_a_saved_choice_that_opens_more_goes_on_to_the_source_rule_pick(
     assert tenant.ats.workday.drafts[EMAIL]["source"] == "LinkedIn"
 
 
+async def test_a_saved_choice_whose_list_is_one_row_takes_that_row(
+    tenant: Tenant, tmp_path: Path
+) -> None:
+    # Elevance's "Careers Page" opens a list of only "Careers at Elevance Health".
+    tenant.ats.workday.source_options = [
+        "Career Fair",
+        "Careers Page",
+        "Other",
+        "Social Media/Job Board",
+    ]
+    tenant.ats.workday.source_more = {"Careers Page": ["Careers at Acme Robotics"]}
+    answering_source(tenant, tmp_path, "Careers Page")
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [source] = [r for r in form.fill_report if r["label"] == "How Did You Hear About Us?"]
+    assert source["ok"], source
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == "Careers at Acme Robotics"
+    fields, sheet = await tenant.form()
+    [saved] = [a for a in sheet.answers if a.field_key == fields["How Did You Hear About Us?"].key]
+    assert saved.value == "Careers Page > Careers at Acme Robotics"
+
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": True})
+    assert await tenant.submit() is SubmitOutcome.DRY_RUN, tenant.app.failure_reason
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == "Careers at Acme Robotics"
+
+
 async def test_a_menu_whose_walk_fails_is_closed_for_the_questions_under_it(
     tenant: Tenant, tmp_path: Path
 ) -> None:

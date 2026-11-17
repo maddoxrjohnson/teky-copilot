@@ -27,6 +27,7 @@ from teky.apply.adapters.choices import same_value, scrolled_to
 from teky.apply.adapters.generic import CLOSED_POSTING, _pick_place
 from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.answers import map_answers
+from teky.apply.answers.source import FALLBACK_SOURCES
 from teky.apply.browser import application_session
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField, extract_fields
@@ -1551,6 +1552,47 @@ async def test_a_sub_list_of_only_other_rows_takes_the_other_one(page: Page) -> 
 
     assert taken == "Job Boards > Other social media channel"
     assert await menu.get_attribute("data-picked") == "Other social media channel"
+
+
+async def test_a_sub_list_of_one_row_under_the_company_site_takes_it(page: Page) -> None:
+    # Elevance's "Careers Page" opens a list of only "Careers at Elevance Health".
+    await page.set_content(
+        virtual_menu(
+            {
+                "top": ["Career Fair", "Careers Page", "Other"],
+                "Careers Page": ["Careers at Acme Robotics"],
+            }
+        )
+    )
+    adapter = GenericAdapter()
+    adapter.settle_ms = 300
+    menu = page.locator("#menu")
+
+    taken = await adapter._walk(menu, "Careers Page", FALLBACK_SOURCES)
+
+    assert taken == "Careers Page > Careers at Acme Robotics"
+    assert await menu.get_attribute("data-picked") == "Careers at Acme Robotics"
+
+
+@pytest.mark.parametrize(
+    ("tier", "only_row"),
+    [
+        ("Social Media", "Facebook"),
+        ("Job Board", "Dice"),
+        ("University/College", "Acme State University"),
+    ],
+)
+async def test_a_lone_row_under_another_tier_still_stops(
+    page: Page, tier: str, only_row: str
+) -> None:
+    await page.set_content(
+        virtual_menu({"top": ["Career Fair", tier, "Careers Page"], tier: [only_row]})
+    )
+    adapter = GenericAdapter()
+    adapter.settle_ms = 300
+
+    with pytest.raises(FillError, match="opens more choices"):
+        await adapter._walk(page.locator("#menu"), tier, FALLBACK_SOURCES)
 
 
 async def test_a_step_below_the_rows_first_drawn_is_still_clicked(page: Page) -> None:

@@ -23,7 +23,7 @@ _SOURCE_NAMES: dict[str, tuple[str, ...]] = {
     "hiringcafe": ("Hiring Cafe", "HiringCafe", "Job Board"),
     "adzuna": ("Adzuna", "Job Board"),
 }
-_COMPANY_SITE = ("Company Website", "Company Career Site", "Careers Page", "Company Site")
+COMPANY_SITE = ("Company Website", "Company Career Site", "Careers Page", "Company Site")
 _ATS_SOURCES = (
     "greenhouse",
     "lever",
@@ -35,11 +35,11 @@ _ATS_SOURCES = (
     "taleo",
     "oracle",
 )
-_POPULAR = ("Indeed", "Glassdoor", "Job Board", "ZipRecruiter", "Handshake", *_COMPANY_SITE)
+_POPULAR = ("Indeed", "Glassdoor", "Job Board", "ZipRecruiter", "Handshake", *COMPANY_SITE)
 # What a menu falls back to when a saved step isn't in its list: the source rule's own picks.
 FALLBACK_SOURCES = (
     *_SOURCE_NAMES["linkedin"],
-    *(name for name in _POPULAR if name not in _COMPANY_SITE),
+    *(name for name in _POPULAR if name not in COMPANY_SITE),
 )
 
 
@@ -59,7 +59,7 @@ def source_answer(field: FormField, job: JobContext | None) -> Answer | None:
     if seen in _SOURCE_NAMES:
         tiers = [(_SOURCE_NAMES[seen], f"the job was found on {_SOURCE_NAMES[seen][0]}")]
     elif seen in _ATS_SOURCES:
-        tiers = [(_COMPANY_SITE, "the job was found on the company's careers site")]
+        tiers = [(COMPANY_SITE, "the job was found on the company's careers site")]
     else:
         tiers = []
     tiers += [

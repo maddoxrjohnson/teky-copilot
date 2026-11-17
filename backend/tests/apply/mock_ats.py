@@ -95,6 +95,9 @@ class WorkdayTenant:
     refuse_submit: bool = False
     # The boards "How Did You Hear About Us?" lists under Job Boards, where not the usual ones.
     source_boards: list[str] = field(default_factory=list)
+    # Replaces that question's top-level choices, and the lists some of them open, by name.
+    source_options: list[str] = field(default_factory=list)
+    source_more: dict[str, list[str]] = field(default_factory=dict)
     accounts: dict[str, dict[str, Any]] = field(default_factory=dict)
     # (email, path of the verification link) in the order they were sent.
     mail: list[tuple[str, str]] = field(default_factory=list)
@@ -128,6 +131,8 @@ class WorkdayTenant:
                 "went_wrong": self.went_wrong,
                 "parses_resume": self.parses_resume,
                 "source_boards": self.source_boards,
+                "source_options": self.source_options,
+                "source_more": self.source_more,
                 "review_title": self.review_title,
                 "submit_text": self.submit_text,
                 "review_note": self.review_note,
