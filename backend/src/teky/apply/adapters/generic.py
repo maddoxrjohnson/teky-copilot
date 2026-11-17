@@ -611,8 +611,13 @@ class GenericAdapter:
         step the tenant's list lacks is swapped for one of the fallbacks, if there are any."""
         steps = option.split(PATH)
         taken: list[str] = []
+        above: list[str] = []
         for i, step in enumerate(steps):
             name = step
+            if i:
+                # Nasdaq's "LinkedIn > LinkedIn": the row above would be found again while its
+                # list is still drawn.
+                await self._new_list(menu, above)
             item = await scrolled_to(menu, name)
             # The list this step is in may not have replaced the one above it yet, and the old
             # one's rows can still be drawn meanwhile.
@@ -632,18 +637,62 @@ class GenericAdapter:
                         f"save one as '{PATH.join(taken)}{PATH}<choice>'"
                     )
             opens_more = await item.locator(_MORE).count() > 0
+            last = i == len(steps) - 1
+            if opens_more:
+                # Reading the list scrolls it back to the top, where a row further down isn't drawn.
+                above = await all_choices(menu)
+                item = await scrolled_to(menu, name)
             await item.click(timeout=self.settle_ms * 3)
             taken.append(name)
             if not opens_more:
                 # A plain choice ends the path, as where "Job Boards" has no list of its own.
                 return PATH.join(taken)
-            if i == len(steps) - 1:
+            if last:
                 await menu.locator("[role=option]").first.wait_for(timeout=self.settle_ms)
+                if fallbacks:
+                    return await self._go_deeper(menu, taken, above, fallbacks)
                 raise FillError(
-                    f"{name!r} opens more choices: {', '.join(await all_choices(menu))}; "
+                    f"{name!r} opens more choices: {', '.join(await self._new_list(menu, above))}; "
                     f"save one as '{PATH.join(taken)}{PATH}<choice>'"
                 )
         return PATH.join(taken)
+
+    async def _go_deeper(
+        self, menu: Locator, taken: list[str], above: list[str], fallbacks: Sequence[str]
+    ) -> str:
+        """A path that ended on a choice with a list of its own: take the fallback in it, or an
+        "Other" row, which is honest under a tier the source rule picked."""
+        for _ in range(3):
+            choices = await self._new_list(menu, above)
+            name = pick_option(choices, [*fallbacks, "Other"])
+            if not name:
+                raise FillError(
+                    f"{taken[-1]!r} opens more choices: {', '.join(choices)}; "
+                    f"save one as '{PATH.join(taken)}{PATH}<choice>'"
+                )
+            item = await scrolled_to(menu, name)
+            opens_more = await item.locator(_MORE).count() > 0
+            await item.click(timeout=self.settle_ms * 3)
+            taken.append(name)
+            if not opens_more:
+                return PATH.join(taken)
+            above = choices
+            await menu.locator("[role=option]").first.wait_for(timeout=self.settle_ms)
+        raise FillError(
+            f"{taken[-1]!r} opens more choices: {', '.join(await self._new_list(menu, above))}; "
+            f"save one as '{PATH.join(taken)}{PATH}<choice>'"
+        )
+
+    async def _new_list(self, menu: Locator, above: list[str]) -> list[str]:
+        """The choices of the list a click opened, once it has replaced the one above it."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.settle_ms / 1000
+        choices = await all_choices(menu)
+        # Midway through the swap the menu can read empty.
+        while (choices == above or not choices) and loop.time() < deadline:
+            await asyncio.sleep(0.25)
+            choices = await all_choices(menu)
+        return choices
 
     async def _search_and_pick(
         self, page: Page, field: FormField, value: str, current: str | list[str] | None

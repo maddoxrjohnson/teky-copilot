@@ -355,9 +355,36 @@ async def test_a_path_ends_where_a_menu_has_no_list_under_its_choice(
     assert tenant.ats.workday.drafts[EMAIL]["source"] == "Company Careers Page"
 
 
-async def test_a_menu_choice_that_opens_more_says_what_they_are(
+async def test_a_saved_choice_that_opens_more_goes_on_to_the_source_rule_pick(
     tenant: Tenant, tmp_path: Path
 ) -> None:
+    # What the source rule answers on Maxar's, Truist's and others: a top-level choice whose
+    # own list holds the board. The error text for a menu with no fallbacks is in test_adapters.
+    answering_source(tenant, tmp_path, "Job Boards")
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [source] = [r for r in form.fill_report if r["label"] == "How Did You Hear About Us?"]
+    assert source["ok"], source
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == "LinkedIn"
+    fields, sheet = await tenant.form()
+    [saved] = [a for a in sheet.answers if a.field_key == fields["How Did You Hear About Us?"].key]
+    assert saved.value == "Job Boards > LinkedIn"
+    assert "'Job Boards' opens more choices here" in saved.rationale
+
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": True})
+    assert await tenant.submit() is SubmitOutcome.DRY_RUN, tenant.app.failure_reason
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == "LinkedIn"
+
+
+async def test_a_menu_whose_walk_fails_is_closed_for_the_questions_under_it(
+    tenant: Tenant, tmp_path: Path
+) -> None:
+    # A Job Boards list with no board Teky knows and no "Other" row to fall back on.
+    tenant.ats.workday.source_boards = ["irishjobs", "Monster", "B1", "B2", "B3", "B4"]
     answering_source(tenant, tmp_path, "Job Boards")
     await tenant.prepare()
 
@@ -365,11 +392,7 @@ async def test_a_menu_choice_that_opens_more_says_what_they_are(
     form = await get_prepared(tenant.db, tenant.app.id)
     assert form is not None
     [source] = [r for r in form.fill_report if r["label"] == "How Did You Hear About Us?"]
-    # All of them, though the list draws only four at a time.
-    assert (
-        "'Job Boards' opens more choices: Glassdoor, IndeedEasyApply, Internet - Job Boards/Search "
-        "Engines, irishjobs, LinkedIn, Monster, ZipRecruiter"
-    ) in source["error"]
+    assert "'Job Boards' opens more choices: irishjobs, Monster, B1, B2, B3, B4" in source["error"]
     # The menu was closed again, so the questions under it still took their answers.
     assert [r["label"] for r in form.fill_report if not r["ok"]] == ["How Did You Hear About Us?"]
 

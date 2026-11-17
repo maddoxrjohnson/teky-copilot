@@ -827,6 +827,7 @@
 
       async function start() {
         state.config = await api("config");
+        if (state.config.source_boards.length) QUESTIONS[1][0].more["Job Boards"] = state.config.source_boards;
         STEPS[5] = state.config.review_title;
         const activate = location.pathname.match(/\/activate\/([^/]+)$/);
         if (activate) return renderActivate(activate[1]);

@@ -298,9 +298,19 @@ def _as_taken(answers: Sequence[Answer], report: FillReport) -> list[Answer]:
 
 
 def _taken(answer: Answer, went: str | list[str] | None) -> Answer:
-    if not (isinstance(answer.value, str) and isinstance(went, str) and PATH in answer.value):
+    if not (isinstance(answer.value, str) and isinstance(went, str)):
         return answer
     saved, path = answer.value.split(PATH), went.split(PATH)
+    if len(path) > len(saved) and path[: len(saved)] == saved:
+        # The saved choice opened a list of its own: the source rule's pick came from it, or
+        # its "Other" row where it lists none of those.
+        why = (
+            "its Other row" if path[-1].lower().startswith("other") else "as the source rule picks"
+        )
+        rationale = f"{saved[-1]!r} opens more choices here; {went}, {why}"
+        return answer.model_copy(update={"value": went, "rationale": rationale})
+    if PATH not in answer.value:
+        return answer
     # The first step is matched loosely against the options read; only a later one is swapped.
     at = next((i for i in range(1, min(len(saved), len(path))) if saved[i] != path[i]), 0)
     if not at:

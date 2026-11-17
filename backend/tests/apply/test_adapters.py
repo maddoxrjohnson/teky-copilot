@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 import time
 from collections.abc import Awaitable, Callable
@@ -1327,13 +1328,19 @@ async def test_a_menu_row_labelled_with_spaces_around_it_is_found(page: Page) ->
     assert (await boards.inner_text()).strip() == "Job Boards"
 
 
-# A list drawn four rows at a time, the way Workday draws a long one; "Job Boards" opens another.
-VIRTUAL_MENU = """<div id=menu role=listbox style="height:100px;overflow-y:auto;position:relative">
-<div id=spacer></div></div><script>
+def virtual_menu(lists: dict[str, list[str]], delay_ms: int = 0) -> str:
+    """A list drawn four rows at a time, the way Workday draws a long one; a choice named in
+    `lists` by its path opens that list, drawn `delay_ms` after the click."""
+    return VIRTUAL_MENU_JS.replace("LISTS", json.dumps(lists)).replace("DELAY", str(delay_ms))
+
+
+VIRTUAL_MENU_JS = """<div id=menu role=listbox
+style="height:100px;overflow-y:auto;position:relative"><div id=spacer></div></div><script>
 const menu = document.getElementById("menu");
-const lists = {top: ["Advertising", "Job Boards"], "Job Boards": ["Indeed", "A1", "A2", "A3",
-  "A4", "A5", "A6", "A7"]};
+const lists = LISTS;
 let items = lists.top;
+let path = "";
+const at = (o) => (path ? `${path} > ${o}` : o);
 const draw = () => {
   menu.querySelectorAll("[role=option]").forEach((row) => row.remove());
   document.getElementById("spacer").style.height = `${items.length * 25}px`;
@@ -1344,10 +1351,11 @@ const draw = () => {
     row.setAttribute("aria-label", `${o} not checked`);
     row.style.cssText = `position:absolute;top:${(first + i) * 25}px;height:25px`;
     row.innerHTML = `<div data-automation-label="${o}">${o}</div>` +
-      (lists[o] ? '<span class="wd-icon-chevron-right-small"></span>' : "");
+      (lists[at(o)] ? '<span class="wd-icon-chevron-right-small"></span>' : "");
     row.addEventListener("click", () => {
-      if (lists[o]) { items = lists[o]; menu.scrollTop = 0; draw(); }
-      else menu.dataset.picked = o;
+      const key = at(o);
+      if (!lists[key]) menu.dataset.picked = o;
+      else setTimeout(() => { path = key; items = lists[key]; menu.scrollTop = 0; draw(); }, DELAY);
     });
     menu.append(row);
   });
@@ -1355,6 +1363,8 @@ const draw = () => {
 menu.addEventListener("scroll", draw);
 draw();
 </script>"""
+BOARDS = ["Indeed", "A1", "A2", "A3", "A4", "A5", "A6", "A7"]
+VIRTUAL_MENU = virtual_menu({"top": ["Advertising", "Job Boards"], "Job Boards": BOARDS})
 
 
 async def test_a_fallback_at_the_top_of_a_list_drawn_in_part_is_found(page: Page) -> None:
@@ -1378,3 +1388,120 @@ async def test_a_missing_step_with_nothing_to_fall_back_on_is_named(page: Page) 
     with pytest.raises(FillError, match="'ClearanceJobs' isn't under 'Job Boards'"):
         await adapter._walk(page.locator("#menu"), "Job Boards > ClearanceJobs")
     assert asyncio.get_running_loop().time() - started < 10
+
+
+async def test_a_last_step_that_opens_more_takes_one_of_the_fallbacks(page: Page) -> None:
+    await page.set_content(VIRTUAL_MENU)
+    adapter = GenericAdapter()
+    adapter.settle_ms = 300
+    menu = page.locator("#menu")
+
+    taken = await adapter._walk(menu, "Job Boards", ["LinkedIn", "Indeed"])
+
+    assert taken == "Job Boards > Indeed"
+    assert await menu.get_attribute("data-picked") == "Indeed"
+
+
+async def test_a_last_step_that_opens_more_is_named_where_nothing_falls_back(page: Page) -> None:
+    await page.set_content(VIRTUAL_MENU)
+    adapter = GenericAdapter()
+    adapter.settle_ms = 300
+
+    with pytest.raises(
+        FillError, match="'Job Boards' opens more choices: Indeed, A1, A2, A3, A4, A5, A6, A7;"
+    ):
+        await adapter._walk(page.locator("#menu"), "Job Boards")
+
+
+async def test_a_sub_list_of_only_other_rows_takes_the_other_one(page: Page) -> None:
+    # PwC's Social Media lists "Other social media channel" and no LinkedIn.
+    await page.set_content(
+        virtual_menu(
+            {
+                "top": ["Advertising", "Job Boards"],
+                "Job Boards": ["Facebook", "Tik Tok", "Other social media channel"],
+            }
+        )
+    )
+    adapter = GenericAdapter()
+    adapter.settle_ms = 300
+    menu = page.locator("#menu")
+
+    taken = await adapter._walk(menu, "Job Boards", ["LinkedIn", "Indeed"])
+
+    assert taken == "Job Boards > Other social media channel"
+    assert await menu.get_attribute("data-picked") == "Other social media channel"
+
+
+async def test_a_step_below_the_rows_first_drawn_is_still_clicked(page: Page) -> None:
+    # Maxar's "Social Media" is last of six, out of view until the list is scrolled.
+    top = ["Advertising", "B1", "B2", "B3", "B4", "B5", "Job Boards"]
+    await page.set_content(virtual_menu({"top": top, "Job Boards": BOARDS}))
+    adapter = GenericAdapter()
+    adapter.settle_ms = 300
+    menu = page.locator("#menu")
+
+    taken = await adapter._walk(menu, "Job Boards", ["LinkedIn", "Indeed"])
+
+    assert taken == "Job Boards > Indeed"
+    assert await menu.get_attribute("data-picked") == "Indeed"
+
+
+async def test_a_step_named_like_the_one_above_waits_for_its_own_list(page: Page) -> None:
+    # Nasdaq's "LinkedIn > LinkedIn", with the second list drawn a moment after the click.
+    lists = {"top": ["Advertising", "LinkedIn"], "LinkedIn": ["Facebook", "LinkedIn"]}
+    await page.set_content(virtual_menu(lists, delay_ms=250))
+    adapter = GenericAdapter()
+    adapter.settle_ms = 1000
+    menu = page.locator("#menu")
+
+    taken = await adapter._walk(menu, "LinkedIn > LinkedIn")
+
+    assert taken == "LinkedIn > LinkedIn"
+    assert await menu.get_attribute("data-picked") == "LinkedIn"
+
+
+async def test_a_list_drawn_late_under_a_last_step_takes_a_fallback(page: Page) -> None:
+    lists = {"top": ["Advertising", "Job Boards"], "Job Boards": BOARDS}
+    await page.set_content(virtual_menu(lists, delay_ms=250))
+    adapter = GenericAdapter()
+    adapter.settle_ms = 1000
+    menu = page.locator("#menu")
+
+    taken = await adapter._walk(menu, "Job Boards", ["LinkedIn", "Indeed"])
+
+    assert taken == "Job Boards > Indeed"
+    assert await menu.get_attribute("data-picked") == "Indeed"
+
+
+async def test_a_fallback_that_opens_more_goes_on_down(page: Page) -> None:
+    lists = {
+        "top": ["Advertising", "Job Boards"],
+        "Job Boards": ["A1", "Indeed"],
+        "Job Boards > Indeed": ["Indeed Apply", "Other"],
+    }
+    await page.set_content(virtual_menu(lists))
+    adapter = GenericAdapter()
+    adapter.settle_ms = 300
+    menu = page.locator("#menu")
+
+    taken = await adapter._walk(menu, "Job Boards", ["LinkedIn", "Indeed"])
+
+    assert taken == "Job Boards > Indeed > Other"
+    assert await menu.get_attribute("data-picked") == "Other"
+
+
+async def test_fallbacks_that_still_open_more_lists_are_named(page: Page) -> None:
+    lists = {
+        "top": ["Job Boards"],
+        "Job Boards": ["Indeed"],
+        "Job Boards > Indeed": ["Indeed"],
+        "Job Boards > Indeed > Indeed": ["Indeed"],
+        "Job Boards > Indeed > Indeed > Indeed": ["Indeed"],
+    }
+    await page.set_content(virtual_menu(lists))
+    adapter = GenericAdapter()
+    adapter.settle_ms = 300
+
+    with pytest.raises(FillError, match="'Indeed' opens more choices"):
+        await adapter._walk(page.locator("#menu"), "Job Boards", ["Indeed"])
