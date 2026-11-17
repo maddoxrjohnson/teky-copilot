@@ -1,0 +1,117 @@
+<!DOCTYPE html><html lang="en" style="background-color:#ffffff"><head>
+        <title>You have been blocked</title>
+
+
+
+
+
+
+
+
+
+
+<style>
+    /* General font handling */
+    *, *::before, *::after
+    {
+        font-family : Roboto, Verdana, Arial;
+        font-weight : 400;
+        color       : #000000;
+    }
+        .captcha__contact__submit
+        {
+            background-color : #60B678 !important;
+        }
+
+        .captcha__contact__submit
+        {
+            color : #FFFFFF !important;
+        }
+
+
+</style>
+
+    </head>
+    <body class="dd-response-page--hard-block" data-dd-response-page="hard-block">
+        <div id="captcha-container" class="captcha" data-dd-captcha-container="">
+            <div class="captcha__header" data-dd-captcha-header="">
+    <div class="captcha__header__container" data-dd-captcha-header-container="">
+        <div class="captcha__header__logo-wrapper" data-dd-captcha-header-logo-wrapper="">
+                <img class="captcha__header__logo" alt="SmartRecruiters logo" data-dd-captcha-header-logo="">
+        </div>
+    </div>
+</div>
+
+            <div class="captcha__human" data-dd-captcha-human="">
+    <div data-dd-captcha-human-container="" class="captcha__human__container" style="min-height: 205px;">
+        <p data-dd-captcha-human-title="" class="captcha__human__title no-margin">
+            Access is temporarily restricted
+        </p>
+    </div>
+</div>
+
+            <div class="captcha__robot" data-dd-captcha-robot="">
+    <div class="captcha__robot__container" data-dd-captcha-robot-container="">
+        <div class="captcha__robot__warning" data-dd-captcha-robot-warning="">
+            <p class="captcha__robot__warning__why">
+We detected unusual activity from your device or network.
+</p>
+<p class="captcha__robot__warning__explain">Reasons may include:</p>
+<ul>
+<li> Rapid taps or clicks</li>
+<li> JavaScript disabled or not working</li>
+<li> Automated (bot) activity on your network (IP 203.0.113.7)</li>
+<li> Use of developer or inspection tools</li>
+</ul>
+        </div>
+        <div class="captcha__robot__contact_support" data-dd-captcha-robot-contact-support="">
+            <p class="captcha__robot__contact_support_desc no-margin" data-dd-captcha-robot-contact-support-desc="">
+            Need help?
+                <button type="button" id="show-human-auth" class="captcha__contact_support__submit" aria-expanded="false" aria-controls="human-contact-form-wrapper" data-dd-captchacontact-support-submit="">
+                Submit feedback.
+            </button>
+            </p>
+            <p id="show-human-requestId" class="captcha__robot__contact_support_request_id" data-dd-request-id="">ID: 00000000-0000-0000-0000-000000000000</p>
+        </div>
+        <div id="human-contact-form-wrapper" class="captcha__contact_support hidden not-displayed" data-dd-captcha-contact-support="">
+    <form id="human-contact-form" class="captcha__contact_form" method="post" data-dd-captcha-contact-form="" action="/contact-human">
+        <input data-dd-input-document-referer="" type="hidden" id="document_referer" class="captcha__contact_form_input" name="document_referer" value="" style="">
+        <input data-dd-input-captcha-hash="" type="hidden" id="captcha_hash" class="captcha__contact_form_input" name="captcha_hash" value="" style="">
+        <input data-dd-input-tpl-version="" type="hidden" id="tpl_version" class="captcha__contact_form_input" name="tpl_version" value="" style="">
+        <input data-dd-input-captcha-request-id="" type="hidden" id="captcha_request_id" class="captcha__contact_form_input" name="captcha_request_id" value="" style="">
+        <input data-dd-input-user-env="" type="hidden" id="user_env" class="captcha__contact_form_input" name="user_env" value="" style="">
+            <input data-dd-input-dm="" type="hidden" id="dm" class="captcha__contact_form_input" name="dm" value="" style="">
+        <fieldset class="captcha_contact__radio-container" data-dd-captcha-contact-radio-container="">
+            <legend data-dd-contactlabel="" class="contact__label visually-hidden">Reason for contacting us (required):</legend>
+            <input class="captcha__contact_form_input" data-dd-input-human-reason="" name="human-reason" type="hidden" value="" style="">
+        <div class="captcha__contact__input-container" data-dd-captcha-contact-input-container="">
+            <textarea data-dd-captcha-contact-input="" rows="4" id="human-comment" name="human-comment" class="captcha__contact__input" placeholder="Comment" title="Comment " style=""></textarea>
+        </div>
+
+        </fieldset>
+
+        <button id="human-contact-form-submit" type="submit" class="captcha__contact__submit" data-dd-captcha-contact-submit="">
+            Send
+        </button>
+        <img data-dd-captcha-humanloader="" id="human-contact-form-loader" class="captcha__human__loader" alt="Loading..." style="display: none" loading="lazy">
+    </form>
+    <div data-dd-human-contact-form-submit-success="" id="human-contact-form-submit-success" class="captcha__contact_support_success" style="display: none" role="status"><p class="no-margin">Your message has been sent.</p></div>
+    <div data-dd-human-contact-form-submit-failure="" id="human-contact-form-submit-failure" class="captcha__contact_support_failure" style="display: none" role="alert"><p class="no-margin">An error has occurred...</p></div>
+</div>
+
+    </div>
+</div>
+
+                <div class="captcha__footer" data-dd-captcha-footer="">
+    <div class="captcha__footer__container" data-dd-captcha-footer-container="">
+    </div>
+</div>
+
+        </div>
+
+
+
+
+
+
+</body></html>

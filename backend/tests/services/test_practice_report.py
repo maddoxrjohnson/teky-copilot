@@ -44,6 +44,7 @@ WHEN = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
         ("required_unanswered", "I affirm the above is true: no answer", "", Kind.PERSONAL),
         ("required_unanswered", "Are you bound by an NDA?: no answer", "", Kind.PERSONAL),
         ("page", "recaptcha challenge", "", Kind.POLICY),
+        ("page", "datadome challenge", "", Kind.POLICY),
         ("page", "the form wants a login or a new account", "", Kind.POLICY),
         ("page", "workday requires an account", "", Kind.POLICY),
         ("no_link", NO_COMPANY_LINK, "", Kind.LINK_MISS),

@@ -152,6 +152,8 @@ async def test_page_signals(page: Page, ats: MockATS, name: str, expected: PageS
         ),
         ('<div class="g-recaptcha" data-size="invisible"></div>', None),
         ('<div class="g-recaptcha" style="display: none"></div>', None),
+        # Cloudflare's hidden response input on a real form is an invisible Turnstile.
+        ('<input type="hidden" name="cf-turnstile-response">', None),
     ],
 )
 async def test_only_solvable_captchas_count(page: Page, html: str, captcha: str | None) -> None:

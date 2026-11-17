@@ -65,7 +65,7 @@ POLICY_WORDS = tuple(
         "refusing to contact",
     )
 )
-CAPTCHA = re.compile(r"captcha|turnstile")
+CAPTCHA = re.compile(r"captcha|turnstile|datadome")
 PERSONAL_WORDS = (
     "disability",
     "disabled",

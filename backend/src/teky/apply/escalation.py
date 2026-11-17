@@ -51,10 +51,20 @@ _SIGNALS_JS = """() => {
     ["recaptcha", ".g-recaptcha, iframe[src*='recaptcha'], iframe[title*='reCAPTCHA']"],
     ["hcaptcha", ".h-captcha, iframe[src*='hcaptcha']"],
     ["turnstile", ".cf-turnstile, iframe[src*='challenges.cloudflare.com']"],
+    ["datadome", "iframe[src*='captcha-delivery.com'], iframe[title*='DataDome' i]"],
   ];
-  const captcha =
+  let captcha =
     kinds.find(([, selector]) => [...document.querySelectorAll(selector)].some(solvable))?.[0] ??
     null;
+  // Cloudflare's own bot-check page draws its widget in a closed shadow root, leaving only the
+  // hidden response input. On a real form that input is an invisible Turnstile and doesn't count.
+  if (
+    !captcha &&
+    document.querySelector("input[name=cf-turnstile-response]") &&
+    ![...document.querySelectorAll("input:not([type=hidden]), select, textarea")].some(shown)
+  ) {
+    captcha = "turnstile";
+  }
 
   const visible = (selector) => [...document.querySelectorAll(selector)].filter(shown);
   const words = visible("button, a, h1, h2, h3, [role=button], input[type=submit]")

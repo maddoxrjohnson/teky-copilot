@@ -542,6 +542,22 @@ async def test_blockers(
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize(
+    ("name", "blockers"),
+    [
+        ("cloudflare-challenge", ["turnstile challenge"]),
+        ("datadome-block", ["datadome challenge"]),
+    ],
+)
+async def test_bot_check_pages_are_a_captcha_stop(
+    page: Page, ats: MockATS, name: str, blockers: list[str]
+) -> None:
+    await page.goto(ats.capture_pages(name)[0])
+    await page.wait_for_load_state("load")
+    assert await GenericAdapter().detect_blockers(page) == blockers
+
+
+@pytest.mark.browser
 async def test_workday_markup_on_a_workday_host_needs_an_account(page: Page) -> None:
     async def tenant(route: Route) -> None:
         await route.fulfill(content_type="text/html", body=(PAGES / "login_wall.html").read_text())
