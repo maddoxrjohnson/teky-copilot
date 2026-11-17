@@ -31,7 +31,7 @@ from teky.apply.browser import application_session
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField, extract_fields
 from teky.apply.profile import Profile
-from teky.apply.sheet import Answer, Documents, FileRef, JobContext
+from teky.apply.sheet import Answer, Documents, FileRef, JobContext, Source
 from teky.resume.models import MasterResume
 from tests.apply.mock_ats import CAPTURES, LOCAL, PAGES, MockATS
 from tests.fakes import no_pause
@@ -582,6 +582,101 @@ async def test_workday_field_of_study_on_a_flat_list_is_a_select_input(
     await page.goto(ats.capture_pages("workday-field-of-study-flat-list")[0])
     study = page.locator("#education-4--fieldOfStudy")
     assert await study.and_(page.locator("[data-uxi-widget-type=selectinput]")).count() == 1
+
+
+SAVED_SOURCE = "Job Boards > Internet - Job Boards/Search Engines"
+
+
+async def _fill_covered_source(
+    page: Page,
+    ats: MockATS,
+    *,
+    exact: bool = False,
+    pill: str | None = None,
+    saved: str = SAVED_SOURCE,
+    by: Source = "profile",
+) -> FieldFill:
+    await page.goto(ats.capture_pages("workday-source-already-chosen")[0])
+    adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=2_000)
+    fields = await adapter.fields(page)
+    source = next(f for f in fields if f.key.endswith("#source--source"))
+    assert (source.options, source.current_value) == ([], ["Indeed"])
+    if pill:
+        await page.evaluate(
+            """pill => document
+                .querySelectorAll('[aria-label^="Indeed,"], [data-automation-label="Indeed"]')
+                .forEach(e => {
+                    if (e.hasAttribute('aria-label'))
+                        e.setAttribute('aria-label', `${pill}, press delete to clear value.`);
+                    else {
+                        e.setAttribute('data-automation-label', pill);
+                        e.textContent = pill;
+                    }
+                })""",
+            pill,
+        )
+    report = await adapter.fill(
+        page,
+        [Answer(field_key=source.key, value=saved, source=by, confidence=0.95)],
+        Documents(),
+        fields=fields,
+        exact=exact,
+    )
+    return next(f for f in report.fields if f.field_key == source.key)
+
+
+@pytest.mark.browser
+async def test_workday_keeps_the_source_pill_the_source_rule_picked_on_an_earlier_run(
+    page: Page, ats: MockATS
+) -> None:
+    filled = await _fill_covered_source(page, ats)
+    assert filled.ok, filled.error
+    assert (filled.expected, filled.actual) == ("Indeed", ["Indeed"])
+
+
+@pytest.mark.browser
+async def test_an_exact_refill_does_not_accept_a_different_source_pill(
+    page: Page, ats: MockATS
+) -> None:
+    _not_kept(await _fill_covered_source(page, ats, exact=True))
+
+
+def _not_kept(filled: FieldFill) -> None:
+    assert not filled.ok
+    assert "no suggestions" in (filled.error or "")
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("pill", ["LinkedIn Social Post", "Other social media channel"])
+async def test_workday_keeps_a_source_pill_the_rule_picks_by_its_wording(
+    page: Page, ats: MockATS, pill: str
+) -> None:
+    filled = await _fill_covered_source(page, ats, pill=pill)
+    assert filled.ok, filled.error
+    assert (filled.expected, filled.actual) == (pill, [pill])
+
+
+@pytest.mark.browser
+async def test_workday_does_not_keep_a_source_pill_the_rule_would_not_pick(
+    page: Page, ats: MockATS
+) -> None:
+    filled = await _fill_covered_source(page, ats, pill="Career Fair")
+    _not_kept(filled)
+    assert filled.actual == ["Career Fair"]
+
+
+@pytest.mark.browser
+async def test_workday_keeps_a_source_pill_only_for_a_saved_menu_path(
+    page: Page, ats: MockATS
+) -> None:
+    _not_kept(await _fill_covered_source(page, ats, saved="Company careers page"))
+
+
+@pytest.mark.browser
+async def test_workday_does_not_keep_a_source_pill_over_his_own_answer(
+    page: Page, ats: MockATS
+) -> None:
+    _not_kept(await _fill_covered_source(page, ats, by="human"))
 
 
 @pytest.mark.browser

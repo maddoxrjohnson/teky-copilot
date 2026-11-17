@@ -43,6 +43,7 @@ from teky.services.applying import (
     get_prepared,
     submit_application,
 )
+from teky.services.applying.filling import _taken
 from teky.services.copilot import send_to_chrome, take_back_from_chrome
 from teky.services.workflow import resolve_review
 from tests.factories import events_for, reviews_for
@@ -1046,6 +1047,33 @@ async def test_a_window_that_wont_open_isnt_recorded_as_handed_off(harness: Harn
     kinds = await harness.event_kinds(app)
     assert "handoff_failed" in kinds
     assert "handed_off" not in kinds
+
+
+def _taken_from(saved: str, went: str) -> Answer:
+    return _taken(Answer(field_key="k", value=saved, source="profile", confidence=0.9), went)
+
+
+def test_a_saved_source_path_gives_way_to_the_pill_the_menu_already_held() -> None:
+    taken = _taken_from("Job Boards > Internet - Job Boards/Search Engines", "Indeed")
+    assert taken.value == "Indeed"
+    assert taken.rationale == (
+        "the menu holds 'Indeed' here, not 'Job Boards > Internet - Job Boards/Search Engines'"
+    )
+
+
+@pytest.mark.parametrize(
+    ("saved", "went", "value"),
+    [
+        ("Job Boards > ClearanceJobs", "Job Boards > LinkedIn", "Job Boards > LinkedIn"),
+        ("Job Boards > LinkedIn", "Job Boards > LinkedIn", "Job Boards > LinkedIn"),
+        ("Job Boards > LinkedIn", "linkedin", "Job Boards > LinkedIn"),
+        ("Company careers page", "Indeed", "Company careers page"),
+    ],
+)
+def test_a_saved_source_path_the_page_took_as_it_is_or_swapped_for_a_sibling(
+    saved: str, went: str, value: str
+) -> None:
+    assert _taken_from(saved, went).value == value
 
 
 async def test_a_form_taken_back_from_chrome_can_be_finished_in_a_window(

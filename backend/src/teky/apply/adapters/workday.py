@@ -55,7 +55,7 @@ from teky.apply.adapters.workday_sign_in import (
     WorkdaySignIn,
     tenant_key,
 )
-from teky.apply.answers.source import asks_source
+from teky.apply.answers.source import FALLBACK_SOURCES, asks_source
 from teky.apply.entries import major_aliases
 from teky.apply.escalation import CONFIRMATION, read_signals
 from teky.apply.form import FormField, clean, close_menus, extract_fields
@@ -268,6 +268,13 @@ def _date_text(value: str, parts: Sequence[str]) -> str:
     if any(p is None for p in out):
         raise FillError(f"{value!r} has no day for Workday's day box")
     return "/".join(p for p in out if p)
+
+
+def _is_rule_pick(pill: str, saved: str) -> bool:
+    """A source pill the rule itself would pick: the saved path's last step, a fallback name,
+    or the "Other" row it falls back to where the menu lists none of those."""
+    names = [saved.rsplit(PATH, 1)[-1], *FALLBACK_SOURCES, "Other"]
+    return pick_option([pill], names) is not None
 
 
 @dataclass
@@ -543,6 +550,23 @@ class WorkdayAdapter(WorkdaySignIn):
             picked = await self._pick_from_popup(page, field, answer.value, current, exact=exact)
             if picked is not None:
                 return picked
+        if (
+            field.kind == "combobox"
+            and not field.options
+            and isinstance(answer.value, str)
+            # Only a saved menu path the rule walked, never his own answer.
+            and PATH in answer.value
+            and answer.source != "human"
+            and isinstance(current, list)
+            and len(current) == 1
+            # A covered pill leaves no options, which asks_source takes for a search box.
+            and asks_source(field.model_copy(update={"options": current}))
+            and not exact
+            and _is_rule_pick(current[0], answer.value)
+        ):
+            # The pill covers the search box, so the menu can't be read or searched; it is
+            # the source rule's own pick from an earlier run.
+            return clean(current[0])
         return await super()._fill_one(page, field, answer, files, current, exact=exact)
 
     async def _pick_from_popup(

@@ -311,17 +311,23 @@ def _taken(answer: Answer, went: str | list[str] | None) -> Answer:
         rationale = f"{saved[-1]!r} opens more choices here; {went}, {why}"
         return answer.model_copy(update={"value": went, "rationale": rationale})
     if PATH not in answer.value:
-        if norm(went) in {norm(a) for a in major_aliases(answer.value)}:
-            rationale = f"{answer.value!r} isn't in this list; its family name, {went}"
-            return answer.model_copy(update={"value": went, "rationale": rationale})
-        return answer
-    # The first step is matched loosely against the options read; only a later one is swapped.
-    at = next((i for i in range(1, min(len(saved), len(path))) if saved[i] != path[i]), 0)
-    if not at:
-        return answer
-    rationale = (
-        f"{saved[at]!r} isn't under {path[at - 1]!r} here; {path[at]}, as the source rule picks"
-    )
+        if norm(went) not in {norm(a) for a in major_aliases(answer.value)}:
+            return answer
+        rationale = f"{answer.value!r} isn't in this list; its family name, {went}"
+    elif PATH not in went:
+        if norm(went) == norm(saved[-1]):
+            return answer
+        # The menu took a plain choice for the saved path, like a Workday source pill kept from
+        # an earlier run, which the exact refill must find as it is.
+        rationale = f"the menu holds {went!r} here, not {answer.value!r}"
+    else:
+        # The first step is matched loosely against the options read; only a later one is swapped.
+        at = next((i for i in range(1, min(len(saved), len(path))) if saved[i] != path[i]), 0)
+        if not at:
+            return answer
+        rationale = (
+            f"{saved[at]!r} isn't under {path[at - 1]!r} here; {path[at]}, as the source rule picks"
+        )
     return answer.model_copy(update={"value": went, "rationale": rationale})
 
 
