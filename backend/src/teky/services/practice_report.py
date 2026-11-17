@@ -4,12 +4,13 @@ what stopped the rest, grouped so the same failure on different jobs is one line
 import json
 import re
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 from sqlalchemy import select
@@ -19,6 +20,7 @@ from teky.apply.adapters import POSTING_CLOSED, WORKDAY_ACCOUNT, adapter_for
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED
 from teky.apply.adapters.ibm import CODE_MISSING, GOOGLE_SIGN_IN
 from teky.apply.adapters.icims import ICIMS_SIGN_IN
+from teky.apply.adapters.workday import STEP_SEPARATOR
 from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
 from teky.apply.browser import artifacts_for
 from teky.db.models import Application, Event, Job, PreparedForm
@@ -136,6 +138,7 @@ class RawStop:
     code: str
     detail: str
     label: str = ""
+    field_key: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +152,16 @@ class PracticeApp:
     stops: tuple[RawStop, ...] = ()
     # When its latest fill happened, as a string that sorts by time; empty if none.
     last_fill: str = ""
+    # The steps of a multi-step form its latest fill read, in order; empty when the form
+    # doesn't record them.
+    steps: tuple[str, ...] = ()
+    # The latest fill read a form, rather than crashing or stopping at a wall before one.
+    reached: bool = False
+
+    @property
+    def stop_count(self) -> int:
+        """Distinct fields (or page problems) left for a person."""
+        return len({s.field_key or _split(s)[0] or s.detail for s in self.stops})
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,10 +201,19 @@ class Report:
     clusters: list[Cluster]
     # The newest fill of any practice application: what tells a new practice run from a re-report.
     last_fill: str = ""
+    # Depth: how far fills get even when they don't reach Review.
+    # Medians over the applications whose latest fill reached a form.
+    median_stops: float = 0
+    median_stops_by_ats: dict[str, float] = field(default_factory=dict)
+    past_first_page: int = 0
+    before_form: int = 0
+    # How many applications got no further than each step.
+    furthest_steps: dict[str, int] = field(default_factory=dict)
 
 
 def build_report(apps: Sequence[PracticeApp], *, open_jobs: int, copilot_only: int) -> Report:
     tallies: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    stop_counts: dict[str, list[int]] = defaultdict(list)
     clusters: dict[tuple[str, str, str], Cluster] = {}
     for app in apps:
         if not app.tried:
@@ -199,6 +221,8 @@ def build_report(apps: Sequence[PracticeApp], *, open_jobs: int, copilot_only: i
         tally = tallies[app.adapter]
         tally[0] += app.filled
         tally[1] += 1
+        if app.reached:
+            stop_counts[app.adapter].append(app.stop_count)
         for stop in app.stops:
             label, reason = _split(stop)
             key = (app.adapter, reason, label)
@@ -210,6 +234,8 @@ def build_report(apps: Sequence[PracticeApp], *, open_jobs: int, copilot_only: i
             if app.id not in cluster.application_ids:
                 cluster.application_ids.append(app.id)
     ordered = sorted(clusters.values(), key=lambda c: (-c.count, c.adapter, c.reason, c.label))
+    tried = [a for a in apps if a.tried]
+    on_form = [a.stop_count for a in tried if a.reached]
     by_kind = {k.value: 0 for k in Kind}
     for cluster in ordered:
         by_kind[cluster.kind.value] += cluster.count
@@ -221,6 +247,11 @@ def build_report(apps: Sequence[PracticeApp], *, open_jobs: int, copilot_only: i
         stops_by_kind=by_kind,
         clusters=ordered,
         last_fill=max((a.last_fill for a in apps), default=""),
+        median_stops=median(on_form) if on_form else 0,
+        median_stops_by_ats={ats: median(n) for ats, n in sorted(stop_counts.items())},
+        past_first_page=sum(len(a.steps) > 1 for a in tried),
+        before_form=sum(not a.reached for a in tried),
+        furthest_steps=dict(Counter(a.steps[-1] for a in tried if a.steps).most_common()),
     )
 
 
@@ -265,19 +296,24 @@ async def collect(session: AsyncSession) -> tuple[list[PracticeApp], int, int]:
     ):
         latest[event.entity_id] = event
     forms = {
-        app_id: (adapter, fields)
-        for app_id, adapter, fields in await session.execute(
-            select(PreparedForm.application_id, PreparedForm.adapter, PreparedForm.fields).where(
-                PreparedForm.application_id.in_(ids)
-            )
+        form.application_id: form
+        for form in await session.scalars(
+            select(PreparedForm).where(PreparedForm.application_id.in_(ids))
         )
     }
     apps = []
     for app_id, status, failure, url in rows:
+        form = forms.get(app_id)
         # One namespace for every stop: the adapter the form was filled with, or the one that
         # handles its link (a pure lookup on the URL).
-        adapter, fields = forms.get(app_id, (adapter_for(url).name, []))
-        apps.append(_app(app_id, adapter, status, failure, event=latest.get(app_id), fields=fields))
+        adapter = form.adapter if form else adapter_for(url).name
+        fields = form.fields if form else []
+        read = _read_this_run(form) if form else []
+        apps.append(
+            _app(
+                app_id, adapter, status, failure, event=latest.get(app_id), fields=fields, read=read
+            )
+        )
     jobs = list(await session.scalars(select(Job).where(Job.closed_at.is_(None))))
     return apps, len(jobs), sum(1 for j in jobs if not fillable(j))
 
@@ -290,6 +326,7 @@ def _app(
     *,
     event: Event | None,
     fields: list[dict[str, Any]],
+    read: list[dict[str, Any]],
 ) -> PracticeApp:
     if event is None:
         # No fill at all: tailoring gave up, or there was no company link to fill.
@@ -300,6 +337,7 @@ def _app(
     payload = event.payload
     fill = f"{event.created_at.astimezone(UTC):%Y-%m-%dT%H:%M:%S.%f}|{event.id}"
     if event.kind == "prepare_failed":
+        # The stored form, if any, is from an earlier fill.
         stop = RawStop("prepare_failed", str(payload.get("reason", "")))
         return PracticeApp(app_id, ats, True, False, (stop,), fill)
     labels = {f.get("key"): str(f.get("label", "")) for f in fields}
@@ -308,10 +346,29 @@ def _app(
             str(b.get("reason", "page")),
             str(b.get("detail", "")),
             labels.get(b.get("field_key"), ""),
+            str(b.get("field_key") or ""),
         )
         for b in payload.get("blockers", [])
     )
-    return PracticeApp(app_id, ats, True, not stops, stops, fill)
+    return PracticeApp(app_id, ats, True, not stops, stops, fill, _steps(read), bool(read))
+
+
+def _read_this_run(form: PreparedForm) -> list[dict[str, Any]]:
+    """The stored fields this fill read off the page: a person's earlier answers for pages it
+    never reached are stored too, but weren't filled."""
+    filled = {f.get("field_key") for f in form.fill_report}
+    carried = {
+        a.get("field_key")
+        for a in form.answers
+        if a.get("source") == "human" and a.get("field_key") not in filled
+    }
+    return [f for f in form.fields if f.get("key") not in carried]
+
+
+def _steps(fields: list[dict[str, Any]]) -> tuple[str, ...]:
+    # Workday keys each field by the step it was read on.
+    keys = (str(f.get("key", "")) for f in fields)
+    return tuple(dict.fromkeys(k.split(STEP_SEPARATOR, 1)[0] for k in keys if STEP_SEPARATOR in k))
 
 
 def _signed(n: int) -> str:
@@ -330,6 +387,25 @@ def _headline(report: Report, before: dict[str, Any] | None) -> str:
     return line
 
 
+def _depth(report: Report, before: dict[str, Any] | None) -> str:
+    prev = (before or {}).get("depth") or {}
+    # Numbers saved before the median left out apps that never reached a form don't compare.
+    if "median_stops_on_form" not in prev:
+        prev = {}
+
+    def change(n: int, key: str) -> str:
+        return f" ({_signed(n - prev[key])})" if prev else ""
+
+    median_stops = report.median_stops
+    was = f" (was {prev['median_stops_on_form']:g})" if prev else ""
+    return (
+        f"Depth: median {median_stops:g} stop{'' if median_stops == 1 else 's'} per app that "
+        f"reached a form{was}, {report.past_first_page} past their first page"
+        f"{change(report.past_first_page, 'past_first_page')}, {report.before_form} stopped "
+        f"before any form{change(report.before_form, 'stopped_before_form')}"
+    )
+
+
 def render(report: Report, before: dict[str, Any] | None, when: datetime) -> str:
     prev_ats = (before or {}).get("by_ats", {})
     prev_kinds = (before or {}).get("stops_by_kind", {})
@@ -337,6 +413,8 @@ def render(report: Report, before: dict[str, Any] | None, when: datetime) -> str
         "# Practice scoreboard",
         "",
         f"Report of {when:%Y-%m-%d %H:%M} UTC. " + _headline(report, before) + ".",
+        "",
+        _depth(report, before) + ".",
         "",
         "| System | Filled to Review | Rate | Since last |",
         "| --- | --- | --- | --- |",
@@ -357,6 +435,9 @@ def render(report: Report, before: dict[str, Any] | None, when: datetime) -> str
     for kind, n in report.stops_by_kind.items():
         change = _signed(n - prev_kinds[kind]) if kind in prev_kinds else "new"
         out.append(f"| {kind} | {n} | {change} |")
+    if report.furthest_steps:
+        out += ["", "| Furthest step | Apps |", "| --- | --- |"]
+        out += [f"| {step} | {n} |" for step, n in report.furthest_steps.items()]
     out += ["", "## Top clusters", "", "| Count | Kind | System | Reason | Field |"]
     out.append("| --- | --- | --- | --- | --- |")
     for c in report.clusters[:10]:
@@ -380,6 +461,13 @@ def _snapshot(report: Report, when: datetime) -> dict[str, Any]:
         "copilot_only": report.copilot_only,
         "stops_by_kind": report.stops_by_kind,
         "last_fill": report.last_fill,
+        "depth": {
+            "median_stops_on_form": report.median_stops,
+            "median_stops_on_form_by_ats": report.median_stops_by_ats,
+            "past_first_page": report.past_first_page,
+            "stopped_before_form": report.before_form,
+            "furthest_steps": report.furthest_steps,
+        },
     }
 
 
@@ -430,7 +518,7 @@ def write(report: Report, out_dir: Path, artifacts_dir: Path, when: datetime) ->
     numbers.write_text(json.dumps(scoreboard_json(report, when, before), indent=2) + "\n")
     backlog = backlog_json(report, artifacts_dir)
     (out_dir / "backlog.json").write_text(json.dumps(backlog, indent=2) + "\n")
-    lines = [_headline(report, before)]
+    lines = [_headline(report, before), _depth(report, before)]
     for c in report.clusters[:5]:
         lines.append(f"{c.count:>3}  {c.kind.value:<10}  {c.adapter}  {c.reason}  [{c.label}]")
     lines.append(f"Written to {out_dir}")

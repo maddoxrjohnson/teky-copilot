@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from teky.apply.adapters import POSTING_CLOSED, adapter_for
 from teky.apply.adapters.ibm import CODE_MISSING, GOOGLE_SIGN_IN
 from teky.apply.adapters.icims import ICIMS_SIGN_IN
+from teky.apply.adapters.workday import STEP_SEPARATOR
 from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
 from teky.db.models import Event, PreparedForm
 from teky.domain.applications import ApplicationStatus
@@ -108,9 +109,15 @@ def stop(code: str, detail: str, label: str = "") -> RawStop:
 
 
 def app(
-    ats: str, *stops: RawStop, tried: bool = True, filled: bool = False, fill: str = ""
+    ats: str,
+    *stops: RawStop,
+    tried: bool = True,
+    filled: bool = False,
+    fill: str = "",
+    steps: tuple[str, ...] = (),
+    reached: bool = True,
 ) -> PracticeApp:
-    return PracticeApp(uuid.uuid4(), ats, tried, filled, stops, fill)
+    return PracticeApp(uuid.uuid4(), ats, tried, filled, stops, fill, steps, reached)
 
 
 def test_the_same_failure_on_different_jobs_is_one_cluster() -> None:
@@ -288,6 +295,95 @@ def test_numbers_saved_before_baselines_existed_become_the_baseline(tmp_path: Pa
     assert "1 of 1 (100%), +50 pts, +0 filled, -1 tried since the last practice run" in again
 
 
+def test_depth_counts_each_apps_distinct_stops_and_the_steps_it_reached() -> None:
+    mismatch = stop("fill_mismatch", "Location: couldn't be filled in", "Location")
+    apps = [
+        app("lever", filled=True),
+        # The same field twice is one stop.
+        app("lever", mismatch, mismatch, stop("required_unanswered", "Pronouns: no answer")),
+        app("workday", stop("page", "something odd"), steps=("My Information",)),
+        app(
+            "workday",
+            stop("required_unanswered", "Visa: no answer"),
+            stop("required_unanswered", "Start date: no answer"),
+            stop("upload_failed", "the resume was refused", "Resume"),
+            steps=("My Information", "My Experience", "Application Questions"),
+        ),
+        app("workday", stop("page", "x"), tried=False, steps=("My Information", "My Experience")),
+        # Stopped before any form: left out of the median, counted on their own.
+        app("workday", stop("prepare_failed", "preparing the form failed: X"), reached=False),
+        app("generic", stop("page", "datadome challenge"), reached=False),
+    ]
+
+    report = pr.build_report(apps, open_jobs=0, copilot_only=0)
+
+    assert report.median_stops == 1.5
+    assert report.median_stops_by_ats == {"lever": 1, "workday": 2}
+    assert report.past_first_page == 1
+    assert report.before_form == 2
+    assert report.furthest_steps == {"My Information": 1, "Application Questions": 1}
+
+
+def test_fields_with_the_same_label_in_different_entries_are_separate_stops() -> None:
+    first = RawStop("required_unanswered", "Job Title: no answer", "Job Title", "WE 1 :: title")
+    second = RawStop("required_unanswered", "Job Title: no answer", "Job Title", "WE 2 :: title")
+
+    assert app("workday", first, second, first).stop_count == 2
+
+
+def test_a_report_shows_depth_since_the_last_practice_run(tmp_path: Path) -> None:
+    out, artifacts = tmp_path / "practice", tmp_path / "artifacts"
+    two = (stop("page", "a"), stop("page", "b"))
+    first = _report(
+        app("workday", *two, fill="1", steps=("My Information",)),
+        app("workday", *two, stop("page", "c"), fill="1", steps=("My Information",)),
+    )
+    summary = pr.write(first, out, artifacts, WHEN)
+    assert (
+        "Depth: median 2.5 stops per app that reached a form, 0 past their first page, "
+        "0 stopped before any form\n"
+    ) in summary
+
+    second = _report(
+        app("workday", stop("page", "a"), fill="2", steps=("My Information", "My Experience")),
+        app("workday", stop("page", "a"), fill="2", steps=("My Information",)),
+        app("workday", stop("prepare_failed", "x"), fill="2", reached=False),
+    )
+    summary = pr.write(second, out, artifacts, WHEN)
+
+    headline, depth = summary.splitlines()[:2]
+    assert headline.startswith("Filled automatically to Review: 0 of 3 (0%)")
+    assert depth == (
+        "Depth: median 1 stop per app that reached a form (was 2.5), 1 past their first page"
+        " (+1), 1 stopped before any form (+1)"
+    )
+    text = (out / "scoreboard.md").read_text()
+    assert depth in text
+    assert "| My Experience | 1 |" in text
+    saved = json.loads((out / "scoreboard.json").read_text())
+    assert saved["depth"]["median_stops_on_form_by_ats"] == {"workday": 1}
+    assert saved["depth"]["stopped_before_form"] == 1
+    assert saved["baseline"]["depth"]["median_stops_on_form"] == 2.5
+    assert isinstance(json.loads((out / "backlog.json").read_text()), list)
+
+
+def test_a_baseline_from_before_depth_shows_depth_without_a_change(tmp_path: Path) -> None:
+    out = tmp_path / "practice"
+    out.mkdir()
+    (out / "scoreboard.json").write_text(
+        json.dumps({"total": {"filled": 0, "tried": 1}, "by_ats": {}, "stops_by_kind": {}})
+    )
+    report = _report(app("lever", stop("page", "a"), fill="1"))
+
+    summary = pr.write(report, out, tmp_path / "artifacts", WHEN)
+
+    assert "since the last practice run" in summary
+    assert (
+        "Depth: median 1 stop per app that reached a form, 0 past their first page, "
+        "0 stopped before any form\n"
+    ) in summary
+
+
 def test_backlog_lists_clusters_with_their_traces(tmp_path: Path) -> None:
     a = app("lever", stop("page", "found no form to fill in"))
     b = app("lever", stop("page", "found no form to fill in"))
@@ -370,7 +466,7 @@ async def test_collect_reads_practice_runs_and_their_latest_fill(db: AsyncSessio
         True,
     )
     assert by_id[stuck.id].stops == (
-        RawStop("required_unanswered", "Q7: no answer", "Disability status"),
+        RawStop("required_unanswered", "Q7: no answer", "Disability status", "#q7"),
     )
     assert by_id[stuck.id].adapter == "ashby"
     assert by_id[waiting.id].tried is False
@@ -385,6 +481,78 @@ async def test_collect_reads_practice_runs_and_their_latest_fill(db: AsyncSessio
     assert report.last_fill == max(marks)
     [cluster] = report.clusters
     assert (cluster.kind, cluster.label) == (Kind.PERSONAL, "disability status")
+
+
+@pytest.mark.db
+async def test_collect_reads_the_steps_a_stepped_form_reached(db: AsyncSession) -> None:
+    job = await make_job(db)
+    a = await make_application(db, job, S.NEEDS_HUMAN, practice=True)
+    blocker = {"reason": "required_unanswered", "detail": "Visa: no answer", "field_key": "k3"}
+    _fill(db, a.id, "form_prepared", {"adapter": "workday", "blockers": [blocker]})
+    sep = STEP_SEPARATOR
+    db.add(
+        PreparedForm(
+            application_id=a.id,
+            adapter="workday",
+            form_url="https://x.test",
+            fields=[
+                {"key": f"My Information{sep}k1", "label": "First Name"},
+                {"key": f"My Information{sep}k2", "label": "Last Name"},
+                {"key": f"My Experience{sep}k4", "label": "Resume"},
+                {"key": f"Application Questions{sep}k3", "label": "Visa"},
+            ],
+            prepared_at=WHEN,
+        )
+    )
+    # A crash after an earlier form: that form's steps aren't this fill's.
+    b = await make_application(
+        db, await make_job(db, company="Other Co"), S.NEEDS_HUMAN, practice=True
+    )
+    _fill(db, b.id, "prepare_failed", {"reason": "preparing the form failed: X"})
+    db.add(
+        PreparedForm(
+            application_id=b.id,
+            adapter="workday",
+            form_url="https://x.test",
+            fields=[{"key": f"My Experience{sep}k1", "label": "Resume"}],
+            prepared_at=WHEN,
+        )
+    )
+    # Stopped on its first page; a person's earlier answer on a later page is carried along.
+    c = await make_application(
+        db, await make_job(db, company="Third Co"), S.NEEDS_HUMAN, practice=True
+    )
+    blocker = {"reason": "required_unanswered", "detail": "Phone: no answer", "field_key": "k2"}
+    _fill(db, c.id, "form_prepared", {"adapter": "workday", "blockers": [blocker]})
+    first, later = f"My Information{sep}k1", f"Application Questions{sep}k9"
+    db.add(
+        PreparedForm(
+            application_id=c.id,
+            adapter="workday",
+            form_url="https://x.test",
+            fields=[
+                {"key": first, "label": "First Name"},
+                {"key": f"My Information{sep}k2", "label": "Phone"},
+                {"key": later, "label": "Visa"},
+            ],
+            answers=[
+                {"field_key": first, "value": "Test", "source": "profile", "confidence": 1},
+                {"field_key": later, "value": "No", "source": "human", "confidence": 1},
+            ],
+            fill_report=[{"field_key": first, "label": "First Name", "expected": "Test"}],
+            prepared_at=WHEN,
+        )
+    )
+    await db.flush()
+
+    apps, _, _ = await pr.collect(db)
+
+    by_id = {x.id: x for x in apps}
+    assert by_id[a.id].steps == ("My Information", "My Experience", "Application Questions")
+    assert by_id[a.id].reached is True
+    assert by_id[b.id].steps == ()
+    assert by_id[b.id].reached is False
+    assert by_id[c.id].steps == ("My Information",)
 
 
 @pytest.mark.db
