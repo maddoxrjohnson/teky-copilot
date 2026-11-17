@@ -560,6 +560,19 @@ async def test_bot_check_pages_are_a_captcha_stop(
 
 
 @pytest.mark.browser
+async def test_workday_field_of_study_is_a_search_box_whose_popup_holds_only_categories(
+    page: Page, ats: MockATS
+) -> None:
+    await page.goto(ats.capture_pages("workday-field-of-study-categories")[0])
+    adapter = WorkdayAdapter()
+    fields = {f.key: f for f in await extract_fields(page)}
+    study, degree = fields["#education-48--fieldOfStudy"], fields["#education-48--degree"]
+    assert study.options == ["Partial List (First 500 Entries)", "All"]
+    assert await adapter._searches(page, study)
+    assert not await adapter._searches(page, degree)
+
+
+@pytest.mark.browser
 @pytest.mark.parametrize(
     ("status", "blockers"), [(404, [POSTING_CLOSED]), (410, [POSTING_CLOSED]), (200, [])]
 )

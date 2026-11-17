@@ -1,0 +1,148 @@
+{
+  "application_id": "29791c90-8e37-47e4-8c63-6de733afd9b0",
+  "status": "needs_human",
+  "apply_host": "boeing.wd1.myworkdayjobs.com",
+  "adapter": "workday",
+  "stops": [
+    "Field of Study: couldn't be filled in"
+  ],
+  "blockers": [
+    {
+      "detail": "Field of Study: couldn't be filled in",
+      "reason": "fill_mismatch",
+      "field_key": "My Experience :: #education-48--fieldOfStudy"
+    }
+  ],
+  "fields": [
+    {
+      "key": "My Experience :: #education-48--school",
+      "label": "School or University",
+      "kind": "combobox",
+      "required": true,
+      "options": [],
+      "section": "Education 1",
+      "help_text": "0 items selected",
+      "answer": "Northfield State University",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "Northfield State University",
+        "actual": [
+          "Northfield State University"
+        ],
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "My Experience :: #education-48--degree",
+      "label": "Degree",
+      "kind": "combobox",
+      "required": true,
+      "options": [
+        "Select One",
+        "None",
+        "Other",
+        "High School Diploma or Equivalent",
+        "Trade/Vocational or Equivalent",
+        "Higher National Certificate",
+        "Partial Associate's",
+        "Higher National Diploma",
+        "Associate's Degree or Equivalent",
+        "Partial Bachelor's",
+        "Bachelor's Degree or Equivalent",
+        "Partial Master's",
+        "Master's Degree or Equivalent",
+        "Partial Doctorate",
+        "Juris Doctor",
+        "Medical Doctorate",
+        "Doctorate Degree or Equivalent"
+      ],
+      "section": "Education 1",
+      "help_text": null,
+      "answer": "Bachelor's Degree or Equivalent",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "Bachelor's Degree or Equivalent",
+        "actual": "Bachelor's Degree or Equivalent",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "My Experience :: #education-48--fieldOfStudy",
+      "label": "Field of Study",
+      "kind": "combobox",
+      "required": false,
+      "options": [
+        "Partial List (First 500 Entries)",
+        "All"
+      ],
+      "section": "Education 1",
+      "help_text": "0 items selected",
+      "answer": "Computer Science",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "Computer Science",
+        "actual": null,
+        "ok": false,
+        "error": "Locator.click: Timeout 15000ms exceeded."
+      }
+    },
+    {
+      "key": "My Experience :: #education-48--gradeAverage",
+      "label": "Overall Result (GPA)",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": "Education 1",
+      "help_text": null,
+      "answer": null,
+      "source": null,
+      "unanswered": "the GPA is given only where it's required",
+      "fill": null
+    },
+    {
+      "key": "My Experience :: #education-48--firstYearAttended",
+      "label": "From",
+      "kind": "date",
+      "required": false,
+      "options": [],
+      "section": "Education 1",
+      "help_text": "current value is YYYY",
+      "answer": "<typed, 7 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 4 chars>",
+        "actual": "<typed, 4 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "My Experience :: #education-48--lastYearAttended",
+      "label": "To (Actual or Expected)",
+      "kind": "date",
+      "required": false,
+      "options": [],
+      "section": "Education 1",
+      "help_text": "current value is YYYY",
+      "answer": "<typed, 7 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 4 chars>",
+        "actual": "<typed, 4 chars>",
+        "ok": true,
+        "error": null
+      }
+    }
+  ],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": []
+}

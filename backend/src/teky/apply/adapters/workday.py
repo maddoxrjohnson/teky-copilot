@@ -48,9 +48,10 @@ from teky.apply.adapters.workday_sign_in import (
     WorkdaySignIn,
     tenant_key,
 )
+from teky.apply.answers.source import asks_source
 from teky.apply.escalation import CONFIRMATION, read_signals
 from teky.apply.form import FormField, clean, close_menus, extract_fields
-from teky.apply.sheet import Answer, Documents
+from teky.apply.sheet import PATH, Answer, Documents, pick_option
 
 __all__ = [
     "LEFT",
@@ -520,7 +521,24 @@ class WorkdayAdapter(WorkdaySignIn):
             option = option_for(field, first_choice(answer.value), exact=exact, partial=True)
             if [clean(c) for c in current] == [option]:
                 return option
+        if (
+            field.options
+            and isinstance(answer.value, str)
+            and PATH not in answer.value
+            and not asks_source(field)
+            and pick_option(field.options, [answer.value]) is None
+            and await self._searches(page, field)
+        ):
+            # Boeing's Field of Study lists only "Partial List" and "All", each opening the real
+            # list; its search box finds the major directly.
+            return await self._search_and_pick(page, field, answer.value, current)
         return await super()._fill_one(page, field, answer, files, current, exact=exact)
+
+    async def _searches(self, page: Page, field: FormField) -> bool:
+        if field.kind != "combobox":
+            return False
+        box = page.locator(field.key).and_(page.locator("[data-automation-id=searchBox]"))
+        return await box.count() > 0
 
     async def _split_date(self, page: Page, field: FormField) -> bool:
         where = await page.locator(field.key).first.evaluate(_WHERE_JS)

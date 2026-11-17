@@ -151,7 +151,10 @@
       const entryQuestions = (section, n) =>
         section.fields.map((q) => {
           const own = `${section.aid}-${internalId(section, n)}--${q.f}`;
-          return { ...q, name: `${section.kind}${n}_${q.f}`, wrapper: own, domId: own };
+          const entry = { ...q, name: `${section.kind}${n}_${q.f}`, wrapper: own, domId: own };
+          // Boeing's Field of Study: a search box whose popup lists only two categories.
+          if (state.config.field_categories && q.f === "field") return { ...entry, kind: "prompt", categories: true };
+          return entry;
         });
       const allEntries = () =>
         SECTIONS.flatMap((section) =>
@@ -737,6 +740,13 @@
               ? []
               : choices.filter((o) => o.toLowerCase().includes(filter.toLowerCase()));
             if (state.config.popup_searches) return searchPopup(input, found, pick, !!filter);
+            if (q.categories && !filter) {
+              const categories = openList(input, ["Partial List (First 500 Entries)", "All"], () =>
+                openList(input, choices, pick));
+              categories.querySelectorAll("[role=option]").forEach((row) =>
+                row.setAttribute("data-uxi-multiselectlistitem-hassidecharm", "true"));
+              return categories;
+            }
             if (q.name !== "skills") return openList(input, found, pick);
             // CVS's skills list sits in the field itself: open while the box has focus, deaf to
             // Escape, and gone once focus leaves.

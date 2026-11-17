@@ -67,6 +67,9 @@ class WorkdayTenant:
     # Search boxes list their finds the way Cisco's do: in a popup of its own at the foot of
     # the page, drawn over the fields below, deaf to Escape and closed by a click elsewhere.
     popup_searches: bool = False
+    # Field of Study is a search box whose popup lists only "Partial List (First 500 Entries)"
+    # and "All", each opening the real list, as at Boeing.
+    field_categories: bool = False
     # Times the first page shows Workday's "Something went wrong" before it draws, as CVS once
     # did right after signing in.
     went_wrong: int = 0
@@ -111,6 +114,7 @@ class WorkdayTenant:
                 "slow_step": self.slow_step,
                 "slow_levels": self.slow_levels,
                 "popup_searches": self.popup_searches,
+                "field_categories": self.field_categories,
                 "went_wrong": self.went_wrong,
                 "parses_resume": self.parses_resume,
                 "source_boards": self.source_boards,

@@ -355,6 +355,21 @@ async def test_a_path_ends_where_a_menu_has_no_list_under_its_choice(
     assert tenant.ats.workday.drafts[EMAIL]["source"] == "Company Careers Page"
 
 
+async def test_a_field_of_study_that_lists_only_categories_is_searched_for(
+    tenant: Tenant,
+) -> None:
+    # Boeing's popup holds "Partial List (First 500 Entries)" and "All", each opening the list.
+    tenant.ats.workday.field_categories = True
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [study] = [r for r in form.fill_report if r["label"] == "Field of Study"]
+    assert study["ok"], study
+    assert tenant.ats.workday.drafts[EMAIL]["education1_field"] == ["Computer Science"]
+
+
 async def test_a_saved_choice_that_opens_more_goes_on_to_the_source_rule_pick(
     tenant: Tenant, tmp_path: Path
 ) -> None:
