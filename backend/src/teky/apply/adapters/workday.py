@@ -134,6 +134,11 @@ _SECTIONS_JS = """(names) => {
 }"""
 # "Something went wrong. Please refresh the page and then try again." with an error code.
 _WENT_WRONG = re.compile(r"something went wrong", re.IGNORECASE)
+# A removed requisition: the page shell still answers 200 and only this message says it is gone.
+_NOT_FOUND = re.compile(
+    r"page you(?:['\u2019]re| are) looking for (?:doesn['\u2019]t|does not) exist", re.I
+)
+_NOT_FOUND_BOX = '[data-automation-id="errorMessage"]'
 _STEP_TITLE_JS = """el => {
   const labels = [...el.querySelectorAll("label")].map((l) => l.textContent.trim());
   const named = labels.filter((t) => t && !/^(current )?step \\d+ of \\d+$/i.test(t));
@@ -286,8 +291,11 @@ class WorkdayAdapter(WorkdaySignIn):
         await self._goto(page, self.application_url(self._entry))
         apply, manual = page.locator(_APPLY), page.locator(_MANUAL)
         inside = page.locator(_AUTH).or_(page.locator(_STEP))
-        stopped = page.get_by_text(CLOSED_POSTING).or_(page.get_by_text(_APPLIED_WORDS))
+        gone = page.locator(_NOT_FOUND_BOX, has_text=_NOT_FOUND)
+        stopped = page.get_by_text(CLOSED_POSTING).or_(page.get_by_text(_APPLIED_WORDS)).or_(gone)
         if not await appears(apply.or_(manual).or_(inside).or_(stopped), self.page_timeout_ms):
+            return False
+        if await gone.count() and not await apply.or_(manual).or_(inside).count():
             return False
         if await apply.count() and not await inside.count():
             await self.pace()
@@ -390,6 +398,12 @@ class WorkdayAdapter(WorkdaySignIn):
             return True
         buttons = [clean(t) for t in await page.locator(_SUBMIT).all_inner_texts()]
         return any(_SUBMIT_TEXT.search(t) for t in buttons)
+
+    async def _closed(self, page: Page) -> bool:
+        if await super()._closed(page):
+            return True
+        gone = page.locator(_NOT_FOUND_BOX, has_text=_NOT_FOUND)
+        return not await self._form_shown(page) and bool(await gone.count())
 
     async def detect_blockers(self, page: Page) -> list[str]:
         signals = await read_signals(page)

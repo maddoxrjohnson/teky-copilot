@@ -1,5 +1,6 @@
 import asyncio
 import re
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import cast
@@ -573,6 +574,36 @@ async def test_a_company_job_page_that_answers_gone_is_a_closed_posting(
     await page.route(url, job_page)
     await page.goto(url)
     assert await GenericAdapter().detect_blockers(page) == blockers
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("message", "blockers"),
+    [
+        ("The page you are looking for doesn't exist.", [POSTING_CLOSED]),
+        ("Something went wrong. Please refresh the page and then try again.", None),
+    ],
+)
+async def test_a_workday_page_that_says_it_does_not_exist_is_a_closed_posting_at_once(
+    page: Page, message: str, blockers: list[str] | None
+) -> None:
+    body = (CAPTURES / "workday-job-not-found" / "page-1.html").read_text()
+    body = body.replace("The page you are looking for doesn't exist.", message)
+
+    async def shell(route: Route) -> None:
+        await route.fulfill(status=200, content_type="text/html", body=body)
+
+    await page.route("https://acme.wd5.myworkdayjobs.com/**", shell)
+    adapter = WorkdayAdapter(page_timeout_ms=5_000)
+    started = time.monotonic()
+    await adapter.open(page, "https://acme.wd5.myworkdayjobs.com/External/job/Remote/Engineer_R123")
+    took = time.monotonic() - started
+    found = await adapter.detect_blockers(page)
+    if blockers is None:
+        assert POSTING_CLOSED not in found
+    else:
+        assert found == blockers
+        assert took < 2
 
 
 @pytest.mark.browser

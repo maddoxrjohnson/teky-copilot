@@ -1,0 +1,21 @@
+{
+  "application_id": "00000000-0000-0000-0000-000000000000",
+  "status": "needs_human",
+  "apply_host": "globalhr.wd5.myworkdayjobs.com",
+  "adapter": "workday",
+  "stops": [
+    "Workday didn't open its application form"
+  ],
+  "blockers": [
+    {
+      "detail": "Workday didn't open its application form",
+      "reason": "page",
+      "field_key": null
+    }
+  ],
+  "fields": [],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": []
+}
