@@ -1,8 +1,10 @@
+import contextlib
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from typing import ClassVar, Protocol
 from urllib.parse import urlsplit
 
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
 from teky.apply.form import FieldKind, FormField
@@ -12,6 +14,9 @@ from teky.apply.sheet import Answer, Documents
 Pace = Callable[[], Awaitable[None]]
 
 POSTING_CLOSED = "the posting is no longer accepting applications"
+
+GONE = frozenset({404, 410})
+_STATUS_JS = "() => performance.getEntriesByType('navigation')[0]?.responseStatus ?? 0"
 
 TEXT_KINDS = frozenset({"text", "textarea", "email", "tel", "url", "date"})
 
@@ -143,3 +148,12 @@ class Adapter(Protocol):
         ...
 
     async def verify_email(self, page: Page, proof: str) -> None: ...
+
+
+async def status(page: Page) -> int:
+    """The HTTP status the page's own navigation answered, 0 when it can't be read."""
+    if not page.url.startswith(("http://", "https://")):
+        return 0
+    with contextlib.suppress(PlaywrightError):
+        return int(await page.evaluate(_STATUS_JS))
+    return 0

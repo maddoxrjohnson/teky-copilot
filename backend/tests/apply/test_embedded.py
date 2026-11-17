@@ -38,7 +38,9 @@ def capture(name: str) -> tuple[str, str]:
     ).read_text()
 
 
-async def serve(page: Page, outer: str, inner: str, *, inner_host: str = "greenhouse") -> list[str]:
+async def serve(
+    page: Page, outer: str, inner: str, *, inner_host: str = "greenhouse", status: int = 200
+) -> list[str]:
     """The company page and its frame, each on its own host, so the frame is cross-origin the
     way it is live. Returns the URLs the page itself was navigated to."""
 
@@ -46,7 +48,7 @@ async def serve(page: Page, outer: str, inner: str, *, inner_host: str = "greenh
         await route.abort()
 
     async def company(route: Route) -> None:
-        await route.fulfill(content_type="text/html", body=outer)
+        await route.fulfill(status=status, content_type="text/html", body=outer)
 
     async def frame(route: Route) -> None:
         await route.fulfill(content_type="text/html", body=inner)
@@ -177,6 +179,19 @@ async def test_a_closed_embedded_posting_is_reported(page: Page) -> None:
     await adapter.open(page, COMPANY)
 
     assert POSTING_CLOSED in await adapter.detect_blockers(page)
+
+
+async def test_a_company_page_answering_404_around_a_working_frame_is_not_closed(
+    page: Page,
+) -> None:
+    _, inner = capture("greenhouse-embedded")
+    outer = f'<h1>Careers</h1><div id="grnhse_app"><iframe src="{EMBED}"></iframe></div>'
+    await serve(page, outer, inner, status=404)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    await adapter.open(page, COMPANY)
+
+    assert await adapter.fields(page)
+    assert await adapter.detect_blockers(page) == []
 
 
 async def test_a_frame_from_another_host_is_left_alone(

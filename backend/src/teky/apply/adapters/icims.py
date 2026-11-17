@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import FrameLocator, Locator, Page
 
-from teky.apply.adapters.base import POSTING_CLOSED, SubmitResult, host
+from teky.apply.adapters.base import GONE, POSTING_CLOSED, SubmitResult, host, status
 from teky.apply.adapters.generic import CLOSED_POSTING, GenericAdapter
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField
@@ -19,8 +19,6 @@ ICIMS_SIGN_IN = (
 _FRAME = "iframe#icims_content_iframe"
 _APPLY = "a.iCIMS_ApplyOnlineButton"
 _JOB_PATH = re.compile(r"/jobs/\d+/[^/?#]+/job$")
-_GONE = frozenset({404, 410})
-_STATUS_JS = "() => performance.getEntriesByType('navigation')[0]?.responseStatus ?? 0"
 
 
 def _job_page(url: str) -> str | None:
@@ -54,7 +52,7 @@ class IcimsAdapter(GenericAdapter):
             return
         await self._goto(page, job)
         await page.wait_for_load_state("load")
-        if await _status(page) in _GONE:
+        if await status(page) in GONE:
             return
         with contextlib.suppress(PlaywrightError):
             await page.locator(_FRAME).wait_for(state="attached", timeout=self.form_timeout_ms)
@@ -85,7 +83,7 @@ class IcimsAdapter(GenericAdapter):
         return SubmitResult(confirmed=False, url=page.url, clicked=False, blocker=ICIMS_SIGN_IN)
 
     async def _gone(self, page: Page) -> bool:
-        if await _status(page) in _GONE:
+        if await status(page) in GONE:
             return True
         bodies = [page.locator("body")]
         frame: FrameLocator | None = None
@@ -95,14 +93,6 @@ class IcimsAdapter(GenericAdapter):
         if await _count(page.locator(_APPLY)) or (frame and await _count(frame.locator(_APPLY))):
             return False
         return any([CLOSED_POSTING.search(await _text(body)) for body in bodies])
-
-
-async def _status(page: Page) -> int:
-    if not page.url.startswith(("http://", "https://")):
-        return 0
-    with contextlib.suppress(PlaywrightError):
-        return int(await page.evaluate(_STATUS_JS))
-    return 0
 
 
 async def _count(locator: Locator) -> int:

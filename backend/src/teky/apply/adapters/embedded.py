@@ -202,6 +202,11 @@ class FramedAdapter(GenericAdapter):
             ]
         return blockers
 
+    async def _closed(self, page: Page) -> bool:
+        # A company page may answer 404 yet still draw a working frame; the frame says whether
+        # the posting is closed.
+        return False if await self._framed(page) else await super()._closed(page)
+
     async def confirmed(self, page: Page) -> bool:
         # The page around a form that is still there says nothing about it. Once the frame is
         # gone, the page may have moved on to a thank-you of its own.

@@ -1,0 +1,21 @@
+{
+  "application_id": "00000000-0000-0000-0000-000000000000",
+  "status": "needs_human",
+  "apply_host": "www.mks2.com",
+  "adapter": "generic",
+  "stops": [
+    "found no form to fill in"
+  ],
+  "blockers": [
+    {
+      "detail": "found no form to fill in",
+      "reason": "page",
+      "field_key": null
+    }
+  ],
+  "fields": [],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": []
+}

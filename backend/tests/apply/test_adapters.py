@@ -31,7 +31,7 @@ from teky.apply.form import FormField, extract_fields
 from teky.apply.profile import Profile
 from teky.apply.sheet import Answer, Documents, FileRef, JobContext
 from teky.resume.models import MasterResume
-from tests.apply.mock_ats import LOCAL, PAGES, MockATS
+from tests.apply.mock_ats import CAPTURES, LOCAL, PAGES, MockATS
 from tests.fakes import no_pause
 
 LEVER_CARD = "cards[8f1e2d3c-0000-4000-8000-00000000c4d5]"
@@ -555,6 +555,36 @@ async def test_bot_check_pages_are_a_captcha_stop(
     await page.goto(ats.capture_pages(name)[0])
     await page.wait_for_load_state("load")
     assert await GenericAdapter().detect_blockers(page) == blockers
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("status", "blockers"), [(404, [POSTING_CLOSED]), (410, [POSTING_CLOSED]), (200, [])]
+)
+async def test_a_company_job_page_that_answers_gone_is_a_closed_posting(
+    page: Page, status: int, blockers: list[str]
+) -> None:
+    body = (CAPTURES / "company-page-404" / "page-1.html").read_text()
+
+    async def job_page(route: Route) -> None:
+        await route.fulfill(status=status, content_type="text/html", body=body)
+
+    url = "https://www.example-careers.test/job/123?gh_jid=123"
+    await page.route(url, job_page)
+    await page.goto(url)
+    assert await GenericAdapter().detect_blockers(page) == blockers
+
+
+@pytest.mark.browser
+async def test_a_form_on_a_page_that_answers_404_is_not_a_closed_posting(page: Page) -> None:
+    async def job_page(route: Route) -> None:
+        body = '<form><label for="n">Full name</label><input id="n" type="text"></form>'
+        await route.fulfill(status=404, content_type="text/html", body=body)
+
+    url = "https://www.example-careers.test/job/123?gh_jid=123"
+    await page.route(url, job_page)
+    await page.goto(url)
+    assert await GenericAdapter().detect_blockers(page) == []
 
 
 @pytest.mark.browser

@@ -15,6 +15,7 @@ from teky.apply.adapters import workday_account
 from teky.apply.adapters.base import (
     CAPTCHA_AFTER_SUBMIT,
     CODE_REQUESTED,
+    GONE,
     POSTING_CLOSED,
     TEXT_KINDS,
     EmailCheck,
@@ -23,6 +24,7 @@ from teky.apply.adapters.base import (
     FillReport,
     Pace,
     SubmitResult,
+    status,
 )
 from teky.apply.adapters.choices import (
     all_choices,
@@ -300,6 +302,8 @@ class GenericAdapter:
         # A form still on the page means the wording is about some other posting.
         if await self._form_shown(page):
             return False
+        if await status(page) in GONE:
+            return True
         return bool(CLOSED_POSTING.search(await page.locator("body").inner_text()))
 
     async def _form_shown(self, page: Page) -> bool:
