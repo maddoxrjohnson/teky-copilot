@@ -2,13 +2,17 @@ import re
 from typing import ClassVar
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
+import structlog
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from teky.apply.adapters.base import TEXT_KINDS, FillError, host
 from teky.apply.adapters.generic import CLOSED_POSTING, GenericAdapter
 from teky.apply.form import SUBMITS_JS, FormField, clean
 from teky.apply.sheet import Answer, Documents, pick_option
+
+log = structlog.get_logger()
 
 
 def _with_last_segment(url: str, segment: str) -> str:
@@ -113,14 +117,30 @@ class LeverAdapter(GenericAdapter):
             and await control.evaluate(f"el => el.matches({_LOCATION!r})")
         ):
             return await self._locate(page, control, answer.value)
+        if field.kind == "file":
+            result = await super()._fill_one(page, field, answer, files, current, exact=exact)
+            await self._wait_for_resume_read(page)
+            return result
         return await super()._fill_one(page, field, answer, files, current, exact=exact)
+
+    async def _wait_for_resume_read(self, page: Page) -> None:
+        """Lever reads the resume in the background and writes its city into the location box
+        when done, which would land in the middle of our typing there."""
+        working = page.locator(_RESUME_WORKING)
+        if not await working.is_visible():
+            return
+        try:
+            await working.wait_for(state="hidden", timeout=_RESUME_READ_MS)
+        except PlaywrightTimeoutError:
+            log.info("apply.lever_resume_read_slow")
 
     async def _locate(self, page: Page, control: Locator, value: str) -> str:
         """Lever's location box only keeps a place picked from its own search: a blur while
         the search is open empties it, and only key presses start a search."""
         search = value.split(",", maxsplit=1)[0].strip()
         shown = await control.input_value()
-        if await page.locator(_PICKED).input_value() and pick_option([shown], [value, search]):
+        # Only the whole answer: Lever's resume read may have picked a same-named city elsewhere.
+        if await page.locator(_PICKED).input_value() and pick_option([shown], [value], close=False):
             return shown
         # Results left open from an earlier search would satisfy the wait below before the new
         # one runs; Lever's own blur handler empties them.
@@ -160,6 +180,8 @@ class LeverAdapter(GenericAdapter):
 
 
 _LOCATION = "input.location-input"
+_RESUME_WORKING = ".resume-upload-working"
+_RESUME_READ_MS = 20_000
 _PICKED = "#selected-location"
 _DROPDOWN = ".dropdown-container"
 _PLACES = ".dropdown-results .dropdown-location"

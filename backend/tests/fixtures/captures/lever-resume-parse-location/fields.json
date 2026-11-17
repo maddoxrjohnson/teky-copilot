@@ -1,0 +1,410 @@
+{
+  "application_id": "114f89c3-a564-4e98-9a34-6d92cdf70af7",
+  "status": "needs_human",
+  "apply_host": "jobs.lever.co",
+  "adapter": "lever",
+  "stops": [
+    "Are you willing & able to commute to the Tyson's Corner office 2-3 days per week?: 0.50 from llm; Current location: couldn't be filled in"
+  ],
+  "blockers": [
+    {
+      "detail": "Are you willing & able to commute to the Tyson's Corner office 2-3 days per week?: 0.50 from llm",
+      "reason": "low_confidence",
+      "field_key": "#application-form > div:nth-of-type(4) > ul > li > div > div:nth-of-type(2) > div > select"
+    },
+    {
+      "detail": "Current location: couldn't be filled in",
+      "reason": "fill_mismatch",
+      "field_key": "#location-input"
+    }
+  ],
+  "fields": [
+    {
+      "key": "#resume-upload-input",
+      "label": "Resume/CV",
+      "kind": "file",
+      "required": true,
+      "options": [],
+      "section": "Submit your application",
+      "help_text": null,
+      "answer": {
+        "file": "resume"
+      },
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "Jordan Rivera Resume.pdf",
+        "actual": "Jordan Rivera Resume.pdf",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "input[name=\"name\"]",
+      "label": "Full name",
+      "kind": "text",
+      "required": true,
+      "options": [],
+      "section": "Submit your application",
+      "help_text": null,
+      "answer": "<typed, 14 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 14 chars>",
+        "actual": "<typed, 14 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "input[type=checkbox][name=\"pronouns\"]",
+      "label": "pronouns",
+      "kind": "checkbox",
+      "required": false,
+      "options": [
+        "Example answer",
+        "She/her",
+        "They/them",
+        "Xe/xem",
+        "Ze/hir",
+        "Ey/em",
+        "Hir/hir",
+        "Fae/faer",
+        "Hu/hu",
+        "Use name only"
+      ],
+      "section": "Submit your application",
+      "help_text": null,
+      "answer": "<withheld>",
+      "source": "answer_bank",
+      "unanswered": null,
+      "fill": {
+        "expected": "<withheld>",
+        "actual": "<withheld>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#customPronounsOption",
+      "label": "Custom",
+      "kind": "checkbox",
+      "required": false,
+      "options": [
+        "Custom"
+      ],
+      "section": "Submit your application",
+      "help_text": null,
+      "answer": null,
+      "source": null,
+      "unanswered": "needs a human: The profile gives no pronoun information, so the candidate must choose this.",
+      "fill": null
+    },
+    {
+      "key": "input[name=\"email\"]",
+      "label": "Email",
+      "kind": "email",
+      "required": true,
+      "options": [],
+      "section": "Submit your application",
+      "help_text": null,
+      "answer": "<typed, 26 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 26 chars>",
+        "actual": "<typed, 26 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "input[name=\"phone\"]",
+      "label": "Phone",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": "Submit your application",
+      "help_text": null,
+      "answer": "<typed, 14 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 14 chars>",
+        "actual": "<typed, 14 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#location-input",
+      "label": "Current location",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": "Submit your application",
+      "help_text": null,
+      "answer": "<typed, 14 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 14 chars>",
+        "actual": "<typed, 0 chars>",
+        "ok": false,
+        "error": "<withheld>"
+      }
+    },
+    {
+      "key": "input[name=\"org\"]",
+      "label": "Current company",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": "Submit your application",
+      "help_text": null,
+      "answer": null,
+      "source": null,
+      "unanswered": "the resume lists no current job",
+      "fill": null
+    },
+    {
+      "key": "input[name=\"urls[LinkedIn]\"]",
+      "label": "LinkedIn URL",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": "Links",
+      "help_text": null,
+      "answer": "<typed, 43 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 43 chars>",
+        "actual": "<typed, 43 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "input[name=\"urls[GitHub]\"]",
+      "label": "GitHub URL",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": "Links",
+      "help_text": null,
+      "answer": "<typed, 33 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 33 chars>",
+        "actual": "<typed, 33 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "input[name=\"urls[Portfolio]\"]",
+      "label": "Portfolio URL",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": "Links",
+      "help_text": null,
+      "answer": "<typed, 33 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 33 chars>",
+        "actual": "<typed, 33 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#application-form > div:nth-of-type(3) > ul > li > div > div:nth-of-type(2) > div > select",
+      "label": "Are you authorized to work in the U.S. without sponsorship?",
+      "kind": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "section": "Eligibility",
+      "help_text": null,
+      "answer": "<withheld>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<withheld>",
+        "actual": "<withheld>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#application-form > div:nth-of-type(4) > ul > li > div > div:nth-of-type(2) > div > select",
+      "label": "Are you willing & able to commute to the Tyson's Corner office 2-3 days per week?",
+      "kind": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "section": "Location",
+      "help_text": null,
+      "answer": "<llm, 3 chars>",
+      "source": "llm",
+      "unanswered": null,
+      "fill": {
+        "expected": "<llm, 3 chars>",
+        "actual": "<llm, 3 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#application-form > div:nth-of-type(5) > ul > li > div > div:nth-of-type(2) > div > select",
+      "label": "Do you have a bachelor's degree?",
+      "kind": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "section": "Education",
+      "help_text": null,
+      "answer": "<llm, 2 chars>",
+      "source": "llm",
+      "unanswered": null,
+      "fill": {
+        "expected": "<llm, 2 chars>",
+        "actual": "<llm, 2 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "select[name=\"eeo[gender]\"]",
+      "label": "Gender",
+      "kind": "select",
+      "required": false,
+      "options": [
+        "Male",
+        "Female",
+        "Decline to self-identify"
+      ],
+      "section": "U.S. Equal Employment Opportunity information (Completion is voluntary and will not subject you to adverse treatment)",
+      "help_text": null,
+      "answer": "<withheld>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<withheld>",
+        "actual": "<withheld>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "input[type=radio][name=\"eeo[race]\"]",
+      "label": "Race",
+      "kind": "radio",
+      "required": false,
+      "options": [
+        "Hispanic or LatinoA person of Cuban, Mexican, Puerto Rican, South or Central American, or other Spanish culture or origin regardless of race.",
+        "White (Not Hispanic or Latino)A person having origins in any of the original peoples of Europe, the Middle East, or North Africa.",
+        "Black or African American (Not Hispanic or Latino)A person having origins in any of the black racial groups of Africa.",
+        "Native Hawaiian or Other Pacific Islander (Not Hispanic or Latino)A person having origins in any of the peoples of Hawaii, Guam, Samoa, or other Pacific Islands.",
+        "Asian (Not Hispanic or Latino)A person having origins in any of the original peoples of the Far East, Southeast Asia, or the Indian Subcontinent, including, for example, Cambodia, China, India, Japan, Korea, Malaysia, Pakistan, the Philippine Islands, Thailand, and Vietnam.",
+        "American Indian or Alaska Native (Not Hispanic or Latino)A person having origins in any of the original peoples of North and South America (including Central America), and who maintain tribal affiliation or community attachment.",
+        "Two or More Races (Not Hispanic or Latino)All persons who identify with more than one of the above five races.",
+        "Decline to self-identify"
+      ],
+      "section": "U.S. Equal Employment Opportunity information (Completion is voluntary and will not subject you to adverse treatment)",
+      "help_text": "A person of Cuban, Mexican, Puerto Rican, South or Central American, or other Spanish culture or origin regardless of race.",
+      "answer": "<withheld>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<withheld>",
+        "actual": "<withheld>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "select[name=\"eeo[veteran]\"]",
+      "label": "Veteran status",
+      "kind": "select",
+      "required": false,
+      "options": [
+        "I identify as one or more of the classifications of protected veteran listed above",
+        "I am not a protected veteran",
+        "I decline to self-identify for protected veteran status"
+      ],
+      "section": "Self-identification of veteran status (Completion is voluntary and will not subject you to adverse treatment)",
+      "help_text": null,
+      "answer": "<withheld>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<withheld>",
+        "actual": "<withheld>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#disabilitySelectElement",
+      "label": "Disability status",
+      "kind": "select",
+      "required": false,
+      "options": [
+        "Yes, I have a disability, or have had one in the past",
+        "No, I do not have a disability and have not had one in the past",
+        "I do not want to answer"
+      ],
+      "section": "Voluntary self-identification of disability",
+      "help_text": null,
+      "answer": "<withheld>",
+      "source": "default",
+      "unanswered": null,
+      "fill": {
+        "expected": "<withheld>",
+        "actual": "<withheld>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "input[type=checkbox][name=\"consent[marketing]\"]",
+      "label": "NobleReach Foundation has my consent to contact me about future job opportunities.",
+      "kind": "checkbox",
+      "required": false,
+      "options": [
+        "NobleReach Foundation has my consent to contact me about future job opportunities."
+      ],
+      "section": "Voluntary self-identification of disability",
+      "help_text": null,
+      "answer": null,
+      "source": null,
+      "unanswered": "needs a human: Consent checkboxes are the candidate's own decision.",
+      "fill": null
+    }
+  ],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": [
+    {
+      "file": "page-1.frame-1.html",
+      "host": "newassets.hcaptcha.com"
+    },
+    {
+      "file": "page-1.frame-2.html",
+      "host": "newassets.hcaptcha.com"
+    }
+  ]
+}

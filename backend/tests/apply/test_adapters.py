@@ -9,6 +9,7 @@ from typing import cast
 import pytest
 from playwright.async_api import Browser, Page, Route
 from playwright.async_api import Error as PlaywrightError
+from structlog.testing import capture_logs
 
 from teky.apply.adapters import (
     POSTING_CLOSED,
@@ -397,6 +398,53 @@ async def test_lever_picks_the_location_from_its_suggestions(page: Page, ats: Mo
     posted = ats.last("lever")
     assert posted.value("location") == "Columbus, OH, USA"
     assert posted.value("selectedLocation") == '{"name":"Columbus, OH, USA"}'
+
+
+@pytest.mark.browser
+# Lever writes the resume's city itself; one in another state must not pass for the answer.
+@pytest.mark.parametrize(
+    "resume_city", ["Austin, TX, USA", "Columbus, GA, USA", "Columbus, OH, USA"]
+)
+async def test_lever_waits_for_its_resume_read_before_the_location_capture(
+    page: Page, ats: MockATS, documents: Documents, resume_city: str
+) -> None:
+    await page.goto(ats.capture_pages("lever-resume-parse-location")[0])
+    await page.add_script_tag(path=str(PAGES / "lever.js"))
+    await page.evaluate("city => { window.resumeCity = city; }", resume_city)
+    adapter = LeverAdapter(pace=no_pause)
+    answers = [
+        answer("#resume-upload-input", resume_ref(documents)),
+        answer("#location-input", "Columbus, OH"),
+    ]
+
+    report = await adapter.fill(page, answers, documents)
+    assert outcome(report)["#location-input"] == ("Columbus, OH, USA", True)
+    assert await page.locator("#selected-location").input_value() == '{"name":"Columbus, OH, USA"}'
+
+
+@pytest.mark.browser
+async def test_lever_goes_on_when_its_resume_read_never_finishes(
+    page: Page, ats: MockATS, documents: Documents, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("teky.apply.adapters.boards._RESUME_READ_MS", 300)
+    await page.goto(ats.capture_pages("lever-resume-parse-location")[0])
+    await page.evaluate(
+        """() => {
+            const input = document.querySelector("#resume-upload-input");
+            input.addEventListener("change", () => {
+                input.closest("label").querySelector(".filename").textContent = input.files[0].name;
+                document.querySelector(".resume-upload-working").style.display = "inline";
+            });
+        }"""
+    )
+    adapter = LeverAdapter(pace=no_pause)
+    with capture_logs() as logs:
+        report = await adapter.fill(
+            page, [answer("#resume-upload-input", resume_ref(documents))], documents
+        )
+    assert report.ok, report.mismatches
+    assert any(entry["event"] == "apply.lever_resume_read_slow" for entry in logs)
+    assert await page.locator(".resume-upload-working").is_visible()
 
 
 @pytest.mark.browser
@@ -956,6 +1004,7 @@ async def test_lever_opens_the_apply_page(page: Page) -> None:
         await route.fulfill(content_type="text/html", body=(PAGES / "lever.html").read_text())
 
     await page.route("https://jobs.lever.co/acme/8f1e2d3c/apply", lever)
+    await page.route("https://jobs.lever.co/lever.js", lambda r: r.fulfill(path=PAGES / "lever.js"))
     await LeverAdapter(pace=no_pause).open(page, "https://jobs.lever.co/acme/8f1e2d3c")
     assert page.url == "https://jobs.lever.co/acme/8f1e2d3c/apply"
     assert await page.locator("#btn-submit").is_visible()
