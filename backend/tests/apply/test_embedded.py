@@ -10,7 +10,7 @@ from playwright.async_api import Browser, Locator, Page, Route
 from teky.apply import form
 from teky.apply.adapters import POSTING_CLOSED, adapter_for
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED
-from teky.apply.adapters.choices import set_checked
+from teky.apply.adapters.choices import scrolled_to, set_checked
 from teky.apply.browser import _TRACES, application_session, masked_screenshot
 from teky.apply.form import FormField
 from teky.apply.sheet import Documents
@@ -350,3 +350,22 @@ async def test_a_box_drawn_by_its_label_is_ticked_inside_a_frame(page: Page) -> 
 
     await set_checked(box, True)
     assert await box.is_checked()
+
+
+async def test_a_menu_choice_is_found_inside_a_frame(page: Page) -> None:
+    inner = (
+        "<div id=menu role=listbox>"
+        '<div role=option aria-label="Job Board  not checked">'
+        '<div data-automation-label="Job Board ">Job Board </div></div>'
+        '<div role=option aria-label="Job Boards not checked">'
+        '<div data-automation-label="Job Boards">Job Boards</div></div></div>'
+    )
+    await page.set_content(f"<iframe srcdoc='{inner}'></iframe>")
+    [child] = [f for f in page.frames if f != page.main_frame]
+    menu = child.locator("#menu")
+    await menu.wait_for(state="attached")
+
+    board = await scrolled_to(menu, "Job Board")
+    assert (await board.inner_text()).strip() == "Job Board"
+    boards = await scrolled_to(menu, "Job Boards")
+    assert (await boards.inner_text()).strip() == "Job Boards"

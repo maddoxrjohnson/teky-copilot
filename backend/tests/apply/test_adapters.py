@@ -1,3 +1,4 @@
+import asyncio
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -19,8 +20,8 @@ from teky.apply.adapters import (
     WorkdayAdapter,
     adapter_for,
 )
-from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED
-from teky.apply.adapters.choices import same_value
+from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED, FillError
+from teky.apply.adapters.choices import same_value, scrolled_to
 from teky.apply.adapters.generic import CLOSED_POSTING, _pick_place
 from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.answers import map_answers
@@ -1231,3 +1232,72 @@ async def test_a_menu_answer_already_chosen_is_left_as_it_is() -> None:
     picked = await GenericAdapter()._search_and_pick(cast(Page, None), field, path, shown)
     assert picked == shown[0]
     assert same_value(field, path, shown)
+
+
+async def test_a_menu_row_labelled_with_spaces_around_it_is_found(page: Page) -> None:
+    # Booz Allen's top-level "Job Board " has a trailing space in its label.
+    await page.set_content(
+        "<div id=menu role=listbox>"
+        '<div role=option aria-label="Job Board  not checked">'
+        '<div data-automation-label="Job Board ">Job Board </div></div>'
+        '<div role=option aria-label="Job Boards not checked">'
+        '<div data-automation-label="Job Boards">Job Boards</div></div></div>'
+    )
+    menu = page.locator("#menu")
+    board = await scrolled_to(menu, "Job Board")
+    boards = await scrolled_to(menu, "Job Boards")
+    assert (await board.inner_text()).strip() == "Job Board"
+    assert (await boards.inner_text()).strip() == "Job Boards"
+
+
+# A list drawn four rows at a time, the way Workday draws a long one; "Job Boards" opens another.
+VIRTUAL_MENU = """<div id=menu role=listbox style="height:100px;overflow-y:auto;position:relative">
+<div id=spacer></div></div><script>
+const menu = document.getElementById("menu");
+const lists = {top: ["Advertising", "Job Boards"], "Job Boards": ["Indeed", "A1", "A2", "A3",
+  "A4", "A5", "A6", "A7"]};
+let items = lists.top;
+const draw = () => {
+  menu.querySelectorAll("[role=option]").forEach((row) => row.remove());
+  document.getElementById("spacer").style.height = `${items.length * 25}px`;
+  const first = Math.floor(menu.scrollTop / 25);
+  items.slice(first, first + 4).forEach((o, i) => {
+    const row = document.createElement("div");
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-label", `${o} not checked`);
+    row.style.cssText = `position:absolute;top:${(first + i) * 25}px;height:25px`;
+    row.innerHTML = `<div data-automation-label="${o}">${o}</div>` +
+      (lists[o] ? '<span class="wd-icon-chevron-right-small"></span>' : "");
+    row.addEventListener("click", () => {
+      if (lists[o]) { items = lists[o]; menu.scrollTop = 0; draw(); }
+      else menu.dataset.picked = o;
+    });
+    menu.append(row);
+  });
+};
+menu.addEventListener("scroll", draw);
+draw();
+</script>"""
+
+
+async def test_a_fallback_at_the_top_of_a_list_drawn_in_part_is_found(page: Page) -> None:
+    await page.set_content(VIRTUAL_MENU)
+    adapter = GenericAdapter()
+    adapter.settle_ms = 300
+    menu = page.locator("#menu")
+
+    taken = await adapter._walk(menu, "Job Boards > ClearanceJobs", ["LinkedIn", "Indeed"])
+
+    assert taken == "Job Boards > Indeed"
+    assert await menu.get_attribute("data-picked") == "Indeed"
+
+
+async def test_a_missing_step_with_nothing_to_fall_back_on_is_named(page: Page) -> None:
+    await page.set_content(VIRTUAL_MENU)
+    adapter = GenericAdapter()
+    adapter.settle_ms = 300
+    started = asyncio.get_running_loop().time()
+
+    with pytest.raises(FillError, match="'ClearanceJobs' isn't under 'Job Boards'"):
+        await adapter._walk(page.locator("#menu"), "Job Boards > ClearanceJobs")
+    assert asyncio.get_running_loop().time() - started < 10

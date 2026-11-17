@@ -36,9 +36,14 @@ _ATS_SOURCES = (
     "oracle",
 )
 _POPULAR = ("Indeed", "Glassdoor", "Job Board", "ZipRecruiter", "Handshake", *_COMPANY_SITE)
+# What a menu falls back to when a saved step isn't in its list: the source rule's own picks.
+FALLBACK_SOURCES = (
+    *_SOURCE_NAMES["linkedin"],
+    *(name for name in _POPULAR if name not in _COMPANY_SITE),
+)
 
 
-def _asks_source(field: FormField) -> bool:
+def asks_source(field: FormField) -> bool:
     if not field.is_choice or field.kind == "checkbox" or _yes_or_no(field):
         return False
     # Eightfold's follow-up to "Social Media" is labelled only "Details"; its key says source.
@@ -48,7 +53,7 @@ def _asks_source(field: FormField) -> bool:
 def source_answer(field: FormField, job: JobContext | None) -> Answer | None:
     """Where the job was found, which nothing hangs on: the board Teky saw it on, else
     LinkedIn, else the best-known job site the form lists."""
-    if not _asks_source(field):
+    if not asks_source(field):
         return None
     seen = job.platforms[0] if job and job.platforms else None
     if seen in _SOURCE_NAMES:

@@ -560,10 +560,13 @@ class WorkdayAdapter(WorkdaySignIn):
             return True
         return bool(await shown.filter(has_text=filename).count())
 
-    async def _pick(self, page: Page, control: Locator, option: str) -> None:
-        await super()._pick(page, control, option)
+    async def _pick(
+        self, page: Page, control: Locator, option: str, fallbacks: Sequence[str] = ()
+    ) -> str:
+        picked = await super()._pick(page, control, option, fallbacks)
         # Multi-select prompts stay open after a pick, over the fields below them.
         await close_menus(page, self.settle_ms)
+        return picked
 
     async def next_step(self, page: Page) -> bool:
         if not await self._on_step(page):

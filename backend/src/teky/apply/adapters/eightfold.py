@@ -123,14 +123,18 @@ class EightfoldAdapter(GenericAdapter):
         first = sorted(answers, key=lambda a: not isinstance(a.value, FileRef))
         return await super().fill(page, first, files, fields=fields, exact=exact)
 
-    async def _pick(self, page: Page, control: Locator, option: str) -> None:
+    async def _pick(
+        self, page: Page, control: Locator, option: str, fallbacks: Sequence[str] = ()
+    ) -> str:
         # A click on a choice can go unheard, menu left open, when it comes as the text box
         # filled just before is checked and the form shifts under it; so it's looked at again.
+        picked = option
         for _ in range(2):
-            await super()._pick(page, control, option)
+            picked = await super()._pick(page, control, option, fallbacks)
             if not await (await menu_for(page, control)).is_visible():
-                return
+                return picked
             await close_menus(page, self.settle_ms)
+        return picked
 
     async def _attach(self, page: Page, field: FormField, path: Path) -> str:
         sent: list[Response] = []

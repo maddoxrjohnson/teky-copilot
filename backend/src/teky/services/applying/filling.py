@@ -22,6 +22,7 @@ from teky.apply.form import FormField
 from teky.apply.profile import Profile, load_profile
 from teky.apply.sheet import (
     DETERMINISTIC_CONFIDENCE,
+    PATH,
     Answer,
     AnswerSheet,
     Unanswered,
@@ -202,11 +203,12 @@ async def _prepare_step(
     async def fill(batch: list[FormField]) -> tuple[list[FormField], FillReport]:
         nonlocal sheet
         more = await answer(batch)
+        report = await adapter.fill(page, more.answers, target.documents, fields=batch)
         sheet = AnswerSheet(
-            answers=[*sheet.answers, *more.answers],
+            answers=[*sheet.answers, *_as_taken(more.answers, report)],
             unanswered=[*sheet.unanswered, *more.unanswered],
         )
-        return batch, await adapter.fill(page, more.answers, target.documents, fields=batch)
+        return batch, report
 
     fields, report = await _fill_growing(adapter, page, await adapter.fields(page), fill)
     verdict = decide(
@@ -286,6 +288,27 @@ def _with_kept_and_earlier(
         answers=[r for r in ordered if isinstance(r, Answer)],
         unanswered=[r for r in ordered if isinstance(r, Unanswered)],
     )
+
+
+def _as_taken(answers: Sequence[Answer], report: FillReport) -> list[Answer]:
+    """A menu path the page didn't have, stored as the one it took in its place, so review
+    shows what the page holds and the exact refill after approval finds it."""
+    filled = {f.field_key: f.expected for f in report.fields if f.ok}
+    return [_taken(a, filled.get(a.field_key)) for a in answers]
+
+
+def _taken(answer: Answer, went: str | list[str] | None) -> Answer:
+    if not (isinstance(answer.value, str) and isinstance(went, str) and PATH in answer.value):
+        return answer
+    saved, path = answer.value.split(PATH), went.split(PATH)
+    # The first step is matched loosely against the options read; only a later one is swapped.
+    at = next((i for i in range(1, min(len(saved), len(path))) if saved[i] != path[i]), 0)
+    if not at:
+        return answer
+    rationale = (
+        f"{saved[at]!r} isn't under {path[at - 1]!r} here; {path[at]}, as the source rule picks"
+    )
+    return answer.model_copy(update={"value": went, "rationale": rationale})
 
 
 def _mismatch(fill: FieldFill) -> Blocker:

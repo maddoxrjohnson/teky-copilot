@@ -36,6 +36,7 @@ from teky.apply.adapters.choices import (
     set_checked,
 )
 from teky.apply.answers import US_STATES
+from teky.apply.answers.source import FALLBACK_SOURCES, asks_source
 from teky.apply.browser import pause, untraced
 from teky.apply.escalation import CONFIRMATION, PageSignals, read_signals
 from teky.apply.form import SUBMITS_JS, FormField, clean, close_menus, extract_fields
@@ -535,7 +536,10 @@ class GenericAdapter:
         elif field.kind == "radio":
             await self._choose(page, field, option)
         else:
-            await self._pick(page, page.locator(field.key), option)
+            # A menu may offer other choices than the saved path; what it took is what shows.
+            # Never on a refill: the page must hold what was reviewed, word for word.
+            fallbacks = FALLBACK_SOURCES if asks_source(field) and not exact else ()
+            option = await self._pick(page, page.locator(field.key), option, fallbacks)
         return option
 
     async def _attach(self, page: Page, field: FormField, path: Path) -> str:
@@ -577,7 +581,9 @@ class GenericAdapter:
             # A row of buttons standing in for radios, the way Ashby draws Yes/No.
             await control.click()
 
-    async def _pick(self, page: Page, control: Locator, option: str) -> None:
+    async def _pick(
+        self, page: Page, control: Locator, option: str, fallbacks: Sequence[str] = ()
+    ) -> str:
         if await control.evaluate(SUBMITS_JS):
             raise FillError("opening it would send the form, so it's left to a person")
         await control.click()
@@ -589,29 +595,51 @@ class GenericAdapter:
             # A click on the input doesn't always open react-select's menu; the arrow key does.
             await control.press("ArrowDown")
         try:
-            await self._walk(menu, option)
+            return await self._walk(menu, option, fallbacks)
         except (PlaywrightError, FillError):
             # Left open, the menu would sit over the next fields and take their clicks.
             await close_menus(page, self.settle_ms)
             raise
 
-    async def _walk(self, menu: Locator, option: str) -> None:
+    async def _walk(self, menu: Locator, option: str, fallbacks: Sequence[str] = ()) -> str:
         """Clicks the choice, and down "Job Boards > LinkedIn" one list at a time where a
-        choice opens another, the way Workday's menus do."""
+        choice opens another, the way Workday's menus do. Returns the path it took: a saved
+        step the tenant's list lacks is swapped for one of the fallbacks, if there are any."""
         steps = option.split(PATH)
+        taken: list[str] = []
         for i, step in enumerate(steps):
-            item = await scrolled_to(menu, step)
+            name = step
+            item = await scrolled_to(menu, name)
+            # The list this step is in may not have replaced the one above it yet, and the old
+            # one's rows can still be drawn meanwhile.
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + self.settle_ms / 1000
+            while i and not await item.count() and loop.time() < deadline:
+                await asyncio.sleep(0.25)
+                item = await scrolled_to(menu, name)
+            if i and not await item.count():
+                choices = await all_choices(menu)
+                if fallbacks and (swap := pick_option(choices, [name, *fallbacks])):
+                    name = swap
+                    item = await scrolled_to(menu, name)
+                else:
+                    raise FillError(
+                        f"{name!r} isn't under {taken[-1]!r}: {', '.join(choices)}; "
+                        f"save one as '{PATH.join(taken)}{PATH}<choice>'"
+                    )
             opens_more = await item.locator(_MORE).count() > 0
             await item.click(timeout=self.settle_ms * 3)
+            taken.append(name)
             if not opens_more:
                 # A plain choice ends the path, as where "Job Boards" has no list of its own.
-                return
+                return PATH.join(taken)
             if i == len(steps) - 1:
                 await menu.locator("[role=option]").first.wait_for(timeout=self.settle_ms)
                 raise FillError(
-                    f"{step!r} opens more choices: {', '.join(await all_choices(menu))}; "
-                    f"save one as '{option}{PATH}<choice>'"
+                    f"{name!r} opens more choices: {', '.join(await all_choices(menu))}; "
+                    f"save one as '{PATH.join(taken)}{PATH}<choice>'"
                 )
+        return PATH.join(taken)
 
     async def _search_and_pick(
         self, page: Page, field: FormField, value: str, current: str | list[str] | None

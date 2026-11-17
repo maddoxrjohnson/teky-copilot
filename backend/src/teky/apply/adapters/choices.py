@@ -88,13 +88,20 @@ async def all_choices(menu: Locator) -> list[str]:
             seen.setdefault(clean(text), None)
         if not await menu.evaluate(_SCROLL_JS, False):
             break
+    # Back at the top: a choice looked for next is found by scrolling down from there.
+    await menu.evaluate(_SCROLL_JS, True)
     return [t for t in seen if t]
 
 
 def _choice_in(menu: Locator, name: str) -> Locator:
     # Workday names its menu items "Job Boards not checked"; the label alone is the choice.
     labelled = menu.locator(f"[role=option]:has([data-automation-label={json.dumps(name)}])")
-    return labelled.or_(menu.get_by_role("option", name=name, exact=True)).first
+    # A label padded with spaces ("Job Board ") matches neither of those. Built from the menu,
+    # not the page, so it works in a menu inside a frame.
+    padded = menu.locator("[role=option]").filter(
+        has_text=re.compile(rf"^\s*{re.escape(name)}\s*$")
+    )
+    return labelled.or_(menu.get_by_role("option", name=name, exact=True)).or_(padded).first
 
 
 async def option_control(page: Page, field: FormField, option: str) -> Locator:

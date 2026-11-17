@@ -319,6 +319,31 @@ async def test_a_menu_answer_goes_down_its_nested_list(tenant: Tenant, tmp_path:
     assert tenant.ats.workday.drafts[EMAIL]["source"] == "LinkedIn"
 
 
+async def test_a_saved_step_this_tenant_does_not_list_falls_back_to_the_source_rule(
+    tenant: Tenant, tmp_path: Path
+) -> None:
+    # Saved for Boeing's list; this tenant's Job Boards has no ClearanceJobs.
+    answering_source(tenant, tmp_path, "Job Boards > ClearanceJobs")
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [source] = [r for r in form.fill_report if r["label"] == "How Did You Hear About Us?"]
+    assert source["ok"], source
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == "LinkedIn"
+    # Review shows what the page holds, and the exact refill after approval finds it.
+    fields, sheet = await tenant.form()
+    [saved] = [a for a in sheet.answers if a.field_key == fields["How Did You Hear About Us?"].key]
+    assert saved.value == "Job Boards > LinkedIn"
+    assert "'ClearanceJobs' isn't under 'Job Boards' here" in saved.rationale
+
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": True})
+    assert await tenant.submit() is SubmitOutcome.DRY_RUN, tenant.app.failure_reason
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == "LinkedIn"
+
+
 async def test_a_path_ends_where_a_menu_has_no_list_under_its_choice(
     tenant: Tenant, tmp_path: Path
 ) -> None:
