@@ -17,6 +17,7 @@ from teky.apply.adapters.base import (
     CODE_REQUESTED,
     GONE,
     POSTING_CLOSED,
+    SERVER_ERROR,
     TEXT_KINDS,
     EmailCheck,
     FieldFill,
@@ -216,7 +217,9 @@ class GenericAdapter:
     async def open(self, page: Page, url: str) -> None:
         await self._goto(page, self.application_url(url))
         if self.form_selector:
-            await page.locator(self.form_selector).first.wait_for(state="attached")
+            # An error page never grows the form; detect_blockers reports why.
+            if not await self._answered_error(page):
+                await page.locator(self.form_selector).first.wait_for(state="attached")
             return
         await page.wait_for_load_state("load")
         await self._drawn(page)
@@ -224,6 +227,9 @@ class GenericAdapter:
         if await page.locator("form input:visible, form textarea:visible").count():
             return
         await self._follow_apply(page)
+
+    async def _answered_error(self, page: Page) -> bool:
+        return await status(page) >= 400
 
     async def _drawn(self, page: Page) -> None:
         """Waits for the page to show something to act on: a form, the posting closed, a
@@ -296,6 +302,12 @@ class GenericAdapter:
         blockers = [f"{signals.captcha} challenge"] if signals.captcha else []
         if await self._closed(page):
             blockers.append(POSTING_CLOSED)
+        elif (
+            not signals.captcha
+            and (code := await status(page)) >= 500
+            and not await self._form_shown(page)
+        ):
+            blockers.append(SERVER_ERROR.format(status=code))
         return blockers
 
     async def _closed(self, page: Page) -> bool:

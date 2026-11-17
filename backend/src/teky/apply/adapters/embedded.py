@@ -207,6 +207,9 @@ class FramedAdapter(GenericAdapter):
         # the posting is closed.
         return False if await self._framed(page) else await super()._closed(page)
 
+    async def _form_shown(self, page: Page) -> bool:
+        return bool(await self._framed(page)) or await super()._form_shown(page)
+
     async def confirmed(self, page: Page) -> bool:
         # The page around a form that is still there says nothing about it. Once the frame is
         # gone, the page may have moved on to a thank-you of its own.

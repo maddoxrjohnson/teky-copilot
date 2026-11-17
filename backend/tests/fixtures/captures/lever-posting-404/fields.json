@@ -1,0 +1,15 @@
+{
+  "application_id": "00000000-0000-0000-0000-000000000000",
+  "status": "needs_human",
+  "apply_host": "jobs.lever.co",
+  "adapter": "lever",
+  "stops": [
+    "preparing the form failed: TimeoutError: Locator.wait_for: Timeout 15000ms exceeded."
+  ],
+  "blockers": [],
+  "fields": [],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": []
+}

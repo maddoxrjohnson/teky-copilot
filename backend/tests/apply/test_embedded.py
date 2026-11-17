@@ -181,12 +181,13 @@ async def test_a_closed_embedded_posting_is_reported(page: Page) -> None:
     assert POSTING_CLOSED in await adapter.detect_blockers(page)
 
 
-async def test_a_company_page_answering_404_around_a_working_frame_is_not_closed(
-    page: Page,
+@pytest.mark.parametrize("status", [404, 500, 503])
+async def test_a_company_page_answering_an_error_around_a_working_frame_is_not_blocked(
+    page: Page, status: int
 ) -> None:
     _, inner = capture("greenhouse-embedded")
     outer = f'<h1>Careers</h1><div id="grnhse_app"><iframe src="{EMBED}"></iframe></div>'
-    await serve(page, outer, inner, status=404)
+    await serve(page, outer, inner, status=status)
     adapter = adapter_for(COMPANY, pace=no_pause)
     await adapter.open(page, COMPANY)
 

@@ -36,6 +36,8 @@ class GreenhouseAdapter(GenericAdapter):
 
     async def open(self, page: Page, url: str) -> None:
         await super().open(page, url)
+        if await self._answered_error(page):
+            return
         form = page.locator(self.form_selector or "form").first
         if not await form.is_visible():
             # Some boards keep the form folded under an "Apply" button at the top.

@@ -23,7 +23,12 @@ from teky.apply.adapters import (
     adapter_for,
     workday,
 )
-from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED, FillError
+from teky.apply.adapters.base import (
+    CAPTCHA_AFTER_SUBMIT,
+    CODE_REQUESTED,
+    SERVER_ERROR,
+    FillError,
+)
 from teky.apply.adapters.choices import same_value, scrolled_to
 from teky.apply.adapters.generic import CLOSED_POSTING, _pick_place
 from teky.apply.adapters.workday import NOT_AT_REVIEW
@@ -692,7 +697,13 @@ async def test_workday_does_not_keep_a_source_pill_over_his_own_answer(
 
 @pytest.mark.browser
 @pytest.mark.parametrize(
-    ("status", "blockers"), [(404, [POSTING_CLOSED]), (410, [POSTING_CLOSED]), (200, [])]
+    ("status", "blockers"),
+    [
+        (404, [POSTING_CLOSED]),
+        (410, [POSTING_CLOSED]),
+        (200, []),
+        (503, [SERVER_ERROR.format(status=503)]),
+    ],
 )
 async def test_a_company_job_page_that_answers_gone_is_a_closed_posting(
     page: Page, status: int, blockers: list[str]
@@ -706,6 +717,41 @@ async def test_a_company_job_page_that_answers_gone_is_a_closed_posting(
     await page.route(url, job_page)
     await page.goto(url)
     assert await GenericAdapter().detect_blockers(page) == blockers
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("capture", "status", "blockers"),
+    [
+        ("lever-posting-404", 404, [POSTING_CLOSED]),
+        ("lever-posting-404", 410, [POSTING_CLOSED]),
+        ("lever-posting-500", 500, [SERVER_ERROR.format(status=500)]),
+    ],
+)
+@pytest.mark.parametrize(
+    ("adapter", "url"),
+    [
+        (LeverAdapter(), "https://jobs.lever.co/acme/8f1e2d3c"),
+        (GreenhouseAdapter(), "https://job-boards.greenhouse.io/acme/jobs/123"),
+    ],
+)
+async def test_a_form_page_that_answers_an_error_is_a_blocker_not_a_crash(
+    page: Page,
+    *,
+    capture: str,
+    status: int,
+    blockers: list[str],
+    adapter: LeverAdapter | GreenhouseAdapter,
+    url: str,
+) -> None:
+    body = (CAPTURES / capture / "page-1.html").read_text()
+
+    async def error_page(route: Route) -> None:
+        await route.fulfill(status=status, content_type="text/html", body=body)
+
+    await page.route(f"{adapter.application_url(url)}**", error_page)
+    await adapter.open(page, url)
+    assert await adapter.detect_blockers(page) == blockers
 
 
 @pytest.mark.browser
@@ -739,10 +785,13 @@ async def test_a_workday_page_that_says_it_does_not_exist_is_a_closed_posting_at
 
 
 @pytest.mark.browser
-async def test_a_form_on_a_page_that_answers_404_is_not_a_closed_posting(page: Page) -> None:
+@pytest.mark.parametrize("status", [404, 500])
+async def test_a_form_on_a_page_that_answers_an_error_is_not_blocked(
+    page: Page, status: int
+) -> None:
     async def job_page(route: Route) -> None:
         body = '<form><label for="n">Full name</label><input id="n" type="text"></form>'
-        await route.fulfill(status=404, content_type="text/html", body=body)
+        await route.fulfill(status=status, content_type="text/html", body=body)
 
     url = "https://www.example-careers.test/job/123?gh_jid=123"
     await page.route(url, job_page)
