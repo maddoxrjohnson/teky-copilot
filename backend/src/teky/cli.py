@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import os
+import subprocess
 import sys
 import uuid
 from datetime import UTC, datetime
@@ -129,6 +130,11 @@ def _add_practice(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") ->
     )
     run.add_argument("--n", type=int, default=5)
     again = steps.add_parser("prepare", help="prepare practice applications again")
+    again.add_argument(
+        "--after-fix",
+        action="store_true",
+        help="recheck each once per HEAD commit, past the day limits, after a fix shipped",
+    )
     again.add_argument("ids", nargs="+", type=uuid.UUID)
     steps.add_parser("report", help="write the practice scoreboard and backlog under var/practice")
     capture = steps.add_parser(
@@ -336,6 +342,16 @@ async def _busy(settings: Settings) -> str | None:
         await engine.dispose()
 
 
+def head_sha() -> str:
+    """The commit checked out, which the restarted services run."""
+    return subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
 async def _practice(settings: Settings, args: argparse.Namespace) -> None:
     if args.step not in ("pick", "report") and not settings.apply_dry_run:
         sys.exit("teky: practice only runs with TEKY_APPLY_DRY_RUN=true")
@@ -390,7 +406,11 @@ async def _practice(settings: Settings, args: argparse.Namespace) -> None:
 
         if args.step == "prepare":
             ran, over = await practice.prepare_again(
-                sessionmaker, ids, prepare=prepare_step, now=datetime.now(UTC)
+                sessionmaker,
+                ids,
+                prepare=prepare_step,
+                now=datetime.now(UTC),
+                after_fix=head_sha() if args.after_fix else None,
             )
             for app_id in over:
                 sys.stdout.write(f"{app_id}  over limit, try later\n")

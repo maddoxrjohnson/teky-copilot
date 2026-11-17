@@ -17,6 +17,7 @@ from teky.db.models import Application, Company, Event, Job, in_flight
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType
 from teky.http import is_blocked_host
+from teky.services.events import record_event
 from teky.services.workflow import channel_for, create_application, transition_application
 
 log = structlog.get_logger()
@@ -25,6 +26,8 @@ PER_HOST_PER_HOUR = 4
 # Refills of the same application a day, to confirm fixes, on top of its first fill.
 RECHECKS_PER_DAY = 2
 FILLS = ("form_prepared", "prepare_failed")
+# One re-prepare per application per commit, past the day limits, to check a fix just shipped.
+AFTER_FIX = "practice_after_fix"
 # Left by a pick alone, or a run cut short before its prepare.
 WAITING = (ApplicationStatus.MATCHED, ApplicationStatus.TAILORED)
 
@@ -104,13 +107,18 @@ class _Limits:
         self.marks: list[tuple[uuid.UUID, uuid.UUID, str, datetime, bool]] = []
 
     def allows(self, company_id: uuid.UUID, host: str, *, own: uuid.UUID | None = None) -> bool:
-        day, hour = self.now - timedelta(days=1), self.now - timedelta(hours=1)
+        day = self.now - timedelta(days=1)
         # An application's own unfilled pick is the place it is about to use.
         marks = [m for m in self.marks if m[4] or m[0] != own]
         recheck = sum(1 for m in marks if m[0] == own and m[3] >= day) <= RECHECKS_PER_DAY
         others = [m for m in marks if not (recheck and m[0] == own)]
         if any(m[1] == company_id and m[3] >= day for m in others):
             return False
+        return self.host_allows(host, own=own)
+
+    def host_allows(self, host: str, *, own: uuid.UUID | None = None) -> bool:
+        hour = self.now - timedelta(hours=1)
+        marks = [m for m in self.marks if m[4] or m[0] != own]
         return sum(1 for m in marks if m[2] == host and m[3] >= hour) < PER_HOST_PER_HOUR
 
     def pick(self, app_id: uuid.UUID, company_id: uuid.UUID, host: str) -> None:
@@ -279,10 +287,12 @@ async def prepare_again(
     *,
     prepare: Step,
     now: datetime,
+    after_fix: str | None = None,
 ) -> tuple[list[Ran], list[uuid.UUID]]:
     """Prepare practice applications again, one at a time. Those that would break a limit
-    are left out and returned second, to try later."""
-    async with sessionmaker() as session:
+    are left out and returned second, to try later. With `after_fix` (the commit a fix
+    shipped in), each one not yet rechecked at that commit skips the day limits."""
+    async with sessionmaker() as session, session.begin():
         rows = await session.execute(
             select(Application.id, Job.company_id, Job.apply_url)
             .join(Job, Job.id == Application.job_id)
@@ -290,16 +300,38 @@ async def prepare_again(
         )
         places = {app_id: (company_id, _host(url)) for app_id, company_id, url in rows}
         limits = await _limits(session, now)
-    if refused := [i for i in application_ids if i not in places]:
-        raise NotPractice(refused)
-    allowed, over = [], []
-    for app_id in application_ids:
-        company_id, host = places[app_id]
-        if limits.allows(company_id, host, own=app_id):
-            limits.fill(app_id, company_id, host)
-            allowed.append(app_id)
-        else:
-            over.append(app_id)
+        if refused := [i for i in application_ids if i not in places]:
+            raise NotPractice(refused)
+        rechecked = set()
+        if after_fix is not None:
+            rechecked = set(
+                await session.scalars(
+                    select(Event.entity_id).where(
+                        Event.entity_type == EntityType.APPLICATION,
+                        Event.entity_id.in_(application_ids),
+                        Event.kind == AFTER_FIX,
+                        Event.payload["sha"].astext == after_fix,
+                    )
+                )
+            )
+        allowed, over = [], []
+        for app_id in application_ids:
+            company_id, host = places[app_id]
+            if after_fix is not None and app_id not in rechecked:
+                ok = limits.host_allows(host, own=app_id)
+                if ok:
+                    # Recorded before the prepare, so a crashed recheck still uses its turn.
+                    record_event(
+                        session, EntityType.APPLICATION, app_id, AFTER_FIX, {"sha": after_fix}
+                    )
+                    rechecked.add(app_id)
+            else:
+                ok = limits.allows(company_id, host, own=app_id)
+            if ok:
+                limits.fill(app_id, company_id, host)
+                allowed.append(app_id)
+            else:
+                over.append(app_id)
     results = []
     for app_id in allowed:
         try:

@@ -6,7 +6,7 @@ set -euo pipefail
 case "${1:-}" in
   pick | run | prepare | report | capture) ;;
   *)
-    echo "usage: scripts/practice.sh pick|run [--n N] | prepare <app-id>... | report | capture <app-id>" >&2
+    echo "usage: scripts/practice.sh pick|run [--n N] | prepare [--after-fix] <app-id>... | report | capture <app-id>" >&2
     exit 2
     ;;
 esac

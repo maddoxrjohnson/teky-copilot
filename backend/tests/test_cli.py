@@ -336,3 +336,26 @@ async def test_practice_run_picks_then_tailors_and_prepares_through_the_worker(
     out = capsys.readouterr().out
     assert f"picked {app.id}  Acme  unknown  boards.greenhouse.io" in out
     assert f"{app.id}  unknown  needs_human  unknown question" in out
+
+
+@pytest.mark.db
+async def test_practice_prepare_after_fix_passes_the_head_commit(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    app_id = uuid.uuid4()
+    seen: list[tuple[list[uuid.UUID], str | None]] = []
+
+    async def prepare_again(
+        _: object, ids: list[uuid.UUID], *, after_fix: str | None = None, **__: object
+    ) -> tuple[list[object], list[uuid.UUID]]:
+        seen.append((ids, after_fix))
+        return [], []
+
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("teky.cli.create_llm", lambda _: None)
+    monkeypatch.setattr("teky.cli.head_sha", lambda: "abc123")
+    monkeypatch.setattr("teky.cli.practice.prepare_again", prepare_again)
+    for argv, sha in (([], None), (["--after-fix"], "abc123")):
+        monkeypatch.setattr("sys.argv", ["teky", "practice", "prepare", *argv, str(app_id)])
+        await asyncio.to_thread(main)
+        assert seen.pop() == ([app_id], sha)

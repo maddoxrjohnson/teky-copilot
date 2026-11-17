@@ -404,3 +404,82 @@ async def test_prepare_again_is_held_back_by_another_fill_at_the_company(
     assert over == [mine.id]
     assert steps.calls == [("prepare", fresh.id)]
     assert [r.application_id for r in ran] == [fresh.id]
+
+
+async def test_an_after_fix_recheck_goes_past_the_day_limits_once_per_commit(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    other = await make_application(
+        db,
+        await job_at(db, "https://jobs.lever.co/a/1", company="A"),
+        S.NEEDS_HUMAN,
+        practice=True,
+    )
+    await filled(db, other, ago=timedelta(hours=5))
+    fixed = await make_application(
+        db,
+        await job_at(db, "https://jobs.ashbyhq.com/a/2", company="A"),
+        S.NEEDS_HUMAN,
+        practice=True,
+    )
+    for hours in (6, 4, 2):
+        await filled(db, fixed, ago=timedelta(hours=hours))
+    steps = Steps(sessions)
+
+    ran, over = await practice.prepare_again(
+        sessions, [fixed.id], prepare=steps.prepare, now=NOW, after_fix="abc123"
+    )
+
+    assert over == []
+    assert steps.calls == [("prepare", fixed.id)]
+    assert [r.application_id for r in ran] == [fixed.id]
+    marks = (
+        await db.scalars(
+            select(Event).where(Event.entity_id == fixed.id, Event.kind == "practice_after_fix")
+        )
+    ).all()
+    assert [m.payload for m in marks] == [{"sha": "abc123"}]
+
+    ran, over = await practice.prepare_again(
+        sessions, [fixed.id], prepare=steps.prepare, now=NOW, after_fix="abc123"
+    )
+    assert over == [fixed.id]
+    assert ran == []
+
+    ran, over = await practice.prepare_again(
+        sessions, [fixed.id], prepare=steps.prepare, now=NOW, after_fix="def456"
+    )
+    assert over == []
+    assert steps.calls == [("prepare", fixed.id)] * 2
+
+
+async def test_an_after_fix_recheck_still_keeps_to_four_an_hour_on_a_host(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    for i in range(3):
+        done = await make_application(
+            db,
+            await job_at(db, f"https://jobs.lever.co/old{i}/1", company=f"Old {i}"),
+            S.NEEDS_HUMAN,
+            practice=True,
+        )
+        await filled(db, done, ago=timedelta(minutes=30))
+    first, second = [
+        await practised(
+            db,
+            await job_at(db, f"https://jobs.lever.co/new{i}/1", company=f"New {i}"),
+            ago=timedelta(days=2),
+        )
+        for i in range(2)
+    ]
+    steps = Steps(sessions)
+
+    ran, over = await practice.prepare_again(
+        sessions, [first.id, second.id], prepare=steps.prepare, now=NOW, after_fix="abc123"
+    )
+
+    assert over == [second.id]
+    assert steps.calls == [("prepare", first.id)]
+    assert [r.application_id for r in ran] == [first.id]
+    after_fix = await db.scalars(select(Event.entity_id).where(Event.kind == "practice_after_fix"))
+    assert after_fix.all() == [first.id]
