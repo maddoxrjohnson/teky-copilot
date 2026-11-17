@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from teky.apply.answers import bank_answer, deterministic_answer, posted_pay_range, source_answer
+from teky.apply.entries import major_aliases
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import EEO, Profile
 from teky.apply.sheet import Answer, Documents, FileRef, JobContext, Unanswered, pick_option
@@ -629,3 +630,12 @@ def test_a_source_follow_up_labelled_only_details_is_answered_from_its_key() -> 
 def test_a_source_question_with_nothing_familiar_is_left_to_the_rest() -> None:
     f = field("How did you hear about us?", "select", ["Friend", "Billboard"])
     assert source_answer(f, job_from("linkedin")) is None
+
+
+def test_a_major_is_given_the_family_name_a_list_may_use_and_nothing_wider() -> None:
+    assert major_aliases("Computer Science") == (
+        "Computer and Information Science",
+        "Computer and Information Sciences",
+    )
+    assert major_aliases("computer  science") == major_aliases("Computer Science")
+    assert major_aliases("Economics") == ()

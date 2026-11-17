@@ -16,7 +16,7 @@ from teky.apply.adapters.base import (
     StepError,
 )
 from teky.apply.answers import map_answers
-from teky.apply.entries import wanted
+from teky.apply.entries import major_aliases, wanted
 from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, load_profile
@@ -26,6 +26,7 @@ from teky.apply.sheet import (
     Answer,
     AnswerSheet,
     Unanswered,
+    norm,
 )
 from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
@@ -310,6 +311,9 @@ def _taken(answer: Answer, went: str | list[str] | None) -> Answer:
         rationale = f"{saved[-1]!r} opens more choices here; {went}, {why}"
         return answer.model_copy(update={"value": went, "rationale": rationale})
     if PATH not in answer.value:
+        if norm(went) in {norm(a) for a in major_aliases(answer.value)}:
+            rationale = f"{answer.value!r} isn't in this list; its family name, {went}"
+            return answer.model_copy(update={"value": went, "rationale": rationale})
         return answer
     # The first step is matched loosely against the options read; only a later one is swapped.
     at = next((i for i in range(1, min(len(saved), len(path))) if saved[i] != path[i]), 0)

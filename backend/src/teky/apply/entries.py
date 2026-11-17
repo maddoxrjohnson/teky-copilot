@@ -271,6 +271,16 @@ def degree_aliases(degree: str) -> tuple[str, ...]:
     return ()
 
 
+# Lists that spell a major as the federal CIP family name; nothing broader is guessed.
+_MAJOR_ALIASES = {
+    "computer science": ("Computer and Information Science", "Computer and Information Sciences"),
+}
+
+
+def major_aliases(major: str) -> tuple[str, ...]:
+    return _MAJOR_ALIASES.get(norm(major), ())
+
+
 def _school_answer(
     field: FormField, label: str, number: int, attended: list[School]
 ) -> Answer | Unanswered:
@@ -292,7 +302,11 @@ def _school_answer(
             degree[0] if degree and field.is_choice else school.degree,
             (school.degree, *degree),
         ),
-        (("field of study", "major", "discipline"), school.major, ()),
+        (
+            ("field of study", "major", "discipline"),
+            school.major,
+            major_aliases(school.major) if school.major else (),
+        ),
         (("gpa", "overall result", "grade average", "grade point average"), school.gpa, ()),
         (("from", "first year attended", "start"), _ym(school.start), ()),
         (

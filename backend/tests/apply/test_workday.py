@@ -355,7 +355,7 @@ async def test_a_path_ends_where_a_menu_has_no_list_under_its_choice(
     assert tenant.ats.workday.drafts[EMAIL]["source"] == "Company Careers Page"
 
 
-async def test_a_field_of_study_that_lists_only_categories_is_searched_for(
+async def test_a_field_of_study_that_lists_only_categories_is_picked_from_all(
     tenant: Tenant,
 ) -> None:
     # Boeing's popup holds "Partial List (First 500 Entries)" and "All", each opening the list.
@@ -368,6 +368,36 @@ async def test_a_field_of_study_that_lists_only_categories_is_searched_for(
     [study] = [r for r in form.fill_report if r["label"] == "Field of Study"]
     assert study["ok"], study
     assert tenant.ats.workday.drafts[EMAIL]["education1_field"] == ["Computer Science"]
+
+
+async def test_a_field_of_study_list_without_the_major_takes_its_family_name(
+    tenant: Tenant,
+) -> None:
+    # Clark's flat list of 351 has no "Computer Science"; "Computer and Information Science" is it.
+    tenant.ats.workday.field_flat_list = True
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [study] = [r for r in form.fill_report if r["label"] == "Field of Study"]
+    assert study["ok"], study
+    assert tenant.ats.workday.drafts[EMAIL]["education1_field"] == [
+        "Computer and Information Science"
+    ]
+    # Review shows what the page holds, and the exact refill after approval finds it.
+    fields, sheet = await tenant.form()
+    [saved] = [a for a in sheet.answers if a.field_key == fields["Field of Study"].key]
+    assert saved.value == "Computer and Information Science"
+    assert "'Computer Science' isn't in this list" in saved.rationale
+
+    await tenant.approve()
+    tenant.ats.workday.drafts[EMAIL]["education1_field"] = []
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": True})
+    assert await tenant.submit() is SubmitOutcome.DRY_RUN, tenant.app.failure_reason
+    assert tenant.ats.workday.drafts[EMAIL]["education1_field"] == [
+        "Computer and Information Science"
+    ]
 
 
 async def test_a_saved_choice_that_opens_more_goes_on_to_the_source_rule_pick(

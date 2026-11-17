@@ -21,6 +21,11 @@ _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=
 LOCAL = frozenset({"127.0.0.1"})
 
 
+def _fields_of_study() -> list[str]:
+    path = CAPTURES / "workday-field-of-study-flat-list" / "fields-of-study.json"
+    return [str(name) for name in json.loads(path.read_text())]
+
+
 @dataclass(frozen=True, slots=True)
 class Upload:
     filename: str
@@ -70,6 +75,9 @@ class WorkdayTenant:
     # Field of Study is a search box whose popup lists only "Partial List (First 500 Entries)"
     # and "All", each opening the real list, as at Boeing.
     field_categories: bool = False
+    # Field of Study is a single-choice popup of the whole stock list (351 entries, from
+    # Clark's), drawn a few rows at a time; the list has no "Computer Science".
+    field_flat_list: bool = False
     # Times the first page shows Workday's "Something went wrong" before it draws, as CVS once
     # did right after signing in.
     went_wrong: int = 0
@@ -115,6 +123,8 @@ class WorkdayTenant:
                 "slow_levels": self.slow_levels,
                 "popup_searches": self.popup_searches,
                 "field_categories": self.field_categories,
+                "field_flat_list": self.field_flat_list,
+                "fields_of_study": _fields_of_study() if self.field_flat_list else [],
                 "went_wrong": self.went_wrong,
                 "parses_resume": self.parses_resume,
                 "source_boards": self.source_boards,

@@ -154,6 +154,9 @@
           const entry = { ...q, name: `${section.kind}${n}_${q.f}`, wrapper: own, domId: own };
           // Boeing's Field of Study: a search box whose popup lists only two categories.
           if (state.config.field_categories && q.f === "field") return { ...entry, kind: "prompt", categories: true };
+          // Clark's: the whole stock list in a single-choice popup that draws a few rows at a time.
+          if (state.config.field_flat_list && q.f === "field")
+            return { ...entry, kind: "prompt", flat: true, options: state.config.fields_of_study };
           return entry;
         });
       const allEntries = () =>
@@ -251,6 +254,51 @@
         // Portalled to the end of the page, the way Workday draws its popups.
         document.body.append(list);
         return list;
+      }
+
+      // Clark's Field of Study: a virtualized single-choice list, 11 rows of 32px in view.
+      function flatList(input, q, items) {
+        closeLists();
+        const ROW = 32;
+        const popup = document.createElement("div");
+        popup.setAttribute("data-behavior-click-outside-close", "topmost");
+        popup.setAttribute("data-popper-placement", "bottom");
+        const box = input.getBoundingClientRect();
+        popup.style.cssText = `position:absolute;z-index:30;width:420px;left:${box.left + window.scrollX}px;top:${box.bottom + window.scrollY}px;background:#fff`;
+        popup.innerHTML = `<div role="listbox" tabindex="-1" id="listbox-${++counter}" style="height:366px;overflow-y:auto;position:relative"><div style="height:${items.length * ROW}px"></div></div>`;
+        const list = popup.firstElementChild;
+        const draw = () => {
+          list.querySelectorAll("[role=option]").forEach((row) => row.remove());
+          const first = Math.floor(list.scrollTop / ROW);
+          items.slice(first, first + 12).forEach((o, i) => {
+            const row = document.createElement("div");
+            row.setAttribute("role", "option");
+            row.setAttribute("data-automation-id", "menuItem");
+            row.setAttribute("aria-label", `${o} not checked`);
+            row.setAttribute("data-uxi-multiselectlistitem-hassidecharm", "false");
+            row.style.cssText = `position:absolute;top:${(first + i) * ROW}px;height:${ROW}px;width:100%`;
+            row.innerHTML = `<input type="radio" tabindex="-1"><div data-automation-id="promptOption" data-automation-label="${esc(o)}">${esc(o)}</div>`;
+            row.addEventListener("click", () => {
+              state.values[q.name] = [o];
+              input.parentElement.querySelector("[data-automation-id=selectedItemList]").innerHTML =
+                `<li><div data-automation-id="selectedItem" role="option" aria-selected="true" data-automation-label="${esc(o)}">${esc(o)}</div></li>`;
+              input.removeAttribute("data-automation-id");
+              closeLists();
+            });
+            list.append(row);
+          });
+        };
+        list.addEventListener("scroll", draw);
+        // Like the other Workday popups, it hears Escape only with focus inside it.
+        popup.addEventListener("keydown", (event) => {
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          input.removeAttribute("data-automation-id");
+          closeLists();
+        });
+        document.body.append(popup);
+        draw();
+        return popup;
       }
 
       // ---- the posting ----
@@ -539,7 +587,7 @@
           const chips = (value || q.default || [])
             .map((v) => `<li><div data-automation-id="selectedItem" role="option" aria-selected="true" data-automation-label="${esc(v)}">${esc(v)}<span data-automation-id="DELETE_charm" aria-hidden="true">x</span></div></li>`)
             .join("");
-          return `<div data-automation-id="${wrapper}">${label(q, id)}<div data-automation-id="multiselectInputContainer"><ul role="listbox" aria-orientation="horizontal" data-automation-id="selectedItemList">${chips}</ul><input type="text" id="${id}" data-automation-id="searchBox" placeholder="Search" data-name="${q.name}"></div></div>`;
+          return `<div data-automation-id="${wrapper}">${label(q, id)}<div data-automation-id="multiselectInputContainer"><ul role="listbox" aria-orientation="horizontal" data-automation-id="selectedItemList">${chips}</ul><input type="text" id="${id}"${q.categories || q.flat ? "" : ` data-automation-id="searchBox"`} data-uxi-widget-type="selectinput" placeholder="Search" data-name="${q.name}"></div></div>`;
         }
         if (q.kind === "radio") {
           const options = q.options
@@ -606,7 +654,7 @@
       function wire(step) {
         step.querySelectorAll("input[type=text][data-name]").forEach((input) => {
           input.addEventListener("input", () => {
-            if (input.matches("[data-automation-id=searchBox]")) return;
+            if (input.matches("[data-uxi-widget-type=selectinput]")) return;
             if (input.closest("[data-automation-id=dateInputWrapper]")) {
               const parts = [...input.closest("[data-automation-id=dateInputWrapper]").querySelectorAll("input")];
               state.values[input.dataset.name] = parts.every((p) => p.value) ? parts.map((p) => p.value).join("/") : "";
@@ -722,7 +770,7 @@
             else show(q.options);
           });
         });
-        step.querySelectorAll("[data-automation-id=searchBox]").forEach((input) => {
+        step.querySelectorAll("input[data-uxi-widget-type=selectinput]").forEach((input) => {
           const q = questionsFor(state.step).find((x) => x.name === input.dataset.name);
           const choices = q.name === "skills" ? SKILLS : q.options;
           const pick = (option) => {
@@ -740,6 +788,9 @@
               ? []
               : choices.filter((o) => o.toLowerCase().includes(filter.toLowerCase()));
             if (state.config.popup_searches) return searchPopup(input, found, pick, !!filter);
+            // Workday names the box only while its popup is open.
+            if (q.categories || q.flat) input.setAttribute("data-automation-id", "searchBox");
+            if (q.flat) return flatList(input, q, choices);
             if (q.categories && !filter) {
               const categories = openList(input, ["Partial List (First 500 Entries)", "All"], () =>
                 openList(input, choices, pick));

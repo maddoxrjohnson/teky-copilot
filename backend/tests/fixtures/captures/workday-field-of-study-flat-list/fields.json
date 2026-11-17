@@ -1,0 +1,165 @@
+{
+  "application_id": "07b17a45-4294-4c06-8cb8-32b487029f16",
+  "status": "needs_human",
+  "apply_host": "clark.wd503.myworkdayjobs.com",
+  "adapter": "workday",
+  "stops": [
+    "Field of Study: couldn't be filled in"
+  ],
+  "blockers": [
+    {
+      "detail": "Field of Study: couldn't be filled in",
+      "reason": "fill_mismatch",
+      "field_key": "My Experience :: #education-4--fieldOfStudy"
+    }
+  ],
+  "fields": [
+    {
+      "key": "My Experience :: #education-4--school",
+      "label": "School or University",
+      "kind": "combobox",
+      "required": true,
+      "options": [],
+      "section": "Education 1",
+      "help_text": "1 item selected, Northfield State University (Northfield State University)",
+      "answer": "Northfield State University",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "Northfield State University (Northfield State University)",
+        "actual": [
+          "Northfield State University (Northfield State University)"
+        ],
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "My Experience :: #education-4--degree",
+      "label": "Degree",
+      "kind": "combobox",
+      "required": true,
+      "options": [
+        "Select One",
+        "B.BA",
+        "Ethical Leadership",
+        "MPH",
+        "M.Jur.",
+        "HS",
+        "GED",
+        "A.A.",
+        "BAE",
+        "B.Arch.",
+        "B.E.",
+        "B.S.",
+        "B.A.",
+        "M. Arch.",
+        "MAE",
+        "MPA",
+        "M.Eng.",
+        "M.Ed.",
+        "MBA",
+        "M.S.",
+        "M.A.",
+        "JD",
+        "PhD"
+      ],
+      "section": "Education 1",
+      "help_text": null,
+      "answer": "B.S.",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "B.S.",
+        "actual": "B.S.",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "My Experience :: #education-4--fieldOfStudy",
+      "label": "Field of Study",
+      "kind": "combobox",
+      "required": false,
+      "options": [
+        "Accounting",
+        "Actuarial Science",
+        "Advertising",
+        "Aerospace Engineering",
+        "African-American Studies",
+        "African Languages, Literatures, and Linguistics",
+        "African Studies",
+        "Agricultural/Biological Engineering and Bioengineering",
+        "Agricultural Business and Management",
+        "Agricultural Economics",
+        "Agricultural Education",
+        "Agricultural Journalism",
+        "Agricultural Mechanization"
+      ],
+      "section": "Education 1",
+      "help_text": "0 items selected",
+      "answer": "Computer Science",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "Computer Science",
+        "actual": null,
+        "ok": false,
+        "error": "Locator.click: Timeout 15000ms exceeded."
+      }
+    },
+    {
+      "key": "My Experience :: #education-4--gradeAverage",
+      "label": "Overall Result (GPA)",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": "Education 1",
+      "help_text": null,
+      "answer": null,
+      "source": null,
+      "unanswered": "the GPA is given only where it's required",
+      "fill": null
+    },
+    {
+      "key": "My Experience :: #education-4--firstYearAttended",
+      "label": "From",
+      "kind": "date",
+      "required": false,
+      "options": [],
+      "section": "Education 1",
+      "help_text": "current value is 2022",
+      "answer": "<typed, 7 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 4 chars>",
+        "actual": "<typed, 4 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "My Experience :: #education-4--lastYearAttended",
+      "label": "To (Actual or Expected)",
+      "kind": "date",
+      "required": false,
+      "options": [],
+      "section": "Education 1",
+      "help_text": "current value is 2026",
+      "answer": "<typed, 7 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 4 chars>",
+        "actual": "<typed, 4 chars>",
+        "ok": true,
+        "error": null
+      }
+    }
+  ],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": []
+}

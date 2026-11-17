@@ -26,7 +26,14 @@ from teky.apply.adapters.base import (
     StepError,
     SubmitResult,
 )
-from teky.apply.adapters.choices import first_choice, matching_lines, option_for
+from teky.apply.adapters.choices import (
+    all_choices,
+    first_choice,
+    matching_lines,
+    menu_for,
+    option_for,
+    scrolled_to,
+)
 from teky.apply.adapters.generic import CLOSED_POSTING
 from teky.apply.adapters.waiting import appears, moved_on, until
 from teky.apply.adapters.workday_account import (
@@ -49,9 +56,10 @@ from teky.apply.adapters.workday_sign_in import (
     tenant_key,
 )
 from teky.apply.answers.source import asks_source
+from teky.apply.entries import major_aliases
 from teky.apply.escalation import CONFIRMATION, read_signals
 from teky.apply.form import FormField, clean, close_menus, extract_fields
-from teky.apply.sheet import PATH, Answer, Documents, pick_option
+from teky.apply.sheet import PATH, Answer, Documents, norm, pick_option
 
 __all__ = [
     "LEFT",
@@ -133,6 +141,8 @@ _SECTIONS_JS = """(names) => {
   }
   return out;
 }"""
+_SIDE_CHARM = "[role=option][data-uxi-multiselectlistitem-hassidecharm=true]"
+_SELECT_INPUT = "[data-uxi-widget-type=selectinput]"
 # "Something went wrong. Please refresh the page and then try again." with an error code.
 _WENT_WRONG = re.compile(r"something went wrong", re.IGNORECASE)
 # A removed requisition: the page shell still answers 200 and only this message says it is gone.
@@ -522,23 +532,74 @@ class WorkdayAdapter(WorkdaySignIn):
             if [clean(c) for c in current] == [option]:
                 return option
         if (
-            field.options
+            field.kind == "combobox"
             and isinstance(answer.value, str)
             and PATH not in answer.value
             and not asks_source(field)
+            and field.options
             and pick_option(field.options, [answer.value]) is None
-            and await self._searches(page, field)
+            and await page.locator(field.key).and_(page.locator(_SELECT_INPUT)).count()
         ):
-            # Boeing's Field of Study lists only "Partial List" and "All", each opening the real
-            # list; its search box finds the major directly.
-            return await self._search_and_pick(page, field, answer.value, current)
+            picked = await self._pick_from_popup(page, field, answer.value, current, exact=exact)
+            if picked is not None:
+                return picked
         return await super()._fill_one(page, field, answer, files, current, exact=exact)
 
-    async def _searches(self, page: Page, field: FormField) -> bool:
-        if field.kind != "combobox":
-            return False
-        box = page.locator(field.key).and_(page.locator("[data-automation-id=searchBox]"))
-        return await box.count() > 0
+    async def _pick_from_popup(
+        self,
+        page: Page,
+        field: FormField,
+        value: str,
+        current: str | list[str] | None,
+        *,
+        exact: bool = False,
+    ) -> str | None:
+        """Field of Study: a popup whose rows are all there to read, though the tenant's list
+        may not hold the major by name. None where the popup is empty until something is typed
+        (it may say "No Items."), as School's is."""
+        wanted = [norm(w) for w in [value, *([] if exact else major_aliases(value))]]
+        # A value the site read off the resume, like "Computer Science and Engineering", is
+        # only kept when it is the answer itself.
+        if isinstance(current, list) and len(current) == 1 and norm(current[0]) in wanted:
+            return current[0]
+        control = page.locator(field.key)
+        await control.click()
+        menu = await menu_for(page, control)
+        try:
+            await menu.locator("[role=option]").first.wait_for(timeout=self.settle_ms)
+        except PlaywrightError:
+            await close_menus(page, self.settle_ms)
+            return None
+        try:
+            rows = [r for r in await all_choices(menu) if norm(r).rstrip(".") != "no items"]
+            if not rows:
+                await close_menus(page, self.settle_ms)
+                return None
+            drawn = menu.locator("[role=option]")
+            if "All" in rows and await menu.locator(_SIDE_CHARM).count() == await drawn.count():
+                # Boeing's popup lists only "Partial List" and "All"; the real list is in "All".
+                above = rows
+                await (await scrolled_to(menu, "All")).click(timeout=self.settle_ms * 3)
+                rows = await self._new_list(menu, above)
+            # The refill after review takes only the reviewed value, word for word.
+            if exact:
+                choice = next((r for r in rows if norm(r) == wanted[0]), None)
+            else:
+                choice = pick_option(rows, [value, *major_aliases(value)], close=False)
+            if choice is None:
+                first = norm(value).split()[0] if norm(value) else ""
+                near = [r for r in rows if norm(r).split()[:1] == [first]][:8]
+                raise FillError(
+                    f"{value!r} isn't in its list of {len(rows)}; "
+                    f"nearest: {', '.join(near) or 'none'}"
+                )
+            await (await scrolled_to(menu, choice)).click(timeout=self.settle_ms * 3)
+        except (PlaywrightError, FillError):
+            # Left open, the popup covers the entry's later fields and the step's buttons.
+            await close_menus(page, self.settle_ms)
+            raise
+        await close_menus(page, self.settle_ms)
+        return choice
 
     async def _split_date(self, page: Page, field: FormField) -> bool:
         where = await page.locator(field.key).first.evaluate(_WHERE_JS)

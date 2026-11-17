@@ -560,16 +560,28 @@ async def test_bot_check_pages_are_a_captcha_stop(
 
 
 @pytest.mark.browser
-async def test_workday_field_of_study_is_a_search_box_whose_popup_holds_only_categories(
-    page: Page, ats: MockATS
+async def test_workday_field_of_study_is_a_select_input_whose_popup_holds_only_categories(
+    page: Page,
+    ats: MockATS,
 ) -> None:
     await page.goto(ats.capture_pages("workday-field-of-study-categories")[0])
-    adapter = WorkdayAdapter()
     fields = {f.key: f for f in await extract_fields(page)}
     study, degree = fields["#education-48--fieldOfStudy"], fields["#education-48--degree"]
     assert study.options == ["Partial List (First 500 Entries)", "All"]
-    assert await adapter._searches(page, study)
-    assert not await adapter._searches(page, degree)
+    selects = page.locator("[data-uxi-widget-type=selectinput]")
+    assert await selects.and_(page.locator(study.key)).count() == 1
+    assert await selects.and_(page.locator(degree.key)).count() == 0
+    school = fields["#education-48--school"]
+    assert await selects.and_(page.locator(school.key)).count() == 1
+
+
+@pytest.mark.browser
+async def test_workday_field_of_study_on_a_flat_list_is_a_select_input(
+    page: Page, ats: MockATS
+) -> None:
+    await page.goto(ats.capture_pages("workday-field-of-study-flat-list")[0])
+    study = page.locator("#education-4--fieldOfStudy")
+    assert await study.and_(page.locator("[data-uxi-widget-type=selectinput]")).count() == 1
 
 
 @pytest.mark.browser
