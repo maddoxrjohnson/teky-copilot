@@ -794,8 +794,15 @@
             if (q.categories && !filter) {
               const categories = openList(input, ["Partial List (First 500 Entries)", "All"], () =>
                 openList(input, choices, pick));
-              categories.querySelectorAll("[role=option]").forEach((row) =>
-                row.setAttribute("data-uxi-multiselectlistitem-hassidecharm", "true"));
+              // The marker sits on a leaf node inside the row, not on the row.
+              categories.querySelectorAll("[role=option]").forEach((row) => {
+                const leaf = document.createElement("div");
+                leaf.setAttribute("data-automation-id", "promptLeafNode");
+                leaf.setAttribute("data-uxi-widget-type", "multiselectlistitem");
+                leaf.setAttribute("data-uxi-multiselectlistitem-hassidecharm", "true");
+                leaf.append(...row.childNodes);
+                row.append(leaf);
+              });
               return categories;
             }
             if (q.name !== "skills") return openList(input, found, pick);

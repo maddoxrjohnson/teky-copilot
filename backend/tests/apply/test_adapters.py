@@ -21,6 +21,7 @@ from teky.apply.adapters import (
     LeverAdapter,
     WorkdayAdapter,
     adapter_for,
+    workday,
 )
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED, FillError
 from teky.apply.adapters.choices import same_value, scrolled_to
@@ -574,6 +575,15 @@ async def test_workday_field_of_study_is_a_select_input_whose_popup_holds_only_c
     assert await selects.and_(page.locator(degree.key)).count() == 0
     school = fields["#education-48--school"]
     assert await selects.and_(page.locator(school.key)).count() == 1
+
+
+@pytest.mark.browser
+async def test_workday_category_rows_carry_the_side_charm_on_a_child(
+    page: Page, ats: MockATS
+) -> None:
+    await page.goto(ats.capture_pages("workday-field-of-study-categories")[0])
+    rows = page.locator("[role=listbox]")
+    assert await rows.locator(workday._SIDE_CHARM).count() == 2
 
 
 @pytest.mark.browser

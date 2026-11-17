@@ -141,7 +141,9 @@ _SECTIONS_JS = """(names) => {
   }
   return out;
 }"""
-_SIDE_CHARM = "[role=option][data-uxi-multiselectlistitem-hassidecharm=true]"
+# Workday puts the marker on a leaf node inside the row, not on the row.
+_CHARM = "[data-uxi-multiselectlistitem-hassidecharm=true]"
+_SIDE_CHARM = f"[role=option]:has({_CHARM}), [role=option]{_CHARM}"
 _SELECT_INPUT = "[data-uxi-widget-type=selectinput]"
 # "Something went wrong. Please refresh the page and then try again." with an error code.
 _WENT_WRONG = re.compile(r"something went wrong", re.IGNORECASE)
@@ -275,6 +277,16 @@ def _is_rule_pick(pill: str, saved: str) -> bool:
     or the "Other" row it falls back to where the menu lists none of those."""
     names = [saved.rsplit(PATH, 1)[-1], *FALLBACK_SOURCES, "Other"]
     return pick_option([pill], names) is not None
+
+
+def _kept_pill(value: str, current: str | list[str] | None, *, exact: bool) -> str | None:
+    """The one pick a field already shows, when it is the answer or its family name. A value
+    the site read off the resume, like "Computer Science and Engineering", is only kept when
+    it is the answer itself."""
+    wanted = [norm(w) for w in [value, *([] if exact else major_aliases(value))]]
+    if isinstance(current, list) and len(current) == 1 and norm(current[0]) in wanted:
+        return current[0]
+    return None
 
 
 @dataclass
@@ -540,6 +552,15 @@ class WorkdayAdapter(WorkdaySignIn):
                 return option
         if (
             field.kind == "combobox"
+            and not field.options
+            and isinstance(answer.value, str)
+            and PATH not in answer.value
+            and (kept := _kept_pill(answer.value, current, exact=exact)) is not None
+        ):
+            # A pill from an earlier run covers the box, so no options can be read behind it.
+            return kept
+        if (
+            field.kind == "combobox"
             and isinstance(answer.value, str)
             and PATH not in answer.value
             and not asks_source(field)
@@ -582,10 +603,8 @@ class WorkdayAdapter(WorkdaySignIn):
         may not hold the major by name. None where the popup is empty until something is typed
         (it may say "No Items."), as School's is."""
         wanted = [norm(w) for w in [value, *([] if exact else major_aliases(value))]]
-        # A value the site read off the resume, like "Computer Science and Engineering", is
-        # only kept when it is the answer itself.
-        if isinstance(current, list) and len(current) == 1 and norm(current[0]) in wanted:
-            return current[0]
+        if (kept := _kept_pill(value, current, exact=exact)) is not None:
+            return kept
         control = page.locator(field.key)
         await control.click()
         menu = await menu_for(page, control)

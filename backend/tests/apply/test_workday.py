@@ -400,6 +400,25 @@ async def test_a_field_of_study_list_without_the_major_takes_its_family_name(
     ]
 
 
+async def test_a_recheck_keeps_the_family_pick_an_earlier_run_made(tenant: Tenant) -> None:
+    # The pill left by the first run covers the box, so a second prepare reads no options.
+    tenant.ats.workday.field_flat_list = True
+    await tenant.prepare()
+    assert tenant.ats.workday.drafts[EMAIL]["education1_field"] == [
+        "Computer and Information Science"
+    ]
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [study] = [r for r in form.fill_report if r["label"] == "Field of Study"]
+    assert study["ok"], study
+    assert tenant.ats.workday.drafts[EMAIL]["education1_field"] == [
+        "Computer and Information Science"
+    ]
+
+
 async def test_a_saved_choice_that_opens_more_goes_on_to_the_source_rule_pick(
     tenant: Tenant, tmp_path: Path
 ) -> None:
