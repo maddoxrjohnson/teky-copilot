@@ -169,7 +169,11 @@ _ASHBY_FORM = (
     ".ashby-application-form-container, .ashby-application-form-section-container,"
     " .ashby-application-form-field-entry"
 )
-_AUTOFILL = ".ashby-application-form-autofill-uploader"
+# Ashby has used both wrapper names for the autofill uploader.
+_AUTOFILL = (
+    ".ashby-application-form-autofill-uploader, .ashby-application-form-autofill-pane,"
+    " .ashby-application-form-autofill-input-root"
+)
 _ASHBY_TAB = (
     "a#job-application-form, a[role=tab][href$='/application'],"
     " .ashby-job-posting-right-pane-application-tab"

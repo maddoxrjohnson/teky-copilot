@@ -926,6 +926,14 @@ async def test_ashby_goes_straight_to_the_application_tab(page: Page) -> None:
 
 
 @pytest.mark.browser
+async def test_ashby_skips_the_autofill_pane_capture(page: Page, ats: MockATS) -> None:
+    await page.goto(ats.capture_pages("ashby-autofill-pane")[0])
+    labels = [f.label for f in await AshbyAdapter(pace=no_pause).fields(page)]
+    assert "Autofill from resume" not in labels
+    assert labels[:3] == ["Name", "Email", "Resume"]
+
+
+@pytest.mark.browser
 async def test_ashby_follows_the_application_tab_from_the_overview(page: Page) -> None:
     # An Ashby board on the company's own domain, where the address can't be rewritten.
     posting = "https://careers.acme-robotics.example/jobs/5e6f7081"

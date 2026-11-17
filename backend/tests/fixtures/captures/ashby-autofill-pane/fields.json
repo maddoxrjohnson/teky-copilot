@@ -1,0 +1,253 @@
+{
+  "application_id": "ee2147d5-3e9f-4e4a-8de2-840e866579f8",
+  "status": "needs_human",
+  "apply_host": "jobs.ashbyhq.com",
+  "adapter": "ashby",
+  "stops": [
+    "Tell us about your experience working in an async and/or remote environment. What practices or approaches have worked well for you? What challenges have you faced?: 0.50 from llm; Email: couldn't be filled in"
+  ],
+  "blockers": [
+    {
+      "detail": "Tell us about your experience working in an async and/or remote environment. What practices or approaches have worked well for you? What challenges have you faced?: 0.50 from llm",
+      "reason": "low_confidence",
+      "field_key": "#form > div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(5) > textarea"
+    },
+    {
+      "detail": "Email: couldn't be filled in",
+      "reason": "fill_mismatch",
+      "field_key": "#_systemfield_email"
+    }
+  ],
+  "fields": [
+    {
+      "key": "#form > div:nth-of-type(2) > div > input",
+      "label": "Autofill from resume",
+      "kind": "file",
+      "required": false,
+      "options": [],
+      "section": "Department",
+      "help_text": "Upload your resume here to autofill key application fields.",
+      "answer": {
+        "file": "resume"
+      },
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "Jordan Rivera Resume.pdf",
+        "actual": "Jordan Rivera Resume.pdf",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#_systemfield_name",
+      "label": "Name",
+      "kind": "text",
+      "required": true,
+      "options": [],
+      "section": "Admin",
+      "help_text": null,
+      "answer": "<typed, 14 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 14 chars>",
+        "actual": "<typed, 14 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#_systemfield_email",
+      "label": "Email",
+      "kind": "email",
+      "required": true,
+      "options": [],
+      "section": "Admin",
+      "help_text": null,
+      "answer": "<typed, 26 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 26 chars>",
+        "actual": "<typed, 0 chars>",
+        "ok": false,
+        "error": "<withheld>"
+      }
+    },
+    {
+      "key": "#_systemfield_resume",
+      "label": "Resume",
+      "kind": "file",
+      "required": true,
+      "options": [],
+      "section": "Admin",
+      "help_text": "or drag and drop here",
+      "answer": {
+        "file": "resume"
+      },
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "Jordan Rivera Resume.pdf",
+        "actual": "Jordan Rivera Resume.pdf",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#form > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(5) > div > input",
+      "label": "Passport Country",
+      "kind": "text",
+      "required": true,
+      "options": [],
+      "section": "Admin",
+      "help_text": null,
+      "answer": "<typed, 13 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 13 chars>",
+        "actual": "<typed, 13 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#form > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(6) > div > input",
+      "label": "Country of Residence",
+      "kind": "text",
+      "required": true,
+      "options": [],
+      "section": "Admin",
+      "help_text": null,
+      "answer": "<typed, 13 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 13 chars>",
+        "actual": "<typed, 13 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#form > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(7) > div",
+      "label": "Are you over the age of 18?",
+      "kind": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "section": "Admin",
+      "help_text": null,
+      "answer": "<withheld>",
+      "source": "llm",
+      "unanswered": null,
+      "fill": {
+        "expected": "<withheld>",
+        "actual": "<withheld>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#form > div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(2) > div > input",
+      "label": "Twitter / X profile",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": "About you",
+      "help_text": null,
+      "answer": null,
+      "source": null,
+      "unanswered": "needs a human: The profile lists no Twitter/X account.",
+      "fill": null
+    },
+    {
+      "key": "#form > div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(3) > div > input",
+      "label": "Github Profile",
+      "kind": "text",
+      "required": true,
+      "options": [],
+      "section": "About you",
+      "help_text": null,
+      "answer": "<typed, 33 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 33 chars>",
+        "actual": "<typed, 33 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#form > div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(4) > div > input",
+      "label": "Linkedin",
+      "kind": "text",
+      "required": true,
+      "options": [],
+      "section": "About you",
+      "help_text": null,
+      "answer": "<typed, 43 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 43 chars>",
+        "actual": "<typed, 43 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#form > div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(5) > textarea",
+      "label": "Tell us about your experience working in an async and/or remote environment. What practices or approaches have worked well for you? What challenges have you faced?",
+      "kind": "textarea",
+      "required": true,
+      "options": [],
+      "section": "About you",
+      "help_text": null,
+      "answer": "<typed, 526 chars>",
+      "source": "llm",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 526 chars>",
+        "actual": "<typed, 526 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#form > div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(6) > textarea",
+      "label": "Have you made any open source contributions in the past that you'd like to share with us?",
+      "kind": "textarea",
+      "required": false,
+      "options": [],
+      "section": "About you",
+      "help_text": null,
+      "answer": null,
+      "source": null,
+      "unanswered": "needs a human: The resume lists no open source contributions, only personal projects.",
+      "fill": null
+    },
+    {
+      "key": "#form > div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(7) > div > input",
+      "label": "Where did you hear about this vacancy?",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": "About you",
+      "help_text": null,
+      "answer": null,
+      "source": null,
+      "unanswered": "needs a human: The profile does not say how the candidate found this posting.",
+      "fill": null
+    }
+  ],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": []
+}
