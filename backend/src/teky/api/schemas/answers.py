@@ -19,11 +19,19 @@ class QuestionOut(BaseModel):
     can_ask_each_time: bool
 
 
+class RememberedOut(BaseModel):
+    # As saved: lowercase, without punctuation.
+    wording: str
+    answer: str
+
+
 class QuestionsOut(BaseModel):
     questions: list[QuestionOut]
     unanswered: int
     # The newest question's version; the banner comes back when it grows.
     latest: int
+    # Answers saved from review, each filling only its exact wording.
+    remembered: list[RememberedOut]
 
 
 class AnswerIn(BaseModel):

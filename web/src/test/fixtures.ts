@@ -446,6 +446,7 @@ export function makeFormField(overrides: Partial<FormField> = {}): FormField {
     current_value: null,
     section: null,
     help_text: null,
+    rememberable: false,
     ...overrides,
   };
 }
@@ -743,11 +744,13 @@ export function makeSavedQuestion(overrides: Partial<SavedQuestion> = {}): Saved
 export function makeSavedQuestions(
   questions: SavedQuestion[] = [makeSavedQuestion({ status: "answered", answer: "No" })],
   latest = 1,
+  remembered: SavedQuestions["remembered"] = [],
 ): SavedQuestions {
   return {
     questions,
     unanswered: questions.filter((q) => q.status === "unanswered").length,
     latest,
+    remembered,
   };
 }
 

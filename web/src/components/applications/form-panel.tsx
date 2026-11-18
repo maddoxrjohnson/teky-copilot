@@ -330,6 +330,11 @@ function AnswerRow({
             answer={answer}
             labelId={labelId}
             applicationId={applicationId}
+            offerRemember={
+              field.rememberable &&
+              // A remembered answer can be wrong, and saving another replaces it.
+              (!answer || answer.confidence < minConfidence || answer.source === "answer_bank")
+            }
             onDone={() => setEditing(false)}
             onCancel={() => setEditing(false)}
           />

@@ -57,6 +57,31 @@ _EEO_QUESTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
+# Self-identification questions Teky never answers itself, and the sections forms put them in.
+_SELF_ID = ("sexual orientation", "transgender", "lgbtq", "lgbtqia", "pronoun", "pronouns")
+_SELF_ID_SECTIONS = (
+    "self identification",
+    "self identify",
+    "equal employment",
+    "equal opportunity",
+    "eeo",
+    "demographic",
+    "demographics",
+    "voluntary disclosure",
+    "voluntary disclosures",
+)
+
+
+def asks_eeo(field: FormField) -> bool:
+    """Whether the field asks a voluntary self-identification question."""
+    label = norm(field.label)
+    return (
+        any(_has(label, phrases) for _, phrases in _EEO_QUESTIONS)
+        or _has(label, _SELF_ID)
+        or _has(norm(field.section or ""), _SELF_ID_SECTIONS)
+    )
+
+
 def _eeo_answer(field: FormField, profile: Profile) -> Answer | Unanswered | None:
     label = norm(field.label)
     attr = next((a for a, phrases in _EEO_QUESTIONS if _has(label, phrases)), None)

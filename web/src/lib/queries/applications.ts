@@ -274,9 +274,14 @@ export function useEditAnswers(id: string) {
           body: { answers },
         }),
       ),
-    onSuccess: (form) => {
+    onSuccess: (form, answers) => {
       queryClient.setQueryData(queryKeys.applications.prepared(id), form);
       toast.success("Answer saved");
+      if (answers.some((answer) => answer.remember)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.answers });
+        // The profile page saves the whole answer bank back, so it must see the new entry.
+        void queryClient.invalidateQueries({ queryKey: queryKeys.profile });
+      }
     },
     // The queue shows how many questions are still open, and the timeline records the edit.
     onSettled: () => invalidateApplication(queryClient, id),

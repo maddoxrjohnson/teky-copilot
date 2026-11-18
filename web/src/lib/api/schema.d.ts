@@ -446,7 +446,7 @@ export interface paths {
     /**
      * Patch Answers
      * @description Change answers before approval. A choice must be one of the field's options exactly, and
-     *     a null value clears the answer.
+     *     a null value clears the answer. One marked to remember is saved to the profile too.
      */
     patch: operations["patch_answers_api_applications__application_id__answers_patch"];
     trace?: never;
@@ -913,6 +913,26 @@ export interface paths {
     put?: never;
     post?: never;
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/answers/remembered": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Delete Remembered
+     * @description Forget an answer saved from review, so forms asking that wording stop getting it.
+     */
+    delete: operations["delete_remembered_api_answers_remembered_delete"];
     options?: never;
     head?: never;
     patch?: never;
@@ -1455,6 +1475,11 @@ export interface components {
       field_key: string;
       /** Value */
       value: string | string[] | null;
+      /**
+       * Remember
+       * @default false
+       */
+      remember: boolean;
     };
     /** AnswerIn */
     AnswerIn: {
@@ -1718,6 +1743,11 @@ export interface components {
       kind: "text" | "yes_no" | "choice" | "number";
       /** Question */
       question?: string | null;
+      /**
+       * Strict
+       * @default false
+       */
+      strict: boolean;
     };
     /** BankAnswer */
     "BankAnswer-Output": {
@@ -1733,6 +1763,11 @@ export interface components {
       kind: "text" | "yes_no" | "choice" | "number";
       /** Question */
       question: string | null;
+      /**
+       * Strict
+       * @default false
+       */
+      strict: boolean;
     };
     /** Blocker */
     Blocker: {
@@ -2299,42 +2334,6 @@ export interface components {
       scheduled_for: string | null;
       /** Sent At */
       sent_at: string | null;
-    };
-    /** FormField */
-    FormField: {
-      /** Key */
-      key: string;
-      /** Label */
-      label: string;
-      /**
-       * Kind
-       * @enum {string}
-       */
-      kind:
-        | "text"
-        | "textarea"
-        | "email"
-        | "tel"
-        | "url"
-        | "select"
-        | "radio"
-        | "checkbox"
-        | "file"
-        | "date"
-        | "combobox";
-      /**
-       * Required
-       * @default false
-       */
-      required: boolean;
-      /** Options */
-      options: string[];
-      /** Current Value */
-      current_value: string | string[] | null;
-      /** Section */
-      section: string | null;
-      /** Help Text */
-      help_text: string | null;
     };
     /** FormSummary */
     FormSummary: {
@@ -3370,6 +3369,44 @@ export interface components {
       /** Queued */
       queued: boolean;
     };
+    /** PreparedField */
+    PreparedField: {
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind:
+        | "text"
+        | "textarea"
+        | "email"
+        | "tel"
+        | "url"
+        | "select"
+        | "radio"
+        | "checkbox"
+        | "file"
+        | "date"
+        | "combobox";
+      /**
+       * Required
+       * @default false
+       */
+      required: boolean;
+      /** Options */
+      options: string[];
+      /** Current Value */
+      current_value: string | string[] | null;
+      /** Section */
+      section: string | null;
+      /** Help Text */
+      help_text: string | null;
+      /** Rememberable */
+      rememberable: boolean;
+    };
     /** PreparedFormOut */
     PreparedFormOut: {
       /**
@@ -3389,7 +3426,7 @@ export interface components {
       /** Edited At */
       edited_at: string | null;
       /** Fields */
-      fields: components["schemas"]["FormField"][];
+      fields: components["schemas"]["PreparedField"][];
       /** Answers */
       answers: components["schemas"]["Answer"][];
       /** Unanswered */
@@ -3634,6 +3671,8 @@ export interface components {
       unanswered: number;
       /** Latest */
       latest: number;
+      /** Remembered */
+      remembered: components["schemas"]["RememberedOut"][];
     };
     /** QueuedApplication */
     QueuedApplication: {
@@ -3767,6 +3806,13 @@ export interface components {
       linkedin_url: string | null;
       /** Company Name */
       company_name: string;
+    };
+    /** RememberedOut */
+    RememberedOut: {
+      /** Wording */
+      wording: string;
+      /** Answer */
+      answer: string;
     };
     /** RescoreQueued */
     RescoreQueued: {
@@ -7193,6 +7239,62 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["QuestionsOut"];
         };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  delete_remembered_api_answers_remembered_delete: {
+    parameters: {
+      query: {
+        wording: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Not Found */
       404: {

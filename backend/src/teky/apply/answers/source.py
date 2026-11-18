@@ -50,6 +50,11 @@ def asks_source(field: FormField) -> bool:
     return _has(norm(field.label), _ASKS_SOURCE) or "source" in field.key.lower()
 
 
+def asks_where_found(field: FormField) -> bool:
+    """Whether the field asks where the job was seen, typed in or picked."""
+    return asks_source(field) or _has(norm(field.label), _ASKS_SOURCE)
+
+
 def source_answer(
     field: FormField, job: JobContext | None, saved: str | None = None
 ) -> Answer | None:

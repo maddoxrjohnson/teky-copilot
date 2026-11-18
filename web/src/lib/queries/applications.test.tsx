@@ -75,9 +75,23 @@ describe("application mutations", () => {
     const { result, queryClient } = renderHookWithProviders(() => useEditAnswers(application.id));
     seedCache(queryClient);
 
-    act(() => result.current.mutate([{ field_key: "name", value: "Sam" }]));
+    act(() => result.current.mutate([{ field_key: "name", value: "Sam", remember: false }]));
 
     await expectRefreshed(queryClient);
+  });
+
+  it("an answer saved for next time refreshes the saved answers too", async () => {
+    const form = makePreparedForm({ application_id: application.id });
+    server.use(mockApi.patch("/api/applications/{application_id}/answers", () => form));
+    const { result, queryClient } = renderHookWithProviders(() => useEditAnswers(application.id));
+    seedCache(queryClient);
+    for (const key of [queryKeys.answers, queryKeys.profile]) queryClient.setQueryData(key, {});
+
+    act(() => result.current.mutate([{ field_key: "name", value: "Sam", remember: true }]));
+
+    await expectRefreshed(queryClient);
+    expect(invalidated(queryClient, queryKeys.answers)).toBe(true);
+    expect(invalidated(queryClient, queryKeys.profile)).toBe(true);
   });
 
   it.each([

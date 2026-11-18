@@ -110,6 +110,8 @@ class AnswerEdit(Schema):
     field_key: str
     # None clears the answer.
     value: str | list[str] | None
+    # Also save it to the profile's answer bank, for the next form that asks the same question.
+    remember: bool = False
 
 
 class NothingPrepared(Exception):

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
 import { api, unwrap } from "@/lib/api/client";
 import type { SavedAnswerIn, SavedQuestions } from "@/lib/api/types";
@@ -28,6 +29,20 @@ export function useSaveAnswer() {
         return { ...current, questions, unanswered };
       });
       // Salary, relocation and start date are profile fields the setup form shows too.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.profile });
+    },
+  });
+}
+
+export function useForgetRemembered() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (wording: string) =>
+      unwrap(api.DELETE("/api/answers/remembered", { params: { query: { wording } } })),
+    onError: (error) => toast.error("Could not remove the answer", { description: error.message }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.answers });
+      // The profile page saves the whole answer bank back, so it mustn't keep the old entry.
       void queryClient.invalidateQueries({ queryKey: queryKeys.profile });
     },
   });

@@ -1722,7 +1722,7 @@
       "patch": {
         "tags": ["applications"],
         "summary": "Patch Answers",
-        "description": "Change answers before approval. A choice must be one of the field's options exactly, and\na null value clears the answer.",
+        "description": "Change answers before approval. A choice must be one of the field's options exactly, and\na null value clears the answer. One marked to remember is saved to the profile too.",
         "operationId": "patch_answers_api_applications__application_id__answers_patch",
         "parameters": [
           {
@@ -3951,6 +3951,70 @@
         }
       }
     },
+    "/api/answers/remembered": {
+      "delete": {
+        "tags": ["answers"],
+        "summary": "Delete Remembered",
+        "description": "Forget an answer saved from review, so forms asking that wording stop getting it.",
+        "operationId": "delete_remembered_api_answers_remembered_delete",
+        "parameters": [
+          {
+            "name": "wording",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wording"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
     "/api/answers/{question_id}": {
       "put": {
         "tags": ["answers"],
@@ -6112,6 +6176,11 @@
               }
             ],
             "title": "Value"
+          },
+          "remember": {
+            "type": "boolean",
+            "title": "Remember",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -6751,6 +6820,11 @@
               }
             ],
             "title": "Question"
+          },
+          "strict": {
+            "type": "boolean",
+            "title": "Strict",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -6789,11 +6863,16 @@
               }
             ],
             "title": "Question"
+          },
+          "strict": {
+            "type": "boolean",
+            "title": "Strict",
+            "default": false
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": ["patterns", "answer", "kind", "question"],
+        "required": ["patterns", "answer", "kind", "question", "strict"],
         "title": "BankAnswer"
       },
       "Blocker": {
@@ -8211,99 +8290,6 @@
         "type": "object",
         "required": ["id", "status", "scheduled_for", "sent_at"],
         "title": "FollowUpOut"
-      },
-      "FormField": {
-        "properties": {
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "text",
-              "textarea",
-              "email",
-              "tel",
-              "url",
-              "select",
-              "radio",
-              "checkbox",
-              "file",
-              "date",
-              "combobox"
-            ],
-            "title": "Kind"
-          },
-          "required": {
-            "type": "boolean",
-            "title": "Required",
-            "default": false
-          },
-          "options": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Options"
-          },
-          "current_value": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current Value"
-          },
-          "section": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Section"
-          },
-          "help_text": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Help Text"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "key",
-          "label",
-          "kind",
-          "required",
-          "options",
-          "current_value",
-          "section",
-          "help_text"
-        ],
-        "title": "FormField"
       },
       "FormSummary": {
         "properties": {
@@ -10664,6 +10650,104 @@
         "required": ["application_id", "queued"],
         "title": "PrepareQueued"
       },
+      "PreparedField": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "textarea",
+              "email",
+              "tel",
+              "url",
+              "select",
+              "radio",
+              "checkbox",
+              "file",
+              "date",
+              "combobox"
+            ],
+            "title": "Kind"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": false
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "current_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Value"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "help_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Help Text"
+          },
+          "rememberable": {
+            "type": "boolean",
+            "title": "Rememberable"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "kind",
+          "required",
+          "options",
+          "current_value",
+          "section",
+          "help_text",
+          "rememberable"
+        ],
+        "title": "PreparedField"
+      },
       "PreparedFormOut": {
         "properties": {
           "application_id": {
@@ -10698,7 +10782,7 @@
           },
           "fields": {
             "items": {
-              "$ref": "#/components/schemas/FormField"
+              "$ref": "#/components/schemas/PreparedField"
             },
             "type": "array",
             "title": "Fields"
@@ -11412,10 +11496,17 @@
           "latest": {
             "type": "integer",
             "title": "Latest"
+          },
+          "remembered": {
+            "items": {
+              "$ref": "#/components/schemas/RememberedOut"
+            },
+            "type": "array",
+            "title": "Remembered"
           }
         },
         "type": "object",
-        "required": ["questions", "unanswered", "latest"],
+        "required": ["questions", "unanswered", "latest", "remembered"],
         "title": "QuestionsOut"
       },
       "QueuedApplication": {
@@ -11824,6 +11915,21 @@
           "company_name"
         ],
         "title": "RecipientOut"
+      },
+      "RememberedOut": {
+        "properties": {
+          "wording": {
+            "type": "string",
+            "title": "Wording"
+          },
+          "answer": {
+            "type": "string",
+            "title": "Answer"
+          }
+        },
+        "type": "object",
+        "required": ["wording", "answer"],
+        "title": "RememberedOut"
       },
       "RescoreQueued": {
         "properties": {

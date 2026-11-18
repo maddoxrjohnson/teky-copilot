@@ -95,13 +95,18 @@ class PrepareQueued(BaseModel):
     queued: bool
 
 
+class PreparedField(FormField):
+    # Whether review may offer to save his answer for every job asking this exact question.
+    rememberable: bool
+
+
 class PreparedFormOut(BaseModel):
     application_id: uuid.UUID
     adapter: str
     form_url: str
     prepared_at: datetime
     edited_at: datetime | None
-    fields: list[FormField]
+    fields: list[PreparedField]
     answers: list[Answer]
     unanswered: list[Unanswered]
     # Why the form went to a person when it was prepared; empty when it went to review.

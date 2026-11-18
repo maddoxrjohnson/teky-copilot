@@ -213,6 +213,11 @@ def _company_names(company: str | None) -> list[str]:
     return sorted((n for n in names if n), key=len, reverse=True)
 
 
+def names_company(text: str, company: str | None) -> bool:
+    words = norm(text)
+    return any(re.search(rf"\b{re.escape(n)}\b", words) for n in _company_names(company))
+
+
 def asked_wordings(label: str, company: str | None) -> list[str]:
     """The label and each question inside it, its numbering dropped and the company it names
     called "this company", the way the patterns say it."""

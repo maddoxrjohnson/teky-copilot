@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, Response, status
 
 from teky.api.deps import SettingsDep
 from teky.api.errors import Conflict
-from teky.api.schemas.answers import AnswerIn, QuestionOut, QuestionsOut
+from teky.api.schemas.answers import AnswerIn, QuestionOut, QuestionsOut, RememberedOut
 from teky.api.schemas.common import ErrorBody
 from teky.apply.answers.questionnaire import (
     BY_ID,
@@ -15,6 +15,7 @@ from teky.apply.answers.questionnaire import (
     with_answer,
 )
 from teky.apply.answers.questionnaire import status as question_status
+from teky.apply.answers.remember import remembered
 from teky.apply.profile import Profile, load_profile
 from teky.storage.yaml_files import locked, write_yaml
 
@@ -52,7 +53,33 @@ def get_questions(settings: SettingsDep, response: Response) -> QuestionsOut:
         questions=questions,
         unanswered=sum(q.status == "unanswered" for q in questions),
         latest=LATEST,
+        remembered=[
+            RememberedOut(wording=e.patterns[0], answer=e.answer)
+            for e in remembered(profile.answer_bank)
+        ],
     )
+
+
+@router.delete(
+    "/answers/remembered",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        status.HTTP_404_NOT_FOUND: {"model": ErrorBody},
+        status.HTTP_409_CONFLICT: {"model": ErrorBody},
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorBody},
+    },
+)
+def delete_remembered(settings: SettingsDep, wording: str) -> None:
+    """Forget an answer saved from review, so forms asking that wording stop getting it."""
+    if settings.demo:
+        raise Conflict("the demo can't save changes")
+    with locked(settings.profile_path):
+        profile = load_profile(settings.profile_path)
+        saved = remembered(profile.answer_bank)
+        bank = [e for e in profile.answer_bank if e not in saved or e.patterns[0] != wording]
+        if len(bank) == len(profile.answer_bank):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no answer remembered for {wording!r}")
+        write_yaml(settings.profile_path, profile.model_copy(update={"answer_bank": bank}))
 
 
 @router.put(

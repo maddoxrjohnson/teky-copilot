@@ -158,6 +158,45 @@ describe("AnswersView", () => {
     );
   });
 
+  it("lists the answers remembered from review and forgets one", async () => {
+    const remembered = [
+      { wording: "do you have a valid driver s license", answer: "Yes" },
+      { wording: "are you at least 18 years of age", answer: "Yes" },
+    ];
+    const deleted: string[] = [];
+    server.use(
+      mockApi.get("/api/answers/questions", () =>
+        makeSavedQuestions(
+          [NOTICE],
+          1,
+          remembered.filter((r) => !deleted.includes(r.wording)),
+        ),
+      ),
+      mockApi.delete("/api/answers/remembered", ({ request }) => {
+        deleted.push(new URL(request.url).searchParams.get("wording")!);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderWithProviders(<AnswersView />);
+
+    const section = await screen.findByRole("region", { name: "Remembered from review" });
+    expect(within(section).getAllByRole("listitem")).toHaveLength(2);
+    const license = within(section).getByText(remembered[0].wording).closest("li")!;
+    expect(license).toHaveTextContent("Yes");
+    await user.click(within(license).getByRole("button", { name: "Remove" }));
+
+    await vi.waitFor(() => expect(deleted).toEqual([remembered[0].wording]));
+    await vi.waitFor(() => expect(within(section).getAllByRole("listitem")).toHaveLength(1));
+  });
+
+  it("shows no remembered section before anything is remembered", async () => {
+    serve([NOTICE]);
+    renderWithProviders(<AnswersView />);
+
+    await screen.findByRole("heading", { name: NOTICE.prompt });
+    expect(screen.queryByRole("region", { name: "Remembered from review" })).toBeNull();
+  });
+
   it("saves nothing in the demo", async () => {
     serve([NOTICE]);
     server.use(mockApi.get("/api/settings", () => makeAppSettings({ demo: true })));

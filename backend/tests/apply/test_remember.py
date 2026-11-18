@@ -1,0 +1,78 @@
+import pytest
+
+from teky.apply.answers import bank_answer
+from teky.apply.answers.remember import remember, unrememberable
+from teky.apply.form import FormField
+
+YES_NO = ["Yes", "No"]
+
+
+def field(label: str, kind: str = "select", section: str | None = None) -> FormField:
+    options = YES_NO if kind == "select" else []
+    return FormField.model_validate(
+        {"key": "#q", "label": label, "kind": kind, "options": options, "section": section}
+    )
+
+
+@pytest.mark.parametrize(
+    ("saved", "asked"),
+    [
+        (
+            "Do you have at least 2 years of professional experience with Python?",
+            "Do you have at least 5 years of professional experience with Python?",
+        ),
+        (
+            "Do you have an active Secret security clearance?",
+            "Do you have an active Top Secret security clearance?",
+        ),
+        (
+            "How many years of experience do you have with React?",
+            "How many years of experience do you have with Go?",
+        ),
+        ("Are you at least 18 years of age?", "Are you at least 21 years of age?"),
+        ("Do you have a valid driver's license?", "Do you not have a valid driver's license?"),
+    ],
+)
+def test_a_remembered_answer_fills_only_its_own_wording(saved: str, asked: str) -> None:
+    bank = remember([], saved, "Yes", "choice", "Acme")
+
+    assert bank_answer(field(asked), bank, "Globex") is None
+    same = bank_answer(field(f"1. {saved.upper()}"), bank, "Globex")
+    assert same is not None
+    assert same.value == "Yes"
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        field("Gender"),
+        field("What is your sexual orientation?"),
+        field("Do you identify as transgender?"),
+        field("Do you identify as a member of the LGBTQ+ community?"),
+        field("What are your pronouns?", kind="text"),
+        field("Do you identify with any of these groups?", section="Voluntary Self-Identification"),
+        field("Which of these describes you best?", section="Demographic survey"),
+        field("Do you consider yourself part of a group?", section="Equal Employment Opportunity"),
+        field("Upload your cover letter here", kind="file"),
+        field("Have you ever worked at Acme Inc before?"),
+        field("If yes, please explain", kind="text"),
+        field("Please specify", kind="text"),
+        field("If other, please provide details", kind="text"),
+        field("#question_123", kind="text"),
+        field("How did you hear about this job?", kind="text"),
+        field("Where did you find this posting?"),
+        field("Why do you want to work here?", kind="text"),
+        field("Why are you interested in this role?", kind="text"),
+        field("Have you previously applied to a position with us?"),
+        field("What excites you about this opportunity?", kind="text"),
+        field("How many years of C++ experience do you have?", kind="text"),
+        field("How many years of C# experience do you have?", kind="text"),
+    ],
+    ids=lambda f: f.label,
+)
+def test_some_questions_are_never_remembered(asked: FormField) -> None:
+    assert unrememberable(asked, "Acme Inc") is not None
+
+
+def test_a_plain_question_can_be_remembered() -> None:
+    assert unrememberable(field("Are you at least 18 years of age?"), "Acme Inc") is None

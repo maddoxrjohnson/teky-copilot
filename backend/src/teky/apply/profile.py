@@ -128,6 +128,9 @@ class BankAnswer(Schema):
     kind: AnswerKind = "text"
     # Set when saved from the answers page: the id of the question it answers.
     question: str | None = None
+    # Remembered from a form in review: it answers only that exact wording, not any question
+    # sharing its words, as the hand-written ones do.
+    strict: bool = False
 
 
 class Profile(Schema):

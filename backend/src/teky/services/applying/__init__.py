@@ -9,6 +9,7 @@ from teky.apply.form import FormField
 from teky.apply.sheet import AnswerSheet
 from teky.services.applying.handoff import hand_off
 from teky.services.applying.prepared_forms import (
+    company_name,
     dump_items,
     edit_answers,
     form_fields,
@@ -70,6 +71,7 @@ __all__ = [
     "Workspace",
     "WrongChannel",
     "already_clicked",
+    "company_name",
     "due_for_prepare",
     "due_for_submit",
     "dump_items",

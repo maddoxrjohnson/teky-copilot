@@ -1,0 +1,239 @@
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from teky.apply.answers import bank_answer
+from teky.apply.form import FormField
+from teky.apply.profile import BankAnswer, load_profile
+from teky.apply.sheet import Unanswered
+from teky.config import REPO_ROOT, Settings
+from teky.db.models import Application, PreparedForm
+from teky.domain.applications import ApplicationStatus
+from teky.services.workflow import transition_application
+from teky.storage.yaml_files import write_yaml
+from tests.clients import client_with
+from tests.factories import make_application
+
+pytestmark = pytest.mark.db
+
+YES_NO = ["Yes", "No"]
+LICENSE = "Do you have a valid driver's license?"
+FIELDS = [
+    FormField(key="#license", label=LICENSE, kind="radio", options=YES_NO),
+    FormField(key="#notice", label="What is your notice period, in weeks?", kind="text"),
+    FormField(key="#before", label="Have you worked at Acme before?", kind="radio", options=YES_NO),
+    FormField(key="#draws", label="Describe a project you are proud of.", kind="textarea"),
+    FormField(key="#gender", label="Gender", kind="select", options=["Male", "Female", "Decline"]),
+    FormField(key="#resume", label="Resume/CV", kind="file"),
+    FormField(
+        key="#languages",
+        label="Which languages do you speak fluently?",
+        kind="checkbox",
+        options=["English", "Spanish", "French"],
+    ),
+    FormField(key="#explain", label="If yes, please explain", kind="text"),
+    FormField(key="#heard", label="How did you hear about this job?", kind="text"),
+]
+HAND_WRITTEN = BankAnswer(patterns=["What is your favourite colour?"], answer="Teal")
+
+
+@pytest.fixture
+def api_settings(settings: Settings, tmp_path: Path) -> Settings:
+    path = tmp_path / "profile.yaml"
+    profile = load_profile(REPO_ROOT / "profile.example.yaml")
+    write_yaml(path, profile.model_copy(update={"answer_bank": [HAND_WRITTEN]}))
+    return settings.model_copy(update={"profile_path": path, "demo": False})
+
+
+async def prepared(db: AsyncSession) -> Application:
+    app = await make_application(db, status=ApplicationStatus.TAILORED)
+    await transition_application(db, app, ApplicationStatus.PENDING_REVIEW)
+    db.add(
+        PreparedForm(
+            application_id=app.id,
+            resume_version_id=app.resume_version_id,
+            adapter="greenhouse",
+            form_url="https://boards.greenhouse.io/acme/jobs/1",
+            fields=[f.model_dump(mode="json") for f in FIELDS],
+            answers=[],
+            unanswered=[
+                Unanswered(field_key=f.key, reason="no rule or saved answer fits").model_dump()
+                for f in FIELDS
+            ],
+            blockers=[],
+            fill_report=[],
+            prepared_at=datetime.now(UTC),
+        )
+    )
+    await db.flush()
+    return app
+
+
+async def patch(client: httpx.AsyncClient, app: Application, *edits: Any) -> httpx.Response:
+    return await client.patch(f"/api/applications/{app.id}/answers", json={"answers": edits})
+
+
+def remembered(settings: Settings) -> list[BankAnswer]:
+    return [e for e in load_profile(settings.profile_path).answer_bank if e != HAND_WRITTEN]
+
+
+def field(label: str) -> FormField:
+    return FormField(key="#q", label=label, kind="select", options=YES_NO)
+
+
+async def test_a_remembered_answer_answers_the_same_wording_for_another_company(
+    client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings
+) -> None:
+    app = await prepared(db)
+
+    resp = await patch(client, app, {"field_key": "#license", "value": "Yes", "remember": True})
+
+    assert resp.status_code == 200
+    assert [e.model_dump() for e in remembered(api_settings)] == [
+        {
+            "patterns": ["do you have a valid driver s license"],
+            "answer": "Yes",
+            "kind": "choice",
+            "question": None,
+            "strict": True,
+        }
+    ]
+    bank = load_profile(api_settings.profile_path).answer_bank
+    same = bank_answer(field(LICENSE), bank, "Globex")
+    assert same is not None
+    assert same.value == "Yes"
+    assert bank_answer(field("Do you not have a valid driver's license?"), bank, "Globex") is None
+
+
+async def test_a_text_answer_is_remembered(
+    client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings
+) -> None:
+    app = await prepared(db)
+
+    resp = await patch(client, app, {"field_key": "#notice", "value": "Two", "remember": True})
+
+    assert resp.status_code == 200
+    [entry] = remembered(api_settings)
+    assert (entry.patterns, entry.answer, entry.kind, entry.strict) == (
+        ["what is your notice period in weeks"],
+        "Two",
+        "text",
+        True,
+    )
+
+
+async def test_saving_the_same_wording_again_replaces_the_remembered_answer(
+    client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings
+) -> None:
+    app = await prepared(db)
+    await patch(client, app, {"field_key": "#license", "value": "No", "remember": True})
+
+    resp = await patch(client, app, {"field_key": "#license", "value": "Yes", "remember": True})
+
+    assert resp.status_code == 200
+    assert [e.answer for e in remembered(api_settings)] == ["Yes"]
+    assert HAND_WRITTEN in load_profile(api_settings.profile_path).answer_bank
+
+
+async def test_an_answer_not_marked_to_remember_is_not_saved(
+    client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings
+) -> None:
+    app = await prepared(db)
+    before = api_settings.profile_path.read_bytes()
+
+    resp = await patch(client, app, {"field_key": "#license", "value": "No"})
+
+    assert resp.status_code == 200
+    assert api_settings.profile_path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("#gender", "Female"),
+        ("#resume", "resume.pdf"),
+        ("#languages", ["English", "Spanish"]),
+        ("#before", "No"),
+        ("#draws", "I love Acme's rockets."),
+        ("#explain", "Ten years of it."),
+        ("#heard", "A friend"),
+    ],
+    ids=[
+        "eeo",
+        "file",
+        "several_boxes",
+        "names_the_company",
+        "answer_names_the_company",
+        "no_question_in_label",
+        "where_the_job_was_seen",
+    ],
+)
+async def test_some_answers_are_never_remembered(
+    client: httpx.AsyncClient,
+    db: AsyncSession,
+    api_settings: Settings,
+    key: str,
+    value: str | list[str],
+) -> None:
+    app = await prepared(db)
+    before = api_settings.profile_path.read_bytes()
+
+    resp = await patch(
+        client,
+        app,
+        {"field_key": "#license", "value": "No"},
+        {"field_key": key, "value": value, "remember": True},
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "invalid_answer"
+    assert api_settings.profile_path.read_bytes() == before
+    form = (await client.get(f"/api/applications/{app.id}/prepared")).json()
+    assert form["answers"] == []
+
+
+async def test_the_prepared_form_says_which_answers_can_be_remembered(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await prepared(db)
+
+    resp = await client.get(f"/api/applications/{app.id}/prepared")
+
+    flags = {f["key"]: f["rememberable"] for f in resp.json()["fields"]}
+    assert [k for k, ok in flags.items() if ok] == ["#license", "#notice", "#draws", "#languages"]
+
+
+async def test_the_demo_remembers_no_answer(api_settings: Settings) -> None:
+    before = api_settings.profile_path.read_bytes()
+    async with client_with(api_settings.model_copy(update={"demo": True})) as c:
+        resp = await c.patch(
+            f"/api/applications/{uuid.uuid4()}/answers",
+            json={"answers": [{"field_key": "#license", "value": "No", "remember": True}]},
+        )
+        forget = await c.delete("/api/answers/remembered", params={"wording": "anything"})
+    assert resp.status_code == 409
+    assert forget.status_code == 409
+    assert api_settings.profile_path.read_bytes() == before
+
+
+async def test_a_remembered_answer_is_listed_and_can_be_forgotten(
+    client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings
+) -> None:
+    app = await prepared(db)
+    await patch(client, app, {"field_key": "#license", "value": "Yes", "remember": True})
+    wording = "do you have a valid driver s license"
+
+    listed = (await client.get("/api/answers/questions")).json()["remembered"]
+    resp = await client.delete("/api/answers/remembered", params={"wording": wording})
+    again = await client.delete("/api/answers/remembered", params={"wording": wording})
+
+    assert listed == [{"wording": wording, "answer": "Yes"}]
+    assert resp.status_code == 204
+    assert again.status_code == 404
+    assert remembered(api_settings) == []
+    assert HAND_WRITTEN in load_profile(api_settings.profile_path).answer_bank

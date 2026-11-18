@@ -11,8 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/client";
-import type { SavedAnswerIn, SavedQuestion } from "@/lib/api/types";
-import { useAnswerQuestions, useSaveAnswer } from "@/lib/queries/answers";
+import type { SavedAnswerIn, SavedQuestion, SavedQuestions } from "@/lib/api/types";
+import { useAnswerQuestions, useForgetRemembered, useSaveAnswer } from "@/lib/queries/answers";
 import { useAppSettings } from "@/lib/queries/settings";
 
 const STATUS: Record<SavedQuestion["status"], { label: string; variant: "secondary" | "outline" }> =
@@ -96,12 +96,55 @@ export function AnswersView() {
           demo={demo}
         />
       ))}
+      {questions.data.remembered.length > 0 ? (
+        <Remembered remembered={questions.data.remembered} demo={demo} />
+      ) : null}
     </div>
   );
 }
 
 function cardId(id: string) {
   return `answer-${id}`;
+}
+
+function Remembered({
+  remembered,
+  demo,
+}: {
+  remembered: SavedQuestions["remembered"];
+  demo: boolean;
+}) {
+  const forget = useForgetRemembered();
+  const headingId = useId();
+  return (
+    <section aria-labelledby={headingId} className="space-y-2 pt-2">
+      <h2 id={headingId} className="font-medium">
+        Remembered from review
+      </h2>
+      <p className="text-muted-foreground text-sm">
+        Answers you chose to use on every job. Each fills only a question worded exactly the same.
+      </p>
+      <ul className="divide-y rounded-lg border">
+        {remembered.map((entry) => (
+          <li key={entry.wording} className="flex items-start gap-3 p-3 text-sm">
+            <span className="min-w-0 flex-1 break-words">
+              <span className="block">{entry.wording}</span>
+              <span className="text-muted-foreground block">{entry.answer}</span>
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={demo || forget.isPending}
+              onClick={() => forget.mutate(entry.wording)}
+            >
+              Remove
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 function QuestionCard({

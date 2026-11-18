@@ -1,13 +1,17 @@
+import asyncio
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teky.apply.answers.questionnaire import names_company
+from teky.apply.answers.remember import remember, unrememberable
 from teky.apply.form import FormField
-from teky.apply.profile import Schema
+from teky.apply.profile import Schema, load_profile
 from teky.apply.sheet import (
     Answer,
     AnswerSheet,
@@ -15,11 +19,14 @@ from teky.apply.sheet import (
 )
 from teky.db.models import (
     Application,
+    Company,
+    Job,
     PreparedForm,
 )
 from teky.domain.enums import EntityType
 from teky.services.applying.types import EDITABLE, AnswerEdit, AnswersLocked, Blocker, InvalidAnswer
 from teky.services.events import record_event
+from teky.storage.yaml_files import locked, write_yaml
 
 
 def form_fields(form: PreparedForm) -> list[FormField]:
@@ -69,10 +76,52 @@ def _check_edit(field: FormField, value: str | list[str]) -> str | list[str]:
     return value
 
 
+async def company_name(session: AsyncSession, application_id: uuid.UUID) -> str:
+    return (
+        await session.execute(
+            select(Company.name)
+            .join(Job, Job.company_id == Company.id)
+            .join(Application, Application.job_id == Job.id)
+            .where(Application.id == application_id)
+        )
+    ).scalar_one()
+
+
+def _rememberable(field: FormField, value: str | list[str], company: str) -> str:
+    if (why := unrememberable(field, company)) is not None:
+        raise InvalidAnswer(f"{field.label}: can't be saved for next time, as {why}")
+    picked = [value] if isinstance(value, str) else value
+    if len(picked) != 1 or not picked[0].strip():
+        raise InvalidAnswer(f"{field.label}: only a single answer can be saved for next time")
+    if names_company(picked[0], company):
+        raise InvalidAnswer(
+            f"{field.label}: the answer names {company}, so it can't be used for other jobs"
+        )
+    return picked[0].strip()
+
+
+def _remember(path: Path, answers: Sequence[tuple[FormField, str]], company: str) -> None:
+    # Two saves at once would each write back the profile without the other's answer.
+    with locked(path):
+        profile = load_profile(path)
+        bank = profile.answer_bank
+        for field, answer in answers:
+            bank = remember(
+                bank, field.label, answer, "choice" if field.is_choice else "text", company
+            )
+        write_yaml(path, profile.model_copy(update={"answer_bank": bank}))
+
+
 async def edit_answers(
-    session: AsyncSession, app: Application, edits: Sequence[AnswerEdit], *, actor: str = "human"
+    session: AsyncSession,
+    app: Application,
+    edits: Sequence[AnswerEdit],
+    *,
+    actor: str = "human",
+    profile_path: Path | None = None,
 ) -> PreparedForm:
-    """Replace answers on the prepared form before it's approved; choices must be exact options."""
+    """Replace answers on the prepared form before it's approved; choices must be exact options.
+    An answer marked to remember is also saved to the profile's answer bank."""
     await session.refresh(app, with_for_update=True)
     if app.status not in EDITABLE:
         raise AnswersLocked(
@@ -85,6 +134,12 @@ async def edit_answers(
     sheet = form_sheet(form)
     answers = {a.field_key: a for a in sheet.answers}
     unanswered = {u.field_key: u for u in sheet.unanswered}
+    remembered: list[tuple[FormField, str]] = []
+    company = ""
+    if any(e.remember and e.value is not None for e in edits):
+        if profile_path is None:
+            raise InvalidAnswer("answers can't be saved for next time here")
+        company = await company_name(session, app.id)
     for edit in edits:
         field = fields.get(edit.field_key)
         if field is None:
@@ -93,9 +148,12 @@ async def edit_answers(
             answers.pop(field.key, None)
             unanswered[field.key] = Unanswered(field_key=field.key, reason="cleared by a person")
             continue
+        value = _check_edit(field, edit.value)
+        if edit.remember:
+            remembered.append((field, _rememberable(field, value, company)))
         answers[field.key] = Answer(
             field_key=field.key,
-            value=_check_edit(field, edit.value),
+            value=value,
             source="human",
             confidence=1.0,
             rationale="set by a person in review",
@@ -115,4 +173,9 @@ async def edit_answers(
         {"fields": [e.field_key for e in edits], "actor": actor},
     )
     await session.flush()
+    if remembered and profile_path:
+        # After the edit is flushed, so a failed profile save fails the request and the edit
+        # rolls back. The profile is written before the commit, though: should the commit then
+        # fail, the answer stays saved for next time with the edit lost, which is harmless.
+        await asyncio.to_thread(_remember, profile_path, remembered, company)
     return form

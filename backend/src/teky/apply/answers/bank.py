@@ -2,7 +2,13 @@ from collections.abc import Sequence
 
 from rapidfuzz import fuzz
 
-from teky.apply.answers.questionnaire import BY_ID, STRICT_SCORE, current_patterns, strict_score
+from teky.apply.answers.questionnaire import (
+    BY_ID,
+    STRICT_SCORE,
+    asked_wordings,
+    current_patterns,
+    strict_score,
+)
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer
 from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, PATH, Answer, norm, pick_option
@@ -19,8 +25,15 @@ def bank_answer(
     label = norm(field.label)
     scored: list[tuple[float, BankAnswer]] = []
     for entry in bank:
-        if (question := BY_ID.get(entry.question or "")) is not None:
-            score = strict_score(field.label, question.patterns, company)
+        # One remembered in review fills only its own wording: "at least 2 years" mustn't
+        # answer "at least 5 years", which any score would let through.
+        if entry.strict and entry.question is None:
+            asked = asked_wordings(field.label, company)
+            if any(norm(p) in asked for p in entry.patterns):
+                scored.append((100, entry))
+            continue
+        if BY_ID.get(entry.question or "") is not None:
+            score = strict_score(field.label, current_patterns(entry), company)
             if score >= STRICT_SCORE:
                 scored.append((score, entry))
             continue

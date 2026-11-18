@@ -60,6 +60,7 @@ export function AnswerEditor({
   answer,
   labelId,
   applicationId,
+  offerRemember,
   onDone,
   onCancel,
 }: {
@@ -67,14 +68,19 @@ export function AnswerEditor({
   answer: FormAnswer | undefined;
   labelId: string;
   applicationId: string;
+  /** Whether to offer saving the answer for every form asking this exact question. */
+  offerRemember: boolean;
   onDone: () => void;
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => initialDraft(field, answer));
+  const [remember, setRemember] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const edit = useEditAnswers(applicationId);
   const errorId = useId();
   const isChoice = isChoiceField(field);
+  // Only a single answer is saved for next time; ticking several boxes can't be.
+  const canRemember = offerRemember && !(Array.isArray(draft) && draft.length > 1);
   // Forms often ask open questions through one-line inputs; a long answer needs room to read.
   // Decided once, so the box doesn't swap out from under the cursor while typing.
   const [multiline] = useState(
@@ -91,6 +97,7 @@ export function AnswerEditor({
         {
           field_key: field.key,
           value: isEmpty(draft) ? null : Array.isArray(draft) ? draft : draft.trim(),
+          remember: canRemember && remember && !isEmpty(draft),
         },
       ]);
       onDone();
@@ -168,6 +175,16 @@ export function AnswerEditor({
           value={draft as string}
           onChange={(event) => setDraft(event.target.value)}
         />
+      )}
+      {canRemember && (
+        <label className="text-muted-foreground flex items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={remember}
+            onChange={(event) => setRemember(event.target.checked)}
+          />
+          Use this answer for this question on every job
+        </label>
       )}
       {error && (
         <p id={errorId} role="alert" className="text-destructive text-xs">

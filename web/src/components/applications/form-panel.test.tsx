@@ -6,6 +6,7 @@ import {
   makeAppSettings,
   makeApplication,
   makeFormAnswer,
+  makeFormField,
   makePreparedForm,
 } from "@/test/fixtures";
 import { apiError, mockApi } from "@/test/msw";
@@ -34,6 +35,8 @@ function seed({
   );
   return { app, prepared: prepared!, patches };
 }
+
+const REMEMBER = "Use this answer for this question on every job";
 
 function row(label: string) {
   return screen.getByText(label, { selector: "span" }).closest("tr")!;
@@ -154,7 +157,9 @@ describe("FormPanel", () => {
     await user.selectOptions(select, "No");
     await user.click(within(sponsorship).getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(patches).toEqual([[{ field_key: "#sponsorship", value: "No" }]]));
+    await waitFor(() =>
+      expect(patches).toEqual([[{ field_key: "#sponsorship", value: "No", remember: false }]]),
+    );
     expect(await screen.findByText("Answer saved")).toBeInTheDocument();
     const saved = row("Will you require visa sponsorship?");
     await waitFor(() => expect(saved).not.toHaveAttribute("data-flagged"));
@@ -240,7 +245,77 @@ describe("FormPanel", () => {
     expect(await within(why).findByRole("alert")).toHaveTextContent(
       "Why Acme?: too long for the form",
     );
-    expect(patches).toEqual([[{ field_key: "#why", value: "Because rockets." }]]);
+    expect(patches).toEqual([[{ field_key: "#why", value: "Because rockets.", remember: false }]]);
+  });
+
+  it("offers to use an answer on every job only where it can be, and not on a sure one", async () => {
+    const base = makePreparedForm();
+    const { app } = seed({
+      form: {
+        fields: [
+          ...base.fields.map((f) => ({ ...f, rememberable: f.key !== "#why" })),
+          makeFormField({
+            key: "#gender",
+            label: "Gender",
+            kind: "select",
+            options: ["Male", "Female"],
+          }),
+        ],
+      },
+    });
+    const { user } = renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    const remember = { name: REMEMBER };
+    expect(
+      within(row("Will you require visa sponsorship?")).getByRole("checkbox", remember),
+    ).not.toBeChecked();
+    for (const label of ["Why Acme?", "Gender"]) {
+      expect(within(row(label)).queryByRole("checkbox", remember)).not.toBeInTheDocument();
+    }
+    await user.click(screen.getByRole("button", { name: "Edit the answer to “First Name”" }));
+    expect(within(row("First Name")).getByRole("textbox")).toBeInTheDocument();
+    expect(within(row("First Name")).queryByRole("checkbox", remember)).not.toBeInTheDocument();
+  });
+
+  it("offers to correct an answer that came from a remembered one", async () => {
+    const base = makePreparedForm();
+    const { app } = seed({
+      form: {
+        fields: base.fields.map((f) => ({ ...f, rememberable: true })),
+        answers: [makeFormAnswer({ source: "answer_bank", confidence: 0.95 })],
+      },
+    });
+    const { user } = renderWithProviders(<FormPanel application={app} />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Edit the answer to “First Name”" }),
+    );
+    expect(within(row("First Name")).getByRole("checkbox", { name: REMEMBER })).not.toBeChecked();
+  });
+
+  it("sends a ticked answer to be used next time", async () => {
+    const base = makePreparedForm();
+    const { app, patches } = seed({
+      form: { fields: base.fields.map((f) => ({ ...f, rememberable: true })) },
+    });
+    server.use(
+      mockApi.patch("/api/applications/{application_id}/answers", async ({ request }) => {
+        patches.push(((await request.json()) as { answers: AnswerEdit[] }).answers);
+        return makePreparedForm({ application_id: app.id });
+      }),
+    );
+    const { user } = renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    const sponsorship = row("Will you require visa sponsorship?");
+    await user.selectOptions(within(sponsorship).getByRole("combobox"), "No");
+    await user.click(within(sponsorship).getByRole("checkbox", { name: REMEMBER }));
+    await user.click(within(sponsorship).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(patches).toEqual([[{ field_key: "#sponsorship", value: "No", remember: true }]]),
+    );
   });
 
   it("opens a sure answer for editing on request", async () => {
@@ -261,7 +336,9 @@ describe("FormPanel", () => {
     await user.type(name, "Jo");
     await user.click(within(row("First Name")).getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(patches).toEqual([[{ field_key: "#first_name", value: "Jo" }]]));
+    await waitFor(() =>
+      expect(patches).toEqual([[{ field_key: "#first_name", value: "Jo", remember: false }]]),
+    );
   });
 
   it("closes a flagged answer's editor without changing it", async () => {

@@ -23,6 +23,7 @@ const otherAnswer = {
   answer: "Yes",
   kind: "yes_no" as const,
   question: null,
+  strict: false,
 };
 
 /** A saved profile with everything the form doesn't show filled in. */
@@ -48,7 +49,13 @@ const existing = makeProfile({
   salary_expectation: { min: 90000, max: 110000, currency: "CAD" },
   answer_bank: [
     otherAnswer,
-    { patterns: [HEARD_PATTERN], answer: "A friend at Acme", kind: "text", question: null },
+    {
+      patterns: [HEARD_PATTERN],
+      answer: "A friend at Acme",
+      kind: "text",
+      question: null,
+      strict: false,
+    },
   ],
 });
 
@@ -226,6 +233,7 @@ describe("the profile questions", () => {
             answer: "Company website",
             kind: "text",
             question: "how_found",
+            strict: false,
           },
         ],
       },
@@ -250,7 +258,13 @@ describe("the profile questions", () => {
         ...existing,
         answer_bank: [
           otherAnswer,
-          { patterns: [HEARD_PATTERN], answer: "Job board", kind: "text", question: "how_found" },
+          {
+            patterns: [HEARD_PATTERN],
+            answer: "Job board",
+            kind: "text",
+            question: "how_found",
+            strict: false,
+          },
         ],
       },
     ]);
@@ -291,6 +305,7 @@ describe("the profile questions", () => {
       answer: "A friend",
       kind: "text" as const,
       question: null,
+      strict: false,
     };
     const puts = serve({ profile: makeProfile({ answer_bank: [twoPatterns, otherAnswer] }) });
     const { user, props } = renderStep();
@@ -323,12 +338,14 @@ describe("the profile questions", () => {
       answer: "2 weeks",
       kind: "text" as const,
       question: "notice_period",
+      strict: false,
     };
     const heard = {
       patterns: ["How did you hear about us?"],
       answer: "Career fair",
       kind: "text" as const,
       question: "how_found",
+      strict: false,
     };
     const meanwhile = {
       ...existing,

@@ -20,6 +20,7 @@ from teky.api.schemas.applications import (
     HandoffQueued,
     InterviewIn,
     OutcomePatch,
+    PreparedField,
     PreparedFormOut,
     PrepareQueued,
     ResumeModeIn,
@@ -29,6 +30,7 @@ from teky.api.schemas.applications import (
 from teky.api.schemas.common import Page
 from teky.apply import windows_chrome
 from teky.apply.adapters.base import FieldFill
+from teky.apply.answers.remember import unrememberable
 from teky.db.models import Application, Job, PreparedForm, ResumeVersion, in_flight
 from teky.domain.applications import TAILORABLE, ApplicationStatus
 from teky.domain.enums import ApplicationChannel, EntityType, ResumeMode
@@ -37,6 +39,7 @@ from teky.services.applying import (
     PREPARABLE,
     Blocker,
     already_clicked,
+    company_name,
     edit_answers,
     form_fields,
     form_sheet,
@@ -290,17 +293,21 @@ async def patch_outcome(
 
 @router.get("/{application_id}/prepared")
 async def get_prepared_form(session: SessionDep, application_id: uuid.UUID) -> PreparedFormOut:
-    return _prepared_out(await _prepared(session, application_id))
+    form = await _prepared(session, application_id)
+    return _prepared_out(form, await company_name(session, application_id))
 
 
 @router.patch("/{application_id}/answers")
 async def patch_answers(
-    session: SessionDep, application_id: uuid.UUID, body: AnswersPatch
+    session: SessionDep, settings: SettingsDep, application_id: uuid.UUID, body: AnswersPatch
 ) -> PreparedFormOut:
     """Change answers before approval. A choice must be one of the field's options exactly, and
-    a null value clears the answer."""
+    a null value clears the answer. One marked to remember is saved to the profile too."""
+    if settings.demo and any(e.remember for e in body.answers):
+        raise Conflict("the demo can't save answers for next time")
     app = await get_or_404(session, Application, application_id)
-    return _prepared_out(await edit_answers(session, app, body.answers))
+    form = await edit_answers(session, app, body.answers, profile_path=settings.profile_path)
+    return _prepared_out(form, await company_name(session, application_id))
 
 
 @router.get(
@@ -327,7 +334,7 @@ async def _prepared(session: AsyncSession, application_id: uuid.UUID) -> Prepare
     return form
 
 
-def _prepared_out(form: PreparedForm) -> PreparedFormOut:
+def _prepared_out(form: PreparedForm, company: str) -> PreparedFormOut:
     fields = form_fields(form)
     sheet = form_sheet(form)
     return PreparedFormOut(
@@ -336,7 +343,10 @@ def _prepared_out(form: PreparedForm) -> PreparedFormOut:
         form_url=form.form_url,
         prepared_at=form.prepared_at,
         edited_at=form.edited_at,
-        fields=fields,
+        fields=[
+            PreparedField(**f.model_dump(), rememberable=unrememberable(f, company) is None)
+            for f in fields
+        ],
         answers=sheet.answers,
         unanswered=sheet.unanswered,
         blockers=[Blocker.model_validate(b) for b in form.blockers],

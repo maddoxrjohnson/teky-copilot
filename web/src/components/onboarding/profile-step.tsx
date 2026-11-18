@@ -215,7 +215,16 @@ function updatedBank(bank: BankAnswer[], heard: string): BankAnswer[] {
   const answer = heard.trim();
   if (index < 0) {
     return answer
-      ? [...bank, { patterns: [HEARD_PATTERN], answer, kind: "text", question: HEARD_QUESTION }]
+      ? [
+          ...bank,
+          {
+            patterns: [HEARD_PATTERN],
+            answer,
+            kind: "text",
+            question: HEARD_QUESTION,
+            strict: false,
+          },
+        ]
       : bank;
   }
   if (!answer) return bank.filter((_, i) => i !== index);
