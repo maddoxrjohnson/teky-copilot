@@ -25,6 +25,7 @@ from teky.apply.form import FormField
 from teky.apply.profile import Profile, resolve_education
 from teky.apply.sheet import (
     DETERMINISTIC_CONFIDENCE,
+    SHORT_LABEL_WORDS,
     Answer,
     Documents,
     FileRef,
@@ -188,10 +189,6 @@ def _as_text(value: str | bool | date, field: FormField) -> str:
     return value
 
 
-# "Please provide a phone number where we can reach you" is ten words.
-_SHORT_LABEL_WORDS = 10
-
-
 def _applies(rule: _Rule, field: FormField) -> bool:
     if field.kind == "file" or rule.kinds:
         return field.kind in rule.kinds
@@ -201,7 +198,7 @@ def _applies(rule: _Rule, field: FormField) -> bool:
 def _rules_for(field: FormField) -> Iterator[_Rule]:
     label = norm(field.label)
     for rule in RULES:
-        if not _applies(rule, field) or (rule.short and len(label.split()) > _SHORT_LABEL_WORDS):
+        if not _applies(rule, field) or (rule.short and len(label.split()) > SHORT_LABEL_WORDS):
             continue
         if (label in rule.phrases) if rule.exact else _has(label, rule.phrases):
             yield rule

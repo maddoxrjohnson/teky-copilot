@@ -64,6 +64,9 @@ def norm(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
 
 
+# "Please provide a phone number where we can reach you" is ten words.
+SHORT_LABEL_WORDS = 10
+
 PLACEHOLDERS = ("", "select", "select one", "please select", "choose one")
 
 

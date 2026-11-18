@@ -281,6 +281,27 @@ async def test_greenhouse_location_picks_the_profiles_state_capture(
 
 
 @pytest.mark.browser
+async def test_greenhouse_attestation_dropdown_is_not_answered_with_skills(
+    page: Page, ats: MockATS, profile: Profile, master: MasterResume
+) -> None:
+    await page.goto(ats.capture_pages("greenhouse-attestation-skills")[0])
+    await page.evaluate(
+        """() => {
+            const shell = document.querySelector("#question_38842965002").closest(".select-shell");
+            shell.dataset.name = "question_38842965002";
+            shell.dataset.options = JSON.stringify(["I Agree", "I Disagree"]);
+        }"""
+    )
+    await page.add_script_tag(path=str(PAGES / "select.js"))
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    attestation = next(f for f in fields if f.key == "#question_38842965002")
+    assert attestation.options == ["I Agree", "I Disagree"]
+    mapped = deterministic_answer(attestation, profile, master=master)
+    assert not (isinstance(mapped, Answer) and isinstance(mapped.value, list))
+
+
+@pytest.mark.browser
 async def test_greenhouse_education_years_take_just_the_year(
     page: Page, ats: MockATS, profile: Profile, master: MasterResume, documents: Documents
 ) -> None:

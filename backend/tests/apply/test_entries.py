@@ -1,10 +1,13 @@
+import json
 from datetime import date
 
+from teky.apply.answers import deterministic_answer
 from teky.apply.entries import entry_answer, entry_of, jobs, schools, wanted
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import Language, Profile, WorkPeriod
 from teky.apply.sheet import Answer, Unanswered
 from teky.resume.models import MasterResume
+from tests.apply.mock_ats import CAPTURES
 
 
 def field(
@@ -202,3 +205,36 @@ def test_a_long_list_read_only_in_part_still_takes_the_answer(
     first_rows = ["Accounting", "AI", "Anesthesiology"]
     study = field("Field of Study", "Education 1", "combobox", first_rows)
     assert value(study, profile, master) == "Computer Science"
+
+
+def test_an_attestation_that_mentions_skills_is_not_a_skills_box(
+    profile: Profile, master: MasterResume
+) -> None:
+    saved = json.loads((CAPTURES / "greenhouse-attestation-skills" / "fields.json").read_text())
+    row = next(f for f in saved["fields"] if f["key"] == "#question_38842965002")
+    attestation = FormField(
+        key=row["key"],
+        label=row["label"],
+        kind=row["kind"],
+        required=row["required"],
+        options=row["options"],
+        section=row["section"],
+    )
+    assert entry_answer(attestation, profile, master) is None
+    mapped = deterministic_answer(attestation, profile, master=master)
+    assert not (isinstance(mapped, Answer) and isinstance(mapped.value, list))
+
+
+def test_a_long_question_mentioning_skills_is_not_a_skills_box(
+    profile: Profile, master: MasterResume
+) -> None:
+    label = "Please describe in a few sentences how your skills would help our team this year"
+    assert entry_answer(field(label, "Questions", "text"), profile, master) is None
+
+
+def test_a_skills_dropdown_with_matching_options_still_gets_skills(
+    profile: Profile, master: MasterResume
+) -> None:
+    options = ["Python", "Go", "Rust"]
+    dropdown = field("Skills", "Application", "combobox", options)
+    assert isinstance(entry_answer(dropdown, profile, master), Answer)

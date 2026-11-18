@@ -13,6 +13,7 @@ from teky.apply.form import FormField
 from teky.apply.profile import Language, Profile, major_of, resolve_education
 from teky.apply.sheet import (
     DETERMINISTIC_CONFIDENCE,
+    SHORT_LABEL_WORDS,
     Answer,
     Source,
     Unanswered,
@@ -229,12 +230,23 @@ def _is(label: str, *phrases: str) -> bool:
     return has(label, phrases)
 
 
+def _is_skills_box(field: FormField, label: str, master: MasterResume | None) -> bool:
+    if not _is(label, "skills", "skill") or entry_of(field) or field.kind == "checkbox":
+        return False
+    # An attestation or a long question that says "skills" in passing is not a skills box.
+    if len(label.split()) > SHORT_LABEL_WORDS:
+        return False
+    if field.is_choice and field.options:
+        return any(pick_option(field.options, [s], close=False) for s in skills(master))
+    return True
+
+
 def entry_answer(
     field: FormField, profile: Profile, master: MasterResume | None
 ) -> Answer | Unanswered | None:
     """None when the field isn't part of an entry, or a skills box."""
     label = norm(field.label)
-    if _is(label, "skills", "skill") and not entry_of(field) and field.kind != "checkbox":
+    if _is_skills_box(field, label, master):
         found = skills(master)
         return _answer(field, found or None, source="resume", why="the resume's skills")
     where = entry_of(field)
