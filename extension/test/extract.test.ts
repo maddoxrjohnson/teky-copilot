@@ -111,6 +111,12 @@ describe("findScope", () => {
     expect(scan().fields.map((f) => f.label)).toEqual(["Name", "Email", "Location", "Resume"]);
   });
 
+  it("leaves a search box in the open dialog out, as the backend does", () => {
+    document.body.innerHTML = `<div role="dialog"><input type="search" name="q" aria-label="Search" />
+      <label for="n">Name</label><input id="n" /><button>Submit</button></div>`;
+    expect(scan().fields.map((f) => f.label)).toEqual(["Name"]);
+  });
+
   it("still reads nothing from loose inputs outside any application form", () => {
     document.body.innerHTML = `<div><label for="m">Message</label><input id="m" /></div>`;
     expect(findScope()).toBeNull();

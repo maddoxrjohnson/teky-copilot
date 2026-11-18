@@ -42,7 +42,14 @@ from teky.apply.answers import US_STATES
 from teky.apply.answers.source import COMPANY_SITE, FALLBACK_SOURCES, asks_source
 from teky.apply.browser import pause, untraced
 from teky.apply.escalation import CONFIRMATION, PageSignals, read_signals
-from teky.apply.form import SUBMITS_JS, FormField, clean, close_menus, extract_fields
+from teky.apply.form import (
+    SITE_WIDGET_JS,
+    SUBMITS_JS,
+    FormField,
+    clean,
+    close_menus,
+    extract_fields,
+)
 from teky.apply.sheet import PATH, Answer, Documents, FileRef, norm, pick_option
 
 log = structlog.get_logger()
@@ -93,6 +100,7 @@ def _pick_place(options: Sequence[str], value: str, city: str) -> str | None:
 # on a form is usually that form's submit. Postings often repeat the control at the top and
 # bottom, so copies of one (links to the same page, or buttons with the same words) count once.
 _FIND_APPLY_JS = """([mark, words]) => {
+  const siteWidget = __SITE_WIDGET__;
   const shown = (el) => el.checkVisibility({ visibilityProperty: true }) && !el.disabled;
   const pattern = new RegExp(words, "i");
   const text = (el) => (el.innerText || el.getAttribute("aria-label") || "").trim();
@@ -100,6 +108,9 @@ _FIND_APPLY_JS = """([mark, words]) => {
   const found = [...document.querySelectorAll("a[href], button, [role=button], [role=link]")]
     .filter((el) => shown(el) && pattern.test(text(el)));
   if (!found.length) return false;
+  // A menu of ways to apply (one may be LinkedIn) is a choice for the person, not Teky.
+  const menu = (el) => /^(true|menu)$/i.test(el.getAttribute("aria-haspopup") || "");
+  if (found.some(menu)) return false;
   const link = (el) =>
     el.tagName === "A" && !/^\\s*(javascript:|#)/i.test(el.getAttribute("href"));
   const same = (el) => link(el) === link(found[0]) && (link(el)
@@ -109,12 +120,17 @@ _FIND_APPLY_JS = """([mark, words]) => {
   const fillable = [...document.querySelectorAll(
     "input:not([type=hidden], [type=submit], [type=button], [type=reset], [type=image]), " +
       "select, textarea, [role=combobox], [contenteditable=true]"
-  )].some(shown);
+  )].some((c) => shown(c) && !siteWidget(c));
   const [el] = found;
   if (!link(el) && (fillable || found.some((b) => b.closest("form") || b.form))) return false;
   el.setAttribute(mark, "");
   return true;
-}"""
+}""".replace("__SITE_WIDGET__", SITE_WIDGET_JS)
+# Whether any of the given controls is more than the site's own search or alerts.
+_NOT_ALL_SITE_WIDGETS_JS = """(els) => {
+  const siteWidget = __SITE_WIDGET__;
+  return els.some((el) => !siteWidget(el));
+}""".replace("__SITE_WIDGET__", SITE_WIDGET_JS)
 # A notice laid over the page ("Welcome to our new careers site!") takes every click meant for
 # what's under it. Only a dialog with nothing to fill in is closed, and only by its own close
 # control, so no choice is ever made for the user.
@@ -227,7 +243,8 @@ class GenericAdapter:
         await page.wait_for_load_state("load")
         await self._drawn(page)
         await self._close_notices(page)
-        if await page.locator("form input:visible, form textarea:visible").count():
+        boxes = page.locator("form input:visible, form textarea:visible")
+        if await boxes.evaluate_all(_NOT_ALL_SITE_WIDGETS_JS):
             return
         await self._follow_apply(page)
 
@@ -322,7 +339,7 @@ class GenericAdapter:
         return bool(CLOSED_POSTING.search(await page.locator("body").inner_text()))
 
     async def _form_shown(self, page: Page) -> bool:
-        return bool(await page.locator(FILLABLE).count())
+        return bool(await page.locator(FILLABLE).evaluate_all(_NOT_ALL_SITE_WIDGETS_JS))
 
     async def fill(
         self,

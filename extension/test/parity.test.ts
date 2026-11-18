@@ -6,9 +6,10 @@ import { load, read, scan } from "./load";
 
 // The extension's extract.ts is a port of the script the ATS path runs through Playwright. Both
 // have to read a form the same way, or the answer bank and map_answers see different questions.
+// Wrapped the way form.py wraps it, which gives the script its `siteWidget`.
 const backendExtract = (0, eval)(
-  read("../../backend/src/teky/apply/extract_fields.js"),
-) as () => FormField[];
+  `(siteWidget) => (${read("../../backend/src/teky/apply/extract_fields.js")})`,
+)((0, eval)(read("../../backend/src/teky/apply/site_widget.js"))) as () => FormField[];
 
 // jsdom has no checkVisibility, which the backend script relies on.
 function visible(el: Element) {

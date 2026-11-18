@@ -931,6 +931,15 @@ async def test_a_company_job_page_that_answers_gone_is_a_closed_posting(
 
 
 @pytest.mark.browser
+async def test_a_closed_posting_under_the_sites_job_search_is_still_closed(page: Page) -> None:
+    await page.set_content(
+        '<form role=search><input name=q aria-label="Search jobs"><button>Search</button></form>'
+        "<p>This job is no longer available.</p>"
+    )
+    assert await GenericAdapter().detect_blockers(page) == [POSTING_CLOSED]
+
+
+@pytest.mark.browser
 @pytest.mark.parametrize(
     ("capture", "status", "blockers"),
     [
@@ -1122,6 +1131,56 @@ async def test_generic_open_follows_a_lone_apply_link(page: Page, ats: MockATS) 
         await route.fulfill(
             content_type="text/html",
             body=f'<h1>Platform Engineer</h1><a href="{ats.url("ashby")}">Apply now</a>',
+        )
+
+    await page.route("https://careers.acme-robotics.example/**", careers)
+    await GenericAdapter(pace=no_pause).open(page, "https://careers.acme-robotics.example/jobs/1")
+    assert page.url == ats.url("ashby")
+
+
+@pytest.mark.browser
+async def test_generic_skips_a_careers_site_search_and_job_alert_capture(
+    page: Page, ats: MockATS
+) -> None:
+    url = ats.capture_pages("successfactors-job-alert-widget")[0]
+    await GenericAdapter(pace=no_pause).open(page, url)
+    assert await GenericAdapter(pace=no_pause).fields(page) == []
+    assert await page.locator("[data-teky-apply]").count() == 0
+    assert page.url == url
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("button", ["Create a Job Alert", "Sign up for job alerts", "Get notified"])
+async def test_a_job_alert_sign_up_is_not_read_as_a_form(page: Page, button: str) -> None:
+    await page.set_content(
+        "<div><label>Email <input type=email name=email></label>"
+        f"<button>{button}</button><button aria-label=Close>&times;</button></div>"
+    )
+    assert await GenericAdapter(pace=no_pause).fields(page) == []
+
+
+@pytest.mark.browser
+async def test_a_job_alert_opt_in_inside_an_application_form_is_still_read(
+    page: Page, ats: MockATS
+) -> None:
+    await page.set_content(
+        "<form><label>Name <input name=name></label>"
+        "<label><input type=checkbox name=alerts> Email me job alerts</label>"
+        "<button type=submit>Submit</button></form>"
+    )
+    labels = [f.label for f in await GenericAdapter(pace=no_pause).fields(page)]
+    assert labels == ["Name", "Email me job alerts"]
+
+
+@pytest.mark.browser
+async def test_generic_open_follows_an_apply_link_beside_a_site_search(
+    page: Page, ats: MockATS
+) -> None:
+    async def careers(route: Route) -> None:
+        await route.fulfill(
+            content_type="text/html",
+            body='<form role=search action="/search"><input name=q></form>'
+            f'<h1>Platform Engineer</h1><a href="{ats.url("ashby")}">Apply</a>',
         )
 
     await page.route("https://careers.acme-robotics.example/**", careers)
@@ -1329,6 +1388,39 @@ async def test_opening_clicks_an_apply_button_that_only_reveals_the_form(
     await GenericAdapter(pace=no_pause)._follow_apply(page)
     assert await page.locator("input[name=name]").is_visible()
     assert ats.submissions == []
+
+
+@pytest.mark.browser
+async def test_opening_clicks_an_apply_button_that_opens_a_dialog(page: Page, ats: MockATS) -> None:
+    # Radix and shadcn dialog triggers carry aria-haspopup=dialog on their own.
+    body = (
+        "<h1>Platform Engineer</h1>"
+        "<button aria-haspopup=dialog "
+        "onclick=\"document.querySelector('[role=dialog]').hidden = false\">Apply</button>"
+        f'<div role=dialog hidden><form action="{ats.url("submit/careers")}" method="post">'
+        "<label>Name <input name=name></label><button>Submit</button></form></div>"
+    )
+
+    async def careers(route: Route) -> None:
+        await route.fulfill(content_type="text/html", body=body)
+
+    await page.route("https://careers.acme-robotics.example/**", careers)
+    adapter = GenericAdapter(pace=no_pause)
+    await adapter.open(page, "https://careers.acme-robotics.example/jobs/1")
+    assert [f.label for f in await adapter.fields(page)] == ["Name"]
+    assert ats.submissions == []
+
+
+@pytest.mark.browser
+async def test_opening_leaves_a_menu_of_ways_to_apply(page: Page, ats: MockATS) -> None:
+    await page.set_content(
+        "<h1>Platform Engineer</h1>"
+        '<button aria-haspopup=true aria-expanded=false class="dropdown-toggle">Apply</button>'
+        '<ul hidden><li><a href="https://www.linkedin.com/jobs">Apply with LinkedIn</a></li></ul>'
+    )
+    await GenericAdapter(pace=no_pause)._follow_apply(page)
+    assert await page.locator("[data-teky-apply]").count() == 0
+    assert await page.locator("[aria-expanded=false]").count() == 1
 
 
 @pytest.mark.browser

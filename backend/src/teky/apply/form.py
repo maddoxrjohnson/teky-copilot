@@ -53,9 +53,13 @@ class FormField(Schema):
         return self.kind in CHOICE_KINDS and bool(self.options)
 
 
+SITE_WIDGET_JS = _SCRIPT.with_name("site_widget.js").read_text(encoding="utf-8")
+
+
 @cache
 def _script() -> str:
-    return _SCRIPT.read_text(encoding="utf-8")
+    # The extractor reads `siteWidget` from the scope this wrapper gives it.
+    return f"((siteWidget) => ({_SCRIPT.read_text(encoding='utf-8')})())({SITE_WIDGET_JS})"
 
 
 def clean(text: Any) -> str:

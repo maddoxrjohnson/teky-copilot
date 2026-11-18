@@ -1,3 +1,4 @@
+// `siteWidget` is supplied by form.py, which wraps this function.
 () => {
   const CONTROLS = "input, select, textarea";
   const SKIPPED_TYPES = new Set(["hidden", "submit", "button", "reset", "image", "password"]);
@@ -288,7 +289,7 @@
     if (el.tagName === "INPUT" && SKIPPED_TYPES.has(type)) continue;
     // react-select mirrors each dropdown in an input like this only to block an empty submit.
     if (el.getAttribute("aria-hidden") === "true" && el.tabIndex === -1) continue;
-    if (!usable(el) || isHoneypot(el)) continue;
+    if (!usable(el) || isHoneypot(el) || siteWidget(el)) continue;
 
     const dateWrapper = el.matches(DATE_PARTS) && el.closest(DATE_WRAPPER);
     if (dateWrapper) {

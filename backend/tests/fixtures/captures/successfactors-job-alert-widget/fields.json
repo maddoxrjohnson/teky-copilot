@@ -1,0 +1,76 @@
+{
+  "application_id": "00000000-0000-0000-0000-000000000000",
+  "status": "needs_human",
+  "apply_host": "careers.ltm.com",
+  "adapter": "generic",
+  "stops": [
+    "Search by Keyword: 0.40 from llm; Select how often (in days) to receive an alert:: needs a human: How often the candidate wants job alerts is a personal preference that the profile and resume don't state."
+  ],
+  "blockers": [
+    {
+      "detail": "Search by Keyword: 0.40 from llm",
+      "reason": "low_confidence",
+      "field_key": "#search-wrapper > div:nth-of-type(1) > form > div > div > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input"
+    },
+    {
+      "detail": "Select how often (in days) to receive an alert:: needs a human: How often the candidate wants job alerts is a personal preference that the profile and resume don't state.",
+      "reason": "required_unanswered",
+      "field_key": "#j_idt492"
+    }
+  ],
+  "fields": [
+    {
+      "key": "#search-wrapper > div:nth-of-type(1) > form > div > div > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input",
+      "label": "Search by Keyword",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": null,
+      "help_text": null,
+      "answer": "<typed, 17 chars>",
+      "source": "llm",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 17 chars>",
+        "actual": "<typed, 17 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#search-wrapper > div:nth-of-type(1) > form > div > div > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > input",
+      "label": "Search by Location",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": null,
+      "help_text": null,
+      "answer": "<typed, 14 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 14 chars>",
+        "actual": "<typed, 14 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "#j_idt492",
+      "label": "Select how often (in days) to receive an alert:",
+      "kind": "text",
+      "required": true,
+      "options": [],
+      "section": null,
+      "help_text": null,
+      "answer": null,
+      "source": null,
+      "unanswered": "needs a human: How often the candidate wants job alerts is a personal preference that the profile and resume don't state.",
+      "fill": null
+    }
+  ],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": []
+}

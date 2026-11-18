@@ -40,6 +40,26 @@ export function shown(el: Element | null): boolean {
 const usable = (el: Element) =>
   el instanceof HTMLInputElement && el.type === "file" ? shown(el.parentElement) : shown(el);
 
+// Ported from backend/src/teky/apply/site_widget.js: the site's own search box or job-alert
+// sign-up, which is never part of an application.
+const ALERT_BUTTON =
+  /^\s*((create|set( up)?|get|save|sign up( for)?)( (a|an|my|new|job|email))* alerts?|subscribe|get notified)\s*$/i;
+const DISMISS = /^\s*(close|cancel|dismiss|no thanks|[x\u00d7\u2715])?\s*$/i;
+function siteWidget(el: Element): boolean {
+  if (el.matches("[type=search]") || el.closest("[role=search]")) return true;
+  for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
+    const buttons = [
+      ...node.querySelectorAll("button, [role=button], input[type=submit], input[type=button]"),
+    ].map(
+      (b) => b.textContent || (b as HTMLInputElement).value || b.getAttribute("aria-label") || "",
+    );
+    if (!buttons.length) continue;
+    const rest = buttons.filter((b) => !DISMISS.test(b));
+    return rest.length > 0 && rest.every((b) => ALERT_BUTTON.test(b));
+  }
+  return false;
+}
+
 const textOf = (node: Element | null): string => {
   if (!node) return "";
   const copy = node.cloneNode(true) as Element;
@@ -345,7 +365,7 @@ export function extractFields(root: Element): Extraction {
   for (const el of root.querySelectorAll<Control>(CONTROLS)) {
     const type = (el.getAttribute("type") ?? "text").toLowerCase();
     if (el instanceof HTMLInputElement && SKIPPED_TYPES.has(type)) continue;
-    if (!usable(el)) continue;
+    if (!usable(el) || siteWidget(el)) continue;
 
     if (el instanceof HTMLSelectElement) {
       push({
