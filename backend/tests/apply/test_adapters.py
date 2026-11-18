@@ -302,6 +302,87 @@ async def test_greenhouse_education_years_take_just_the_year(
     }
 
 
+async def _paged_schools(page: Page, ats: MockATS, extra: str) -> None:
+    names = json.loads((CAPTURES / "greenhouse-school-paged" / "schools-page-1.json").read_text())[
+        "items"
+    ]
+    await page.goto(ats.capture_pages("greenhouse-school-paged")[0])
+    await page.evaluate(
+        """([names]) => {
+            const shell = document.querySelector("#school--0").closest(".select-shell");
+            shell.dataset.name = "school--0";
+            shell.dataset.options = JSON.stringify(names);
+            shell.dataset.pageSize = "100";
+        }""",
+        [[*names, extra]],
+    )
+    await page.add_script_tag(path=str(PAGES / "select.js"))
+
+
+@pytest.mark.browser
+async def test_greenhouse_school_past_the_first_page_is_searched(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await _paged_schools(page, ats, "Northfield State University")
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    school = next(f for f in fields if f.key == "#school--0")
+    assert len(school.options) == 100
+    assert "Northfield State University" not in school.options
+    report = await adapter.fill(
+        page, [answer("#school--0", "Northfield State University")], documents, fields=[school]
+    )
+    assert outcome(report) == {"#school--0": ("Northfield State University", True)}
+
+
+@pytest.mark.browser
+async def test_greenhouse_school_search_never_takes_a_different_school(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await _paged_schools(page, ats, "Northfield State University - Eastbrook Campus")
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    school = next(f for f in await adapter.fields(page) if f.key == "#school--0")
+    report = await adapter.fill(
+        page, [answer("#school--0", "Northfield State University")], documents, fields=[school]
+    )
+    assert not report.ok
+    assert "isn't among the suggestions" in (report.fields[0].error or "")
+    assert await page.locator("input[name='school--0']").input_value() == ""
+
+
+@pytest.mark.browser
+async def test_greenhouse_school_search_with_no_suggestions_leaves_the_box_empty(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await _paged_schools(page, ats, "Northfield State University")
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    school = next(f for f in await adapter.fields(page) if f.key == "#school--0")
+    report = await adapter.fill(
+        page, [answer("#school--0", "Westbrook Institute")], documents, fields=[school]
+    )
+    assert not report.ok
+    assert "no suggestions" in (report.fields[0].error or "")
+    assert await page.locator("#school--0").input_value() == ""
+    assert await page.locator(".select__menu").count() == 0
+
+
+@pytest.mark.browser
+async def test_several_answers_for_one_combobox_are_each_searched(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await _paged_schools(page, ats, "Northfield State University")
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    school = next(f for f in await adapter.fields(page) if f.key == "#school--0")
+    report = await adapter.fill(
+        page,
+        [answer("#school--0", ["Abbott College", "Northfield State University"])],
+        documents,
+        fields=[school],
+    )
+    # The mock box holds one choice, so it shows the last school searched for and taken.
+    assert report.fields[0].actual == "Northfield State University"
+
+
 def test_pick_place_spells_out_the_state_but_never_guesses_it() -> None:
     columbus = ["Columbus, Georgia", "Columbus, Ohio", "Columbus, Indiana"]
     assert _pick_place(columbus, "Columbus, OH", "Columbus") == "Columbus, Ohio"
