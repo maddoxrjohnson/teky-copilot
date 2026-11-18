@@ -21,6 +21,7 @@ EXTENSION = "chrome-extension://" + "a" * 32
         ("/api/copilot/pairings", False),
         ("/api/copilot/pairings/x", False),
         ("/api/copilot/waiting/x/submitted", False),
+        ("/api/copilot/extension", False),
         ("/api/settings/ats-accounts", False),
         ("/api/jobs", False),
         ("/api/copilotx/me", False),
@@ -72,7 +73,7 @@ async def test_the_extension_may_send_cloudflare_access_headers_on_its_routes(
         "Origin": EXTENSION,
         "Access-Control-Request-Method": "GET",
         "Access-Control-Request-Headers": (
-            "cf-access-client-id,cf-access-client-secret,authorization"
+            "cf-access-client-id,cf-access-client-secret,authorization,x-teky-copilot-version"
         ),
     }
     async with client_with(settings) as c:
@@ -85,6 +86,7 @@ async def test_the_extension_may_send_cloudflare_access_headers_on_its_routes(
     allowed = extension.headers["access-control-allow-headers"].lower()
     assert "cf-access-client-id" in allowed
     assert "cf-access-client-secret" in allowed
+    assert "x-teky-copilot-version" in allowed
     assert dashboard.status_code == 400
 
 

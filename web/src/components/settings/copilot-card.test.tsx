@@ -18,6 +18,7 @@ function pairing(overrides: Partial<CopilotPairing> = {}): CopilotPairing {
     created_at: NOW,
     last_used_at: null,
     revoked_at: null,
+    extension_version: null,
     ...overrides,
   };
 }
@@ -101,6 +102,56 @@ describe("CopilotCard", () => {
     const details = screen.getByText("How to install the extension").closest("details")!;
     expect(details).not.toHaveAttribute("open");
     expect(screen.getByRole("list", { name: "Install steps" })).not.toBeVisible();
+  });
+
+  it("says to unzip into a folder that is kept, and how to update it", async () => {
+    server.use(mockApi.get("/api/copilot/pairings", () => []));
+    renderWithProviders(<CopilotCard />);
+    await screen.findByText("No browser is paired yet.");
+
+    const steps = screen.getByRole("list", { name: "Install steps" });
+    expect(steps).toHaveTextContent("a folder you keep");
+    expect(screen.getByText(/To update later/)).toHaveTextContent(
+      "unzip the new download over that same folder",
+    );
+  });
+
+  it("shows each browser's extension version and says when one is behind", async () => {
+    server.use(
+      mockApi.get("/api/copilot/extension", () => ({
+        latest_version: "0.10.0",
+        download_url: "http://localhost:3000/teky-copilot.zip",
+      })),
+      mockApi.get("/api/copilot/pairings", () => [
+        pairing({ id: "new", label: "Current", extension_version: "0.10.0", last_used_at: NOW }),
+        pairing({ id: "behind", label: "Behind", extension_version: "0.9.1", last_used_at: NOW }),
+        pairing({ id: "old", label: "Old build", last_used_at: NOW }),
+        pairing({ id: "unused", label: "Unused" }),
+      ]),
+    );
+    renderWithProviders(<CopilotCard />);
+    const list = await screen.findByRole("list", { name: "Pairings" });
+    const row = (name: string) => within(list).getByText(name).closest("li")!;
+
+    expect(row("Current")).toHaveTextContent("version 0.10.0");
+    expect(await within(row("Behind")).findByText(/A new version is available/)).toHaveTextContent(
+      "A new version is available (0.10.0; this browser has 0.9.1).",
+    );
+    const update = within(row("Behind")).getByRole("list", { name: "Update steps" });
+    expect(update).toHaveTextContent("same folder");
+    expect(update).toHaveTextContent("reload");
+    expect(within(row("Behind")).getByRole("link", { name: /Download/ })).toHaveAttribute(
+      "href",
+      "http://localhost:3000/teky-copilot.zip",
+    );
+    // A build from before extensions reported a version had no fixed ID, so it pairs again.
+    const old = row("Old build");
+    expect(within(old).getByText(/A new version is available/)).toBeInTheDocument();
+    expect(old).toHaveTextContent("asks for a connection code once");
+    expect(old).toHaveTextContent("then revoke this one");
+    expect(row("Behind")).not.toHaveTextContent("connection code");
+    expect(within(row("Current")).queryByText(/A new version/)).not.toBeInTheDocument();
+    expect(within(row("Unused")).queryByText(/A new version/)).not.toBeInTheDocument();
   });
 
   it("revokes a pairing", async () => {

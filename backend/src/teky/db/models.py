@@ -453,6 +453,8 @@ class CopilotPairing(UUIDPrimaryKey, TimestampMixin, Base):
     label: Mapped[str | None] = mapped_column(String(100))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What the extension last said it was running; null for builds from before it said.
+    extension_version: Mapped[str | None] = mapped_column(String(32))
 
 
 class AtsAccount(UUIDPrimaryKey, TimestampMixin, Base):

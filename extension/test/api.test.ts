@@ -177,6 +177,52 @@ describe("Api", () => {
     }
   });
 
+  it("tells Teky which version of the extension is running", async () => {
+    const fetch = vi.fn().mockImplementation(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("chrome", { runtime: { getManifest: () => ({ version: "0.2.0" }) } });
+    await new Api("http://localhost:8000", "t").me();
+
+    const [, init] = fetch.mock.calls[0] as [URL, RequestInit];
+    expect(new Headers(init.headers).get("X-Teky-Copilot-Version")).toBe("0.2.0");
+  });
+
+  // A Teky from before the header refuses its preflight, which fetch reports as a network error.
+  it("asks again without the version when Teky won't take it", async () => {
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockImplementation(async () => Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("chrome", { runtime: { getManifest: () => ({ version: "0.2.0" }) } });
+
+    await expect(new Api("http://localhost:8000", "t").me()).resolves.toEqual({ ok: true });
+    const headers = fetch.mock.calls.map(([, init]) => new Headers((init as RequestInit).headers));
+    expect(headers).toHaveLength(2);
+    expect(headers[0]?.get("X-Teky-Copilot-Version")).toBe("0.2.0");
+    expect(headers[1]?.get("X-Teky-Copilot-Version")).toBeNull();
+    expect(headers[1]?.get("Authorization")).toBe("Bearer t");
+  });
+
+  it("never sends a write twice, and leaves the version off once Teky refused it", async () => {
+    const fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("chrome", { runtime: { getManifest: () => ({ version: "0.2.0" }) } });
+    const api = new Api("http://localhost:8000", "t");
+
+    await expect(api.submitted("a1")).rejects.toThrow("Can't reach Teky");
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    fetch
+      .mockReset()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockImplementation(async () => Response.json({ ok: true }));
+    await api.me();
+    await api.submitted("a1");
+    const last = new Headers((fetch.mock.calls.at(-1)?.[1] as RequestInit).headers);
+    expect(last.get("X-Teky-Copilot-Version")).toBeNull();
+  });
+
   it("never follows a redirect, and says Access turned it away", async () => {
     const redirected = { ok: false, status: 0, type: "opaqueredirect" } as Response;
     const fetch = vi.fn().mockResolvedValue(redirected);

@@ -18,6 +18,7 @@ x-backend: &backend
     context: ./backend
     additional_contexts:
       resume: ./resume
+      extension: ./extension
   # Not required, so `config` can check this file against deploy/env.example; a server without
   # deploy/.env still stops at the missing POSTGRES_PASSWORD below.
   env_file:

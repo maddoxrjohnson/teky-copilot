@@ -79,6 +79,7 @@ let insertNote: ReturnType<typeof vi.fn>;
 async function open(url = "https://boards.example.com/job/1") {
   vi.stubGlobal("chrome", {
     tabs: { query: async () => [{ id: 7, url }] },
+    runtime: { getManifest: () => ({ version: "0.2.0" }) },
     storage: { session: { get: async () => ({}), set: async () => undefined } },
     scripting: {
       executeScript: async ({ func, args }: { func?: (...a: unknown[]) => unknown; args?: [] }) =>
@@ -328,6 +329,51 @@ describe("popup", () => {
     api.me.mockResolvedValue(gmail({ connected: false, connect_url: null }));
     await open();
     expect((document.getElementById("gmail") as HTMLElement).hidden).toBe(true);
+  });
+
+  it("says when a newer version is out, and how to update", async () => {
+    api.me.mockResolvedValue({
+      ...gmail(),
+      latest_version: "0.10.0",
+      download_url: "http://localhost:3000/teky-copilot.zip",
+    });
+    await open();
+    const notice = document.getElementById("update") as HTMLElement;
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toContain(
+      "A new version of Teky Copilot is available (0.10.0; you have 0.2.0).",
+    );
+    expect(notice.textContent).toContain("same folder");
+    expect(notice.textContent).toContain("reload");
+    expect(link("update-download").href).toBe("http://localhost:3000/teky-copilot.zip");
+    expect(link("update-download").hidden).toBe(false);
+  });
+
+  it("says nothing about updating when this version is current or newer", async () => {
+    for (const latest of ["0.2.0", "0.1.9", null]) {
+      vi.resetModules();
+      document.body.innerHTML =
+        /<body>([\s\S]*)<\/body>/.exec(read("../public/popup.html"))?.[1] ?? "";
+      api.me.mockResolvedValue({
+        ...gmail(),
+        latest_version: latest,
+        download_url: "http://localhost:3000/teky-copilot.zip",
+      });
+      await open();
+      expect((document.getElementById("update") as HTMLElement).hidden, String(latest)).toBe(true);
+    }
+  });
+
+  it("won't link a download off Teky's own host", async () => {
+    api.me.mockResolvedValue({
+      ...gmail(),
+      latest_version: "0.3.0",
+      download_url: "https://evil.test/teky-copilot.zip",
+    });
+    await open();
+    expect((document.getElementById("update") as HTMLElement).hidden).toBe(false);
+    expect(link("update-download").hidden).toBe(true);
+    expect(link("update-download").hasAttribute("href")).toBe(false);
   });
 
   it("won't open a Gmail link that leads off Teky", async () => {

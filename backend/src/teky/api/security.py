@@ -6,7 +6,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 # The dashboard's own routes: pairing tokens, marking things submitted, and the passwords of
 # the ATS accounts Teky made.
-DASHBOARD_ONLY = ("/api/copilot/pairings", "/api/copilot/waiting", "/api/settings/ats-accounts")
+DASHBOARD_ONLY = (
+    "/api/copilot/pairings",
+    "/api/copilot/waiting",
+    "/api/copilot/extension",
+    "/api/settings/ats-accounts",
+)
 _UNSAFE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # The one write that can't be JSON: a file from the dashboard.
 UPLOAD_ROUTE = "/api/resume/upload"

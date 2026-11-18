@@ -40,12 +40,15 @@ COPY --chown=teky:teky migrations ./migrations
 # Only the shareable files: the personal master.yaml must never end up in an image layer.
 COPY --from=resume --chown=teky:teky example.yaml ./resume/
 COPY --from=resume --chown=teky:teky templates ./resume/templates
+# Only for its version, which tells paired extensions an update is out.
+COPY --from=extension --chown=teky:teky public/manifest.json ./extension/
 # The source tree sits at /app/src, so paths the settings would take from the repo root are
 # spelled out; compose mounts the personal files at these places.
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 \
     PLAYWRIGHT_BROWSERS_PATH=/opt/playwright \
     TEKY_RESUME_PATH=/app/resume/master.yaml \
     TEKY_RESUME_TEMPLATE=/app/resume/templates/default.tex.j2 \
+    TEKY_COPILOT_MANIFEST_PATH=/app/extension/manifest.json \
     TEKY_PROFILE_PATH=/app/profile.yaml \
     TEKY_PREFERENCES_PATH=/app/preferences.yaml \
     TEKY_GOOGLE_CLIENT_SECRETS=/app/secrets/google_client.json \

@@ -53,6 +53,7 @@ export const queryKeys = {
   copilot: {
     all: ["copilot"] as const,
     pairings: ["copilot", "pairings"] as const,
+    extension: ["copilot", "extension"] as const,
     waiting: ["copilot", "waiting"] as const,
   },
   analytics: {

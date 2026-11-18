@@ -8,7 +8,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
@@ -20,6 +20,7 @@ from teky.api.schemas.common import ErrorBody
 from teky.api.schemas.copilot import (
     AnswersOut,
     AnswersRequest,
+    CopilotExtension,
     CopilotGmail,
     CopilotMe,
     DescriptionSaved,
@@ -59,8 +60,15 @@ _bearer = HTTPBearer(auto_error=False, description="The token from pairing the e
 async def current_pairing(
     session: SessionDep,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+    version: Annotated[
+        str | None, Header(alias=copilot.VERSION_HEADER, include_in_schema=False)
+    ] = None,
 ) -> CopilotPairing:
-    pairing = await copilot.authenticate(session, credentials.credentials) if credentials else None
+    pairing = (
+        await copilot.authenticate(session, credentials.credentials, version)
+        if credentials
+        else None
+    )
     if pairing is None:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
@@ -110,6 +118,15 @@ async def list_pairings(session: SessionDep) -> list[PairingOut]:
     return [PairingOut.model_validate(row) for row in rows]
 
 
+@dashboard.get("/extension")
+async def extension_release(settings: SettingsDep) -> CopilotExtension:
+    """The newest extension version, so Settings can tell which paired browsers are behind."""
+    return CopilotExtension(
+        latest_version=copilot.latest_version(settings),
+        download_url=copilot.download_url(settings),
+    )
+
+
 @dashboard.delete("/pairings/{pairing_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_pairing(session: SessionDep, pairing_id: uuid.UUID) -> Response:
     await copilot.revoke_pairing(session, await get_or_404(session, CopilotPairing, pairing_id))
@@ -128,6 +145,8 @@ async def me(session: SessionDep, settings: SettingsDep, pairing: PairingDep) ->
             expires_soon=status.expires_soon(now),
             connect_url=None if settings.demo else gmail_connect_link(settings),
         ),
+        latest_version=copilot.latest_version(settings),
+        download_url=copilot.download_url(settings),
     )
 
 

@@ -10,15 +10,22 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { CopilotPairing, CopilotPairingCreated } from "@/lib/api/types";
+import type { CopilotExtension, CopilotPairing, CopilotPairingCreated } from "@/lib/api/types";
 import { timeAgo } from "@/lib/format";
-import { useCopilotPairings, useCreatePairing, useRevokePairing } from "@/lib/queries/copilot";
+import {
+  isNewerVersion,
+  useCopilotExtension,
+  useCopilotPairings,
+  useCreatePairing,
+  useRevokePairing,
+} from "@/lib/queries/copilot";
 
-import { InstallExtension } from "./install-extension";
+import { InstallExtension, UpdateExtension } from "./install-extension";
 import { PairingToken } from "./pairing-token";
 
 export function CopilotCard() {
   const pairings = useCopilotPairings();
+  const release = useCopilotExtension();
   const create = useCreatePairing();
   const [label, setLabel] = useState("");
   const [created, setCreated] = useState<CopilotPairingCreated | null>(null);
@@ -86,7 +93,7 @@ export function CopilotCard() {
         ) : (
           <ul aria-label="Pairings" className="divide-y rounded-lg border">
             {pairings.data.map((pairing) => (
-              <PairingRow key={pairing.id} pairing={pairing} />
+              <PairingRow key={pairing.id} pairing={pairing} release={release.data} />
             ))}
           </ul>
         )}
@@ -95,18 +102,32 @@ export function CopilotCard() {
   );
 }
 
-function PairingRow({ pairing }: { pairing: CopilotPairing }) {
+function PairingRow({
+  pairing,
+  release,
+}: {
+  pairing: CopilotPairing;
+  release: CopilotExtension | undefined;
+}) {
   const revoke = useRevokePairing();
   const name = pairing.label ?? "Unnamed browser";
+  const installed = pairing.extension_version;
+  const latest = release?.latest_version;
+  // A build that has been used but never said its version predates the version reporting.
+  const behind =
+    !pairing.revoked_at &&
+    latest != null &&
+    (installed ? isNewerVersion(latest, installed) : pairing.last_used_at != null);
 
   return (
-    <li className="flex items-center justify-between gap-4 px-3 py-2">
+    <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2">
       <div className="min-w-0">
         <p className="truncate font-medium">{name}</p>
         <p className="text-muted-foreground text-xs">
           Paired {timeAgo(pairing.created_at)}
           {" · "}
           {pairing.last_used_at ? `last used ${timeAgo(pairing.last_used_at)}` : "never used"}
+          {installed ? ` · version ${installed}` : null}
         </p>
       </div>
       {pairing.revoked_at ? (
@@ -122,6 +143,22 @@ function PairingRow({ pairing }: { pairing: CopilotPairing }) {
           Revoke
         </Button>
       )}
+      {behind && release ? (
+        <div className="w-full space-y-2 rounded-md border p-3 text-sm">
+          <p className="font-medium">
+            A new version is available ({latest}
+            {installed ? `; this browser has ${installed}` : ""}).
+          </p>
+          {installed ? null : (
+            <p>
+              This update needs pairing again: the version this browser has had no fixed ID, so
+              after the reload Teky Copilot asks for a connection code once. Pair it with a new code
+              above, then revoke this one.
+            </p>
+          )}
+          <UpdateExtension href={release.download_url} />
+        </div>
+      ) : null}
     </li>
   );
 }

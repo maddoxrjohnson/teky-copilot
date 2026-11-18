@@ -16,6 +16,24 @@ export function useCopilotPairings() {
   });
 }
 
+export function useCopilotExtension() {
+  return useQuery({
+    queryKey: queryKeys.copilot.extension,
+    queryFn: ({ signal }) => unwrap(api.GET("/api/copilot/extension", { signal })),
+  });
+}
+
+/** Whether dotted version `latest` is newer than `installed`, comparing each part as a number. */
+export function isNewerVersion(latest: string, installed: string): boolean {
+  const a = latest.split(".").map(Number);
+  const b = installed.split(".").map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff > 0;
+  }
+  return false;
+}
+
 export function useCreatePairing() {
   const queryClient = useQueryClient();
 

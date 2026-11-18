@@ -28,6 +28,7 @@ from teky.logging import configure_logging
 from teky.observability.metrics import MetricsMiddleware
 from teky.observability.tracing import configure_tracing, instrument_engine
 from teky.queue import JobQueue
+from teky.services.copilot import VERSION_HEADER
 
 # Always accepted, plus TEKY_ALLOWED_HOSTS behind a public hostname; any other Host is a
 # DNS-rebinding page.
@@ -70,7 +71,7 @@ class SplitCORS:
             expose=["Content-Disposition"],
             # Cloudflare Access hands the preflight to us, and the extension's real requests
             # carry its service token so Access lets them through.
-            headers=["CF-Access-Client-Id", "CF-Access-Client-Secret"],
+            headers=["CF-Access-Client-Id", "CF-Access-Client-Secret", VERSION_HEADER],
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:

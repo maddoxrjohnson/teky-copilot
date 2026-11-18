@@ -306,10 +306,18 @@ extension.
    (cd web && pnpm install && pnpm dev)                         # dashboard on :3000
    ```
 
-5. **Copilot extension (optional).** Run `pnpm install && pnpm build` in `extension/`, open
-   `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick
-   `extension/dist`. Create a pairing token under Settings in the dashboard and paste it into the
-   extension's settings along with the API URL (`http://localhost:8000`).
+5. **Copilot extension (optional).** A Docker-built dashboard serves the zip under Settings →
+   Copilot extension; unzip it to a folder you keep. With `pnpm dev` there is no zip, so run
+   `pnpm install && pnpm build` in `extension/` and use `extension/dist`. Open
+   `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick that folder.
+   Click **Pair the extension** under Settings and paste the connection code into the
+   extension's settings.
+
+   To update, unzip the new zip over that same folder, replacing its files, and click the reload
+   arrow on Teky Copilot in `chrome://extensions`. Keep one folder, so Chrome never has two
+   copies. The extension and Settings both say when a newer version is out; bump `"version"` in
+   `extension/public/manifest.json` with every change under `extension/src` or
+   `extension/public` (the pre-push check insists).
 
    Upgrading from a version that made applications for jobs with no description? Run
    `uv run teky repair platform-applications` in `backend/` once: it withdraws those (they never

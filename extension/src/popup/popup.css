@@ -136,3 +136,8 @@ button:disabled {
 .notice p {
   margin: 0 0 6px;
 }
+
+.notice ol {
+  margin: 0;
+  padding-left: 18px;
+}

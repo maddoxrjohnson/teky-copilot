@@ -50,7 +50,7 @@ from teky.llm.base import LLMUnavailable, Message
 from teky.llm.fake import FakeLLM
 from teky.preferences import load_preferences
 from teky.services.applying import SubmitOutcome, due_for_submit, submit_application
-from teky.services.copilot import connection_code
+from teky.services.copilot import connection_code, valid_version
 from teky.services.events import record_event
 from teky.services.jobs import upsert_company, upsert_job_from_source
 from teky.services.workflow import resolve_review, transition_application
@@ -67,9 +67,15 @@ LINKEDIN_ID = "4012345678"
 
 
 @pytest.fixture
-def api_settings(settings: Settings) -> Settings:
+def api_settings(settings: Settings, tmp_path: Path) -> Settings:
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"name": "Teky Copilot", "version": "0.3.0"}))
     return settings.model_copy(
-        update={"profile_path": FIXTURES / "profile.yaml", "resume_path": MASTER}
+        update={
+            "profile_path": FIXTURES / "profile.yaml",
+            "resume_path": MASTER,
+            "copilot_manifest_path": manifest,
+        }
     )
 
 
@@ -234,8 +240,65 @@ class TestPairing:
                 "expires_soon": False,
                 "connect_url": "http://localhost:8000/api/gmail/connect",
             },
+            "latest_version": "0.3.0",
+            "download_url": "http://localhost:3000/teky-copilot.zip",
         }
         assert (await client.get("/api/copilot/pairings")).json()[0]["last_used_at"] is not None
+
+    async def test_the_extension_reports_its_version_on_the_pairing(
+        self, client: httpx.AsyncClient, token: str
+    ) -> None:
+        [pairing] = (await client.get("/api/copilot/pairings")).json()
+        assert pairing["extension_version"] is None
+
+        versioned = {**auth(token), "X-Teky-Copilot-Version": "0.2.0"}
+        assert (await client.get("/api/copilot/me", headers=versioned)).status_code == 200
+        [pairing] = (await client.get("/api/copilot/pairings")).json()
+        assert pairing["extension_version"] == "0.2.0"
+
+        await client.get("/api/copilot/me", headers=auth(token))
+        [pairing] = (await client.get("/api/copilot/pairings")).json()
+        assert pairing["extension_version"] == "0.2.0"
+
+    @pytest.mark.parametrize("version", ["", "latest", "1.x", "1..2", "1." + "1" * 40, "<b>1</b>"])
+    async def test_a_malformed_version_header_is_ignored(
+        self, client: httpx.AsyncClient, token: str, version: str
+    ) -> None:
+        headers = {**auth(token), "X-Teky-Copilot-Version": version}
+        assert (await client.get("/api/copilot/me", headers=headers)).status_code == 200
+        [pairing] = (await client.get("/api/copilot/pairings")).json()
+        assert pairing["extension_version"] is None
+
+    def test_a_version_is_ascii_digits_only(self) -> None:
+        assert valid_version("0.10.2") == "0.10.2"
+        # Arabic-Indic two, which \d would take.
+        assert valid_version("1.\u0662") is None
+
+    @pytest.mark.parametrize("manifest", [None, "not json", '{"version": 2}', '{"version": "x"}'])
+    async def test_no_latest_version_without_a_readable_manifest(
+        self, api_settings: Settings, db: AsyncSession, tmp_path: Path, manifest: str | None
+    ) -> None:
+        path = tmp_path / "missing" / "manifest.json"
+        if manifest is not None:
+            path.parent.mkdir()
+            path.write_text(manifest)
+        ours = api_settings.model_copy(update={"copilot_manifest_path": path})
+        me = await copilot_routes.me(db, ours, CopilotPairing(id=uuid.uuid4()))
+        assert me.latest_version is None
+        assert me.download_url == "http://localhost:3000/teky-copilot.zip"
+
+    async def test_the_dashboard_gets_the_latest_version(
+        self, client: httpx.AsyncClient, token: str
+    ) -> None:
+        resp = await client.get("/api/copilot/extension")
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "latest_version": "0.3.0",
+            "download_url": "http://localhost:3000/teky-copilot.zip",
+        }
+        # A dashboard route: the extension's own origin can't call it.
+        theirs = await client.get("/api/copilot/extension", headers={"Origin": EXTENSION})
+        assert theirs.status_code == 403
 
     async def test_me_says_when_gmail_needs_reconnecting(
         self, client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings, token: str

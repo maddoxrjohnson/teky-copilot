@@ -198,7 +198,9 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: backend
-          build-contexts: resume=./resume
+          build-contexts: |
+            resume=./resume
+            extension=./extension
           push: false
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend

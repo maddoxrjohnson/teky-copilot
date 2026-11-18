@@ -13,6 +13,10 @@ export const handlers = [
   mockApi.get("/api/companies/{company_id}/contacts", () => []),
   mockApi.get("/api/copilot/pairings", () => []),
   mockApi.get("/api/copilot/waiting", () => []),
+  mockApi.get("/api/copilot/extension", () => ({
+    latest_version: null,
+    download_url: "http://localhost:3000/teky-copilot.zip",
+  })),
   mockApi.get("/api/settings", () => makeAppSettings()),
   mockApi.get("/api/settings/ats-accounts", () => []),
   mockApi.get("/api/answers/questions", () => makeSavedQuestions()),

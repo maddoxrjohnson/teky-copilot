@@ -36,19 +36,29 @@ root=$(git rev-parse --show-toplevel)
 cd "$root" || exit 2
 export PATH="$HOME/.local/bin:$PATH"
 
+# The two ends the change is measured between; an empty new_ref is the working tree.
 if [[ -n "$range" ]]; then
   files=$(git diff --name-only "$range") || exit 2
   log_range=$range
+  if [[ $range == *..* ]]; then
+    old_ref=${range%%..*} new_ref=${range##*..}
+    new_ref=${new_ref#.}
+    new_ref=${new_ref:-HEAD}
+  else
+    old_ref=$range new_ref=""
+  fi
 elif [[ -n "${PRE_COMMIT_FROM_REF:-}" && -n "${PRE_COMMIT_TO_REF:-}" ]]; then
   # Set by pre-commit's pre-push stage: exactly what is being pushed.
   files=$(git diff --name-only "$PRE_COMMIT_FROM_REF" "$PRE_COMMIT_TO_REF") || exit 2
   log_range="$PRE_COMMIT_FROM_REF..$PRE_COMMIT_TO_REF"
+  old_ref=$PRE_COMMIT_FROM_REF new_ref=$PRE_COMMIT_TO_REF
 else
   upstream=origin/main
   git rev-parse -q --verify "$upstream" >/dev/null || upstream=main
   base=$(git merge-base "$upstream" HEAD) || exit 2
   files=$(git diff --name-only "$base"; git ls-files --others --exclude-standard)
   log_range="$base..HEAD"
+  old_ref=$base new_ref=""
 fi
 files=$(sort -u <<<"$files" | sed '/^$/d')
 
@@ -137,10 +147,32 @@ test_paths=$(printf '%s\n' "${!tests[@]}" | sed '/^$/d' | sort)
 pytest_marks=()
 [[ $mode == fast ]] && pytest_marks=(-m "not browser and not tectonic")
 
+# Paired extensions learn of an update only from a new manifest version.
+extension_shipped() {
+  grep -qE '^extension/(src/|public/|build\.mjs$|package\.json$|pnpm-lock\.yaml$)' <<<"$files"
+}
+manifest_version() {
+  local manifest=extension/public/manifest.json
+  { if [[ -n "$1" ]]; then git show "$1:$manifest" 2>/dev/null; else cat "$manifest"; fi; } |
+    sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' | head -n 1
+}
+check_extension_version() {
+  local old new
+  old=$(manifest_version "$old_ref")
+  new=$(manifest_version "$new_ref")
+  # Higher, not just different: Chrome and the update notice both compare versions.
+  if [[ "$old" != "$new" && $(printf '%s\n' "$old" "$new" | sort -V | tail -n 1) == "$new" ]]; then
+    return 0
+  fi
+  echo "the extension changed: bump \"version\" in extension/public/manifest.json higher than ${old:-none} (now ${new:-none})" >&2
+  return 1
+}
+
 n_files=$(grep -c . <<<"$files")
 echo "ci-local ($mode): $n_files changed file(s) in ${range:-$log_range}"
 echo "plan:"
 echo "  hygiene        forbidden files, assistant trailers, gitleaks ($([[ $mode == full ]] && echo "all history" || echo "$log_range"))"
+extension_shipped && echo "  hygiene        extension version bumped  <- the shipped extension changed"
 [[ -n "${why[backend_lint]:-}" ]] && echo "  backend        ruff format --check, ruff check, mypy  <- ${why[backend_lint]}"
 [[ -n "${why[openapi]:-}" ]] && echo "  openapi        scripts/check-openapi.sh  <- ${why[openapi]}"
 if [[ -n "${why[backend_full]:-}" && $mode == fast ]]; then
@@ -263,6 +295,7 @@ started=$SECONDS
 
 step "hygiene: forbidden files" scripts/check-forbidden-files.sh --all
 step "hygiene: gitleaks" gitleaks_run
+extension_shipped && step "hygiene: extension version" check_extension_version
 
 if [[ -n "${why[backend_lint]:-}${why[openapi]:-}${why[backend_full]:-}$test_paths" ]]; then
   step "backend: uv sync" in_dir backend uv sync --frozen --quiet
@@ -299,7 +332,7 @@ fi
 
 if [[ -n "${why[images]:-}" ]]; then
   step "images: compose.prod.yaml" docker compose --env-file deploy/env.example -f compose.prod.yaml config -q
-  step "images: backend" docker buildx build --load -t teky-ci-backend --build-context resume=./resume backend
+  step "images: backend" docker buildx build --load -t teky-ci-backend --build-context resume=./resume --build-context extension=./extension backend
   step "images: web" docker buildx build --load -t teky-ci-web --build-context extension=./extension web
   step "images: no personal files" scripts/check-image-files.sh teky-ci-backend teky-ci-web
   step "images: backup round trip" scripts/test-backup.sh

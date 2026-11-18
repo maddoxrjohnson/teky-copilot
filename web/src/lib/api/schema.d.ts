@@ -1031,6 +1031,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/copilot/extension": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Extension Release
+     * @description The newest extension version, so Settings can tell which paired browsers are behind.
+     */
+    get: operations["extension_release_api_copilot_extension_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/copilot/pairings/{pairing_id}": {
     parameters: {
       query?: never;
@@ -1919,6 +1939,13 @@ export interface components {
       /** Check In Note */
       check_in_note?: string | null;
     };
+    /** CopilotExtension */
+    CopilotExtension: {
+      /** Latest Version */
+      latest_version: string | null;
+      /** Download Url */
+      download_url: string;
+    };
     /** CopilotGmail */
     CopilotGmail: {
       /** Connected */
@@ -1932,6 +1959,10 @@ export interface components {
     };
     /** CopilotMe */
     CopilotMe: {
+      /** Latest Version */
+      latest_version: string | null;
+      /** Download Url */
+      download_url: string;
       /**
        * Ok
        * @default true
@@ -3290,6 +3321,8 @@ export interface components {
       last_used_at: string | null;
       /** Revoked At */
       revoked_at: string | null;
+      /** Extension Version */
+      extension_version: string | null;
     };
     /** Preferences */
     Preferences: {
@@ -7649,6 +7682,71 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PairingCreated"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  extension_release_api_copilot_extension_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CopilotExtension"];
         };
       };
       /** @description Forbidden */

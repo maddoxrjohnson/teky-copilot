@@ -5,6 +5,7 @@ x-backend: &backend
     context: ./backend
     additional_contexts:
       resume: ./resume
+      extension: ./extension
   env_file:
     - path: .env
       required: false

@@ -69,6 +69,8 @@ class Settings(BaseSettings):
 
     resume_path: Path = REPO_ROOT / "resume/master.yaml"
     resume_template: Path = REPO_ROOT / "resume/templates/default.tex.j2"
+    # The extension's manifest, whose version is the newest one this Teky hands out.
+    copilot_manifest_path: Path = REPO_ROOT / "extension/public/manifest.json"
     artifacts_dir: Path = REPO_ROOT / "var/artifacts"
     practice_dir: Path = REPO_ROOT / "var/practice"
     # Encrypted browser sign-ins a person made once, like the Google login IBM accepts.
@@ -237,6 +239,7 @@ class Settings(BaseSettings):
     @field_validator(
         "resume_path",
         "resume_template",
+        "copilot_manifest_path",
         "artifacts_dir",
         "practice_dir",
         "sign_ins_dir",

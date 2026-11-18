@@ -57,6 +57,8 @@ describe("pairing the browser extension", () => {
     expect(steps).toHaveTextContent("chrome://extensions");
     expect(steps).toHaveTextContent("Developer mode");
     expect(steps).toHaveTextContent("Load unpacked");
+    expect(steps).toHaveTextContent("a folder you keep");
+    expect(screen.getByText(/To update later/)).toHaveTextContent("same folder");
   });
 
   it("can be skipped, or left to go back", async () => {

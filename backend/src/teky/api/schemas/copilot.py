@@ -34,6 +34,7 @@ class PairingOut(ORMModel):
     created_at: datetime
     last_used_at: datetime | None
     revoked_at: datetime | None
+    extension_version: str | None
 
 
 class CopilotGmail(BaseModel):
@@ -44,7 +45,13 @@ class CopilotGmail(BaseModel):
     connect_url: str | None
 
 
-class CopilotMe(BaseModel):
+class CopilotExtension(BaseModel):
+    # Null when this Teky can't read the extension's manifest; then nobody is told to update.
+    latest_version: str | None
+    download_url: str
+
+
+class CopilotMe(CopilotExtension):
     ok: Literal[True] = True
     pairing_id: uuid.UUID
     gmail: CopilotGmail

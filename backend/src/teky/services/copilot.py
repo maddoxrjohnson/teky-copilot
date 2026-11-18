@@ -74,6 +74,9 @@ _LINKEDIN_VIEW = re.compile(r"/jobs/view/(?:[^/]*-)?(\d+)(?:/|$)")
 _HANDSHAKE_JOB = re.compile(r"/(?:jobs|job-search)/(\d+)(?:/|$)")
 _INDEED_KEY = re.compile(r"^[0-9a-f]{16}$")
 _DIGITS = re.compile(r"^\d+$")
+# The extension sends its manifest version on every request.
+VERSION_HEADER = "X-Teky-Copilot-Version"
+_VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)*")
 
 ListingKey = tuple[JobSource, str]
 
@@ -115,7 +118,29 @@ async def revoke_pairing(session: AsyncSession, pairing: CopilotPairing) -> None
     await session.flush()
 
 
-async def authenticate(session: AsyncSession, token: str) -> CopilotPairing | None:
+def valid_version(version: str | None) -> str | None:
+    if version is None or len(version) > 32 or not _VERSION.fullmatch(version):
+        return None
+    return version
+
+
+def latest_version(settings: Settings) -> str | None:
+    """The extension version this Teky hands out, from the manifest the zip is built from."""
+    try:
+        manifest = json.loads(settings.copilot_manifest_path.read_text())
+    except (OSError, ValueError):
+        return None
+    version = manifest.get("version") if isinstance(manifest, dict) else None
+    return valid_version(version) if isinstance(version, str) else None
+
+
+def download_url(settings: Settings) -> str:
+    return f"{settings.web_origin}/teky-copilot.zip"
+
+
+async def authenticate(
+    session: AsyncSession, token: str, version: str | None = None
+) -> CopilotPairing | None:
     pairing = await session.scalar(
         select(CopilotPairing).where(
             CopilotPairing.token_hash == hash_token(token), CopilotPairing.revoked_at.is_(None)
@@ -126,6 +151,9 @@ async def authenticate(session: AsyncSession, token: str) -> CopilotPairing | No
     now = datetime.now(UTC)
     if pairing.last_used_at is None or now - pairing.last_used_at >= LAST_USED_EVERY:
         pairing.last_used_at = now
+    version = valid_version(version)
+    if version is not None and version != pairing.extension_version:
+        pairing.extension_version = version
     return pairing
 
 

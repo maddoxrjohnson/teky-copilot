@@ -4454,6 +4454,76 @@
         }
       }
     },
+    "/api/copilot/extension": {
+      "get": {
+        "tags": ["copilot"],
+        "summary": "Extension Release",
+        "description": "The newest extension version, so Settings can tell which paired browsers are behind.",
+        "operationId": "extension_release_api_copilot_extension_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopilotExtension"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/copilot/pairings/{pairing_id}": {
       "delete": {
         "tags": ["copilot"],
@@ -7398,6 +7468,28 @@
         "type": "object",
         "title": "ContactPatch"
       },
+      "CopilotExtension": {
+        "properties": {
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version"
+          },
+          "download_url": {
+            "type": "string",
+            "title": "Download Url"
+          }
+        },
+        "type": "object",
+        "required": ["latest_version", "download_url"],
+        "title": "CopilotExtension"
+      },
       "CopilotGmail": {
         "properties": {
           "connected": {
@@ -7430,6 +7522,21 @@
       },
       "CopilotMe": {
         "properties": {
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version"
+          },
+          "download_url": {
+            "type": "string",
+            "title": "Download Url"
+          },
           "ok": {
             "type": "boolean",
             "const": true,
@@ -7446,7 +7553,7 @@
           }
         },
         "type": "object",
-        "required": ["pairing_id", "gmail"],
+        "required": ["latest_version", "download_url", "pairing_id", "gmail"],
         "title": "CopilotMe"
       },
       "DailyCaps": {
@@ -10534,10 +10641,28 @@
               }
             ],
             "title": "Revoked At"
+          },
+          "extension_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extension Version"
           }
         },
         "type": "object",
-        "required": ["id", "label", "created_at", "last_used_at", "revoked_at"],
+        "required": [
+          "id",
+          "label",
+          "created_at",
+          "last_used_at",
+          "revoked_at",
+          "extension_version"
+        ],
         "title": "PairingOut"
       },
       "Preferences": {

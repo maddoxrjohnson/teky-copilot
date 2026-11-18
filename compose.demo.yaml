@@ -28,6 +28,7 @@ services:
       context: ./backend
       additional_contexts:
         resume: ./resume
+        extension: ./extension
     environment:
       TEKY_DEMO: "1"
       TEKY_DATABASE_URL: postgresql+asyncpg://teky:teky@postgres:5432/teky

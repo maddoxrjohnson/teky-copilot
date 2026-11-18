@@ -68,6 +68,9 @@ export interface CopilotMe {
     expires_soon: boolean;
     connect_url: string | null;
   };
+  // Null when Teky can't tell which version it hands out.
+  latest_version: string | null;
+  download_url: string;
 }
 
 export interface QueuedApplication {

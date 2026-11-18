@@ -14,6 +14,7 @@ import type {
   SentListing,
 } from "./types";
 import { isPlatform } from "./page/listing";
+import { runningVersion } from "./version";
 
 export const DEFAULT_BASE_URL = "http://localhost:8000";
 
@@ -117,6 +118,9 @@ export class ApiError extends Error {
 export class Api {
   readonly baseUrl: string;
 
+  // Set once this Teky turned the version header away, so later writes leave it off too.
+  private versionRefused = false;
+
   constructor(
     baseUrl: string,
     private readonly token: string,
@@ -131,15 +135,29 @@ export class Api {
     if (url.origin !== this.baseUrl) throw new Error(`Refusing to call ${url.origin}.`);
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${this.token}`);
+    const version = this.versionRefused ? null : runningVersion();
+    if (version) headers.set("X-Teky-Copilot-Version", version);
     if (this.accessId && this.accessSecret) {
       headers.set("CF-Access-Client-Id", this.accessId);
       headers.set("CF-Access-Client-Secret", this.accessSecret);
     }
     if (init.body) headers.set("Content-Type", "application/json");
+    // A redirect is Access's login page or something moving the token elsewhere; never follow it.
+    const send = (sent: Headers) =>
+      fetch(url, { ...init, headers: sent, credentials: "omit", redirect: "manual" });
     let response: Response;
     try {
-      // A redirect is Access's login page or something moving the token elsewhere; never follow it.
-      response = await fetch(url, { ...init, headers, credentials: "omit", redirect: "manual" });
+      response = await send(headers).catch(async (error: unknown) => {
+        // A Teky older than the version header refuses its CORS preflight; ask without it. Only
+        // a GET is asked twice, since a write that failed mid-flight may have landed.
+        const method = (init.method ?? "GET").toUpperCase();
+        if (!version || method !== "GET") throw error;
+        const without = new Headers(headers);
+        without.delete("X-Teky-Copilot-Version");
+        const retried = await send(without);
+        this.versionRefused = true;
+        return retried;
+      });
     } catch {
       throw new ApiError(0, `Can't reach Teky at ${this.baseUrl}. Is it running?`);
     }

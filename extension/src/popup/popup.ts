@@ -21,6 +21,7 @@ import {
   type SentListing,
 } from "../types";
 import { isLinkedIn } from "../page/listing";
+import { isNewer, runningVersion } from "../version";
 import type { NoteTarget } from "../page/note";
 import "./popup.css";
 
@@ -33,6 +34,10 @@ const connectButton = $<HTMLButtonElement>("connect");
 const gmailNotice = $<HTMLDivElement>("gmail");
 const gmailText = $<HTMLParagraphElement>("gmail-text");
 const gmailLink = $<HTMLAnchorElement>("gmail-connect");
+const updateNotice = $<HTMLDivElement>("update");
+const updateText = $<HTMLParagraphElement>("update-text");
+const updateLink = $<HTMLAnchorElement>("update-download");
+const updatePlain = $<HTMLSpanElement>("update-download-plain");
 const baseUrlInput = $<HTMLInputElement>("base-url");
 const reviewLink = $<HTMLAnchorElement>("review-link");
 const tokenInput = $<HTMLInputElement>("token");
@@ -55,6 +60,7 @@ let queue: QueuedApplication[] = [];
 let drafts: OutreachDraft[] = [];
 let match: Match | null = null;
 let gmail: CopilotMe["gmail"] | null = null;
+let release: Pick<CopilotMe, "latest_version" | "download_url"> | null = null;
 // Chosen by refresh() when the page is a sure match; render() selects it once the options exist.
 let preselect: string | null = null;
 // One action at a time: two fills at once would write two applications into one form.
@@ -162,6 +168,7 @@ function render() {
   saveButton.disabled = running;
   connectButton.disabled = running;
   renderGmail();
+  renderUpdate();
   insertButton.disabled = running || !connected || !draft || !onPage();
   sentButton.disabled = running || !connected || !draft;
 }
@@ -186,6 +193,34 @@ function renderGmail() {
   gmailLink.hidden = !ours;
   if (ours && url) gmailLink.href = url;
   else gmailLink.removeAttribute("href");
+}
+
+function renderUpdate() {
+  const running = runningVersion();
+  const latest = api ? release?.latest_version : null;
+  const behind = !!latest && !!running && isNewer(latest, running);
+  updateNotice.hidden = !behind;
+  updateText.textContent = behind
+    ? `A new version of Teky Copilot is available (${latest}; you have ${running}).`
+    : "";
+  // The zip comes from Teky's dashboard, on the same host as the API it's paired with.
+  const url = behind ? release?.download_url : null;
+  const ours = !!url && !!api && sameHost(url, api.baseUrl);
+  updateLink.hidden = !ours;
+  updatePlain.hidden = ours;
+  if (ours && url) updateLink.href = url;
+  else updateLink.removeAttribute("href");
+}
+
+function sameHost(url: string, origin: string) {
+  try {
+    const parsed = new URL(url);
+    return (
+      ["http:", "https:"].includes(parsed.protocol) && parsed.hostname === new URL(origin).hostname
+    );
+  } catch {
+    return false;
+  }
 }
 
 function sameOrigin(url: string, origin: string) {
@@ -217,6 +252,7 @@ async function connect() {
   tokenInput.value = saved.token;
   api = null;
   gmail = null;
+  release = null;
   if (!saved.token) {
     settings.open = true;
     return;
@@ -224,6 +260,7 @@ async function connect() {
   const candidate = new Api(saved.baseUrl, saved.token, saved.accessId, saved.accessSecret);
   const me = await candidate.me();
   gmail = me.gmail ?? null;
+  release = { latest_version: me.latest_version ?? null, download_url: me.download_url ?? "" };
   api = candidate;
   await refresh();
 }
