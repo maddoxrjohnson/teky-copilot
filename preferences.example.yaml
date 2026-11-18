@@ -76,5 +76,9 @@ outreach:
 # each job.
 # resume_mode: tailored
 
+# Optional: true fills the essay answers the model drafts (why this company, tell us about a
+# project) and flags them in review, instead of stopping the application on them.
+# fill_essay_drafts: false
+
 # The daily caps reset at midnight here.
 timezone: America/New_York

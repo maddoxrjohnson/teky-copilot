@@ -2346,6 +2346,8 @@ export interface components {
       blockers: number;
       /** Missing Required */
       missing_required: number;
+      /** To Check */
+      to_check: number;
     };
     /** FunnelStage */
     FunnelStage: {
@@ -3358,6 +3360,11 @@ export interface components {
        * @enum {string}
        */
       resume_mode: "as_is" | "tailored";
+      /**
+       * Fill Essay Drafts
+       * @default false
+       */
+      fill_essay_drafts: boolean;
     };
     /** PrepareQueued */
     PrepareQueued: {

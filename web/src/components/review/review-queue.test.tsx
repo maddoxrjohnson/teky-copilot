@@ -36,7 +36,7 @@ function seed({ untailored = false } = {}) {
     ...(untailored && { resume_version_id: null }),
   });
   const newer = applicationItem("Platform Engineer", "2026-10-19T09:00:00Z", {
-    form: { prepared_at: "2026-10-19T09:05:00Z", blockers: 0, missing_required: 0 },
+    form: { prepared_at: "2026-10-19T09:05:00Z", blockers: 0, missing_required: 0, to_check: 0 },
   });
   const stuck = makeReviewItem({
     kind: "needs_human",
@@ -45,7 +45,7 @@ function seed({ untailored = false } = {}) {
     subject: makeApplicationSubject({
       job_title: "Data Engineer",
       status: "needs_human",
-      form: { prepared_at: "2026-10-17T09:05:00Z", blockers: 2, missing_required: 1 },
+      form: { prepared_at: "2026-10-17T09:05:00Z", blockers: 2, missing_required: 1, to_check: 0 },
     }),
   });
   const outreach = makeReviewItem({
@@ -271,6 +271,34 @@ describe("ReviewQueue", () => {
 
     await user.keyboard("o");
     expect(navigation.push).toHaveBeenCalledWith(`/applications/${stuck.subject_id}`);
+  });
+
+  it("won't one-key approve a form with answers to check", async () => {
+    decided.clear();
+    const drafted = applicationItem("ML Engineer", "2026-10-19T09:00:00Z", {
+      form: { prepared_at: "2026-10-19T09:05:00Z", blockers: 0, missing_required: 0, to_check: 2 },
+    });
+    let approvals = 0;
+    server.use(
+      mockApi.get("/api/review-items", () => page([drafted])),
+      mockApi.post("/api/review-items/{item_id}/approve", () => {
+        approvals += 1;
+        return makeReviewItem({ status: "approved" });
+      }),
+    );
+    const { user } = renderWithProviders(<ReviewQueue />);
+    await screen.findByText("ML Engineer");
+
+    const row = rows()[0];
+    expect(within(row).getByText("form: 2 to check")).toBeVisible();
+    expect(within(row).getByRole("button", { name: "Approve" })).toBeDisabled();
+    await user.keyboard("ja");
+    await waitFor(() =>
+      expect(
+        screen.getAllByText("Teky filled in answers it wasn't sure of. Open it to check them."),
+      ).toHaveLength(2),
+    );
+    expect(approvals).toBe(0);
   });
 
   it("sends an email with warnings to the drawer instead of approving it in one key", async () => {

@@ -390,6 +390,7 @@ export function makePreferences(overrides: Partial<Preferences> = {}): Preferenc
     discovery: { companies: [], poll_boards: true, alert_emails: true },
     timezone: "America/New_York",
     resume_mode: "tailored",
+    fill_essay_drafts: false,
     ...overrides,
   };
 }

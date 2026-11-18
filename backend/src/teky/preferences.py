@@ -83,6 +83,9 @@ class Preferences(Schema):
     timezone: str = "UTC"
     # "as_is" attaches the uploaded PDF unchanged; an application can override it.
     resume_mode: Literal["as_is", "tailored"] = "tailored"
+    # Fill the essay answers the model drafts and leave them flagged in review, rather than
+    # stopping the application on them. Factual answers still stop below the bar.
+    fill_essay_drafts: bool = False
 
     @field_validator("timezone")
     @classmethod

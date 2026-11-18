@@ -46,7 +46,7 @@ export function ReviewSubject({ item }: { item: ReviewItem }) {
 
 function FormStatus({ form }: { form: ApplicationSubject["form"] }) {
   if (!form) return null;
-  if (form.blockers === 0 && form.missing_required === 0) {
+  if (form.blockers === 0 && form.missing_required === 0 && form.to_check === 0) {
     return (
       <Badge
         variant="secondary"
@@ -59,6 +59,7 @@ function FormStatus({ form }: { form: ApplicationSubject["form"] }) {
   const counts = [
     form.blockers && plural(form.blockers, "blocker"),
     form.missing_required && `${form.missing_required} unanswered`,
+    form.to_check && `${form.to_check} to check`,
   ].filter(Boolean);
   return (
     <Badge variant="secondary" className="bg-orange-500/15 text-orange-800 dark:text-orange-300">

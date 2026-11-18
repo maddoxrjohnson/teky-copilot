@@ -255,6 +255,7 @@ describe("editing search preferences", () => {
         discovery: { companies: [], poll_boards: true, alert_emails: true },
         timezone: "UTC",
         resume_mode: "tailored",
+        fill_essay_drafts: false,
       },
     ]);
     expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();

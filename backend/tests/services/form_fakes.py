@@ -16,6 +16,7 @@ from teky.config import Settings
 from teky.db.models import Application, PreparedForm, ResumeVersion
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, ReviewKind, ReviewStatus
+from teky.llm.base import LLM
 from teky.preferences import DailyCaps, Preferences
 from teky.resume.models import MasterResume
 from teky.services import applying
@@ -365,14 +366,18 @@ class Harness:
         return await seed(self.db, self.resume, status)
 
     async def prepare(
-        self, app: Application, *, verify_source: VerifySource | None = None
+        self,
+        app: Application,
+        *,
+        verify_source: VerifySource | None = None,
+        llm: LLM | None = None,
     ) -> PreparedForm | None:
         form = await applying.prepare_application(
             self.sessions,
             app.id,
             settings=self.settings,
             master=self.master,
-            llm=None,
+            llm=llm,
             open_workspace=self.browser.open,
             adapter_for=self.browser.adapter_for,
             verify_source=verify_source,

@@ -20,6 +20,7 @@ from teky.apply.adapters.base import (
     FillReport,
     SubmitResult,
 )
+from teky.apply.answers import DraftAnswer, DraftAnswers
 from teky.apply.browser import artifacts_for
 from teky.apply.form import FormField
 from teky.apply.profile import load_profile
@@ -29,6 +30,7 @@ from teky.db.models import Application, Job, Notification
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, NotificationKind, ReviewKind, ReviewStatus
 from teky.domain.state import InvalidTransition
+from teky.llm.fake import FakeLLM
 from teky.services import applying
 from teky.services.applying import (
     DRY_RUN_REASON,
@@ -125,6 +127,68 @@ async def test_a_required_question_nobody_can_answer_goes_to_a_human(harness: Ha
     assert stored.blockers[0]["field_key"] == "#clearance"
     # The rest is still filled in, so the person only has the one question left.
     assert len(harness.adapter.fills[0]) == 4
+
+
+def _essay_form() -> list[FormField]:
+    why = form()[0].model_copy(
+        update={"key": "#why", "label": "Why do you want to work here?", "kind": "textarea"}
+    )
+    # Without #heard, the essay is the one question left for the model.
+    return [*form()[:4], why]
+
+
+def _essay_llm() -> FakeLLM:
+    draft = DraftAnswer(
+        field_key="#why", value="I build tools like yours.", confidence=0.9, rationale="resume"
+    )
+    return FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft])]})
+
+
+@pytest.mark.parametrize("fill_essay_drafts", [False, True])
+async def test_an_essay_draft_is_filled_for_review_only_when_asked(
+    harness: Harness, tmp_path: Path, fill_essay_drafts: bool
+) -> None:
+    prefs_file = tmp_path / "preferences.yaml"
+    prefs_file.write_text(
+        harness.settings.preferences_path.read_text(encoding="utf-8")
+        + f"\nfill_essay_drafts: {str(fill_essay_drafts).lower()}\n",
+        encoding="utf-8",
+    )
+    harness.settings = harness.settings.model_copy(update={"preferences_path": prefs_file})
+    harness.adapter.pages = [_essay_form()]
+    app = await harness.application()
+
+    await harness.prepare(app, llm=_essay_llm())
+
+    stored = await harness.form(app)
+    # Filled either way, and still below the bar so review flags it.
+    [why] = [a for a in form_sheet(stored).answers if a.field_key == "#why"]
+    assert why.value == "I build tools like yours."
+    assert why.confidence < harness.settings.apply_min_confidence
+    if fill_essay_drafts:
+        assert app.status is ApplicationStatus.PENDING_REVIEW
+        assert stored.blockers == []
+    else:
+        assert app.status is ApplicationStatus.NEEDS_HUMAN
+        assert [(b["reason"], b["field_key"]) for b in stored.blockers] == [
+            ("low_confidence", "#why")
+        ]
+
+
+async def test_unreadable_preferences_leave_essay_drafts_stopping(
+    harness: Harness, tmp_path: Path
+) -> None:
+    harness.settings = harness.settings.model_copy(
+        update={"preferences_path": tmp_path / "missing.yaml"}
+    )
+    harness.adapter.pages = [_essay_form()]
+    app = await harness.application()
+
+    await harness.prepare(app, llm=_essay_llm())
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    stored = await harness.form(app)
+    assert [(b["reason"], b["field_key"]) for b in stored.blockers] == [("low_confidence", "#why")]
 
 
 async def test_a_captcha_stops_preparing_before_anything_is_filled(harness: Harness) -> None:

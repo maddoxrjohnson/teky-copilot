@@ -10,6 +10,7 @@ from teky.apply.sheet import Answer, FileRef, Unanswered
 from teky.db.models import Application, PreparedForm
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel
+from teky.services.applying import get_prepared
 from teky.services.workflow import transition_application
 from tests.factories import make_application
 from tests.fakes import FakeQueue
@@ -297,6 +298,31 @@ async def test_review_items_summarize_the_prepared_form(
     form_summary = item["subject"]["form"]
     assert form_summary["blockers"] == 0
     assert form_summary["missing_required"] == len(missing) > 0
+
+
+async def test_review_items_count_the_answers_to_check(
+    client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+) -> None:
+    app = await prepared(db, tmp_path)
+    form_row = await get_prepared(db, app.id)
+    assert form_row is not None
+    form_row.answers = [
+        *form_row.answers,
+        Answer(field_key="#heard", value="Other", source="llm", confidence=0.6).model_dump(
+            mode="json"
+        ),
+        # What a person typed is never theirs to check again, however it scored.
+        Answer(field_key="#authorized", value="Yes", source="human", confidence=0.5).model_dump(
+            mode="json"
+        ),
+    ]
+    await db.flush()
+
+    [item] = (await client.get("/api/review-items", params={"subject_id": str(app.id)})).json()[
+        "items"
+    ]
+
+    assert item["subject"]["form"]["to_check"] == 1
 
 
 async def test_review_items_have_no_form_before_it_is_prepared(

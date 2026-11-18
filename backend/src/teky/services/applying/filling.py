@@ -217,6 +217,7 @@ async def _prepare_step(
         sheet,
         min_confidence=run.settings.apply_min_confidence,
         failed_uploads=report.failed_uploads,
+        fill_essay_drafts=run.fill_essay_drafts,
     )
     blockers = [
         Blocker(reason=e.reason, detail=e.detail, field_key=e.field_key) for e in verdict.reasons

@@ -28,6 +28,10 @@ export function approvalBlocker(item: ReviewItem) {
   if (item.subject.type === "application" && !item.subject.resume_version_id) {
     return "Needs a tailored resume before approval.";
   }
+  // Answers Teky wasn't sure of, like essay drafts, are read on the form before approval.
+  if (item.subject.type === "application" && item.subject.form?.to_check) {
+    return "Teky filled in answers it wasn't sure of. Open it to check them.";
+  }
   // The server refuses these without an acknowledgement, which only the drawer asks for.
   if (item.subject.type === "outreach") return item.subject.approval_blocker;
   return null;

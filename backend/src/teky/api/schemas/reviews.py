@@ -15,6 +15,8 @@ class FormSummary(BaseModel):
     # Problems found when the form was filled, which edits since then may have settled.
     blockers: int
     missing_required: int
+    # Answers Teky filled but wasn't sure of, like the essay drafts it fills when asked to.
+    to_check: int
 
 
 class ApplicationSubject(BaseModel):

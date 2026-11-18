@@ -18,6 +18,7 @@ from teky.domain.enums import ApplicationChannel, EntityType
 from teky.domain.jobs import aggregator_link
 from teky.domain.state import InvalidTransition
 from teky.llm.base import LLM
+from teky.preferences import PreferencesError, load_preferences
 from teky.resume.models import MasterResume
 from teky.services.applying.filling import _fill_form, _human_answers, _Prepared, _settle
 from teky.services.applying.prepared_forms import _summary, dump_items, get_prepared
@@ -70,6 +71,7 @@ async def prepare_application(
         master=master,
         llm=llm,
         verify_source=verify_source,
+        fill_essay_drafts=_fills_essay_drafts(settings),
     )
     try:
         async with asyncio.timeout(settings.apply_deadline):
@@ -160,6 +162,14 @@ async def _store(
     form.edited_at = None
     await session.flush()
     return form
+
+
+def _fills_essay_drafts(settings: Settings) -> bool:
+    # Without readable preferences an essay draft stops, as it always has.
+    try:
+        return load_preferences(settings.preferences_path).fill_essay_drafts
+    except PreferencesError:
+        return False
 
 
 async def due_for_prepare(

@@ -23,6 +23,7 @@ import { useAppSettings, usePreferences } from "@/lib/queries/settings";
 
 import { AtsAccountsCard } from "./ats-accounts-card";
 import { CopilotCard } from "./copilot-card";
+import { EssayDraftsCard } from "./essay-drafts-card";
 import { PreferencesForm } from "./preferences-form";
 import { ResumeModeCard } from "./resume-mode-card";
 
@@ -40,6 +41,7 @@ export function SettingsView() {
       </p>
       <PreferencesCard />
       <ResumeModeCard />
+      <EssayDraftsCard />
       <AppSettingsCards />
       <CopilotCard />
       <AtsAccountsCard />

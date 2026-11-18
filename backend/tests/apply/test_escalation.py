@@ -64,6 +64,52 @@ def test_low_confidence_escalates_even_on_optional_fields() -> None:
     assert reasons(sheet, min_confidence=0.55) == [(Reason.LOW_CONFIDENCE, NOTES.key)]
 
 
+def draft(key: str, confidence: float) -> Answer:
+    return Answer(field_key=key, value="x", source="llm", confidence=confidence)
+
+
+AUTHORIZED = FormField(
+    key="#authorized", label="Authorized to work?", kind="select", options=["Yes", "No"]
+)
+
+
+def test_essay_drafts_are_filled_when_asked_and_facts_still_stop() -> None:
+    sheet = AnswerSheet(
+        answers=[
+            sure(NAME.key),
+            draft(WHY.key, 0.6),
+            # A saved answer that barely matched is a guess at a fact, not a draft.
+            Answer(field_key=NOTES.key, value="x", source="answer_bank", confidence=0.5),
+            draft(AUTHORIZED.key, 0.6),
+            sure(RESUME.key),
+        ],
+        unanswered=[],
+    )
+    fields = [*FIELDS, AUTHORIZED]
+
+    def stops(fill_essay_drafts: bool) -> list[tuple[Reason, str | None]]:
+        verdict = decide(fields, sheet, min_confidence=0.75, fill_essay_drafts=fill_essay_drafts)
+        return [(r.reason, r.field_key) for r in verdict.reasons]
+
+    assert stops(False) == [
+        (Reason.LOW_CONFIDENCE, WHY.key),
+        (Reason.LOW_CONFIDENCE, NOTES.key),
+        (Reason.LOW_CONFIDENCE, AUTHORIZED.key),
+    ]
+    assert stops(True) == [
+        (Reason.LOW_CONFIDENCE, NOTES.key),
+        (Reason.LOW_CONFIDENCE, AUTHORIZED.key),
+    ]
+
+
+def test_an_essay_draft_the_model_barely_trusts_still_stops() -> None:
+    sheet = AnswerSheet(
+        answers=[sure(NAME.key), draft(WHY.key, 0.3), sure(RESUME.key)], unanswered=[]
+    )
+    verdict = decide(FIELDS, sheet, min_confidence=0.75, fill_essay_drafts=True)
+    assert [(r.reason, r.field_key) for r in verdict.reasons] == [(Reason.LOW_CONFIDENCE, WHY.key)]
+
+
 def test_failed_uploads_escalate() -> None:
     assert reasons(failed_uploads={RESUME.key: "the board rejected the PDF"}) == [
         (Reason.UPLOAD_FAILED, RESUME.key)

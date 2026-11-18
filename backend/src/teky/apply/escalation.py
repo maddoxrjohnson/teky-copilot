@@ -4,9 +4,10 @@ from enum import StrEnum
 
 from playwright.async_api import Page
 
+from teky.apply.answers.llm import is_essay
 from teky.apply.form import FormField
 from teky.apply.profile import Schema
-from teky.apply.sheet import AnswerSheet
+from teky.apply.sheet import Answer, AnswerSheet
 
 
 class Reason(StrEnum):
@@ -115,6 +116,7 @@ def decide(
     *,
     min_confidence: float,
     failed_uploads: Mapping[str, str] | None = None,
+    fill_essay_drafts: bool = False,
 ) -> Verdict:
     """Whether a person has to look at the answers before this application can be submitted,
     and why. What the page itself puts in the way is the adapter's detect_blockers.
@@ -134,7 +136,9 @@ def decide(
                         field_key=field.key,
                     )
                 )
-        elif answer.confidence < min_confidence:
+        elif answer.confidence < min_confidence and not (
+            fill_essay_drafts and _essay_draft(field, answer)
+        ):
             reasons.append(
                 Escalation(
                     reason=Reason.LOW_CONFIDENCE,
@@ -145,3 +149,11 @@ def decide(
     for key, error in (failed_uploads or {}).items():
         reasons.append(Escalation(reason=Reason.UPLOAD_FAILED, detail=error, field_key=key))
     return Verdict(reasons=reasons)
+
+
+# Below this the model itself doubts its draft, so it stops even when drafts are filled.
+ESSAY_FILL_FLOOR = 0.4
+
+
+def _essay_draft(field: FormField, answer: Answer) -> bool:
+    return answer.source == "llm" and is_essay(field) and answer.confidence >= ESSAY_FILL_FLOOR

@@ -83,6 +83,7 @@ class _Run:
     llm: LLM | None = None
     code_source: CodeSource | None = None
     verify_source: VerifySource | None = None
+    fill_essay_drafts: bool = False
 
 
 class WrongChannel(Exception):

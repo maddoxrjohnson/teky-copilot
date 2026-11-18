@@ -8305,10 +8305,14 @@
           "missing_required": {
             "type": "integer",
             "title": "Missing Required"
+          },
+          "to_check": {
+            "type": "integer",
+            "title": "To Check"
           }
         },
         "type": "object",
-        "required": ["prepared_at", "blockers", "missing_required"],
+        "required": ["prepared_at", "blockers", "missing_required", "to_check"],
         "title": "FormSummary"
       },
       "FunnelStage": {
@@ -10627,6 +10631,11 @@
             "enum": ["as_is", "tailored"],
             "title": "Resume Mode",
             "default": "tailored"
+          },
+          "fill_essay_drafts": {
+            "type": "boolean",
+            "title": "Fill Essay Drafts",
+            "default": false
           }
         },
         "additionalProperties": false,

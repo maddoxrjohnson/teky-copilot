@@ -17,6 +17,7 @@ from teky.api.schemas.reviews import (
     ReviewItemOut,
     ReviewSubject,
 )
+from teky.config import Settings
 from teky.db.models import (
     Application,
     Company,
@@ -55,6 +56,7 @@ router = APIRouter(prefix="/review-items", tags=["review-items"])
 @router.get("")
 async def list_review_items(
     session: SessionDep,
+    settings: SettingsDep,
     *,
     status: ReviewStatus = ReviewStatus.PENDING,
     kind: ReviewKind | None = None,
@@ -79,22 +81,29 @@ async def list_review_items(
             )
         )
     page = await paginate(session, stmt, ReviewItemOut, limit, offset)
-    await _attach_subjects(session, page.items)
+    await _attach_subjects(session, page.items, settings)
     return page
 
 
 @router.get("/{item_id}")
-async def get_review_item(session: SessionDep, item_id: uuid.UUID) -> ReviewItemOut:
+async def get_review_item(
+    session: SessionDep, settings: SettingsDep, item_id: uuid.UUID
+) -> ReviewItemOut:
     item = await get_or_404(session, ReviewItem, item_id)
-    return await _out(session, item)
+    return await _out(session, item, settings)
 
 
 async def _decide(
-    session: SessionDep, item_id: uuid.UUID, decision: ReviewStatus, body: ReviewDecision | None
+    session: SessionDep,
+    settings: Settings,
+    item_id: uuid.UUID,
+    decision: ReviewStatus,
+    body: ReviewDecision | None,
 ) -> ReviewItemOut:
     item = await get_or_404(session, ReviewItem, item_id)
     notes = body.notes if body else None
-    return await _out(session, await resolve_review(session, item, decision, notes=notes))
+    reviewed = await resolve_review(session, item, decision, notes=notes)
+    return await _out(session, reviewed, settings)
 
 
 @router.post("/{item_id}/approve")
@@ -119,10 +128,10 @@ async def approve(
                 raise GmailSendBlocked(blocker)
             await _check_email(session, draft, body)
         prefs = load_preferences(settings.preferences_path)
-    out = await _decide(session, item_id, ReviewStatus.APPROVED, body)
+    out = await _decide(session, settings, item_id, ReviewStatus.APPROVED, body)
     if draft is not None and prefs is not None:
         await schedule_email(session, draft, prefs=prefs)
-        return await _out(session, item)
+        return await _out(session, item, settings)
     if out.kind is not ReviewKind.OUTREACH:
         app = await session.get_one(Application, out.subject_id)
         if app.channel is ApplicationChannel.ATS and app.status is ApplicationStatus.APPROVED:
@@ -159,18 +168,23 @@ async def _check_email(
 
 @router.post("/{item_id}/reject")
 async def reject(
-    session: SessionDep, item_id: uuid.UUID, body: ReviewDecision | None = None
+    session: SessionDep,
+    settings: SettingsDep,
+    item_id: uuid.UUID,
+    body: ReviewDecision | None = None,
 ) -> ReviewItemOut:
-    return await _decide(session, item_id, ReviewStatus.REJECTED, body)
+    return await _decide(session, settings, item_id, ReviewStatus.REJECTED, body)
 
 
-async def _out(session: AsyncSession, item: ReviewItem) -> ReviewItemOut:
+async def _out(session: AsyncSession, item: ReviewItem, settings: Settings) -> ReviewItemOut:
     out = ReviewItemOut.model_validate(item)
-    await _attach_subjects(session, [out])
+    await _attach_subjects(session, [out], settings)
     return out
 
 
-async def _attach_subjects(session: AsyncSession, items: Sequence[ReviewItemOut]) -> None:
+async def _attach_subjects(
+    session: AsyncSession, items: Sequence[ReviewItemOut], settings: Settings
+) -> None:
     # One query per kind of subject, however many items the page holds.
     app_ids = [i.subject_id for i in items if i.kind is not ReviewKind.OUTREACH]
     draft_ids = [i.subject_id for i in items if i.kind is ReviewKind.OUTREACH]
@@ -194,7 +208,7 @@ async def _attach_subjects(session: AsyncSession, items: Sequence[ReviewItemOut]
                 fit_score=fit_score,
                 status=app.status,
                 resume_version_id=app.resume_version_id,
-                form=_form_summary(form),
+                form=_form_summary(form, settings.apply_min_confidence),
             )
     if draft_ids:
         draft_rows = await session.execute(
@@ -220,11 +234,15 @@ async def _attach_subjects(session: AsyncSession, items: Sequence[ReviewItemOut]
         item.subject = subjects.get(item.subject_id)
 
 
-def _form_summary(form: PreparedForm | None) -> FormSummary | None:
+def _form_summary(form: PreparedForm | None, min_confidence: float) -> FormSummary | None:
     if form is None:
         return None
+    sheet = form_sheet(form)
     return FormSummary(
         prepared_at=form.prepared_at,
         blockers=len(form.blockers),
-        missing_required=len(missing_required(form_fields(form), form_sheet(form))),
+        missing_required=len(missing_required(form_fields(form), sheet)),
+        to_check=sum(
+            1 for a in sheet.answers if a.source != "human" and a.confidence < min_confidence
+        ),
     )
