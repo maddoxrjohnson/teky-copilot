@@ -1,7 +1,7 @@
 import re
 from collections.abc import Sequence
 
-from teky.apply.answers.rules import _yes_or_no
+from teky.apply.answers.facts import _yes_or_no
 from teky.apply.form import FormField
 from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, PATH, Answer, JobContext, norm, pick_option
 from teky.apply.sheet import has as _has

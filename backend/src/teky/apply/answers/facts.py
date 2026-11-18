@@ -7,7 +7,7 @@ from typing import Literal
 from teky.apply.entries import degree_aliases
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, ProfileEducation
-from teky.apply.sheet import Documents, FileRef, JobContext, Source, norm
+from teky.apply.sheet import Documents, FileRef, JobContext, Source, is_placeholder, norm
 from teky.apply.sheet import has as _has
 from teky.resume.models import MasterResume
 
@@ -83,6 +83,56 @@ def _sponsorship(ctx: _Context, field: FormField) -> _Fact:
     if now and not future:
         return _Fact(auth.needs_sponsorship_now)
     return _Fact(auth.needs_sponsorship_now or auth.needs_sponsorship_future)
+
+
+def _yes_or_no(field: FormField) -> bool:
+    options = {norm(o) for o in field.options if not is_placeholder(o)}
+    return field.is_choice and options == {"yes", "no"}
+
+
+# Only the direct "do you hold one now" question, with a few words for the level between.
+_CLEARANCE_HELD = re.compile(
+    r"^(?:do|does) you (?:currently )?(?:have|hold|possess)(?: an?| any(?: type of)?)?"
+    r" (?:active |current )?(?:\S+ ){0,4}clearance$"
+)
+# Wordings that ask about citizenship, eligibility, the past or the job's requirement.
+_CLEARANCE_OTHER = (
+    "ever",
+    "previously",
+    "past",
+    "had",
+    "citizen",
+    "citizenship",
+    "understand",
+    "acknowledge",
+    "prevent",
+    "reason",
+    "issue",
+    "concern",
+    "experience",
+    "affect",
+    "require",
+    "required",
+    "requires",
+    "willing",
+    "obtain",
+    "eligible",
+    "qualify",
+)
+
+
+def _clearance_held(ctx: _Context, field: FormField) -> _Fact:
+    # Only "No" is a fact the profile gives: a held clearance's level doesn't say which
+    # levels a question accepts, so those are left to the saved answers, the model or a human.
+    label = norm(field.label)
+    if (
+        _yes_or_no(field)
+        and _CLEARANCE_HELD.match(label)
+        and not _has(label, _CLEARANCE_OTHER)
+        and ctx.profile.work_authorization.clearance in ("none", "willing")
+    ):
+        return _Fact(False)
+    return _Fact(None)
 
 
 _AMOUNT = r"\$\s?\d[\d,]*(?:\.\d+)?\s?[kK]?"

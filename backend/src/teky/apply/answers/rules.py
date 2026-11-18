@@ -1,9 +1,10 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date
 
 from teky.apply.answers.eeo import _eeo_answer
 from teky.apply.answers.facts import (
+    _clearance_held,
     _Context,
     _country,
     _current_job,
@@ -17,6 +18,7 @@ from teky.apply.answers.facts import (
     _salary,
     _sponsorship,
     _state,
+    _yes_or_no,
 )
 from teky.apply.entries import entry_answer
 from teky.apply.form import FormField
@@ -28,7 +30,6 @@ from teky.apply.sheet import (
     FileRef,
     JobContext,
     Unanswered,
-    is_placeholder,
     norm,
     pick_option,
 )
@@ -49,6 +50,9 @@ class _Rule:
     # merely mentions them ("...you must have had an LM email address or badge").
     short: bool = False
     kinds: frozenset[str] = frozenset()
+    # With nothing to say, pass the field on to the saved answers and the model instead of
+    # stopping it as unanswered.
+    optional: bool = False
 
 
 # First match wins, so the more specific phrasings come before the ones they contain.
@@ -99,6 +103,7 @@ RULES: tuple[_Rule, ...] = (
         _sponsorship,
         choices=True,
     ),
+    _Rule(("clearance",), _clearance_held, choices=True, optional=True),
     _Rule(
         (
             "authorized to work",
@@ -187,25 +192,19 @@ def _as_text(value: str | bool | date, field: FormField) -> str:
 _SHORT_LABEL_WORDS = 10
 
 
-def _yes_or_no(field: FormField) -> bool:
-    options = {norm(o) for o in field.options if not is_placeholder(o)}
-    return field.is_choice and options == {"yes", "no"}
-
-
 def _applies(rule: _Rule, field: FormField) -> bool:
     if field.kind == "file" or rule.kinds:
         return field.kind in rule.kinds
     return rule.choices or not field.is_choice
 
 
-def _rule_for(field: FormField) -> _Rule | None:
+def _rules_for(field: FormField) -> Iterator[_Rule]:
     label = norm(field.label)
     for rule in RULES:
         if not _applies(rule, field) or (rule.short and len(label.split()) > _SHORT_LABEL_WORDS):
             continue
         if (label in rule.phrases) if rule.exact else _has(label, rule.phrases):
-            return rule
-    return None
+            yield rule
 
 
 def deterministic_answer(
@@ -221,20 +220,22 @@ def deterministic_answer(
         return entry
     if eeo := _eeo_answer(field, profile):
         return eeo
-    rule = _rule_for(field)
-    if rule is None:
-        return None
     ctx = _Context(
         profile, resolve_education(profile, master), master, documents or Documents(), job
     )
-    fact = rule.resolve(ctx, field)
-    if isinstance(fact.value, str | date) and _yes_or_no(field):
-        # "Will you graduate within 12 months?" mentions a degree, but a degree's name can't
-        # answer it. Left for the saved answers or the model.
-        return None
-    if fact.value is None:
-        return Unanswered(field_key=field.key, reason=fact.missing or "no value in the profile")
-    return _fact_answer(field, rule, fact.value, fact)
+    for rule in _rules_for(field):
+        fact = rule.resolve(ctx, field)
+        if fact.value is None and rule.optional:
+            # "...? This role requires a clearance." still belongs to the rule after this one.
+            continue
+        if isinstance(fact.value, str | date) and _yes_or_no(field):
+            # "Will you graduate within 12 months?" mentions a degree, but a degree's name
+            # can't answer it. Left for the saved answers or the model.
+            return None
+        if fact.value is None:
+            return Unanswered(field_key=field.key, reason=fact.missing or "no value in the profile")
+        return _fact_answer(field, rule, fact.value, fact)
+    return None
 
 
 def _fact_answer(

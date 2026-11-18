@@ -3,10 +3,16 @@ from pathlib import Path
 
 import pytest
 
-from teky.apply.answers import bank_answer, deterministic_answer, posted_pay_range, source_answer
+from teky.apply.answers import (
+    bank_answer,
+    deterministic_answer,
+    map_answers,
+    posted_pay_range,
+    source_answer,
+)
 from teky.apply.entries import major_aliases
 from teky.apply.form import FieldKind, FormField
-from teky.apply.profile import EEO, Profile
+from teky.apply.profile import EEO, BankAnswer, Clearance, Profile
 from teky.apply.sheet import Answer, Documents, FileRef, JobContext, Unanswered, pick_option
 from teky.resume.models import MasterResume
 
@@ -164,6 +170,103 @@ def test_a_yes_or_no_fact_never_picks_a_qualified_option(
 ) -> None:
     result = deterministic_answer(field(label, "radio", options), profile, master=master)
     assert isinstance(result, Unanswered), result
+
+
+def with_clearance(profile: Profile, clearance: Clearance | None) -> Profile:
+    auth = profile.work_authorization.model_copy(update={"clearance": clearance})
+    return profile.model_copy(update={"work_authorization": auth})
+
+
+@pytest.mark.parametrize("clearance", ["none", "willing"])
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Do you have a TS SCI w/ Poly Clearance?",
+        "Do you hold a US Security Clearance?",
+        "Do you currently hold an active Secret clearance?",
+        "Do you possess any type of Government Clearance?",
+    ],
+)
+def test_holding_a_clearance_is_no_when_the_profile_has_none(
+    profile: Profile, master: MasterResume, clearance: Clearance, label: str
+) -> None:
+    held = with_clearance(profile, clearance)
+    result = answer(field(label, "radio", YES_NO), held, master)
+    assert (result.value, result.source) == ("No", "profile")
+
+
+# Clearance questions that aren't "do you hold one now", which "none" doesn't answer.
+NOT_HELD_NOW = [
+    "Are you currently a U.S. citizen, as required for clearance?",
+    "Do you have U.S. citizenship (required for security clearance)?",
+    "Do you understand that this position requires an active security clearance?",
+    "This position requires an active Secret clearance. Do you acknowledge this requirement?",
+    "Do you have anything in your background that would prevent you from receiving a "
+    "security clearance?",
+    "Do you have any reason you could not be granted a security clearance?",
+    "Would you have any issue getting a security clearance?",
+    "Have you ever held a security clearance?",
+    "Have you previously held a security clearance?",
+    "Do you have experience working on programs that require a security clearance?",
+    "Do you have any dual citizenship or foreign contacts that could affect a clearance?",
+]
+
+
+@pytest.mark.parametrize(
+    ("label", "kind", "clearance"),
+    [
+        ("Are you willing to obtain a security clearance?", "radio", "willing"),
+        ("Are you able to obtain a TS/SCI clearance?", "radio", "none"),
+        ("Are you eligible for a security clearance?", "radio", "willing"),
+        ("Do you have a TS SCI w/ Poly Clearance?", "radio", None),
+        ("Do you have a TS SCI w/ Poly Clearance?", "radio", "secret"),
+        ("Do you have a TS SCI w/ Poly Clearance?", "radio", "top_secret"),
+        ("Describe your security clearance", "textarea", "willing"),
+        *[(label, "radio", c) for label in NOT_HELD_NOW for c in ("none", "willing")],
+    ],
+)
+def test_a_clearance_question_the_profile_cant_answer_is_left_alone(
+    profile: Profile,
+    master: MasterResume,
+    label: str,
+    kind: FieldKind,
+    clearance: Clearance | None,
+) -> None:
+    f = field(label, kind, YES_NO if kind == "radio" else None)
+    assert deterministic_answer(f, with_clearance(profile, clearance), master=master) is None
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        (
+            "Are you legally authorized to work in the United States? "
+            "This role requires a security clearance.",
+            "Yes",
+        ),
+        ("Are you willing to relocate? This role requires an active clearance.", "Yes"),
+    ],
+)
+def test_a_clearance_mention_doesnt_hide_the_rule_that_answers(
+    profile: Profile, master: MasterResume, label: str, expected: str
+) -> None:
+    none = with_clearance(profile, "none")
+    result = answer(field(label, "radio", YES_NO), none, master)
+    assert (result.value, result.source) == (expected, "profile")
+
+
+async def test_a_willingness_to_obtain_question_goes_to_the_saved_answers(
+    profile: Profile, master: MasterResume
+) -> None:
+    f = field("Are you willing to obtain a security clearance?", "radio", YES_NO)
+    willing = with_clearance(profile, "willing")
+    sheet = await map_answers([f], willing, master=master)
+    assert [u.field_key for u in sheet.unanswered] == [f.key]
+
+    saved = BankAnswer(patterns=[f.label], answer="Yes", kind="yes_no")
+    banked = willing.model_copy(update={"answer_bank": [*willing.answer_bank, saved]})
+    sheet = await map_answers([f], banked, master=master)
+    assert [(a.value, a.source) for a in sheet.answers] == [("Yes", "answer_bank")]
 
 
 GREENHOUSE_EEO = {

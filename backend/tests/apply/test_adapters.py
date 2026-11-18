@@ -1264,6 +1264,24 @@ async def test_ashby_skips_the_autofill_pane_capture(page: Page, ats: MockATS) -
 
 
 @pytest.mark.browser
+async def test_ashby_yes_no_clearance_question_is_a_radio_the_profile_answers(
+    page: Page, ats: MockATS, profile: Profile
+) -> None:
+    await page.goto(ats.capture_pages("ashby-clearance-yesno")[0])
+    fields = await AshbyAdapter(pace=no_pause).fields(page)
+    (clearance,) = [f for f in fields if f.label == "Do you have a TS SCI w/ Poly Clearance?"]
+    assert clearance.kind == "radio"
+    assert clearance.options == ["Yes", "No"]
+
+    auth = profile.work_authorization.model_copy(update={"clearance": "willing"})
+    result = deterministic_answer(
+        clearance, profile.model_copy(update={"work_authorization": auth})
+    )
+    assert isinstance(result, Answer)
+    assert result.value == "No"
+
+
+@pytest.mark.browser
 async def test_ashby_follows_the_application_tab_from_the_overview(page: Page) -> None:
     # An Ashby board on the company's own domain, where the address can't be rewritten.
     posting = "https://careers.acme-robotics.example/jobs/5e6f7081"
