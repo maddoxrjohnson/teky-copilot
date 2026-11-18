@@ -1,3 +1,6 @@
+import re
+from collections.abc import Sequence
+
 from teky.apply.answers.rules import _yes_or_no
 from teky.apply.form import FormField
 from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, PATH, Answer, JobContext, norm, pick_option
@@ -35,12 +38,50 @@ _ATS_SOURCES = (
     "taleo",
     "oracle",
 )
+# How a tenant ends its name for the company's own site: "<Company> Career Page", or just "Website".
+_SITE_ENDINGS = (
+    "website",
+    "web site",
+    "career page",
+    "careers page",
+    "career site",
+    "careers site",
+    "careers",
+)
+_NAME_FILLER = {"the", "inc", "corp", "corporation", "company", "co", "llc", "group", "holdings"}
 _POPULAR = ("Indeed", "Glassdoor", "Job Board", "ZipRecruiter", "Handshake", *COMPANY_SITE)
 # What a menu falls back to when a saved step isn't in its list: the source rule's own picks.
 FALLBACK_SOURCES = (
     *_SOURCE_NAMES["linkedin"],
     *(name for name in _POPULAR if name not in COMPANY_SITE),
 )
+
+
+def _numbered(option: str) -> str:
+    return re.sub(r"^\s*\d+[.)]\s*", "", option)
+
+
+def _pick(options: Sequence[str], names: Sequence[str]) -> str | None:
+    """pick_option that sees past a "2. " some menus put in front of every option."""
+    originals = {_numbered(option): option for option in reversed(options)}
+    hit = pick_option(list(originals), names)
+    return originals[hit] if hit is not None else None
+
+
+def _own_site(options: Sequence[str], company: str) -> str | None:
+    """The option naming the company's own site, like "<Company> Website" or a bare "Website"."""
+    words = [w for w in norm(company).split() if w not in _NAME_FILLER]
+    initials = "".join(w[0] for w in words) if len(words) > 1 else None
+    for option in options:
+        text = norm(_numbered(option))
+        for ending in _SITE_ENDINGS:
+            if text != ending and not text.endswith(f" {ending}"):
+                continue
+            before = text.removesuffix(ending).split()
+            if all(w in words for w in before) or "".join(before) == initials:
+                return option
+            break
+    return None
 
 
 def asks_source(field: FormField) -> bool:
@@ -64,10 +105,13 @@ def source_answer(
         return None
     seen = job.platforms[0] if job and job.platforms else None
     tiers: list[tuple[tuple[str, ...], str]] = []
+    company_site = "the job was found on the company's careers site"
     if seen in _SOURCE_NAMES:
         tiers.append((_SOURCE_NAMES[seen], f"the job was found on {_SOURCE_NAMES[seen][0]}"))
     elif seen in _ATS_SOURCES:
-        tiers.append((COMPANY_SITE, "the job was found on the company's careers site"))
+        tiers.append((COMPANY_SITE, company_site))
+        if job and (own := _own_site(field.options, job.company)):
+            tiers.append(((_numbered(own),), company_site))
     # "Job Boards > LinkedIn" for a menu whose choice opens another list.
     first, *rest = saved.split(PATH) if saved else ("",)
     if first:
@@ -77,7 +121,7 @@ def source_answer(
         (_POPULAR, "the best-known job site the form lists"),
     ]
     for names, why in tiers:
-        if (option := pick_option(field.options, names)) is not None:
+        if (option := _pick(field.options, names)) is not None:
             return Answer(
                 field_key=field.key,
                 value=PATH.join([option, *rest]) if names == (first,) else option,

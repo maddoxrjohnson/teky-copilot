@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from teky.apply.profile import EEO, Profile
 from teky.apply.sheet import Answer, Documents, FileRef, JobContext, Unanswered, pick_option
 from teky.resume.models import MasterResume
 
+CAPTURES = Path(__file__).parents[1] / "fixtures" / "captures"
 RESUME = Path("/tmp/resume.pdf")
 YES_NO = ["Yes", "No"]
 
@@ -615,6 +617,89 @@ def test_how_the_job_was_found_follows_where_teky_saw_it(
 ) -> None:
     f = field("How did you hear about this position?", "select", options)
     assert source(f, job_from(*platforms)) == picked
+
+
+def test_a_company_named_website_is_the_company_site_tier() -> None:
+    capture = CAPTURES / "workday-source-company-website" / "fields.json"
+    options = next(
+        f["options"]
+        for f in json.loads(capture.read_text())["fields"]
+        if f["key"].endswith("#source--source")
+    )
+    f = FormField(
+        key="#source--source",
+        label="How Did You Hear About Us?",
+        kind="combobox",
+        required=True,
+        options=options,
+    )
+    job = JobContext(
+        title="Engineer",
+        company="The Aerospace Corporation",
+        description="",
+        platforms=("workday",),
+    )
+    assert source(f, job) == "Aerospace Website"
+
+
+@pytest.mark.parametrize(
+    ("company", "platforms", "options", "picked"),
+    [
+        (
+            "TSC",
+            ("workday",),
+            ["Career Fair", "Career Websites", "Job Sites", "TSC Career Page"],
+            "TSC Career Page",
+        ),
+        (
+            "ICF",
+            ("workday",),
+            ["Employee Referral", "ICF Career Page", "Job Sites"],
+            "ICF Career Page",
+        ),
+        (
+            "Clarivate",
+            ("workday",),
+            ["Event or Professional Association", "Recruitment Team", "Referrals", "Website"],
+            "Website",
+        ),
+        (
+            "Markel Group Inc.",
+            ("linkedin",),
+            ["Select One", "1. Markel Website", "2. LinkedIn", "3. Indeed.com"],
+            "2. LinkedIn",
+        ),
+        ("Acme Robotics Co", ("workday",), ["Referral", "Acme Careers"], "Acme Careers"),
+        (
+            "International Business Machines",
+            ("workday",),
+            ["IBM Careers", "Referral"],
+            "IBM Careers",
+        ),
+    ],
+)
+def test_a_tenants_own_names_for_the_company_site_and_numbered_options_are_read(
+    company: str, platforms: tuple[str, ...], options: list[str], picked: str
+) -> None:
+    f = field("How Did You Hear About Us?", "combobox", options)
+    job = JobContext(title="Engineer", company=company, description="", platforms=platforms)
+    assert source(f, job) == picked
+
+
+@pytest.mark.parametrize(
+    ("company", "options"),
+    [
+        ("Acme", ["Boeing Website", "Referral"]),
+        ("TSC", ["Career Fair", "Career Websites", "Job Sites"]),
+        ("Acme", ["Acme Hosted Event", "Referral"]),
+    ],
+)
+def test_another_companys_website_or_a_general_one_is_not_taken_as_the_company_site(
+    company: str, options: list[str]
+) -> None:
+    f = field("How Did You Hear About Us?", "combobox", options)
+    job = JobContext(title="Engineer", company=company, description="", platforms=("workday",))
+    assert source_answer(f, job) is None
 
 
 def test_a_source_follow_up_labelled_only_details_is_answered_from_its_key() -> None:
