@@ -32,6 +32,10 @@ SECTIONS: dict[Kind, str] = {
 }
 _HEADING = re.compile(r"^(work experience|education|languages?)\s+(\d+)$", re.IGNORECASE)
 _KEY = re.compile(r"\b(workExperience|education|language)-(\d+)-", re.IGNORECASE)
+# Greenhouse's education block, counted from 0: "#school--0", "#start-year--1".
+_GREENHOUSE_EDU = re.compile(
+    r"#(?:school|degree|discipline|start-month|start-year|end-month|end-year)--(\d+)$"
+)
 _KINDS: dict[str, Kind] = {
     "work experience": "work",
     "workexperience": "work",
@@ -161,11 +165,27 @@ def entry_of(field: FormField) -> tuple[Kind, int] | None:
             return _KINDS[found.group(1).lower()], int(found.group(2))
     if found := _KEY.search(field.key):
         return _KINDS[found.group(1).lower()], int(found.group(2))
+    if found := _GREENHOUSE_EDU.match(field.key):
+        return "education", int(found.group(1)) + 1
     return None
 
 
-def _ym(when: date | None) -> str | None:
-    return f"{when:%Y-%m}" if when else None
+def _ym(when: date | None, label: str = "") -> str | None:
+    """YYYY-MM, or just the year or month where the box asks for only that."""
+    if when is None:
+        return None
+    last = label.split()[-1:]
+    if last == ["year"]:
+        return f"{when:%Y}"
+    if last == ["month"]:
+        return f"{when:%B}"
+    return f"{when:%Y-%m}"
+
+
+def _month_aliases(when: date | None, label: str) -> tuple[str, ...]:
+    if when is None or label.split()[-1:] != ["month"]:
+        return ()
+    return (f"{when:%b}", f"{when:%m}", str(when.month))
 
 
 def _answer(
@@ -248,8 +268,8 @@ def _job_answer(field: FormField, label: str, number: int, held: list[Job]) -> A
         (("job title", "title", "position"), job.role),
         (("company", "employer", "organization"), job.org),
         (("location",), job.location),
-        (("from", "start date", "start"), _ym(job.start)),
-        (("to", "end date", "end"), _ym(job.end)),
+        (("from", "start date", "start"), _ym(job.start, label)),
+        (("to", "end date", "end"), _ym(job.end, label)),
         (("role description", "description", "responsibilities"), job.description),
     ]
     for phrases, value in parts:
@@ -308,11 +328,15 @@ def _school_answer(
             major_aliases(school.major) if school.major else (),
         ),
         (("gpa", "overall result", "grade average", "grade point average"), school.gpa, ()),
-        (("from", "first year attended", "start"), _ym(school.start), ()),
+        (
+            ("from", "first year attended", "start"),
+            _ym(school.start, label),
+            _month_aliases(school.start, label),
+        ),
         (
             ("to", "last year attended", "actual or expected", "end", "graduation"),
-            _ym(school.end),
-            (),
+            _ym(school.end, label),
+            _month_aliases(school.end, label),
         ),
     ]
     for phrases, value, aliases in parts:

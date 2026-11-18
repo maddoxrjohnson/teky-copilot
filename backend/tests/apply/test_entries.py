@@ -143,6 +143,44 @@ def test_an_entry_is_known_by_its_heading_or_its_key() -> None:
     assert entry_of(plain) is None
 
 
+def test_greenhouses_education_keys_are_education_one() -> None:
+    f = FormField(
+        key="#start-year--0", label="Start date year", kind="text", section="Apply for this job"
+    )
+    assert entry_of(f) == ("education", 1)
+    school = FormField(key="#school--0", label="School", kind="combobox")
+    assert entry_of(school) == ("education", 1)
+    assert entry_of(FormField(key="#school--1", label="School", kind="combobox")) == (
+        "education",
+        2,
+    )
+    assert entry_of(FormField(key="#start-year", label="Start year", kind="text")) is None
+
+
+def test_greenhouses_year_and_month_boxes_get_just_the_year_or_month(
+    profile: Profile, master: MasterResume
+) -> None:
+    def gh(key: str, label: str, kind: FieldKind = "text") -> FormField:
+        return FormField(key=key, label=label, kind=kind, section="Apply for this job")
+
+    assert value(gh("#start-year--0", "Start date year"), profile, master) == "2022"
+    assert value(gh("#end-year--0", "End date year"), profile, master) == "2026"
+    assert value(gh("#end-month--0", "End date month", "combobox"), profile, master) == "May"
+    numbered = gh("#end-month--0", "End date month", "combobox")
+    numbered = numbered.model_copy(update={"options": ["1", "2", "3", "4", "5", "6"]})
+    assert value(numbered, profile, master) == "5"
+    school = gh("#school--0", "School", "combobox")
+    assert value(school, profile, master) == "Northfield State University"
+
+
+def test_workdays_year_attended_stays_year_and_month(
+    profile: Profile, master: MasterResume
+) -> None:
+    edu = "Education 1"
+    assert value(field("First Year Attended", edu), profile, master) == "2022-08"
+    assert value(field("Last Year Attended", edu), profile, master) == "2026-05"
+
+
 def test_cvss_checkbox_named_for_its_entry_is_still_the_current_job_one(
     profile: Profile, master: MasterResume
 ) -> None:

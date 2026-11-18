@@ -3,6 +3,7 @@ import json
 import re
 import time
 from collections.abc import Awaitable, Callable
+from datetime import date
 from pathlib import Path
 from typing import cast
 
@@ -33,7 +34,7 @@ from teky.apply.adapters.base import (
 from teky.apply.adapters.choices import same_value, scrolled_to
 from teky.apply.adapters.generic import CLOSED_POSTING, _pick_place
 from teky.apply.adapters.workday import NOT_AT_REVIEW
-from teky.apply.answers import map_answers
+from teky.apply.answers import deterministic_answer, map_answers
 from teky.apply.answers.source import FALLBACK_SOURCES
 from teky.apply.browser import application_session
 from teky.apply.escalation import read_signals
@@ -277,6 +278,28 @@ async def test_greenhouse_location_picks_the_profiles_state_capture(
         page, [answer("#candidate-location", "Columbus, OH")], documents, fields=[location]
     )
     assert outcome(report) == {"#candidate-location": ("Columbus, Ohio, United States", True)}
+
+
+@pytest.mark.browser
+async def test_greenhouse_education_years_take_just_the_year(
+    page: Page, ats: MockATS, profile: Profile, master: MasterResume, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("greenhouse-education-dates")[0])
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    wanted = [f for f in fields if f.key in ("#start-year--0", "#end-year--0")]
+    # With an availability date set, the earliest-start rule would claim "Start date year".
+    available = profile.model_copy(update={"earliest_start": date(2026, 6, 1)})
+    answers = []
+    for f in wanted:
+        mapped = deterministic_answer(f, available, master=master)
+        assert isinstance(mapped, Answer)
+        answers.append(mapped)
+    report = await adapter.fill(page, answers, documents, fields=wanted)
+    assert outcome(report) == {
+        "#start-year--0": ("2022", True),
+        "#end-year--0": ("2026", True),
+    }
 
 
 def test_pick_place_spells_out_the_state_but_never_guesses_it() -> None:
