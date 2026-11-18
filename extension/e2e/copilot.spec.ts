@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -13,6 +12,7 @@ import {
 } from "@playwright/test";
 
 import { API_URL, PAGES_URL } from "../playwright.config";
+import { idFromKey } from "../test/extension-id";
 
 // What `teky seed-demo` puts in the database; see backend/src/teky/services/demo.py.
 const COPILOT_JOB = "Junior Python Developer";
@@ -23,6 +23,11 @@ const WAITING_JOB = "Software Engineer, New Grad";
 const WAITING_COMPANY = "Fernhollow Robotics";
 
 const DIST = resolve(import.meta.dirname, "../dist");
+// The manifest's key fixes the ID, so the copy in a temp folder has the same one as any install.
+const manifestKey = (
+  JSON.parse(readFileSync(join(DIST, "manifest.json"), "utf8")) as { key?: string }
+).key;
+if (!manifestKey) throw new Error("dist/manifest.json has no key: run `pnpm build` first");
 
 // The real extension reaches a tab through activeTab, granted when the user clicks its toolbar
 // button. Playwright can't click that button, so the copy under test gets the same access to the
@@ -34,12 +39,6 @@ function extensionUnderTest(): string {
   const manifest = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
   writeFileSync(path, JSON.stringify({ ...manifest, host_permissions: [`${PAGES_URL}/*`] }));
   return dir;
-}
-
-// Chrome names an unpacked extension after its path, the way it names a packed one after its key.
-function extensionId(path: string) {
-  const hex = createHash("sha256").update(path).digest("hex").slice(0, 32);
-  return [...hex].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join("");
 }
 
 const test = base.extend<
@@ -80,7 +79,7 @@ const test = base.extend<
     },
     { scope: "worker" },
   ],
-  pages: async ({ chrome: context, extension }, use) => {
+  pages: async ({ chrome: context }, use) => {
     // Closed after each test, so a later popup's active-tab lookup only sees that test's tabs.
     const opened: Page[] = [];
     await use({
@@ -95,7 +94,7 @@ const test = base.extend<
         const popup = await context.newPage();
         opened.push(popup);
         await tab.bringToFront();
-        await popup.goto(`chrome-extension://${extensionId(extension)}/popup.html`);
+        await popup.goto(`chrome-extension://${idFromKey(manifestKey)}/popup.html`);
         return popup;
       },
     });

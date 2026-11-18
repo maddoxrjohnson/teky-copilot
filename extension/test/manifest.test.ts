@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { idFromKey } from "./extension-id";
 import { read } from "./load";
+
+// Changing it makes every install a new extension that has to pair again.
+const EXTENSION_ID = "joaajcalcdlhajgehcbdiadfnanejgmf";
 
 const manifest = JSON.parse(read("../public/manifest.json")) as Record<string, unknown>;
 
@@ -25,5 +29,12 @@ describe("manifest", () => {
   // job boards, and not to other services on this machine.
   it("has no standing access to any host", () => {
     expect(manifest.host_permissions).toBeUndefined();
+  });
+
+  // Without a key Chrome names an unpacked extension after its folder, so unzipping an update
+  // into a new folder made a second extension with none of the first one's pairing.
+  it("keeps one ID wherever it is unpacked", () => {
+    expect(typeof manifest.key).toBe("string");
+    expect(idFromKey(manifest.key as string)).toBe(EXTENSION_ID);
   });
 });

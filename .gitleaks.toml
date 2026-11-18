@@ -1,6 +1,13 @@
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "synthetic alert emails carry fake tracking tokens"
 paths = ['''backend/tests/fixtures/emails/.*\.synthetic\.eml$''']
+
+[[allowlists]]
+description = "the extension manifest's key is the public half, which fixes the extension ID"
+condition = "AND"
+paths = ['''^extension/public/manifest\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"key": "MII[A-Za-z0-9+/]+={0,2}",?$''']
