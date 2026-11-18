@@ -743,9 +743,9 @@
                 row.setAttribute("data-automation-id", "menuItem");
                 row.setAttribute("aria-label", `${o} not checked`);
                 row.style.cssText = `position:absolute;top:${(first + i) * ROW}px;height:${ROW}px;width:100%`;
-                row.innerHTML = `<div data-automation-id="promptOption" data-automation-label="${esc(o)}">${esc(o)}</div>${q.more[o] ? '<span class="wd-icon-chevron-right-small"></span>' : ""}`;
+                row.innerHTML = `<div data-automation-id="promptOption" data-automation-label="${esc(o)}">${esc(o)}</div>${q.more[o] && !parent ? '<span class="wd-icon-chevron-right-small"></span>' : ""}`;
                 row.addEventListener("click", () => {
-                  if (q.more[o]) return show(q.more[o], items);
+                  if (q.more[o] && !parent) return show(q.more[o], items);
                   state.values[q.name] = o;
                   button.textContent = o;
                   closeLists();

@@ -39,7 +39,7 @@ from teky.apply.adapters.choices import (
     set_checked,
 )
 from teky.apply.answers import US_STATES
-from teky.apply.answers.source import COMPANY_SITE, FALLBACK_SOURCES, asks_source
+from teky.apply.answers.source import FALLBACK_SOURCES, asks_source, own_site_choice
 from teky.apply.browser import pause, untraced
 from teky.apply.escalation import CONFIRMATION, PageSignals, read_signals
 from teky.apply.form import (
@@ -699,14 +699,14 @@ class GenericAdapter:
     async def _go_deeper(
         self, menu: Locator, taken: list[str], above: list[str], fallbacks: Sequence[str]
     ) -> str:
-        """A path that ended on a choice with a list of its own: take the fallback in it, or an
-        "Other" row, which is honest under a tier the source rule picked. Under the company-site
-        tier a lone row is taken too: it only names the same careers site."""
+        """A path that ended on a choice with a list of its own. Under a company-site choice take
+        the row naming that same site; else the fallback in it, or an "Other" row, which is
+        honest under a tier the source rule picked."""
         for _ in range(3):
             choices = await self._new_list(menu, above)
-            name = pick_option(choices, [*fallbacks, "Other"])
-            if not name and len(choices) == 1 and pick_option([taken[-1]], COMPANY_SITE):
-                name = choices[0]
+            name = own_site_choice(taken[-1], choices) or pick_option(
+                choices, [*fallbacks, "Other"]
+            )
             if not name:
                 raise FillError(
                     f"{taken[-1]!r} opens more choices: {', '.join(choices)}; "

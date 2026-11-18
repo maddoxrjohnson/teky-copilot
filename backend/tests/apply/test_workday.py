@@ -474,6 +474,70 @@ async def test_a_saved_choice_whose_list_is_one_row_takes_that_row(
     assert tenant.ats.workday.drafts[EMAIL]["source"] == "Careers at Acme Robotics"
 
 
+@pytest.mark.parametrize(
+    ("options", "more", "saved", "expected"),
+    [
+        # Aerospace's own-site row opens its web address and a talent network.
+        (
+            ["Acme Robotics Website", "Campus Recruiting", "Employee Referral", "Internet/Social"],
+            {"Acme Robotics Website": ["acmerobotics.com", "Acme Talent Network"]},
+            "Acme Robotics Website",
+            "acmerobotics.com",
+        ),
+        # TSC's row opens a list of one row that repeats the parent.
+        (
+            ["Career Fair", "Career Websites", "Employee Referral", "Acme Robotics Career Page"],
+            {"Acme Robotics Career Page": ["Acme Robotics Career Page"]},
+            "Acme Robotics Career Page",
+            "Acme Robotics Career Page",
+        ),
+        # Clarivate's bare "Website" opens a long list with LinkedIn in it.
+        (
+            ["Event or Professional Association", "Recruitment Team", "Referrals", "Website"],
+            {
+                "Website": [
+                    "Beyond",
+                    "Corporate Website",
+                    "LinkedIn",
+                    "Other Website",
+                    "ZipRecruiter",
+                ]
+            },
+            "Website",
+            "Corporate Website",
+        ),
+    ],
+)
+async def test_a_saved_own_site_choice_takes_the_row_naming_the_same_site(
+    tenant: Tenant,
+    tmp_path: Path,
+    *,
+    options: list[str],
+    more: dict[str, list[str]],
+    saved: str,
+    expected: str,
+) -> None:
+    tenant.ats.workday.source_options = options
+    tenant.ats.workday.source_more = more
+    answering_source(tenant, tmp_path, saved)
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [source] = [r for r in form.fill_report if r["label"] == "How Did You Hear About Us?"]
+    assert source["ok"], source
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == expected
+    fields, sheet = await tenant.form()
+    [kept] = [a for a in sheet.answers if a.field_key == fields["How Did You Hear About Us?"].key]
+    assert kept.value == f"{saved} > {expected}"
+
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": True})
+    assert await tenant.submit() is SubmitOutcome.DRY_RUN, tenant.app.failure_reason
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == expected
+
+
 async def test_a_menu_whose_walk_fails_is_closed_for_the_questions_under_it(
     tenant: Tenant, tmp_path: Path
 ) -> None:

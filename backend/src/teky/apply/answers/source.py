@@ -48,6 +48,9 @@ _SITE_ENDINGS = (
     "careers site",
     "careers",
 )
+# Leading words that make a "... Website" row something other than the company's own site.
+_NOT_OWN = {"other", "job", "jobs", "external", "third", "party"}
+_ADDRESS = re.compile(r"^(?P<first>[\w-]+)(\.[\w-]+)+$")
 _NAME_FILLER = {"the", "inc", "corp", "corporation", "company", "co", "llc", "group", "holdings"}
 _POPULAR = ("Indeed", "Glassdoor", "Job Board", "ZipRecruiter", "Handshake", *COMPANY_SITE)
 # What a menu falls back to when a saved step isn't in its list: the source rule's own picks.
@@ -68,20 +71,48 @@ def _pick(options: Sequence[str], names: Sequence[str]) -> str | None:
     return originals[hit] if hit is not None else None
 
 
+def _site_lead(option: str) -> list[str] | None:
+    """The words before a site ending ("Acme" in "Acme Website"), or None if it isn't a site row."""
+    text = norm(_numbered(option))
+    for ending in _SITE_ENDINGS:
+        if text == ending or text.endswith(f" {ending}"):
+            return text.removesuffix(ending).split()
+    return None
+
+
 def _own_site(options: Sequence[str], company: str) -> str | None:
     """The option naming the company's own site, like "<Company> Website" or a bare "Website"."""
     words = [w for w in norm(company).split() if w not in _NAME_FILLER]
     initials = "".join(w[0] for w in words) if len(words) > 1 else None
     for option in options:
-        text = norm(_numbered(option))
-        for ending in _SITE_ENDINGS:
-            if text != ending and not text.endswith(f" {ending}"):
-                continue
-            before = text.removesuffix(ending).split()
-            if all(w in words for w in before) or "".join(before) == initials:
-                return option
-            break
+        before = _site_lead(option)
+        if before is not None and (all(w in words for w in before) or "".join(before) == initials):
+            return option
     return None
+
+
+def own_site_choice(parent: str, choices: Sequence[str]) -> str | None:
+    """The row of the list a company-site choice opens that names that same site, never a board
+    or "Other Website". Nothing for a parent that isn't a site row, like "Job Boards"."""
+    lead = _site_lead(parent)
+    own = lead is not None and not _NOT_OWN.intersection(lead)
+    if not own and _pick([parent], COMPANY_SITE) is None:
+        return None
+    lead = lead or []
+    parent_text = norm(_numbered(parent))
+    if hit := next((c for c in choices if norm(_numbered(c)) == parent_text), None):
+        return hit
+    allowed = {"corporate", "company", "official", *lead}
+    for choice in choices:
+        before = _site_lead(choice)
+        if before is not None and set(before) <= allowed:
+            return choice
+    labels = {*lead, "".join(lead)} - {""}
+    for choice in choices:
+        match = _ADDRESS.match(choice.strip().lower())
+        if match and match["first"] in labels:
+            return choice
+    return choices[0] if len(choices) == 1 else None
 
 
 def asks_source(field: FormField) -> bool:

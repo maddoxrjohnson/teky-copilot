@@ -11,6 +11,7 @@ from teky.apply.answers import (
     relocation_option_answer,
     source_answer,
 )
+from teky.apply.answers.source import own_site_choice
 from teky.apply.entries import major_aliases
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import EEO, BankAnswer, Clearance, Profile
@@ -928,3 +929,34 @@ def test_the_relocation_option_steps_aside_when_the_office_is_in_his_city(
     label = f"This role is onsite at our {profile.address.city} office five days a week. Commit?"
     f = field(label, "select", ["Yes", "No", "Open to relocation"])
     assert relocation_option_answer(f, willing) is None
+
+
+@pytest.mark.parametrize(
+    ("parent", "choices", "picked"),
+    [
+        ("Acme Career Page", ["Acme Career Page"], "Acme Career Page"),
+        ("2. Acme Website", ["Acme Talent Network", "Acme Website"], "Acme Website"),
+        (
+            "Website",
+            ["Beyond", "Other Website", "Corporate Website", "LinkedIn"],
+            "Corporate Website",
+        ),
+        ("Acme Robotics Website", ["acmerobotics.com", "Acme Talent Network"], "acmerobotics.com"),
+        ("Acme Website", ["Acme Talent Network", "Acme.com"], "Acme.com"),
+        ("Careers Page", ["Careers at Acme"], "Careers at Acme"),
+        # Nothing here names the same site.
+        ("Acme Website", ["Acme Talent Network", "LinkedIn"], None),
+        ("Website", ["Other Website", "LinkedIn"], None),
+        ("Website", ["indeed.com", "Beyond"], None),
+        ("Acme Website", ["indeed.com", "Acme Talent Network"], None),
+        ("Job Boards", ["Corporate Website", "LinkedIn"], None),
+        ("Job Boards", ["Indeed"], None),
+        ("Social Media", ["Website"], None),
+        ("Career Websites", ["Corporate Website", "Career Websites"], None),
+        ("Other Website", ["Other Website"], None),
+    ],
+)
+def test_an_own_site_row_that_opens_a_list_is_followed_to_the_row_naming_the_same_site(
+    parent: str, choices: list[str], picked: str | None
+) -> None:
+    assert own_site_choice(parent, choices) == picked
