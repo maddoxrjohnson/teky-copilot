@@ -126,6 +126,8 @@ class BankAnswer(Schema):
     patterns: list[str] = Field(min_length=1)
     answer: str = Field(min_length=1)
     kind: AnswerKind = "text"
+    # Set when saved from the answers page: the id of the question it answers.
+    question: str | None = None
 
 
 class Profile(Schema):
@@ -146,6 +148,8 @@ class Profile(Schema):
     languages: list[Language] = []
     eeo: EEO = EEO()
     answer_bank: list[BankAnswer] = []
+    # Questions from the answers page left for each form to stop on.
+    ask_each_time: list[str] = []
 
     @property
     def full_name(self) -> str:

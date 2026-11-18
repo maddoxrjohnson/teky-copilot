@@ -13,8 +13,9 @@ from teky.apply.answers.llm import (
     is_essay,
     llm_answers,
 )
+from teky.apply.answers.questionnaire import HOW_FOUND, asked_each_time, saved_answer
 from teky.apply.answers.rules import RULES, deterministic_answer
-from teky.apply.answers.source import source_answer
+from teky.apply.answers.source import asks_source, source_answer
 from teky.apply.form import FormField
 from teky.apply.profile import Profile
 from teky.apply.sheet import PATH, Answer, AnswerSheet, Documents, JobContext, Unanswered
@@ -58,10 +59,21 @@ async def map_answers(
     the LLM only for what's left."""
     results: dict[str, Answer | Unanswered] = {}
     leftover: list[FormField] = []
+    how_found = saved_answer(profile, HOW_FOUND)
     for field in fields:
         result = deterministic_answer(field, profile, master=master, documents=documents, job=job)
+        company = job.company if job else None
+        if result is None and asked_each_time(field.label, profile, company):
+            result = Unanswered(
+                field_key=field.key, reason="you asked to answer this yourself each time"
+            )
         if result is None:
-            result = bank_answer(field, profile.answer_bank) or source_answer(field, job)
+            bank = profile.answer_bank
+            if asks_source(field):
+                # Where the job was really seen beats the saved answer, which source_answer
+                # tries next, before its generic guesses.
+                bank = [e for e in bank if e.question != HOW_FOUND]
+            result = bank_answer(field, bank, company) or source_answer(field, job, how_found)
         if result is not None:
             results[field.key] = result
         elif field.kind == "file":

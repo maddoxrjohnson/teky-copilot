@@ -9,7 +9,7 @@ import pytest
 from teky.apply.profile import Profile, WorkPeriod, load_profile
 from teky.config import REPO_ROOT
 from teky.preferences import Discovery, Preferences, load_preferences
-from teky.storage.yaml_files import SaveFailed, write_yaml
+from teky.storage.yaml_files import SaveFailed, locked, write_yaml
 
 EXAMPLE_PROFILE = REPO_ROOT / "profile.example.yaml"
 EXAMPLE_PREFERENCES = REPO_ROOT / "preferences.example.yaml"
@@ -119,3 +119,18 @@ def test_readers_never_see_a_half_written_file(tmp_path: Path) -> None:
     assert [s for s in seen if s not in versions] == []
     assert load_preferences(path) in versions
     assert sorted(p.name for p in tmp_path.iterdir()) == ["preferences.yaml"]
+
+
+def test_a_save_waits_while_another_reads_and_writes_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "profile.yaml"
+    write_yaml(path, dated_profile())
+    other = threading.Thread(target=write_yaml, args=(path, load_profile(EXAMPLE_PROFILE)))
+    with locked(path):
+        other.start()
+        other.join(timeout=0.2)
+        assert other.is_alive()
+        # The holder can still write, which a plain lock would deadlock on.
+        write_yaml(path, dated_profile())
+    other.join(timeout=5)
+    assert not other.is_alive()
+    assert load_profile(path) == load_profile(EXAMPLE_PROFILE)

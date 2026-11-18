@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { HealthBadge } from "@/components/health-badge";
 import { cn } from "@/lib/utils";
 
+import { AnswersBanner } from "./answers-banner";
 import { DemoBanner } from "./demo-banner";
 import { GmailBanner } from "./gmail-banner";
 import { GoShortcuts } from "./go-shortcuts";
@@ -32,6 +33,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <header className="bg-background/90 sticky top-0 z-10 border-b backdrop-blur">
           <DemoBanner />
           <GmailBanner />
+          <AnswersBanner />
           <div className="flex h-14 items-center gap-3 px-4 md:px-8">
             <Brand className="md:hidden" />
             <div className="ml-auto flex items-center gap-2">

@@ -23,6 +23,8 @@ import type {
   ResumeImport,
   ResumeVersion,
   ReviewItem,
+  SavedQuestion,
+  SavedQuestions,
   TailoredSnapshot,
   ThreadStatus,
 } from "@/lib/api/types";
@@ -716,7 +718,36 @@ export function makeProfile(overrides: Partial<Profile> = {}): Profile {
       disability: "decline",
     },
     answer_bank: [],
+    ask_each_time: [],
     ...overrides,
+  };
+}
+
+export function makeSavedQuestion(overrides: Partial<SavedQuestion> = {}): SavedQuestion {
+  return {
+    id: "clearance",
+    prompt: "Do you currently hold an active U.S. security clearance?",
+    kind: "choice",
+    options: ["Yes", "No"],
+    suggested: null,
+    hint: null,
+    added: 1,
+    status: "unanswered",
+    answer: null,
+    can_ask_each_time: true,
+    ...overrides,
+  };
+}
+
+/** The counts follow the questions given; every one answered by default. */
+export function makeSavedQuestions(
+  questions: SavedQuestion[] = [makeSavedQuestion({ status: "answered", answer: "No" })],
+  latest = 1,
+): SavedQuestions {
+  return {
+    questions,
+    unanswered: questions.filter((q) => q.status === "unanswered").length,
+    latest,
   };
 }
 

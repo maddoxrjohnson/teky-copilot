@@ -2,6 +2,7 @@ from collections.abc import Sequence
 
 from rapidfuzz import fuzz
 
+from teky.apply.answers.questionnaire import BY_ID, STRICT_SCORE, current_patterns, strict_score
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer
 from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, PATH, Answer, norm, pick_option
@@ -12,14 +13,22 @@ BANK_MIN_SCORE = 86
 BANK_MIN_SHAPE = 50
 
 
-def bank_answer(field: FormField, bank: Sequence[BankAnswer]) -> Answer | None:
+def bank_answer(
+    field: FormField, bank: Sequence[BankAnswer], company: str | None = None
+) -> Answer | None:
     label = norm(field.label)
-    scored = [
-        (fuzz.token_set_ratio(norm(pattern), label), entry)
-        for entry in bank
-        for pattern in entry.patterns
-        if fuzz.token_sort_ratio(norm(pattern), label) >= BANK_MIN_SHAPE
-    ]
+    scored: list[tuple[float, BankAnswer]] = []
+    for entry in bank:
+        if (question := BY_ID.get(entry.question or "")) is not None:
+            score = strict_score(field.label, question.patterns, company)
+            if score >= STRICT_SCORE:
+                scored.append((score, entry))
+            continue
+        scored += [
+            (fuzz.token_set_ratio(norm(pattern), label), entry)
+            for pattern in entry.patterns
+            if fuzz.token_sort_ratio(norm(pattern), label) >= BANK_MIN_SHAPE
+        ]
     scored = [(score, entry) for score, entry in scored if score >= BANK_MIN_SCORE]
     if not scored or field.kind == "file":
         return None
@@ -37,5 +46,5 @@ def bank_answer(field: FormField, bank: Sequence[BankAnswer]) -> Answer | None:
         value=value,
         source="answer_bank",
         confidence=min(score / 100, DETERMINISTIC_CONFIDENCE),
-        rationale=f"saved answer for {entry.patterns[0]!r}",
+        rationale=f"saved answer for {current_patterns(entry)[0]!r}",
     )

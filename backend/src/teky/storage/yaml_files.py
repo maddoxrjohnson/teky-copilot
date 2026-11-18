@@ -2,6 +2,7 @@ import os
 import tempfile
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,8 @@ from pydantic import BaseModel, ValidationError
 TEMP_PREFIX = ".teky-save-"
 TEMP_SUFFIX = ".tmp"
 
-_locks: dict[Path, threading.Lock] = {}
+# Reentrant, so a read-modify-write can hold a file's lock around the write that takes it too.
+_locks: dict[Path, threading.RLock] = {}
 _locks_guard = threading.Lock()
 
 
@@ -25,9 +27,16 @@ class SaveFailed(Exception):
     pass
 
 
-def _lock_for(path: Path) -> threading.Lock:
+def _lock_for(path: Path) -> threading.RLock:
     with _locks_guard:
-        return _locks.setdefault(path, threading.Lock())
+        return _locks.setdefault(path, threading.RLock())
+
+
+@contextmanager
+def locked(path: Path) -> Iterator[None]:
+    """Holds off other saves of the file, for reading it, changing it and writing it back."""
+    with _lock_for(path.resolve()):
+        yield
 
 
 def _leaves(data: Any, where: str = "") -> Iterator[tuple[str, Any]]:

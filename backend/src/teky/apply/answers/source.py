@@ -1,6 +1,6 @@
 from teky.apply.answers.rules import _yes_or_no
 from teky.apply.form import FormField
-from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, Answer, JobContext, norm, pick_option
+from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, PATH, Answer, JobContext, norm, pick_option
 from teky.apply.sheet import has as _has
 
 _ASKS_SOURCE = (
@@ -50,18 +50,23 @@ def asks_source(field: FormField) -> bool:
     return _has(norm(field.label), _ASKS_SOURCE) or "source" in field.key.lower()
 
 
-def source_answer(field: FormField, job: JobContext | None) -> Answer | None:
-    """Where the job was found, which nothing hangs on: the board Teky saw it on, else
-    LinkedIn, else the best-known job site the form lists."""
+def source_answer(
+    field: FormField, job: JobContext | None, saved: str | None = None
+) -> Answer | None:
+    """Where the job was found, which nothing hangs on: the board Teky saw it on, else the
+    user's saved answer, else LinkedIn, else the best-known job site the form lists."""
     if not asks_source(field):
         return None
     seen = job.platforms[0] if job and job.platforms else None
+    tiers: list[tuple[tuple[str, ...], str]] = []
     if seen in _SOURCE_NAMES:
-        tiers = [(_SOURCE_NAMES[seen], f"the job was found on {_SOURCE_NAMES[seen][0]}")]
+        tiers.append((_SOURCE_NAMES[seen], f"the job was found on {_SOURCE_NAMES[seen][0]}"))
     elif seen in _ATS_SOURCES:
-        tiers = [(COMPANY_SITE, "the job was found on the company's careers site")]
-    else:
-        tiers = []
+        tiers.append((COMPANY_SITE, "the job was found on the company's careers site"))
+    # "Job Boards > LinkedIn" for a menu whose choice opens another list.
+    first, *rest = saved.split(PATH) if saved else ("",)
+    if first:
+        tiers.append(((first,), "the saved answer for where jobs are found"))
     tiers += [
         (_SOURCE_NAMES["linkedin"], "LinkedIn, as the usual place jobs are found"),
         (_POPULAR, "the best-known job site the form lists"),
@@ -70,7 +75,7 @@ def source_answer(field: FormField, job: JobContext | None) -> Answer | None:
         if (option := pick_option(field.options, names)) is not None:
             return Answer(
                 field_key=field.key,
-                value=option,
+                value=PATH.join([option, *rest]) if names == (first,) else option,
                 source="default",
                 confidence=DETERMINISTIC_CONFIDENCE,
                 rationale=why,

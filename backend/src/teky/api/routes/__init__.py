@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from teky.api.routes import (
     analytics,
+    answers,
     applications,
     companies,
     contacts,
@@ -33,6 +34,7 @@ for module in (
     events,
     ingest,
     settings,
+    answers,
     onboarding,
     gmail,
     copilot,

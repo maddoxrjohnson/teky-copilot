@@ -3892,6 +3892,145 @@
         }
       }
     },
+    "/api/answers/questions": {
+      "get": {
+        "tags": ["answers"],
+        "summary": "Get Questions",
+        "operationId": "get_questions_api_answers_questions_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionsOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/answers/{question_id}": {
+      "put": {
+        "tags": ["answers"],
+        "summary": "Put Answer",
+        "operationId": "put_answer_api_answers__question_id__put",
+        "parameters": [
+          {
+            "name": "question_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Question Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
     "/api/onboarding": {
       "get": {
         "tags": ["onboarding"],
@@ -5980,6 +6119,31 @@
         "required": ["field_key", "value"],
         "title": "AnswerEdit"
       },
+      "AnswerIn": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/SalaryRange-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "ask_each_time": {
+            "type": "boolean",
+            "title": "Ask Each Time",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "AnswerIn"
+      },
       "AnswersOut": {
         "properties": {
           "answers": {
@@ -6576,6 +6740,17 @@
             "enum": ["text", "yes_no", "choice", "number"],
             "title": "Kind",
             "default": "text"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
           }
         },
         "additionalProperties": false,
@@ -6603,11 +6778,22 @@
             "enum": ["text", "yes_no", "choice", "number"],
             "title": "Kind",
             "default": "text"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": ["patterns", "answer", "kind"],
+        "required": ["patterns", "answer", "kind", "question"],
         "title": "BankAnswer"
       },
       "Blocker": {
@@ -10695,6 +10881,14 @@
             "type": "array",
             "title": "Answer Bank",
             "default": []
+          },
+          "ask_each_time": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ask Each Time",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -10806,6 +11000,14 @@
             "type": "array",
             "title": "Answer Bank",
             "default": []
+          },
+          "ask_each_time": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ask Each Time",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -10825,7 +11027,8 @@
           "work_history",
           "languages",
           "eeo",
-          "answer_bank"
+          "answer_bank",
+          "ask_each_time"
         ],
         "title": "Profile"
       },
@@ -11105,6 +11308,115 @@
         "type": "object",
         "required": ["id", "name", "bullets"],
         "title": "Project"
+      },
+      "QuestionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["choice", "text", "date", "salary_range"],
+            "title": "Kind"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "suggested": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["answered", "unanswered", "ask_each_time"],
+            "title": "Status"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/SalaryRange-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "can_ask_each_time": {
+            "type": "boolean",
+            "title": "Can Ask Each Time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "prompt",
+          "kind",
+          "options",
+          "suggested",
+          "hint",
+          "added",
+          "status",
+          "answer",
+          "can_ask_each_time"
+        ],
+        "title": "QuestionOut"
+      },
+      "QuestionsOut": {
+        "properties": {
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionOut"
+            },
+            "type": "array",
+            "title": "Questions"
+          },
+          "unanswered": {
+            "type": "integer",
+            "title": "Unanswered"
+          },
+          "latest": {
+            "type": "integer",
+            "title": "Latest"
+          }
+        },
+        "type": "object",
+        "required": ["questions", "unanswered", "latest"],
+        "title": "QuestionsOut"
       },
       "QueuedApplication": {
         "properties": {

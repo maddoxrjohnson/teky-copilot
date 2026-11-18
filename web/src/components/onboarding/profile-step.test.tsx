@@ -2,7 +2,13 @@ import { configure, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Profile, ProfileInput, ResumeImport } from "@/lib/api/types";
-import { makeMasterResume, makeProfile, makeProfileDraft, makeResumeImport } from "@/test/fixtures";
+import {
+  makeMasterResume,
+  makeProfile,
+  makeProfileDraft,
+  makeResumeImport,
+  makeSavedQuestions,
+} from "@/test/fixtures";
 import { queryKeys } from "@/lib/queries/keys";
 import { apiError, mockApi } from "@/test/msw";
 import { renderWithProviders } from "@/test/render";
@@ -16,6 +22,7 @@ const otherAnswer = {
   patterns: ["Are you over 18?"],
   answer: "Yes",
   kind: "yes_no" as const,
+  question: null,
 };
 
 /** A saved profile with everything the form doesn't show filled in. */
@@ -41,7 +48,7 @@ const existing = makeProfile({
   salary_expectation: { min: 90000, max: 110000, currency: "CAD" },
   answer_bank: [
     otherAnswer,
-    { patterns: [HEARD_PATTERN], answer: "A friend at Acme", kind: "text" },
+    { patterns: [HEARD_PATTERN], answer: "A friend at Acme", kind: "text", question: null },
   ],
 });
 
@@ -205,6 +212,7 @@ describe("the profile questions", () => {
         salary_expectation: null,
         work_history: [],
         languages: [],
+        ask_each_time: [],
         eeo: {
           gender: "decline",
           race: "decline",
@@ -212,7 +220,14 @@ describe("the profile questions", () => {
           veteran: "not_veteran",
           disability: "decline",
         },
-        answer_bank: [{ patterns: [HEARD_PATTERN], answer: "Company website", kind: "text" }],
+        answer_bank: [
+          {
+            patterns: [HEARD_PATTERN],
+            answer: "Company website",
+            kind: "text",
+            question: "how_found",
+          },
+        ],
       },
     ]);
     expect(puts[0]).not.toHaveProperty("education");
@@ -235,7 +250,7 @@ describe("the profile questions", () => {
         ...existing,
         answer_bank: [
           otherAnswer,
-          { patterns: [HEARD_PATTERN], answer: "Job board", kind: "text" },
+          { patterns: [HEARD_PATTERN], answer: "Job board", kind: "text", question: "how_found" },
         ],
       },
     ]);
@@ -275,6 +290,7 @@ describe("the profile questions", () => {
       patterns: ["How did you hear about us?", "Referral source"],
       answer: "A friend",
       kind: "text" as const,
+      question: null,
     };
     const puts = serve({ profile: makeProfile({ answer_bank: [twoPatterns, otherAnswer] }) });
     const { user, props } = renderStep();
@@ -288,7 +304,85 @@ describe("the profile questions", () => {
     await user.click(screen.getByRole("button", { name: "Next" }));
 
     await vi.waitFor(() => expect(props.onNext).toHaveBeenCalled());
-    expect(puts[0].answer_bank).toEqual([{ ...twoPatterns, answer: "Job board" }, otherAnswer]);
+    expect(puts[0].answer_bank).toEqual([
+      { ...twoPatterns, answer: "Job board", question: "how_found" },
+      otherAnswer,
+    ]);
+  });
+
+  it("links to the answers page in a new tab and keeps what was saved there", async () => {
+    const puts = serve({ profile: existing });
+    const { user, props, queryClient } = renderStep();
+
+    const link = await screen.findByRole("link", { name: "Answer those once in Your answers" });
+    expect(link).toHaveAttribute("href", "/settings/answers");
+    expect(link).toHaveAttribute("target", "_blank");
+
+    const tagged = {
+      patterns: ["Notice period"],
+      answer: "2 weeks",
+      kind: "text" as const,
+      question: "notice_period",
+    };
+    const heard = {
+      patterns: ["How did you hear about us?"],
+      answer: "Career fair",
+      kind: "text" as const,
+      question: "how_found",
+    };
+    const meanwhile = {
+      ...existing,
+      salary_expectation: { min: 70000, max: 80000, currency: "USD" },
+      earliest_start: "2027-03-01",
+      willing_to_relocate: true,
+      answer_bank: [otherAnswer, heard, tagged],
+      ask_each_time: ["clearance"],
+    };
+    server.use(mockApi.get("/api/profile", () => meanwhile));
+    await queryClient.refetchQueries({ queryKey: queryKeys.profile });
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    await vi.waitFor(() => expect(props.onNext).toHaveBeenCalled());
+    expect(puts[0]).toMatchObject({
+      salary_expectation: meanwhile.salary_expectation,
+      earliest_start: "2027-03-01",
+      willing_to_relocate: true,
+      answer_bank: meanwhile.answer_bank,
+      ask_each_time: ["clearance"],
+    });
+  });
+
+  it("has the answers page and banner count again after saving", async () => {
+    serve({ profile: existing });
+    const { user, props, queryClient } = renderStep();
+    queryClient.setQueryData(queryKeys.answers, makeSavedQuestions());
+
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+
+    await vi.waitFor(() => expect(props.onNext).toHaveBeenCalled());
+    expect(queryClient.getQueryState(queryKeys.answers)?.isInvalidated).toBe(true);
+  });
+
+  it("takes what he changed in the form over what the answers page saved", async () => {
+    const puts = serve({ profile: existing });
+    const { user, props, queryClient } = renderStep();
+
+    const low = await screen.findByRole("spinbutton", { name: "Lowest salary" });
+    await user.clear(low);
+    await user.type(low, "95000");
+    server.use(
+      mockApi.get("/api/profile", () => ({
+        ...existing,
+        salary_expectation: { min: 70000, max: 80000, currency: "USD" },
+        earliest_start: "2027-03-01",
+      })),
+    );
+    await queryClient.refetchQueries({ queryKey: queryKeys.profile });
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    await vi.waitFor(() => expect(props.onNext).toHaveBeenCalled());
+    expect(puts[0].salary_expectation).toEqual({ min: 95000, max: 110000, currency: "USD" });
+    expect(puts[0].earliest_start).toBe("2027-03-01");
   });
 
   it("keeps the form and what he typed when a later refetch fails", async () => {

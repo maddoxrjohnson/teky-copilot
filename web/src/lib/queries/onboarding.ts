@@ -83,6 +83,8 @@ export function useSaveProfile() {
     onSuccess: (saved) => {
       queryClient.setQueryData(queryKeys.profile, saved);
       void queryClient.invalidateQueries({ queryKey: queryKeys.onboarding });
+      // Salary, start date, relocation and how-you-heard are answers-page questions too.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.answers });
     },
   });
 }

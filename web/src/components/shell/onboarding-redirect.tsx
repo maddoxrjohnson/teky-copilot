@@ -6,6 +6,8 @@ import { useEffect, useRef } from "react";
 import { useOnboarding } from "@/lib/queries/onboarding";
 import { useAppSettings } from "@/lib/queries/settings";
 
+import { ANSWERS_PATH } from "./answers-banner";
+
 const SENT = "teky.onboarding-sent";
 
 function sentAlready() {
@@ -40,7 +42,9 @@ export function OnboardingRedirect() {
     !settings.data.demo &&
     onboarding.isSuccess &&
     (!onboarding.data.profile || !onboarding.data.preferences) &&
-    pathname !== "/onboarding";
+    // The setup step links to the answers page in a new tab, which mustn't be sent back.
+    pathname !== "/onboarding" &&
+    pathname !== ANSWERS_PATH;
 
   useEffect(() => {
     if (!needed || sent.current) return;

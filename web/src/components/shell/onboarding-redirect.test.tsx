@@ -117,6 +117,14 @@ describe("sending a new user to setup", () => {
     expect(navigation.replace).not.toHaveBeenCalled();
   });
 
+  it("does nothing on the answers page the wizard opens in a new tab", async () => {
+    navigation.pathname = "/settings/answers";
+    serve({ ...NEW, resume: true, profile: true });
+    renderWithProviders(<OnboardingRedirect />);
+    await settled();
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
   it("does nothing when the setup check fails", async () => {
     serve(NEW);
     server.use(

@@ -1,0 +1,332 @@
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, Literal
+
+from rapidfuzz import fuzz
+
+from teky.apply.profile import BankAnswer, Profile, SalaryRange
+from teky.apply.sheet import norm
+
+QuestionKind = Literal["choice", "text", "date", "salary_range"]
+QuestionStatus = Literal["answered", "unanswered", "ask_each_time"]
+# A date travels as an ISO string, a salary range as its own object.
+Value = str | SalaryRange
+YES_NO = ("Yes", "No")
+
+
+@dataclass(frozen=True)
+class Question:
+    id: str
+    prompt: str
+    kind: QuestionKind
+    patterns: tuple[str, ...]
+    options: tuple[str, ...] = ()
+    # What the page offers first; never saved until the user saves it.
+    suggested: str | None = None
+    hint: str | None = None
+    # Raised for questions added later, so the banner comes back for them.
+    added: int = 1
+
+
+SALARY = "salary_range"
+RELOCATE = "relocate"
+EARLIEST_START = "earliest_start"
+HOW_FOUND = "how_found"
+# These live in the profile's own fields, which the rules answer before any saved answer.
+PROFILE_QUESTIONS = frozenset({SALARY, RELOCATE, EARLIEST_START})
+
+# Patterns are wordings real forms used; a saved answer matches a question that reads like one.
+QUESTIONS: tuple[Question, ...] = (
+    Question(
+        id=SALARY,
+        prompt="What yearly salary range are you looking for?",
+        kind="salary_range",
+        patterns=("What are your salary expectations?", "Desired salary"),
+    ),
+    Question(
+        id=RELOCATE,
+        prompt="Are you willing to relocate for a job?",
+        kind="choice",
+        options=YES_NO,
+        patterns=("Are you willing to relocate?",),
+    ),
+    Question(
+        id="onsite",
+        prompt="Can you work in the office up to five days a week, if it's in commuting distance "
+        "or you'd move for the job?",
+        kind="choice",
+        options=YES_NO,
+        patterns=(
+            "Are you able to work from our office three days per week?",
+            "Are you able to work in the office three days per week?",
+            "Are you available to work onsite a minimum of three days per week?",
+            "Are you willing and able to work onsite at our office five days per week?",
+            "Are you willing and able to commute to our office 2-3 days per week?",
+            "Are you willing and able to commute onsite to our office for this role?",
+            "Are you open to working in-person in one of our offices?",
+        ),
+    ),
+    Question(
+        id=EARLIEST_START,
+        prompt="What's the earliest date you could start a new job?",
+        kind="date",
+        patterns=("When can you start?", "Earliest start date"),
+    ),
+    Question(
+        id="notice_period",
+        prompt="How much notice do you need to give before you can start?",
+        kind="text",
+        hint="For example: None, 2 weeks, 30 days",
+        patterns=(
+            "Notice period",
+            "What is your notice period?",
+            "How much notice do you need to give your current employer?",
+        ),
+    ),
+    Question(
+        id="relatives",
+        prompt="Do you have relatives or close relationships working at the companies you "
+        "apply to?",
+        kind="choice",
+        options=YES_NO,
+        patterns=(
+            "Do you have any relatives or family members currently employed at this company?",
+            "Do you have any relatives currently working for this company or any of its "
+            "subsidiaries?",
+            "Do you have any family members or people you have close relationships with who "
+            "work for this company?",
+            "Do you have any existing family members at this company?",
+        ),
+    ),
+    Question(
+        id="former_employee",
+        prompt="Have you ever worked for a company you're applying to?",
+        kind="choice",
+        options=YES_NO,
+        suggested="No",
+        hint="Teky gives this answer to every company, so choose Ask me each time if some "
+        "of them are past employers.",
+        patterns=(
+            "Have you previously been employed by this company?",
+            "Have you previously been employed at this company for any length of time?",
+            "Have you previously worked for this organization?",
+            "Have you been previously employed with us?",
+            "Have you ever been employed by this company or any of its subsidiaries?",
+            "Do you now or have you previously worked for this company or any of its subsidiaries?",
+            "Have you ever worked at this company before?",
+        ),
+    ),
+    Question(
+        id="outside_us",
+        prompt="Are you open to roles based outside the U.S.?",
+        kind="choice",
+        options=YES_NO,
+        patterns=(
+            "Are you open to working outside the United States?",
+            "Are you willing to work in a country other than the United States?",
+            "Would you consider roles based outside the U.S.?",
+        ),
+    ),
+    Question(
+        id=HOW_FOUND,
+        prompt="When Teky can't tell where a job was found, how should it answer "
+        "“how did you hear about us”?",
+        kind="text",
+        hint="Where the job was really seen still comes first. For example: LinkedIn",
+        patterns=(
+            "How did you hear about us?",
+            "How did you hear about this job?",
+            "How did you hear about this position?",
+            "How did you hear about this role?",
+            "How did you hear about this opportunity?",
+            "Please tell us how you heard about this opportunity.",
+            "Where did you find this posting?",
+        ),
+    ),
+    Question(
+        id="alert_frequency",
+        prompt="When a careers site offers job alerts, how often should they come, in days?",
+        kind="text",
+        hint="For example: 7",
+        patterns=(
+            "Select how often (in days) to receive an alert:",
+            "How often would you like to receive job alerts?",
+        ),
+    ),
+    Question(
+        id="clearance",
+        prompt="Do you currently hold an active U.S. security clearance?",
+        kind="choice",
+        options=YES_NO,
+        patterns=(
+            "Do you hold a US Security Clearance?",
+            "Do you currently hold an active U.S. government security clearance?",
+            "Do you possess any type of Government Clearance?",
+        ),
+    ),
+    Question(
+        id="non_compete",
+        prompt="Are you bound by a non-compete or other agreement that could restrict you "
+        "from taking a new job?",
+        kind="choice",
+        options=YES_NO,
+        patterns=(
+            "Do you have an agreement between you and your current or former employer that may "
+            "restrict your ability to accept this offer of employment?",
+            "Have you entered into any restrictive covenant, non-compete agreement, or "
+            "non-disclosure agreement which could restrict you from performing any duties?",
+            "Do you have any contractual or policy restrictions (e.g.: non-competition, "
+            "non-solicitation, non-disclosure clauses, or an employment agreement restriction)?",
+        ),
+    ),
+    Question(
+        id="military_support",
+        prompt="Is there any reason you couldn't fully contribute to work that supports the "
+        "U.S. military and allied forces?",
+        kind="choice",
+        options=YES_NO,
+        patterns=(
+            "Are there any reasons why you would not be able to fully contribute in support of "
+            "the U.S. military and allied forces?",
+        ),
+    ),
+)
+
+BY_ID = {q.id: q for q in QUESTIONS}
+LATEST = max(q.added for q in QUESTIONS)
+
+
+# A whole-wording match, unlike the looser one for answers typed into the profile by hand: a
+# saved "No" to "Have you worked for this company?" mustn't answer "...for a competitor?".
+STRICT_SCORE = 90
+_COMPANY_SUFFIXES = frozenset({"inc", "llc", "corp", "corporation", "co", "ltd", "company"})
+
+
+def _company_names(company: str | None) -> list[str]:
+    words = norm(company or "").split()
+    names = {" ".join(words)}
+    while words and words[-1] in _COMPANY_SUFFIXES:
+        words = words[:-1]
+        names.add(" ".join(words))
+    return sorted((n for n in names if n), key=len, reverse=True)
+
+
+def asked_wordings(label: str, company: str | None) -> list[str]:
+    """The label and each question inside it, its numbering dropped and the company it names
+    called "this company", the way the patterns say it."""
+    # A full stop ends a sentence only after a word, so "U.S. military" stays whole.
+    sentences = re.split(r"(?<=[?!])\s+|(?<=[a-z]{2}\.)\s+", label.strip())
+    questions = [p for p in sentences if p.endswith("?")]
+    wordings = []
+    for piece in [label, *questions]:
+        text = norm(re.sub(r"^\s*\d+[.)]\s*", "", piece))
+        for name in _company_names(company):
+            text = re.sub(rf"\b{re.escape(name)}\b", "this company", text)
+        wordings.append(text)
+    return wordings
+
+
+def strict_score(label: str, patterns: Sequence[str], company: str | None) -> float:
+    asked = asked_wordings(label, company)
+    return max((fuzz.token_sort_ratio(norm(p), a) for p in patterns for a in asked), default=0)
+
+
+def asked_each_time(label: str, profile: Profile, company: str | None) -> Question | None:
+    """The question he chose to answer himself on each form, when this field asks it."""
+    for question in (BY_ID.get(i) for i in profile.ask_each_time):
+        # The profile ones are left blank instead, which the rules already stop on.
+        if (
+            question
+            and question.id not in PROFILE_QUESTIONS
+            and strict_score(label, question.patterns, company) >= STRICT_SCORE
+        ):
+            return question
+    return None
+
+
+def current_patterns(entry: BankAnswer) -> Sequence[str]:
+    # An answer saved from a question matches its wordings as they are in code now.
+    question = BY_ID.get(entry.question) if entry.question else None
+    return question.patterns if question else entry.patterns
+
+
+def saved_answer(profile: Profile, question_id: str) -> str | None:
+    return next((e.answer for e in profile.answer_bank if e.question == question_id), None)
+
+
+class InvalidValue(ValueError):
+    pass
+
+
+def current_answer(profile: Profile, question: Question) -> Value | None:
+    match question.id:
+        case "salary_range":
+            return profile.salary_expectation
+        case "relocate":
+            return "Yes" if profile.willing_to_relocate else "No"
+        case "earliest_start":
+            return profile.earliest_start.isoformat() if profile.earliest_start else None
+    return saved_answer(profile, question.id)
+
+
+def status(profile: Profile, question: Question) -> QuestionStatus:
+    if current_answer(profile, question) is not None:
+        return "answered"
+    return "ask_each_time" if question.id in profile.ask_each_time else "unanswered"
+
+
+def with_answer(
+    profile: Profile, question: Question, value: Value | None, *, ask_each_time: bool = False
+) -> Profile:
+    """The profile with this question answered, left to ask each time, or, with neither,
+    cleared."""
+    if value is not None and ask_each_time:
+        raise InvalidValue("give an answer or ask each time, not both")
+    if question.id == RELOCATE and value is None:
+        raise InvalidValue("relocation is always answered yes or no")
+    checked = None if value is None else _checked(question, value)
+    update: dict[str, Any] = {
+        "ask_each_time": [
+            *(i for i in profile.ask_each_time if i != question.id),
+            *([question.id] if ask_each_time else []),
+        ]
+    }
+    if question.id == SALARY:
+        update["salary_expectation"] = checked
+    elif question.id == RELOCATE:
+        update["willing_to_relocate"] = checked == "Yes"
+    elif question.id == EARLIEST_START:
+        update["earliest_start"] = checked
+    else:
+        bank = [e for e in profile.answer_bank if e.question != question.id]
+        if isinstance(checked, str):
+            bank.append(
+                BankAnswer(
+                    patterns=list(question.patterns),
+                    answer=checked,
+                    kind="choice" if question.kind == "choice" else "text",
+                    question=question.id,
+                )
+            )
+        update["answer_bank"] = bank
+    return Profile.model_validate(profile.model_dump() | update)
+
+
+def _checked(question: Question, value: Value) -> str | date | SalaryRange:
+    if question.kind == "salary_range":
+        if not isinstance(value, SalaryRange):
+            raise InvalidValue("a salary range needs a min and a max")
+        return value
+    if not isinstance(value, str) or not value.strip():
+        raise InvalidValue("the answer is empty")
+    text = value.strip()
+    if question.kind == "choice" and text not in question.options:
+        raise InvalidValue(f"the answer must be one of {', '.join(question.options)}")
+    if question.kind == "date":
+        try:
+            return date.fromisoformat(text)
+        except ValueError as exc:
+            raise InvalidValue("the answer must be a date like 2027-01-04") from exc
+    return text

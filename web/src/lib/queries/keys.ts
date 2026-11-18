@@ -61,6 +61,7 @@ export const queryKeys = {
   },
   preferences: ["preferences"] as const,
   profile: ["profile"] as const,
+  answers: ["answers"] as const,
   onboarding: ["onboarding"] as const,
   settings: ["settings"] as const,
   atsAccounts: ["ats-accounts"] as const,

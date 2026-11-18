@@ -108,7 +108,12 @@ type Values = {
 
 type Errors = Partial<Record<keyof Values, string>>;
 
+/** The answers page's id for this question, so it fills forms after the job's real source. */
+export const HEARD_QUESTION = "how_found";
+
 function heardEntry(bank: BankAnswer[]) {
+  const tagged = bank.findIndex((entry) => entry.question === HEARD_QUESTION);
+  if (tagged >= 0) return tagged;
   return bank.findIndex((entry) =>
     entry.patterns.some((pattern) => pattern.toLowerCase().includes("how did you hear")),
   );
@@ -209,25 +214,37 @@ function updatedBank(bank: BankAnswer[], heard: string): BankAnswer[] {
   const index = heardEntry(bank);
   const answer = heard.trim();
   if (index < 0) {
-    return answer ? [...bank, { patterns: [HEARD_PATTERN], answer, kind: "text" }] : bank;
+    return answer
+      ? [...bank, { patterns: [HEARD_PATTERN], answer, kind: "text", question: HEARD_QUESTION }]
+      : bank;
   }
   if (!answer) return bank.filter((_, i) => i !== index);
   // Only the answer changes, so patterns added by hand keep matching.
-  return bank.map((entry, i) => (i === index ? { ...entry, answer } : entry));
+  return bank.map((entry, i) =>
+    i === index ? { ...entry, answer, question: HEARD_QUESTION } : entry,
+  );
 }
 
 /**
  * The whole profile to save. What the form doesn't show comes from the saved profile, so a hand
  * edited work history, languages or clearance survive. Education is never taken from the draft:
- * left out, it comes from the reviewed resume.
+ * left out, it comes from the reviewed resume. Given what the form first showed, answers the
+ * answers page also saves are taken from the form only where he changed them here.
  */
-export function buildProfile(values: Values, existing: Profile | null): ProfileInput {
+export function buildProfile(
+  values: Values,
+  existing: Profile | null,
+  shown: Values | null = null,
+): ProfileInput {
   const min = wholeNumber(values.salaryMin);
   const max = wholeNumber(values.salaryMax);
+  const kept = (...keys: (keyof Values)[]) =>
+    existing !== null && shown !== null && keys.every((key) => values[key] === shown[key]);
 
   return {
     work_history: [],
     languages: [],
+    ask_each_time: [],
     ...existing,
     legal_name: {
       first: values.first.trim(),
@@ -257,14 +274,19 @@ export function buildProfile(values: Values, existing: Profile | null): ProfileI
       needs_sponsorship_now: values.sponsorNow === true,
       needs_sponsorship_future: values.sponsorLater === true,
     },
-    earliest_start: orNull(values.earliestStart),
-    willing_to_relocate: values.relocate === true,
-    salary_expectation:
-      min !== null && max !== null
+    earliest_start: kept("earliestStart") ? existing!.earliest_start : orNull(values.earliestStart),
+    willing_to_relocate: kept("relocate")
+      ? existing!.willing_to_relocate
+      : values.relocate === true,
+    salary_expectation: kept("salaryMin", "salaryMax")
+      ? existing!.salary_expectation
+      : min !== null && max !== null
         ? { min, max, currency: existing?.salary_expectation?.currency ?? "USD" }
         : null,
     eeo: values.eeo,
-    answer_bank: updatedBank(existing?.answer_bank ?? [], values.heard),
+    answer_bank: kept("heard")
+      ? existing!.answer_bank
+      : updatedBank(existing?.answer_bank ?? [], values.heard),
   };
 }
 
@@ -316,11 +338,12 @@ function ProfileForm({
   onNext: () => void;
   onBack: () => void;
 }) {
-  const [values, setValues] = useState<Values>(() =>
-    existing ? fromProfile(existing) : fromDraft(draft),
-  );
+  const [shown] = useState<Values>(() => (existing ? fromProfile(existing) : fromDraft(draft)));
+  const [values, setValues] = useState<Values>(shown);
   const [errors, setErrors] = useState<Errors>({});
   const save = useSaveProfile();
+  // Answers saved meanwhile in another tab come back in a refetch, so saving keeps them.
+  const latest = useProfile();
   const ids = useId();
 
   function field(key: keyof Values) {
@@ -344,7 +367,7 @@ function ProfileForm({
     const found = check(values);
     setErrors(found);
     if (Object.keys(found).length > 0) return;
-    save.mutate(buildProfile(values, existing), { onSuccess: onNext });
+    save.mutate(buildProfile(values, latest.data ?? existing, shown), { onSuccess: onNext });
   }
 
   return (
@@ -488,6 +511,19 @@ function ProfileForm({
         hint="Optional. Leave it blank and Teky names the site where it found the job."
         {...field("heard")}
       />
+
+      <p className="text-muted-foreground text-sm">
+        Forms ask more, like notice period or security clearance.{" "}
+        <a
+          href="/settings/answers"
+          target="_blank"
+          rel="noreferrer"
+          className="text-foreground font-medium underline underline-offset-3"
+        >
+          Answer those once in Your answers
+        </a>{" "}
+        (opens in a new tab) after saving this step, or any time from Settings.
+      </p>
 
       {Object.keys(errors).length > 0 ? (
         <FieldError id={`${ids}-errors`}>

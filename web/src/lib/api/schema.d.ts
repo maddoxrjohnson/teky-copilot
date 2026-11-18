@@ -901,6 +901,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/answers/questions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Questions */
+    get: operations["get_questions_api_answers_questions_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/answers/{question_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Put Answer */
+    put: operations["put_answer_api_answers__question_id__put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/onboarding": {
     parameters: {
       query?: never;
@@ -1422,6 +1456,16 @@ export interface components {
       /** Value */
       value: string | string[] | null;
     };
+    /** AnswerIn */
+    AnswerIn: {
+      /** Answer */
+      answer?: string | components["schemas"]["SalaryRange-Input"] | null;
+      /**
+       * Ask Each Time
+       * @default false
+       */
+      ask_each_time: boolean;
+    };
     /** AnswersOut */
     AnswersOut: {
       /** Answers */
@@ -1672,6 +1716,8 @@ export interface components {
        * @enum {string}
        */
       kind: "text" | "yes_no" | "choice" | "number";
+      /** Question */
+      question?: string | null;
     };
     /** BankAnswer */
     "BankAnswer-Output": {
@@ -1685,6 +1731,8 @@ export interface components {
        * @enum {string}
        */
       kind: "text" | "yes_no" | "choice" | "number";
+      /** Question */
+      question: string | null;
     };
     /** Blocker */
     Blocker: {
@@ -3406,6 +3454,11 @@ export interface components {
        * @default []
        */
       answer_bank: components["schemas"]["BankAnswer-Input"][];
+      /**
+       * Ask Each Time
+       * @default []
+       */
+      ask_each_time: string[];
     };
     /** Profile */
     "Profile-Output": {
@@ -3454,6 +3507,11 @@ export interface components {
        * @default []
        */
       answer_bank: components["schemas"]["BankAnswer-Output"][];
+      /**
+       * Ask Each Time
+       * @default []
+       */
+      ask_each_time: string[];
     };
     /**
      * ProfileDraft
@@ -3538,6 +3596,44 @@ export interface components {
       section: string;
       /** Bullets */
       bullets: components["schemas"]["Fact"][];
+    };
+    /** QuestionOut */
+    QuestionOut: {
+      /** Id */
+      id: string;
+      /** Prompt */
+      prompt: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "choice" | "text" | "date" | "salary_range";
+      /** Options */
+      options: string[];
+      /** Suggested */
+      suggested: string | null;
+      /** Hint */
+      hint: string | null;
+      /** Added */
+      added: number;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "answered" | "unanswered" | "ask_each_time";
+      /** Answer */
+      answer: string | components["schemas"]["SalaryRange-Output"] | null;
+      /** Can Ask Each Time */
+      can_ask_each_time: boolean;
+    };
+    /** QuestionsOut */
+    QuestionsOut: {
+      /** Questions */
+      questions: components["schemas"]["QuestionOut"][];
+      /** Unanswered */
+      unanswered: number;
+      /** Latest */
+      latest: number;
     };
     /** QueuedApplication */
     QueuedApplication: {
@@ -7071,6 +7167,124 @@ export interface operations {
       };
       /** @description Unprocessable Content */
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_questions_api_answers_questions_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["QuestionsOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  put_answer_api_answers__question_id__put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        question_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AnswerIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["QuestionOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
         headers: {
           [name: string]: unknown;
         };

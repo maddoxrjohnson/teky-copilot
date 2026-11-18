@@ -66,7 +66,9 @@ would say. 1 means the profile or resume states it outright.
 
 
 def _profile_prompt(profile: Profile, education: ProfileEducation | None) -> str:
-    facts = profile.model_dump(mode="json", exclude={"eeo", "answer_bank", "education"})
+    facts = profile.model_dump(
+        mode="json", exclude={"eeo", "answer_bank", "ask_each_time", "education"}
+    )
     if education:
         facts["education"] = education.model_dump(mode="json")
     return f"# Candidate profile\n\n{json.dumps(facts, indent=2)}"
