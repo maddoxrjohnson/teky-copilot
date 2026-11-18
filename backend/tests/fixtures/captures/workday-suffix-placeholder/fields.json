@@ -1,0 +1,57 @@
+{
+  "application_id": "fc6f619f-ca75-4eda-8d81-f154d663498e",
+  "status": "needs_human",
+  "apply_host": "elevancehealth.wd1.myworkdayjobs.com",
+  "adapter": "workday",
+  "stops": [
+    "Suffix: couldn't be filled in"
+  ],
+  "blockers": [
+    {
+      "detail": "Suffix: couldn't be filled in",
+      "reason": "fill_mismatch",
+      "field_key": "My Information :: #name--legalName--social"
+    }
+  ],
+  "fields": [
+    {
+      "key": "My Information :: #name--legalName--social",
+      "label": "Suffix",
+      "kind": "combobox",
+      "required": false,
+      "options": [
+        "Select One",
+        "DC",
+        "DDS",
+        "Ed.D",
+        "Esq.",
+        "II",
+        "III",
+        "IV",
+        "JD",
+        "Jr.",
+        "MD",
+        "OD",
+        "PharmD",
+        "PhD",
+        "PsyD",
+        "Sr."
+      ],
+      "section": "Legal Name",
+      "help_text": null,
+      "answer": "Select One",
+      "source": "llm",
+      "unanswered": null,
+      "fill": {
+        "expected": "Select One",
+        "actual": null,
+        "ok": false,
+        "error": "couldn't be filled in"
+      }
+    }
+  ],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": []
+}

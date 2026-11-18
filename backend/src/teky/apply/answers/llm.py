@@ -3,7 +3,7 @@ from collections.abc import Sequence
 
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, ProfileEducation, Schema, resolve_education
-from teky.apply.sheet import Answer, JobContext, Unanswered, norm
+from teky.apply.sheet import Answer, JobContext, Unanswered, is_placeholder, norm
 from teky.apply.sheet import has as _has
 from teky.llm.base import LLM
 from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
@@ -120,6 +120,9 @@ def _check_draft(field: FormField, draft: DraftAnswer) -> Answer | Unanswered:
             return unanswered(f"expected one option, got {chosen!r}")
         if not chosen or any(choice not in field.options for choice in chosen):
             return unanswered(f"{value!r} is not one of the options")
+        chosen = [choice for choice in chosen if not is_placeholder(choice)]
+        if not chosen:
+            return unanswered("left blank: the model chose the placeholder")
         value = chosen if field.kind == "checkbox" else chosen[0]
     elif not isinstance(value, str) or not value.strip():
         return unanswered(f"expected text, got {value!r}")

@@ -64,6 +64,13 @@ def norm(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
 
 
+PLACEHOLDERS = ("", "select", "select one", "please select", "choose one")
+
+
+def is_placeholder(option: str) -> bool:
+    return norm(option) in PLACEHOLDERS
+
+
 def has(text: str, phrases: Sequence[str]) -> bool:
     padded = f" {text} "
     return any(f" {phrase} " in padded for phrase in phrases)

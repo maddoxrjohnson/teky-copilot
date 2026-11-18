@@ -28,6 +28,7 @@ from teky.apply.sheet import (
     FileRef,
     JobContext,
     Unanswered,
+    is_placeholder,
     norm,
     pick_option,
 )
@@ -182,13 +183,12 @@ def _as_text(value: str | bool | date, field: FormField) -> str:
     return value
 
 
-_PLACEHOLDERS = ("", "select", "select one", "please select", "choose one")
 # "Please provide a phone number where we can reach you" is ten words.
 _SHORT_LABEL_WORDS = 10
 
 
 def _yes_or_no(field: FormField) -> bool:
-    options = {norm(o) for o in field.options} - set(_PLACEHOLDERS)
+    options = {norm(o) for o in field.options if not is_placeholder(o)}
     return field.is_choice and options == {"yes", "no"}
 
 

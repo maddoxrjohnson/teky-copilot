@@ -23,6 +23,9 @@ HEARD = FormField(
     kind="select",
     options=["Company careers page", "Referral"],
 )
+SUFFIX = FormField(
+    key="#suffix", label="Suffix", kind="combobox", options=["Select One", "II", "Jr.", "Sr."]
+)
 WHY = FormField(key="#why", label="Why do you want to work at Lumen Freight?", kind="textarea")
 KUBERNETES = FormField(
     key="#k8s",
@@ -116,6 +119,7 @@ async def test_only_what_the_profile_and_bank_cant_answer_goes_to_the_llm(
         (CONSENT, ["I agree to the privacy notice.", NEEDS_HUMAN], "needs a human"),
         (KUBERNETES, ["3"], "expected text"),
         (KUBERNETES, "  ", "expected text"),
+        (SUFFIX, "Select One", "the model chose the placeholder"),
     ],
 )
 async def test_llm_answers_are_checked(
