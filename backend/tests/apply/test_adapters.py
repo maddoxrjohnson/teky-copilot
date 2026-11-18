@@ -12,6 +12,7 @@ from playwright.async_api import Browser, Page, Route
 from playwright.async_api import Error as PlaywrightError
 from structlog.testing import capture_logs
 
+from teky.apply import form
 from teky.apply.adapters import (
     POSTING_CLOSED,
     WORKDAY_ACCOUNT,
@@ -39,7 +40,7 @@ from teky.apply.answers.questionnaire import BY_ID
 from teky.apply.answers.source import FALLBACK_SOURCES
 from teky.apply.browser import application_session
 from teky.apply.escalation import read_signals
-from teky.apply.form import FormField, extract_fields
+from teky.apply.form import FormField, close_menus, extract_fields
 from teky.apply.profile import BankAnswer, Profile
 from teky.apply.sheet import Answer, Documents, FileRef, JobContext, Source
 from teky.resume.models import MasterResume
@@ -772,6 +773,24 @@ async def test_workday_field_of_study_on_a_flat_list_is_a_select_input(
     await page.goto(ats.capture_pages("workday-field-of-study-flat-list")[0])
     study = page.locator("#education-4--fieldOfStudy")
     assert await study.and_(page.locator("[data-uxi-widget-type=selectinput]")).count() == 1
+
+
+@pytest.mark.browser
+async def test_a_workday_popup_deaf_to_escape_is_clicked_away_from_inside_main_content(
+    page: Page, ats: MockATS
+) -> None:
+    await page.goto(ats.capture_pages("workday-language-under-open-popup")[0])
+    # The capture has no scripts, so stand in for Workday's click-outside-close.
+    await page.evaluate(
+        """() => document.addEventListener("mousedown", (e) => {
+          const open = [...document.querySelectorAll("[data-behavior-click-outside-close]")].pop();
+          if (open && !open.contains(e.target)) open.remove();
+        })"""
+    )
+    await page.locator("#education-45--fieldOfStudy").scroll_into_view_if_needed()
+    await close_menus(page, 2000)
+    assert await page.locator(form._POPUP).count() == 0
+    assert not await page.locator("#language-46--language").evaluate(form._COVERED_JS)
 
 
 SAVED_SOURCE = "Job Boards > Internet - Job Boards/Search Engines"

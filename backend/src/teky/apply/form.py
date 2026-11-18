@@ -222,9 +222,9 @@ async def close_menus(page: Page, timeout_ms: float) -> None:
 # Somewhere a click does nothing: not on a popup, nor on anything that takes one.
 _CLEAR_SPOT_JS = """(popup) => {
   const taken = `${popup}, a, button, input, select, textarea, label, summary, iframe, [onclick],
-    [tabindex], [contenteditable], [role=button], [role=link], [role=option], [role=listbox],
-    [role=checkbox], [role=radio], [role=switch], [role=tab], [role=treeitem], [role^=menuitem],
-    [role=combobox]`;
+    [tabindex]:not([tabindex="-1"]), [contenteditable], [role=button], [role=link], [role=option],
+    [role=listbox], [role=checkbox], [role=radio], [role=switch], [role=tab], [role=treeitem],
+    [role^=menuitem], [role=combobox]`;
   const w = window.innerWidth, h = window.innerHeight;
   for (const x of [4, w - 4, w / 2]) {
     for (const y of [h / 2, h / 4, (3 * h) / 4, 8, h - 8]) {

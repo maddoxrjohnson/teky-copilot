@@ -1,0 +1,183 @@
+{
+  "application_id": "7780d66a-b220-4fae-8661-8aceab725942",
+  "status": "needs_human",
+  "apply_host": "clarivate.wd3.myworkdayjobs.com",
+  "adapter": "workday",
+  "stops": [
+    "Language: couldn't be filled in; Workday kept My Experience: Error: The field Language is required and must have a value."
+  ],
+  "blockers": [
+    {
+      "detail": "Language: couldn't be filled in",
+      "reason": "fill_mismatch",
+      "field_key": "My Experience :: #language-46--language"
+    },
+    {
+      "detail": "Workday kept My Experience: Error: The field Language is required and must have a value.",
+      "reason": "page",
+      "field_key": null
+    }
+  ],
+  "fields": [
+    {
+      "key": "My Experience :: #education-45--schoolName",
+      "label": "School or University",
+      "kind": "text",
+      "required": true,
+      "options": [],
+      "section": "Education 1",
+      "help_text": null
+    },
+    {
+      "key": "My Experience :: #education-45--degree",
+      "label": "Degree",
+      "kind": "combobox",
+      "required": true,
+      "options": [
+        "Select One",
+        "Non-Degree Program",
+        "High School",
+        "Technical Diploma",
+        "Associate's Degree / College",
+        "Diploma",
+        "Bachelor's Degree",
+        "Master's Degree",
+        "Doctorate Degree",
+        "Juris Doctor"
+      ],
+      "section": "Education 1",
+      "help_text": null
+    },
+    {
+      "key": "My Experience :: #education-45--fieldOfStudy",
+      "label": "Field of Study",
+      "kind": "combobox",
+      "required": false,
+      "options": [
+        "Accounting",
+        "Actuarial Science",
+        "Advertising",
+        "Aerospace Engineering",
+        "African-American Studies",
+        "African Languages, Literatures, and Linguistics",
+        "African Studies",
+        "Agricultural/Biological Engineering and Bioengineering",
+        "Agricultural Business and Management",
+        "Agricultural Economics",
+        "Agricultural Education",
+        "Agricultural Journalism",
+        "Agricultural Mechanization"
+      ],
+      "section": "Education 1",
+      "help_text": "0 items selected"
+    },
+    {
+      "key": "My Experience :: #education-45--gradeAverage",
+      "label": "Overall Result (GPA)",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": "Education 1",
+      "help_text": null
+    },
+    {
+      "key": "My Experience :: #language-46--language",
+      "label": "Language",
+      "kind": "combobox",
+      "required": true,
+      "options": [],
+      "section": "Language 1",
+      "help_text": null
+    },
+    {
+      "key": "My Experience :: #language-46--native",
+      "label": "I am fluent in this language.",
+      "kind": "checkbox",
+      "required": false,
+      "options": [
+        "I am fluent in this language."
+      ],
+      "section": "Language 1",
+      "help_text": null
+    },
+    {
+      "key": "My Experience :: #language-46--63c591e471e1018ca6df8b7231c1689f",
+      "label": "Comprehension",
+      "kind": "combobox",
+      "required": true,
+      "options": [
+        "Select One",
+        "Advanced",
+        "Beginner",
+        "Intermediate",
+        "Superior"
+      ],
+      "section": "Language 1",
+      "help_text": null
+    },
+    {
+      "key": "My Experience :: #language-46--63c591e471e101a88311857231c1679f",
+      "label": "Overall",
+      "kind": "combobox",
+      "required": true,
+      "options": [
+        "Select One",
+        "Advanced",
+        "Beginner",
+        "Intermediate",
+        "Superior"
+      ],
+      "section": "Language 1",
+      "help_text": null
+    },
+    {
+      "key": "My Experience :: #language-46--63c591e471e101b17e2f807231c1659f",
+      "label": "Reading",
+      "kind": "combobox",
+      "required": true,
+      "options": [
+        "Select One",
+        "Advanced",
+        "Beginner",
+        "Intermediate",
+        "Superior"
+      ],
+      "section": "Language 1",
+      "help_text": null
+    },
+    {
+      "key": "My Experience :: #language-46--63c591e471e1012d43557b7231c1639f",
+      "label": "Speaking",
+      "kind": "combobox",
+      "required": true,
+      "options": [
+        "Select One",
+        "Advanced",
+        "Beginner",
+        "Intermediate",
+        "Superior"
+      ],
+      "section": "Language 1",
+      "help_text": null
+    },
+    {
+      "key": "My Experience :: #language-46--63c591e471e1016d07e7697231c15d9f",
+      "label": "Writing",
+      "kind": "combobox",
+      "required": true,
+      "options": [
+        "Select One",
+        "Advanced",
+        "Beginner",
+        "Intermediate",
+        "Superior"
+      ],
+      "section": "Language 1",
+      "help_text": null
+    }
+  ],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": []
+}
