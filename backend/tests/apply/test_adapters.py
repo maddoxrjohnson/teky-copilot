@@ -743,6 +743,65 @@ async def test_workday_does_not_keep_a_source_pill_over_his_own_answer(
     _not_kept(await _fill_covered_source(page, ats, by="human"))
 
 
+_TAKE_LONE_MATCH_JS = """name => {
+  const input = document.querySelector("#education-30--school");
+  const field = document.querySelector("[data-automation-id=formField-school]");
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !input.value) return;
+    setTimeout(() => {
+      field.querySelector("[data-automation-id=promptAriaInstruction]")
+        .textContent = `1 item selected, ${name}`;
+      const pill = document.createElement("div");
+      pill.innerHTML = `
+        <ul role="listbox" data-automation-id="selectedItemList" aria-label="items selected">
+          <li role="presentation" data-automation-id="menuItem" data-automation-selected="true">
+            <div role="option" data-automation-id="selectedItem"
+                 aria-label="${name}, press delete to clear value.">
+              <p data-automation-id="promptOption" data-automation-label="${name}">${name}</p>
+            </div>
+          </li>
+        </ul>`;
+      input.parentElement.after(pill);
+      input.value = "";
+    }, 300);
+  });
+}"""
+
+
+async def _fill_school_the_search_takes_on_enter(
+    page: Page, ats: MockATS, taken: str, school: str = "Northfield State University"
+) -> FieldFill:
+    await page.goto(ats.capture_pages("workday-school-lone-match")[0])
+    adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=2_000)
+    fields = await adapter.fields(page)
+    field = next(f for f in fields if f.key.endswith("#education-30--school"))
+    await page.evaluate(_TAKE_LONE_MATCH_JS, taken)
+    report = await adapter.fill(
+        page,
+        [Answer(field_key=field.key, value=school, source="profile", confidence=0.95)],
+        Documents(),
+        fields=fields,
+    )
+    return next(f for f in report.fields if f.field_key == field.key)
+
+
+@pytest.mark.browser
+async def test_workday_school_the_search_takes_on_enter_counts_as_filled(
+    page: Page, ats: MockATS
+) -> None:
+    filled = await _fill_school_the_search_takes_on_enter(page, ats, "Northfield State University")
+    assert filled.ok, filled.error
+    assert filled.actual == ["Northfield State University"]
+
+
+@pytest.mark.browser
+async def test_workday_school_search_taking_a_different_school_is_not_accepted(
+    page: Page, ats: MockATS
+) -> None:
+    filled = await _fill_school_the_search_takes_on_enter(page, ats, "Ohio State University")
+    _not_kept(filled)
+
+
 @pytest.mark.browser
 @pytest.mark.parametrize(
     ("status", "blockers"),

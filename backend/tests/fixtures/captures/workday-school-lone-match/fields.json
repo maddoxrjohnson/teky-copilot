@@ -1,0 +1,169 @@
+{
+  "application_id": "9bbcb2af-f654-4472-9890-55d93af3ccb4",
+  "status": "needs_human",
+  "apply_host": "redhat.wd5.myworkdayjobs.com",
+  "adapter": "workday",
+  "stops": [
+    "School or University: couldn't be filled in; Degree: couldn't be filled in; Workday kept My Experience: Error: The field Degree is required and must have a value."
+  ],
+  "blockers": [
+    {
+      "detail": "School or University: couldn't be filled in",
+      "reason": "fill_mismatch",
+      "field_key": "My Experience :: #education-30--school"
+    },
+    {
+      "detail": "Degree: couldn't be filled in",
+      "reason": "fill_mismatch",
+      "field_key": "My Experience :: #education-30--degree"
+    },
+    {
+      "detail": "Workday kept My Experience: Error: The field Degree is required and must have a value.",
+      "reason": "page",
+      "field_key": null
+    }
+  ],
+  "fields": [
+    {
+      "key": "My Experience :: #education-30--school",
+      "label": "School or University",
+      "kind": "combobox",
+      "required": true,
+      "options": [],
+      "section": "Education 1",
+      "help_text": "Minimized",
+      "answer": "Northfield State University",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "Northfield State University",
+        "actual": [
+          "Northfield State University"
+        ],
+        "ok": false,
+        "error": "no suggestions for 'Northfield State University'"
+      }
+    },
+    {
+      "key": "My Experience :: #education-30--degree",
+      "label": "Degree",
+      "kind": "combobox",
+      "required": true,
+      "options": [
+        "Select One",
+        "High School Diploma or Equivalent",
+        "Associates Degree or Equivalent",
+        "Certificate or Equivalent",
+        "License or Equivalent",
+        "Diploma or Equivalent",
+        "Foundation Degree or Equivalent",
+        "Bachelors Degree or Equivalent",
+        "Bachelors Degree with Honours or Equivalent",
+        "Post Graduate Diploma or Equivalent",
+        "Graduate Certificate or Equivalent",
+        "Masters Degree or Equivalent",
+        "Masters of Business Administration or Equivalent",
+        "Doctorate or PhD or Equivalent",
+        "Juris Doctor, LLB or Equivalent"
+      ],
+      "section": "Education 1",
+      "help_text": null,
+      "answer": "Bachelor's Degree",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "Bachelor's Degree",
+        "actual": null,
+        "ok": false,
+        "error": "Locator.click: Timeout 15000ms exceeded."
+      }
+    },
+    {
+      "key": "My Experience :: #education-30--fieldOfStudy",
+      "label": "Field of Study",
+      "kind": "combobox",
+      "required": false,
+      "options": [
+        "Accounting",
+        "Actuarial Science",
+        "Advertising",
+        "Aerospace Engineering",
+        "African-American Studies",
+        "African Languages, Literatures, and Linguistics",
+        "African Studies",
+        "Agricultural/Biological Engineering and Bioengineering",
+        "Agricultural Business and Management",
+        "Agricultural Economics",
+        "Agricultural Education",
+        "Agricultural Journalism",
+        "Agricultural Mechanization"
+      ],
+      "section": "Education 1",
+      "help_text": "0 items selected",
+      "answer": "Computer and Information Science",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "Computer and Information Science",
+        "actual": [
+          "Computer and Information Science"
+        ],
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "My Experience :: #education-30--gradeAverage",
+      "label": "Overall Result (GPA)",
+      "kind": "text",
+      "required": false,
+      "options": [],
+      "section": "Education 1",
+      "help_text": null,
+      "answer": null,
+      "source": null,
+      "unanswered": "the GPA is given only where it's required",
+      "fill": null
+    },
+    {
+      "key": "My Experience :: #education-30--firstYearAttended",
+      "label": "From",
+      "kind": "date",
+      "required": false,
+      "options": [],
+      "section": "Education 1",
+      "help_text": "current value is YYYY",
+      "answer": "<typed, 7 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 4 chars>",
+        "actual": "<typed, 4 chars>",
+        "ok": true,
+        "error": null
+      }
+    },
+    {
+      "key": "My Experience :: #education-30--lastYearAttended",
+      "label": "To (Actual or Expected)",
+      "kind": "date",
+      "required": false,
+      "options": [],
+      "section": "Education 1",
+      "help_text": "current value is YYYY",
+      "answer": "<typed, 7 chars>",
+      "source": "profile",
+      "unanswered": null,
+      "fill": {
+        "expected": "<typed, 4 chars>",
+        "actual": "<typed, 4 chars>",
+        "ok": true,
+        "error": null
+      }
+    }
+  ],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": []
+}

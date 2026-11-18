@@ -34,7 +34,7 @@ from teky.apply.adapters.choices import (
     option_for,
     scrolled_to,
 )
-from teky.apply.adapters.generic import CLOSED_POSTING
+from teky.apply.adapters.generic import CLOSED_POSTING, _pick_place
 from teky.apply.adapters.waiting import appears, moved_on, until
 from teky.apply.adapters.workday_account import (
     ALREADY_APPLIED,
@@ -589,6 +589,23 @@ class WorkdayAdapter(WorkdaySignIn):
             # the source rule's own pick from an earlier run.
             return clean(current[0])
         return await super()._fill_one(page, field, answer, files, current, exact=exact)
+
+    async def _search_and_pick(
+        self, page: Page, field: FormField, value: str, current: str | list[str] | None
+    ) -> str:
+        try:
+            return await super()._search_and_pick(page, field, value, current)
+        except FillError:
+            # A search with one match takes it as a pill on Enter and opens no list.
+            value = value.rsplit(PATH, 1)[-1]
+            picks = (await self._current(page)).get(field.key)
+            if (
+                isinstance(picks, list)
+                and len(picks) == 1
+                and _pick_place(picks, value, value.split(",", maxsplit=1)[0].strip())
+            ):
+                return clean(picks[0])
+            raise
 
     async def _pick_from_popup(
         self,
