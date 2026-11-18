@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date
@@ -20,6 +21,7 @@ from teky.apply.answers.facts import (
     _state,
     _yes_or_no,
 )
+from teky.apply.answers.questionnaire import saved_answer
 from teky.apply.entries import entry_answer
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, resolve_education
@@ -233,6 +235,57 @@ def deterministic_answer(
             return Unanswered(field_key=field.key, reason=fact.missing or "no value in the profile")
         return _fact_answer(field, rule, fact.value, fact)
     return None
+
+
+_ONSITE_WORDS = ("onsite", "on site", "office", "in person", "commute", "commuting", "hybrid")
+_REFUSING_WORDS = (
+    "no",
+    "not",
+    "unable",
+    "cannot",
+    "without",
+    "unwilling",
+    "would not",
+    "never",
+    "decline",
+    "prefer to stay",
+)
+# Relocating with help is a need the profile never states.
+_NEEDING_WORDS = ("assistance", "package", "support", "stipend")
+# norm() turns apostrophes into spaces, so every n't reads "couldn t", "haven t" and so on.
+_CONTRACTED_NOT = re.compile(r"\b\w+n t\b")
+
+
+def _refuses(option: str) -> bool:
+    text = norm(option)
+    return _has(text, _REFUSING_WORDS + _NEEDING_WORDS) or bool(_CONTRACTED_NOT.search(text))
+
+
+def relocation_option_answer(field: FormField, profile: Profile) -> Answer | None:
+    """An onsite question whose own options include relocating: "Open to relocation" says only
+    what the profile does, where Yes or No would promise something it doesn't."""
+    if not (field.is_choice and profile.willing_to_relocate):
+        return None
+    # His own say on onsite questions wins, even when its wording only loosely matches this one.
+    if "onsite" in profile.ask_each_time or saved_answer(profile, "onsite"):
+        return None
+    label = norm(field.label)
+    if not _has(label, _ONSITE_WORDS):
+        return None
+    # An office in his own city needs no move; saying he'd relocate would tell them he isn't local.
+    if _has(label, (norm(profile.address.city),)):
+        return None
+    options = [o for o in field.options if "relocat" in norm(o) and not _refuses(o)]
+    if len(options) != 1:
+        return None
+    option = options[0]
+    return Answer(
+        field_key=field.key,
+        value=[option] if field.kind == "checkbox" else option,
+        source="profile",
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale="willing_to_relocate in the profile",
+    )
 
 
 def _fact_answer(

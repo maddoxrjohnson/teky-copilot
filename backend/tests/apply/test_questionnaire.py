@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from teky.apply.answers import answer_system, bank_answer, map_answers
-from teky.apply.answers.questionnaire import BY_ID, QUESTIONS, YES_NO
+from teky.apply.answers.questionnaire import BY_ID, QUESTIONS, STRICT_SCORE, YES_NO, strict_score
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import BankAnswer, Profile, SalaryRange
 from teky.apply.sheet import Answer, JobContext
@@ -233,3 +233,11 @@ async def test_the_saved_how_found_fills_a_text_box(profile: Profile) -> None:
     result = await mapped(answered, field("How did you hear about us?", "text"), job_from())
     assert isinstance(result, Answer)
     assert result.value == "A friend"
+
+
+def test_onsite_question_matches_the_fully_onsite_commitment_wording() -> None:
+    label = (
+        "Given how quickly we\u2019re scaling and the level of collaboration this work requires, "
+        "this role is fully onsite with the team. Are you willing to commit to this?"
+    )
+    assert strict_score(label, BY_ID["onsite"].patterns, None) >= STRICT_SCORE

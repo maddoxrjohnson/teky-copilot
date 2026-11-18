@@ -35,11 +35,12 @@ from teky.apply.adapters.choices import same_value, scrolled_to
 from teky.apply.adapters.generic import CLOSED_POSTING, _pick_place
 from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.answers import deterministic_answer, map_answers
+from teky.apply.answers.questionnaire import BY_ID
 from teky.apply.answers.source import FALLBACK_SOURCES
 from teky.apply.browser import application_session
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField, extract_fields
-from teky.apply.profile import Profile
+from teky.apply.profile import BankAnswer, Profile
 from teky.apply.sheet import Answer, Documents, FileRef, JobContext, Source
 from teky.resume.models import MasterResume
 from tests.apply.mock_ats import CAPTURES, LOCAL, PAGES, MockATS
@@ -1300,6 +1301,33 @@ async def test_ashby_yes_no_clearance_question_is_a_radio_the_profile_answers(
     )
     assert isinstance(result, Answer)
     assert result.value == "No"
+
+
+@pytest.mark.browser
+async def test_ashby_fully_onsite_question_picks_open_to_relocation(
+    page: Page, ats: MockATS, profile: Profile
+) -> None:
+    await page.goto(ats.capture_pages("ashby-onsite-relocation")[0])
+    fields = await AshbyAdapter(pace=no_pause).fields(page)
+    (onsite,) = [f for f in fields if "fully onsite" in f.label]
+    assert onsite.kind == "radio"
+    assert onsite.options == ["Yes", "No", "Open to Relocation"]
+
+    willing = profile.model_copy(update={"willing_to_relocate": True})
+    sheet = await map_answers([onsite], willing)
+    (answer,) = sheet.answers
+    assert answer.value == "Open to Relocation"
+    assert answer.source == "profile"
+
+    unwilling = profile.model_copy(update={"willing_to_relocate": False})
+    assert (await map_answers([onsite], unwilling)).answers == []
+
+    saved = BankAnswer(
+        patterns=list(BY_ID["onsite"].patterns), answer="Yes", kind="choice", question="onsite"
+    )
+    banked = willing.model_copy(update={"answer_bank": [saved]})
+    (answer,) = (await map_answers([onsite], banked)).answers
+    assert answer.value == "Yes"
 
 
 @pytest.mark.browser

@@ -14,7 +14,7 @@ from teky.apply.answers.llm import (
     llm_answers,
 )
 from teky.apply.answers.questionnaire import HOW_FOUND, asked_each_time, saved_answer
-from teky.apply.answers.rules import RULES, deterministic_answer
+from teky.apply.answers.rules import RULES, deterministic_answer, relocation_option_answer
 from teky.apply.answers.source import asks_source, source_answer
 from teky.apply.form import FormField
 from teky.apply.profile import Profile
@@ -41,6 +41,7 @@ __all__ = [
     "llm_answers",
     "map_answers",
     "posted_pay_range",
+    "relocation_option_answer",
     "source_answer",
 ]
 
@@ -55,8 +56,8 @@ async def map_answers(
     llm: LLM | None = None,
     model: str = "",
 ) -> AnswerSheet:
-    """Profile and resume facts first, then saved answers, then where the job was found, and
-    the LLM only for what's left."""
+    """Profile and resume facts first, then saved answers, then an onsite question's relocation
+    option, then where the job was found, and the LLM only for what's left."""
     results: dict[str, Answer | Unanswered] = {}
     leftover: list[FormField] = []
     how_found = saved_answer(profile, HOW_FOUND)
@@ -73,7 +74,11 @@ async def map_answers(
                 # Where the job was really seen beats the saved answer, which source_answer
                 # tries next, before its generic guesses.
                 bank = [e for e in bank if e.question != HOW_FOUND]
-            result = bank_answer(field, bank, company) or source_answer(field, job, how_found)
+            result = (
+                bank_answer(field, bank, company)
+                or relocation_option_answer(field, profile)
+                or source_answer(field, job, how_found)
+            )
         if result is not None:
             results[field.key] = result
         elif field.kind == "file":

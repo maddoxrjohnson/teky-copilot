@@ -66,6 +66,8 @@ QUESTIONS: tuple[Question, ...] = (
             "Are you willing and able to commute to our office 2-3 days per week?",
             "Are you willing and able to commute onsite to our office for this role?",
             "Are you open to working in-person in one of our offices?",
+            "Given how quickly we're scaling and the level of collaboration this work requires, "
+            "this role is fully onsite with the team. Are you willing to commit to this?",
         ),
     ),
     Question(

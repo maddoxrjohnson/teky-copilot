@@ -8,6 +8,7 @@ from teky.apply.answers import (
     deterministic_answer,
     map_answers,
     posted_pay_range,
+    relocation_option_answer,
     source_answer,
 )
 from teky.apply.entries import major_aliases
@@ -827,3 +828,103 @@ def test_a_major_is_given_the_family_name_a_list_may_use_and_nothing_wider() -> 
     )
     assert major_aliases("computer  science") == major_aliases("Computer Science")
     assert major_aliases("Economics") == ()
+
+
+def test_onsite_question_with_a_relocation_option_gets_that_option(profile: Profile) -> None:
+    willing = profile.model_copy(update={"willing_to_relocate": True})
+    label = "This position is on-site five days a week. Can you commit?"
+    f = field(label, "select", ["Yes", "No", "Open to relocation"])
+    result = relocation_option_answer(f, willing)
+    assert isinstance(result, Answer)
+    assert result.value == "Open to relocation"
+    assert result.source == "profile"
+
+    assert relocation_option_answer(field(label, "select", YES_NO), willing) is None
+    unwilling = profile.model_copy(update={"willing_to_relocate": False})
+    assert relocation_option_answer(f, unwilling) is None
+    other = field("What is your favourite colour?", "select", ["Red", "Open to relocation"])
+    assert relocation_option_answer(other, willing) is None
+    # An option that refuses, adds a need the profile never states, or isn't the only one left.
+    nyc = "This role is onsite in NYC five days a week. Can you commit?"
+    refusing = ["Yes", "No, I'm not able to relocate", "Open to relocation"]
+    result = relocation_option_answer(field(nyc, "select", refusing), willing)
+    assert isinstance(result, Answer)
+    assert result.value == "Open to relocation"
+    for options in (
+        ["Yes", "No, I'm not able to relocate"],
+        ["Yes, I live locally", "Yes, but I would need relocation assistance", "No"],
+        ["Yes", "Willing to relocate", "Open to relocation"],
+    ):
+        assert relocation_option_answer(field(nyc, "select", options), willing) is None
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Are you able to work from our office five days a week?",
+        "Are you within commuting distance of our Austin office?",
+        "This role is hybrid, three days a week. Does that work for you?",
+    ],
+)
+def test_other_onsite_wordings_get_the_relocation_option(profile: Profile, label: str) -> None:
+    willing = profile.model_copy(update={"willing_to_relocate": True})
+    f = field(label, "radio", ["Yes", "No", "Open to relocation"])
+    result = relocation_option_answer(f, willing)
+    assert isinstance(result, Answer)
+    assert result.value == "Open to relocation"
+
+
+def test_a_checkbox_relocation_option_is_ticked(profile: Profile) -> None:
+    willing = profile.model_copy(update={"willing_to_relocate": True})
+    f = field("Can you work onsite?", "checkbox", ["Yes", "Open to relocation"])
+    result = relocation_option_answer(f, willing)
+    assert isinstance(result, Answer)
+    assert result.value == ["Open to relocation"]
+
+
+def test_the_relocation_option_steps_aside_for_his_own_onsite_answer(profile: Profile) -> None:
+    willing = profile.model_copy(update={"willing_to_relocate": True})
+    f = field(
+        "This position is on-site five days a week. Can you commit?",
+        "select",
+        ["Yes", "No", "Open to relocation"],
+    )
+    asks = willing.model_copy(update={"ask_each_time": ["onsite"]})
+    assert relocation_option_answer(f, asks) is None
+    saved = BankAnswer(patterns=["Can you work onsite?"], answer="Yes", question="onsite")
+    banked = willing.model_copy(update={"answer_bank": [*willing.answer_bank, saved]})
+    assert relocation_option_answer(f, banked) is None
+
+
+@pytest.mark.parametrize(
+    "negated",
+    [
+        "No, I don't want to relocate",
+        "Relocation isn't possible for me",
+        "I would never relocate",
+        "I decline to relocate",
+        "I prefer to stay where I am rather than relocate",
+        "I wouldn't relocate",
+        "I prefer not to relocate",
+        "I couldn't relocate",
+        "I haven't considered relocating",
+        "Yes, I'm local and can commute without relocating",
+    ],
+)
+def test_a_negated_relocation_option_is_never_picked(profile: Profile, negated: str) -> None:
+    willing = profile.model_copy(update={"willing_to_relocate": True})
+    nyc = "This role is onsite in NYC five days a week. Can you commit?"
+    assert relocation_option_answer(field(nyc, "select", ["Yes", negated]), willing) is None
+    both = ["Yes", negated, "Open to relocation"]
+    result = relocation_option_answer(field(nyc, "select", both), willing)
+    assert isinstance(result, Answer)
+    assert result.value == "Open to relocation"
+
+
+def test_the_relocation_option_steps_aside_when_the_office_is_in_his_city(
+    profile: Profile,
+) -> None:
+    willing = profile.model_copy(update={"willing_to_relocate": True})
+    label = f"This role is onsite at our {profile.address.city} office five days a week. Commit?"
+    f = field(label, "select", ["Yes", "No", "Open to relocation"])
+    assert relocation_option_answer(f, willing) is None
