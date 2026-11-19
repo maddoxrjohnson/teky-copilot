@@ -390,8 +390,8 @@ scripts/ci-local.sh --full     # everything: full suite, builds, both e2e suites
 
 A backend change runs ruff, mypy, the OpenAPI drift check and the test packages for the code it
 touched (`src/teky/apply` runs `tests/apply`, `services` runs `tests/services` and `tests/api`).
-Web and extension changes run `format:check`, `lint`, `typecheck` and `test`; builds and e2e wait
-for `--full`. CodeQL has no local equivalent.
+Web and extension changes run `format:check`, `lint`, `typecheck`, `test` and both e2e suites;
+builds wait for `--full`. CodeQL has no local equivalent.
 
 `pre-commit install` also installs a pre-push hook that runs `--fast` on the commits being pushed.
 In an emergency, `git push --no-verify` skips it. Changes reach `main` through the merge queue

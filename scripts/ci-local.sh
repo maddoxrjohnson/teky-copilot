@@ -8,7 +8,8 @@ usage() {
 usage: scripts/ci-local.sh [--fast | --full] [--plan] [<git range>]
 
   (default)  checks for the changed areas; scoped backend tests, or the full suite when a
-             change can reach everything (conftest, migrations, config, unmapped files)
+             change can reach everything (conftest, migrations, config, unmapped files);
+             both e2e suites when web/ or extension/ changed
   --fast     what the pre-push hook runs: lint, types and tests for the changed areas, minus
              browser and LaTeX tests (~2 min for all the rest); no builds, e2e or audits
   --full     every job: full backend suite, web and extension builds, both e2e suites,
@@ -120,14 +121,14 @@ while IFS= read -r f; do
     backend/*) note backend_lint "$f"; full_suite "$f" ;;
     resume/*) tests[tests/resume]=1; tests[tests/api]=1; note images "$f" ;;
     profile.example.yaml | preferences.example.yaml) full_suite "$f"; note e2e "$f" ;;
-    web/openapi.json) note openapi "$f"; note web "$f" ;;
+    web/openapi.json) note openapi "$f"; note web "$f"; note e2e "$f" ;;
     web/Dockerfile | web/.dockerignore) note images "$f" ;;
     web/e2e/* | web/playwright.config.ts) note web "$f"; note e2e "$f" ;;
-    web/package.json | web/pnpm-lock.yaml | web/pnpm-workspace.yaml) note web "$f"; note audit_node "$f" ;;
-    web/*) note web "$f" ;;
+    web/package.json | web/pnpm-lock.yaml | web/pnpm-workspace.yaml) note web "$f"; note e2e "$f"; note audit_node "$f" ;;
+    web/*) note web "$f"; note e2e "$f" ;;
     extension/e2e/* | extension/playwright.config.ts) note extension "$f"; note e2e "$f" ;;
-    extension/package.json | extension/pnpm-lock.yaml | extension/pnpm-workspace.yaml) note extension "$f"; note audit_node "$f"; note images "$f" ;;
-    extension/*) note extension "$f"; note images "$f" ;;
+    extension/package.json | extension/pnpm-lock.yaml | extension/pnpm-workspace.yaml) note extension "$f"; note e2e "$f"; note audit_node "$f"; note images "$f" ;;
+    extension/*) note extension "$f"; note e2e "$f"; note images "$f" ;;
     scripts/check-openapi.sh) note openapi "$f" ;;
     scripts/e2e-api.sh) note e2e "$f" ;;
     scripts/land.sh | scripts/test-land.sh) note land "$f" ;;
@@ -153,9 +154,6 @@ if [[ $mode == fast ]]; then
   [[ -n "${why[images]:-}" ]] && skipped+=("image builds (${why[images]})")
   [[ -n "${why[audit_python]:-}${why[audit_node]:-}" ]] && skipped+=("dependency audits")
   unset 'why[e2e]' 'why[images]' 'why[audit_python]' 'why[audit_node]'
-elif [[ $mode == default ]]; then
-  [[ -n "${why[e2e]:-}" ]] && skipped+=("e2e (${why[e2e]}); run with --full")
-  unset 'why[e2e]'
 fi
 
 test_paths=$(printf '%s\n' "${!tests[@]}" | sed '/^$/d' | sort)
