@@ -1,213 +1,45 @@
 name: ci
 
-# Off GitHub (no Actions minutes): scripts/ci-local.sh runs these checks. Run by hand if needed.
+# Runs on the self-hosted runner (scripts/ci-runner-setup.sh), never on GitHub's paid machines.
+# Pushes run the checks for what changed, the same picks as the pre-push hook plus browser tests
+# and builds; the nightly run and a manual run do everything.
 on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 7 * * *"
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  hygiene:
-    runs-on: ubuntu-24.04
+  checks:
+    runs-on: [self-hosted, teky]
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - run: scripts/check-forbidden-files.sh --all
-      - uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  backend:
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: backend
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: teky
-          POSTGRES_PASSWORD: teky
-          POSTGRES_DB: teky
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U teky" --health-interval 2s --health-retries 20
-    env:
-      TEKY_TEST_DB: "1"
-      # Browser tests skip when Chromium can't launch; here that has to be a failure.
-      TEKY_REQUIRE_BROWSER: "1"
-    steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
-      - run: uv sync --frozen
-      - run: ../scripts/install-tectonic.sh
       - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/tectonic
-          key: tectonic-0.17.0-${{ hashFiles('resume/templates/**') }}
-          restore-keys: tectonic-0.17.0-
-      - run: uv run playwright install --with-deps chromium
-      - run: uv run ruff format --check .
-      - run: uv run ruff check .
-      - run: uv run mypy
-      - run: ../scripts/check-openapi.sh
-      - run: uv run alembic upgrade head
-      - run: uv run alembic check
-      - run: uv run pytest -q
-
-  web:
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: web/package.json
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm format:check
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
-
-  e2e:
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: web
-    services:
-      postgres:
-        image: postgres:17
+      # The containers from ci-runner-setup.sh; ci-local.sh reads the database URL from .env.
+      - run: cp .env.example .env
+      - name: Browsers for this lockfile
+        run: |
+          (cd backend && uv sync --frozen --quiet && uv run --frozen playwright install chromium)
+          for dir in web extension; do
+            (cd "$dir" && pnpm install --frozen-lockfile --prefer-offline --reporter=silent &&
+              pnpm exec playwright install chromium)
+          done
+      - name: ci-local
         env:
-          POSTGRES_USER: teky
-          POSTGRES_PASSWORD: teky
-          POSTGRES_DB: teky
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U teky" --health-interval 2s --health-retries 20
-      redis:
-        image: redis:7-alpine
-        ports: ["6379:6379"]
-        options: >-
-          --health-cmd "redis-cli ping" --health-interval 2s --health-retries 20
-    steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
-      - run: uv sync --frozen
-        working-directory: backend
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: web/package.json
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
-      # Playwright's webServer runs scripts/e2e-api.sh, which migrates and seeds a fresh
-      # teky_e2e database with `alembic upgrade head` and `teky seed-demo` before serving.
-      - run: pnpm e2e
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: playwright-report
-          path: |
-            web/playwright-report/
-            web/test-results/
-          retention-days: 7
-
-  extension:
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: extension
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: teky
-          POSTGRES_PASSWORD: teky
-          POSTGRES_DB: teky
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U teky" --health-interval 2s --health-retries 20
-      redis:
-        image: redis:7-alpine
-        ports: ["6379:6379"]
-        options: >-
-          --health-cmd "redis-cli ping" --health-interval 2s --health-retries 20
-    steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
-      - run: uv sync --frozen
-        working-directory: backend
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: extension/package.json
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: extension/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm format:check
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
-      - run: pnpm exec playwright install --with-deps chromium
-      # Loads dist/ into Chromium; Playwright's webServer seeds a fresh teky_extension_e2e
-      # database through scripts/e2e-api.sh and serves the synthetic board pages.
-      - run: pnpm e2e
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: extension-playwright-report
-          path: |
-            extension/playwright-report/
-            extension/test-results/
-          retention-days: 7
-
-  images:
-    runs-on: ubuntu-24.04
-    needs: [backend, web, e2e, extension]
-    steps:
-      - uses: actions/checkout@v5
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
-        with:
-          context: backend
-          build-contexts: |
-            resume=./resume
-            extension=./extension
-          push: false
-          cache-from: type=gha,scope=backend
-          cache-to: type=gha,mode=max,scope=backend
-      - uses: docker/build-push-action@v6
-        with:
-          context: web
-          build-contexts: extension=./extension
-          push: false
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,mode=max,scope=web
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
+            scripts/ci-local.sh "$BEFORE..$GITHUB_SHA"
+          else
+            scripts/ci-local.sh --full
+          fi
