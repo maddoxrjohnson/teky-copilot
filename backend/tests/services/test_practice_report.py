@@ -2,7 +2,7 @@ import json
 import os
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -116,8 +116,12 @@ def app(
     fill: str = "",
     steps: tuple[str, ...] = (),
     reached: bool = True,
+    first_fill: str = "",
+    first_filled: bool = False,
 ) -> PracticeApp:
-    return PracticeApp(uuid.uuid4(), ats, tried, filled, stops, fill, steps, reached)
+    return PracticeApp(
+        uuid.uuid4(), ats, tried, filled, stops, fill, steps, reached, first_fill, first_filled
+    )
 
 
 def test_the_same_failure_on_different_jobs_is_one_cluster() -> None:
@@ -410,6 +414,68 @@ def test_backlog_lists_clusters_with_their_traces(tmp_path: Path) -> None:
         "application_ids": [str(a.id), str(b.id)],
         "traces": [str(new)],
     }
+
+
+def _first(days_ago: float, filled: bool, *, tried: bool = True) -> PracticeApp:
+    at = (WHEN - timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%S.%f")
+    return app("lever", first_fill=f"{at}|1", first_filled=filled, tried=tried)
+
+
+def test_first_try_counts_apps_first_filled_in_the_last_seven_days() -> None:
+    apps = [
+        _first(1, True),  # first fill clean, later blocked: still a first-try fill
+        _first(2, False),  # first fill blocked, later clean: not
+        _first(3, False),  # a crash on the first fill: tried, not filled
+        _first(8, True),  # first filled too long ago
+        app("lever", tried=False),  # no fill yet
+    ]
+    report = pr.build_report(apps, open_jobs=0, copilot_only=0, when=WHEN)
+    assert report.first_try == pr.Tally(1, 3)
+
+
+def test_first_try_line_is_printed_and_saved(tmp_path: Path) -> None:
+    report = pr.build_report(
+        [_first(1, True), _first(2, True), _first(3, False)],
+        open_jobs=0,
+        copilot_only=0,
+        when=WHEN,
+    )
+    summary = pr.write(report, tmp_path, tmp_path / "artifacts", WHEN)
+    line = "First try (apps first filled in the last 7 days): 2 of 3 reached Review (67%)"
+    assert line in summary.splitlines()
+    assert line + "." in (tmp_path / "scoreboard.md").read_text()
+    saved = json.loads((tmp_path / "scoreboard.json").read_text())
+    assert saved["first_try"] == {"days": 7, "filled": 2, "tried": 3}
+
+
+def test_first_try_says_so_when_no_app_is_new(tmp_path: Path) -> None:
+    report = pr.build_report([_first(30, True)], open_jobs=0, copilot_only=0, when=WHEN)
+    summary = pr.write(report, tmp_path, tmp_path / "artifacts", WHEN)
+    assert "First try: no new apps in the last 7 days" in summary.splitlines()
+    assert json.loads((tmp_path / "scoreboard.json").read_text())["first_try"]["tried"] == 0
+
+
+@pytest.mark.db
+async def test_collect_keeps_the_first_fill_of_each_app(db: AsyncSession) -> None:
+    job = await make_job(db, company="Lever Co")
+    job.apply_url = "https://jobs.lever.co/acme/1"
+    clean_then_blocked = await make_application(db, job, S.NEEDS_HUMAN, practice=True)
+    _fill(db, clean_then_blocked.id, "form_prepared", {"adapter": "lever", "blockers": []})
+    blocker = {"reason": "required_unanswered", "detail": "Q: no answer"}
+    _fill(db, clean_then_blocked.id, "form_prepared", {"adapter": "lever", "blockers": [blocker]})
+    other = await make_job(db, company="Other Co")
+    other.apply_url = "https://jobs.lever.co/acme/2"
+    crashed_then_clean = await make_application(db, other, S.PENDING_REVIEW, practice=True)
+    _fill(db, crashed_then_clean.id, "prepare_failed", {"reason": "boom"})
+    _fill(db, crashed_then_clean.id, "form_prepared", {"adapter": "lever", "blockers": []})
+    await db.flush()
+
+    apps, _, _ = await pr.collect(db)
+
+    by_id = {a.id: a for a in apps}
+    one, two = by_id[clean_then_blocked.id], by_id[crashed_then_clean.id]
+    assert (one.first_filled, one.filled) == (True, False)
+    assert (two.first_filled, two.filled) == (False, True)
 
 
 @pytest.mark.db

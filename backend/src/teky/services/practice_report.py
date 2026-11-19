@@ -7,7 +7,7 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from statistics import median
@@ -157,6 +157,10 @@ class PracticeApp:
     steps: tuple[str, ...] = ()
     # The latest fill read a form, rather than crashing or stopping at a wall before one.
     reached: bool = False
+    # When its first fill happened (same format as last_fill); empty if none. Whether that one
+    # got to Review with nothing for a person, whatever later fills did.
+    first_fill: str = ""
+    first_filled: bool = False
 
     @property
     def stop_count(self) -> int:
@@ -209,9 +213,30 @@ class Report:
     before_form: int = 0
     # How many applications got no further than each step.
     furthest_steps: dict[str, int] = field(default_factory=dict)
+    # Applications first filled within FIRST_TRY_DAYS: how many got to Review on that first fill.
+    first_try: Tally = Tally()
 
 
-def build_report(apps: Sequence[PracticeApp], *, open_jobs: int, copilot_only: int) -> Report:
+FIRST_TRY_DAYS = 7
+
+
+def _clock(at: datetime) -> str:
+    return f"{at.astimezone(UTC):%Y-%m-%dT%H:%M:%S.%f}"
+
+
+def _stamp(event: Event) -> str:
+    return f"{_clock(event.created_at)}|{event.id}"
+
+
+def build_report(
+    apps: Sequence[PracticeApp],
+    *,
+    open_jobs: int,
+    copilot_only: int,
+    when: datetime | None = None,
+) -> Report:
+    since = _clock((when or datetime.now(UTC)) - timedelta(days=FIRST_TRY_DAYS))
+    new = [a for a in apps if a.first_fill and a.first_fill >= since]
     tallies: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     stop_counts: dict[str, list[int]] = defaultdict(list)
     clusters: dict[tuple[str, str, str], Cluster] = {}
@@ -252,6 +277,7 @@ def build_report(apps: Sequence[PracticeApp], *, open_jobs: int, copilot_only: i
         past_first_page=sum(len(a.steps) > 1 for a in tried),
         before_form=sum(not a.reached for a in tried),
         furthest_steps=dict(Counter(a.steps[-1] for a in tried if a.steps).most_common()),
+        first_try=Tally(sum(a.first_filled for a in new), len(new)),
     )
 
 
@@ -285,6 +311,7 @@ async def collect(session: AsyncSession) -> tuple[list[PracticeApp], int, int]:
     ).all()
     ids = [r[0] for r in rows]
     latest: dict[uuid.UUID, Event] = {}
+    first: dict[uuid.UUID, Event] = {}
     for event in await session.scalars(
         select(Event)
         .where(
@@ -295,6 +322,7 @@ async def collect(session: AsyncSession) -> tuple[list[PracticeApp], int, int]:
         .order_by(Event.created_at, Event.id)
     ):
         latest[event.entity_id] = event
+        first.setdefault(event.entity_id, event)
     forms = {
         form.application_id: form
         for form in await session.scalars(
@@ -311,7 +339,14 @@ async def collect(session: AsyncSession) -> tuple[list[PracticeApp], int, int]:
         read = _read_this_run(form) if form else []
         apps.append(
             _app(
-                app_id, adapter, status, failure, event=latest.get(app_id), fields=fields, read=read
+                app_id,
+                adapter,
+                status,
+                failure,
+                event=latest.get(app_id),
+                first=first.get(app_id),
+                fields=fields,
+                read=read,
             )
         )
     jobs = list(await session.scalars(select(Job).where(Job.closed_at.is_(None))))
@@ -325,6 +360,7 @@ def _app(
     failure: str | None,
     *,
     event: Event | None,
+    first: Event | None,
     fields: list[dict[str, Any]],
     read: list[dict[str, Any]],
 ) -> PracticeApp:
@@ -335,11 +371,24 @@ def _app(
             return PracticeApp(app_id, ats, True, False, (RawStop(code, failure),))
         return PracticeApp(app_id, ats, False, False)
     payload = event.payload
-    fill = f"{event.created_at.astimezone(UTC):%Y-%m-%dT%H:%M:%S.%f}|{event.id}"
+    fill = _stamp(event)
+    first_fill = _stamp(first) if first else ""
+    first_filled = (
+        first is not None and first.kind != "prepare_failed" and not first.payload.get("blockers")
+    )
     if event.kind == "prepare_failed":
         # The stored form, if any, is from an earlier fill.
         stop = RawStop("prepare_failed", str(payload.get("reason", "")))
-        return PracticeApp(app_id, ats, True, False, (stop,), fill)
+        return PracticeApp(
+            app_id,
+            ats,
+            True,
+            False,
+            (stop,),
+            fill,
+            first_fill=first_fill,
+            first_filled=first_filled,
+        )
     labels = {f.get("key"): str(f.get("label", "")) for f in fields}
     stops = tuple(
         RawStop(
@@ -350,7 +399,18 @@ def _app(
         )
         for b in payload.get("blockers", [])
     )
-    return PracticeApp(app_id, ats, True, not stops, stops, fill, _steps(read), bool(read))
+    return PracticeApp(
+        app_id,
+        ats,
+        True,
+        not stops,
+        stops,
+        fill,
+        _steps(read),
+        bool(read),
+        first_fill,
+        first_filled,
+    )
 
 
 def _read_this_run(form: PreparedForm) -> list[dict[str, Any]]:
@@ -406,6 +466,16 @@ def _depth(report: Report, before: dict[str, Any] | None) -> str:
     )
 
 
+def _first_try(report: Report) -> str:
+    t = report.first_try
+    if not t.tried:
+        return f"First try: no new apps in the last {FIRST_TRY_DAYS} days"
+    return (
+        f"First try (apps first filled in the last {FIRST_TRY_DAYS} days): {t.filled} of "
+        f"{t.tried} reached Review ({t.percent}%)"
+    )
+
+
 def render(report: Report, before: dict[str, Any] | None, when: datetime) -> str:
     prev_ats = (before or {}).get("by_ats", {})
     prev_kinds = (before or {}).get("stops_by_kind", {})
@@ -415,6 +485,8 @@ def render(report: Report, before: dict[str, Any] | None, when: datetime) -> str
         f"Report of {when:%Y-%m-%d %H:%M} UTC. " + _headline(report, before) + ".",
         "",
         _depth(report, before) + ".",
+        "",
+        _first_try(report) + ".",
         "",
         "| System | Filled to Review | Rate | Since last |",
         "| --- | --- | --- | --- |",
@@ -461,6 +533,11 @@ def _snapshot(report: Report, when: datetime) -> dict[str, Any]:
         "copilot_only": report.copilot_only,
         "stops_by_kind": report.stops_by_kind,
         "last_fill": report.last_fill,
+        "first_try": {
+            "days": FIRST_TRY_DAYS,
+            "filled": report.first_try.filled,
+            "tried": report.first_try.tried,
+        },
         "depth": {
             "median_stops_on_form": report.median_stops,
             "median_stops_on_form_by_ats": report.median_stops_by_ats,
@@ -518,7 +595,7 @@ def write(report: Report, out_dir: Path, artifacts_dir: Path, when: datetime) ->
     numbers.write_text(json.dumps(scoreboard_json(report, when, before), indent=2) + "\n")
     backlog = backlog_json(report, artifacts_dir)
     (out_dir / "backlog.json").write_text(json.dumps(backlog, indent=2) + "\n")
-    lines = [_headline(report, before), _depth(report, before)]
+    lines = [_headline(report, before), _depth(report, before), _first_try(report)]
     for c in report.clusters[:5]:
         lines.append(f"{c.count:>3}  {c.kind.value:<10}  {c.adapter}  {c.reason}  [{c.label}]")
     lines.append(f"Written to {out_dir}")

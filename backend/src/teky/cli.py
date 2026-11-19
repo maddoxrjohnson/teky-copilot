@@ -361,13 +361,12 @@ async def _practice(settings: Settings, args: argparse.Namespace) -> None:
         if args.step == "report":
             async with sessionmaker() as session:
                 apps, open_jobs, copilot_only = await practice_report.collect(session)
+            now = datetime.now(UTC)
             report = practice_report.build_report(
-                apps, open_jobs=open_jobs, copilot_only=copilot_only
+                apps, open_jobs=open_jobs, copilot_only=copilot_only, when=now
             )
             sys.stdout.write(
-                practice_report.write(
-                    report, settings.practice_dir, settings.artifacts_dir, datetime.now(UTC)
-                )
+                practice_report.write(report, settings.practice_dir, settings.artifacts_dir, now)
             )
             return
         if args.step == "prepare":
