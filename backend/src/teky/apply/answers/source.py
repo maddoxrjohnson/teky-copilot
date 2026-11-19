@@ -14,6 +14,7 @@ _ASKS_SOURCE = (
     "where did you find",
     "where did you see",
     "how did you learn",
+    "first learn about",
     "referral source",
     "job source",
     "recruitment source",

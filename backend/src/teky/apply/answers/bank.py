@@ -7,7 +7,7 @@ from teky.apply.answers.questionnaire import (
     STRICT_SCORE,
     asked_wordings,
     current_patterns,
-    strict_score,
+    question_score,
 )
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer
@@ -32,8 +32,8 @@ def bank_answer(
             if any(norm(p) in asked for p in entry.patterns):
                 scored.append((100, entry))
             continue
-        if BY_ID.get(entry.question or "") is not None:
-            score = strict_score(field.label, current_patterns(entry), company)
+        if (question := BY_ID.get(entry.question or "")) is not None:
+            score = question_score(field.label, question, company)
             if score >= STRICT_SCORE:
                 scored.append((score, entry))
             continue

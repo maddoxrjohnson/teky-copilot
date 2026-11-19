@@ -3,7 +3,14 @@ from datetime import date
 import pytest
 
 from teky.apply.answers import answer_system, bank_answer, map_answers
-from teky.apply.answers.questionnaire import BY_ID, QUESTIONS, STRICT_SCORE, YES_NO, strict_score
+from teky.apply.answers.questionnaire import (
+    BY_ID,
+    QUESTIONS,
+    STRICT_SCORE,
+    YES_NO,
+    asked_each_time,
+    strict_score,
+)
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import BankAnswer, Profile, SalaryRange
 from teky.apply.sheet import Answer, JobContext
@@ -85,6 +92,80 @@ def job_at(company: str = "Acme", *platforms: str) -> JobContext:
             "of the positions?",
         ),
         (
+            "non_compete",
+            "Acme",
+            "Have you entered into a non-disclosure or non-compete agreement or understanding of "
+            "any kind?",
+        ),
+        (
+            "non_compete",
+            "Acme",
+            "6. Have you entered into a non-disclosure or non-compete agreement or understanding "
+            "of any kind?",
+        ),
+        (
+            "non_compete",
+            "Acme",
+            "Are you currently subject to any agreement (such as a non-compete, "
+            "non-solicitation, non-disclosure, or similar restriction) that could limit your "
+            "ability to perform this role?",
+        ),
+        (
+            "non_compete",
+            "Acme",
+            "Are you currently subject to any restrictive covenants in an employment agreement "
+            "or contract (i.e. non-competition, non-solicitation provisions)?",
+        ),
+        (
+            "non_compete",
+            "Acme",
+            "Have you signed any non-compete agreement or customer non-solicit agreement with "
+            "your current or former employer or any other agreement that might restrict you "
+            "from performing the duties of this position?",
+        ),
+        (
+            "non_compete",
+            "Acme",
+            "Are you subject to any employment restrictions, such as a non-compete agreement, "
+            "or otherwise have restrictions on your ability to solicit customers from your "
+            "current or former employer?",
+        ),
+        (
+            "non_compete",
+            "Acme",
+            "Have you entered into an agreement (such as a non-competition or non-solicitation "
+            "agreement) with your current employer, or any former employer or other party, "
+            "that might restrict your ability to work for Acme?",
+        ),
+        (
+            "non_compete",
+            "Acme Corp",
+            "Are you subject to a non-compete or other agreement, or aware of other "
+            "circumstances, that would preclude or restrict your employment with Acme Corp?",
+        ),
+        (
+            "non_compete",
+            "Acme",
+            "Are you subject to any continuing employment restrictions or obligations with your "
+            "current or former employer? These restrictions (for example, non-competition or "
+            "non-solicitation) may affect your ability to work for Acme.",
+        ),
+        ("conflict_of_interest", "Acme", "Conflict of interest"),
+        ("conflict_of_interest", "Acme", "Do you have any conflicts of interest?"),
+        ("conflict_of_interest", "Acme", "Do you have any potential conflicts of interest?"),
+        (
+            "disciplinary_action",
+            "Acme",
+            "Have you had, or do you expect, disciplinary action on a professional licence or "
+            "certification?",
+        ),
+        (
+            "disciplinary_action",
+            "Acme",
+            "Have you ever had disciplinary action taken against a professional license or "
+            "certification?",
+        ),
+        (
             "military_support",
             "Shield AI",
             "Shield AI provides technology, services, and support to the United States military "
@@ -116,10 +197,56 @@ async def test_a_saved_answer_fills_a_real_wording(
             "onsite",
             "Are you able to work onsite in our Austin office 5 days a week and travel 50%?",
         ),
+        ("non_compete", "Are you willing to sign a non-compete agreement?"),
         (
             "non_compete",
-            "Have you entered into a non-disclosure or non-compete agreement or understanding of "
+            "Would you enter into a non-disclosure or non-compete agreement or understanding of "
             "any kind?",
+        ),
+        (
+            "non_compete",
+            "Will you enter into a non-disclosure or non-compete agreement or understanding of "
+            "any kind?",
+        ),
+        (
+            "non_compete",
+            "Are you willing to be subject to any restrictive covenants in an employment "
+            "agreement or contract (i.e. non-competition, non-solicitation provisions)?",
+        ),
+        (
+            "non_compete",
+            "Have you ever violated a non-disclosure or non-compete agreement or understanding "
+            "of any kind?",
+        ),
+        (
+            "non_compete",
+            "Are you subject to a visa or other agreement, or aware of other circumstances, that "
+            "would preclude or restrict your employment with Acme?",
+        ),
+        (
+            "non_compete",
+            "Are you subject to a background check or other agreement, or aware of other "
+            "circumstances, that would preclude or restrict your employment with Acme?",
+        ),
+        (
+            "non_compete",
+            "Are you currently subject to any agreement (such as a non-compete, "
+            "non-solicitation, non-disclosure, or similar restriction) that could limit your "
+            "ability to relocate?",
+        ),
+        (
+            "disciplinary_action",
+            "Have you ever had disciplinary action taken against a professional license or "
+            "certification, or been terminated?",
+        ),
+        (
+            "conflict_of_interest",
+            "Conflict of Interest: Do you currently hold a second job?",
+        ),
+        (
+            "disciplinary_action",
+            "Have you been convicted of a crime or had disciplinary action taken against a "
+            "professional license?",
         ),
     ],
 )
@@ -241,3 +368,41 @@ def test_onsite_question_matches_the_fully_onsite_commitment_wording() -> None:
         "this role is fully onsite with the team. Are you willing to commit to this?"
     )
     assert strict_score(label, BY_ID["onsite"].patterns, None) >= STRICT_SCORE
+
+
+@pytest.mark.parametrize("question", ["non_compete", "conflict_of_interest", "disciplinary_action"])
+async def test_nothing_is_answered_without_a_saved_answer(profile: Profile, question: str) -> None:
+    for pattern in BY_ID[question].patterns:
+        f = field(pattern, "radio", list(YES_NO))
+        result = await mapped(with_answers(profile), f, job_at("Acme"))
+        assert not isinstance(result, Answer), pattern
+
+
+def test_the_new_questions_bring_the_banner_back() -> None:
+    assert BY_ID["conflict_of_interest"].added > BY_ID["clearance"].added
+    assert BY_ID["disciplinary_action"].added > BY_ID["clearance"].added
+
+
+FIRST_LEARN = "How did you first learn about this company as an employer?"
+
+
+async def test_the_saved_how_found_fills_the_first_learn_wording(profile: Profile) -> None:
+    answered = with_answers(profile, saved("how_found", "A friend"))
+    result = await mapped(answered, field(FIRST_LEARN, "text"), job_from())
+    assert isinstance(result, Answer)
+    assert result.value == "A friend"
+
+
+async def test_where_the_job_was_seen_beats_the_saved_first_learn_wording(
+    profile: Profile,
+) -> None:
+    answered = with_answers(profile, saved("how_found", "Career Fair"))
+    result = await mapped(answered, field(FIRST_LEARN, "select", SOURCES), job_from("greenhouse"))
+    assert isinstance(result, Answer)
+    assert result.value == "Company Website"
+
+
+async def test_a_blocked_wording_is_not_taken_as_ask_each_time(profile: Profile) -> None:
+    label = "Would you enter into a non-disclosure or non-compete agreement of any kind?"
+    asked = profile.model_copy(update={"ask_each_time": ["non_compete"]})
+    assert asked_each_time(label, asked, "Acme") is None

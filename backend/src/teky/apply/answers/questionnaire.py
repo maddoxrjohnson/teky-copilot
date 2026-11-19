@@ -28,6 +28,10 @@ class Question:
     hint: str | None = None
     # Raised for questions added later, so the banner comes back for them.
     added: int = 1
+    # Words that make a label a different question even when it scores like a pattern: "Would
+    # you sign a non-compete?" asks about the future, not what he has signed. Each is matched
+    # from the start of a word, so "violat" covers "violated".
+    blocked: tuple[str, ...] = ()
 
 
 SALARY = "salary_range"
@@ -36,6 +40,17 @@ EARLIEST_START = "earliest_start"
 HOW_FOUND = "how_found"
 # These live in the profile's own fields, which the rules answer before any saved answer.
 PROFILE_QUESTIONS = frozenset({SALARY, RELOCATE, EARLIEST_START})
+
+_NON_COMPETE_BLOCKED = (
+    "willing",
+    "will you",
+    "would you",
+    "are you open",
+    "violat",
+    "visa",
+    "background check",
+    "relocat",
+)
 
 # Patterns are wordings real forms used; a saved answer matches a question that reads like one.
 QUESTIONS: tuple[Question, ...] = (
@@ -145,6 +160,7 @@ QUESTIONS: tuple[Question, ...] = (
             "How did you hear about this opportunity?",
             "Please tell us how you heard about this opportunity.",
             "Where did you find this posting?",
+            "How did you first learn about this company as an employer?",
         ),
     ),
     Question(
@@ -181,7 +197,29 @@ QUESTIONS: tuple[Question, ...] = (
             "non-disclosure agreement which could restrict you from performing any duties?",
             "Do you have any contractual or policy restrictions (e.g.: non-competition, "
             "non-solicitation, non-disclosure clauses, or an employment agreement restriction)?",
+            "Are you currently subject to any agreement (such as a non-compete, "
+            "non-solicitation, non-disclosure, or similar restriction) that could limit your "
+            "ability to perform this role?",
+            "Have you entered into a non-disclosure or non-compete agreement or understanding "
+            "of any kind?",
+            "Are you currently subject to any restrictive covenants in an employment agreement "
+            "or contract (i.e. non-competition, non-solicitation provisions)?",
+            "Have you signed any non-compete agreement or customer non-solicit agreement with "
+            "your current or former employer or any other agreement that might restrict you "
+            "from performing the duties of this position?",
+            "Are you subject to any employment restrictions, such as a non-compete agreement, "
+            "or otherwise have restrictions on your ability to solicit customers from your "
+            "current or former employer?",
+            "Have you entered into an agreement (such as a non-competition or non-solicitation "
+            "agreement) with your current employer, or any former employer or other party, "
+            "that might restrict your ability to work for this company?",
+            "Are you subject to a non-compete or other agreement, or aware of other "
+            "circumstances, that would preclude or restrict your employment with this company?",
+            "Are you subject to any continuing employment restrictions or obligations with your "
+            "current or former employer? These restrictions (for example, non-competition or "
+            "non-solicitation) may affect your ability to work for this company.",
         ),
+        blocked=_NON_COMPETE_BLOCKED,
     ),
     Question(
         id="military_support",
@@ -193,6 +231,34 @@ QUESTIONS: tuple[Question, ...] = (
             "Are there any reasons why you would not be able to fully contribute in support of "
             "the U.S. military and allied forces?",
         ),
+    ),
+    Question(
+        id="conflict_of_interest",
+        prompt="Do you have any conflict of interest with this job, such as outside work, "
+        "board roles or relationships that would conflict?",
+        kind="choice",
+        options=YES_NO,
+        patterns=(
+            "Conflict of interest",
+            "Do you have any conflicts of interest?",
+            "Do you have any potential conflicts of interest?",
+        ),
+        added=2,
+    ),
+    Question(
+        id="disciplinary_action",
+        prompt="Have you had, or do you expect, disciplinary action on a professional licence "
+        "or certification?",
+        kind="choice",
+        options=YES_NO,
+        patterns=(
+            "Have you had, or do you expect, disciplinary action on a professional licence or "
+            "certification?",
+            "Have you ever had disciplinary action taken against a professional license or "
+            "certification?",
+        ),
+        added=2,
+        blocked=("terminat", "fired", "dismiss", "discharg", "convict", "crime", "arrest"),
     ),
 )
 
@@ -240,6 +306,14 @@ def strict_score(label: str, patterns: Sequence[str], company: str | None) -> fl
     return max((fuzz.token_sort_ratio(norm(p), a) for p in patterns for a in asked), default=0)
 
 
+def question_score(label: str, question: Question, company: str | None) -> float:
+    """strict_score against a question's patterns, zero when the label has a blocked word."""
+    words = norm(label)
+    if any(re.search(rf"\b{re.escape(b)}", words) for b in question.blocked):
+        return 0
+    return strict_score(label, question.patterns, company)
+
+
 def asked_each_time(label: str, profile: Profile, company: str | None) -> Question | None:
     """The question he chose to answer himself on each form, when this field asks it."""
     for question in (BY_ID.get(i) for i in profile.ask_each_time):
@@ -247,7 +321,7 @@ def asked_each_time(label: str, profile: Profile, company: str | None) -> Questi
         if (
             question
             and question.id not in PROFILE_QUESTIONS
-            and strict_score(label, question.patterns, company) >= STRICT_SCORE
+            and question_score(label, question, company) >= STRICT_SCORE
         ):
             return question
     return None
