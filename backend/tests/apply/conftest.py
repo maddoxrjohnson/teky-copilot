@@ -5,6 +5,7 @@ import pytest
 from playwright.async_api import Browser, Page, async_playwright
 from playwright.async_api import Error as PlaywrightError
 
+from teky.apply import form
 from teky.apply.browser import launch_browser, new_context
 from teky.apply.profile import Profile, load_profile
 from teky.resume.models import MasterResume, load_master
@@ -30,6 +31,14 @@ def experienced_profile() -> Profile:
 @pytest.fixture(scope="session")
 def experienced_master() -> MasterResume:
     return load_master(EXPERIENCED / "master.yaml")
+
+
+@pytest.fixture(autouse=True)
+def quick_menus(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The mock's lists are drawn at once, and every dropdown read paid a full real-site poll:
+    # about a third of each Workday wizard test.
+    monkeypatch.setattr(form, "SETTLE_POLL_S", 0.05)
+    monkeypatch.setattr(form, "_CLOSE_MS", 300)
 
 
 @pytest.fixture(scope="session")

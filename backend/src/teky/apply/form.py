@@ -167,6 +167,8 @@ _PROMPT = re.compile(r"^[-\s]*(?:select|choose|pick)\b|^-+$", re.IGNORECASE)
 # How long a list showing only "Select One" is given to fill. CVS once took five seconds to
 # fetch a language's levels, and a field read without its choices isn't read again.
 _PROMPT_ONLY_MS = 10_000
+# Between looks at a list that may still be growing.
+SETTLE_POLL_S = 0.25
 
 
 async def _settled_options(control: Locator, timeout_ms: float) -> list[str]:
@@ -189,7 +191,7 @@ async def _settled_options(control: Locator, timeout_ms: float) -> list[str]:
         elif (options == before and real) or loop.time() >= deadline:
             return options
         before = options
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(SETTLE_POLL_S)
 
 
 # A menu that's going to close on Escape does so at once; one that won't isn't worth waiting on.
