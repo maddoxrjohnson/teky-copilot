@@ -394,7 +394,8 @@ Web and extension changes run `format:check`, `lint`, `typecheck` and `test`; bu
 for `--full`. CodeQL has no local equivalent.
 
 `pre-commit install` also installs a pre-push hook that runs `--fast` on the commits being pushed.
-In an emergency, `git push --no-verify` skips it. Run `--full` before merging to `main`.
+In an emergency, `git push --no-verify` skips it. Changes reach `main` through the merge queue
+below.
 
 ### Landing on main
 
