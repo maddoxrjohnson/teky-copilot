@@ -13,7 +13,7 @@ from teky.ingest.parsers.common import clean, guess_workplace
 from teky.preferences import Preferences
 
 # The repos' own data file, which their README is built from. GitHub serves it with an ETag.
-RAW = "https://raw.githubusercontent.com/SimplifyJobs/{repo}/dev/.github/scripts/listings.json"
+RAW = "https://raw.githubusercontent.com/{owner}/{repo}/{branch}/.github/scripts/listings.json"
 # Simplify dates a listing at midnight and reopens old ones, so each read looks back this far
 # past the last; jobs already in are skipped by id.
 LOOKBACK = timedelta(days=3)
@@ -24,10 +24,12 @@ class SimplifyFeed:
     name: str
     repo: str
     internships: bool = False
+    owner: str = "SimplifyJobs"
+    branch: str = "dev"
 
     @property
     def url(self) -> str:
-        return RAW.format(repo=self.repo)
+        return RAW.format(owner=self.owner, repo=self.repo, branch=self.branch)
 
     async def fetch(
         self,
@@ -134,3 +136,8 @@ def _likeliest(places: list[str], prefs: Preferences) -> str | None:
 
 NEW_GRAD = SimplifyFeed("simplify_new_grad", "New-Grad-Positions")
 INTERNSHIPS = SimplifyFeed("simplify_internships", "Summer2027-Internships", internships=True)
+# vanshb03's lists keep Simplify's file; every link in them is a go.vansh.nyc redirect.
+VANSH_NEW_GRAD = SimplifyFeed("vansh_new_grad", "New-Grad-2027", owner="vanshb03")
+VANSH_INTERNSHIPS = SimplifyFeed(
+    "vansh_internships", "Summer2027-Internships", internships=True, owner="vanshb03"
+)

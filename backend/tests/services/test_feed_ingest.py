@@ -20,7 +20,8 @@ from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, AtsProvider, JobSource
 from teky.domain.jobs import JobPosting, aggregator_link
 from teky.http import create_http_client
-from teky.ingest.feeds.simplify import INTERNSHIPS, NEW_GRAD
+from teky.ingest.feeds import jobicy, jobright, zapply
+from teky.ingest.feeds.simplify import INTERNSHIPS, NEW_GRAD, VANSH_NEW_GRAD
 from teky.llm.fake import FakeLLM, LLMCall
 from teky.preferences import Discovery, ExcludedKeywords, Preferences
 from teky.resume.models import load_master
@@ -153,6 +154,65 @@ async def test_feed_link_to_linkedin_never_fetched(
     assert needs_company_link(by_company["Vigil Labs"])
     # Nothing from a new-grad list is scored as an internship.
     assert not [c for c in llm.calls_for(FitScore) if INTERNSHIP_NOTE in str(c.messages)]
+
+
+@pytest.mark.db
+async def test_feed_redirect_links_never_fetched(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    feeds = Path(__file__).parents[1] / "fixtures/feeds"
+    vansh = json.loads((feeds / "vansh/new_grad.json").read_text())
+    respx_mock.get(VANSH_NEW_GRAD.url).respond(200, json=vansh)
+    respx_mock.get(zapply.NEW_GRAD.url).respond(
+        200, text=(feeds / "zapply/new_grad.md").read_text()
+    )
+    respx_mock.route().respond(404)
+    llm = FakeLLM({"TitleTriage": [keep_all] * 10, "FitScore": [{"score": 0.8}] * 60})
+
+    await feeds_then_ingest(
+        committed, http, settings, prefs("vansh_new_grad", "zapply_new_grad"), llm
+    )
+
+    hosts = {call.request.url.host for call in respx_mock.calls}
+    assert not hosts & {"go.vansh.nyc", "zapply.jobs"}
+    by_company = {job.company.name: job for job in await jobs(committed)}
+    assert by_company["Adyen"].apply_url.startswith("https://go.vansh.nyc/")
+    assert needs_company_link(by_company["Adyen"])
+    assert needs_company_link(by_company["Boeing"])
+    # A Greenhouse job named in a zapply link is on its ATS already.
+    assert by_company["Truveta"].apply_url.startswith("https://job-boards.greenhouse.io/")
+
+
+@pytest.mark.db
+async def test_jobright_and_jobicy_links_never_fetched(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    feeds = Path(__file__).parents[1] / "fixtures/feeds"
+    respx_mock.get(jobright.BUSINESS_ANALYST.url).respond(
+        200, text=(feeds / "jobright/business_analyst.md").read_text()
+    )
+    jobicy_page = json.loads((feeds / "jobicy/page2.json").read_text())
+    respx_mock.get(url__startswith=jobicy.API).respond(200, json=jobicy_page | {"nextCursor": None})
+    respx_mock.route().respond(404)
+    llm = FakeLLM({"TitleTriage": [keep_all] * 10, "FitScore": [{"score": 0.8}] * 60})
+
+    await feeds_then_ingest(
+        committed, http, settings, prefs("jobright_business_analyst", "jobicy"), llm
+    )
+
+    urls = [call.request.url for call in respx_mock.calls]
+    assert not [u for u in urls if u.host == "jobright.ai"]
+    assert {u.path for u in urls if u.host == "jobicy.com"} == {"/api/jobs"}
+    found = await jobs(committed)
+    # Two of jobright's rows are one job, listed once as hybrid and once as remote.
+    assert len(found) == 13
+    assert all(needs_company_link(job) for job in found)
 
 
 def mock_adyen_board(respx_mock: respx.MockRouter) -> None:
@@ -496,6 +556,12 @@ def test_only_simplify_jobs_itself_is_an_aggregator() -> None:
     assert aggregator_link("https://simplify.jobs/p/4712ce89")
     assert not aggregator_link("https://simplify.wd1.myworkdayjobs.com/External/job/1")
     assert not aggregator_link("https://careers.simplify.com/jobs/1")
+
+
+def test_the_lists_redirect_hosts_are_aggregators() -> None:
+    assert aggregator_link("https://go.vansh.nyc/1CI")
+    assert aggregator_link("https://zapply.jobs/l/d/workday-boeing-external-careers-JR1?s=gh")
+    assert not aggregator_link("https://jobs.lever.co/zapply/1")
 
 
 def test_a_board_named_in_a_links_query_is_not_its_own() -> None:

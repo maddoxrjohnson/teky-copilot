@@ -40,7 +40,8 @@ def everything(settings: Settings) -> Settings:
 
 
 def test_both_feeds_are_registered() -> None:
-    assert FEEDS == {"simplify_new_grad": NEW_GRAD, "simplify_internships": INTERNSHIPS}
+    assert FEEDS["simplify_new_grad"] is NEW_GRAD
+    assert FEEDS["simplify_internships"] is INTERNSHIPS
     assert not NEW_GRAD.internships
     assert INTERNSHIPS.internships
 

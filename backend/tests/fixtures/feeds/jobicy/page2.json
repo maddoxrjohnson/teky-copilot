@@ -1,0 +1,111 @@
+{
+ "apiVersion": "2.2.19",
+ "documentationUrl": "https://jobi.cy/apidocs",
+ "friendlyNotice": "Thanks for using Jobicy API! Please ensure Jobicy is clearly credited with a direct link to the source, and all application buttons redirect to the original job URL provided in this feed. That’s all! You might be building something amazing, we wish you the best of luck!",
+ "jobCount": 4,
+ "lastUpdate": "2026-11-18T03:05:23+00:00",
+ "nextCursor": "AgAAAABq_oeXAAAAAGr8V6YAAAAAAAJ8keMxfq8c0bqc4iYcbituz0WKb03PrRSunlkH05xinyQNhGwSivbCYPNdbVN0ScCx77uaU4BwI6Ymywr1OxfhDwc",
+ "hasMore": true,
+ "appliedFilters": {
+  "count": 4,
+  "geo": "usa",
+  "tag": "business analyst",
+  "cursor": "AgAAAABq_oeXAAAAAGr9JlIAAAAAAAJgXuMxfq8c0bqc4iYcbituz0WKb03PrRSunlkH05xinyQNnhrvJ4RN-iTXbtoM9hoX2sQ914wpdzcFRN3WPxR0QPI"
+ },
+ "jobs": [
+  {
+   "id": 153371,
+   "url": "https://jobicy.com/jobs/153371-director-of-product-aml-digital-asset-compliance",
+   "jobSlug": "153371-director-of-product-aml-digital-asset-compliance",
+   "jobTitle": "Director of Product, AML & Digital Asset Compliance",
+   "companyName": "CertiK",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2021/03/Jobicy-210308091023-955845.jpg",
+   "jobIndustry": [
+    "Product & Operations"
+   ],
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "Hong Kong,  Singapore,  USA",
+   "jobLevel": "Director",
+   "jobExcerpt": "About the Company Born from groundbreaking research at Columbia University and Yale University, CertiK is a leading Web3 security company focused on securing blockchain protocols, smart contracts, and decentralized applications through cutting-edge security research, formal verification, and AI-powered technology. Founded in 2017 and headquartered in New York City, CertiK provides end-to-end security solutions including smart&hellip;",
+   "jobDescription": "<p><strong>About the Company</strong></p>",
+   "pubDate": "2026-11-18T03:05:23+00:00",
+   "salaryMin": 150000,
+   "salaryMax": 220000,
+   "salaryCurrency": "USD",
+   "salaryPeriod": "yearly"
+  },
+  {
+   "id": 162995,
+   "url": "https://jobicy.com/jobs/162995-principal-consultant-devops",
+   "jobSlug": "162995-principal-consultant-devops",
+   "jobTitle": "Principal Consultant (DevOps)",
+   "companyName": "Xebia",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/11/ab0f8a6809ac-221.webp",
+   "jobIndustry": [
+    "DevOps & Infrastructure"
+   ],
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "USA",
+   "jobLevel": "Senior",
+   "jobExcerpt": "Xebia is a pioneering Software Engineering and IT consultancy company, transforming and executing at the intersection of Domain and Technology to create digital leaders for our people, clients, partners, and communities. With over 20 years of experience, we help the world’s top 250 companies and category leaders overcome digital challenges, embrace innovation, adopt new technology,&hellip;",
+   "jobDescription": "\n<p><a href=\"https://jobicy.com/company/xebia\" target=\"_blank\" rel=\"noopener\">Xebia</a> is a pioneering Software Engineering and IT consultancy company, transforming and executing at the intersection of Domain and Technology to create digital leaders for our people, clients, partners, and communities.</p>",
+   "pubDate": "2026-11-17T16:38:40+00:00",
+   "salaryMin": 152131,
+   "salaryMax": 152131,
+   "salaryCurrency": "USD",
+   "salaryPeriod": "yearly"
+  },
+  {
+   "id": 162962,
+   "url": "https://jobicy.com/jobs/162962-director-of-product-onboarding-hardware-supply-chain",
+   "jobSlug": "162962-director-of-product-onboarding-hardware-supply-chain",
+   "jobTitle": "Director Of Product, Onboarding, Hardware & Supply Chain",
+   "companyName": "Toast",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2020/12/WRILS-201210114200-563401.png",
+   "jobIndustry": [
+    "Product & Operations"
+   ],
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "USA",
+   "jobLevel": "Director",
+   "jobExcerpt": "Toast creates technology to help restaurants and local businesses succeed in a digital world, helping business owners operate, increase sales, engage customers, and keep employees happy. Toast’s Customer onboarding, hardware orders and inventory flows run on business systems that our Supply Chain, Finance, Care, and Onboarding teams rely on every day. As Director of Product&hellip;",
+   "jobDescription": "<p><a href=\"https://jobicy.com/company/toast\" target=\"_blank\" rel=\"noopener\">Toast</a> creates technology to help restaurants and local businesses succeed in a digital world, helping business owners operate, increase sales, engage customers, and keep employees happy.</p>",
+   "pubDate": "2026-11-17T13:33:28+00:00",
+   "salaryMin": 180000,
+   "salaryMax": 368000,
+   "salaryCurrency": "USD",
+   "salaryPeriod": "yearly"
+  },
+  {
+   "id": 162961,
+   "url": "https://jobicy.com/jobs/162961-director-global-people-analytics",
+   "jobSlug": "162961-director-global-people-analytics",
+   "jobTitle": "Director, Global People Analytics",
+   "companyName": "Toast",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2020/12/WRILS-201210114200-563401.png",
+   "jobIndustry": [
+    "HR & Recruiting"
+   ],
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "USA",
+   "jobLevel": "Director",
+   "jobExcerpt": "Toast creates technology to help restaurants and local businesses succeed in a digital world, helping business owners operate, increase sales, engage customers, and keep employees happy. We're hiring a Director of People Analytics to turn trusted people data into the business decisions Toast makes about its workforce, and to strengthen the business impact of Toast's&hellip;",
+   "jobDescription": "<p><a href=\"https://jobicy.com/company/toast\" target=\"_blank\" rel=\"noopener\">Toast</a> creates technology to help restaurants and local businesses succeed in a digital world, helping business owners operate, increase sales, engage customers, and keep employees happy.</p>\n\n<p>We're hiring a Director of People Analytics to turn trusted people data into the business decisions Toast makes about its workforce, and to strengthen the business impact of Toast's People programs. </p>",
+   "pubDate": "2026-11-17T13:33:26+00:00",
+   "salaryMin": 152000,
+   "salaryMax": 312000,
+   "salaryCurrency": "USD",
+   "salaryPeriod": "yearly"
+  }
+ ],
+ "statusCode": 200,
+ "success": true
+}

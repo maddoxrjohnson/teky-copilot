@@ -1,0 +1,106 @@
+{
+ "apiVersion": "2.2.19",
+ "documentationUrl": "https://jobi.cy/apidocs",
+ "friendlyNotice": "Thanks for using Jobicy API! Please ensure Jobicy is clearly credited with a direct link to the source, and all application buttons redirect to the original job URL provided in this feed. That’s all! You might be building something amazing, we wish you the best of luck!",
+ "jobCount": 4,
+ "lastUpdate": "2026-11-18T14:50:18+00:00",
+ "nextCursor": "AgAAAABq_oeXAAAAAGr9JlIAAAAAAAJgXuMxfq8c0bqc4iYcbituz0WKb03PrRSunlkH05xinyQNnhrvJ4RN-iTXbtoM9hoX2sQ914wpdzcFRN3WPxR0QPI",
+ "hasMore": true,
+ "appliedFilters": {
+  "count": 4,
+  "geo": "usa",
+  "tag": "business analyst"
+ },
+ "jobs": [
+  {
+   "id": 163167,
+   "url": "https://jobicy.com/jobs/163167-principal-product-marketing-manager-ois",
+   "jobSlug": "163167-principal-product-marketing-manager-ois",
+   "jobTitle": "Principal Product Marketing Manager - OIS",
+   "companyName": "Huntress",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2025/06/91eae3ae-221.jpg",
+   "jobIndustry": [
+    "Marketing & Sales"
+   ],
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "USA",
+   "jobLevel": "Director",
+   "jobExcerpt": "What We Do: Cybercrime is growing, and more businesses are getting hit by threats that used to target only the biggest organizations. That pushes defenders like us to operate at the highest level, and it deepens our need for good people who want to make a meaningful impact. Founded in 2015 by former NSA cyber&hellip;",
+   "jobDescription": "\n<p><strong>What We Do:</strong></p>\n<p>Cybercrime is growing, and more businesses are getting hit by threats that used to target only the biggest organizations. That pushes defenders like us to operate at the highest level, and it deepens our need for good people who want to make a meaningful impact.</p>",
+   "pubDate": "2026-11-18T14:50:18+00:00",
+   "salaryMin": 190000,
+   "salaryMax": 210000,
+   "salaryCurrency": "USD",
+   "salaryPeriod": "yearly"
+  },
+  {
+   "id": 163079,
+   "url": "https://jobicy.com/jobs/163079-associate-pr-director",
+   "jobSlug": "163079-associate-pr-director",
+   "jobTitle": "Associate PR Director",
+   "companyName": "Walker Sands",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/11/36847737485f-221.webp",
+   "jobIndustry": [
+    "Marketing & Sales"
+   ],
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "USA",
+   "jobLevel": "Director",
+   "jobExcerpt": "Walker Sands is one of the fastest-growing integrated B2B marketing agencies in the world. We are looking for a high-impact Associate PR Director to help fuel that continued growth. Total compensation for this role is expected to be between $85,000 - $106,000 per year. As an agency, we exist to accelerate growth—for our clients, our&hellip;",
+   "jobDescription": "<p><strong><a href=\"https://jobicy.com/company/walker-sands\" target=\"_blank\" rel=\"noopener\">Walker Sands</a> is one of the fastest-growing integrated B2B marketing agencies in the world. We are looking for a high-impact Associate PR Director to help fuel that continued growth. Total compensation for this role is expected to be between $85,000 - $106,000 </strong><strong>per year.</strong></p>",
+   "pubDate": "2026-11-18T11:34:13+00:00",
+   "salaryMin": 85000,
+   "salaryMax": 106000,
+   "salaryCurrency": "USD",
+   "salaryPeriod": "yearly"
+  },
+  {
+   "id": 155772,
+   "url": "https://jobicy.com/jobs/155772-risk-analyst",
+   "jobSlug": "155772-risk-analyst",
+   "jobTitle": "Risk Analyst",
+   "companyName": "Flex",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2025/06/7bfdefe3-221.jpeg",
+   "jobIndustry": [
+    "Data Science & Analytics"
+   ],
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "USA",
+   "jobLevel": "Any",
+   "jobExcerpt": "Flex is building the AI-native private bank for business owners. We’re re-architecting the entire financial system for entrepreneurs—from the first dollar a business earns to how that value compounds, moves, and is ultimately spent in real life. Banking, credit, payments, personal finance, and financial operations—rebuilt from the ground up as a single, intelligent system. Flex&hellip;",
+   "jobDescription": "<p>Flex is building the <b>AI-native private bank for business owners</b>.</p>\n\n<p>We’re re-architecting the entire financial system for entrepreneurs—from the first dollar a business earns to how that value compounds, moves, and is ultimately spent in real life. Banking, credit, payments, personal finance, and financial operations—rebuilt from the ground up as a single, intelligent system. <b>Flex is the full financial home for ambitious owners.</b></p>",
+   "pubDate": "2026-11-18T04:15:27+00:00",
+   "salaryMin": 120000,
+   "salaryMax": 145000,
+   "salaryCurrency": "USD",
+   "salaryPeriod": "yearly"
+  },
+  {
+   "id": 155742,
+   "url": "https://jobicy.com/jobs/155742-director-of-security-operations-and-engineering",
+   "jobSlug": "155742-director-of-security-operations-and-engineering",
+   "jobTitle": "Director of Security Operations and Engineering",
+   "companyName": "EDB",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2025/06/6c7d3949-221.png",
+   "jobIndustry": [
+    "Cybersecurity"
+   ],
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "USA",
+   "jobLevel": "Director",
+   "jobExcerpt": "A Little About Us EDB provides a data and AI platform that enables organizations to harness the full power of Postgres for transactional, analytical, and AI workloads across any cloud, anywhere. EDB empowers enterprises to control risk, manage costs and scale efficiently for a data and AI led world. Serving more than 1,500 customers globally&hellip;",
+   "jobDescription": "<p><strong>A Little About Us</strong></p>",
+   "pubDate": "2026-11-18T04:15:14+00:00"
+  }
+ ],
+ "statusCode": 200,
+ "success": true
+}

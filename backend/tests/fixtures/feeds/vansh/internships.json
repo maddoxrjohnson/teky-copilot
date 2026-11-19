@@ -1,0 +1,241 @@
+[
+  {
+    "date_updated": 1755604160,
+    "url": "https://go.vansh.nyc/G",
+    "locations": [
+      "Remote",
+      "Canada"
+    ],
+    "sponsorship": "Other",
+    "active": true,
+    "company_name": "Shopify",
+    "title": "Engineering and Data Intern",
+    "season": "Winter",
+    "source": "Mfon-19",
+    "id": "516d31ee-7c11-4198-b5eb-db701a4c7cbe",
+    "date_posted": 1755604160,
+    "company_url": "",
+    "is_visible": true
+  },
+  {
+    "date_updated": 1757733987,
+    "url": "https://go.vansh.nyc/U",
+    "locations": [
+      "Piscataway, NJ"
+    ],
+    "sponsorship": "Other",
+    "active": true,
+    "company_name": "Colgate-Palmolive",
+    "title": "Software Development Intern",
+    "source": "vanshb03",
+    "id": "a2d054d1-b2ed-45cc-b1ab-e49e5f38130c",
+    "date_posted": 1757733987,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Winter"
+  },
+  {
+    "date_updated": 1758725471,
+    "url": "https://go.vansh.nyc/Y",
+    "locations": [
+      "Toronto, Canada"
+    ],
+    "sponsorship": "Other",
+    "active": true,
+    "company_name": "Pinterest",
+    "title": "Software Engineer Intern",
+    "source": "vanshb03",
+    "id": "d3b06542-ab51-4b6a-a0ac-4869c2e9c530",
+    "date_posted": 1758725471,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Winter"
+  },
+  {
+    "date_updated": 1795044962,
+    "url": "https://go.vansh.nyc/1Cz",
+    "locations": [
+      "Cary, NC"
+    ],
+    "sponsorship": "Other",
+    "active": true,
+    "company_name": "Epic Games",
+    "title": "Tools Programmer Intern, Graphics",
+    "source": "vanshb03",
+    "id": "35ca3748-a29a-43c1-8294-fce6c0f59192",
+    "date_posted": 1792780820,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  },
+  {
+    "date_updated": 1795051062,
+    "url": "https://go.vansh.nyc/Y4",
+    "locations": [
+      "Fort Belvoir, VA"
+    ],
+    "sponsorship": "U.S. Citizenship is Required",
+    "active": false,
+    "company_name": "Leidos",
+    "title": "Data Engineer Intern",
+    "source": "vanshb03",
+    "id": "cb3e8b58-dd2a-4d39-b0cc-e3cae70ada01",
+    "date_posted": 1793145600,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  },
+  {
+    "date_updated": 1795054867,
+    "url": "https://go.vansh.nyc/10V",
+    "locations": [
+      "Toronto, Canada"
+    ],
+    "sponsorship": "Other",
+    "active": false,
+    "company_name": "Altera",
+    "title": "FPGA Development Tools Intern",
+    "source": "vanshb03",
+    "id": "d1823cbf-0c3d-4f43-af0c-9c91b87174d9",
+    "date_posted": 1793385719,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  },
+  {
+    "date_updated": 1795061905,
+    "url": "https://go.vansh.nyc/1dz",
+    "locations": [
+      "Southern Pines, NC"
+    ],
+    "sponsorship": "U.S. Citizenship is Required",
+    "active": false,
+    "company_name": "Sierra Nevada Corporation",
+    "title": "Software Engineer Intern",
+    "source": "vanshb03",
+    "id": "935ac142-add8-4f81-bd43-d86d4f6e9291",
+    "date_posted": 1793664000,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  },
+  {
+    "date_updated": 1795044941,
+    "url": "https://go.vansh.nyc/1Cy",
+    "locations": [
+      "Markham, Canada"
+    ],
+    "sponsorship": "Other",
+    "active": true,
+    "company_name": "Qualcomm",
+    "title": "GPU Compiler Development Intern, HW",
+    "source": "vanshb03",
+    "id": "0fe0d6bf-476e-4a79-a0cd-c863cd1bec88",
+    "date_posted": 1795043367,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  },
+  {
+    "date_updated": 1795045705,
+    "url": "https://go.vansh.nyc/1CA",
+    "locations": [
+      "Chicago, IL"
+    ],
+    "sponsorship": "Other",
+    "active": true,
+    "company_name": "Camping World",
+    "title": "Junior AI Engineering Intern",
+    "source": "vanshb03",
+    "id": "2f6a7a7e-abdb-413a-b179-7bdf33975af8",
+    "date_posted": 1795045513,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  },
+  {
+    "date_updated": 1795046729,
+    "url": "https://go.vansh.nyc/1CB",
+    "locations": [
+      "Chicago, IL"
+    ],
+    "sponsorship": "Other",
+    "active": true,
+    "company_name": "HERE Technologies",
+    "title": "Data Science Intern",
+    "source": "vanshb03",
+    "id": "296e2371-019d-4a3a-bcf0-9276f913e41e",
+    "date_posted": 1795046400,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  },
+  {
+    "date_updated": 1795046729,
+    "url": "https://go.vansh.nyc/1CC",
+    "locations": [
+      "Chicago, IL"
+    ],
+    "sponsorship": "Other",
+    "active": true,
+    "company_name": "HERE Technologies",
+    "title": "Software Engineer Intern",
+    "source": "vanshb03",
+    "id": "c5232636-e2ad-443f-8c79-60a8adc6eca8",
+    "date_posted": 1795046400,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  },
+  {
+    "date_updated": 1795057534,
+    "url": "https://go.vansh.nyc/1CE",
+    "locations": [
+      "Vancouver, Canada"
+    ],
+    "sponsorship": "Other",
+    "active": true,
+    "company_name": "Workstream",
+    "title": "Full Stack Engineer Intern",
+    "source": "vanshb03",
+    "id": "031bd30e-e960-4ee9-88b3-43963bb145f2",
+    "date_posted": 1795053901,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  },
+  {
+    "date_updated": 1795061450,
+    "url": "https://go.vansh.nyc/1CF",
+    "locations": [
+      "Columbus, OH"
+    ],
+    "sponsorship": "Other",
+    "active": true,
+    "company_name": "Bread Financial",
+    "title": "Cybersecurity Intern",
+    "source": "vanshb03",
+    "id": "9ca8d15f-44a9-4f44-b818-0cd8e3d4190c",
+    "date_posted": 1795059890,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  },
+  {
+    "date_updated": 1795061697,
+    "url": "https://go.vansh.nyc/1CG",
+    "locations": [
+      "Owego, NY"
+    ],
+    "sponsorship": "U.S. Citizenship is Required",
+    "active": true,
+    "company_name": "Lockheed Martin",
+    "title": "Software Engineer Intern",
+    "source": "vanshb03",
+    "id": "e8e42bcd-a526-4545-82f0-048d3c972115",
+    "date_posted": 1795061517,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  }
+]
