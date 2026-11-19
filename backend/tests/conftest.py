@@ -26,7 +26,10 @@ from tests.fakes import FakeQueue
 def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
     base = Settings(env="test", _env_file=None)  # type: ignore[call-arg]
     url = make_url(str(base.database_url))
-    test_url = url.set(database=f"{url.database}_test")
+    # Each xdist worker gets its own database; the name keeps the _test ending demo seeding wants.
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    name = f"{url.database}_{worker}_test" if worker else f"{url.database}_test"
+    test_url = url.set(database=name)
     # Copies of the examples, so no test reads or overwrites the real profile.yaml.
     files = tmp_path_factory.mktemp("files")
     profile = shutil.copy(REPO_ROOT / "profile.example.yaml", files / "profile.yaml")

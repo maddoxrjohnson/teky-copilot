@@ -17,6 +17,8 @@ usage: scripts/ci-local.sh [--fast | --full] [--plan] [<git range>]
   <range>    e.g. origin/main..HEAD or HEAD~3 (anything `git diff --name-only` takes)
 
   TEKY_CI_DB  database name the tests derive <name>_test from (default teky_fix)
+  TEKY_TEST_WORKERS  run the backend tests on this many pytest-xdist workers (default: one
+             process; WSL keeps it that way for memory)
 EOF
 }
 
@@ -255,7 +257,9 @@ pytest_run() {
       export TEKY_REQUIRE_BROWSER=1
       export LD_LIBRARY_PATH="$HOME/.cache/teky-libs/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     fi
-    uv run --frozen pytest -q "${pytest_marks[@]}" "$@"
+    local workers=()
+    [[ ${TEKY_TEST_WORKERS:-1} -gt 1 ]] && workers=(-n "$TEKY_TEST_WORKERS" --dist worksteal)
+    uv run --frozen pytest -q "${workers[@]}" "${pytest_marks[@]}" "$@"
   )
 }
 

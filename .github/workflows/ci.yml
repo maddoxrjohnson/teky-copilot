@@ -37,6 +37,8 @@ jobs:
       - name: ci-local
         env:
           BEFORE: ${{ github.event.before }}
+          # The VM has 5 CPUs and 5 GB; each worker runs its own Chromium.
+          TEKY_TEST_WORKERS: "3"
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
             scripts/ci-local.sh "$BEFORE..$GITHUB_SHA"

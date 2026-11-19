@@ -19,13 +19,16 @@ from tests.factories import events_for, make_application, make_draft, reviews_fo
 
 pytestmark = pytest.mark.db
 
-APP_EDGES = [(src, dst) for src, targets in APPLICATION_TRANSITIONS.items() for dst in targets]
+# Sorted: the targets are sets, and xdist workers must collect the same order.
+APP_EDGES = [
+    (src, dst) for src, targets in APPLICATION_TRANSITIONS.items() for dst in sorted(targets)
+]
 APP_NON_EDGES = [
     (src, dst)
     for src, dst in itertools.product(ApplicationStatus, repeat=2)
     if (src, dst) not in APP_EDGES
 ]
-OUT_EDGES = [(src, dst) for src, targets in OUTREACH_TRANSITIONS.items() for dst in targets]
+OUT_EDGES = [(src, dst) for src, targets in OUTREACH_TRANSITIONS.items() for dst in sorted(targets)]
 OUT_NON_EDGES = [
     (src, dst)
     for src, dst in itertools.product(OutreachStatus, repeat=2)
