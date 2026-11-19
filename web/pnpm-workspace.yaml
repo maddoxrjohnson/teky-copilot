@@ -8,3 +8,5 @@ auditConfig:
 overrides:
   # Reached only through the shadcn CLI's MCP server; express 5 accepts 2.4.
   body-parser: ^2.4.0
+  # Reached only through the shadcn CLI's dotenvx; the Windows command injection is fixed in 5.33.16.
+  systeminformation: ^5.33.16
