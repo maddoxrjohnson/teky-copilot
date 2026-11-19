@@ -2,8 +2,6 @@
 // the menu is open, and the choice is kept in a hidden input for the form post.
 //
 // <div class="select-shell" data-name="..." data-options='["Yes","No"]' [data-async] [data-opens-on-key]>
-// data-page-size="N" is a paged list (Greenhouse's schools): with nothing typed only the first
-// N rows are drawn, and typing filters the whole list.
 // data-opens-on-key is the job-boards location box: typing only records the text, and the
 // menu opens on ArrowDown (or a click) a moment later, as the geocode lookup comes back.
 //   ... <input role="combobox" id="..."> ...
@@ -48,10 +46,7 @@
       const typed = input.value.toLowerCase();
       // Location fields search as you type and show nothing until then.
       if (shell.dataset.async !== undefined && !typed) return;
-      const pageSize = Number(shell.dataset.pageSize || 0);
-      const matching = options
-        .filter((o) => o.toLowerCase().includes(typed))
-        .slice(0, typed || !pageSize ? undefined : pageSize);
+      const matching = options.filter((o) => o.toLowerCase().includes(typed));
       menu = document.createElement("div");
       menu.className = "select__menu";
       const list = document.createElement("div");

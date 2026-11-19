@@ -32,8 +32,6 @@ class GreenhouseAdapter(GenericAdapter):
     )
     # "A verification code was sent to ... enter the 8-character code": one box per character.
     code_selector: ClassVar[str | None] = "input[id^=security-input-]"
-    # Long lists load 100 at a time (School has 2400+ rows); any with 100 or more is searched.
-    page_rows: ClassVar[int | None] = 100
 
     @classmethod
     def matches(cls, url: str) -> bool:

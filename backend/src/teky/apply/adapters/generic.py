@@ -212,9 +212,6 @@ class GenericAdapter:
     settle_ms: float = 5000
     # Whether a dropdown's long list may hold more than the rows drawn when it was read.
     partial_lists: ClassVar[bool] = False
-    # How many rows a paged dropdown loads at once: a list that came back this full has more
-    # behind it, which only typing the answer reaches.
-    page_rows: ClassVar[int | None] = None
 
     name: ClassVar[str] = "generic"
     # The application form, waited for after opening the page.
@@ -561,14 +558,7 @@ class GenericAdapter:
         if field.kind == "checkbox":
             return await self._check(page, field, value, current, exact=exact)
         several = isinstance(value, list) and len(value) > 1
-        if field.kind == "combobox" and (
-            not field.options
-            or several
-            or (
-                self._one_page_of_more(field)
-                and not _on_the_list(field, first_choice(value), exact=exact)
-            )
-        ):
+        if field.kind == "combobox" and (not field.options or several):
             return await self._type_ahead(page, field, value, current)
 
         option = option_for(field, first_choice(value), exact=exact, partial=self.partial_lists)
@@ -736,15 +726,21 @@ class GenericAdapter:
             choices = await all_choices(menu)
         return choices
 
-    def _one_page_of_more(self, field: FormField) -> bool:
-        return (
-            field.kind == "combobox"
-            and self.page_rows is not None
-            and len(field.options) >= self.page_rows
-        )
-
-    async def _search(self, page: Page, field: FormField, search: str) -> Locator:
-        """Types into a search box and returns the suggestions it lists."""
+    async def _search_and_pick(
+        self, page: Page, field: FormField, value: str, current: str | list[str] | None
+    ) -> str:
+        """A search-as-you-type dropdown, like a city lookup: type the start of the answer and
+        take the suggestion that matches it."""
+        # A menu whose choices couldn't be read for the one already chosen over it: what shows
+        # there is the path's last step.
+        value = value.rsplit(PATH, 1)[-1]
+        search = value.split(",", maxsplit=1)[0].strip()
+        if isinstance(current, str) and _pick_place([current], value, search):
+            return current
+        # Already chosen, as Workday sets a phone's country code to the address's country.
+        chosen = current if isinstance(current, list) and len(current) == 1 else []
+        if chosen and _pick_place(chosen, value, search):
+            return chosen[0]
         control = page.locator(field.key)
         await close_menus(page, self.settle_ms)
         await control.fill(search)
@@ -762,47 +758,6 @@ class GenericAdapter:
                 await options.first.wait_for(timeout=self.settle_ms)
             except PlaywrightError as exc:
                 raise FillError(f"no suggestions for {search!r}") from exc
-        return options
-
-    async def _search_exact(
-        self, page: Page, field: FormField, value: str, current: str | list[str] | None
-    ) -> str:
-        """Takes the suggestion that is the very same thing as the answer. A school past the
-        first page has near-namesakes (a branch campus), so nothing looser is taken."""
-        if isinstance(current, str) and norm(current) == norm(value):
-            return current
-        try:
-            options = await self._search(page, field, value)
-        except FillError:
-            # Nothing listed leaves the menu open with the answer typed in the box.
-            await page.locator(field.key).fill("")
-            await close_menus(page, self.settle_ms)
-            raise
-        texts = [clean(t) for t in await options.all_inner_texts()]
-        same = next((i for i, t in enumerate(texts) if norm(t) == norm(value)), None)
-        if same is None:
-            await close_menus(page, self.settle_ms)
-            raise FillError(f"{value!r} isn't among the suggestions for it")
-        await options.nth(same).click()
-        await close_menus(page, self.settle_ms)
-        return texts[same]
-
-    async def _search_and_pick(
-        self, page: Page, field: FormField, value: str, current: str | list[str] | None
-    ) -> str:
-        """A search-as-you-type dropdown, like a city lookup: type the start of the answer and
-        take the suggestion that matches it."""
-        # A menu whose choices couldn't be read for the one already chosen over it: what shows
-        # there is the path's last step.
-        value = value.rsplit(PATH, 1)[-1]
-        search = value.split(",", maxsplit=1)[0].strip()
-        if isinstance(current, str) and _pick_place([current], value, search):
-            return current
-        # Already chosen, as Workday sets a phone's country code to the address's country.
-        chosen = current if isinstance(current, list) and len(current) == 1 else []
-        if chosen and _pick_place(chosen, value, search):
-            return chosen[0]
-        options = await self._search(page, field, search)
         texts = [clean(t) for t in await options.all_inner_texts()]
         choice = _pick_place(texts, value, search)
         if choice is None:
@@ -820,10 +775,6 @@ class GenericAdapter:
     ) -> str | list[str]:
         if isinstance(value, list) and len(value) > 1:
             return await self._pick_each(page, field, value, current)
-        if field.options:
-            # Only reached for a list that came back one full page: its rows are no proof the
-            # answer isn't there.
-            return await self._search_exact(page, field, first_choice(value), current)
         return await self._search_and_pick(page, field, first_choice(value), current)
 
     async def _pick_each(
@@ -863,14 +814,6 @@ class GenericAdapter:
 
 # How long a search box gets to suggest something for each of several answers.
 _SEARCH_MS = 2500
-
-
-def _on_the_list(field: FormField, value: str, *, exact: bool) -> bool:
-    try:
-        option_for(field, value, exact=exact)
-    except FillError:
-        return False
-    return True
 
 
 def _wanted(value: str | list[str] | FileRef) -> str | list[str]:
