@@ -6,7 +6,7 @@ import re
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -28,7 +28,8 @@ from teky.db.models import Application, Event, Job, PreparedForm
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import EntityType
 from teky.services.applying import NO_COMPANY_LINK
-from teky.services.practice import FILLS, fillable
+from teky.services.harness_sync import STATE_FILE, HarnessSyncError, read_state
+from teky.services.practice import FILLS, QUINN_POOL, fillable, picked_quinn
 
 
 class Kind(StrEnum):
@@ -89,6 +90,20 @@ PERSONAL_WORDS = (
     "certify",
     "criminal",
     "convicted",
+)
+# Quinn-type jobs are filled as Maddox, so a question about the experienced applicant those
+# roles want (his experience, clearance, pay) stops where Maddox's answer can't go.
+QUINN_OWN_WORDS = (
+    "years of experience",
+    "years experience",
+    "experience with",
+    "experience in",
+    "clearance",
+    "salary",
+    "compensation",
+    "pay expectation",
+    "expected pay",
+    "desired pay",
 )
 
 
@@ -162,6 +177,7 @@ class PracticeApp:
     # got to Review with nothing for a person, whatever later fills did.
     first_fill: str = ""
     first_filled: bool = False
+    pool: str = "maddox"
 
     @property
     def stop_count(self) -> int:
@@ -216,6 +232,9 @@ class Report:
     furthest_steps: dict[str, int] = field(default_factory=dict)
     # Applications first filled within FIRST_TRY_DAYS: how many got to Review on that first fill.
     first_try: Tally = Tally()
+    # Per practice pool; a Quinn-type fill whose only stops ask Quinn's own details counts as
+    # reaching Review.
+    by_pool: dict[str, Tally] = field(default_factory=dict)
 
 
 FIRST_TRY_DAYS = 7
@@ -262,6 +281,10 @@ def build_report(
     ordered = sorted(clusters.values(), key=lambda c: (-c.count, c.adapter, c.reason, c.label))
     tried = [a for a in apps if a.tried]
     on_form = [a.stop_count for a in tried if a.reached]
+    pools: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for app in tried:
+        pools[app.pool][0] += app.filled or _only_quinn_own(app)
+        pools[app.pool][1] += 1
     by_kind = {k.value: 0 for k in Kind}
     for cluster in ordered:
         by_kind[cluster.kind.value] += cluster.count
@@ -279,7 +302,20 @@ def build_report(
         before_form=sum(not a.reached for a in tried),
         furthest_steps=dict(Counter(a.steps[-1] for a in tried if a.steps).most_common()),
         first_try=Tally(sum(a.first_filled for a in new), len(new)),
+        by_pool={pool: Tally(*t) for pool, t in sorted(pools.items())},
     )
+
+
+def _only_quinn_own(app: PracticeApp) -> bool:
+    if app.pool != QUINN_POOL or not app.stops:
+        return False
+    for stop in app.stops:
+        label, reason = _split(stop)
+        if stop.code not in QUESTION or not any(
+            _word(w, f"{reason} {label}") for w in QUINN_OWN_WORDS
+        ):
+            return False
+    return True
 
 
 def _split(stop: RawStop) -> tuple[str, str]:
@@ -304,7 +340,13 @@ async def collect(session: AsyncSession) -> tuple[list[PracticeApp], int, int]:
     Only reads."""
     rows = (
         await session.execute(
-            select(Application.id, Application.status, Application.failure_reason, Job.apply_url)
+            select(
+                Application.id,
+                Application.status,
+                Application.failure_reason,
+                Job.apply_url,
+                picked_quinn(),
+            )
             .join(Job, Job.id == Application.job_id)
             .where(Application.practice.is_(True))
             .order_by(Application.created_at, Application.id)
@@ -331,25 +373,24 @@ async def collect(session: AsyncSession) -> tuple[list[PracticeApp], int, int]:
         )
     }
     apps = []
-    for app_id, status, failure, url in rows:
+    for app_id, status, failure, url, quinn in rows:
         form = forms.get(app_id)
         # One namespace for every stop: the adapter the form was filled with, or the one that
         # handles its link (a pure lookup on the URL).
         adapter = form.adapter if form else adapter_for(url).name
         fields = form.fields if form else []
         read = _read_this_run(form) if form else []
-        apps.append(
-            _app(
-                app_id,
-                adapter,
-                status,
-                failure,
-                event=latest.get(app_id),
-                first=first.get(app_id),
-                fields=fields,
-                read=read,
-            )
+        app = _app(
+            app_id,
+            adapter,
+            status,
+            failure,
+            event=latest.get(app_id),
+            first=first.get(app_id),
+            fields=fields,
+            read=read,
         )
+        apps.append(replace(app, pool=QUINN_POOL) if quinn else app)
     jobs = list(
         await session.scalars(
             select(Job).options(selectinload(Job.sources)).where(Job.closed_at.is_(None))
@@ -481,7 +522,32 @@ def _first_try(report: Report) -> str:
     )
 
 
-def render(report: Report, before: dict[str, Any] | None, when: datetime) -> str:
+def _pools(report: Report) -> str | None:
+    if set(report.by_pool) <= {"maddox"}:
+        return None
+    each = ", ".join(
+        f"{pool} {t.filled} of {t.tried} ({t.percent}%)" for pool, t in report.by_pool.items()
+    )
+    return (
+        f"By pool: {each}; a Quinn-type fill stopped only by questions on his experience, "
+        "clearance or pay counts as reached"
+    )
+
+
+def _conflicts(conflicts: Sequence[dict[str, Any]]) -> list[str]:
+    return [
+        f"Account sync conflict on {c.get('tenant')} ({c.get('direction')}): kept "
+        f"{c.get('kept')}, not {c.get('other')}; sort it out by hand"
+        for c in conflicts
+    ]
+
+
+def render(
+    report: Report,
+    before: dict[str, Any] | None,
+    when: datetime,
+    conflicts: Sequence[dict[str, Any]] = (),
+) -> str:
     prev_ats = (before or {}).get("by_ats", {})
     prev_kinds = (before or {}).get("stops_by_kind", {})
     out = [
@@ -493,6 +559,13 @@ def render(report: Report, before: dict[str, Any] | None, when: datetime) -> str
         "",
         _first_try(report) + ".",
         "",
+    ]
+    if pools := _pools(report):
+        out += [pools + ".", ""]
+    out += [f"**{line}.**" for line in _conflicts(conflicts)]
+    if conflicts:
+        out.append("")
+    out += [
         "| System | Filled to Review | Rate | Since last |",
         "| --- | --- | --- | --- |",
     ]
@@ -534,6 +607,7 @@ def _snapshot(report: Report, when: datetime) -> dict[str, Any]:
         "generated_at": when.isoformat(),
         "total": {"filled": report.total.filled, "tried": report.total.tried},
         "by_ats": {a: {"filled": t.filled, "tried": t.tried} for a, t in report.by_ats.items()},
+        "by_pool": {p: {"filled": t.filled, "tried": t.tried} for p, t in report.by_pool.items()},
         "open_jobs": report.open_jobs,
         "copilot_only": report.copilot_only,
         "stops_by_kind": report.stops_by_kind,
@@ -596,11 +670,18 @@ def write(report: Report, out_dir: Path, artifacts_dir: Path, when: datetime) ->
     except (OSError, ValueError):
         saved = None
     before = _baseline(saved, report)
-    (out_dir / "scoreboard.md").write_text(render(report, before, when))
+    try:
+        conflicts = read_state(out_dir / STATE_FILE).get("conflicts") or []
+    except HarnessSyncError as exc:
+        conflicts = [{"tenant": "?", "direction": "?", "kept": "?", "other": str(exc)}]
+    (out_dir / "scoreboard.md").write_text(render(report, before, when, conflicts))
     numbers.write_text(json.dumps(scoreboard_json(report, when, before), indent=2) + "\n")
     backlog = backlog_json(report, artifacts_dir)
     (out_dir / "backlog.json").write_text(json.dumps(backlog, indent=2) + "\n")
     lines = [_headline(report, before), _depth(report, before), _first_try(report)]
+    if pools := _pools(report):
+        lines.append(pools)
+    lines += _conflicts(conflicts)
     for c in report.clusters[:5]:
         lines.append(f"{c.count:>3}  {c.kind.value:<10}  {c.adapter}  {c.reason}  [{c.label}]")
     lines.append(f"Written to {out_dir}")

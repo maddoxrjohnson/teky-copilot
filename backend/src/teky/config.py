@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     # A second service token, for a practice harness syncing with a hosted Teky. It may reach
     # only /api/harness; unset, nothing can.
     access_harness_client_id: str | None = None
+    # On the practice harness: the hosted Teky it syncs accounts and answers with, and that
+    # Access token's id and secret.
+    harness_remote_url: str | None = None
+    harness_client_id: str | None = None
+    harness_client_secret: SecretStr | None = None
     # With both set, every request but /health needs a valid Access token, so a gap in the Access
     # apps can't leave the API open. The team's own host, like myteam.cloudflareaccess.com, and
     # the AUD tag of each Access app for this hostname.

@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import uvicorn
 import yaml
 from alembic import command
@@ -22,13 +23,20 @@ from teky.apply.browser import has_display
 from teky.apply.sign_in import SIGN_IN_WAIT_S, google_sign_in, sign_in_window
 from teky.config import REPO_ROOT, Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
+from teky.http import create_http_client
 from teky.ingest.gmail import GmailAuthError, run_consent_flow, save_credentials
 from teky.ingest.tokens import TokenCipher, TokenStoreError, rotate_tokens
 from teky.llm.factory import create_llm
-from teky.preferences import load_preferences
+from teky.preferences import PreferencesError, load_preferences
 from teky.resume.models import load_master
 from teky.resume.render import render
-from teky.services import practice, practice_capture, practice_report
+from teky.services import (
+    harness_sync,
+    practice,
+    practice_capture,
+    practice_ingest,
+    practice_report,
+)
 from teky.services.busy import busy_reason
 from teky.services.demo import DemoRefused, seed_demo
 from teky.services.descriptions import repair_platform_applications
@@ -40,7 +48,7 @@ from teky.worker.applications import prepare_application, tailor
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 
 
-def main() -> None:  # noqa: PLR0915
+def main() -> None:  # noqa: PLR0912, PLR0915
     settings = get_settings()
     parser = argparse.ArgumentParser(prog="teky")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -84,6 +92,19 @@ def main() -> None:  # noqa: PLR0915
         help="exit 3 and say why when a restart now would cut off an application or a send",
     )
     _add_practice(sub)
+    harness = sub.add_parser(
+        "harness",
+        help="on a practice harness: keep ATS accounts and answers in step with a hosted Teky",
+    )
+    harness_steps = harness.add_subparsers(dest="step", required=True)
+    harness_sync_cmd = harness_steps.add_parser(
+        "sync",
+        help="pull its ATS accounts and Your answers, then push accounts made or verified here "
+        "since the last push",
+    )
+    only = harness_sync_cmd.add_mutually_exclusive_group()
+    only.add_argument("--pull", action="store_true", help="only pull, as before a run")
+    only.add_argument("--push", action="store_true", help="only push, as after a run")
 
     args = parser.parse_args()
     if args.command == "serve":
@@ -105,9 +126,13 @@ def main() -> None:  # noqa: PLR0915
     elif args.command == "sources-report":
         asyncio.run(_sources_report(settings, args.weeks))
     elif args.command == "practice":
-        asyncio.run(
-            _capture(settings, args.id) if args.step == "capture" else _practice(settings, args)
-        )
+        steps = {
+            "capture": lambda: _capture(settings, args.id),
+            "ingest": lambda: _practice_ingest(settings),
+        }
+        asyncio.run(steps.get(args.step, lambda: _practice(settings, args))())
+    elif args.command == "harness":
+        asyncio.run(_harness_sync(settings, pulling=not args.push, pushing=not args.pull))
     elif args.command == "busy":
         reason = asyncio.run(_busy(settings))
         if reason:
@@ -137,6 +162,11 @@ def _add_practice(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") ->
     )
     again.add_argument("ids", nargs="+", type=uuid.UUID)
     steps.add_parser("report", help="write the practice scoreboard and backlog under var/practice")
+    steps.add_parser(
+        "ingest",
+        help="read the job lists and Adzuna once, plus Quinn-type Adzuna queries, and link the "
+        "new jobs to their ATS; for a harness with no worker",
+    )
     capture = steps.add_parser(
         "capture", help="save a practice run's pages, scrubbed of personal details, as a fixture"
     )
@@ -378,7 +408,9 @@ async def _practice(settings: Settings, args: argparse.Namespace) -> None:
                 )
             for p in picked.picks:
                 taken = "resumed" if p.resumed else "picked"
-                sys.stdout.write(f"{taken} {p.application_id}  {p.company}  {p.ats}  {p.host}\n")
+                sys.stdout.write(
+                    f"{taken} {p.application_id}  {p.company}  {p.ats}  {p.host}  {p.pool}\n"
+                )
             sys.stdout.write(
                 f"Picked {len(picked.picks)}; {picked.link_misses} open jobs have no company "
                 "or ATS link (link misses).\n"
@@ -425,6 +457,55 @@ async def _practice(settings: Settings, args: argparse.Namespace) -> None:
         status = r.status.value if r.status else "missing"
         reason = f"  {r.reason}" if r.reason else ""
         sys.stdout.write(f"{r.application_id}  {r.ats}  {status}{reason}\n")
+
+
+async def _practice_ingest(settings: Settings) -> None:
+    # Its Quinn-type jobs would land among Maddox's own; only a harness's database takes them.
+    if not settings.gmail_readonly:
+        sys.exit("teky: practice ingest runs only on a practice harness (TEKY_GMAIL_READONLY=true)")
+    try:
+        prefs = load_preferences(settings.preferences_path)
+    except PreferencesError as exc:
+        sys.exit(f"teky: {exc}")
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_http_client(settings) as http:
+            got = await practice_ingest.ingest(
+                create_sessionmaker(engine),
+                http,
+                create_llm(settings),
+                settings,
+                prefs,
+                now=datetime.now(UTC),
+            )
+    finally:
+        await engine.dispose()
+    for feed in got.feeds:
+        error = f"  error: {feed.error}" if feed.error else ""
+        sys.stdout.write(f"feed {feed.name}: {feed.new} new of {feed.fetched}{error}\n")
+    for name, counts in (("adzuna", got.adzuna), ("adzuna quinn-type", got.quinn)):
+        if counts:
+            sys.stdout.write(
+                f"{name}: {counts['postings']} postings from {counts['queries']} queries, "
+                f"{counts['failed']} failed\n"
+            )
+    sys.stdout.write(f"Linked {got.linked} of {got.unlinked} new jobs with no form to fill.\n")
+
+
+async def _harness_sync(settings: Settings, *, pulling: bool, pushing: bool) -> None:
+    engine = create_engine(str(settings.database_url))
+    try:
+        report = await harness_sync.sync(
+            create_sessionmaker(engine), settings, pulling=pulling, pushing=pushing
+        )
+    except (harness_sync.HarnessSyncError, TokenStoreError, httpx.HTTPError) as exc:
+        sys.exit(f"teky: harness sync failed: {exc}")
+    finally:
+        await engine.dispose()
+    for line in report.lines():
+        sys.stdout.write(f"{line}\n")
+    if report.conflicts:
+        sys.exit(4)
 
 
 async def _capture(settings: Settings, app_id: uuid.UUID) -> None:

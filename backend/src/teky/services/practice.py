@@ -9,12 +9,12 @@ from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 import structlog
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from teky.apply.adapters.workday_sign_in import tenant_key
-from teky.db.models import Application, Company, Event, Job, in_flight
+from teky.db.models import Application, Company, Event, Job, JobSourceRecord, in_flight
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType
 from teky.http import is_blocked_host
@@ -31,6 +31,14 @@ FILLS = ("form_prepared", "prepare_failed")
 AFTER_FIX = "practice_after_fix"
 # Left by a pick alone, or a run cut short before its prepare.
 WAITING = (ApplicationStatus.MATCHED, ApplicationStatus.TAILORED)
+# Jobs `teky practice ingest` found with Quinn-type queries (experienced roles of another
+# kind at enterprise ATSs), still filled as Maddox. About this share of picks come from them,
+# counted over the last SHARE_DAYS so one-at-a-time runs still reach it.
+QUINN_POOL = "quinn"
+QUINN_SHARE = 0.3
+SHARE_DAYS = 7
+# Recorded on each pick, since a job's tag follows whichever query saw it last.
+POOL_PICKED = "practice_pool"
 
 
 class NotPractice(Exception):
@@ -47,6 +55,7 @@ class Pick:
     host: str
     # Started earlier and left waiting, rather than picked now.
     resumed: bool = False
+    pool: str = "maddox"
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +81,29 @@ class _Candidate:
     ats: str
     host: str
     group: tuple[str, str]
+    pool: str
+
+
+def in_quinn_pool() -> ColumnElement[bool]:
+    """Whether the job (in the enclosing query) came in from a Quinn-type practice query."""
+    return exists().where(
+        JobSourceRecord.job_id == Job.id,
+        JobSourceRecord.raw["practice_pool"].astext == QUINN_POOL,
+    )
+
+
+def picked_quinn() -> ColumnElement[bool]:
+    """Whether the application (in the enclosing query) was picked from the Quinn-type pool."""
+    return exists().where(
+        Event.entity_type == EntityType.APPLICATION,
+        Event.entity_id == Application.id,
+        Event.kind == POOL_PICKED,
+        Event.payload["pool"].astext == QUINN_POOL,
+    )
+
+
+def _pool(quinn: bool) -> str:
+    return QUINN_POOL if quinn else "maddox"
 
 
 def _host(url: str) -> str:
@@ -182,7 +214,7 @@ async def pick(session: AsyncSession, n: int, *, now: datetime, resume: bool = F
         last_tried[group] = max(created_at, last_tried.get(group, created_at))
 
     rows = await session.execute(
-        select(Job, Company.name)
+        select(Job, Company.name, in_quinn_pool())
         .options(selectinload(Job.sources))
         .join(Company, Company.id == Job.company_id)
         .where(
@@ -191,56 +223,92 @@ async def pick(session: AsyncSession, n: int, *, now: datetime, resume: bool = F
         )
         .order_by(Job.created_at.desc(), Job.id)
     )
-    groups: dict[tuple[str, str], deque[_Candidate]] = defaultdict(deque)
+    pools: dict[str, dict[tuple[str, str], deque[_Candidate]]] = defaultdict(
+        lambda: defaultdict(deque)
+    )
     link_misses = 0
-    for job, company in rows:
+    for job, company, quinn in rows:
         if not fillable(job):
             link_misses += 1
             continue
         host = _host(job.apply_url)
         group = _group(job.ats_provider, job.apply_url)
-        groups[group].append(
-            _Candidate(job.id, job.company_id, company, _ats(job.ats_provider), host, group)
+        pool = _pool(quinn)
+        pools[pool][group].append(
+            _Candidate(job.id, job.company_id, company, _ats(job.ats_provider), host, group, pool)
         )
 
-    order = sorted(groups, key=lambda g: (g in tried, last_tried.get(g, now), g))
-    while len(picks) < n and order:
-        for group in list(order):
-            if len(picks) >= n:
-                break
-            candidate = _next_allowed(groups[group], limits)
-            if candidate is None:
-                order.remove(group)
-                continue
-            job = await session.get_one(Job, candidate.job_id)
-            app = await create_application(session, job, ApplicationChannel.ATS, practice=True)
-            if app is None:
-                continue
-            await transition_application(
-                session, app, ApplicationStatus.MATCHED, reason="practice run", actor="practice"
-            )
-            limits.pick(app.id, candidate.company_id, candidate.host)
-            picks.append(Pick(app.id, candidate.company, candidate.ats, candidate.host))
+    async def take(pool: str, upto: int) -> None:
+        groups = pools[pool]
+        order = sorted(groups, key=lambda g: (g in tried, last_tried.get(g, now), g))
+        while len(picks) < upto and order:
+            for group in list(order):
+                if len(picks) >= upto:
+                    break
+                candidate = _next_allowed(groups[group], limits)
+                if candidate is None:
+                    order.remove(group)
+                    continue
+                job = await session.get_one(Job, candidate.job_id)
+                app = await create_application(session, job, ApplicationChannel.ATS, practice=True)
+                if app is None:
+                    continue
+                await transition_application(
+                    session, app, ApplicationStatus.MATCHED, reason="practice run", actor="practice"
+                )
+                record_event(session, EntityType.APPLICATION, app.id, POOL_PICKED, {"pool": pool})
+                limits.pick(app.id, candidate.company_id, candidate.host)
+                picks.append(
+                    Pick(app.id, candidate.company, candidate.ats, candidate.host, pool=pool)
+                )
+
+    # The Quinn-type share first, then Maddox-type jobs, then more Quinn-type ones if those ran out.
+    await take(QUINN_POOL, len(picks) + await _quinn_quota(session, n - len(picks), now=now))
+    await take("maddox", n)
+    await take(QUINN_POOL, n)
     return Picked(picks, link_misses)
+
+
+async def _quinn_quota(session: AsyncSession, fresh: int, *, now: datetime) -> int:
+    total, quinn = (
+        await session.execute(
+            select(func.count(), func.count().filter(picked_quinn()))
+            .select_from(Application)
+            .where(
+                Application.practice.is_(True),
+                Application.created_at >= now - timedelta(days=SHARE_DAYS),
+            )
+        )
+    ).one()
+    # Rounded half up, so a lone pick after a lone Maddox-type one is Quinn-type.
+    due = int(QUINN_SHARE * (total + fresh) + 0.5) - quinn
+    return max(0, min(due, fresh))
 
 
 async def _waiting(session: AsyncSession, n: int, limits: _Limits) -> list[Pick]:
     rows = await session.execute(
-        select(Application.id, Job.company_id, Company.name, Job.ats_provider, Job.apply_url)
+        select(
+            Application.id,
+            Job.company_id,
+            Company.name,
+            Job.ats_provider,
+            Job.apply_url,
+            picked_quinn(),
+        )
         .join(Job, Job.id == Application.job_id)
         .join(Company, Company.id == Job.company_id)
         .where(Application.practice.is_(True), Application.status.in_(WAITING))
         .order_by(Application.created_at, Application.id)
     )
     picks: list[Pick] = []
-    for app_id, company_id, company, provider, url in rows:
+    for app_id, company_id, company, provider, url, quinn in rows:
         if len(picks) >= n:
             break
         host = _host(url)
         if not limits.allows(company_id, host, own=app_id):
             continue
         limits.fill(app_id, company_id, host)
-        picks.append(Pick(app_id, company, _ats(provider), host, resumed=True))
+        picks.append(Pick(app_id, company, _ats(provider), host, resumed=True, pool=_pool(quinn)))
     return picks
 
 

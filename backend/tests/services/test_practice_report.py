@@ -2,10 +2,12 @@ import json
 import os
 import re
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply.adapters import POSTING_CLOSED, adapter_for
@@ -13,11 +15,13 @@ from teky.apply.adapters.ibm import CODE_MISSING, GOOGLE_SIGN_IN
 from teky.apply.adapters.icims import ICIMS_SIGN_IN
 from teky.apply.adapters.workday import STEP_SEPARATOR
 from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
-from teky.db.models import Event, PreparedForm
+from teky.db.models import Event, JobSourceRecord, PreparedForm
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import AtsProvider, EntityType
 from teky.services import practice_report as pr
 from teky.services.applying import NO_COMPANY_LINK
+from teky.services.harness_sync import STATE_FILE
+from teky.services.practice import POOL_PICKED
 from teky.services.practice_report import Kind, PracticeApp, RawStop
 from tests.factories import make_application, make_job
 
@@ -658,3 +662,77 @@ async def test_an_application_with_no_company_link_is_a_link_miss(db: AsyncSessi
 
 def _fill(db: AsyncSession, app_id: uuid.UUID, kind: str, payload: dict[str, object]) -> None:
     db.add(Event(entity_type=EntityType.APPLICATION, entity_id=app_id, kind=kind, payload=payload))
+
+
+def quinn(*stops: RawStop, filled: bool = False) -> PracticeApp:
+    return replace(app("workday", *stops, filled=filled), pool="quinn")
+
+
+def test_quinn_type_fills_count_as_reached_when_only_his_own_details_stopped_them(
+    tmp_path: Path,
+) -> None:
+    experience = stop("required_unanswered", "Years of experience with Workday HCM: no answer")
+    salary = stop("low_confidence", "Desired salary: no confident answer")
+    broke = stop("fill_mismatch", "Country: typed United States, field shows blank")
+    entry = stop("required_unanswered", "Work Experience 1 Job Title: no answer")
+    report = pr.build_report(
+        [
+            app("lever", filled=True),
+            app("lever", experience),
+            quinn(experience, salary),
+            quinn(experience, broke),
+            quinn(entry),
+            quinn(filled=True),
+        ],
+        open_jobs=0,
+        copilot_only=0,
+        when=WHEN,
+    )
+
+    assert report.by_pool == {"maddox": pr.Tally(1, 2), "quinn": pr.Tally(2, 4)}
+    # Only the pool split forgives them; the totals stay strict.
+    assert report.total == pr.Tally(2, 6)
+    summary = pr.write(report, tmp_path, tmp_path / "artifacts", WHEN)
+    assert "By pool: maddox 1 of 2 (50%), quinn 2 of 4 (50%)" in summary
+    saved = json.loads((tmp_path / "scoreboard.json").read_text())
+    assert saved["by_pool"]["quinn"] == {"filled": 2, "tried": 4}
+
+
+def test_no_pool_line_while_every_run_is_maddox_type(tmp_path: Path) -> None:
+    summary = pr.write(_report(app("lever", filled=True)), tmp_path, tmp_path / "a", WHEN)
+    assert "By pool" not in summary
+
+
+def test_account_sync_conflicts_show_on_the_scoreboard(tmp_path: Path) -> None:
+    conflict = {"tenant": "acme.wd1", "direction": "push", "kept": "a@x.com", "other": "b@x.com"}
+    (tmp_path / STATE_FILE).write_text(json.dumps({"conflicts": [conflict]}))
+
+    summary = pr.write(_report(app("lever")), tmp_path, tmp_path / "artifacts", WHEN)
+
+    line = "Account sync conflict on acme.wd1 (push): kept a@x.com, not b@x.com"
+    assert line in summary
+    assert line in (tmp_path / "scoreboard.md").read_text()
+
+
+@pytest.mark.db
+async def test_collect_tells_quinn_type_runs_apart(db: AsyncSession) -> None:
+    job = await make_job(db, company="Ba Co")
+    job.apply_url = "https://jobs.lever.co/ba/1"
+    await db.execute(
+        update(JobSourceRecord)
+        .where(JobSourceRecord.job_id == job.id)
+        .values(raw={"practice_pool": "quinn"})
+    )
+    other = await make_job(db, company="Dev Co")
+    other.apply_url = "https://jobs.lever.co/dev/1"
+    ba = await make_application(db, job, S.MATCHED, practice=True)
+    dev = await make_application(db, other, S.MATCHED, practice=True)
+    _fill(db, ba.id, POOL_PICKED, {"pool": "quinn"})
+    _fill(db, dev.id, POOL_PICKED, {"pool": "maddox"})
+    # The pick, not the job's tag now, says which pool a run came from.
+    await db.execute(update(JobSourceRecord).where(JobSourceRecord.job_id == job.id).values(raw={}))
+    await db.flush()
+
+    apps, _, _ = await pr.collect(db)
+
+    assert {a.id: a.pool for a in apps} == {ba.id: "quinn", dev.id: "maddox"}

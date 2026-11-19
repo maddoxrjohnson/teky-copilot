@@ -1,5 +1,6 @@
 import html
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -132,6 +133,18 @@ async def ingest(
     planned = queries(
         prefs, limit=settings.adzuna_queries_per_run, run=run_number(datetime.now(UTC))
     )
+    return await run_queries(sessionmaker, http, settings, planned)
+
+
+async def run_queries(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    planned: list[Query],
+    *,
+    tag: dict[str, str] | None = None,
+) -> dict[str, int]:
+    """`tag` is added to each posting's raw record, to tell later which queries found it."""
     failed = postings = 0
     for what, where in planned:
         try:
@@ -152,7 +165,8 @@ async def ingest(
             continue
         async with sessionmaker() as session, session.begin():
             for posting in found:
-                await upsert_job_from_source(session, posting)
+                tagged = replace(posting, raw=posting.raw | tag) if tag else posting
+                await upsert_job_from_source(session, tagged)
         postings += len(found)
     log.info("adzuna.ingested", queries=len(planned), failed=failed, postings=postings)
     return {"queries": len(planned), "failed": failed, "postings": postings}

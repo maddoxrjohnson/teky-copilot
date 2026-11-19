@@ -2,10 +2,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.db.models import Application, Event, Job
+from teky.db.models import Application, Event, Job, JobSourceRecord
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import AtsProvider, EntityType
 from teky.services import practice
@@ -483,3 +483,71 @@ async def test_an_after_fix_recheck_still_keeps_to_four_an_hour_on_a_host(
     assert [r.application_id for r in ran] == [first.id]
     after_fix = await db.scalars(select(Event.entity_id).where(Event.kind == "practice_after_fix"))
     assert after_fix.all() == [first.id]
+
+
+async def quinn_type(db: AsyncSession, job: Job) -> Job:
+    await db.execute(
+        update(JobSourceRecord)
+        .where(JobSourceRecord.job_id == job.id)
+        .values(raw={"practice_pool": practice.QUINN_POOL})
+    )
+    return job
+
+
+async def pools_of(db: AsyncSession, maddox: int, quinn: int) -> None:
+    for i in range(maddox):
+        await job_at(db, f"https://careers.dev{i}.com/jobs/1", company=f"Dev {i}")
+    for i in range(quinn):
+        job = await job_at(db, f"https://ba{i}.wd1.myworkdayjobs.com/x/job/1", company=f"Ba {i}")
+        await quinn_type(db, job)
+
+
+async def test_about_three_in_ten_picks_are_quinn_type(db: AsyncSession) -> None:
+    await pools_of(db, maddox=10, quinn=10)
+
+    picked = await practice.pick(db, 10, now=NOW)
+
+    assert sorted(p.pool for p in picked.picks).count(practice.QUINN_POOL) == 3
+    assert all(
+        p.host.endswith("myworkdayjobs.com") for p in picked.picks if p.pool == practice.QUINN_POOL
+    )
+
+
+async def test_picks_one_at_a_time_still_reach_the_quinn_type_share(db: AsyncSession) -> None:
+    await pools_of(db, maddox=10, quinn=10)
+
+    pools = [(await practice.pick(db, 1, now=NOW)).picks[0].pool for _ in range(10)]
+
+    assert pools.count(practice.QUINN_POOL) == 3
+    assert pools[0] == "maddox"
+
+
+async def test_either_pool_fills_in_when_the_other_has_no_job_left(db: AsyncSession) -> None:
+    await pools_of(db, maddox=0, quinn=3)
+
+    picked = await practice.pick(db, 3, now=NOW)
+
+    assert [p.pool for p in picked.picks] == [practice.QUINN_POOL] * 3
+
+
+async def test_a_pick_keeps_its_pool_when_the_jobs_tag_changes_later(db: AsyncSession) -> None:
+    await pools_of(db, maddox=10, quinn=10)
+    first = [(await practice.pick(db, 1, now=NOW)).picks[0] for _ in range(2)]
+    assert [p.pool for p in first] == ["maddox", practice.QUINN_POOL]
+    # Maddox's own query saw the Quinn-type job again and its tag went.
+    await db.execute(update(JobSourceRecord).values(raw={}))
+    await pools_of(db, maddox=0, quinn=10)
+
+    # Still one Quinn-type pick of two, so the next three are Maddox-type, then one Quinn-type.
+    pools = [(await practice.pick(db, 1, now=NOW)).picks[0].pool for _ in range(3)]
+
+    assert pools == ["maddox", "maddox", practice.QUINN_POOL]
+
+
+async def test_one_company_is_picked_once_a_day_across_both_pools(db: AsyncSession) -> None:
+    await job_at(db, "https://careers.acme.com/jobs/1", company="Acme")
+    await quinn_type(db, await job_at(db, "https://acme.wd1.myworkdayjobs.com/x/1", company="Acme"))
+
+    picked = await practice.pick(db, 2, now=NOW)
+
+    assert len(picked.picks) == 1
