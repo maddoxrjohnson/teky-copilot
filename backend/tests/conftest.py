@@ -1,6 +1,8 @@
 import asyncio
+import functools
 import os
 import shutil
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -20,15 +22,15 @@ from teky.http import create_http_client
 from teky.llm.fake import FakeLLM
 from tests.database import alembic_config, recreate_database
 from tests.fakes import FakeQueue
+from tests.lanes import TEST_LOCK, acquire_test_lock, database_name
 
 
 @pytest.fixture(scope="session")
 def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
     base = Settings(env="test", _env_file=None)  # type: ignore[call-arg]
     url = make_url(str(base.database_url))
-    # Each xdist worker gets its own database; the name keeps the _test ending demo seeding wants.
-    worker = os.environ.get("PYTEST_XDIST_WORKER")
-    name = f"{url.database}_{worker}_test" if worker else f"{url.database}_test"
+    # Each worktree lane and each xdist worker gets its own database.
+    name = database_name(str(url.database), REPO_ROOT, os.environ.get("PYTEST_XDIST_WORKER"))
     test_url = url.set(database=name)
     # Copies of the examples, so no test reads or overwrites the real profile.yaml.
     files = tmp_path_factory.mktemp("files")
@@ -156,6 +158,24 @@ def public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
         return ["93.184.216.34"]
 
     monkeypatch.setattr("teky.http.resolve", resolve)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # One local test run at a time across all lanes (WSL memory). xdist workers run under their
+    # controller's lock, and ci-local.sh takes it for its whole run.
+    if os.environ.get("PYTEST_XDIST_WORKER") or os.environ.get("TEKY_TEST_LOCK_HELD"):
+        return
+    say = functools.partial(print, file=sys.stderr, flush=True)
+    config.stash[_lock_fd] = acquire_test_lock(TEST_LOCK, say)
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    fd = config.stash.get(_lock_fd, None)
+    if fd is not None:
+        os.close(fd)
+
+
+_lock_fd = pytest.StashKey[int]()
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

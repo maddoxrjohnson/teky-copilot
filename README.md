@@ -378,7 +378,9 @@ default the working tree and commits since `origin/main` (or pass a range such a
 prints its plan first and exits nonzero if any check fails. Postgres has to be running, and the
 backend tests use `<name>_test`, derived from `TEKY_DATABASE_URL` in `.env` with the database
 renamed to `teky_fix` (set `TEKY_CI_DB` for another name). A worktree uses the main checkout's
-`.env`.
+`.env`; one at `.claude/worktrees/<name>` adds the name to its test and e2e databases, so
+parallel checkouts never share one. Only one test run goes at a time on a machine: `ci-local.sh`
+and plain `pytest` both wait on `~/.cache/teky/test.lock` and say who holds it.
 
 ```sh
 scripts/ci-local.sh --plan     # what would run, and why

@@ -194,6 +194,24 @@ for s in "${skipped[@]}"; do echo "  skipped        $s"; done
 [[ $mode == full ]] && echo "  not run        CodeQL (needs GitHub; run the codeql workflow by hand)"
 ((plan_only)) && exit 0
 
+# One local test run at a time across the checkout and every lane worktree (WSL memory). A pytest
+# run on its own takes the same lock in conftest.py; under this script it sees the variable.
+test_lock=$HOME/.cache/teky/test.lock
+mkdir -p "${test_lock%/*}"
+exec 9<>"$test_lock"
+if ! flock -n 9; then
+  echo "waiting for the local test lock ($test_lock), held by $(cat "$test_lock")"
+  flock 9
+fi
+printf 'pid %s in %s since %s: ci-local.sh %s\n' "$$" "$root" "$(date +%T)" "$*" >"$test_lock"
+export TEKY_TEST_LOCK_HELD=1
+
+# A lane worktree (.claude/worktrees/<lane>) gets its own e2e databases; pytest names its own.
+lane=""
+if [[ $(basename "$(dirname "$root")") == worktrees && $(basename "$(dirname "$(dirname "$root")")") == .claude ]]; then
+  lane=$(basename "$root" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/_/g; s/^_+|_+$//g')
+fi
+
 failed=()
 summary=()
 step() {
@@ -202,7 +220,8 @@ step() {
   echo
   echo "==> $name"
   local start=$SECONDS
-  "$@"
+  # Steps don't inherit the lock, so a server one leaves running can't hold it.
+  "$@" 9>&-
   local status=$?
   local took=$((SECONDS - start))
   if ((status == 0)); then
@@ -268,7 +287,7 @@ e2e_run() {
   base=$(db_base) || return 1
   (
     cd "$1" || exit 1
-    export E2E_DATABASE_URL="$base/$2"
+    export E2E_DATABASE_URL="$base/$2${lane:+_$lane}"
     export LD_LIBRARY_PATH="$HOME/.cache/teky-libs/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     pnpm e2e
   )
