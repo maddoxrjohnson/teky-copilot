@@ -365,11 +365,10 @@ Tests use fakes for the LLM and Gmail, `respx` for HTTP, and fixture pages for A
 Browser tests drive a real Chromium and resume tests compile real LaTeX; both skip when the tool is
 missing, and `TEKY_REQUIRE_BROWSER=1` turns a missing browser into a failure, as in CI.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs a hygiene job (gitleaks plus a
-check for local-only files), the backend suite against Postgres with a migration drift check, the
-web and extension checks, both Playwright suites, and the Docker image builds. Separate workflows
-run `pip-audit` and `pnpm audit` and CodeQL. The workflows only start by hand (`workflow_dispatch`);
-the same checks run locally.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on a self-hosted runner, never on
+GitHub's paid machines. Every push to `main` or a `queue/` branch runs `scripts/ci-local.sh` on the
+pushed commits; a nightly run, or one started by hand, runs `--full`. CodeQL and the standalone
+`pip-audit`/`pnpm audit` workflows start only by hand.
 
 ### Local CI
 
