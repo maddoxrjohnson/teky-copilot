@@ -29,6 +29,10 @@ corepack enable --install-directory "$HOME/.local/bin"
 
 command -v tectonic >/dev/null || "$(dirname "$0")/install-tectonic.sh"
 
+# The VM's clock drifts, and systemd-timesyncd corrects it in backward jumps that break tests
+# comparing two timestamps; chrony slews it instead.
+dpkg -s chrony >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chrony
+
 # Chromium's system libraries; the browsers themselves are fetched by each run's lockfile version.
 sudo env PATH="$PATH" npx -y playwright@1 install-deps chromium >/dev/null
 
