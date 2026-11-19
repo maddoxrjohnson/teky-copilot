@@ -9,7 +9,9 @@ import string
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal
 
+import structlog
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -18,6 +20,8 @@ from teky.apply.adapters.workday import Login
 from teky.db.models import AtsAccount
 from teky.domain.enums import AtsProvider
 from teky.ingest.tokens import TokenCipher
+
+log = structlog.get_logger()
 
 PASSWORD_LENGTH = 24
 # Workday's own rules want an upper, a lower, a digit and a special character; these specials
@@ -91,6 +95,80 @@ async def reveal_password(
         select(AtsAccount.encrypted_password).where(AtsAccount.id == account_id)
     )
     return None if blob is None else cipher.decrypt(blob)
+
+
+SyncResult = Literal["created", "updated", "kept", "conflict"]
+
+
+def _later(a: datetime | None, b: datetime | None) -> datetime | None:
+    return max(a, b) if a and b else a or b
+
+
+def _earlier(a: datetime | None, b: datetime | None) -> datetime | None:
+    return min(a, b) if a and b else a or b
+
+
+async def sync_account(
+    session: AsyncSession,
+    cipher: TokenCipher,
+    *,
+    tenant: str,
+    provider: AtsProvider,
+    email: str,
+    password: str,
+    verified_at: datetime | None,
+    last_used_at: datetime | None,
+    created_at: datetime | None = None,
+) -> tuple[SyncResult, AtsAccount]:
+    """Merges an account another Teky install holds for the tenant. Rows are never deleted."""
+    # The confirmation email is looked for from created_at on, so it keeps the harness's
+    # earlier time, but never a future one.
+    now = datetime.now(UTC)
+    made = min(created_at, now) if created_at else now
+    created = await session.scalar(
+        insert(AtsAccount)
+        .values(
+            tenant=tenant,
+            provider=provider,
+            email=email,
+            encrypted_password=cipher.encrypt(password),
+            verified_at=verified_at,
+            last_used_at=last_used_at,
+            created_at=made,
+        )
+        .on_conflict_do_nothing(index_elements=[AtsAccount.tenant])
+        .returning(AtsAccount.id)
+    )
+    account = (
+        await session.execute(
+            select(AtsAccount)
+            .where(AtsAccount.tenant == tenant)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    if created is not None:
+        return "created", account
+    if account.email == email and cipher.decrypt(account.encrypted_password) == password:
+        # Verified is set once, and shown as the day it happened.
+        verified = _earlier(account.verified_at, verified_at)
+        used = _later(account.last_used_at, last_used_at)
+        if (verified, used) == (account.verified_at, account.last_used_at):
+            return "kept", account
+        account.verified_at, account.last_used_at = verified, used
+        await session.flush()
+        return "updated", account
+    # get_or_create writes a row before the ATS account exists, so an unverified row may be an
+    # account that was never made; a verified one is the only kind known to sign in.
+    if verified_at is not None and account.verified_at is None:
+        account.email = email
+        account.encrypted_password = cipher.encrypt(password)
+        account.verified_at, account.last_used_at = verified_at, last_used_at
+        account.created_at = made
+        await session.flush()
+        log.info("harness.account_replaced", tenant=tenant)
+        return "updated", account
+    return "conflict", account
 
 
 @dataclass(frozen=True, slots=True)

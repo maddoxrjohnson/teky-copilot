@@ -1407,6 +1407,41 @@ export interface paths {
     patch: operations["set_watched_api_watchlist__company_id__patch"];
     trace?: never;
   };
+  "/api/harness/accounts": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Accounts */
+    get: operations["get_accounts_api_harness_accounts_get"];
+    put?: never;
+    /** Post Account */
+    post: operations["post_account_api_harness_accounts_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/harness/answers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Answers */
+    get: operations["get_answers_api_harness_answers_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2416,6 +2451,67 @@ export interface components {
       application_id: string;
       /** Queued */
       queued: boolean;
+    };
+    /** HarnessAccountIn */
+    HarnessAccountIn: {
+      /** Tenant */
+      tenant: string;
+      provider: components["schemas"]["AtsProvider"];
+      /** Email */
+      email: string;
+      /** Password */
+      password: string;
+      /** Verified At */
+      verified_at?: string | null;
+      /** Last Used At */
+      last_used_at?: string | null;
+      /** Created At */
+      created_at?: string | null;
+    };
+    /** HarnessAccountOut */
+    HarnessAccountOut: {
+      /** Tenant */
+      tenant: string;
+      provider: components["schemas"]["AtsProvider"];
+      /** Email */
+      email: string;
+      /** Verified At */
+      verified_at: string | null;
+      /** Last Used At */
+      last_used_at: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Password */
+      password: string;
+    };
+    /** HarnessAccountState */
+    HarnessAccountState: {
+      /** Tenant */
+      tenant: string;
+      provider: components["schemas"]["AtsProvider"];
+      /** Email */
+      email: string;
+      /** Verified At */
+      verified_at: string | null;
+      /** Last Used At */
+      last_used_at: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+    };
+    /** HarnessSyncOut */
+    HarnessSyncOut: {
+      /**
+       * Result
+       * @enum {string}
+       */
+      result: "created" | "updated" | "kept" | "conflict";
+      account: components["schemas"]["HarnessAccountState"];
     };
     /** Health */
     Health: {
@@ -8935,6 +9031,151 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["WatchlistRow"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_accounts_api_harness_accounts_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HarnessAccountOut"][];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  post_account_api_harness_accounts_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HarnessAccountIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HarnessSyncOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_answers_api_harness_answers_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BankAnswer-Output"][];
         };
       };
       /** @description Not Found */

@@ -135,6 +135,7 @@ def create_app(
             team_domain=settings.access_team_domain,
             audiences=settings.access_audiences,
             client_id=settings.access_client_id,
+            harness_client_id=settings.access_harness_client_id,
         )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS + settings.allowed_hosts)
     app.add_middleware(SecurityHeaders, web_origin=settings.web_origin)

@@ -22,6 +22,7 @@ TEAM = "myteam.cloudflareaccess.com"
 CERTS = f"https://{TEAM}/cdn-cgi/access/certs"
 AUD = "main-app-aud"
 CLIENT_ID = "test-service-token.access"
+HARNESS_ID = "test-harness-token.access"
 
 
 def _key() -> rsa.RSAPrivateKey:
@@ -69,6 +70,7 @@ def api_settings(settings: Settings) -> Settings:
             "access_team_domain": TEAM,
             "access_audiences": ["other-aud", AUD],
             "access_client_id": CLIENT_ID,
+            "access_harness_client_id": HARNESS_ID,
         }
     )
 
@@ -317,6 +319,32 @@ class TestOn:
         assert resp.status_code == 403
         assert refusals(logs) == ["unknown service token"]
 
+    async def test_the_harness_token_reaches_harness_routes(
+        self, client: httpx.AsyncClient, certs: respx.Route, logs: structlog.testing.CapturingLogger
+    ) -> None:
+        resp = await client.get("/api/harness/answers", headers=access(service_token(HARNESS_ID)))
+        assert resp.status_code == 200
+        assert refusals(logs) == []
+
+    @pytest.mark.parametrize("path", ["/api/copilot/me", "/api/settings", "/api/harnessed"])
+    async def test_the_harness_token_cannot_reach_other_routes(
+        self,
+        client: httpx.AsyncClient,
+        certs: respx.Route,
+        logs: structlog.testing.CapturingLogger,
+        path: str,
+    ) -> None:
+        resp = await client.get(path, headers=access(service_token(HARNESS_ID)))
+        assert resp.status_code == 403
+        assert refusals(logs) == ["service token outside the harness's routes"]
+
+    async def test_the_extension_token_cannot_reach_harness_routes(
+        self, client: httpx.AsyncClient, certs: respx.Route, logs: structlog.testing.CapturingLogger
+    ) -> None:
+        resp = await client.get("/api/harness/accounts", headers=access(service_token()))
+        assert resp.status_code == 403
+        assert refusals(logs) == ["service token outside the extension's routes"]
+
     async def test_a_rotated_key_is_fetched(
         self, client: httpx.AsyncClient, certs: respx.Route, clock: Clock
     ) -> None:
@@ -392,3 +420,22 @@ class TestOn:
         certs.respond(200, json=jwks(("k1", KEY)))
         assert (await client.get("/api/settings", headers=access(token()))).status_code == 200
         assert certs.call_count == 2
+
+
+class TestNoHarnessToken:
+    @pytest.fixture
+    def api_settings(self, settings: Settings) -> Settings:
+        return settings.model_copy(
+            update={
+                "access_team_domain": TEAM,
+                "access_audiences": [AUD],
+                "access_client_id": CLIENT_ID,
+            }
+        )
+
+    async def test_the_harness_token_is_refused_when_unset(
+        self, client: httpx.AsyncClient, certs: respx.Route, logs: structlog.testing.CapturingLogger
+    ) -> None:
+        resp = await client.get("/api/harness/answers", headers=access(service_token(HARNESS_ID)))
+        assert resp.status_code == 403
+        assert refusals(logs) == ["unknown service token"]

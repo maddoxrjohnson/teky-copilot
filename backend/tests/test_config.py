@@ -107,3 +107,13 @@ def test_requiring_access_with_its_settings_starts() -> None:
         access_audiences=["a"],
     )
     assert settings.access_check
+
+
+def test_the_harness_cannot_share_the_extensions_service_token() -> None:
+    with pytest.raises(ValueError, match="TEKY_ACCESS_HARNESS_CLIENT_ID"):
+        _settings(access_client_id="t.access", access_harness_client_id="t.access")
+
+
+def test_the_harness_has_its_own_service_token() -> None:
+    settings = _settings(access_client_id="t.access", access_harness_client_id="h.access")
+    assert settings.access_harness_client_id == "h.access"

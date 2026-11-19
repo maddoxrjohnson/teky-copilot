@@ -9,6 +9,7 @@ from teky.api.routes import (
     copilot,
     events,
     gmail,
+    harness,
     ingest,
     jobs,
     onboarding,
@@ -40,5 +41,6 @@ for module in (
     copilot,
     analytics,
     watchlist,
+    harness,
 ):
     api_router.include_router(module.router)

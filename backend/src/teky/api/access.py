@@ -9,7 +9,7 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from teky.api.security import is_extension_route
+from teky.api.security import is_extension_route, is_harness_route
 
 log = structlog.get_logger()
 
@@ -46,6 +46,7 @@ class AccessGuard:
         team_domain: str,
         audiences: list[str],
         client_id: str | None,
+        harness_client_id: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.app = app
@@ -53,6 +54,7 @@ class AccessGuard:
         self.certs_url = f"{self.issuer}/cdn-cgi/access/certs"
         self.audiences = audiences
         self.client_id = client_id
+        self.harness_client_id = harness_client_id
         self.transport = transport
         self.keys: dict[str, Any] = {}
         self.fetched_at: float | None = None
@@ -111,12 +113,15 @@ class AccessGuard:
         email = claims.get("email")
         if isinstance(email, str) and email:
             return None
-        # A service token: the extension's, and only on the extension's own routes.
-        if not self.client_id or claims.get("common_name") != self.client_id:
+        # A service token: the extension's or the harness's, each only on its own routes.
+        common_name = claims.get("common_name")
+        if self.client_id and common_name == self.client_id:
+            allowed, whose = is_extension_route(path), "extension"
+        elif self.harness_client_id and common_name == self.harness_client_id:
+            allowed, whose = is_harness_route(path), "harness"
+        else:
             return "unknown service token"
-        if not is_extension_route(path):
-            return "service token outside the extension's routes"
-        return None
+        return None if allowed else f"service token outside the {whose}'s routes"
 
     async def _claims(self, token: str | None) -> dict[str, Any]:
         if not token:

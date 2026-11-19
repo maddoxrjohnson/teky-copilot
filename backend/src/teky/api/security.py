@@ -22,6 +22,11 @@ def is_extension_route(path: str) -> bool:
     return path.startswith("/api/copilot/") and not path.startswith(DASHBOARD_ONLY)
 
 
+def is_harness_route(path: str) -> bool:
+    """The routes the practice harness's service token may call, and no others."""
+    return path == "/api/harness" or path.startswith("/api/harness/")
+
+
 class SecurityHeaders:
     """Headers for every response. JSON and PDFs only, so nothing needs sniffing, and only
     the dashboard may frame them (it shows the resume PDF in an iframe)."""

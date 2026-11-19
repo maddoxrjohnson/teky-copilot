@@ -127,6 +127,13 @@ for p in /api/copilot/me /api/copilot/pairings /api/copilot/waiting /api/setting
 done
 ```
 
+A practice harness (another Teky install that syncs ATS accounts and saved answers with this
+one) needs a service token of its own; skip this without one. Make the token, then a third Access
+app, **Teky harness**, on `<host>/api/harness` with a single Service Auth policy accepting only
+that token. Add its AUD tag to `TEKY_ACCESS_AUDIENCES` and the token's client id to
+`TEKY_ACCESS_HARNESS_CLIENT_ID`. The API refuses that token everywhere outside `/api/harness`,
+and the extension's token there.
+
 ## 5. Google OAuth client
 
 In Google Cloud Console, in a project with the Gmail API enabled:

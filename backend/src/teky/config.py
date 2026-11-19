@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     # hosted Teky; both go into the extension's connection code.
     access_client_id: str | None = None
     access_client_secret: SecretStr | None = None
+    # A second service token, for a practice harness syncing with a hosted Teky. It may reach
+    # only /api/harness; unset, nothing can.
+    access_harness_client_id: str | None = None
     # With both set, every request but /health needs a valid Access token, so a gap in the Access
     # apps can't leave the API open. The team's own host, like myteam.cloudflareaccess.com, and
     # the AUD tag of each Access app for this hostname.
@@ -214,6 +217,13 @@ class Settings(BaseSettings):
         if self.access_required and not self.access_check:
             raise ValueError(
                 "TEKY_ACCESS_REQUIRED needs TEKY_ACCESS_TEAM_DOMAIN and TEKY_ACCESS_AUDIENCES"
+            )
+        if self.access_harness_client_id and (
+            self.access_harness_client_id == self.access_client_id
+        ):
+            raise ValueError(
+                "TEKY_ACCESS_HARNESS_CLIENT_ID must be its own service token, not the "
+                "extension's TEKY_ACCESS_CLIENT_ID"
             )
         return self
 
