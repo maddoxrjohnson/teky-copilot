@@ -5,29 +5,52 @@ name: ci
 # and builds; the nightly run and a manual run do everything.
 on:
   push:
-    branches: [main]
+    # queue/* branches carry the sha scripts/land.sh is about to put on main.
+    branches: [main, "queue/**"]
   schedule:
     - cron: "0 7 * * *"
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
+  # A newer push to the same queue branch replaces an interrupted landing's run.
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   checks:
+    if: ${{ !github.event.deleted }}
     runs-on: [self-hosted, teky]
     timeout-minutes: 120
     steps:
+      # A sha that landed through the queue already passed on its queue/ branch.
+      - name: Passed in the merge queue
+        id: queue
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" |
+            python3 -c 'import json, sys; print(json.load(sys.stdin)["total_count"])') || count=0
+          if [[ $count -gt 0 ]]; then
+            echo "CI already passed on $GITHUB_SHA in the merge queue"
+            echo "passed=true" >>"$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v5
+        if: steps.queue.outputs.passed != 'true'
         with:
           fetch-depth: 0
-      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - if: steps.queue.outputs.passed != 'true'
+        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       # The containers from ci-runner-setup.sh; ci-local.sh reads the database URL from .env.
-      - run: cp .env.example .env
+      - if: steps.queue.outputs.passed != 'true'
+        run: cp .env.example .env
       - name: Browsers for this lockfile
+        if: steps.queue.outputs.passed != 'true'
         run: |
           (cd backend && uv sync --frozen --quiet && uv run --frozen playwright install chromium)
           for dir in web extension; do
@@ -35,12 +58,15 @@ jobs:
               pnpm exec playwright install chromium)
           done
       - name: ci-local
+        if: steps.queue.outputs.passed != 'true'
         env:
           BEFORE: ${{ github.event.before }}
           # The VM has 5 CPUs and 5 GB; each worker runs its own Chromium.
           TEKY_TEST_WORKERS: "3"
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/queue/* ]]; then
+            scripts/ci-local.sh "$(git merge-base origin/main "$GITHUB_SHA")..$GITHUB_SHA"
+          elif [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
             scripts/ci-local.sh "$BEFORE..$GITHUB_SHA"
           else
             scripts/ci-local.sh --full

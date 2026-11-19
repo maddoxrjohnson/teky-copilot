@@ -38,6 +38,18 @@ root=$(git rev-parse --show-toplevel)
 cd "$root" || exit 2
 export PATH="$HOME/.local/bin:$PATH"
 
+# scripts/land.sh has CI test the exact sha before main moves to it; the hook needn't redo that.
+ci_passed() {
+  local n
+  n=$(timeout 20 gh api "repos/{owner}/{repo}/actions/workflows/ci.yml/runs?head_sha=$1&status=success&per_page=1" \
+    --jq .total_count 2>/dev/null) || return 1
+  [[ $n =~ ^[0-9]+$ ]] && ((n > 0))
+}
+if [[ $mode == fast && -z "$range" && -n "${PRE_COMMIT_TO_REF:-}" ]] && ci_passed "$PRE_COMMIT_TO_REF"; then
+  echo "ci-local: CI already passed on ${PRE_COMMIT_TO_REF:0:12}; nothing to rerun"
+  exit 0
+fi
+
 # The two ends the change is measured between; an empty new_ref is the working tree.
 if [[ -n "$range" ]]; then
   files=$(git diff --name-only "$range") || exit 2
@@ -118,6 +130,7 @@ while IFS= read -r f; do
     extension/*) note extension "$f"; note images "$f" ;;
     scripts/check-openapi.sh) note openapi "$f" ;;
     scripts/e2e-api.sh) note e2e "$f" ;;
+    scripts/land.sh | scripts/test-land.sh) note land "$f" ;;
     compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh) note images "$f" ;;
   esac
 done <<<"$files"
@@ -125,7 +138,7 @@ done <<<"$files"
 [[ -n "${why[backend_full]:-}" ]] && tests=()
 
 if [[ $mode == full ]]; then
-  for job in backend_lint openapi backend_full web extension e2e audit_python audit_node images; do
+  for job in backend_lint openapi backend_full web extension e2e audit_python audit_node land images; do
     note "$job" "--full"
   done
   tests=()
@@ -189,6 +202,7 @@ fi
 [[ -n "${why[e2e]:-}" ]] && echo "  e2e            web and extension Playwright suites  <- ${why[e2e]}"
 [[ -n "${why[audit_python]:-}" ]] && echo "  audit          pip-audit on backend/uv.lock  <- ${why[audit_python]}"
 [[ -n "${why[audit_node]:-}" ]] && echo "  audit          pnpm audit --audit-level high  <- ${why[audit_node]}"
+[[ -n "${why[land]:-}" ]] && echo "  land           scripts/test-land.sh  <- ${why[land]}"
 [[ -n "${why[images]:-}" ]] && echo "  images         compose.prod.yaml config, docker build backend and web, image file check, backup round trip, auto-update, promote-live  <- ${why[images]}"
 for s in "${skipped[@]}"; do echo "  skipped        $s"; done
 [[ $mode == full ]] && echo "  not run        CodeQL (needs GitHub; run the codeql workflow by hand)"
@@ -347,6 +361,7 @@ if [[ -n "${why[e2e]:-}" ]]; then
   step "extension: e2e" e2e_run extension teky_extension_e2e
 fi
 
+[[ -n "${why[land]:-}" ]] && step "land: merge queue" scripts/test-land.sh
 [[ -n "${why[audit_python]:-}" ]] && step "audit: pip-audit" pip_audit
 if [[ -n "${why[audit_node]:-}" ]]; then
   step "audit: web" in_dir web pnpm audit --audit-level high

@@ -397,6 +397,15 @@ for `--full`. CodeQL has no local equivalent.
 `pre-commit install` also installs a pre-push hook that runs `--fast` on the commits being pushed.
 In an emergency, `git push --no-verify` skips it. Run `--full` before merging to `main`.
 
+### Landing on main
+
+[`scripts/land.sh`](scripts/land.sh) is the merge queue. From a worktree branch (or `main` with
+local commits) it takes a machine-wide push lock, rebases on `origin/main`, pushes the result to
+`queue/<branch>` and waits for the self-hosted runner to pass CI on that exact sha. Only then does
+it fast-forward `main` and delete the queue branch. A conflict, a failed run or `main` moving
+outside the queue leaves `main` alone. CI skips the push to `main` that follows, and so does the
+pre-push hook, because both see a successful run for that sha.
+
 ## Project layout
 
 ```text
