@@ -139,7 +139,7 @@ async def open_gmail(
     cipher = TokenCipher(settings)
     async with sessionmaker() as session:
         credentials = await load_credentials(session, cipher)
-    gmail = GmailClient(credentials)
+    gmail = GmailClient(credentials, read_only=settings.gmail_readonly)
     try:
         yield gmail
     finally:

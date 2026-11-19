@@ -30,9 +30,10 @@ from teky.ingest.tokens import TokenCipher, load_token, save_token
 log = structlog.get_logger()
 
 PROVIDER = "gmail"
+READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 # readonly reads alerts and outreach threads; send is for notifications and approved outreach.
-SCOPES = ("https://www.googleapis.com/auth/gmail.readonly", SEND_SCOPE)
+SCOPES = (READ_SCOPE, SEND_SCOPE)
 # What reply tracking reads of each message in a thread; bodies are never fetched.
 THREAD_HEADERS = (
     "From",
@@ -159,6 +160,10 @@ def alert_query(settings: Settings) -> str:
     return f"label:{label} newer_than:{settings.gmail_lookback_days}d"
 
 
+def requested_scopes(settings: Settings) -> list[str]:
+    return [READ_SCOPE] if settings.gmail_readonly else list(SCOPES)
+
+
 def run_consent_flow(settings: Settings) -> Credentials:
     secrets = settings.google_client_secrets
     if not secrets.is_file():
@@ -166,7 +171,9 @@ def run_consent_flow(settings: Settings) -> Credentials:
             f"no OAuth client at {secrets}; create a Desktop app OAuth client in Google Cloud "
             "Console, download its JSON there, or point TEKY_GOOGLE_CLIENT_SECRETS at it"
         )
-    flow = InstalledAppFlow.from_client_secrets_file(str(secrets), scopes=list(SCOPES))
+    flow = InstalledAppFlow.from_client_secrets_file(
+        str(secrets), scopes=requested_scopes(settings)
+    )
     # Google leaves out the refresh token when an app it already trusts asks again, unless the
     # consent screen is forced; without one the worker loses access within the hour.
     credentials: Credentials = flow.run_local_server(
@@ -215,7 +222,10 @@ def web_flow(settings: Settings, *, code_verifier: str | None = None) -> Flow:
         raise GmailAuthError(f"{secrets} is missing parts of the OAuth client; {create}")
     try:
         flow: Flow = Flow.from_client_config(
-            config, scopes=list(SCOPES), redirect_uri=redirect, code_verifier=code_verifier
+            config,
+            scopes=requested_scopes(settings),
+            redirect_uri=redirect,
+            code_verifier=code_verifier,
         )
     except ValueError as exc:
         raise GmailAuthError(f"{secrets} is missing parts of the OAuth client; {create}") from exc
@@ -288,8 +298,10 @@ class GmailClient:
         service: Any | None = None,
         pacer: Pacer | None = None,
         sleep: Sleep = asyncio.sleep,
+        read_only: bool = False,
     ) -> None:
         self.credentials = credentials
+        self.read_only = read_only
         self._pacer = pacer or Pacer(sleep=sleep)
         self._sleep = sleep
         self._issued_token = credentials.token
@@ -330,6 +342,10 @@ class GmailClient:
         return parse_rfc822(raw, gmail_id=message_id, received_at=received)
 
     async def send(self, message: EmailMessage, *, thread_id: str | None = None) -> SentMessage:
+        # Checked here and not only by scope: a token granted send before the setting was on
+        # would still be allowed to.
+        if self.read_only:
+            raise GmailAuthError("Gmail is read-only here (TEKY_GMAIL_READONLY); nothing is sent")
         body = {"raw": base64.urlsafe_b64encode(message.as_bytes()).decode()}
         if thread_id:
             body["threadId"] = thread_id

@@ -11,7 +11,7 @@ from teky.apply.profile import ProfileError, load_profile
 from teky.config import Settings
 from teky.ingest.gmail import PROVIDER, GmailAuthError, GmailClient
 from teky.ingest.service import open_gmail
-from teky.ingest.tokens import TokenStoreError, has_token
+from teky.ingest.tokens import TokenStoreError, stored_scopes
 
 log = structlog.get_logger()
 
@@ -70,8 +70,8 @@ async def open_notifier(
         yield LogNotifier()
         return
     async with sessionmaker() as session:
-        connected = settings.secret_key is not None and await has_token(session, PROVIDER)
-    if not connected:
+        scopes = await stored_scopes(session, PROVIDER)
+    if settings.secret_key is None or scopes is None or settings.gmail_readonly:
         yield LogNotifier()
         return
     to = recipient(settings)

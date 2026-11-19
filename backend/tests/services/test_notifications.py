@@ -13,7 +13,7 @@ from teky.config import Settings
 from teky.db.models import Notification
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import EntityType, NotificationKind, NotificationStatus
-from teky.ingest.gmail import PROVIDER
+from teky.ingest.gmail import PROVIDER, SCOPES
 from teky.ingest.tokens import TokenCipher, save_token
 from teky.services.events import record_event
 from teky.services.notifications import (
@@ -366,6 +366,21 @@ async def test_a_broken_gmail_connection_holds_notifications_back(
     )
     async with open_notifier(sessions, nobody) as notifier:
         assert notifier is None
+
+
+async def test_read_only_gmail_only_logs_notifications(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    keyed = settings.model_copy(
+        update={
+            "notify_email": "me@x.dev",
+            "secret_key": SecretStr("a long enough test key"),
+            "gmail_readonly": True,
+        }
+    )
+    await save_token(db, TokenCipher(keyed), PROVIDER, "{}", list(SCOPES))
+    async with open_notifier(sessions, keyed) as notifier:
+        assert isinstance(notifier, LogNotifier)
 
 
 async def test_the_log_stand_in_leaves_the_body_out(capsys: pytest.CaptureFixture[str]) -> None:

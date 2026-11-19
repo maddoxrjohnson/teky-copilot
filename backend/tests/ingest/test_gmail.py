@@ -1,4 +1,5 @@
 import base64
+import json
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
@@ -28,6 +29,7 @@ from teky.ingest.gmail import (
     load_credentials,
     run_consent_flow,
     save_credentials,
+    web_flow,
 )
 from teky.ingest.message import parse_rfc822
 from teky.ingest.service import open_gmail
@@ -164,6 +166,37 @@ def test_consent_is_forced_so_google_sends_a_refresh_token(
         run_consent_flow(settings.model_copy(update={"google_client_secrets": secrets}))
 
 
+def test_read_only_mode_asks_google_only_to_read(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, tmp_path: Path
+) -> None:
+    secrets = tmp_path / "client.json"
+    secrets.write_text("{}")
+    asked: list[list[str]] = []
+
+    def installed(_path: str, scopes: list[str]) -> FakeFlow:
+        asked.append(scopes)
+        return FakeFlow(credentials())
+
+    monkeypatch.setattr(InstalledAppFlow, "from_client_secrets_file", installed)
+    readonly = settings.model_copy(
+        update={"google_client_secrets": secrets, "gmail_readonly": True}
+    )
+    run_consent_flow(readonly)
+    run_consent_flow(readonly.model_copy(update={"gmail_readonly": False}))
+    assert asked == [[SCOPES[0]], list(SCOPES)]
+
+    web = tmp_path / "web.json"
+    client = {
+        "client_id": "id",
+        "client_secret": "s",
+        "auth_uri": "https://a",
+        "token_uri": "https://t",
+    }
+    web.write_text(json.dumps({"web": client}))
+    flow = web_flow(readonly.model_copy(update={"google_client_secrets": web}))
+    assert flow.oauth2session.scope == [SCOPES[0]]
+
+
 @pytest.mark.db
 async def test_a_stored_token_without_a_refresh_token_asks_for_consent(
     db: AsyncSession, settings: Settings
@@ -189,7 +222,8 @@ async def test_a_refreshed_token_is_saved_for_the_next_run(
         await save_credentials(session, cipher, credentials("stale"))
     service = FakeService(FakeMessages([], {}))
     monkeypatch.setattr(
-        "teky.ingest.service.GmailClient", lambda creds: GmailClient(creds, service=service)
+        "teky.ingest.service.GmailClient",
+        lambda creds, **kw: GmailClient(creds, service=service, **kw),
     )
 
     async with open_gmail(committed, keyed) as gmail:
@@ -199,6 +233,29 @@ async def test_a_refreshed_token_is_saved_for_the_next_run(
     async with committed() as session:
         loaded = await load_credentials(session, cipher)
     assert (loaded.token, loaded.refresh_token) == ("fresh", "refresh")
+
+
+@pytest.mark.db
+async def test_read_only_mode_never_sends_whatever_the_token_allows(
+    committed: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keyed = settings.model_copy(
+        update={"secret_key": SecretStr("a long enough test key"), "gmail_readonly": True}
+    )
+    async with committed() as session, session.begin():
+        await save_credentials(session, TokenCipher(keyed), credentials("access"))
+    service = ThreadService()
+    monkeypatch.setattr(
+        "teky.ingest.service.GmailClient",
+        lambda creds, **kw: GmailClient(creds, service=service, **kw),
+    )
+
+    async with open_gmail(committed, keyed) as gmail:
+        with pytest.raises(GmailAuthError, match="read-only"):
+            await gmail.send(EmailMessage())
+    assert service.fake.sent == []
 
 
 @pytest.mark.db
@@ -327,7 +384,8 @@ async def test_lapsed_access_is_recorded_once_and_stops_further_calls(
         await save_credentials(session, cipher, credentials())
     service = FakeService(RefusingMessages([], {}))
     monkeypatch.setattr(
-        "teky.ingest.service.GmailClient", lambda creds: GmailClient(creds, service=service)
+        "teky.ingest.service.GmailClient",
+        lambda creds, **kw: GmailClient(creds, service=service, **kw),
     )
 
     with structlog.testing.capture_logs() as logs:
@@ -364,7 +422,8 @@ async def test_a_refresh_keeps_the_consent_time(
         await session.execute(update(OAuthCredential).values(connected_at=consented))
     service = FakeService(FakeMessages([], {}))
     monkeypatch.setattr(
-        "teky.ingest.service.GmailClient", lambda creds: GmailClient(creds, service=service)
+        "teky.ingest.service.GmailClient",
+        lambda creds, **kw: GmailClient(creds, service=service, **kw),
     )
 
     async with open_gmail(committed, keyed) as gmail:

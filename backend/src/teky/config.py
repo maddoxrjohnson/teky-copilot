@@ -101,6 +101,9 @@ class Settings(BaseSettings):
     # Google expires refresh tokens this many days after consent while the OAuth app is in
     # Testing; 0 for an app published to production, whose tokens don't expire.
     gmail_token_ttl_days: int = Field(7, ge=0)
+    # For the practice harness: consent asks only to read (security codes, confirmation links),
+    # and notifications go to the log instead of mail.
+    gmail_readonly: bool = False
 
     http_timeout: float = 20.0
     http_max_retries: int = 3
