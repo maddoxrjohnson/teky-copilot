@@ -68,7 +68,12 @@ describe("what he's looking for", () => {
   it("keeps what it doesn't show when editing saved preferences", async () => {
     const original = makePreferences({
       timezone: "America/Denver",
-      discovery: { companies: ["Acme"], poll_boards: false, alert_emails: true },
+      discovery: {
+        companies: ["Acme"],
+        poll_boards: false,
+        alert_emails: true,
+        feeds: ["simplify_new_grad"],
+      },
     });
     const puts = serve(original);
     const { user, props } = renderStep();
@@ -85,7 +90,12 @@ describe("what he's looking for", () => {
         ...original,
         titles: ["Data Analyst"],
         resume_mode: "as_is",
-        discovery: { companies: ["Acme"], poll_boards: false, alert_emails: false },
+        discovery: {
+          companies: ["Acme"],
+          poll_boards: false,
+          alert_emails: false,
+          feeds: ["simplify_new_grad"],
+        },
       },
     ]);
   });

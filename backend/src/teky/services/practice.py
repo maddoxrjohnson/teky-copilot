@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import structlog
 from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
 
 from teky.apply.adapters.workday_sign_in import tenant_key
 from teky.db.models import Application, Company, Event, Job, in_flight
@@ -182,6 +183,7 @@ async def pick(session: AsyncSession, n: int, *, now: datetime, resume: bool = F
 
     rows = await session.execute(
         select(Job, Company.name)
+        .options(selectinload(Job.sources))
         .join(Company, Company.id == Job.company_id)
         .where(
             Job.closed_at.is_(None),

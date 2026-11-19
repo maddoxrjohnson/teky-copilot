@@ -39,6 +39,11 @@ def _first_sources() -> Select[uuid.UUID, JobSource, str]:
         ),
         (JobSourceRecord.source == JobSource.MANUAL, "manual"),
         (JobSourceRecord.source == JobSource.ADZUNA, "adzuna"),
+        # Each job list gets a row of its own.
+        (
+            JobSourceRecord.source == JobSource.AGGREGATOR,
+            func.concat("feed:", JobSourceRecord.raw["feed"].astext),
+        ),
         else_="alert",
     )
     return (

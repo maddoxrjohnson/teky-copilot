@@ -161,9 +161,10 @@ class AtsLinker:
             record_discovery(job.company, lookup.found, lookup.checked_at)
         # A board found through an aggregator's job is watched under that name, unless someone
         # already decided about the company.
-        if unclaimed and _only_from(job, JobSource.ADZUNA) and known_ats(job.company):
+        found_through = _found_only_through(job)
+        if unclaimed and found_through and known_ats(job.company):
             job.company.watched = True
-            job.company.watch_source = JobSource.ADZUNA.value
+            job.company.watch_source = found_through
         # Linked by someone else while the lookup ran, so what it found is already moot.
         if lookup.payload is None or job.ats_job_id is not None:
             return Linked.UNMATCHED, None
@@ -225,8 +226,13 @@ class AtsLinker:
             return match
 
 
-def _only_from(job: Job, source: JobSource) -> bool:
-    return bool(job.sources) and all(s.source is source for s in job.sources)
+# The watch_source a board found through each aggregator's jobs gets.
+_AGGREGATED = {JobSource.ADZUNA: "adzuna", JobSource.AGGREGATOR: "feed"}
+
+
+def _found_only_through(job: Job) -> str | None:
+    sources = {s.source for s in job.sources}
+    return _AGGREGATED.get(sources.pop()) if len(sources) == 1 else None
 
 
 def _guessed(job: Job) -> bool:

@@ -26,7 +26,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     connection_note_chars: 200,
     auto_suggest: true,
   },
-  discovery: { companies: [], poll_boards: true, alert_emails: true },
+  discovery: { companies: [], poll_boards: true, alert_emails: true, feeds: [] },
   timezone: "UTC",
   resume_mode: "tailored",
   fill_essay_drafts: false,

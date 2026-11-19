@@ -57,6 +57,16 @@ _ORACLE = re.compile(
 _WORKDAY_SITE = re.compile(
     r"(wd\d+)\.myworkdaysite\.com/(?:[a-z]{2}-[A-Z]{2}/)?recruiting/([a-z0-9-]+)/([A-Za-z0-9_-]+)"
 )
+_ATS_DOMAINS = {
+    AtsProvider.GREENHOUSE: ("greenhouse.io",),
+    AtsProvider.LEVER: ("lever.co",),
+    AtsProvider.ASHBY: ("ashbyhq.com",),
+    AtsProvider.SMARTRECRUITERS: ("smartrecruiters.com",),
+    AtsProvider.WORKDAY: ("myworkdayjobs.com", "myworkdaysite.com"),
+    AtsProvider.ICIMS: ("icims.com",),
+    AtsProvider.TALEO: ("taleo.net",),
+    AtsProvider.ORACLE: ("oraclecloud.com",),
+}
 # Path segments that show up after an ATS host without naming a board.
 _NOT_SLUGS = frozenset(
     {"embed", "js", "api", "v1", "static", "assets", "favicon.ico", "oauth", "login"}
@@ -69,6 +79,29 @@ def detect_embedded_ats(text: str) -> Found | None:
     # Boards embedded through JSON config arrive with escaped slashes.
     text = text.replace("\\/", "/")
     return _oracle_page(text) or _most_linked(text)
+
+
+def ats_board(url: str | None) -> Found | None:
+    """The board a link is on, when it's on an ATS Teky knows."""
+    try:
+        parts = httpx.URL(url or "")
+    except httpx.InvalidURL:
+        return None
+    host = parts.host.lower()
+    if parts.scheme not in ("http", "https") or not host or is_blocked_host(host):
+        return None
+    # A query or path can carry another site's address, so the board must be on the host
+    # itself. The path comes first; a sign-in link may carry its board only in the query.
+    for text in (f"{host}{parts.path}", str(parts)):
+        found = detect_embedded_ats(text)
+        domains = _ATS_DOMAINS.get(found[0], ()) if found else ()
+        if any(host == domain or host.endswith(f".{domain}") for domain in domains):
+            return found
+    return None
+
+
+def on_ats_host(url: str | None) -> bool:
+    return ats_board(url) is not None
 
 
 def _oracle_page(text: str) -> Found | None:

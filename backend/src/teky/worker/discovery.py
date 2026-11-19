@@ -2,7 +2,7 @@ import asyncio
 import random
 import uuid
 from contextlib import AsyncExitStack
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Any
 
@@ -16,7 +16,7 @@ from teky.ingest.service import open_gmail
 from teky.ingest.tokens import TokenStoreError
 from teky.preferences import PreferencesError, load_preferences
 from teky.resume.models import MasterResumeError, read_master
-from teky.services import board_polling, watchlist
+from teky.services import board_polling, feed_ingest, watchlist
 from teky.services.ingestion import (
     IngestionReport,
     RunStatus,
@@ -34,6 +34,8 @@ from teky.worker.base import (
 log = structlog.get_logger()
 
 POLL_TIMEOUT = 900
+# Two files of about 13 MB each, then a triage call and a board check per new job.
+FEED_TIMEOUT = 600
 # Every new board a search turns up is probed, at the polite request rate.
 SEARCH_TIMEOUT = 1800
 
@@ -147,6 +149,38 @@ async def poll_adzuna(ctx: dict[str, Any]) -> dict[str, int]:
         if not running:
             return {"skipped": 1}
         return await adzuna.ingest(ctx["sessionmaker"], ctx["http"], settings, prefs)
+
+
+async def poll_feeds(ctx: dict[str, Any]) -> dict[str, int]:
+    settings = ctx["settings"]
+    if settings.demo:
+        return {}
+    prefs = preferences(settings, "worker.feeds_not_configured")
+    if prefs is None or not prefs.discovery.feeds:
+        return {}
+    # New jobs wait unscored until the next ingest run, which links them to the company's ATS
+    # and scores them like an alert's.
+    async with scheduled_run(
+        ctx, "worker.poll_feeds_skipped", late_after=timedelta(minutes=30), key=Lock.POLL_FEEDS
+    ) as running:
+        if not running:
+            return {"skipped": 1}
+        deadline = monotonic() + FEED_TIMEOUT - 120
+        async with ctx["sessionmaker"]() as session:
+            results = await feed_ingest.run_feeds(
+                session,
+                ctx["http"],
+                ctx["llm"],
+                settings,
+                prefs,
+                now=datetime.now(UTC),
+                deadline=deadline,
+            )
+    return {
+        "feeds": len(results),
+        "failed": sum(r.error is not None for r in results),
+        "new": sum(r.new for r in results),
+    }
 
 
 async def rescore_job(ctx: dict[str, Any], job_id: str) -> dict[str, Any]:

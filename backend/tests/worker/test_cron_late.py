@@ -63,6 +63,7 @@ LATE = {
         timedelta(minutes=30), {"skipped": 1}, ["sync_preference_companies", "poll_due_boards"]
     ),
     "poll_adzuna": Late(timedelta(minutes=30), {"skipped": 1}, ["ingest"]),
+    "poll_feeds": Late(timedelta(minutes=30), {"skipped": 1}, ["run_feeds"]),
     "search_boards": Late(
         timedelta(days=6), {"skipped": 1}, ["known_boards", "find_boards", "watch_searched_boards"]
     ),
@@ -91,7 +92,7 @@ def ctx(
     settings: Settings, tmp_path: Path, committed: async_sessionmaker[AsyncSession]
 ) -> dict[str, Any]:
     prefs = tmp_path / "preferences.yaml"
-    prefs.write_text("titles: [Analyst]\n")
+    prefs.write_text("titles: [Analyst]\ndiscovery:\n  feeds: [simplify_new_grad]\n")
     ready = settings.model_copy(
         update={
             "preferences_path": prefs,
@@ -152,6 +153,7 @@ def worked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         (watchlist, "sync_preference_companies", None),
         (discovery_jobs.board_polling, "poll_due_boards", []),
         (discovery_jobs.adzuna, "ingest", {"new": 0}),
+        (discovery_jobs.feed_ingest, "run_feeds", []),
         (watchlist, "known_boards", set()),
         (watchlist, "find_boards", []),
         (watchlist, "watch_searched_boards", 0),

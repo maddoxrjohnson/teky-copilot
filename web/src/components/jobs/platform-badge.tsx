@@ -15,6 +15,7 @@ const labels: Record<Platform, string> = {
   smartrecruiters: "SmartRecruiters",
   manual: "Manual",
   adzuna: "Adzuna",
+  aggregator: "Job list",
   other: "Other ATS",
   icims: "iCIMS",
   successfactors: "SuccessFactors",

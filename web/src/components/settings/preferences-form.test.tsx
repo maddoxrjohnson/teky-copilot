@@ -50,7 +50,12 @@ describe("editing search preferences", () => {
         connection_note_chars: 150,
         auto_suggest: false,
       },
-      discovery: { companies: ["Acme"], poll_boards: false, alert_emails: true },
+      discovery: {
+        companies: ["Acme"],
+        poll_boards: false,
+        alert_emails: true,
+        feeds: ["simplify_new_grad"],
+      },
       resume_mode: "as_is",
     });
     const saved = servePreferences(original);
@@ -73,7 +78,12 @@ describe("editing search preferences", () => {
         ...original,
         titles: ["Data Engineer", "ML Engineer"],
         min_fit_score: 0.75,
-        discovery: { companies: ["Acme"], poll_boards: false, alert_emails: false },
+        discovery: {
+          companies: ["Acme"],
+          poll_boards: false,
+          alert_emails: false,
+          feeds: ["simplify_new_grad"],
+        },
       },
     ]);
     expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
@@ -252,7 +262,7 @@ describe("editing search preferences", () => {
           connection_note_chars: 200,
           auto_suggest: true,
         },
-        discovery: { companies: [], poll_boards: true, alert_emails: true },
+        discovery: { companies: [], poll_boards: true, alert_emails: true, feeds: [] },
         timezone: "UTC",
         resume_mode: "tailored",
         fill_essay_drafts: false,

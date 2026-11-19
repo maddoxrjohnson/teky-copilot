@@ -211,6 +211,62 @@ async def test_downgrade_closes_jobs_only_adzuna_links_to(settings: Settings) ->
         await drop_database(scratch)
 
 
+async def test_feeds_downgrade_closes_jobs_only_a_feed_links_to(settings: Settings) -> None:
+    url = make_url(str(settings.database_url))
+    scratch = url.set(database=f"{url.database}_migrations").render_as_string(hide_password=False)
+    config = alembic_config(scratch)
+    await recreate_database(scratch)
+    engine = create_engine(scratch)
+    link = "https://careers.example.com/jobs/1"
+    try:
+        await asyncio.to_thread(command.upgrade, config, "0028")
+        async with engine.begin() as conn:
+            company = await conn.scalar(
+                text(
+                    "insert into companies (name, normalized_name) values ('Acme', 'acme') "
+                    "returning id"
+                )
+            )
+            await conn.execute(text("insert into feed_cursors (name) values ('simplify_new_grad')"))
+            for title, ats_job_id, sources in (
+                ("Feed only", None, ["aggregator"]),
+                ("Also from an alert", None, ["aggregator", "linkedin"]),
+                ("Linked", "1", ["aggregator"]),
+            ):
+                job = await conn.scalar(
+                    text(
+                        "insert into jobs (company_id, title, apply_url, dedupe_key, role_key, "
+                        "ats_job_id) values (:company, :title, :url, :title, :title, :id) "
+                        "returning id"
+                    ),
+                    {"company": company, "title": title, "url": link, "id": ats_job_id},
+                )
+                for source in sources:
+                    await conn.execute(
+                        text(
+                            "insert into job_sources (job_id, source, external_id, url) "
+                            "values (:job, :source, :title, :url)"
+                        ),
+                        {"job": job, "source": source, "title": title, "url": link},
+                    )
+
+        await asyncio.to_thread(command.downgrade, config, "0027")
+        async with engine.connect() as conn:
+            rows = (await conn.execute(text("select title, closed_at from jobs"))).all()
+            sources = (await conn.scalars(text("select source::text from job_sources"))).all()
+            table = await conn.scalar(text("select to_regclass('feed_cursors')"))
+        assert {r.title: r.closed_at is not None for r in rows} == {
+            "Feed only": True,
+            "Also from an alert": False,
+            "Linked": False,
+        }
+        assert sources == ["linkedin"]
+        assert table is None
+    finally:
+        await engine.dispose()
+        await drop_database(scratch)
+
+
 async def test_enterprise_ats_downgrade_turns_them_into_other(settings: Settings) -> None:
     url = make_url(str(settings.database_url))
     scratch = url.set(database=f"{url.database}_migrations").render_as_string(hide_password=False)

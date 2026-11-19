@@ -21,7 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from teky.ats import known_ats
-from teky.ats.discovery import detect_embedded_ats, probe_found
+from teky.ats.base import Board
+from teky.ats.discovery import Found, detect_embedded_ats, probe_found
 from teky.db.models import (
     Application,
     Company,
@@ -326,19 +327,7 @@ async def _link_apply_page(
     again even for a job it already looked up (see relink_due)."""
     job.apply_url = page
     company = await session.get_one(Company, job.company_id)
-    board = detect_embedded_ats(page)
-    if known_ats(company) is None:
-        # An address can name a board that's gone or a section that lists nothing; pinned, it
-        # would stop the company's real board from ever being looked for.
-        probed = await probe_found(http, board) if board is not None else None
-        # The board says which one it is; the address may have used another name for it.
-        board = (probed.provider, probed.slug) if probed is not None else None
-        if board is not None:
-            company.ats_provider, company.ats_slug = board
-        else:
-            # The page may embed the board; discovery starts there, now rather than in a month.
-            company.careers_url = company.careers_url or page
-            company.ats_checked_at = None
+    board = await adopt_board(http, company, page)
     record_event(
         session,
         EntityType.JOB,
@@ -347,6 +336,29 @@ async def _link_apply_page(
         {"url": page, "board": list(board) if board else None, "pairing_id": str(pairing_id)},
     )
     await session.flush()
+
+
+async def adopt_board(http: httpx.AsyncClient, company: Company, page: str) -> Found | None:
+    """The board a page's address names, kept as the company's once it's known to exist."""
+    board = detect_embedded_ats(page)
+    if known_ats(company) is None:
+        # An address can name a board that's gone or a section that lists nothing; pinned, it
+        # would stop the company's real board from ever being looked for.
+        probed = await probe_found(http, board) if board is not None else None
+        board = keep_board(company, page, probed)
+    return board
+
+
+def keep_board(company: Company, page: str, probed: Board | None) -> Found | None:
+    # The board says which one it is; the address may have used another name for it.
+    board = (probed.provider, probed.slug) if probed is not None else None
+    if board is not None:
+        company.ats_provider, company.ats_slug = board
+    else:
+        # The page may embed the board; discovery starts there, now rather than in a month.
+        company.careers_url = company.careers_url or page
+        company.ats_checked_at = None
+    return board
 
 
 async def _describe(
@@ -457,7 +469,7 @@ async def apply_requested(
     """The application the user asked for by sending the job. Unlike one Teky picks itself, the
     fit score, the daily cap and the wait after an earlier application don't hold it back: the
     dashboard's "Create application" doesn't either. Review still comes before anything is sent."""
-    job = await session.get_one(Job, job_id)
+    job = await session.get_one(Job, job_id, options=[selectinload(Job.sources)])
     application = await create_application(session, job, _channel_for_send(job, payload))
     if application is None:
         return None

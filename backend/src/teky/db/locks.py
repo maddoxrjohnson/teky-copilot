@@ -15,6 +15,7 @@ class Lock(IntEnum):
     SEND_CAP = 0x7E4B_0003
     POLL_BOARDS = 0x7E4B_0004
     POLL_ADZUNA = 0x7E4B_0005
+    POLL_FEEDS = 0x7E4B_0006
 
 
 @asynccontextmanager

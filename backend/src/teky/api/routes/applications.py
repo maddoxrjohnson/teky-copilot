@@ -109,6 +109,7 @@ async def post_application(
         raise JobClosed(job)
     if not job.has_description:
         raise NeedsDescription(job)
+    await session.refresh(job, ["sources"])
     app = await create_application(session, job, channel_for(job))
     if app is None:
         existing = await session.scalar(

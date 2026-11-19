@@ -65,6 +65,8 @@ class Discovery(Schema):
     poll_boards: bool = True
     # Turn off to stop reading job-alert emails. Gmail is still used for everything else.
     alert_emails: bool = True
+    # Public job lists to read every hour, by name: simplify_new_grad, simplify_internships.
+    feeds: list[str] = []
 
 
 class Preferences(Schema):

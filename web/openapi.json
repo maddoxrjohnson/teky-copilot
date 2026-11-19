@@ -7672,6 +7672,14 @@
             "type": "boolean",
             "title": "Alert Emails",
             "default": true
+          },
+          "feeds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Feeds",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -9221,7 +9229,8 @@
           "icims",
           "successfactors",
           "taleo",
-          "oracle"
+          "oracle",
+          "aggregator"
         ],
         "title": "JobSource"
       },
@@ -10743,7 +10752,8 @@
             "default": {
               "companies": [],
               "poll_boards": true,
-              "alert_emails": true
+              "alert_emails": true,
+              "feeds": []
             }
           },
           "timezone": {

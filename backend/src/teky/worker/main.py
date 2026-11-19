@@ -25,12 +25,14 @@ from teky.worker.applications import (
     tailor,
 )
 from teky.worker.discovery import (
+    FEED_TIMEOUT,
     POLL_TIMEOUT,
     SEARCH_TIMEOUT,
     ingest,
     ingest_now,
     poll_adzuna,
     poll_boards,
+    poll_feeds,
     rescore_job,
     search_boards,
 )
@@ -107,6 +109,8 @@ def _cron_jobs(settings: Settings) -> list[Any]:
         cron(import_outside_applications, minute=17, timeout=600, max_tries=1),
         # One try: a run cut short resumes with the oldest boards next hour anyway.
         cron(poll_boards, minute=41, timeout=POLL_TIMEOUT, max_tries=1),
+        # One try: the next hour reads on from the same cursor anyway.
+        cron(poll_feeds, minute=53, timeout=FEED_TIMEOUT, max_tries=1),
         # One try, so a rerun never spends the Adzuna key's request allowance twice.
         cron(
             poll_adzuna,

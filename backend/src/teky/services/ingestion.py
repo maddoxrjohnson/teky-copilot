@@ -8,12 +8,12 @@ import httpx
 import structlog
 from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import load_only
+from sqlalchemy.orm import load_only, selectinload
 
 from teky.apply.profile import Profile, ProfileError, load_profile
 from teky.config import Settings
 from teky.db.locks import Lock, advisory_lock
-from teky.db.models import Application, Event, Job, holds_job
+from teky.db.models import Application, Event, Job, JobSourceRecord, holds_job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
 from teky.domain.enums import ApplicationChannel, EntityType
@@ -35,7 +35,13 @@ from teky.services.listings import (
     pending_requests,
     relink_due,
 )
-from teky.services.scoring import describe_candidate, excluded_title, prefilter, score_fit
+from teky.services.scoring import (
+    describe_candidate,
+    excluded_title,
+    internship,
+    prefilter,
+    score_fit,
+)
 from teky.services.workflow import (
     channel_for,
     create_application,
@@ -311,9 +317,10 @@ class _Run:
         # A job scored before is back because a description came in, its lookup done, or because
         # the user sent the company's apply page for it, which is worth looking up again.
         previous = job.fit_score
+        intern = internship(job)
         # Checked before the ATS lookup as well, so a role ruled out by its title costs no
         # requests; the description the ATS adds can still rule it out afterwards.
-        rejection = prefilter(self.prefs, job)
+        rejection = prefilter(self.prefs, job, internship=intern)
         # The lookup is rate-limited and retried, so it runs with no transaction open.
         lookup = (
             await self.ats.lookup(job)
@@ -335,10 +342,11 @@ class _Run:
                     return
                 if relink is not None and outcome is Linked.LINKED:
                     await move_to_ats(session, job)
-                rejection = prefilter(self.prefs, job)
+                rejection = prefilter(self.prefs, job, internship=intern)
                 # The alert's title can leave out what the ATS spells out, like "Senior".
-                if rejection is None and match and (ats := excluded_title(self.prefs, match.title)):
-                    rejection = f"ATS {ats}"
+                if rejection is None and match:
+                    ats = excluded_title(self.prefs, match.title, internship=intern)
+                    rejection = f"ATS {ats}" if ats else None
             # The apply page led nowhere new, and the score already read the description.
             relinked_only = relink is not None and previous is not None and not job.fit_provisional
             if relinked_only and outcome is not Linked.LINKED:
@@ -375,6 +383,7 @@ class _Run:
                 candidate=self.candidate,
                 job=job,
                 company=job.company.name,
+                internship=internship(job),
             )
         except LLMUnavailable:
             raise
@@ -443,7 +452,12 @@ class _Run:
             # Only a job with a description, and a score that read it, can be tailored for.
             candidates = await session.scalars(
                 select(Job)
-                .options(load_only(Job.id, Job.ats_job_id, Job.apply_url))
+                .options(
+                    load_only(Job.id, Job.ats_job_id, Job.apply_url),
+                    selectinload(Job.sources).load_only(
+                        JobSourceRecord.source, JobSourceRecord.url
+                    ),
+                )
                 .where(
                     Job.fit_score >= self.prefs.min_fit_score,
                     Job.fit_provisional.is_(False),
@@ -484,7 +498,7 @@ class _Run:
                 self.counts.requested += 1
 
     async def _apply_to(self, session: AsyncSession, job_id: uuid.UUID) -> None:
-        job = await session.get_one(Job, job_id)
+        job = await session.get_one(Job, job_id, options=[selectinload(Job.sources)])
         app = await create_application(session, job, channel_for(job))
         if app is None:
             return

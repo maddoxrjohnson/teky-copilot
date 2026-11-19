@@ -36,6 +36,7 @@ from teky.observability.metrics import (
     OUTREACH_TRANSITIONS,
 )
 from teky.services.events import record_event
+from teky.services.jobs import feed_links, lacks_company_link
 from teky.services.notifications import notify
 
 APPLICATION_REVIEWS = {
@@ -74,8 +75,9 @@ class ReviewAlreadyResolved(Exception):
 def channel_for(job: Job) -> ApplicationChannel:
     # A confident ATS match, or an apply link to the company's own page, is Teky's to fill
     # whatever system the page runs on. A job only on a board Teky never automates (or only in
-    # an email) is applied to there, with the user driving.
-    if job.ats_job_id or company_page(job.apply_url):
+    # an email, or a job list's link off an ATS) is applied to there, with the user driving.
+    # Needs `sources` loaded.
+    if job.ats_job_id or (company_page(job.apply_url) and not needs_company_link(job)):
         return ApplicationChannel.ATS
     return ApplicationChannel.COPILOT
 
@@ -90,9 +92,8 @@ def company_page(url: str | None) -> bool:
 
 
 def needs_company_link(job: Job) -> bool:
-    """Only an aggregator's redirect leads to the job, so there's no form to fill until ATS
-    linking or a board poll finds the company's own listing."""
-    return job.ats_job_id is None and aggregator_link(job.apply_url)
+    """Needs `sources` loaded."""
+    return lacks_company_link(job.apply_url, feed_links(job.sources), job.ats_job_id)
 
 
 # ON CONFLICT names the unique index by its predicate, which can't take bound parameters.

@@ -55,15 +55,16 @@ def test_cron_jobs_and_their_tries(settings: Settings) -> None:
         "cron:import_outside_applications": 1,
         "cron:poll_boards": 1,
         "cron:poll_adzuna": 1,
+        "cron:poll_feeds": 1,
         "cron:search_boards": 1,
     }
-    assert len(jobs) == 12
+    assert len(jobs) == 13
 
 
 def test_no_outreach_crons_when_outreach_is_off(settings: Settings) -> None:
     names = {c.name for c in _cron_jobs(settings.model_copy(update={"outreach_enabled": False}))}
     assert "cron:send_outreach" not in names
     assert "cron:track_outreach" not in names
-    assert len(names) == 10
+    assert len(names) == 11
     # Still registered, so a suggestion queued before the switch runs out harmlessly.
     assert "suggest_outreach" in {f.name for f in WorkerSettings.functions}

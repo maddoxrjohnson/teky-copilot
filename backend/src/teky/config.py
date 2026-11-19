@@ -133,6 +133,8 @@ class Settings(BaseSettings):
     adzuna_app_key: SecretStr | None = None
     adzuna_queries_per_run: int = Field(10, ge=0)
     adzuna_country: str = "us"
+    # A job list read for the first time brings in only what was posted this recently.
+    feed_first_run_days: int = Field(7, ge=1)
 
     preferences_path: Path = REPO_ROOT / "preferences.yaml"
     # Must divide 60: the schedule is a set of minutes past each hour.

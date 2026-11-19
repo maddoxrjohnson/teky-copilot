@@ -15,6 +15,7 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from teky.apply.adapters import POSTING_CLOSED, WORKDAY_ACCOUNT, adapter_for
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED
@@ -349,7 +350,11 @@ async def collect(session: AsyncSession) -> tuple[list[PracticeApp], int, int]:
                 read=read,
             )
         )
-    jobs = list(await session.scalars(select(Job).where(Job.closed_at.is_(None))))
+    jobs = list(
+        await session.scalars(
+            select(Job).options(selectinload(Job.sources)).where(Job.closed_at.is_(None))
+        )
+    )
     return apps, len(jobs), sum(1 for j in jobs if not fillable(j))
 
 

@@ -17,6 +17,8 @@ class JobSource(StrEnum):
     SUCCESSFACTORS = "successfactors"
     TALEO = "taleo"
     ORACLE = "oracle"
+    # A public job list Teky reads, like a GitHub repo of new-grad roles.
+    AGGREGATOR = "aggregator"
 
 
 class DescriptionSource(StrEnum):

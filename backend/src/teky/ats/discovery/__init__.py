@@ -6,9 +6,11 @@ from teky.ats.discovery.companies import (
 )
 from teky.ats.discovery.detection import (
     Found,
+    ats_board,
     career_links,
     detect_embedded_ats,
     detect_page_ats,
+    on_ats_host,
 )
 from teky.ats.discovery.search import (
     ATS_SITES,
@@ -27,6 +29,7 @@ __all__ = [
     "BoardJobs",
     "Found",
     "WebSearch",
+    "ats_board",
     "ats_search_query",
     "career_links",
     "careers_pages",
@@ -36,6 +39,7 @@ __all__ = [
     "discover_company_ats",
     "discovery_due",
     "known_ats",
+    "on_ats_host",
     "probe_found",
     "record_discovery",
     "slug_candidates",

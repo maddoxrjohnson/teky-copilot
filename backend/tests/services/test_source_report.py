@@ -104,6 +104,21 @@ async def test_report_splits_board_poll_from_alert(db: AsyncSession) -> None:
     assert len(report) == 5
 
 
+async def test_report_gives_each_feed_a_row(db: AsyncSession) -> None:
+    for feed in ("simplify_new_grad", "simplify_new_grad", "simplify_internships"):
+        await add_job(
+            db, THIS_WEEK, JobSource.AGGREGATOR, fit=0.8, raw={"via": "feed", "feed": feed}
+        )
+
+    report = await source_report(db, weeks=1, now=NOW, min_fit=MIN_FIT)
+
+    new_grad = row(report, "2026-11-02", JobSource.AGGREGATOR, "feed:simplify_new_grad")
+    assert new_grad.new_jobs == 2
+    assert (
+        row(report, "2026-11-02", JobSource.AGGREGATOR, "feed:simplify_internships").new_jobs == 1
+    )
+
+
 async def test_overlap_counts_alert_jobs_also_polled(db: AsyncSession) -> None:
     both = await add_job(db, THIS_WEEK, JobSource.LINKEDIN)
     await add_source(db, both, JobSource.GREENHOUSE, NOW, {"via": "board_poll"})

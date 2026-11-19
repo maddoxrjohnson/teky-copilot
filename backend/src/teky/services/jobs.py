@@ -1,11 +1,13 @@
+from collections.abc import Collection, Iterable
 from typing import Any
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teky.ats.discovery import on_ats_host
 from teky.db.models import Company, Job, JobSourceRecord
-from teky.domain.enums import AtsProvider, DescriptionSource, EntityType
+from teky.domain.enums import AtsProvider, DescriptionSource, EntityType, JobSource
 from teky.domain.jobs import (
     JobPosting,
     aggregator_link,
@@ -13,6 +15,24 @@ from teky.domain.jobs import (
     usable_description,
 )
 from teky.services.events import record_event
+
+
+def no_company_link(url: str | None, listed: Collection[str]) -> bool:
+    """Whether the link is one Teky never opens: an aggregator's redirect, or a job list's link
+    that isn't on an ATS. `listed` holds the links the job's lists gave (see `feed_links`)."""
+    if aggregator_link(url):
+        return True
+    return url in listed and not on_ats_host(url)
+
+
+def feed_links(sources: Iterable[JobSourceRecord]) -> set[str]:
+    return {s.url for s in sources if s.source is JobSource.AGGREGATOR}
+
+
+def lacks_company_link(url: str | None, listed: Collection[str], ats_job_id: str | None) -> bool:
+    """Only a link Teky never opens leads to the job, so there's no form to fill until ATS
+    linking or a board poll finds the company's own listing."""
+    return ats_job_id is None and no_company_link(url, listed)
 
 
 async def upsert_company(
@@ -82,7 +102,7 @@ async def upsert_job_from_source(session: AsyncSession, posting: JobPosting) -> 
             job.ats_job_id = posting.ats_job_id
             # An aggregator's link is only a redirect Teky won't follow; the ATS listing is the
             # one to apply through.
-            if aggregator_link(job.apply_url):
+            if no_company_link(job.apply_url, await _feed_links(session, job)):
                 job.apply_url = posting.apply_url
 
     seen = insert(JobSourceRecord).values(
@@ -137,6 +157,16 @@ async def find_job(session: AsyncSession, posting: JobPosting) -> Job | None:
     if job is not None:
         return job
     return await session.scalar(select(Job).where(Job.dedupe_key == posting.dedupe_key))
+
+
+async def _feed_links(session: AsyncSession, job: Job) -> set[str]:
+    return set(
+        await session.scalars(
+            select(JobSourceRecord.url).where(
+                JobSourceRecord.job_id == job.id, JobSourceRecord.source == JobSource.AGGREGATOR
+            )
+        )
+    )
 
 
 async def _find_listing(session: AsyncSession, posting: JobPosting) -> Job | None:

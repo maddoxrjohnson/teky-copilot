@@ -15,7 +15,6 @@ from teky.db.models import (
 )
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, EntityType
-from teky.domain.jobs import aggregator_link
 from teky.domain.state import InvalidTransition
 from teky.llm.base import LLM
 from teky.preferences import PreferencesError, load_preferences
@@ -33,6 +32,7 @@ from teky.services.applying.types import (
     _Run,
 )
 from teky.services.events import record_event
+from teky.services.jobs import lacks_company_link
 
 log = structlog.get_logger()
 
@@ -59,7 +59,7 @@ async def prepare_application(
         if app.status not in PREPARABLE:
             raise InvalidTransition(app.status, ApplicationStatus.PENDING_REVIEW)
         target = await _target(session, app, settings)
-        if aggregator_link(target.url):
+        if lacks_company_link(target.url, target.feed_links, target.ats_job_id):
             await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, NO_COMPANY_LINK)
             return None
         earlier = await _human_answers(session, app.id)

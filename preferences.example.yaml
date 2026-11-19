@@ -71,6 +71,9 @@ outreach:
 #   poll_boards: true
 #   # false stops the reading of job-alert emails. Gmail is still used for everything else.
 #   alert_emails: true
+#   # Public job lists read every hour. Off unless listed: simplify_new_grad,
+#   # simplify_internships (its internships are scored as ones you want).
+#   feeds: []
 
 # Optional: "as_is" sends the resume PDF you uploaded, unchanged, instead of one tailored to
 # each job.

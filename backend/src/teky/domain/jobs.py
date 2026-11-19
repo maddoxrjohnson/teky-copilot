@@ -17,12 +17,16 @@ DESCRIPTION_MIN_CHARS = 200
 DESCRIPTION_MAX_CHARS = 30_000
 
 
-# Job search sites whose links only redirect to the real posting, which Teky never follows.
+# Job search sites whose links only redirect to the real posting, which Teky never follows:
+# by a host label (adzuna.com, adzuna.co.uk), or by a domain whose name others share.
 AGGREGATORS = frozenset({"adzuna"})
+AGGREGATOR_DOMAINS = frozenset({"simplify.jobs"})
 
 
 def aggregator_link(url: str | None) -> bool:
     host = (urlsplit(url or "").hostname or "").lower()
+    if any(host == domain or host.endswith(f".{domain}") for domain in AGGREGATOR_DOMAINS):
+        return True
     return any(label in AGGREGATORS for label in host.split("."))
 
 

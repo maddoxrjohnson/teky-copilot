@@ -2049,6 +2049,11 @@ export interface components {
        * @default true
        */
       alert_emails: boolean;
+      /**
+       * Feeds
+       * @default []
+       */
+      feeds: string[];
     };
     /** DraftAddress */
     DraftAddress: {
@@ -2729,7 +2734,8 @@ export interface components {
       | "icims"
       | "successfactors"
       | "taleo"
-      | "oracle";
+      | "oracle"
+      | "aggregator";
     /** JobSourceOut */
     JobSourceOut: {
       source: components["schemas"]["JobSource"];
@@ -3378,7 +3384,8 @@ export interface components {
        * @default {
        *       "companies": [],
        *       "poll_boards": true,
-       *       "alert_emails": true
+       *       "alert_emails": true,
+       *       "feeds": []
        *     }
        */
       discovery: components["schemas"]["Discovery"];

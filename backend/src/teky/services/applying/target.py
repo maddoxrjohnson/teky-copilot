@@ -22,7 +22,7 @@ from teky.db.models import (
     ResumeVersion,
 )
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import EntityType
+from teky.domain.enums import EntityType, JobSource
 from teky.services.events import record_event
 
 log = structlog.get_logger()
@@ -36,6 +36,8 @@ class _Target:
     status: ApplicationStatus
     resume_version_id: uuid.UUID | None
     live: bool = False
+    ats_job_id: str | None = None
+    feed_links: frozenset[str] = frozenset()
 
 
 async def _target(session: AsyncSession, app: Application, settings: Settings) -> _Target:
@@ -46,23 +48,27 @@ async def _target(session: AsyncSession, app: Application, settings: Settings) -
         version = await session.get_one(ResumeVersion, app.resume_version_id)
         if version.pdf_path:
             resume = _named_resume(Path(version.pdf_path), app.id, settings)
-    platforms = await session.scalars(
-        select(JobSourceRecord.source)
-        .where(JobSourceRecord.job_id == job.id)
-        .order_by(JobSourceRecord.seen_at.desc())
-    )
+    sources = (
+        await session.execute(
+            select(JobSourceRecord.source, JobSourceRecord.url)
+            .where(JobSourceRecord.job_id == job.id)
+            .order_by(JobSourceRecord.seen_at.desc())
+        )
+    ).all()
     return _Target(
         url=job.apply_url,
         job=JobContext(
             title=job.title,
             company=company.name,
             description=job.description or "",
-            platforms=tuple(dict.fromkeys(platforms)),
+            platforms=tuple(dict.fromkeys(source for source, _ in sources)),
         ),
         documents=Documents(resume=resume),
         status=app.status,
         resume_version_id=app.resume_version_id,
         live=app.submit_live,
+        ats_job_id=job.ats_job_id,
+        feed_links=frozenset(url for source, url in sources if source is JobSource.AGGREGATOR),
     )
 
 
@@ -80,7 +86,8 @@ def _named_resume(pdf: Path, application_id: uuid.UUID, settings: Settings) -> P
     return named
 
 
-# A backstop: ingestion never starts an application for a job only an aggregator links to.
+# A backstop: ingestion never starts an application for a job only an aggregator or a job
+# list's off-ATS link leads to.
 # One that gets here waits with the user, who can prepare it again once the job has the
 # company's own link; nothing retries it by itself.
 NO_COMPANY_LINK = "No company application link yet"

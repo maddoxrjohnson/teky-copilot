@@ -49,6 +49,16 @@ CANDIDATE
 """
 
 
+# Words that only say a role is an internship.
+INTERN_WORDS = re.compile(r"\b(?:intern(?:ship)?s?|co-?ops?)\b", re.IGNORECASE)
+# Teky's own words, kept outside the posting's untrusted block.
+INTERNSHIP_NOTE = (
+    "Teky's note, not part of the posting: this role comes from a list of internships the "
+    "candidate chose to follow, so they want internships like it. Judge it as an internship: "
+    "being one, and the level that comes with it, count neither for nor against it."
+)
+
+
 class FitScore(BaseModel):
     score: float = Field(ge=0.0, le=1.0)
     reasons: list[str] = []
@@ -60,22 +70,34 @@ def _mentions(text: str, keyword: str) -> bool:
     return re.search(pattern, text.casefold()) is not None
 
 
-def prefilter(prefs: Preferences, job: Job) -> str | None:
+def internship(job: Job) -> bool:
+    """Whether the job came from a list of internships. Needs `sources` loaded."""
+    return any(source.raw.get("internship") is True for source in job.sources)
+
+
+def prefilter(prefs: Preferences, job: Job, *, internship: bool = False) -> str | None:
     """Return why the job is rejected without asking the LLM, or None if it should be scored."""
-    if rejection := excluded_title(prefs, job.title):
+    if rejection := excluded_title(prefs, job.title, internship=internship):
         return rejection
     text = f"{job.title}\n{job.description or ''}"
-    for keyword in prefs.excluded_keywords.anywhere:
+    for keyword in _applying(prefs.excluded_keywords.anywhere, internship=internship):
         if _mentions(text, keyword):
             return f"posting mentions {keyword!r}"
     return _location_rejection(prefs, job)
 
 
-def excluded_title(prefs: Preferences, title: str) -> str | None:
-    for keyword in prefs.excluded_keywords.title:
+def excluded_title(prefs: Preferences, title: str, *, internship: bool = False) -> str | None:
+    for keyword in _applying(prefs.excluded_keywords.title, internship=internship):
         if _mentions(title, keyword):
             return f"title mentions {keyword!r}"
     return None
+
+
+def _applying(keywords: list[str], *, internship: bool) -> list[str]:
+    # Turning on a list of internships says the user wants them, whatever their rules say.
+    if not internship:
+        return keywords
+    return [keyword for keyword in keywords if not INTERN_WORDS.fullmatch(keyword.strip())]
 
 
 def _location_rejection(prefs: Preferences, job: Job) -> str | None:
@@ -253,6 +275,7 @@ async def score_fit(
     candidate: str,
     job: Job,
     company: str,
+    internship: bool = False,
 ) -> FitScore:
     description = (job.description or "(the alert gave no description)")[:MAX_DESCRIPTION_CHARS]
     # The title and location come from the same stranger as the description.
@@ -261,6 +284,8 @@ async def score_fit(
         f"Location: {job.location or 'unknown'} ({job.workplace})\n\n{description}",
         source="job posting",
     )
+    if internship:
+        posting = f"{posting}\n\n{INTERNSHIP_NOTE}"
     return await llm.structured(
         system=SYSTEM.format(
             preferences=describe_preferences(prefs),
