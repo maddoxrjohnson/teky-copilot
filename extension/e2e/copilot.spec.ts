@@ -181,6 +181,22 @@ test("fills the open application from the approved packet and leaves submitting 
   );
   await popup.getByRole("button", { name: "Fill this form" }).click();
   expect(await asked).toBe(`Fill this form as ${COPILOT_JOB} — ${COPILOT_COMPANY}?`);
+  // The first read only saves Teky's answers for the user to approve on the Form tab.
+  await expect(popup.locator("#message")).toContainText("Approve them there");
+  expect(await recorded(tab)).toEqual({ submits: 0, clicks: [] });
+  await expect(tab.getByLabel("First name")).toHaveValue("");
+
+  const pending = await api<{ items: { id: string; subject: { job_title: string } }[] }>(
+    request,
+    "/api/review-items?kind=application&status=pending",
+  );
+  const review = only(pending.items.filter((item) => item.subject.job_title === COPILOT_JOB));
+  expect(
+    (await request.post(`${API_URL}/api/review-items/${review.id}/approve`, { data: {} })).ok(),
+  ).toBe(true);
+
+  // The popup remembers which application it picked, so the second Fill doesn't ask again.
+  await popup.getByRole("button", { name: "Fill this form" }).click();
   await expect(popup.locator("#message")).toContainText(/Filled \d+, \d+ to check/);
   await expect(popup.locator("#match")).toContainText(`${COPILOT_JOB} — ${COPILOT_COMPANY}`);
 

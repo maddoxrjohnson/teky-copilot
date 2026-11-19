@@ -59,7 +59,7 @@ test("a new install is walked through setup, then left alone", async ({
 
   await expect(heading).toHaveText("Step 6 of 7: Browser extension");
   await page.getByRole("button", { name: "Pair the extension" }).click();
-  await expect(page.getByLabel("Connection code")).not.toHaveValue("");
+  await expect(page.getByLabel("Connection code", { exact: true })).not.toHaveValue("");
   await expect(page.getByText("Paired", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Next" }).click();
 

@@ -23,7 +23,8 @@ test("the review queue shows the seeded items", async ({ page }) => {
   await expect(applications.getByRole("article")).toHaveCount(1);
   await expect(applications).toContainText(IN_REVIEW);
   await expect(applications).toContainText(IN_REVIEW_COMPANY);
-  await expect(applications).toContainText("form ready");
+  // The demo's essay draft sits below the confidence bar, so a person reads it first.
+  await expect(applications).toContainText("form: 1 to check");
 
   const stuck = queueGroup(page, "Needs a human");
   await expect(stuck).toContainText("visa sponsorship");
@@ -229,8 +230,8 @@ test("pairing the extension shows its connection code once", async ({ page }) =>
   await page.getByLabel("Label").fill("e2e browser");
   await page.getByRole("button", { name: "Pair the extension" }).click();
 
-  await expect(page.getByLabel("Connection code")).not.toHaveValue("");
+  await expect(page.getByLabel("Connection code", { exact: true })).not.toHaveValue("");
   await expect(page.getByRole("list", { name: "Pairings" })).toContainText("e2e browser");
   await page.getByRole("button", { name: "Done" }).click();
-  await expect(page.getByLabel("Connection code")).toHaveCount(0);
+  await expect(page.getByLabel("Connection code", { exact: true })).toHaveCount(0);
 });
