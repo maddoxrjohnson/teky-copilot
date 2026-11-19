@@ -465,7 +465,8 @@ scripts/          Tectonic install, OpenAPI snapshot check, e2e API, a check tha
 - Workday is supported through Apply Manually only. Its multi-level "How did you hear about us?"
   lists, and verification emails that arrive through a click-tracking link, still go to a person.
   iCIMS, Taleo and other ATSs get only the generic form adapter.
-- Single user by design, with no auth beyond listening on localhost.
+- One user per install. Run locally it has no auth beyond listening on localhost; on a server it
+  sits behind Cloudflare Access ([`deploy/README.md`](deploy/README.md)).
 - `docker compose up` runs the whole stack once `profile.yaml` and `preferences.yaml` exist (it
   refuses to start without them), but `teky auth gmail` opens a browser for consent, so run it
   natively once before the containers take over.
