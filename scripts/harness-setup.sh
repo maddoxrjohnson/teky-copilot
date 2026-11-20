@@ -36,9 +36,10 @@ send() {
   local stage=$1
   cp "$self" "$stage/harness-setup.sh"
   local host=${TEKY_HARNESS_SSH:-teky-harness}
-  # The tarball (secrets included) goes over stdin; the commands themselves carry none.
+  # The tarball (secrets included) goes over stdin; the commands themselves carry none. Lima's own
+  # ssh, as in practice.sh: `colima ssh` hangs whenever the Mac folder shared into the VM does.
   tar -cz -C "$stage" . | ssh -o ServerAliveInterval=60 "$host" \
-    'PATH=$HOME/.local/bin:$PATH colima ssh -- bash -c '\''umask 077; d=$HOME/.cache/teky/harness-in; rm -rf "$d"; mkdir -p "$d"; tar -xz -C "$d"; exec bash "$d/harness-setup.sh" --in-vm "$d"'\'''
+    'ssh -F $HOME/.colima/_lima/colima/ssh.config lima-colima '\''umask 077; d=$HOME/.cache/teky/harness-in; rm -rf "$d"; mkdir -p "$d"; tar -xz -C "$d"; exec bash "$d/harness-setup.sh" --in-vm "$d"'\'''
 }
 
 from_wsl() {

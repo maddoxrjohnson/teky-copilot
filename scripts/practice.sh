@@ -20,7 +20,9 @@ if [[ ${1:-} == --remote ]]; then
   # The arguments go into a remote command line, so only plain words get through.
   for arg in "$@"; do [[ $arg =~ ^[A-Za-z0-9-]+$ ]] || usage; done
   host=${TEKY_HARNESS_SSH:-teky-harness}
-  in_vm() { ssh -o ServerAliveInterval=60 "$host" "PATH=\$HOME/.local/bin:\$PATH colima ssh -- bash -c 'cd && $1'"; }
+  # Lima's own ssh, not `colima ssh`, which first enters the Mac's home folder shared into the VM
+  # and hangs with it when that share does.
+  in_vm() { ssh -o ServerAliveInterval=60 "$host" "ssh -F \$HOME/.colima/_lima/colima/ssh.config lima-colima '$1'"; }
   status=0
   in_vm "teky-practice/scripts/harness.sh $*" || status=$?
   mkdir -p var/practice
