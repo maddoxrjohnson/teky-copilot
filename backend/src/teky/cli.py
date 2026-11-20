@@ -28,6 +28,7 @@ from teky.ingest.gmail import GmailAuthError, run_consent_flow, save_credentials
 from teky.ingest.tokens import TokenCipher, TokenStoreError, rotate_tokens
 from teky.llm.factory import create_llm
 from teky.preferences import PreferencesError, load_preferences
+from teky.resume.importer import original_pdf
 from teky.resume.models import load_master
 from teky.resume.render import render
 from teky.services import (
@@ -404,7 +405,11 @@ async def _practice(settings: Settings, args: argparse.Namespace) -> None:
         else:
             async with sessionmaker() as session, session.begin():
                 picked = await practice.pick(
-                    session, args.n, now=datetime.now(UTC), resume=args.step == "run"
+                    session,
+                    args.n,
+                    now=datetime.now(UTC),
+                    resume=args.step == "run",
+                    uploaded_pdf=original_pdf(settings).exists(),
                 )
             for p in picked.picks:
                 taken = "resumed" if p.resumed else "picked"
@@ -414,7 +419,8 @@ async def _practice(settings: Settings, args: argparse.Namespace) -> None:
             sys.stdout.write(
                 f"Picked {len(picked.picks)}; {picked.link_misses} open jobs have no company "
                 f"or ATS link (link misses), {picked.unfillable} are on a system Teky never "
-                "fills.\n"
+                f"fills, {picked.undescribed} have no description and no uploaded resume PDF "
+                "to send.\n"
             )
             if args.step == "pick":
                 return

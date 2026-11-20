@@ -357,6 +357,43 @@ async def test_resuming_leaves_a_waiting_run_that_would_break_a_limit(db: AsyncS
     assert left.id not in [p.application_id for p in picked.picks]
 
 
+async def test_pick_leaves_out_undescribed_jobs_when_no_resume_pdf_was_uploaded(
+    db: AsyncSession,
+) -> None:
+    await job_at(db, "https://jobs.lever.co/a/1", company="A", ats=AtsProvider.LEVER)
+    await job_at(
+        db,
+        "https://jobs.ashbyhq.com/b/1",
+        company="B",
+        ats=AtsProvider.ASHBY,
+        description=DESCRIPTION,
+    )
+
+    picked = await practice.pick(db, 8, now=NOW, uploaded_pdf=False)
+
+    assert [p.company for p in picked.picks] == ["B"]
+    assert picked.undescribed == 1
+
+
+async def test_resuming_leaves_an_undescribed_run_when_no_resume_pdf_was_uploaded(
+    db: AsyncSession,
+) -> None:
+    bare = await job_at(db, "https://jobs.lever.co/a/1", company="A", ats=AtsProvider.LEVER)
+    left = await make_application(db, bare, S.MATCHED, practice=True)
+    await job_at(
+        db,
+        "https://jobs.ashbyhq.com/b/1",
+        company="B",
+        ats=AtsProvider.ASHBY,
+        description=DESCRIPTION,
+    )
+
+    picked = await practice.pick(db, 1, now=NOW, resume=True, uploaded_pdf=False)
+
+    assert [(p.company, p.resumed) for p in picked.picks] == [("B", False)]
+    assert left.id not in [p.application_id for p in picked.picks]
+
+
 async def test_prepare_again_allows_two_rechecks_a_day_and_refuses_a_third(
     db: AsyncSession, sessions: async_sessionmaker[AsyncSession]
 ) -> None:

@@ -17,6 +17,7 @@ from teky.apply.adapters.workday_sign_in import tenant_key
 from teky.db.models import Application, Company, Event, Job, JobSourceRecord, in_flight
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType
+from teky.domain.jobs import usable_description
 from teky.http import is_blocked_host
 from teky.services.events import record_event
 from teky.services.workflow import channel_for, create_application, transition_application
@@ -65,6 +66,9 @@ class Picked:
     link_misses: int
     # Open jobs on a system Teky never fills, left out so they don't use up picks.
     unfillable: int = 0
+    # Open jobs with no description, left out when there's no uploaded resume PDF to send
+    # instead of a tailored one.
+    undescribed: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,14 +214,21 @@ async def _limits(session: AsyncSession, now: datetime) -> _Limits:
     return limits
 
 
-async def pick(session: AsyncSession, n: int, *, now: datetime, resume: bool = False) -> Picked:
+async def pick(
+    session: AsyncSession,
+    n: int,
+    *,
+    now: datetime,
+    resume: bool = False,
+    uploaded_pdf: bool = True,
+) -> Picked:
     """Start up to n practice applications, one job per (ATS, host) group in turn, groups
     never practised on first. With `resume`, practice runs left waiting (from a pick alone or
     a run cut short) are taken first, so none stays in flight for good."""
     limits = await _limits(session, now)
     picks: list[Pick] = []
     if resume:
-        picks = await _waiting(session, n, limits)
+        picks = await _waiting(session, n, limits, uploaded_pdf=uploaded_pdf)
 
     tried: set[tuple[str, str]] = set()
     last_tried: dict[tuple[str, str], datetime] = {}
@@ -244,13 +255,16 @@ async def pick(session: AsyncSession, n: int, *, now: datetime, resume: bool = F
     pools: dict[str, dict[tuple[str, str], deque[_Candidate]]] = defaultdict(
         lambda: defaultdict(deque)
     )
-    link_misses = unfillable = 0
+    link_misses = unfillable = undescribed = 0
     for job, company, quinn in rows:
         if not fillable(job):
             link_misses += 1
             continue
         if job.ats_provider in UNFILLABLE:
             unfillable += 1
+            continue
+        if not uploaded_pdf and not job.has_description:
+            undescribed += 1
             continue
         host = _host(job.apply_url)
         group = _group(job.ats_provider, job.apply_url)
@@ -287,7 +301,7 @@ async def pick(session: AsyncSession, n: int, *, now: datetime, resume: bool = F
     await take(QUINN_POOL, len(picks) + await _quinn_quota(session, n - len(picks), now=now))
     await take("maddox", n)
     await take(QUINN_POOL, n)
-    return Picked(picks, link_misses, unfillable)
+    return Picked(picks, link_misses, unfillable, undescribed)
 
 
 async def _quinn_quota(session: AsyncSession, fresh: int, *, now: datetime) -> int:
@@ -306,7 +320,9 @@ async def _quinn_quota(session: AsyncSession, fresh: int, *, now: datetime) -> i
     return max(0, min(due, fresh))
 
 
-async def _waiting(session: AsyncSession, n: int, limits: _Limits) -> list[Pick]:
+async def _waiting(
+    session: AsyncSession, n: int, limits: _Limits, *, uploaded_pdf: bool
+) -> list[Pick]:
     rows = await session.execute(
         select(
             Application.id,
@@ -314,6 +330,7 @@ async def _waiting(session: AsyncSession, n: int, limits: _Limits) -> list[Pick]
             Company.name,
             Job.ats_provider,
             Job.apply_url,
+            Job.description,
             picked_quinn(),
         )
         .join(Job, Job.id == Application.job_id)
@@ -322,9 +339,12 @@ async def _waiting(session: AsyncSession, n: int, limits: _Limits) -> list[Pick]
         .order_by(Application.created_at, Application.id)
     )
     picks: list[Pick] = []
-    for app_id, company_id, company, provider, url, quinn in rows:
+    for app_id, company_id, company, provider, url, description, quinn in rows:
         if len(picks) >= n:
             break
+        # It would wait for an upload again, taking every pick of the run.
+        if not uploaded_pdf and not usable_description(description):
+            continue
         host = _host(url)
         if not limits.allows(company_id, host, own=app_id):
             continue
