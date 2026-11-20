@@ -19,7 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.apply.adapters import workday as workday_module
 from teky.apply.adapters.base import Pace
 from teky.apply.adapters.workday import WorkdayAdapter
-from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
+from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED
+from teky.apply.adapters.workday_sign_in import ALREADY_THERE
 from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers
 from teky.apply.browser import application_session, artifacts_for
 from teky.apply.form import FormField
@@ -35,7 +36,7 @@ from teky.services import applying
 from teky.services.applying import AnswerEdit, SubmitOutcome, Workspace, edit_answers, get_prepared
 from teky.services.ats_accounts import AccountStore, get_or_create, mark_used
 from teky.services.workflow import resolve_review
-from tests.apply.mock_ats import LOCAL, MockATS
+from tests.apply.mock_ats import LOCAL, LOCKED_OUT, MockATS
 from tests.factories import reviews_for
 from tests.fakes import no_pause
 from tests.resume.canned import FIXTURES
@@ -1107,101 +1108,48 @@ async def test_a_wrong_password_on_workdays_own_sign_in_page_goes_to_a_person(
 
     assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
     assert tenant.app.failure_reason == (
-        f"{SIGN_IN_FAILED}: Wrong email address or password. Try again."
+        f"{SIGN_IN_FAILED}: Wrong email address or password. Try again. {ALREADY_THERE}"
     )
     assert tenant.ats.workday.submitted == []
 
 
 @pytest.mark.parametrize("own_page", [False, True])
-async def test_a_new_account_workday_says_nothing_about_is_confirmed_by_email(
+async def test_an_account_already_there_with_another_password_goes_to_a_person(
     tenant: Tenant, own_page: bool
 ) -> None:
-    """Some tenants drop a new account on a plain sign-in form, others on their
-    own sign-in page; signing in before the emailed link is opened gets only the catch-all
-    wrong-email-or-password error."""
+    """Making an account for an email that has one
+    acts as if it worked and lands on a sign-in form, which then refuses Teky's password
+    with only Workday's catch-all error."""
     workday = tenant.ats.workday
-    workday.quiet_verify, workday.own_sign_in_page = True, own_page
-    await tenant.prepare()
-
-    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
-    assert workday.created == [EMAIL]
-    assert workday.accounts[EMAIL]["verified"]
-    assert workday.sign_ins == [EMAIL]
-    assert len(tenant.checked) == 1
-
-
-async def test_an_account_made_on_an_earlier_run_is_confirmed_by_its_email(
-    tenant: Tenant,
-) -> None:
-    """An earlier run made the account but never got as far as confirming it; Workday now
-    says it exists and refuses to sign in, and the link it mailed then confirms it."""
-    workday = tenant.ats.workday
-    workday.quiet_verify = True
-    async with tenant.sessions() as session, session.begin():
-        account = await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
-        password, made = tenant.store.cipher.decrypt(account.encrypted_password), account.created_at
-    workday.handle("POST", "/workday/api/create", {"email": EMAIL, "password": password})
-    await tenant.prepare()
-
-    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
-    assert workday.created == [EMAIL]
-    assert workday.sign_ins == [EMAIL]
-    # The mailbox is searched from when the account was made, not from this run.
-    assert [since for _, since in tenant.checked] == [made]
-
-
-async def test_someone_elses_account_with_no_emailed_link_goes_to_a_person(
-    tenant: Tenant,
-) -> None:
-    workday = tenant.ats.workday
-    workday.quiet_verify = True
-    workday.accounts[EMAIL] = {"password": "Someone-else's-1", "verified": True}
+    workday.quiet_exists, workday.own_sign_in_page = True, own_page
+    workday.accounts[EMAIL] = {"password": "Made-by-hand-1", "verified": True}
     await tenant.prepare()
 
     assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
-    assert (
-        tenant.app.failure_reason
-        == f"{SIGN_IN_FAILED}: Wrong email address or password. Try again."
-    )
+    assert tenant.app.failure_reason == f"{SIGN_IN_FAILED}: {LOCKED_OUT} {ALREADY_THERE}"
     assert workday.created == []
-    assert len(tenant.checked) == 1
-
-
-async def test_someone_elses_confirmed_account_is_not_kept_as_teky_s(tenant: Tenant) -> None:
-    """Teky's row is from an earlier run, but the account on Workday was made by hand with
-    another password; following its link mustn't mark Teky's password as one that works."""
-    workday = tenant.ats.workday
-    workday.quiet_verify = True
-    async with tenant.sessions() as session, session.begin():
-        await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
-    workday.handle("POST", "/workday/api/create", {"email": EMAIL, "password": "Someone-else's-1"})
-    await tenant.prepare()
-
-    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
-    assert (
-        tenant.app.failure_reason
-        == f"{SIGN_IN_FAILED}: Wrong email address or password. Try again."
-    )
+    assert tenant.checked == []
+    # Nothing marks Teky's password as one that works.
     [account] = (await tenant.db.scalars(select(AtsAccount))).all()
     await tenant.db.refresh(account)
     assert (account.verified_at, account.last_used_at) == (None, None)
-    assert workday.sign_ins == []
 
 
-async def test_a_new_account_refused_with_no_emailed_link_waits_for_it(
-    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def empty(tenant_key: str, since: datetime) -> str | None:
-        tenant.checked.append((tenant_key, since))
-        return None
-
-    monkeypatch.setattr(tenant, "inbox", empty)
-    tenant.ats.workday.quiet_verify = True
+async def test_an_account_already_there_with_teky_s_password_signs_in(tenant: Tenant) -> None:
+    """The way out the hint gives: the account's password set to Teky's."""
+    workday = tenant.ats.workday
+    workday.quiet_exists = True
+    async with tenant.sessions() as session, session.begin():
+        account = await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+        password = tenant.store.cipher.decrypt(account.encrypted_password)
+    workday.accounts[EMAIL] = {"password": password, "verified": True}
     await tenant.prepare()
 
-    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
-    assert tenant.app.failure_reason == VERIFY_EMAIL
-    assert len(tenant.checked) == 1
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert (workday.created, workday.sign_ins) == ([], [EMAIL])
+    [account] = (await tenant.db.scalars(select(AtsAccount))).all()
+    await tenant.db.refresh(account)
+    assert account.last_used_at is not None
 
 
 async def test_a_job_already_applied_for_is_left_alone(tenant: Tenant) -> None:

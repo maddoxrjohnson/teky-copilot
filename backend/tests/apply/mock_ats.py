@@ -19,7 +19,7 @@ CAPTURES = Path(__file__).parents[1] / "fixtures" / "captures"
 _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 # The browser refuses private addresses unless they are allowed, and the mock serves on loopback.
 LOCAL = frozenset({"127.0.0.1"})
-# Workday's InvalidUsernameOrPasswordNew, which it also gives an account not yet verified.
+# Workday's InvalidUsernameOrPasswordNew.
 LOCKED_OUT = (
     "You may have entered the wrong email address or password or your account might be locked."
 )
@@ -67,10 +67,10 @@ class WorkdayTenant:
     # A new account lands on the tenant's own sign-in page, out of the application, as at CVS;
     # signing in there leads to the candidate's home page rather than back to the job.
     own_sign_in_page: bool = False
-    # Workday says nothing about verifying: a new account lands on a plain sign-in form, and
-    # signing in before the link is opened gets its catch-all wrong-email-or-password error,
+    # Workday doesn't say an email already has an account: making it again acts as if that
+    # worked and lands on a plain sign-in form, and a wrong password gets its catch-all error,
     # as seen on several tenants.
-    quiet_verify: bool = False
+    quiet_exists: bool = False
     # Seconds the pages after it show Workday's spinner under their title before the
     # questions and footer are drawn; 0 draws them at once.
     slow_step: float = 0
@@ -130,7 +130,7 @@ class WorkdayTenant:
                 "extra_question": self.extra_question,
                 "slow_sign_in": self.slow_sign_in,
                 "own_sign_in_page": self.own_sign_in_page,
-                "quiet_verify": self.quiet_verify,
+                "quiet_exists": self.quiet_exists,
                 "slow_step": self.slow_step,
                 "slow_levels": self.slow_levels,
                 "popup_searches": self.popup_searches,
@@ -185,6 +185,8 @@ class WorkdayTenant:
         if body.get("website"):
             return 400, {"error": "robot"}
         email, password = body["email"], body["password"]
+        if email in self.accounts and self.quiet_exists:
+            return 200, {"ok": True, "quiet": True}
         if email in self.accounts:
             return 409, {"error": "An account with this email address already exists."}
         self.accounts[email] = {
@@ -203,10 +205,10 @@ class WorkdayTenant:
     def _sign_in(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         account = self.accounts.get(body["email"])
         if account is None or account["password"] != body["password"]:
+            if self.quiet_exists:
+                return 401, {"error": LOCKED_OUT}
             return 401, {"error": "Wrong email address or password. Try again."}
         if not account["verified"]:
-            if self.quiet_verify:
-                return 401, {"error": LOCKED_OUT}
             return 403, {"verify": True}
         self.sign_ins.append(body["email"])
         applied = any(s["email"] == body["email"] for s in self.submitted)

@@ -44,15 +44,14 @@ _CODE_BOX = (
 _ERRORS = '[data-automation-id="errorMessage"]:visible'
 _VERIFY_WORDS = re.compile(
     r"verify your (?:email|account)|verification (?:email|link|code)"
-    r"|(?:activate|confirm) your (?:email|account)|(?:not|isn.t) (?:yet )?(?:been )?verified"
-    r"|an email has been sent",
+    r"|(?:activate|confirm) your (?:email|account)|(?:not|isn.t) (?:yet )?(?:been )?verified",
     re.IGNORECASE,
 )
 _EXISTS_WORDS = re.compile(
     r"already (?:exists|in use|registered|has an account)|account with this email",
     re.IGNORECASE,
 )
-# Workday's catch-all for a refused sign-in, which it also gives an account not yet verified.
+# Workday's catch-all for a refused sign-in.
 _REFUSED_WORDS = re.compile(
     r"wrong email|incorrect (?:email|password)|invalid (?:email|password|user)|might be locked",
     re.IGNORECASE,
@@ -67,6 +66,13 @@ _AUTH_TEXT_JS = """() => {
   return box ? box.innerText : null;
 }"""
 NO_ANSWER = "Workday gave no answer"
+# Workday never says an email already has an account: making it again just leads to a sign-in
+# that refuses Teky's password.
+ALREADY_THERE = (
+    "(an account for this email was probably already there with another password, made by "
+    "hand or by another Teky; sign in there yourself, or reset its password to the one Teky "
+    "shows in Settings)"
+)
 # Workday's own sign-in page with its Google, LinkedIn and email choices.
 OWN_SIGN_IN = "Workday went back to its sign-in choices"
 # Signed in, on a page that's neither a sign-in nor the application.
@@ -146,21 +152,17 @@ class WorkdaySignIn(GenericAdapter):
             state = await (
                 self._with_password(page, login) if login.known else self._create(page, login)
             )
-            existed, asked = state == "exists", False
+            asked = False
             if state in ("exists", SIGN_IN_FORM):
-                # Made on an earlier run that never got as far as signing in, or just made.
+                # Made on an earlier run that never got as far as signing in, or (quietly) by
+                # someone else before.
                 state, asked = await self._with_password(page, login), True
             if state == OWN_SIGN_IN:
                 # Where CVS sends a new account: its own sign-in page, out of the application.
                 state, asked = await self._sign_in_on_own_page(page, login), True
             await self._note(page, "answer")
         if asked and not login.known and _REFUSED_WORDS.search(state):
-            # An account Teky made with this password and never signed in with is refused
-            # only until its emailed link is opened. One that was already there may be
-            # someone else's: then no link comes, and the refusal is what's reported.
-            if existed:
-                self._problem = f"{SIGN_IN_FAILED}: {state}"
-            state = "verify"
+            state = f"{state} {ALREADY_THERE}"
         if state == LEFT:
             # Signed in, but on Workday's home page rather than the job's.
             state = "in" if await self._back_to_application(page) else "Workday asked again"
@@ -344,9 +346,6 @@ class WorkdaySignIn(GenericAdapter):
             # The app sends the proof on only after the page has loaded; leaving first loses it.
             with contextlib.suppress(PlaywrightError):
                 await page.wait_for_load_state("networkidle", timeout=self.page_timeout_ms)
-            # Unless Teky made it, a link only shows whose account it is; a sign-in that works
-            # is what marks it.
-            if self._problem is None:
-                await self.accounts.verified(check.tenant)
+            await self.accounts.verified(check.tenant)
             # Signing in again also moves off the link's page, which has its token in the URL.
             await self.open(page, self._entry)

@@ -524,16 +524,19 @@
         state.errors = [];
         if (route === "create" && state.config.own_sign_in_page && !answer.error) {
           // CVS sends a new account to its own sign-in page, out of the application.
-          if (answer.verify && !state.config.quiet_verify) state.notice = "Verify your account. We sent a verification email. Click the link in it to verify your account, then sign in.";
+          if (answer.verify) state.notice = "Verify your account. We sent a verification email. Click the link in it to verify your account, then sign in.";
           return renderOwnSignIn(false);
         }
         if (answer.verify) {
           state.auth = "signin";
-          if (state.config.quiet_verify) return renderFlow();
           state.notice = `Verify your account. We sent a verification email to ${body.email}. Click the link in it to verify your account, then sign in.`;
           return renderFlow();
         }
         if (answer.error) return fail([answer.error]);
+        if (answer.quiet) {
+          state.auth = "signin";
+          return renderFlow();
+        }
         state.email = body.email;
         sessionStorage.setItem("signedIn", body.email);
         if (answer.applied) {
