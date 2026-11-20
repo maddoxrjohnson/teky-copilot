@@ -63,8 +63,8 @@ class Picked:
     picks: list[Pick]
     # Open jobs with no company or ATS link to fill, so nothing to practise on.
     link_misses: int
-    # Open jobs on a system Teky has no adapter for, left out so they don't use up picks.
-    no_adapter: int = 0
+    # Open jobs on a system Teky never fills, left out so they don't use up picks.
+    unfillable: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,12 +122,19 @@ def fillable(job: Job) -> bool:
     )
 
 
-# Systems with no adapter of their own, whose practice runs never reached a form: Oracle HCM and
-# SuccessFactors showed no form or wanted a login, SmartRecruiters always answered with a
-# DataDome CAPTCHA, and Taleo career sections sign in first. A company site with no known
-# system still goes to the generic adapter.
-NO_ADAPTER = frozenset(
-    {AtsProvider.ORACLE, AtsProvider.SMARTRECRUITERS, AtsProvider.SUCCESSFACTORS, AtsProvider.TALEO}
+# Systems whose practice runs never reach a form. Oracle HCM and SuccessFactors showed no form or
+# wanted a login, SmartRecruiters always answered with a DataDome CAPTCHA, and Taleo career
+# sections sign in first; none has an adapter. iCIMS has one, but it stops before Apply on
+# purpose (robots.txt keeps clients out of its sign-in). A company site with no known system
+# still goes to the generic adapter.
+UNFILLABLE = frozenset(
+    {
+        AtsProvider.ICIMS,
+        AtsProvider.ORACLE,
+        AtsProvider.SMARTRECRUITERS,
+        AtsProvider.SUCCESSFACTORS,
+        AtsProvider.TALEO,
+    }
 )
 
 
@@ -237,13 +244,13 @@ async def pick(session: AsyncSession, n: int, *, now: datetime, resume: bool = F
     pools: dict[str, dict[tuple[str, str], deque[_Candidate]]] = defaultdict(
         lambda: defaultdict(deque)
     )
-    link_misses = no_adapter = 0
+    link_misses = unfillable = 0
     for job, company, quinn in rows:
         if not fillable(job):
             link_misses += 1
             continue
-        if job.ats_provider in NO_ADAPTER:
-            no_adapter += 1
+        if job.ats_provider in UNFILLABLE:
+            unfillable += 1
             continue
         host = _host(job.apply_url)
         group = _group(job.ats_provider, job.apply_url)
@@ -280,7 +287,7 @@ async def pick(session: AsyncSession, n: int, *, now: datetime, resume: bool = F
     await take(QUINN_POOL, len(picks) + await _quinn_quota(session, n - len(picks), now=now))
     await take("maddox", n)
     await take(QUINN_POOL, n)
-    return Picked(picks, link_misses, no_adapter)
+    return Picked(picks, link_misses, unfillable)
 
 
 async def _quinn_quota(session: AsyncSession, fresh: int, *, now: datetime) -> int:

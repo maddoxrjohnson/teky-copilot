@@ -109,7 +109,7 @@ async def test_a_job_with_no_company_or_ats_link_is_a_link_miss(db: AsyncSession
     assert picked.link_misses == 1
 
 
-async def test_pick_skips_systems_teky_has_no_adapter_for(db: AsyncSession) -> None:
+async def test_pick_skips_systems_teky_never_fills(db: AsyncSession) -> None:
     await job_at(
         db, "https://eeho.fa.us2.oraclecloud.com/job/1", company="O", ats=AtsProvider.ORACLE
     )
@@ -118,13 +118,16 @@ async def test_pick_skips_systems_teky_has_no_adapter_for(db: AsyncSession) -> N
     await job_at(
         db, "https://jobs.smartrecruiters.com/x/1", company="R", ats=AtsProvider.SMARTRECRUITERS
     )
+    await job_at(
+        db, "https://careers-i.icims.com/jobs/1/swe/job", company="I", ats=AtsProvider.ICIMS
+    )
     await job_at(db, "https://boards.greenhouse.io/g/jobs/1", company="G")
     await job_at(db, "https://careers.delta.example/jobs/1", company="Delta", ats=None)
 
     picked = await practice.pick(db, 8, now=NOW)
 
     assert sorted(p.company for p in picked.picks) == ["Delta", "G"]
-    assert picked.no_adapter == 4
+    assert picked.unfillable == 5
     assert picked.link_misses == 0
 
 
