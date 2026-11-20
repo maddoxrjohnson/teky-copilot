@@ -9,6 +9,7 @@ for (const input of document.querySelectorAll(".application-file-input")) {
 
 // Lever's location lookup (retrieveLocations.js): a key press searches after a pause, a
 // blur while the list is open wipes the box, and only a mousedown on a suggestion keeps it.
+// Lever's search sometimes takes several seconds; a test can set window.searchDelay.
 const PLACES = ["Columbus, OH, USA", "Columbus, GA, USA", "Columbia, SC, USA", "Austin, TX, USA"];
 const box = document.querySelector("input.location-input");
 const selected = document.querySelector("#selected-location");
@@ -33,7 +34,7 @@ const search = () => {
       results.append(item);
     });
     show(noResults, !searched.length);
-  }, 100);
+  }, window.searchDelay || 100);
 };
 box.addEventListener("input", () => show(dropdown, true));
 box.addEventListener("keydown", (event) => {

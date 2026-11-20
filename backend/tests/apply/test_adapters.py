@@ -517,6 +517,18 @@ async def test_lever_waits_for_its_own_search_over_one_left_open(page: Page, ats
 
 
 @pytest.mark.browser
+async def test_lever_waits_out_a_slow_location_search(page: Page, ats: MockATS) -> None:
+    # Lever's search has answered after 6-11 s; giving up sooner and blurring empties the box.
+    adapter = LeverAdapter(pace=no_pause, settle_ms=300)
+    await adapter.open(page, ats.url("lever"))
+    await page.evaluate("() => { window.searchDelay = 1500; }")
+
+    report = await adapter.fill(page, [answer("#location-input", "Columbus, OH")], Documents())
+    assert report.ok, report.mismatches
+    assert await page.locator("#location-input").input_value() == "Columbus, OH, USA"
+
+
+@pytest.mark.browser
 async def test_lever_notices_when_the_page_does_not_show_the_file(
     page: Page, ats: MockATS, documents: Documents
 ) -> None:

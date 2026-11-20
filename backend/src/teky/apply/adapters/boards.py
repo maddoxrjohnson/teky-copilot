@@ -152,7 +152,7 @@ class LeverAdapter(GenericAdapter):
         found = page.locator(_NOTHING_FOUND).or_(places).first
         try:
             # The search waits half a second after the last key before it asks Lever.
-            await found.wait_for(timeout=self.settle_ms)
+            await found.wait_for(timeout=_SEARCH_MS)
         except PlaywrightError as exc:
             await control.blur()
             raise FillError(f"Lever suggested nothing for {search!r}") from exc
@@ -186,6 +186,8 @@ _PICKED = "#selected-location"
 _DROPDOWN = ".dropdown-container"
 _PLACES = ".dropdown-results .dropdown-location"
 _NOTHING_FOUND = ".dropdown-no-results:visible"
+# Lever's place search usually answers within a second but has taken 6-11 s.
+_SEARCH_MS = 20_000
 
 
 # Ashby renders the form with script and no <form> element; these are its own class names.
