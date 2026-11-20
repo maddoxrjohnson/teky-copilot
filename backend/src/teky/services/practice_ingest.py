@@ -4,6 +4,7 @@ applied to."""
 
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import chain, zip_longest
 from time import monotonic
 
 import httpx
@@ -41,9 +42,11 @@ class PracticeIngest:
     feeds: list[feed_ingest.FeedResult]
     adzuna: dict[str, int]
     quinn: dict[str, int]
-    # New jobs that had no form to fill, and how many of those the ATS lookup linked.
+    # New jobs that had no form to fill, how many of those the ATS lookup linked, and how
+    # many were left unlooked-up by the per-run cap.
     unlinked: int
     linked: int
+    skipped: int
 
 
 async def ingest(
@@ -75,8 +78,8 @@ async def ingest(
         )
     else:
         log.info("practice.ingest_no_adzuna_key")
-    unlinked, linked = await _link(sessionmaker, http, settings, since=started)
-    return PracticeIngest(feeds, adzuna_counts, quinn, unlinked, linked)
+    unlinked, linked, skipped = await _link(sessionmaker, http, settings, since=started)
+    return PracticeIngest(feeds, adzuna_counts, quinn, unlinked, linked, skipped)
 
 
 async def _link(
@@ -85,7 +88,7 @@ async def _link(
     settings: Settings,
     *,
     since: datetime,
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
     """Look up the company ATS for each new job with no form to fill, as an ingest run would,
     without the prefilter: a Quinn-type title is what Maddox's preferences rule out."""
     async with sessionmaker() as session:
@@ -97,7 +100,12 @@ async def _link(
                 .order_by(Job.created_at, Job.id)
             )
         )
-    pending = [j.id for j in jobs if not fillable(j)]
+    unfillable = [j for j in jobs if not fillable(j)]
+    # Quinn-type jobs arrive last, so they take turns from the front or the cap starves them.
+    quinn = [j.id for j in unfillable if _quinn_type(j)]
+    rest = [j.id for j in unfillable if not _quinn_type(j)]
+    turns = [i for i in chain.from_iterable(zip_longest(quinn, rest)) if i is not None]
+    pending = turns[: settings.practice_link_lookups_per_run]
     linker = AtsLinker(sessionmaker, http=http, settings=settings)
     linked = 0
     for job_id in pending:
@@ -115,4 +123,8 @@ async def _link(
             log.exception("practice.link_failed", job_id=str(job_id))
             continue
         linked += outcome is Linked.LINKED
-    return len(pending), linked
+    return len(unfillable), linked, len(unfillable) - len(pending)
+
+
+def _quinn_type(job: Job) -> bool:
+    return any(s.raw.get("practice_pool") == QUINN_POOL for s in job.sources)

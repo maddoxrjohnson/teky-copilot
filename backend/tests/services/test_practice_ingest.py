@@ -85,3 +85,24 @@ async def test_without_an_adzuna_key_only_the_job_lists_are_read(
 
     assert (got.adzuna, got.quinn, got.unlinked) == ({}, {}, 0)
     assert not respx_mock.calls
+
+
+async def test_lookups_stop_at_the_cap_with_quinn_type_jobs_taking_turns_first(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    respx_mock.get(API).mock(side_effect=adzuna)
+    mock_acme_board(respx_mock, [ACME_LISTING, BA_LISTING])
+    capped = with_key(settings).model_copy(update={"practice_link_lookups_per_run": 1})
+
+    got = await practice_ingest.ingest(
+        committed, http, FakeLLM(), capped, PREFS, now=datetime.now(UTC)
+    )
+
+    # The Quinn-type job came in last, so a cap in arrival order would never reach it.
+    assert (got.unlinked, got.linked, got.skipped) == (2, 1, 1)
+    async with committed() as session:
+        linked = {j.title: j.ats_job_id for j in await session.scalars(select(Job))}
+    assert linked == {"Business Analyst": "9102", "Data Analyst": None}

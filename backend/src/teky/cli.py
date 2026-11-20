@@ -490,6 +490,8 @@ async def _practice_ingest(settings: Settings) -> None:
                 f"{counts['failed']} failed\n"
             )
     sys.stdout.write(f"Linked {got.linked} of {got.unlinked} new jobs with no form to fill.\n")
+    if got.skipped:
+        sys.stdout.write(f"{got.skipped} left unlooked-up (practice_link_lookups_per_run).\n")
 
 
 async def _harness_sync(settings: Settings, *, pulling: bool, pushing: bool) -> None:
