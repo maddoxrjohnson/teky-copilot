@@ -132,6 +132,7 @@ while IFS= read -r f; do
     scripts/check-openapi.sh) note openapi "$f" ;;
     scripts/e2e-api.sh) note e2e "$f" ;;
     scripts/land.sh | scripts/test-land.sh) note land "$f" ;;
+    scripts/harness.sh | scripts/test-harness.sh) note harness "$f" ;;
     compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh) note images "$f" ;;
   esac
 done <<<"$files"
@@ -139,7 +140,7 @@ done <<<"$files"
 [[ -n "${why[backend_full]:-}" ]] && tests=()
 
 if [[ $mode == full ]]; then
-  for job in backend_lint openapi backend_full web extension e2e audit_python audit_node land images; do
+  for job in backend_lint openapi backend_full web extension e2e audit_python audit_node land harness images; do
     note "$job" "--full"
   done
   tests=()
@@ -201,6 +202,7 @@ fi
 [[ -n "${why[audit_python]:-}" ]] && echo "  audit          pip-audit on backend/uv.lock  <- ${why[audit_python]}"
 [[ -n "${why[audit_node]:-}" ]] && echo "  audit          pnpm audit --audit-level high  <- ${why[audit_node]}"
 [[ -n "${why[land]:-}" ]] && echo "  land           scripts/test-land.sh  <- ${why[land]}"
+[[ -n "${why[harness]:-}" ]] && echo "  harness        scripts/test-harness.sh  <- ${why[harness]}"
 [[ -n "${why[images]:-}" ]] && echo "  images         compose.prod.yaml config, docker build backend and web, image file check, backup round trip, auto-update, promote-live  <- ${why[images]}"
 for s in "${skipped[@]}"; do echo "  skipped        $s"; done
 [[ $mode == full ]] && echo "  not run        CodeQL (needs GitHub; run the codeql workflow by hand)"
@@ -360,6 +362,7 @@ if [[ -n "${why[e2e]:-}" ]]; then
 fi
 
 [[ -n "${why[land]:-}" ]] && step "land: merge queue" scripts/test-land.sh
+[[ -n "${why[harness]:-}" ]] && step "harness: VM lock" scripts/test-harness.sh
 [[ -n "${why[audit_python]:-}" ]] && step "audit: pip-audit" pip_audit
 if [[ -n "${why[audit_node]:-}" ]]; then
   step "audit: web" in_dir web pnpm audit --audit-level high

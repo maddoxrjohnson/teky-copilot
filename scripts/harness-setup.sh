@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# Sets up the practice harness for scripts/harness.sh: a checkout at ~/teky-practice inside the
+# Mac mini's VM (the CI runner's machine, scripts/ci-runner-setup.sh), a teky_practice database in
+# CI's Postgres container, and a .env that keeps it in dry run with read-only Gmail. Safe to run
+# again; it never replaces a database that has tables unless told to.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: scripts/harness-setup.sh [--dump FILE [--replace]]   (on WSL)
+       scripts/harness-setup.sh --secret                    (on WSL, in your own terminal)
+
+The first form sends this machine's API keys, TEKY_SECRET_KEY (the dump's ATS passwords are
+encrypted with it), profile, preferences and master resume to the VM and sets the harness up.
+With --dump (pg_dump -Fc of teky_real) it restores teky_practice from it, then deletes the Gmail
+token, extension pairings and outreach drafts; --replace drops a teky_practice that has tables.
+--secret asks for the harness Access token's secret, stores it in the VM's .env, and checks it
+against the hosted Teky.
+
+  TEKY_HARNESS_SSH         the Mac (default host alias teky-harness, from ~/.ssh/config)
+  TEKY_HARNESS_REMOTE_URL  the hosted Teky to sync with (needed on the first setup)
+  TEKY_HARNESS_CLIENT_ID   the harness Access token's id (needed on the first setup)
+EOF
+}
+
+self=$(realpath "$0")
+checkout=teky-practice
+db=teky_practice
+pg=teky-ci-postgres
+# What the harness needs from this machine's .env; never the Gmail client or anything else.
+send_keys='TEKY_SECRET_KEY|TEKY_ANTHROPIC_API_KEY|TEKY_ADZUNA_APP_ID|TEKY_ADZUNA_APP_KEY|TEKY_BRAVE_API_KEY|TEKY_RESUME_TEMPLATE|TEKY_APPLY_DEADLINE'
+
+# ---- On WSL: stage what the VM needs and run this script there. ----
+
+send() {
+  local stage=$1
+  cp "$self" "$stage/harness-setup.sh"
+  local host=${TEKY_HARNESS_SSH:-teky-harness}
+  # The tarball (secrets included) goes over stdin; the commands themselves carry none.
+  tar -cz -C "$stage" . | ssh -o ServerAliveInterval=60 "$host" \
+    'PATH=$HOME/.local/bin:$PATH colima ssh -- bash -c '\''umask 077; d=$HOME/.cache/teky/harness-in; rm -rf "$d"; mkdir -p "$d"; tar -xz -C "$d"; exec bash "$d/harness-setup.sh" --in-vm "$d"'\'''
+}
+
+from_wsl() {
+  local dump="" replace=0 secret=0
+  while (($#)); do
+    case "$1" in
+      --dump) [[ -f ${2:-} ]] || { echo "harness-setup: no dump at '${2:-}'" >&2; exit 2; }; dump=$2; shift 2 ;;
+      --replace) replace=1; shift ;;
+      --secret) secret=1; shift ;;
+      -h | --help) usage; exit 0 ;;
+      *) usage >&2; exit 2 ;;
+    esac
+  done
+  cd "$(dirname "$self")/.."
+  stage=$(mktemp -d)
+  trap 'rm -rf "$stage"' EXIT
+  chmod 700 "$stage"
+  : >"$stage/args"
+
+  if ((secret)); then
+    local value
+    read -rsp "Harness Access client secret (teky-harness, from your password manager): " value </dev/tty
+    echo
+    [[ -n $value ]] || { echo "harness-setup: nothing typed" >&2; exit 2; }
+    printf 'TEKY_HARNESS_CLIENT_SECRET=%s\n' "$value" >"$stage/env"
+    echo --env-only >>"$stage/args"
+    send "$stage"
+    return
+  fi
+
+  grep -E "^($send_keys)=" .env >"$stage/env" || true
+  local key
+  for key in TEKY_HARNESS_REMOTE_URL TEKY_HARNESS_CLIENT_ID; do
+    [[ -z ${!key:-} ]] || printf '%s=%s\n' "$key" "${!key}" >>"$stage/env"
+  done
+  # Same paths and defaults as config.py; each lands at the same place in the VM's checkout.
+  local name path
+  for name in PROFILE_PATH:profile.yaml PREFERENCES_PATH:preferences.yaml RESUME_PATH:resume/master.yaml; do
+    path=$(sed -n "s/^TEKY_${name%%:*}=//p" .env | tail -1)
+    path=${path:-${name#*:}}
+    [[ -f $path ]] || { echo "harness-setup: no $path" >&2; exit 2; }
+    [[ $path != /* && $path != *..* ]] || { echo "harness-setup: $path is outside the repo" >&2; exit 2; }
+    mkdir -p "$stage/files/$(dirname "$path")"
+    cp "$path" "$stage/files/$path"
+  done
+  local repo
+  repo=$(git remote get-url origin | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')
+  echo "--repo $repo" >>"$stage/args"
+  if [[ -n $dump ]]; then
+    cp "$dump" "$stage/$db.dump"
+    ((replace)) && echo --replace >>"$stage/args"
+  fi
+  send "$stage"
+}
+
+# ---- In the VM. ----
+
+# Sets KEY=value lines from $1 in .env, replacing earlier values of those keys.
+merge_env() {
+  local incoming=$1 keys
+  [[ -s $incoming ]] || return 0
+  keys=$(cut -d= -f1 "$incoming" | paste -sd'|')
+  { grep -vE "^($keys)=" .env || true; cat "$incoming"; } >.env.new
+  chmod 600 .env.new
+  mv .env.new .env
+}
+
+psql_in() { docker exec -i "$pg" psql -v ON_ERROR_STOP=1 -qtA -U teky "$@"; }
+
+check_secret() {
+  local url id
+  url=$(sed -n 's/^TEKY_HARNESS_REMOTE_URL=//p' .env | tail -1)
+  id=$(sed -n 's/^TEKY_HARNESS_CLIENT_ID=//p' .env | tail -1)
+  [[ -n $url && -n $id ]] || { echo "harness-setup: set TEKY_HARNESS_REMOTE_URL and TEKY_HARNESS_CLIENT_ID first" >&2; return 1; }
+  local code
+  # The headers go in through curl's config on stdin, so the secret isn't on a command line.
+  code=$(sed -n 's/^TEKY_HARNESS_CLIENT_SECRET=\(.*\)/header = "CF-Access-Client-Secret: \1"/p' .env |
+    curl -sS -o /dev/null -w '%{http_code}' -H "CF-Access-Client-Id: $id" -K - "$url/api/harness/answers") || true
+  if [[ $code == 200 ]]; then
+    echo "harness token: $url/api/harness/answers answers 200"
+  else
+    echo "harness-setup: $url/api/harness/answers answered '$code' with the harness token" >&2
+    return 1
+  fi
+}
+
+in_vm() {
+  local dir=$1 repo="" replace=0 env_only=0
+  # Global: the trap runs after this function returns. The folder holds the secrets and the dump.
+  incoming=$dir
+  trap 'rm -rf "$incoming"' EXIT
+  # shellcheck disable=SC2046
+  set -- $(cat "$dir/args")
+  while (($#)); do
+    case "$1" in
+      --repo) repo=$2; shift 2 ;;
+      --replace) replace=1; shift ;;
+      --env-only) env_only=1; shift ;;
+      *) echo "harness-setup: unknown $1" >&2; exit 2 ;;
+    esac
+  done
+  export PATH="$HOME/.local/bin:$PATH"
+  umask 077
+
+  if ((env_only)); then
+    [[ -f ~/$checkout/.env ]] || { echo "harness-setup: no ~/$checkout/.env; run the full setup first" >&2; exit 2; }
+    cd ~/"$checkout"
+    merge_env "$dir/env"
+    check_secret
+    return
+  fi
+
+  # A read-only deploy key, for this checkout only.
+  local key=~/.ssh/teky_practice_deploy alias=github-teky-practice
+  [[ -f $key ]] || ssh-keygen -q -t ed25519 -N "" -C "teky practice harness" -f "$key"
+  grep -q "^Host $alias\$" ~/.ssh/config 2>/dev/null ||
+    printf '\nHost %s\n  HostName github.com\n  User git\n  IdentityFile %s\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n' \
+      "$alias" "$key" >>~/.ssh/config
+  local url="$alias:$repo.git"
+  if ! git ls-remote -q "$url" HEAD >/dev/null 2>&1; then
+    echo "harness-setup: GitHub refuses the VM's key. Add it as a read-only deploy key, then run this again:" >&2
+    echo "  gh repo deploy-key add - --repo $repo --title teky-harness <<'KEY'" >&2
+    echo "  $(cat "$key.pub")" >&2
+    echo "  KEY" >&2
+    exit 3
+  fi
+
+  cd ~
+  [[ -d $checkout/.git ]] || git clone -q "$url" "$checkout"
+  cd "$checkout"
+  git fetch -q origin main
+  git checkout -q main
+  git merge -q --ff-only origin/main
+  (cd backend && uv sync --frozen --quiet && uv run --frozen playwright install chromium >/dev/null)
+
+  if [[ -d $dir/files ]]; then
+    (cd "$dir/files" && find . -type f) | while read -r f; do install -m 600 -D "$dir/files/$f" "$f"; done
+  fi
+
+  [[ -f .env ]] || touch .env
+  chmod 600 .env
+  merge_env "$dir/env"
+  # Every setup puts these back, whatever was edited by hand.
+  cat >"$dir/forced" <<EOF
+TEKY_DATABASE_URL=postgresql+asyncpg://teky:teky@localhost:5432/$db
+TEKY_APPLY_DRY_RUN=true
+TEKY_APPLY_HEADLESS=true
+TEKY_GMAIL_READONLY=true
+TEKY_OUTREACH_ENABLED=false
+EOF
+  merge_env "$dir/forced"
+
+  local exists tables=0
+  exists=$(psql_in -d teky -c "select 1 from pg_database where datname = '$db'")
+  [[ -z $exists ]] || tables=$(psql_in -d "$db" -c "select count(*) from pg_tables where schemaname = 'public'")
+  if [[ -f $dir/$db.dump ]]; then
+    if ((tables > 0 && !replace)); then
+      echo "harness-setup: $db already has $tables tables; --replace to restore the dump over it" >&2
+      exit 2
+    fi
+    psql_in -d teky -c "drop database if exists $db with (force)"
+    psql_in -d teky -c "create database $db"
+    docker exec -i "$pg" pg_restore -U teky -d "$db" --no-owner --no-privileges --exit-on-error <"$dir/$db.dump"
+    # The harness gets its own read-only Gmail consent; nothing here pairs or sends as Maddox.
+    psql_in -d "$db" <<'SQL'
+begin;
+delete from oauth_credentials;
+delete from copilot_pairings;
+delete from review_items where subject_id in (select id from outreach_drafts);
+delete from outreach_drafts;
+commit;
+SQL
+    echo "restored $db from the dump; Gmail token, pairings and outreach drafts deleted"
+  elif [[ -z $exists ]]; then
+    psql_in -d teky -c "create database $db"
+    echo "created an empty $db (no dump given)"
+  fi
+  (cd backend && uv run --frozen alembic upgrade head)
+
+  echo "harness at ~/$checkout $(git rev-parse --short HEAD), $db $(psql_in -d "$db" -c 'select count(*) from jobs') jobs"
+  local missing
+  missing=$(for k in TEKY_SECRET_KEY TEKY_ANTHROPIC_API_KEY TEKY_HARNESS_REMOTE_URL TEKY_HARNESS_CLIENT_ID TEKY_HARNESS_CLIENT_SECRET; do
+    grep -qE "^$k=.+" .env || echo "$k"
+  done)
+  if [[ -n $missing ]]; then
+    echo "still unset in .env: $(echo $missing)"
+    [[ $missing != *TEKY_HARNESS_CLIENT_SECRET* ]] || echo "  type the secret in with: scripts/harness-setup.sh --secret (on WSL)"
+  else
+    check_secret || true
+  fi
+}
+
+if [[ ${1:-} == --in-vm ]]; then
+  in_vm "$2"
+else
+  from_wsl "$@"
+fi

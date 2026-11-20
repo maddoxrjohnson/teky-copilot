@@ -40,6 +40,14 @@ jobs:
             echo "CI already passed on $GITHUB_SHA in the merge queue"
             echo "passed=true" >>"$GITHUB_OUTPUT"
           fi
+      # The practice harness (scripts/harness.sh) shares this VM. It starts no application while a
+      # job runs here and holds this lock during each one, so this waits for at most one.
+      - name: Wait for the practice harness
+        if: steps.queue.outputs.passed != 'true'
+        run: |
+          mkdir -p ~/.cache/teky
+          flock -w 2400 ~/.cache/teky/vm.lock true ||
+            { echo "the practice harness held the VM for 40 minutes: $(cat ~/.cache/teky/vm.lock)"; exit 1; }
       - uses: actions/checkout@v5
         if: steps.queue.outputs.passed != 'true'
         with:

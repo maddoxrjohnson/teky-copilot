@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Practice fills on the practice harness (scripts/harness-setup.sh): the Mac mini's VM, against
+# teky_practice, synced with the hosted Teky. The VM also runs CI and can't hold both a practice
+# browser and CI's workers, so each application holds the VM lock, none starts while a CI job
+# runs, and ci.yml's first step waits on the same lock. Dry run is forced here, whatever .env says.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: scripts/harness.sh run [--n N] [--recheck APP_ID]...
+
+Fast-forwards this checkout to origin/main, migrates teky_practice, pulls ATS accounts and
+answers from the hosted Teky, reads new jobs once, then fills N practice applications (default 8)
+one at a time, and re-prepares each --recheck application once for this commit (after a fix).
+Ends with the scoreboard (var/practice) and a push of new accounts. Exits 4 if the sync found an
+account conflict.
+
+  TEKY_VM_LOCK            lock shared with CI (default ~/.cache/teky/vm.lock)
+  TEKY_HARNESS_POLL_S     seconds between checks while CI runs (default 30)
+  TEKY_HARNESS_APP_TIMEOUT  longest one application may hold the lock (default 30m)
+EOF
+}
+
+[[ ${1:-} == run ]] || { usage >&2; exit 2; }
+shift
+n=8
+rechecks=()
+while (($#)); do
+  case "$1" in
+    --n) [[ ${2:-} =~ ^[0-9]+$ ]] || { usage >&2; exit 2; }; n=$2; shift 2 ;;
+    --recheck) [[ ${2:-} =~ ^[0-9a-fA-F-]{36}$ ]] || { usage >&2; exit 2; }; rechecks+=("$2"); shift 2 ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+
+cd "$(dirname "$0")/.."
+root=$PWD
+lock=${TEKY_VM_LOCK:-$HOME/.cache/teky/vm.lock}
+poll=${TEKY_HARNESS_POLL_S:-30}
+app_timeout=${TEKY_HARNESS_APP_TIMEOUT:-30m}
+export PATH="$HOME/.local/bin:$PATH"
+export TEKY_APPLY_DRY_RUN=true TEKY_GMAIL_READONLY=true
+# Only ever the practice database: a checkout pointed at a real Teky must not run this.
+unset TEKY_DATABASE_URL
+grep -qE '^TEKY_DATABASE_URL=[^#]*/teky_practice$' .env 2>/dev/null ||
+  { echo "harness: .env's TEKY_DATABASE_URL isn't teky_practice; run scripts/harness-setup.sh" >&2; exit 2; }
+
+mkdir -p "${lock%/*}"
+exec 7<>"${lock%/*}/harness.lock"
+flock -n 7 || { echo "harness: another harness run is going" >&2; exit 1; }
+exec 9<>"$lock"
+
+say() { echo "harness $(date +%H:%M:%S): $*"; }
+
+# A job on the runner (its Worker process) means CI runs or waits on the lock right now.
+ci_busy() { pgrep -f '[R]unner.Worker' >/dev/null; }
+
+# Runs one teky command with the VM to itself: after any CI job ends, holding the lock.
+with_vm() {
+  local waited=0
+  while :; do
+    while ci_busy; do
+      ((waited)) || say "CI is running; waiting for it to finish"
+      waited=1
+      sleep "$poll"
+    done
+    flock 9
+    # A CI job that started in between waits on the lock, so it goes first.
+    ci_busy || break
+    flock -u 9
+  done
+  echo "pid $$ harness $* since $(date +%H:%M:%S)" >"$lock"
+  local status=0
+  # Children get no copy of the lock, so a stray browser can't keep CI waiting.
+  (cd backend && timeout -k 60 "$app_timeout" uv run --frozen teky "$@" 9>&-) || status=$?
+  flock -u 9
+  return "$status"
+}
+
+teky() { (cd backend && uv run --frozen teky "$@"); }
+
+git fetch -q origin main
+git merge -q --ff-only origin/main
+say "checkout at $(git rev-parse --short HEAD)"
+(cd backend && uv sync --frozen --quiet && uv run --frozen playwright install chromium >/dev/null &&
+  uv run --frozen alembic upgrade head)
+
+conflict=0
+# Without the hosted Teky's accounts the harness could make a second account on some tenant.
+teky harness sync --pull || {
+  status=$?
+  ((status == 4)) || { say "pull failed; nothing run"; exit 1; }
+  conflict=1
+}
+teky practice ingest || say "ingest failed; picking from the jobs already here"
+
+for ((i = 1; i <= n; i++)); do
+  out=$(mktemp)
+  status=0
+  with_vm practice run --n 1 2>&1 | tee "$out" 9>&- || status=$?
+  if ((status)); then
+    say "application $i of $n ended with exit $status"
+  elif grep -q '^Picked 0;' "$out"; then
+    rm -f "$out"
+    say "nothing left to pick"
+    break
+  fi
+  rm -f "$out"
+done
+
+for id in "${rechecks[@]}"; do
+  with_vm practice prepare --after-fix "$id" || say "recheck $id ended with exit $?"
+done
+
+if teky practice report >/dev/null; then
+  say "scoreboard in $root/var/practice"
+else
+  say "report failed"
+fi
+teky harness sync --push || {
+  status=$?
+  ((status == 4)) || { say "push failed; the next run pushes these accounts"; exit 1; }
+  conflict=1
+}
+if ((conflict)); then
+  say "account conflicts: see var/practice/harness-sync.json"
+  exit 4
+fi

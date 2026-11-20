@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# Runs scripts/harness.sh in a throwaway clone with stub uv (teky) and pgrep (the runner's Worker
+# process, present while $STUB_CI_BUSY exists), checking the order of steps and that CI and
+# practice applications never share the VM.
+set -euo pipefail
+
+unset $(git rev-parse --local-env-vars)
+cd "$(dirname "$0")/.."
+src=$PWD
+tmp=$(mktemp -d)
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$tmp"' EXIT
+
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ASKPASS=/bin/false GIT_TERMINAL_PROMPT=0
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+export HOME=$tmp/home TEKY_VM_LOCK=$tmp/locks/vm.lock TEKY_HARNESS_POLL_S=0.1
+export STUB_LOG=$tmp/calls STUB_CI_BUSY=$tmp/ci-busy
+export PATH="$tmp/bin:$PATH"
+mkdir -p "$tmp/bin" "$HOME"
+
+cat >"$tmp/bin/uv" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == run ]] || { echo "uv $*" >>"$STUB_LOG"; exit 0; }
+shift 2  # run --frozen
+[[ $1 == teky ]] || { echo "$*" >>"$STUB_LOG"; exit 0; }
+shift
+held=unlocked
+flock -n "$TEKY_VM_LOCK" true || held=locked
+echo "teky $* [$held dry_run=$TEKY_APPLY_DRY_RUN readonly=$TEKY_GMAIL_READONLY]" >>"$STUB_LOG"
+case "$*" in
+  "harness sync --pull") exit "${STUB_PULL_EXIT:-0}" ;;
+  "practice run --n 1")
+    n=$(($(cat "$STUB_LOG.runs" 2>/dev/null || echo 0) + 1))
+    echo "$n" >"$STUB_LOG.runs"
+    echo "app $n start" >>"$STUB_LOG"
+    sleep "${STUB_APP_S:-0}"
+    echo "app $n end" >>"$STUB_LOG"
+    if ((n > ${STUB_PICKS:-99})); then echo "Picked 0; 0 open jobs have no company"; else echo "Picked 1; 0 open jobs have no company"; fi
+    ;;
+esac
+EOF
+cat >"$tmp/bin/pgrep" <<'EOF'
+#!/usr/bin/env bash
+[[ -e $STUB_CI_BUSY ]]
+EOF
+chmod +x "$tmp/bin/uv" "$tmp/bin/pgrep"
+
+fail() {
+  echo "FAIL: $*" >&2
+  echo "--- output:" >&2
+  cat "$tmp/out" >&2
+  echo "--- calls:" >&2
+  cat "$STUB_LOG" >&2
+  exit 1
+}
+
+git init -q --bare -b main "$tmp/origin.git"
+work=$tmp/work
+git init -q -b main "$work"
+git -C "$work" remote add origin "file://$tmp/origin.git"
+mkdir -p "$work/backend"
+echo base >"$work/backend/a.txt"
+git -C "$work" add -A
+git -C "$work" commit -qm base
+git -C "$work" push -q origin main
+h=$tmp/harness
+git clone -q "file://$tmp/origin.git" "$h"
+mkdir -p "$h/scripts"
+cp "$src/scripts/harness.sh" "$h/scripts/"
+printf 'scripts/\n.env\n' >"$h/.git/info/exclude"
+echo 'TEKY_DATABASE_URL=postgresql+asyncpg://teky:teky@localhost:5432/teky_practice' >"$h/.env"
+
+run() {
+  rm -f "$STUB_LOG" "$STUB_LOG.runs"
+  status=0
+  "$h/scripts/harness.sh" run "$@" >"$tmp/out" 2>&1 || status=$?
+}
+calls() { grep -v '^uv \|^playwright\|^alembic' "$STUB_LOG" | sed 's/ \[.*//'; }
+
+echo "a run fast-forwards, syncs, fills one at a time under the lock, reports, pushes"
+echo newer >>"$work/backend/a.txt"
+git -C "$work" commit -qam newer
+git -C "$work" push -q origin main
+id=0b9a0e3c-1d2f-4a5b-8c7d-0e1f2a3b4c5d
+run --n 2 --recheck "$id"
+((status == 0)) || fail "exit $status"
+[[ $(git -C "$h" rev-parse HEAD) == $(git -C "$work" rev-parse HEAD) ]] || fail "checkout not fast-forwarded"
+grep -q '^alembic upgrade head$' "$STUB_LOG" || fail "no migration"
+expected="teky harness sync --pull
+teky practice ingest
+teky practice run --n 1
+app 1 start
+app 1 end
+teky practice run --n 1
+app 2 start
+app 2 end
+teky practice prepare --after-fix $id
+teky practice report
+teky harness sync --push"
+[[ $(calls) == "$expected" ]] || fail "steps out of order: $(calls)"
+grep '^teky practice \(run\|prepare\)' "$STUB_LOG" | grep -qv '\[locked dry_run=true readonly=true\]' &&
+  fail "an application ran without the VM lock or outside dry run"
+grep '^teky \(harness\|practice ingest\|practice report\)' "$STUB_LOG" | grep -qv '\[unlocked' &&
+  fail "a step outside the applications held the VM lock"
+
+echo "stops once nothing is left to pick"
+STUB_PICKS=1 run --n 5
+((status == 0)) || fail "exit $status"
+[[ $(grep -c '^teky practice run' "$STUB_LOG") == 2 ]] || fail "kept picking"
+grep -q "nothing left to pick" "$tmp/out" || fail "no stop note"
+
+echo "a CI job that starts mid-application waits for it; the next application waits for CI"
+rm -f "$STUB_LOG" "$STUB_LOG.runs"
+STUB_APP_S=1 "$h/scripts/harness.sh" run --n 2 >"$tmp/out" 2>&1 &
+harness=$!
+for _ in $(seq 100); do grep -q '^app 1 start' "$STUB_LOG" 2>/dev/null && break; sleep 0.05; done
+grep -q '^app 1 start' "$STUB_LOG" || fail "first application never started"
+# What ci.yml does: the runner's Worker appears, then the first step waits on the lock.
+touch "$STUB_CI_BUSY"
+flock "$TEKY_VM_LOCK" true
+echo "ci got the lock" >>"$STUB_LOG"
+sleep 0.5
+echo "ci done" >>"$STUB_LOG"
+rm "$STUB_CI_BUSY"
+wait "$harness" || fail "harness exit $?"
+order=$(grep '^app\|^ci' "$STUB_LOG")
+[[ $order == "app 1 start
+app 1 end
+ci got the lock
+ci done
+app 2 start
+app 2 end" ]] || fail "CI and an application overlapped: $order"
+grep -q "CI is running; waiting" "$tmp/out" || fail "no waiting note"
+
+echo "a CI job already running holds off the first application"
+touch "$STUB_CI_BUSY"
+rm -f "$STUB_LOG" "$STUB_LOG.runs"
+"$h/scripts/harness.sh" run --n 1 >"$tmp/out" 2>&1 &
+harness=$!
+sleep 0.5
+grep -q '^teky practice run' "$STUB_LOG" && fail "started an application while CI ran"
+rm "$STUB_CI_BUSY"
+wait "$harness" || fail "harness exit $?"
+grep -q '^app 1 end' "$STUB_LOG" || fail "application never ran after CI"
+
+echo "a failed pull runs nothing"
+STUB_PULL_EXIT=1 run --n 2
+((status == 1)) || fail "exit $status, expected 1"
+grep -q '^teky practice' "$STUB_LOG" && fail "ran practice after a failed pull"
+
+echo "an account conflict still runs, then exits 4"
+STUB_PULL_EXIT=4 run --n 1
+((status == 4)) || fail "exit $status, expected 4"
+grep -q '^teky harness sync --push' "$STUB_LOG" || fail "no push after a conflict"
+
+echo "a second run at the same time is refused"
+(
+  flock -n 5
+  run --n 1
+  ((status == 1)) || fail "exit $status, expected 1"
+  grep -q "another harness run" "$tmp/out" || fail "no refusal note"
+) 5>"$tmp/locks/harness.lock"
+
+echo "a checkout that isn't on teky_practice is refused"
+echo 'TEKY_DATABASE_URL=postgresql+asyncpg://teky:teky@localhost:5432/teky_real' >"$h/.env"
+run --n 1
+((status == 2)) || fail "exit $status, expected 2"
+[[ ! -e $STUB_LOG ]] || fail "ran something against teky_real"
+
+echo "bad arguments are refused"
+run --n x
+((status == 2)) || fail "exit $status, expected 2"
+
+echo "harness: all passed"
