@@ -9,7 +9,7 @@ import structlog.testing
 from pydantic import BaseModel, ConfigDict
 
 from teky.config import Settings
-from teky.llm.base import LLMError, LLMNotConfigured, LLMUnavailable
+from teky.llm.base import LLMError, LLMNotConfigured, LLMRefused, LLMUnavailable
 from teky.llm.claude import AnthropicLLM
 
 
@@ -121,6 +121,18 @@ async def test_unusable_replies_raise(reply: dict[str, Any], error: str) -> None
     with pytest.raises(LLMError, match=error) as raised:
         await ask(llm)
     assert not isinstance(raised.value, LLMUnavailable)
+
+
+async def test_a_refusal_raises_llm_refused() -> None:
+    reply = message(
+        "",
+        stop_reason="refusal",
+        stop_details={"type": "refusal", "category": "bio", "explanation": None},
+    )
+    llm = make_llm(lambda _: httpx2.Response(200, json=reply))
+
+    with pytest.raises(LLMRefused, match="\\(bio\\)"):
+        await ask(llm)
 
 
 @pytest.mark.parametrize("status", [400, 404, 413, 422])

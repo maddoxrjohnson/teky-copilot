@@ -8,7 +8,7 @@ from opentelemetry import trace
 from pydantic import BaseModel, ValidationError
 
 from teky.config import Settings
-from teky.llm.base import LLMError, LLMNotConfigured, LLMUnavailable, Message
+from teky.llm.base import LLMError, LLMNotConfigured, LLMRefused, LLMUnavailable, Message
 from teky.observability.metrics import LLM_CALLS, LLM_COST, LLM_TOKENS
 from teky.observability.tracing import tracer
 
@@ -78,7 +78,9 @@ class AnthropicLLM:
             _record(span, response, schema)
         if response.stop_reason == "refusal":
             category = response.stop_details.category if response.stop_details else None
-            raise LLMError(f"{response.model} declined the {schema.__name__} request ({category})")
+            raise LLMRefused(
+                f"{response.model} declined the {schema.__name__} request ({category})"
+            )
         if response.stop_reason == "max_tokens":
             raise LLMError(f"{schema.__name__} output hit max_tokens={self.max_tokens}")
         text = "".join(block.text for block in response.content if block.type == "text")

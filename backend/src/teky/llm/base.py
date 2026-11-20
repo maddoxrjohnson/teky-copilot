@@ -13,6 +13,11 @@ class LLMError(Exception):
     pass
 
 
+# The model's safety classifier turned the request down; resending the same content won't help.
+class LLMRefused(LLMError):
+    pass
+
+
 # The request never got an answer, so the same request may well work later. Any other LLMError
 # is about the answer itself and will most likely come back the same.
 class LLMUnavailable(LLMError):
