@@ -194,12 +194,16 @@ class FramedAdapter(GenericAdapter):
         await super().enter_code(page, code)
 
     async def detect_blockers(self, page: Page) -> list[str]:
-        # The company page's own CAPTCHA or sign-in counts as much as the frame's.
-        blockers = await super().detect_blockers(page)
-        if framed := await self._framed(page):
-            blockers += [
-                b for b in await framed.inner.detect_blockers(framed.page) if b not in blockers
-            ]
+        framed = await self._framed(page)
+        if framed is None:
+            return await super().detect_blockers(page)
+        # The company page's CAPTCHA counts as much as the frame's. Its sign-in doesn't: a
+        # site's "Sign In" link around a page whose fields are all in the frame reads as a
+        # login wall, and a form that really wants a login says so inside the frame.
+        blockers = await self._common_blockers(page, await read_signals(page))
+        blockers += [
+            b for b in await framed.inner.detect_blockers(framed.page) if b not in blockers
+        ]
         return blockers
 
     async def _closed(self, page: Page) -> bool:

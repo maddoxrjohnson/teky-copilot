@@ -235,6 +235,36 @@ async def test_a_captcha_in_the_frame_blocks(page: Page) -> None:
     assert "recaptcha challenge" in await adapter.detect_blockers(page)
 
 
+async def test_a_sign_in_link_on_the_company_page_around_a_working_frame_is_not_a_wall(
+    page: Page,
+) -> None:
+    # EDB's and Riot's careers pages: the site's own "Sign In" links, outside any <header>,
+    # and no fields of their own because the form is in the frame.
+    outer, inner = capture("greenhouse-embedded")
+    outer = outer.replace(
+        '<body class="reskin" style="--vh: 900px;">',
+        '<body class="reskin" style="--vh: 900px;"><a href="/login">Sign In</a>'
+        '<button type="button">Log in</button>',
+    )
+    await serve(page, outer, inner)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    await adapter.open(page, COMPANY)
+
+    assert await adapter.detect_blockers(page) == []
+
+
+async def test_a_sign_in_in_the_frame_still_blocks(page: Page) -> None:
+    outer, inner = capture("greenhouse-embedded")
+    inner = inner.replace(
+        "</body>", '<label>Password <input type="password" name="password"></label></body>'
+    )
+    await serve(page, outer, inner)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    await adapter.open(page, COMPANY)
+
+    assert "the form wants a login or a new account" in await adapter.detect_blockers(page)
+
+
 async def test_a_clean_embedded_form_has_no_blockers(page: Page) -> None:
     outer, inner = capture("greenhouse-embedded")
     await serve(page, outer, inner)
