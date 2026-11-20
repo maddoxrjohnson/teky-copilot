@@ -44,11 +44,17 @@ _CODE_BOX = (
 _ERRORS = '[data-automation-id="errorMessage"]:visible'
 _VERIFY_WORDS = re.compile(
     r"verify your (?:email|account)|verification (?:email|link|code)"
-    r"|(?:activate|confirm) your (?:email|account)|(?:not|isn.t) (?:yet )?(?:been )?verified",
+    r"|(?:activate|confirm) your (?:email|account)|(?:not|isn.t) (?:yet )?(?:been )?verified"
+    r"|an email has been sent",
     re.IGNORECASE,
 )
 _EXISTS_WORDS = re.compile(
     r"already (?:exists|in use|registered|has an account)|account with this email",
+    re.IGNORECASE,
+)
+# Workday's catch-all for a refused sign-in, which it also gives an account not yet verified.
+_REFUSED_WORDS = re.compile(
+    r"wrong email|incorrect (?:email|password)|invalid (?:email|password|user)|might be locked",
     re.IGNORECASE,
 )
 _APPLIED_WORDS = re.compile(
@@ -65,8 +71,11 @@ NO_ANSWER = "Workday gave no answer"
 OWN_SIGN_IN = "Workday went back to its sign-in choices"
 # Signed in, on a page that's neither a sign-in nor the application.
 LEFT = "left"
+# A new account sent on to a plain sign-in form, saying nothing more.
+SIGN_IN_FORM = "sign in"
 # Long enough for a page between two others, which can show a spinner for seconds.
 _GONE_S = 8.0
+_FORM_S = 2.0
 _SPINNER = (
     '[data-automation-id*="oading" i]:visible, [role="progressbar"]:visible, '
     '[aria-busy="true"]:visible'
@@ -137,13 +146,21 @@ class WorkdaySignIn(GenericAdapter):
             state = await (
                 self._with_password(page, login) if login.known else self._create(page, login)
             )
-            if state == "exists":
-                # Made on an earlier run that never got as far as signing in.
-                state = await self._with_password(page, login)
+            existed, asked = state == "exists", False
+            if state in ("exists", SIGN_IN_FORM):
+                # Made on an earlier run that never got as far as signing in, or just made.
+                state, asked = await self._with_password(page, login), True
             if state == OWN_SIGN_IN:
                 # Where CVS sends a new account: its own sign-in page, out of the application.
-                state = await self._sign_in_on_own_page(page, login)
+                state, asked = await self._sign_in_on_own_page(page, login), True
             await self._note(page, "answer")
+        if asked and not login.known and _REFUSED_WORDS.search(state):
+            # An account Teky made with this password and never signed in with is refused
+            # only until its emailed link is opened. One that was already there may be
+            # someone else's: then no link comes, and the refusal is what's reported.
+            if existed:
+                self._problem = f"{SIGN_IN_FAILED}: {state}"
+            state = "verify"
         if state == LEFT:
             # Signed in, but on Workday's home page rather than the job's.
             state = "in" if await self._back_to_application(page) else "Workday asked again"
@@ -203,7 +220,7 @@ class WorkdaySignIn(GenericAdapter):
             await self.pace()
         await self._note(page, "creating")
         await self._press(page, _CREATE_BUTTON)
-        return await self._auth_outcome(page)
+        return await self._auth_outcome(page, creating=True)
 
     async def _with_password(self, page: Page, login: Login) -> str:
         if (
@@ -224,11 +241,11 @@ class WorkdaySignIn(GenericAdapter):
         overlay = page.locator(_AUTH_SUBMIT)
         await (overlay if await overlay.count() else page.locator(button)).first.click()
 
-    async def _auth_outcome(self, page: Page) -> str:
+    async def _auth_outcome(self, page: Page, *, creating: bool = False) -> str:
         # A page stuck mid-navigation never answers a check, so the wait as a whole is bounded.
         try:
             async with asyncio.timeout(self.page_timeout_ms / 1000 + 5):
-                state = await self._await_auth(page)
+                state = await self._await_auth(page, creating=creating)
         except TimeoutError:
             state = NO_ANSWER
         if state == NO_ANSWER and await self._shows(page, page.locator(_EMAIL_SIGN_IN)):
@@ -242,10 +259,11 @@ class WorkdaySignIn(GenericAdapter):
         except (PlaywrightError, TimeoutError):
             return False
 
-    async def _await_auth(self, page: Page) -> str:
+    async def _await_auth(self, page: Page, *, creating: bool) -> str:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.page_timeout_ms / 1000
         gone_since: float | None = None
+        form_since: float | None = None
         while True:
             with contextlib.suppress(PlaywrightError):
                 # Signed in to a job already applied for counts too; fields() says so.
@@ -261,6 +279,13 @@ class WorkdaySignIn(GenericAdapter):
                     return LEFT
                 if answer := await self._auth_answer(page):
                     return answer
+                # Held a moment, in case the form only passes by on the way in.
+                if not creating or not await self._plain_sign_in(page):
+                    form_since = None
+                elif form_since is None:
+                    form_since = loop.time()
+                elif loop.time() - form_since >= _FORM_S:
+                    return SIGN_IN_FORM
             if loop.time() >= deadline:
                 return NO_ANSWER
             await asyncio.sleep(0.25)
@@ -269,6 +294,14 @@ class WorkdaySignIn(GenericAdapter):
             if await self._on_step(page):
                 await self._step_ready(page)
         return "in"
+
+    async def _plain_sign_in(self, page: Page) -> bool:
+        return bool(
+            await page.locator(_PASSWORD).count()
+            and not await page.locator(_VERIFY_PASSWORD).count()
+            and not await page.locator(_ERRORS).count()
+            and not await page.locator(_SPINNER).count()
+        )
 
     async def _auth_answer(self, page: Page) -> str | None:
         """What the sign-in box says back, if it has said anything yet."""
@@ -311,6 +344,9 @@ class WorkdaySignIn(GenericAdapter):
             # The app sends the proof on only after the page has loaded; leaving first loses it.
             with contextlib.suppress(PlaywrightError):
                 await page.wait_for_load_state("networkidle", timeout=self.page_timeout_ms)
-            await self.accounts.verified(check.tenant)
+            # Unless Teky made it, a link only shows whose account it is; a sign-in that works
+            # is what marks it.
+            if self._problem is None:
+                await self.accounts.verified(check.tenant)
             # Signing in again also moves off the link's page, which has its token in the URL.
             await self.open(page, self._entry)

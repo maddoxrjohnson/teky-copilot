@@ -19,6 +19,10 @@ CAPTURES = Path(__file__).parents[1] / "fixtures" / "captures"
 _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 # The browser refuses private addresses unless they are allowed, and the mock serves on loopback.
 LOCAL = frozenset({"127.0.0.1"})
+# Workday's InvalidUsernameOrPasswordNew, which it also gives an account not yet verified.
+LOCKED_OUT = (
+    "You may have entered the wrong email address or password or your account might be locked."
+)
 
 
 def _fields_of_study() -> list[str]:
@@ -63,6 +67,10 @@ class WorkdayTenant:
     # A new account lands on the tenant's own sign-in page, out of the application, as at CVS;
     # signing in there leads to the candidate's home page rather than back to the job.
     own_sign_in_page: bool = False
+    # Workday says nothing about verifying: a new account lands on a plain sign-in form, and
+    # signing in before the link is opened gets its catch-all wrong-email-or-password error,
+    # as seen on several tenants.
+    quiet_verify: bool = False
     # Seconds the pages after it show Workday's spinner under their title before the
     # questions and footer are drawn; 0 draws them at once.
     slow_step: float = 0
@@ -122,6 +130,7 @@ class WorkdayTenant:
                 "extra_question": self.extra_question,
                 "slow_sign_in": self.slow_sign_in,
                 "own_sign_in_page": self.own_sign_in_page,
+                "quiet_verify": self.quiet_verify,
                 "slow_step": self.slow_step,
                 "slow_levels": self.slow_levels,
                 "popup_searches": self.popup_searches,
@@ -196,6 +205,8 @@ class WorkdayTenant:
         if account is None or account["password"] != body["password"]:
             return 401, {"error": "Wrong email address or password. Try again."}
         if not account["verified"]:
+            if self.quiet_verify:
+                return 401, {"error": LOCKED_OUT}
             return 403, {"verify": True}
         self.sign_ins.append(body["email"])
         applied = any(s["email"] == body["email"] for s in self.submitted)

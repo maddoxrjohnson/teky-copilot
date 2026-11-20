@@ -444,7 +444,7 @@ class WorkdayAdapter(WorkdaySignIn):
             if self.accounts is None:
                 blockers.append(WORKDAY_ACCOUNT)
             elif self._waiting is not None:
-                blockers.append(VERIFY_EMAIL)
+                blockers.append(self._problem or VERIFY_EMAIL)
             elif not signals.captcha:
                 blockers.append(self._problem or SIGN_IN_FAILED)
         elif not blockers and not await self._on_step(page):
