@@ -413,7 +413,8 @@ async def _practice(settings: Settings, args: argparse.Namespace) -> None:
                 )
             sys.stdout.write(
                 f"Picked {len(picked.picks)}; {picked.link_misses} open jobs have no company "
-                "or ATS link (link misses).\n"
+                f"or ATS link (link misses), {picked.no_adapter} are on a system Teky has no "
+                "adapter for.\n"
             )
             if args.step == "pick":
                 return
