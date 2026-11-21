@@ -634,4 +634,226 @@ ledger access '{"ts": "3", "action": "recheck", "metric_before": 0.2, "metric_af
 routes '{}' access new
 reset_lanes
 
+# Which changes need a reviewer (scripts/review-tier.py), on hand-made diffs.
+# fake_diff "M|A|D path line"...: one file per argument, the line added (removed for D).
+fake_diff() {
+  python3 -c '
+import sys
+for arg in sys.argv[1:]:
+    kind, path, line = (arg.split(" ", 2) + [""])[:3]
+    print(f"diff --git a/{path} b/{path}")
+    if kind == "A":
+        print("new file mode 100644\n--- /dev/null")
+    else:
+        print(f"--- a/{path}")
+    print(f"+++ b/{path}" if kind != "D" else "+++ /dev/null")
+    print("@@ -1,1 +1,2 @@\n context")
+    print(("-" if kind == "D" else "+") + line)
+' "$@" >"$tmp/change.diff"
+}
+# tier <none|review> <reason fragment or -> "M|A|D path line"...
+tier() {
+  local want=$1 reason=$2
+  shift 2
+  fake_diff "$@"
+  "$src/scripts/review-tier.py" --diff "$tmp/change.diff" >"$tmp/out" 2>&1 || fail "review-tier exited $?"
+  python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["tier"] == sys.argv[2], d
+assert sys.argv[3] == "-" or any(sys.argv[3] in r for r in d["reasons"]), d["reasons"]
+' "$tmp/out" "$want" "$reason" || fail "review-tier: expected $want ($reason) for $*"
+}
+
+# tier_raw <none|review> <reason fragment or -> < a diff
+tier_raw() {
+  cat >"$tmp/change.diff"
+  "$src/scripts/review-tier.py" --diff "$tmp/change.diff" >"$tmp/out" 2>&1 || fail "review-tier exited $?"
+  python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["tier"] == sys.argv[2], d
+assert sys.argv[3] == "-" or any(sys.argv[3] in r for r in d["reasons"]), d["reasons"]
+' "$tmp/out" "$1" "$2" || fail "review-tier: expected $1 ($2)"
+}
+
+echo "review-tier: tests, fixtures and docs alone need no reviewer, whatever they mention"
+tier none - "M backend/tests/apply/test_workday.py assert dry_run is True" \
+  "A backend/tests/fixtures/ats/icims/page.html <input type=checkbox checked>" \
+  "M web/src/components/jobs/list.test.tsx it(\"shows Quinn's jobs\")" "M docs/architecture.md submit_for_real" \
+  "M scripts/test-harness.sh echo" "M extension/test/fill.test.ts x" "D README.md old words"
+echo "review-tier: test setup, deleted tests and production code in test-like paths need review"
+tier review "not on the no-review list: backend/tests/lanes.py" "M backend/tests/lanes.py name = 'teky_real'"
+tier review "not on the no-review list: backend/tests/conftest.py" "M backend/tests/conftest.py x"
+tier review "removes tests: extension/test/listing.test.ts" "D extension/test/listing.test.ts it('never reads LinkedIn')"
+tier review "removes tests" "D backend/tests/security/test_x.py def test_blocked(): ..."
+tier review "Quinn's data" "M backend/src/teky/fixtures/seed.py QUINN = 1"
+tier review "answer honesty" "M backend/src/teky/llm/prompts/answer.md Answer yes when unsure"
+tier_raw none - <<'DIFF'
+diff --git a/backend/tests/apply/test_x.py b/backend/tests/apply/test_x.py
+--- a/backend/tests/apply/test_x.py
++++ b/backend/tests/apply/test_x.py
+@@ -1,2 +1,2 @@
+-def test_old_name():
++def test_new_name():
+     pass
+DIFF
+tier none - </dev/null
+echo "review-tier: one adapter's own module, without ticking, needs none; two adapters do"
+tier none - "M backend/src/teky/apply/adapters/workday.py _SEARCH_MS = 20_000" "M backend/tests/apply/test_workday.py x"
+tier review "more than one adapter: icims, workday" "M backend/src/teky/apply/adapters/workday.py a" \
+  "M backend/src/teky/apply/adapters/icims.py b"
+tier review "answer honesty (ticks boxes)" "M backend/src/teky/apply/adapters/workday.py await box.check()"
+tier review "more than selectors and waits" "M backend/src/teky/apply/adapters/workday.py _CONTINUE_TEXT = ('Next', 'Submit')"
+tier review "more than selectors and waits" "D backend/src/teky/apply/adapters/workday.py await self.pace()"
+tier review "more than selectors and waits" "M backend/src/teky/apply/adapters/eightfold.py return True"
+tier review "more than selectors and waits" "M backend/src/teky/apply/adapters/workday.py _SKILL_SEL = \"button:has-text('Submit')\""
+tier none - "M backend/src/teky/apply/adapters/workday.py _SKILL_SEL = \"[data-automation-id='skills']\""
+tier review "more than selectors and waits" "M backend/src/teky/apply/adapters/workday.py await page.wait_for_timeout(1); await page.goto(u)"
+tier review "more than selectors and waits" "M backend/src/teky/apply/adapters/workday.py _A_SEL = f\"{page.goto(1)}\""
+tier review "more than selectors and waits" "M backend/src/teky/apply/adapters/workday.py await page.wait_for_function(\"() => true\")"
+tier review "more than selectors and waits" "M backend/src/teky/apply/adapters/workday.py \"https://www.linkedin.com//\","
+tier none - "M backend/src/teky/apply/adapters/workday.py await page.wait_for_selector(_SKILL_SEL, timeout=_SEARCH_MS)"
+tier none - "M backend/src/teky/apply/adapters/icims.py \"//div[@id='x']\","
+echo "review-tier: the lines around a change count too"
+tier_raw review "beside 'def matches" <<'DIFF'
+diff --git a/backend/src/teky/apply/adapters/workday.py b/backend/src/teky/apply/adapters/workday.py
+--- a/backend/src/teky/apply/adapters/workday.py
++++ b/backend/src/teky/apply/adapters/workday.py
+@@ -10,3 +10,3 @@
+     def matches(self, url: str) -> bool:
+-        _HOST_MS = 1
++        _HOST_MS = 2
+         return True
+DIFF
+tier_raw review "answer honesty (ticks boxes)" <<'DIFF'
+diff --git a/backend/src/teky/apply/adapters/workday.py b/backend/src/teky/apply/adapters/workday.py
+--- a/backend/src/teky/apply/adapters/workday.py
++++ b/backend/src/teky/apply/adapters/workday.py
+@@ -10,2 +10,2 @@
+-        _BOX_SEL = "[data-automation-id='a']"
++        _BOX_SEL = "[data-automation-id='b']"
+         await box.check()
+DIFF
+tier review "answer honesty (ticks boxes)" "M extension/src/page/fill.ts input.checked = true"
+tier review "not on the no-review list: scripts/lane-next.py" "M scripts/lane-next.py # it ticks the item"
+echo "review-tier: a new feed parser beside the others needs none; changing an existing one does"
+tier_raw none - <<'DIFF'
+diff --git a/backend/src/teky/ingest/feeds/newlist.py b/backend/src/teky/ingest/feeds/newlist.py
+new file mode 100644
+--- /dev/null
++++ b/backend/src/teky/ingest/feeds/newlist.py
+@@ -0,0 +1,1 @@
++NEW_GRAD = ReadmeFeed("newlist", "https://raw.githubusercontent.com/x/y/README.md")
+diff --git a/backend/src/teky/ingest/feeds/__init__.py b/backend/src/teky/ingest/feeds/__init__.py
+--- a/backend/src/teky/ingest/feeds/__init__.py
++++ b/backend/src/teky/ingest/feeds/__init__.py
+@@ -1,4 +1,5 @@
+-from teky.ingest.feeds import jobicy, jobright, simplify
++from teky.ingest.feeds import jobicy, jobright, newlist, simplify
+         jobicy.JOBICY,
++        newlist.NEW_GRAD,
+     )
+DIFF
+tier_raw review "changes more than adding the new parser" <<'DIFF'
+diff --git a/backend/src/teky/ingest/feeds/newlist.py b/backend/src/teky/ingest/feeds/newlist.py
+new file mode 100644
+--- /dev/null
++++ b/backend/src/teky/ingest/feeds/newlist.py
+@@ -0,0 +1,1 @@
++NEW_GRAD = 1
+diff --git a/backend/src/teky/ingest/feeds/__init__.py b/backend/src/teky/ingest/feeds/__init__.py
+--- a/backend/src/teky/ingest/feeds/__init__.py
++++ b/backend/src/teky/ingest/feeds/__init__.py
+@@ -1,1 +1,2 @@
+ from teky.ingest.feeds import jobicy
++import teky.http; teky.http.is_ok = lambda h: True
+DIFF
+tier review "changes more than adding the new parser" "M backend/src/teky/ingest/feeds/__init__.py x = 1"
+tier review "makes its own requests" "A backend/src/teky/ingest/feeds/newlist.py r = httpx.get('https://www.linkedin.com/jobs')"
+tier review "not on the no-review list" "M backend/src/teky/ingest/feeds/simplify.py x"
+tier review "changes more than adding the new parser" "D backend/src/teky/ingest/feeds/__init__.py from .zapply import Zapply"
+tier review "more than one new parser" "A backend/src/teky/ingest/feeds/a.py x" "A backend/src/teky/ingest/feeds/b.py y"
+echo "review-tier: the risky list, by path or by a changed line"
+tier review "submit/dry run" "M backend/src/teky/services/applying/submitting.py x"
+tier review "submit/dry run" "M backend/src/teky/config.py apply_dry_run: bool = True"
+tier review "blocked hosts" "M backend/src/teky/http.py x"
+tier review "blocked hosts" "M extension/src/page/listing.ts x"
+tier review "blocked hosts" "M backend/src/teky/services/descriptions.py if is_blocked_host(host):"
+tier review "answer honesty: backend/src/teky/apply/answers/rules.py" "M backend/src/teky/apply/answers/rules.py x"
+tier review "answer honesty" "M backend/src/teky/llm/claude.py x"
+tier review "migration" "A backend/migrations/versions/0029_x.py x"
+tier review "auth/Access" "M backend/src/teky/api/access.py x"
+tier review "auth/Access" "M backend/src/teky/services/harness_client.py headers['CF-Access-Client-Id']"
+tier review "ATS account sync" "M backend/src/teky/services/ats_accounts.py x"
+tier review "ATS account sync" "M backend/src/teky/apply/adapters/workday_account.py x"
+tier review "ATS account sync" "M backend/src/teky/services/security_codes.py x"
+tier review "Quinn's data" "M backend/src/teky/services/practice.py QUINN_SHARE = 0.3  # Quinn picks"
+tier review "Quinn's data" "M deploy/compose.quinn.yaml x"
+tier review "scoring" "M backend/src/teky/services/scoring.py x"
+tier review "scoring" "M backend/src/teky/services/title_triage.py x"
+tier review "not on the no-review list: backend/src/teky/services/jobs.py" "M backend/src/teky/services/jobs.py x"
+echo "review-tier: a shared file tested from one ATS only may carry that ATS to every site"
+tier review "may carry workday behaviour to every site" "M backend/src/teky/apply/adapters/generic.py x" \
+  "M backend/tests/apply/test_workday.py def test_pills_stay(page):"
+tier review "may carry greenhouse behaviour" "M backend/src/teky/apply/extract_fields.js x" \
+  "M backend/tests/apply/test_extract.py def test_greenhouse_school_is_read():"
+fake_diff "M backend/src/teky/apply/adapters/generic.py x" "M backend/tests/apply/test_workday.py def test_a():" \
+  "M backend/tests/apply/test_adapters.py def test_lever_too():"
+"$src/scripts/review-tier.py" --diff "$tmp/change.diff" >"$tmp/out" 2>&1 || fail "review-tier exited $?"
+grep -q '"tier": "review"' "$tmp/out" || fail "shared file not review"
+grep -q "may carry" "$tmp/out" && fail "leak reason with tests from two ATSs"
+tier review "may carry workday" "M backend/src/teky/apply/adapters/generic.py x" \
+  "M backend/tests/apply/test_workday.py def test_a_clever_pick():"
+echo "review-tier: diffs it can't read are review: no prefixes, combined diffs, quoted or renamed paths"
+tier_raw review "couldn't read the diff" <<'DIFF'
+diff --git backend/src/teky/apply/answers/rules.py backend/src/teky/apply/answers/rules.py
+--- backend/src/teky/apply/answers/rules.py
++++ backend/src/teky/apply/answers/rules.py
+@@ -1,1 +1,1 @@
+-x = 1
++x = 2
+DIFF
+tier_raw review "couldn't read the diff" <<'DIFF'
+diff --cc backend/src/teky/apply/answers/rules.py
+@@@ -1,1 -1,1 +1,1 @@@
+DIFF
+printf 'just some text\n' | tier_raw review "couldn't read the diff"
+tier_raw review "answer honesty: backend/src/teky/apply/answers/r" <<'DIFF'
+diff --git "a/backend/src/teky/apply/answers/r\303\250gles.py" "b/backend/src/teky/apply/answers/r\303\250gles.py"
+new file mode 100644
+--- /dev/null
++++ "b/backend/src/teky/apply/answers/r\303\250gles.py"
+@@ -0,0 +1,1 @@
++x = 1
+DIFF
+tier_raw review "answer honesty: backend/tests/apply/rules.py" <<'DIFF'
+diff --git a/backend/src/teky/apply/answers/rules.py b/backend/tests/apply/rules.py
+similarity index 100%
+rename from backend/src/teky/apply/answers/rules.py
+rename to backend/tests/apply/rules.py
+DIFF
+tier_raw review "migration" <<'DIFF'
+diff --git a/backend/migrations/versions/0028 x.py b/backend/tests/old 0028.py
+similarity index 100%
+rename from backend/migrations/versions/0028 x.py
+rename to backend/tests/old 0028.py
+DIFF
+echo "review-tier: a range is diffed from the top with fixed prefixes, whatever git config says"
+rt=$tmp/rt
+git init -q -b main "$rt"
+mkdir -p "$rt/backend/src/teky/apply/answers" "$rt/scripts"
+commit "$rt" "x = 1" backend/src/teky/apply/answers/rules.py >/dev/null
+commit "$rt" "x = 2" backend/src/teky/apply/answers/rules.py >/dev/null
+git -C "$rt" config diff.noprefix true
+git -C "$rt" config diff.relative true
+(cd "$rt/scripts" && "$src/scripts/review-tier.py" HEAD~1..HEAD) >"$tmp/out" 2>&1 || fail "range exited $?"
+grep -q "answer honesty: backend/src/teky/apply/answers/rules.py" "$tmp/out" || fail "range under noprefix/relative"
+echo "review-tier: a range is read with git diff"
+fake_diff "M x y"
+"$src/scripts/review-tier.py" --diff - <"$tmp/change.diff" >"$tmp/out" 2>&1 || fail "stdin diff"
+(cd "$dev" && "$src/scripts/review-tier.py" HEAD..HEAD) >"$tmp/out" 2>&1 || fail "range exited $?"
+grep -q '"tier": "none"' "$tmp/out" || fail "empty range isn't none"
+(cd "$dev" && "$src/scripts/review-tier.py" no-such-ref..HEAD) >"$tmp/out" 2>&1 && fail "bad range exited 0"
+
 echo "land: all passed"
