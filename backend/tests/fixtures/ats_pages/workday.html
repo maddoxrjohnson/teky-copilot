@@ -73,9 +73,9 @@
           // Picking it redraws the page with new ids, as CVS's phone section does.
           { name: "deviceType", kind: "dropdown", label: "Phone Device Type", required: true,
             aid: "phone-device-type", options: ["Home", "Mobile", "Work"], redraws: true },
-          // Already set, its choice shown in a list of its own, the way CVS's is.
-          { name: "countryPhoneCode", kind: "prompt", label: "Country Phone Code", required: true,
-            options: ["Canada (+1)", "United States of America (+1)"],
+          // Already set, the pill covering the box so no choices can be read, as at Abbott.
+          { name: "countryPhoneCode", kind: "prompt", label: "Country / Territory Phone Code", required: true,
+            options: [],
             default: ["United States of America (+1)"] },
           { name: "phone", kind: "text", label: "Phone Number", required: true, aid: "phone-number" },
           { name: "extension", kind: "text", label: "Phone Extension", aid: "phone-extension" },
@@ -207,7 +207,7 @@
         top.remove();
       });
       // The finds come a moment after a search, the popup empty and busy until then.
-      function searchPopup(input, found, onPick, searched) {
+      function searchPopup(input, found, onPick, searched, ticked) {
         document.querySelectorAll(`body > [data-search-for="${input.id}"]`).forEach((old) => old.remove());
         const popup = document.createElement("div");
         popup.setAttribute("data-behavior-click-outside-close", "topmost");
@@ -220,11 +220,15 @@
           const title = searched
             ? `<div data-automation-id="promptTitle">${found.length ? "Search Results" : "No matches found"}</div>` : "";
           const rows = (found.length ? found : ["No Items."])
-            .map((o) => `<div role="option" aria-label="${esc(o)}"><div data-automation-id="promptOption">${esc(o)}</div></div>`)
+            .map((o) => `<div role="option" aria-label="${esc(ticked ? `${o} ${ticked(o) ? "checked" : "not checked"}` : o)}"><div data-automation-id="promptOption">${esc(o)}</div></div>`)
             .join("");
           popup.innerHTML = `${title}<div role="listbox" tabindex="-1" data-automation-id="activeListContainer">${rows}</div>`;
           popup.querySelectorAll("[role=option]").forEach((row, i) =>
-            row.addEventListener("click", () => found.length && onPick(found[i])));
+            row.addEventListener("click", () => {
+              if (!found.length) return;
+              onPick(found[i]);
+              if (ticked) row.setAttribute("aria-label", `${found[i]} ${ticked(found[i]) ? "checked" : "not checked"}`);
+            }));
         };
         document.body.append(popup);
         if (!searched) return draw();
@@ -777,9 +781,11 @@
         step.querySelectorAll("input[data-uxi-widget-type=selectinput]").forEach((input) => {
           const q = questionsFor(state.step).find((x) => x.name === input.dataset.name);
           const choices = q.name === "skills" ? SKILLS : q.options;
+          const ticks = q.name === "skills" && state.config.ticks_lone_match;
           const pick = (option) => {
               const picked = state.values[q.name] || [...(q.default || [])];
               if (!picked.includes(option)) picked.push(option);
+              else if (ticks) picked.splice(picked.indexOf(option), 1);
               state.values[q.name] = picked;
               const chips = input.parentElement.querySelector("[data-automation-id=selectedItemList]");
               chips.innerHTML = picked
@@ -791,7 +797,9 @@
             const found = q.searchOnly && !filter
               ? []
               : choices.filter((o) => o.toLowerCase().includes(filter.toLowerCase()));
-            if (state.config.popup_searches) return searchPopup(input, found, pick, !!filter);
+            if (ticks && filter && found.length === 1 && !(state.values[q.name] || []).includes(found[0])) pick(found[0]);
+            const ticked = ticks ? (o) => (state.values[q.name] || []).includes(o) : null;
+            if (state.config.popup_searches) return searchPopup(input, found, pick, !!filter, ticked);
             // Workday names the box only while its popup is open.
             if (q.categories || q.flat) input.setAttribute("data-automation-id", "searchBox");
             if (q.flat) return flatList(input, q, choices);

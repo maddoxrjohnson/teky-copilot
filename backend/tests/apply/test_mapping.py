@@ -517,6 +517,9 @@ def test_a_phones_other_boxes_never_get_the_number(profile: Profile, master: Mas
     assert answer(device, profile, master).value == "Mobile"
     # A code box Teky couldn't read the choices of is typed into, so it gets the country too.
     assert answer(field("Country Phone Code", "combobox"), profile, master).value != profile.phone
+    # Abbott's words for it.
+    abbott = field("Country / Territory Phone Code", "combobox")
+    assert answer(abbott, profile, master).value != profile.phone
 
 
 @pytest.mark.parametrize(

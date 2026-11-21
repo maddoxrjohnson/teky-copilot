@@ -654,6 +654,23 @@ async def test_a_language_level_slow_to_list_its_choices_is_still_answered(
     assert tenant.ats.workday.drafts[EMAIL]["language1_reading"] == "5 - Native or Bilingual"
 
 
+async def test_a_skill_ticked_on_enter_is_not_clicked_off_again(tenant: Tenant) -> None:
+    """Abbott's and Cadence's skills search ticked its only find on Enter; clicking that find
+    unticked it, so only skills with several finds were left and Skills read back short."""
+    tenant.ats.workday.popup_searches = True
+    tenant.ats.workday.ticks_lone_match = True
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    sent = tenant.ats.workday.drafts[EMAIL]
+    # Python is the search's only find; Go also finds Golang and Google Ads.
+    assert {"Python", "Go"} <= set(sent["skills"])
+    assert "Google Ads" not in sent["skills"]
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    assert all(f["ok"] for f in form.fill_report), [f for f in form.fill_report if not f["ok"]]
+
+
 async def test_a_search_popup_deaf_to_escape_is_closed_by_a_click_elsewhere(tenant: Tenant) -> None:
     """Cisco's School and Skills lists stayed open over the page: the Skills one covered Degree,
     and every search after it read that list's "No Items." as its own finds."""

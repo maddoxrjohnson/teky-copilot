@@ -87,7 +87,13 @@ RULES: tuple[_Rule, ...] = (
     # The phone's other boxes come before the number, which they'd otherwise all be read as.
     _Rule(("extension", "phone extension"), _none("phone extension"), short=True),
     _Rule(
-        ("country phone code", "phone country code", "country code", "dialing code"),
+        (
+            "country phone code",
+            "country territory phone code",
+            "phone country code",
+            "country code",
+            "dialing code",
+        ),
         _country,
         choices=True,
         short=True,

@@ -802,7 +802,9 @@ class GenericAdapter:
             texts = [clean(t) for t in await options.all_inner_texts()]
             same = next((i for i, t in enumerate(texts) if norm(t) == norm(value)), None)
             if same is not None:
-                await options.nth(same).click()
+                # Workday ticks a search's only find on Enter, and a click would untick it.
+                if not _ticked(await options.nth(same).get_attribute("aria-label")):
+                    await options.nth(same).click()
                 picked.append(texts[same])
             await self.pace()
         await control.fill("")
@@ -814,6 +816,12 @@ class GenericAdapter:
 
 # How long a search box gets to suggest something for each of several answers.
 _SEARCH_MS = 2500
+
+
+def _ticked(label: str | None) -> bool:
+    """Workday labels its list rows "GO checked" or "GO not checked"."""
+    text = norm(label or "")
+    return text.endswith(" checked") and not text.endswith(" not checked")
 
 
 def _wanted(value: str | list[str] | FileRef) -> str | list[str]:

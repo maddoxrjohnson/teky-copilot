@@ -80,6 +80,9 @@ class WorkdayTenant:
     # Search boxes list their finds the way Cisco's do: in a popup of its own at the foot of
     # the page, drawn over the fields below, deaf to Escape and closed by a click elsewhere.
     popup_searches: bool = False
+    # With popup_searches, the skills search ticks its only find on Enter, as Abbott's and
+    # Cadence's did, its rows say "X checked" or "X not checked", and a click on one toggles it.
+    ticks_lone_match: bool = False
     # Field of Study is a search box whose popup lists only "Partial List (First 500 Entries)"
     # and "All", each opening the real list, as at Boeing.
     field_categories: bool = False
@@ -134,6 +137,7 @@ class WorkdayTenant:
                 "slow_step": self.slow_step,
                 "slow_levels": self.slow_levels,
                 "popup_searches": self.popup_searches,
+                "ticks_lone_match": self.ticks_lone_match,
                 "field_categories": self.field_categories,
                 "field_flat_list": self.field_flat_list,
                 "fields_of_study": _fields_of_study() if self.field_flat_list else [],
