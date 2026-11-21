@@ -1,11 +1,13 @@
 import re
 import time
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 from typing import ClassVar
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qs, urljoin, urlsplit, urlunsplit
 
 import structlog
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Locator, Page
+from playwright.async_api import Locator, Page, Response
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from teky.apply.adapters.base import TEXT_KINDS, FillError, host
@@ -25,6 +27,21 @@ def _with_last_segment(url: str, segment: str) -> str:
     return urlunsplit(parts._replace(path=path, fragment=""))
 
 
+def redirected_to_closed_board(urls: Iterable[str]) -> bool:
+    """A taken-down posting redirects to its board with `?error=...`, answering 200. A form
+    sent back to its own job page after a failed check uses the same query, so those don't count."""
+    for url in urls:
+        parts = urlsplit(url)
+        if (
+            GreenhouseAdapter.matches(url)
+            and "error" in parse_qs(parts.query, keep_blank_values=True)
+            and "/jobs/" not in parts.path
+        ):
+            return True
+    return False
+
+
+@dataclass
 class GreenhouseAdapter(GenericAdapter):
     name: ClassVar[str] = "greenhouse"
     form_selector: ClassVar[str | None] = "#application-form, #application_form"
@@ -34,10 +51,27 @@ class GreenhouseAdapter(GenericAdapter):
     # "A verification code was sent to ... enter the 8-character code": one box per character.
     code_selector: ClassVar[str | None] = "input[id^=security-input-]"
 
+    _closed_by_redirect: bool = field(default=False, init=False, repr=False)
+
     @classmethod
     def matches(cls, url: str) -> bool:
         name = host(url)
         return name == "greenhouse.io" or name.endswith(".greenhouse.io")
+
+    async def _goto(self, page: Page, url: str) -> Response | None:
+        response = await super()._goto(page, url)
+        came_through = [page.url]
+        request = response.request if response else None
+        while request := request.redirected_from if request else None:
+            came_through.append(request.url)
+        self._closed_by_redirect = redirected_to_closed_board(came_through)
+        return response
+
+    async def _answered_error(self, page: Page) -> bool:
+        return self._closed_by_redirect or await super()._answered_error(page)
+
+    async def _closed(self, page: Page) -> bool:
+        return self._closed_by_redirect or await super()._closed(page)
 
     async def open(self, page: Page, url: str) -> None:
         await super().open(page, url)

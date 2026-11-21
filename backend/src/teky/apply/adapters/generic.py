@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import structlog
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Locator, Page
+from playwright.async_api import Locator, Page, Response
 
 from teky.apply.adapters import workday_account
 from teky.apply.adapters.base import (
@@ -264,11 +264,11 @@ class GenericAdapter:
             .or_(page.locator(workday_account.SIGN_IN))
         )
 
-    async def _goto(self, page: Page, url: str) -> None:
+    async def _goto(self, page: Page, url: str) -> Response | None:
         # The URL came from an email or a scraped page; file: or javascript: must never load.
         if urlsplit(url).scheme not in ("http", "https"):
             raise ValueError(f"refusing to open {url!r}: not an http(s) URL")
-        await page.goto(url, wait_until="domcontentloaded")
+        return await page.goto(url, wait_until="domcontentloaded")
 
     async def _follow_apply(self, page: Page) -> None:
         """A careers page that hides the form behind a single "Apply" link or button. Opening

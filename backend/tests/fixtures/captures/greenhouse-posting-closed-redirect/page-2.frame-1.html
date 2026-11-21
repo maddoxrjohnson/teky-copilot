@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jobs at Acme</title>
+</head>
+<body>
+<div id="react-portal-mount-point"></div>
+<main class="main font-secondary">
+  <div class="index--content">
+    <h1 class="page-header font-primary">Current openings at Acme</h1>
+    <div class="index__main">
+      <div class="filters">
+        <div class="text-input-wrapper"><div class="input-wrapper">
+          <label id="keyword-filter-label" for="keyword-filter" class="label label">Search</label>
+          <input id="keyword-filter" class="input input__single-line" aria-label="Search" type="text" placeholder="Search" maxlength="255" value="">
+        </div></div>
+        <label for="department-filter">Department</label>
+        <input class="select__input" id="department-filter" role="combobox" aria-expanded="false" aria-autocomplete="list" type="text" value="">
+        <label for="office-filter">Office</label>
+        <input class="select__input" id="office-filter" role="combobox" aria-expanded="false" aria-autocomplete="list" type="text" value="">
+      </div>
+      <div class="padding">
+        <h2 class="section-header section-header--large font-primary" data-testid="job-count-header">1 job</h2>
+        <div class="job-posts"><table><tbody>
+          <tr class="job-post"><td class="cell"><a href="https://job-boards.greenhouse.io/acme/jobs/456" target="_top">
+            <p class="body body--medium">Software Engineer</p>
+            <p class="body body__secondary body--metadata">Remote (US)</p>
+          </a></td></tr>
+        </tbody></table></div>
+      </div>
+    </div>
+  </div>
+</main>
+</body>
+</html>

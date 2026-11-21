@@ -32,6 +32,7 @@ from teky.apply.adapters.base import (
     SERVER_ERROR,
     FillError,
 )
+from teky.apply.adapters.boards import redirected_to_closed_board
 from teky.apply.adapters.choices import same_value, scrolled_to
 from teky.apply.adapters.generic import CLOSED_POSTING, _pick_place
 from teky.apply.adapters.workday import NOT_AT_REVIEW
@@ -953,6 +954,72 @@ async def test_a_form_page_that_answers_an_error_is_a_blocker_not_a_crash(
     await page.route(f"{adapter.application_url(url)}**", error_page)
     await adapter.open(page, url)
     assert await adapter.detect_blockers(page) == blockers
+
+
+# A routed redirect's next hop is not intercepted, so a real chain through greenhouse.io can't be
+# served offline; these open the error URL itself and let it redirect on to a local page.
+@pytest.mark.browser
+@pytest.mark.parametrize("on_to_careers_page", [False, True])
+async def test_greenhouse_posting_redirected_to_the_board_with_error_is_closed(
+    page: Page, ats: MockATS, *, on_to_careers_page: bool
+) -> None:
+    folder = CAPTURES / "greenhouse-posting-closed-redirect"
+    careers = ats.url("capture/greenhouse-posting-closed-redirect/page-2")
+
+    async def board(route: Route) -> None:
+        if on_to_careers_page:
+            await route.fulfill(status=302, headers={"location": careers})
+        else:
+            body = (folder / "page-1.html").read_text()
+            await route.fulfill(status=200, content_type="text/html", body=body)
+
+    await page.route(re.compile(r"^https://job-boards\.greenhouse\.io/acme\?error=true$"), board)
+    adapter = GreenhouseAdapter(pace=no_pause)
+    await asyncio.wait_for(
+        adapter.open(page, "https://job-boards.greenhouse.io/acme?error=true"), 5
+    )
+    assert await adapter.detect_blockers(page) == [POSTING_CLOSED]
+
+
+@pytest.mark.parametrize(
+    ("urls", "closed"),
+    [
+        (["https://job-boards.greenhouse.io/acme?error=true"], True),
+        (
+            [
+                "https://www.example-careers.test/job-listings",
+                "https://job-boards.greenhouse.io/acme?error=true",
+                "https://job-boards.greenhouse.io/acme/jobs/123",
+            ],
+            True,
+        ),
+        (["https://boards.greenhouse.io/acme?error=job_board_inactive"], True),
+        (["https://job-boards.greenhouse.io/acme/jobs/123"], False),
+        # Greenhouse sends a form that failed validation back to its own job page like this.
+        (["https://job-boards.greenhouse.io/acme/jobs/123?error=true"], False),
+        (["https://www.example-careers.test/job-listings?error=true"], False),
+    ],
+)
+def test_greenhouse_error_redirect_is_read_from_the_urls_a_page_came_through(
+    urls: list[str], *, closed: bool
+) -> None:
+    assert redirected_to_closed_board(urls) is closed
+
+
+@pytest.mark.browser
+async def test_greenhouse_error_query_on_a_page_with_the_form_is_not_closed(page: Page) -> None:
+    body = (CAPTURES / "greenhouse-form-remounts" / "page-1.html").read_text()
+
+    async def job_page(route: Route) -> None:
+        await route.fulfill(status=200, content_type="text/html", body=body)
+
+    await page.route("https://job-boards.greenhouse.io/acme/jobs/123**", job_page)
+    adapter = GreenhouseAdapter(pace=no_pause)
+    await asyncio.wait_for(
+        adapter.open(page, "https://job-boards.greenhouse.io/acme/jobs/123?error=true"), 5
+    )
+    assert await page.locator("#application-form").count() == 1
+    assert POSTING_CLOSED not in await adapter.detect_blockers(page)
 
 
 @pytest.mark.browser
