@@ -1,5 +1,6 @@
 from collections.abc import Collection, Iterable
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -11,9 +12,13 @@ from teky.domain.enums import AtsProvider, DescriptionSource, EntityType, JobSou
 from teky.domain.jobs import (
     JobPosting,
     aggregator_link,
+    names_listing,
     normalize_company_name,
+    normalize_text,
+    same_url,
     usable_description,
 )
+from teky.ingest.message import GMAIL_HOST
 from teky.services.events import record_event
 
 
@@ -82,7 +87,7 @@ async def upsert_job_from_source(session: AsyncSession, posting: JobPosting) -> 
     job = await _find_listing(session, posting)
     repost_of = None
     if job is None:
-        job = await session.scalar(select(Job).where(Job.dedupe_key == posting.dedupe_key))
+        job = await _find_resighted(session, posting)
         if job is not None and _reposted(job, posting):
             repost_of, job = job, None
             await _retire(session, repost_of)
@@ -153,10 +158,56 @@ async def _retire(session: AsyncSession, job: Job) -> None:
 
 
 async def find_job(session: AsyncSession, posting: JobPosting) -> Job | None:
-    job = await _find_listing(session, posting)
-    if job is not None:
-        return job
-    return await session.scalar(select(Job).where(Job.dedupe_key == posting.dedupe_key))
+    return await _find_listing(session, posting) or await _find_resighted(session, posting)
+
+
+async def _find_resighted(session: AsyncSession, posting: JobPosting) -> Job | None:
+    # A job carried over from older data can hold a stale location, so its dedupe key misses
+    # while its apply URL still names the listing.
+    return await _find_by_apply_url(session, posting) or await session.scalar(
+        select(Job).where(Job.dedupe_key == posting.dedupe_key)
+    )
+
+
+async def _find_by_apply_url(session: AsyncSession, posting: JobPosting) -> Job | None:
+    parts = urlsplit(posting.apply_url or "")
+    path = parts.path.rstrip("/")
+    # A link to the email a job came in (no link of its own) is told apart only by its
+    # fragment, which same_url ignores.
+    if not path or parts.fragment or parts.hostname == GMAIL_HOST:
+        return None
+    if not names_listing(posting.apply_url):
+        return None
+    pattern = _escape_like(f"://{parts.netloc}{path}".lower())
+    candidates = await session.scalars(
+        select(Job)
+        .join(Company)
+        .where(
+            Company.normalized_name == normalize_company_name(posting.company_name),
+            func.lower(Job.apply_url).like(f"%{pattern}%", escape="\\"),
+        )
+    )
+    # same_url lets a page without the job parameter match a link with one, so check both ways.
+    matches = [
+        job
+        for job in candidates
+        if same_url(posting.apply_url, job.apply_url) and same_url(job.apply_url, posting.apply_url)
+    ]
+    # A link naming a listing can still be shared by several jobs (a repost, say); then it
+    # can't tell which one this is.
+    if len(matches) != 1:
+        return None
+    [job] = matches
+    if normalize_text(job.title) != normalize_text(posting.title):
+        return None
+    listed = (job.ats_provider, job.ats_job_id) != (posting.ats_provider, posting.ats_job_id)
+    if job.ats_job_id and posting.ats_job_id and listed:
+        return None
+    return job
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 async def _feed_links(session: AsyncSession, job: Job) -> set[str]:
@@ -169,15 +220,20 @@ async def _feed_links(session: AsyncSession, job: Job) -> set[str]:
     )
 
 
-async def _find_listing(session: AsyncSession, posting: JobPosting) -> Job | None:
-    if posting.ats_provider and posting.ats_job_id:
-        job = await session.scalar(
-            select(Job).where(
-                Job.ats_provider == posting.ats_provider, Job.ats_job_id == posting.ats_job_id
-            )
+async def _find_by_ats_id(session: AsyncSession, posting: JobPosting) -> Job | None:
+    if not (posting.ats_provider and posting.ats_job_id):
+        return None
+    return await session.scalar(
+        select(Job).where(
+            Job.ats_provider == posting.ats_provider, Job.ats_job_id == posting.ats_job_id
         )
-        if job is not None:
-            return job
+    )
+
+
+async def _find_listing(session: AsyncSession, posting: JobPosting) -> Job | None:
+    job = await _find_by_ats_id(session, posting)
+    if job is not None:
+        return job
     # A platform's own listing id outlives edits to the title or location it was keyed on.
     job = await session.scalar(
         select(Job)
@@ -215,7 +271,10 @@ async def _insert_job(
     )
     job = await session.scalar(stmt)
     if job is None:
-        job = await find_job(session, posting)
+        # Only the row holding a unique key the insert hit; an apply-URL match could be another.
+        job = await _find_by_ats_id(session, posting) or await session.scalar(
+            select(Job).where(Job.dedupe_key == posting.dedupe_key)
+        )
         assert job is not None
         return job
     payload: dict[str, Any] = {"source": posting.source}

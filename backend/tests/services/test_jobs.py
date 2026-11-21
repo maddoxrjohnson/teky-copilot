@@ -4,11 +4,12 @@ import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teky.db.models import Company, Event, Job, JobSourceRecord
+from teky.db.models import Application, Company, Event, Job, JobSourceRecord, holds_job
+from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import AtsProvider, DescriptionSource, JobSource
 from teky.domain.jobs import JobPosting
-from teky.services.jobs import upsert_company, upsert_job_from_source
-from tests.factories import DESCRIPTION, events_for, posting
+from teky.services.jobs import _insert_job, find_job, upsert_company, upsert_job_from_source
+from tests.factories import DESCRIPTION, events_for, make_application, posting
 
 pytestmark = pytest.mark.db
 
@@ -280,3 +281,130 @@ async def test_a_new_ats_listing_of_the_same_role_is_a_new_job(db: AsyncSession)
     # An alert naming the role, with no listing id of its own, goes to the current posting.
     alert = posting(source=JobSource.LINKEDIN, external_id="li-9")
     assert (await upsert_job_from_source(db, alert)).id == new.id
+
+
+async def test_a_sighting_with_the_same_apply_url_finds_a_job_with_a_stale_location(
+    db: AsyncSession,
+) -> None:
+    url = "https://jobs.lever.co/acme/4f1c2d"
+    old = await upsert_job_from_source(
+        db, posting(location="Remote - US", apply_url=url, source=JobSource.LEVER, external_id="a")
+    )
+    app = await make_application(db, old, ApplicationStatus.SUBMITTED)
+
+    seen = posting(
+        location="Remote",
+        apply_url=f"{url}/?utm_source=alert",
+        source=JobSource.LINKEDIN,
+        external_id="li-5",
+    )
+    assert seen.dedupe_key != old.dedupe_key
+    assert (await find_job(db, seen)) is old
+    assert (await upsert_job_from_source(db, seen)).id == old.id
+    assert await count(db, Job) == 1
+    held = select(Application.id).where(Application.job_id == old.id, holds_job())
+    assert list(await db.scalars(held)) == [app.id]
+
+
+async def test_a_sighting_of_a_shared_careers_page_matches_no_job(db: AsyncSession) -> None:
+    page = "https://acme.example/careers"
+    for title in ("Data Engineer", "Backend Engineer"):
+        await upsert_job_from_source(
+            db, posting(title=title, location="Austin", apply_url=page, external_id=title)
+        )
+    seen = posting(location="Remote", apply_url=page, source=JobSource.LINKEDIN, external_id="li")
+    assert await find_job(db, seen) is None
+
+
+async def test_a_sighting_with_another_ats_id_is_not_merged_by_its_url(db: AsyncSession) -> None:
+    url = "https://jobs.lever.co/acme/shared"
+    old = await upsert_job_from_source(
+        db,
+        posting(location="Austin", apply_url=url, ats_provider=AtsProvider.LEVER, ats_job_id="L-1"),
+    )
+    seen = posting(
+        apply_url=url, ats_provider=AtsProvider.LEVER, ats_job_id="L-2", external_id="L-2"
+    )
+    assert await find_job(db, seen) is None
+    assert (await upsert_job_from_source(db, seen)).id != old.id
+
+
+async def test_a_sighting_of_a_site_root_never_matches(db: AsyncSession) -> None:
+    for company, root in (("Acme", "https://acme.example"), ("Beta", "https://beta.example/")):
+        await upsert_job_from_source(
+            db, posting(company_name=company, location="Austin", apply_url=root, external_id=root)
+        )
+        seen = posting(
+            company_name=company, apply_url=root, source=JobSource.LINKEDIN, external_id=company
+        )
+        assert await find_job(db, seen) is None
+
+
+async def test_a_sighting_linking_to_its_email_matches_no_job(db: AsyncSession) -> None:
+    # Jobs read from an email with no link of their own point at the message; the fragment
+    # holding its id is all that tells two of them apart.
+    mail = "https://mail.google.com/mail/u/0/#all/"
+    await upsert_job_from_source(
+        db, posting(location="Austin", apply_url=f"{mail}a1", url=f"{mail}a1", external_id="a1")
+    )
+    seen = posting(apply_url=f"{mail}b2", source=JobSource.HIRINGCAFE, external_id="b2")
+    assert await find_job(db, seen) is None
+    fragment = "https://acme.example/jobs/123#apply"
+    await upsert_job_from_source(
+        db, posting(title="Data Engineer", location="Austin", apply_url=fragment, external_id="f")
+    )
+    seen = posting(title="Data Engineer", apply_url=fragment, source=JobSource.LINKEDIN)
+    assert await find_job(db, seen) is None
+
+
+async def test_a_sighting_of_a_careers_page_with_one_job_behind_it_matches_no_job(
+    db: AsyncSession,
+) -> None:
+    for page in ("https://acme.example/careers", "https://acme.example/en/careers"):
+        await upsert_job_from_source(
+            db, posting(location="Austin", apply_url=page, external_id=page)
+        )
+        seen = posting(location=page, apply_url=page, source=JobSource.LINKEDIN, external_id=page)
+        assert await find_job(db, seen) is None
+    # The stored page doesn't name the listing the new link does.
+    listed = posting(
+        location="NYC",
+        apply_url="https://acme.example/careers?gh_jid=5",
+        source=JobSource.LINKEDIN,
+        external_id="li",
+    )
+    assert await find_job(db, listed) is None
+
+
+async def test_a_sighting_of_a_listing_with_an_id_in_its_path_matches(db: AsyncSession) -> None:
+    for i, url in enumerate(
+        (
+            "https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/Austin/Backend-Engineer_R12345",
+            "https://acme.example/jobs/5e0c1a7b-9f2d-4c3e-8a6b-1d2e3f4a5b6c",
+            "https://acme.example/careers/backend?gh_jid=77",
+            "https://careers-acme.icims.com/jobs/4321/backend-engineer/job",
+            "https://jobs.lever.co/acme/5e0c1a7b-9f2d-4c3e-8a6b-1d2e3f4a5b6d/apply",
+            "https://jobs.ashbyhq.com/acme/5e0c1a7b-9f2d-4c3e-8a6b-1d2e3f4a5b6e/application",
+        )
+    ):
+        title = f"Engineer {i}"
+        old = await upsert_job_from_source(
+            db, posting(title=title, location="Austin", apply_url=url, external_id=url)
+        )
+        seen = posting(title=title, apply_url=url, source=JobSource.LINKEDIN, external_id=url)
+        assert await find_job(db, seen) is old
+
+
+async def test_an_insert_conflict_returns_the_job_holding_the_key(db: AsyncSession) -> None:
+    url = "https://jobs.lever.co/acme/123"
+    closed = await upsert_job_from_source(
+        db, posting(location="Austin", apply_url=url, external_id="old")
+    )
+    closed.closed_at = datetime.now(UTC)
+    holder = await upsert_job_from_source(
+        db, posting(apply_url="https://acme.example/jobs/9", external_id="holder")
+    )
+    seen = posting(apply_url=url, source=JobSource.LINKEDIN, external_id="li")
+    company = await upsert_company(db, seen.company_name)
+
+    assert (await _insert_job(db, company, seen)).id == holder.id

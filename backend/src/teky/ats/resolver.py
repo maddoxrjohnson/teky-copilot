@@ -3,14 +3,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import IntEnum
-from urllib.parse import parse_qs, urlsplit
 
 from rapidfuzz import fuzz
 
 from teky.ats.base import AtsJob
 from teky.config import get_settings
 from teky.domain.enums import Workplace
-from teky.domain.jobs import JobPosting, normalize_text
+from teky.domain.jobs import JobPosting, normalize_text, same_url
 
 TITLE_WEIGHT = 0.65
 LOCATION_WEIGHT = 0.25
@@ -206,7 +205,7 @@ def _score(posting: JobPosting, job: AtsJob) -> Resolution:
     if posting.ats_provider is job.provider and posting.ats_job_id == job.job_id:
         return Resolution(job, 1.0, ("same ATS job id",))
     if any(
-        _same_url(seen, known)
+        same_url(seen, known)
         for seen in (posting.apply_url, posting.url)
         for known in (job.apply_url, *job.other_urls)
     ):
@@ -387,23 +386,3 @@ def recency_agreement(a: datetime | None, b: datetime | None) -> tuple[float, st
     if days <= 45:
         return 0.7, f"posted {days:.0f} days apart"
     return 0.4, f"posted {days:.0f} days apart"
-
-
-# Query parameters that name the job on boards serving every job from one path.
-_JOB_PARAMETERS = frozenset({"job", "gh_jid"})
-
-
-def _same_url(seen: str | None, known: str | None) -> bool:
-    if not seen or not known:
-        return False
-    ss, sk = urlsplit(seen), urlsplit(known)
-    if (ss.netloc.lower(), ss.path.rstrip("/")) != (sk.netloc.lower(), sk.path.rstrip("/")):
-        return False
-    # Tracking parameters sit on one side only, so only a parameter both carry can tell two
-    # jobs apart. An address without the board's job parameter is the page, not a job on it.
-    qs, qk = parse_qs(ss.query), parse_qs(sk.query)
-    named_in_path = set(sk.path.split("/"))
-    for key in _JOB_PARAMETERS & qk.keys():
-        if key not in qs and not named_in_path & set(qk[key]):
-            return False
-    return all(qs[key] == qk[key] for key in qs.keys() & qk.keys())

@@ -59,6 +59,7 @@ async def make_job(
             company_name=company,
             title=title,
             location=f"Remote {unique}",
+            apply_url=f"https://boards.greenhouse.io/acme/jobs/{unique}",
             external_id=unique,
             posted_at=posted_at,
             description=description,

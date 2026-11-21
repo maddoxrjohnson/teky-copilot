@@ -4,7 +4,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from teky.domain.enums import AtsProvider, JobSource, Workplace
 
@@ -30,6 +30,43 @@ def aggregator_link(url: str | None) -> bool:
     if any(host == domain or host.endswith(f".{domain}") for domain in AGGREGATOR_DOMAINS):
         return True
     return any(label in AGGREGATORS for label in host.split("."))
+
+
+# Query parameters that name the job on boards serving every job from one path.
+_JOB_PARAMETERS = frozenset({"job", "gh_jid"})
+_STEP_SEGMENTS = frozenset({"apply", "application", "job"})
+
+
+def names_listing(url: str) -> bool:
+    """Whether the link points at one listing: a board's job parameter, or an id in the path
+    (12345, a uuid, R12345, Title_R123). A bare careers page names none."""
+    parts = urlsplit(url)
+    if _JOB_PARAMETERS & parse_qs(parts.query).keys():
+        return True
+    segments = parts.path.rstrip("/").split("/")
+    # Some boards put a step after the id (.../<uuid>/apply), or the id then a slug
+    # (.../4321/backend-engineer/job).
+    while len(segments) > 1 and segments[-1].lower() in _STEP_SEGMENTS:
+        segments.pop()
+    if any(c.isdigit() for c in segments[-1]):
+        return True
+    return len(segments) > 2 and segments[-2].isdigit()
+
+
+def same_url(seen: str | None, known: str | None) -> bool:
+    if not seen or not known:
+        return False
+    ss, sk = urlsplit(seen), urlsplit(known)
+    if (ss.netloc.lower(), ss.path.rstrip("/")) != (sk.netloc.lower(), sk.path.rstrip("/")):
+        return False
+    # Tracking parameters sit on one side only, so only a parameter both carry can tell two
+    # jobs apart. An address without the board's job parameter is the page, not a job on it.
+    qs, qk = parse_qs(ss.query), parse_qs(sk.query)
+    named_in_path = set(sk.path.split("/"))
+    for key in _JOB_PARAMETERS & qk.keys():
+        if key not in qs and not named_in_path & set(qk[key]):
+            return False
+    return all(qs[key] == qk[key] for key in qs.keys() & qk.keys())
 
 
 def usable_description(text: str | None) -> bool:
