@@ -34,8 +34,8 @@ test("a new install is walked through setup, then left alone", async ({
 }) => {
   await page.goto("/review");
   await expect(page).toHaveURL(/\/onboarding$/);
-  const heading = page.getByRole("heading", { name: /^Step \d of 7/ });
-  await expect(heading).toHaveText("Step 3 of 7: A few questions");
+  const heading = page.getByRole("heading", { name: /^Step \d of 8/ });
+  await expect(heading).toHaveText("Step 4 of 8: A few questions");
 
   await page.getByLabel("Legal first name").fill("Riley");
   await page.getByLabel("Legal last name").fill("Example");
@@ -49,21 +49,21 @@ test("a new install is walked through setup, then left alone", async ({
   await question(page, "Are you willing to relocate?", "No");
   await page.getByRole("button", { name: "Next" }).click();
 
-  await expect(heading).toHaveText("Step 4 of 7: What you’re looking for");
+  await expect(heading).toHaveText("Step 5 of 8: What you’re looking for");
   await page.getByLabel("Job titles").fill("Business Analyst");
   await page.getByLabel("Locations").fill("Chicago, IL");
   await page.getByRole("button", { name: "Next" }).click();
 
-  await expect(heading).toHaveText("Step 5 of 7: Gmail");
+  await expect(heading).toHaveText("Step 6 of 8: Gmail");
   await page.getByRole("button", { name: "Skip for now" }).click();
 
-  await expect(heading).toHaveText("Step 6 of 7: Browser extension");
+  await expect(heading).toHaveText("Step 7 of 8: Browser extension");
   await page.getByRole("button", { name: "Pair the extension" }).click();
   await expect(page.getByLabel("Connection code", { exact: true })).not.toHaveValue("");
   await expect(page.getByText("Paired", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Next" }).click();
 
-  await expect(heading).toHaveText("Step 7 of 7: Done");
+  await expect(heading).toHaveText("Step 8 of 8: Done");
   const checklist = page.getByRole("list", { name: "Setup checklist" });
   await expect(checklist).toContainText("Your answers");
   await expect(checklist.getByRole("button", { name: "Gmail" })).toBeVisible();

@@ -34,10 +34,19 @@ import { useAppSettings } from "@/lib/queries/settings";
 
 type Role = MasterResume["experience"][number];
 
-export function ResumeBuilder() {
+/** roleInUrl false keeps the current job out of the address and drops the links back to the
+ * resume, for use inside another page such as the setup wizard. */
+export function ResumeBuilder({
+  roleInUrl = true,
+  onAdded,
+}: {
+  roleInUrl?: boolean;
+  onAdded?: () => void;
+} = {}) {
   const master = useMasterResume();
   const settings = useAppSettings();
-  const roleParam = useSearchParams().get("role");
+  const linkedRole = useSearchParams().get("role");
+  const roleParam = roleInUrl ? linkedRole : null;
 
   // Waits for the settings too, so the demo never flashes the building controls. A failed
   // background refetch keeps the data it had, so the error shows only when there's none.
@@ -68,24 +77,41 @@ export function ResumeBuilder() {
   if (settings.data.demo) {
     return (
       <Note>
-        This is the demo, so adding to the resume is turned off here.{" "}
-        <Link href="/resume" className="underline">
-          Back to the resume
-        </Link>
+        This is the demo, so adding to the resume is turned off here.
+        {roleInUrl ? (
+          <>
+            {" "}
+            <Link href="/resume" className="underline">
+              Back to the resume
+            </Link>
+          </>
+        ) : null}
       </Note>
     );
   }
   if (master.data.experience.length === 0) {
     return (
       <Note>
-        There are no jobs on your resume yet, so there’s nothing to add detail to.{" "}
-        <Link href="/resume" className="underline">
-          Back to your resume
-        </Link>
+        There are no jobs on your resume yet, so there’s nothing to add detail to.
+        {roleInUrl ? (
+          <>
+            {" "}
+            <Link href="/resume" className="underline">
+              Back to your resume
+            </Link>
+          </>
+        ) : null}
       </Note>
     );
   }
-  return <Builder experience={master.data.experience} roleParam={roleParam} />;
+  return (
+    <Builder
+      experience={master.data.experience}
+      roleParam={roleParam}
+      roleInUrl={roleInUrl}
+      onAdded={onAdded}
+    />
+  );
 }
 
 function withQuestions(role: RoleProgress, asked: string[]): RoleProgress {
@@ -110,7 +136,17 @@ function withDrafts(role: RoleProgress, { bullets, dropped }: RoleBulletsOut): R
   };
 }
 
-function Builder({ experience, roleParam }: { experience: Role[]; roleParam: string | null }) {
+function Builder({
+  experience,
+  roleParam,
+  roleInUrl,
+  onAdded,
+}: {
+  experience: Role[];
+  roleParam: string | null;
+  roleInUrl: boolean;
+  onAdded?: () => void;
+}) {
   const router = useRouter();
   const queryClient = useQueryClient();
   // Results are stored from the hooks' own onSuccess, so leaving mid-request loses nothing.
@@ -141,7 +177,7 @@ function Builder({ experience, roleParam }: { experience: Role[]; roleParam: str
   function go(id: string) {
     setSaveError(null);
     setCurrentRole(id);
-    router.replace(`/resume/build?role=${encodeURIComponent(id)}`);
+    if (roleInUrl) router.replace(`/resume/build?role=${encodeURIComponent(id)}`);
   }
 
   async function addToRole(texts: string[]) {
@@ -178,6 +214,7 @@ function Builder({ experience, roleParam }: { experience: Role[]; roleParam: str
             `Added ${texts.length} ${texts.length === 1 ? "bullet" : "bullets"} to ${title}`,
           );
           updateRole(id, () => null);
+          onAdded?.();
           const after = body.experience[body.experience.findIndex((r) => r.id === id) + 1];
           if (after) go(after.id);
         },
@@ -196,7 +233,7 @@ function Builder({ experience, roleParam }: { experience: Role[]; roleParam: str
           disabled={!previous || busy}
           onClick={() => previous && go(previous.id)}
         >
-          Back
+          Previous job
         </Button>
         <p className="text-muted-foreground text-sm">
           {index >= 0
@@ -209,7 +246,7 @@ function Builder({ experience, roleParam }: { experience: Role[]; roleParam: str
           disabled={!next || busy}
           onClick={() => next && go(next.id)}
         >
-          Next
+          Next job
         </Button>
       </nav>
       <RoleBuilder

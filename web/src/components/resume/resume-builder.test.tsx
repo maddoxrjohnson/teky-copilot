@@ -129,7 +129,8 @@ describe("ResumeBuilder", () => {
       current: "exp-acme",
       roles: { "exp-acme": { answers, nothingMore: false, proposals: null, dropped: [] } },
     });
-    const { user } = renderWithProviders(<ResumeBuilder />);
+    const onAdded = vi.fn();
+    const { user } = renderWithProviders(<ResumeBuilder onAdded={onAdded} />);
 
     await user.click(await screen.findByRole("button", { name: "Draft bullets" }));
     const first = within(await screen.findByRole("listitem", { name: "Draft 1" }));
@@ -176,6 +177,7 @@ describe("ResumeBuilder", () => {
       },
     ]);
     await waitFor(() => expect(stored()).toEqual({ current: "exp-globex", roles: {} }));
+    expect(onAdded).toHaveBeenCalledOnce();
   }, 20_000);
 
   it("explains when Teky's model isn't set up", async () => {
@@ -265,6 +267,14 @@ describe("ResumeBuilder", () => {
     expect(puts).toEqual([]);
   });
 
+  it("doesn't send him off to the resume from inside setup", async () => {
+    serve({ current: { ...master, experience: [] } });
+    renderWithProviders(<ResumeBuilder roleInUrl={false} />);
+
+    expect(await screen.findByText(/There are no jobs on your resume yet/)).toBeVisible();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("shows no building controls in the demo", async () => {
     serve();
     server.use(mockApi.get("/api/settings", () => makeAppSettings({ demo: true })));
@@ -343,12 +353,23 @@ describe("ResumeBuilder", () => {
     serve();
     const { user } = renderWithProviders(<ResumeBuilder />);
 
-    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Next job" }));
     expect(await screen.findByText("Job 2 of 2")).toBeVisible();
     expect(memoryRouter.searchParams.get("role")).toBe("exp-globex");
-    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(screen.getByRole("button", { name: "Previous job" }));
     expect(await screen.findByText("Job 1 of 2")).toBeVisible();
     expect(memoryRouter.searchParams.get("role")).toBe("exp-acme");
+  });
+
+  it("leaves the address alone when told to, as in the setup wizard", async () => {
+    serve();
+    memoryRouter.reset("/onboarding");
+    const { user } = renderWithProviders(<ResumeBuilder roleInUrl={false} />);
+
+    await user.click(await screen.findByRole("button", { name: "Next job" }));
+    expect(await screen.findByText("Job 2 of 2")).toBeVisible();
+    expect(memoryRouter.pathname).toBe("/onboarding");
+    expect(memoryRouter.searchParams.get("role")).toBeNull();
   });
 
   it("builds the save from the server's latest resume", async () => {

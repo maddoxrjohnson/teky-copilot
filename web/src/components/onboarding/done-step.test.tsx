@@ -30,9 +30,9 @@ describe("the end of setup", () => {
     expect(screen.queryByRole("button", { name: /Your resume/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Gmail/ }));
-    expect(onGo).toHaveBeenCalledWith(5);
-    await user.click(screen.getByRole("button", { name: /Browser extension/ }));
     expect(onGo).toHaveBeenCalledWith(6);
+    await user.click(screen.getByRole("button", { name: /Browser extension/ }));
+    expect(onGo).toHaveBeenCalledWith(7);
   });
 
   it("sends him to the review queue when everything is done", async () => {
@@ -56,8 +56,8 @@ describe("the end of setup", () => {
     await user.click(await screen.findByRole("button", { name: /Your resume/ }));
     expect(onGo).toHaveBeenCalledWith(1);
     await user.click(screen.getByRole("button", { name: /Your answers/ }));
-    expect(onGo).toHaveBeenCalledWith(3);
-    await user.click(screen.getByRole("button", { name: /Your search/ }));
     expect(onGo).toHaveBeenCalledWith(4);
+    await user.click(screen.getByRole("button", { name: /Your search/ }));
+    expect(onGo).toHaveBeenCalledWith(5);
   });
 });

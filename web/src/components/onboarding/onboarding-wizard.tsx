@@ -18,16 +18,9 @@ import { PreferencesStep } from "./preferences-step";
 import { ProfileStep } from "./profile-step";
 import { ResumeStep } from "./resume-step";
 import { ReviewStep } from "./review-step";
+import { RolesStep } from "./roles-step";
+import { STEP, STEPS } from "./steps";
 
-const STEPS = [
-  "Your resume",
-  "Check what Teky read",
-  "A few questions",
-  "What you’re looking for",
-  "Gmail",
-  "Browser extension",
-  "Done",
-];
 const LAST = STEPS.length;
 
 /** A read upload he hasn't checked yet, which wins over an older saved resume. */
@@ -35,24 +28,25 @@ function unreviewed(imported: ResumeImport | undefined) {
   return imported?.status === "ready" && !imported.confirmed;
 }
 
-/** Where to open: the first step that isn't done yet, or the last one when all are. */
+/** Where to open: the first step that isn't done yet, or the last one when all are. The per-role
+ * step is optional, so it never stops there. */
 export function firstUnfinishedStep(
   onboarding: Onboarding,
   imported: ResumeImport | undefined,
   hasMaster: boolean,
 ): number {
-  if (unreviewed(imported)) return 2;
-  if (!hasMaster) return imported?.status === "ready" ? 2 : 1;
-  if (!onboarding.profile) return 3;
-  if (!onboarding.preferences) return 4;
-  if (!onboarding.gmail) return 5;
-  if (!onboarding.extension) return 6;
-  return LAST;
+  if (unreviewed(imported)) return STEP.review;
+  if (!hasMaster) return imported?.status === "ready" ? STEP.review : STEP.resume;
+  if (!onboarding.profile) return STEP.profile;
+  if (!onboarding.preferences) return STEP.preferences;
+  if (!onboarding.gmail) return STEP.gmail;
+  if (!onboarding.extension) return STEP.extension;
+  return STEP.done;
 }
 
 /** ?step=resume opens the upload, e.g. from Settings, without walking a finished setup again. */
 function linkedStep(step: string | null): number | null {
-  return step === "resume" ? 1 : null;
+  return step === "resume" ? STEP.resume : null;
 }
 
 /** Google's consent sends the browser back here with ?gmail=connected. */
@@ -155,35 +149,37 @@ export function OnboardingWizard() {
         >
           Step {step} of {LAST}: {STEPS[step - 1]}
         </h2>
-        {step === 1 ? (
+        {step === STEP.resume ? (
           <ResumeStep
-            onNext={() => go(2)}
-            onKeep={() => go(3)}
+            onNext={() => go(STEP.review)}
+            onKeep={() => go(STEP.roles)}
             onUploaded={() => setFreshUpload(true)}
           />
-        ) : step === 2 ? (
+        ) : step === STEP.review ? (
           <ReviewStep
             preferDraft={freshUpload}
             onNext={() => {
               setFreshUpload(false);
-              go(3);
+              go(STEP.roles);
             }}
-            onBack={() => go(1)}
+            onBack={() => go(STEP.resume)}
           />
-        ) : step === 3 ? (
-          <ProfileStep onNext={() => go(4)} onBack={() => go(2)} />
-        ) : step === 4 ? (
+        ) : step === STEP.roles ? (
+          <RolesStep onNext={() => go(STEP.profile)} onBack={() => go(STEP.review)} />
+        ) : step === STEP.profile ? (
+          <ProfileStep onNext={() => go(STEP.preferences)} onBack={() => go(STEP.roles)} />
+        ) : step === STEP.preferences ? (
           <PreferencesStep
             onNext={() => {
               toast.success("Your search is saved");
-              go(5);
+              go(STEP.gmail);
             }}
-            onBack={() => go(3)}
+            onBack={() => go(STEP.profile)}
           />
-        ) : step === 5 ? (
-          <GmailStep onNext={() => go(6)} onBack={() => go(4)} />
-        ) : step === 6 ? (
-          <ExtensionStep onNext={() => go(LAST)} onBack={() => go(5)} />
+        ) : step === STEP.gmail ? (
+          <GmailStep onNext={() => go(STEP.extension)} onBack={() => go(STEP.preferences)} />
+        ) : step === STEP.extension ? (
+          <ExtensionStep onNext={() => go(STEP.done)} onBack={() => go(STEP.gmail)} />
         ) : (
           <DoneStep onGo={go} />
         )}

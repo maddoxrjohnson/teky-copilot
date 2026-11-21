@@ -9,12 +9,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { Onboarding } from "@/lib/api/types";
 import { useOnboarding } from "@/lib/queries/onboarding";
 
+import { STEP } from "./steps";
+
 const ITEMS: { key: keyof Onboarding; label: string; step: number }[] = [
-  { key: "resume", label: "Your resume", step: 1 },
-  { key: "profile", label: "Your answers", step: 3 },
-  { key: "preferences", label: "Your search", step: 4 },
-  { key: "gmail", label: "Gmail", step: 5 },
-  { key: "extension", label: "Browser extension", step: 6 },
+  { key: "resume", label: "Your resume", step: STEP.resume },
+  { key: "profile", label: "Your answers", step: STEP.profile },
+  { key: "preferences", label: "Your search", step: STEP.preferences },
+  { key: "gmail", label: "Gmail", step: STEP.gmail },
+  { key: "extension", label: "Browser extension", step: STEP.extension },
 ];
 
 export function DoneStep({ onGo }: { onGo: (step: number) => void }) {
