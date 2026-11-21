@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
+    "package:store": "node build.mjs --store",
     "dev": "node build.mjs --watch",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",

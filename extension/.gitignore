@@ -1,5 +1,6 @@
 /node_modules
 /dist
+/dist-store
 /test-results
 /playwright-report
 /blob-report
