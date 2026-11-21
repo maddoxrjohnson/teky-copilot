@@ -53,6 +53,12 @@ def test_a_remembered_answer_fills_only_its_own_wording(saved: str, asked: str) 
         field("Do you identify with any of these groups?", section="Voluntary Self-Identification"),
         field("Which of these describes you best?", section="Demographic survey"),
         field("Do you consider yourself part of a group?", section="Equal Employment Opportunity"),
+        FormField(
+            key="#q",
+            label="Please check one of the boxes below:",
+            kind="checkbox",
+            options=["Yes, I have a disability", "No, I do not have a disability"],
+        ),
         field("Upload your cover letter here", kind="file"),
         field("Have you ever worked at Acme Inc before?"),
         field("If yes, please explain", kind="text"),

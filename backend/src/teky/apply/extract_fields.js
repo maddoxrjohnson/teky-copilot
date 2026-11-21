@@ -165,6 +165,21 @@
     return null;
   };
 
+  // The legend naming these controls: the closest fieldset's, or with `outward`, the first one
+  // found while the fieldsets around them hold nothing else. Workday puts a checkbox group's
+  // legend one fieldset further out than the boxes.
+  const legendFor = (members, { outward }) => {
+    const onlyOurs = (set) =>
+      [...set.querySelectorAll(CONTROLS)].filter(usable).every((c) => members.includes(c));
+    let set = members[0].closest("fieldset");
+    for (; set && onlyOurs(set); set = set.parentElement?.closest("fieldset")) {
+      const legend = set.querySelector("legend");
+      if (legend && textOf(legend)) return legend;
+      if (!outward) break;
+    }
+    return null;
+  };
+
   const REQUIRED_MARK = ".required, [class*=required], abbr[title=required]";
   const markedRequired = (node) =>
     !!node && (node.matches(REQUIRED_MARK) || !!node.querySelector(REQUIRED_MARK));
@@ -245,17 +260,14 @@
     const buttonWord = members[0].type === "file" && /^(attach|upload( file)?|browse)$/i.test(label);
     const ownGroupLabel = members.length > 1 && !!field.labelOverride?.text;
     if (!label || (members.length > 1 && !ownGroupLabel) || buttonWord) {
-      const fieldset = members[0].closest("fieldset");
-      const onlyOurs =
-        fieldset &&
-        [...fieldset.querySelectorAll(CONTROLS)].filter(usable).every((c) => members.includes(c));
-      const legend = onlyOurs ? fieldset.querySelector("legend") : null;
       const group = members[0].closest("[role=radiogroup], [role=group]");
       const groupLabel =
         (group &&
           (byIds(group.getAttribute("aria-labelledby")) ||
             clean(group.getAttribute("aria-label")))) ||
         "";
+      // A group's own label beats a section's legend further out.
+      const legend = legendFor(members, { outward: !groupLabel });
       if (legend && textOf(legend)) [label, labelNode] = [textOf(legend), legend];
       else if (groupLabel) {
         label = groupLabel;
@@ -282,7 +294,25 @@
     });
   };
 
+  // Checkboxes with no name (Workday's) are held together only by the fieldset around them, when
+  // it holds nothing else and has a legend. Not by a [role=group]: Workday's entry sections are
+  // those. Boxes with no question over them, or two alike, may be questions of their own.
+  const unnamedGroup = (el) => {
+    const node = el.closest("fieldset");
+    // Workday's dropdowns are buttons, but a fieldset holding one asks more than the boxes.
+    const all = `${CONTROLS}, button[aria-haspopup=listbox]`;
+    const controls = node ? [...node.querySelectorAll(all)].filter(usable) : [];
+    const boxes = controls.filter(
+      (c) => c.matches("input[type=checkbox]:not([name])") && c.closest("fieldset") === node,
+    );
+    if (boxes.length < 2 || boxes.length !== controls.length) return null;
+    const labels = boxes.map(optionLabel);
+    if (labels.some((l) => !l) || new Set(labels).size !== labels.length) return null;
+    return legendFor(boxes, { outward: true }) ? { node, boxes } : null;
+  };
+
   const seenGroups = new Set();
+  const seenBoxes = new Set();
   const seenDates = new Set();
   for (const el of document.querySelectorAll(CONTROLS)) {
     const type = (el.getAttribute("type") || "text").toLowerCase();
@@ -320,9 +350,14 @@
       const name = el.getAttribute("name");
       if (name && seenGroups.has(`${type}:${name}`)) continue;
       if (name) seenGroups.add(`${type}:${name}`);
+      if (seenBoxes.has(el)) continue;
+      const unnamed = !name && type === "checkbox" ? unnamedGroup(el) : null;
+      if (unnamed) unnamed.boxes.forEach((box) => seenBoxes.add(box));
       const members = name
         ? [...document.querySelectorAll(`input[type=${type}][name=${quote(name)}]`)].filter(usable)
-        : [el];
+        : unnamed
+          ? unnamed.boxes
+          : [el];
       const exact = name && `input[type=${type}][name=${quote(name)}]`;
       const around = name && attrSelector("name", name);
       // Matching around a UUID is only safe while it finds the same group and nothing more.
@@ -330,8 +365,9 @@
         around &&
         document.querySelectorAll(`input[type=${type}]${around}`).length ===
           document.querySelectorAll(exact).length;
-      const key =
-        name && (members.length > 1 || !el.id)
+      const key = unnamed
+        ? `${keyFor(unnamed.node)} input[type=checkbox]`
+        : name && (members.length > 1 || !el.id)
           ? sameGroup
             ? `input[type=${type}]${around}`
             : exact

@@ -332,6 +332,29 @@ def test_eeo_answers_given_in_the_profile(
     assert (result.value, result.source) == (expected, "profile")
 
 
+def test_a_disability_group_under_a_plain_legend_is_still_the_disability_question(
+    profile: Profile, master: MasterResume
+) -> None:
+    # Form CC-305 as a checkbox group: the legend only says to tick one box.
+    options = GREENHOUSE_EEO["Disability Status"]
+    group = field("Please check one of the boxes below:", "checkbox", options)
+    sharing = profile.model_copy(update={"eeo": EEO(disability="no")})
+    result = answer(group, sharing, master)
+    assert (result.value, result.source) == ([options[1]], "profile")
+
+
+def test_an_option_naming_a_disability_doesnt_make_any_question_the_disability_one(
+    profile: Profile, master: MasterResume
+) -> None:
+    asks = field(
+        "Will you need an accommodation to interview?",
+        "radio",
+        ["Yes, due to a disability", "Yes, for another reason", "No"],
+    )
+    sharing = profile.model_copy(update={"eeo": EEO(disability="no")})
+    assert deterministic_answer(asks, sharing, master=master) is None
+
+
 OFCCP_RACE = [
     "American Indian or Alaska Native (Not Hispanic or Latino)",
     "Asian (Not Hispanic or Latino)",

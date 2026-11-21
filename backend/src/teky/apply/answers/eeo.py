@@ -79,12 +79,26 @@ def asks_eeo(field: FormField) -> bool:
         any(_has(label, phrases) for _, phrases in _EEO_QUESTIONS)
         or _has(label, _SELF_ID)
         or _has(norm(field.section or ""), _SELF_ID_SECTIONS)
+        or (field.is_choice and _asked_by_options(field) is not None)
+    )
+
+
+def _asked_by_options(field: FormField) -> str | None:
+    """The question every option names when the label names none, as on a Workday CC-305
+    whose legend only says "Please check one of the boxes below"."""
+    offered = [norm(o) for o in field.options if not _has(norm(o), _DECLINE)]
+    if len(offered) < 2:
+        return None
+    return next(
+        (a for a, phrases in _EEO_QUESTIONS if all(_has(o, phrases) for o in offered)), None
     )
 
 
 def _eeo_answer(field: FormField, profile: Profile) -> Answer | Unanswered | None:
     label = norm(field.label)
     attr = next((a for a, phrases in _EEO_QUESTIONS if _has(label, phrases)), None)
+    if attr is None and field.is_choice:
+        attr = _asked_by_options(field)
     if attr is None or not field.is_choice:
         return None
     # "Ethnicity" offering only Hispanic and Non-Hispanic asks the Hispanic question.

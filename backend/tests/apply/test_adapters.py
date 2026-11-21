@@ -2055,3 +2055,113 @@ async def test_fallbacks_that_still_open_more_lists_are_named(page: Page) -> Non
 
     with pytest.raises(FillError, match="'Indeed' opens more choices"):
         await adapter._walk(page.locator("#menu"), "Job Boards", ["Indeed"])
+
+
+# Compassion's Workday questionnaire, trimmed: its checkboxes carry no name, so only the
+# fieldset holds them together, under a legend one fieldset further out.
+WORKDAY_CHECKBOX_GROUP = """
+<div data-automation-id="formField-efd98b124a801001fb871542cc8a0004"><fieldset>
+  <legend><div id="checkbox-group-label11"><div data-automation-id="richText"><p>
+    <b>Type of employment desired</b><abbr title="required">*</abbr></p></div></div></legend>
+  <div><div><span data-automation-id="744584313-rows_3">
+    <fieldset data-automation-id="efd98b124a801001fb871542cc8a0004-CheckboxGroup"
+      id="primaryQuestionnaire--efd98b124a801001fb871542cc8a0004" aria-required="true">
+      <div><div aria-label="grid" role="grid" tabindex="0"><div role="row">
+        <div role="row"><div role="cell"><div><div>
+          <input id="c48d2fb4e0401001eaf1cc0e6b660001-efd98b124a801001fb871542cc8a0004"
+            type="checkbox" aria-checked="false" aria-required="true"></div>
+          <label for="c48d2fb4e0401001eaf1cc0e6b660001-efd98b124a801001fb871542cc8a0004"
+            >Full-time</label></div></div></div>
+        <div role="row"><div role="cell"><div><div>
+          <input id="c48d2fb4e0401001eaf1cca8253a0000-efd98b124a801001fb871542cc8a0004"
+            type="checkbox" aria-checked="false" aria-required="true"></div>
+          <label for="c48d2fb4e0401001eaf1cca8253a0000-efd98b124a801001fb871542cc8a0004"
+            >Part-time</label></div></div></div>
+        <div role="row"><div role="cell"><div><div>
+          <input id="c48d2fb4e0401001eaf1cca8253a0001-efd98b124a801001fb871542cc8a0004"
+            type="checkbox" aria-checked="false" aria-required="true"></div>
+          <label for="c48d2fb4e0401001eaf1cca8253a0001-efd98b124a801001fb871542cc8a0004"
+            >Temporary</label></div></div></div>
+      </div></div></div>
+    </fieldset></span></div></div>
+</fieldset></div>
+<div data-automation-id="formField-agree"><input id="agree" type="checkbox">
+  <label for="agree">I agree to the terms</label></div>
+"""
+
+
+@pytest.mark.browser
+async def test_unnamed_checkboxes_in_one_fieldset_are_one_question(page: Page) -> None:
+    await page.set_content(WORKDAY_CHECKBOX_GROUP)
+    adapter = GenericAdapter(pace=no_pause)
+    group, agree = await adapter.fields(page)
+
+    assert (group.label, group.kind, group.required) == (
+        "Type of employment desired",
+        "checkbox",
+        True,
+    )
+    assert group.options == ["Full-time", "Part-time", "Temporary"]
+    assert group.current_value == []
+    # A lone box beside the group is still its own question.
+    assert (agree.label, agree.options) == ("I agree to the terms", ["I agree to the terms"])
+
+    report = await adapter.fill(page, [answer(group.key, ["Temporary"])], Documents())
+    assert report.ok, report.mismatches
+    ticked = page.locator("input[type=checkbox]:checked")
+    assert await ticked.evaluate_all("boxes => boxes.map(b => b.id)") == [
+        "c48d2fb4e0401001eaf1cca8253a0001-efd98b124a801001fb871542cc8a0004"
+    ]
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    "html",
+    [
+        # No question over them: two lone boxes that happen to share a fieldset.
+        "<fieldset><div><input type=checkbox id=a><label for=a>I agree to the privacy policy"
+        "</label></div><div><input type=checkbox id=b><label for=b>Send me job alerts by SMS"
+        "</label></div></fieldset>",
+        # Two alike: each "Yes" answers its own question.
+        "<fieldset><legend>Consent</legend><div><input type=checkbox id=a>"
+        "<label for=a>Yes</label></div><div><input type=checkbox id=b>"
+        "<label for=b>Yes</label></div></fieldset>",
+        # A dropdown beside them: the legend may be its question, not theirs.
+        "<fieldset><legend>Preferences</legend><button type=button aria-haspopup=listbox>"
+        "Select One</button><div><input type=checkbox id=a><label for=a>Remote</label></div>"
+        "<div><input type=checkbox id=b><label for=b>Relocate</label></div></fieldset>",
+    ],
+)
+async def test_unnamed_checkboxes_are_not_grouped_without_a_clear_question(
+    page: Page, html: str
+) -> None:
+    await page.set_content(html)
+    fields = await GenericAdapter(pace=no_pause).fields(page)
+    assert [len(f.options) for f in fields if f.kind == "checkbox"] == [1, 1]
+
+
+@pytest.mark.browser
+async def test_nested_fieldsets_make_one_group_each_not_overlapping_ones(page: Page) -> None:
+    await page.set_content(
+        "<fieldset><legend>Where could you work?</legend>"
+        "<div><input type=checkbox id=r><label for=r>Remote</label></div>"
+        "<fieldset><legend>US offices</legend>"
+        "<div><input type=checkbox id=n><label for=n>New York</label></div>"
+        "<div><input type=checkbox id=b><label for=b>Boston</label></div></fieldset></fieldset>"
+    )
+    fields = await GenericAdapter(pace=no_pause).fields(page)
+    options = sorted(o for f in fields for o in f.options)
+    assert options == ["Boston", "New York", "Remote"]
+    assert ("US offices", ["New York", "Boston"]) in [(f.label, f.options) for f in fields]
+
+
+@pytest.mark.browser
+async def test_a_radio_groups_own_label_beats_a_section_legend_further_out(page: Page) -> None:
+    await page.set_content(
+        "<fieldset><legend>Voluntary Self-Identification</legend><fieldset>"
+        "<div role=radiogroup aria-labelledby=q><span id=q>What is your gender?</span>"
+        "<input type=radio name=g id=m><label for=m>Male</label>"
+        "<input type=radio name=g id=f><label for=f>Female</label></div></fieldset></fieldset>"
+    )
+    [gender] = await GenericAdapter(pace=no_pause).fields(page)
+    assert gender.label == "What is your gender?"
