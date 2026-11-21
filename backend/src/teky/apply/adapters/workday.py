@@ -99,6 +99,9 @@ _NEXT = (
 )
 _SUBMIT = f'{_NEXT}, [data-automation-id="pageFooterSubmitButton"]:visible'
 _LOADING = '[data-automation-id="applyFlowLoadingPage"]:visible'
+_QUESTION = f'{_FLOW} [data-automation-id^="formField-"]:visible'
+# How long a step with a footer but no questions yet gets to draw some.
+_QUESTIONS_S = 5
 # Entries Workday adds itself when it reads the resume.
 _ENTRIES = '[data-automation-id^="workExperience-"], [data-automation-id^="education-"]'
 _UPLOADED = (
@@ -357,6 +360,7 @@ class WorkdayAdapter(WorkdaySignIn):
         while True:
             with contextlib.suppress(PlaywrightError):
                 if await page.locator(_SUBMIT).count() and not await page.locator(_LOADING).count():
+                    await self._questions_drawn(page)
                     return
                 if await page.get_by_text(_WENT_WRONG).count():
                     await self._refresh(page)
@@ -367,6 +371,22 @@ class WorkdayAdapter(WorkdaySignIn):
                 with contextlib.suppress(PlaywrightError):
                     title = await self._step_title(page)
                 raise StepError(f"Workday never finished drawing {title}")
+            await asyncio.sleep(0.25)
+
+    async def _questions_drawn(self, page: Page) -> None:
+        """Compassion's footer came before its questions, and a read in between found none and
+        clicked Next. A step counts as drawn once its questions stop arriving, or after a few
+        seconds where it has none."""
+        if await self._at_review(page):
+            return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _QUESTIONS_S
+        last = -1
+        while loop.time() < deadline:
+            count = await page.locator(_QUESTION).count()
+            if count and count == last:
+                return
+            last = count
             await asyncio.sleep(0.25)
 
     async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:

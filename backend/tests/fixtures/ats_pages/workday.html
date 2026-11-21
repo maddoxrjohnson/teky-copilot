@@ -636,6 +636,22 @@
       }
 
       function renderQuestions(step) {
+        if (state.step === 3 && state.config.late_questions && state.questionsShown !== state.step) {
+          step.innerHTML = `
+            <h2>${STEPS[state.step]}</h2>
+            <div data-automation-id="pageFooter">
+              <button type="button" data-automation-id="pageFooterBackButton">Back</button>
+              <button type="button" data-automation-id="pageFooterNextButton">Save and Continue</button>
+            </div>`;
+          step.querySelector("[data-automation-id=pageFooterNextButton]").addEventListener("click", next);
+          const waiting = state.step;
+          setTimeout(() => {
+            if (state.step !== waiting) return;
+            state.questionsShown = waiting;
+            renderQuestions(step);
+          }, state.config.late_questions * 1000);
+          return;
+        }
         const questions = questionsFor(state.step);
         let entries = "";
         if (state.step === 2) {

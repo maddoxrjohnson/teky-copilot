@@ -74,6 +74,9 @@ class WorkdayTenant:
     # Seconds the pages after it show Workday's spinner under their title before the
     # questions and footer are drawn; 0 draws them at once.
     slow_step: float = 0
+    # Seconds Application Questions shows only its footer before its questions are drawn,
+    # with no spinner, as Compassion's did.
+    late_questions: float = 0
     # Seconds a language's Reading list shows only "Select One" the first time it opens, as
     # CVS's Speaking list did while its levels were slow to arrive; 0 lists them at once.
     slow_levels: float = 0
@@ -135,6 +138,7 @@ class WorkdayTenant:
                 "own_sign_in_page": self.own_sign_in_page,
                 "quiet_exists": self.quiet_exists,
                 "slow_step": self.slow_step,
+                "late_questions": self.late_questions,
                 "slow_levels": self.slow_levels,
                 "popup_searches": self.popup_searches,
                 "ticks_lone_match": self.ticks_lone_match,

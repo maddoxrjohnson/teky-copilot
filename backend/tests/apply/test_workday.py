@@ -719,6 +719,17 @@ async def test_pages_drawn_after_their_title_are_waited_for(tenant: Tenant) -> N
     assert len(tenant.ats.workday.submitted) == 1
 
 
+async def test_questions_drawn_after_the_footer_are_waited_for(tenant: Tenant) -> None:
+    # Compassion's footer came before its questions; Teky read none and clicked Next.
+    tenant.ats.workday.late_questions = 1.5
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    fields, _ = await tenant.form()
+    assert any(f.key.startswith("Application Questions") for f in fields.values())
+    assert tenant.ats.workday.submitted == []
+
+
 async def test_workdays_something_went_wrong_page_is_refreshed_once(tenant: Tenant) -> None:
     tenant.ats.workday.went_wrong = 1
     await tenant.prepare()
