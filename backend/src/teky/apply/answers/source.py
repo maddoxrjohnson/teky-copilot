@@ -1,9 +1,19 @@
 import re
 from collections.abc import Sequence
 
+from teky.apply.answers.bank import bank_answer
 from teky.apply.answers.facts import _yes_or_no
 from teky.apply.form import FormField
-from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, PATH, Answer, JobContext, norm, pick_option
+from teky.apply.profile import BankAnswer
+from teky.apply.sheet import (
+    DETERMINISTIC_CONFIDENCE,
+    PATH,
+    Answer,
+    JobContext,
+    Unanswered,
+    norm,
+    pick_option,
+)
 from teky.apply.sheet import has as _has
 
 _ASKS_SOURCE = (
@@ -92,14 +102,18 @@ def _own_site(options: Sequence[str], company: str) -> str | None:
     return None
 
 
+def _is_site_row(parent: str) -> bool:
+    lead = _site_lead(parent)
+    own = lead is not None and not _NOT_OWN.intersection(lead)
+    return own or _pick([parent], COMPANY_SITE) is not None
+
+
 def own_site_choice(parent: str, choices: Sequence[str]) -> str | None:
     """The row of the list a company-site choice opens that names that same site, never a board
     or "Other Website". Nothing for a parent that isn't a site row, like "Job Boards"."""
-    lead = _site_lead(parent)
-    own = lead is not None and not _NOT_OWN.intersection(lead)
-    if not own and _pick([parent], COMPANY_SITE) is None:
+    if not _is_site_row(parent):
         return None
-    lead = lead or []
+    lead = _site_lead(parent) or []
     parent_text = norm(_numbered(parent))
     if hit := next((c for c in choices if norm(_numbered(c)) == parent_text), None):
         return hit
@@ -162,3 +176,78 @@ def source_answer(
                 rationale=why,
             )
     return None
+
+
+def covered_pick(field: FormField) -> str | None:
+    """The one pick a source menu shows over its search box, as a Workday draft keeps an
+    earlier run's; no options can be read behind it."""
+    pick = field.current_value
+    if field.options or field.kind != "combobox" or not isinstance(pick, list) or len(pick) != 1:
+        return None
+    return pick[0] if asks_source(field.model_copy(update={"options": pick})) else None
+
+
+def read_menu(field: FormField) -> FormField:
+    """The field with the options an earlier prepare read, where a pick now covers them."""
+    if field.options or not field.menu_before:
+        return field
+    return field.model_copy(update={"options": field.menu_before, "menu_before": []})
+
+
+def kept_pick(
+    field: FormField,
+    pick: str,
+    bank: Sequence[BankAnswer],
+    before: tuple[FormField, Answer] | None,
+    *,
+    company: str | None,
+    job: JobContext | None,
+    saved: str | None,
+) -> Answer | Unanswered:
+    """A covered pick stands only where his own saved answer names it, or where it is what
+    Teky picked on the earlier form and would pick again from that form's menu now. Anything
+    else may be a person's choice or a stale one, and typing over it finds nothing."""
+    menu, made = before or (None, None)
+    if menu is not None and (menu.label, menu.kind) != (field.label, field.kind):
+        menu = made = None
+    # Saved answers are tried on the menu the pick was made from, as they would be then: one
+    # none of its rows takes leaves the pick to the source rule, as it did on that form.
+    banked = bank_answer(menu or field, bank, company)
+    if banked is not None:
+        if _ends_in(banked.value, pick):
+            return banked.model_copy(update={"field_key": field.key})
+    elif (
+        menu is not None
+        and made is not None
+        and _made_again(menu, made, job, saved)
+        and _ends_in(made.value, pick)
+    ):
+        rationale = (
+            f"Teky picked {made.value} on the form before; only {pick} shows over the menu "
+            "now, so only that last step was seen here"
+        )
+        return made.model_copy(update={"rationale": rationale})
+    return Unanswered(field_key=field.key, reason=f"{pick} is already chosen on the form; check it")
+
+
+def _ends_in(value: object, pick: str) -> bool:
+    return isinstance(value, str) and norm(value.rsplit(PATH, 1)[-1]) == norm(pick)
+
+
+def _made_again(menu: FormField, made: Answer, job: JobContext | None, saved: str | None) -> bool:
+    if made.source != "default":
+        return False
+    again = source_answer(menu, job, saved)
+    if again is None or not isinstance(again.value, str) or not isinstance(made.value, str):
+        return False
+    path, made_path = again.value.split(PATH), made.value.split(PATH)
+    if made_path == path:
+        return True
+    # A step past the rule's pick may have come from his saved answer then, not the menu walk.
+    # Only LinkedIn is the walk's for certain: it is the first row it looks for, whatever else
+    # the list holds, under any row that isn't a site's own.
+    return (
+        made_path == [*path, made_path[-1]]
+        and norm(made_path[-1]) == norm(FALLBACK_SOURCES[0])
+        and not _is_site_row(path[-1])
+    )

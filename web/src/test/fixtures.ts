@@ -447,6 +447,7 @@ export function makeFormField(overrides: Partial<FormField> = {}): FormField {
     current_value: null,
     section: null,
     help_text: null,
+    menu_before: [],
     rememberable: false,
     ...overrides,
   };

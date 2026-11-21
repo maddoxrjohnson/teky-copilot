@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from teky.apply.answers.bank import BANK_MIN_SCORE, BANK_MIN_SHAPE, bank_answer
 from teky.apply.answers.facts import US_STATES, posted_pay_range
@@ -15,7 +15,7 @@ from teky.apply.answers.llm import (
 )
 from teky.apply.answers.questionnaire import HOW_FOUND, asked_each_time, saved_answer
 from teky.apply.answers.rules import RULES, deterministic_answer, relocation_option_answer
-from teky.apply.answers.source import asks_source, source_answer
+from teky.apply.answers.source import asks_source, covered_pick, kept_pick, source_answer
 from teky.apply.form import FormField
 from teky.apply.profile import Profile
 from teky.apply.sheet import PATH, Answer, AnswerSheet, Documents, JobContext, Unanswered
@@ -55,9 +55,11 @@ async def map_answers(
     job: JobContext | None = None,
     llm: LLM | None = None,
     model: str = "",
+    made_before: Mapping[str, tuple[FormField, Answer]] | None = None,
 ) -> AnswerSheet:
     """Profile and resume facts first, then saved answers, then an onsite question's relocation
-    option, then where the job was found, and the LLM only for what's left."""
+    option, then where the job was found, and the LLM only for what's left. `made_before` holds
+    what Teky itself answered on the form prepared before, with the field it answered."""
     results: dict[str, Answer | Unanswered] = {}
     leftover: list[FormField] = []
     how_found = saved_answer(profile, HOW_FOUND)
@@ -70,15 +72,22 @@ async def map_answers(
             )
         if result is None:
             bank = profile.answer_bank
-            if asks_source(field):
+            pick = covered_pick(field)
+            if asks_source(field) or pick is not None:
                 # Where the job was really seen beats the saved answer, which source_answer
                 # tries next, before its generic guesses.
                 bank = [e for e in bank if e.question != HOW_FOUND]
-            result = (
-                bank_answer(field, bank, company)
-                or relocation_option_answer(field, profile)
-                or source_answer(field, job, how_found)
-            )
+            if pick is not None:
+                before = (made_before or {}).get(field.key)
+                result = kept_pick(
+                    field, pick, bank, before, company=company, job=job, saved=how_found
+                )
+            else:
+                result = (
+                    bank_answer(field, bank, company)
+                    or relocation_option_answer(field, profile)
+                    or source_answer(field, job, how_found)
+                )
         if result is not None:
             results[field.key] = result
         elif field.kind == "file":

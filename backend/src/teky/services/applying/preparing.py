@@ -19,7 +19,13 @@ from teky.domain.state import InvalidTransition
 from teky.llm.base import LLM
 from teky.preferences import PreferencesError, load_preferences
 from teky.resume.models import MasterResume
-from teky.services.applying.filling import _fill_form, _human_answers, _Prepared, _settle
+from teky.services.applying.filling import (
+    _fill_form,
+    _human_answers,
+    _Prepared,
+    _settle,
+    _source_picks,
+)
 from teky.services.applying.prepared_forms import _summary, dump_items, get_prepared
 from teky.services.applying.target import NO_COMPANY_LINK, _moved_on, _Target, _target
 from teky.services.applying.types import (
@@ -63,6 +69,7 @@ async def prepare_application(
             await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, NO_COMPANY_LINK)
             return None
         earlier = await _human_answers(session, app.id)
+        made = await _source_picks(session, app.id)
 
     run = _Run(
         settings=settings,
@@ -75,7 +82,7 @@ async def prepare_application(
     )
     try:
         async with asyncio.timeout(settings.apply_deadline):
-            prepared = await _fill_form(application_id, target, run, earlier=earlier)
+            prepared = await _fill_form(application_id, target, run, earlier=earlier, made=made)
     except Exception as exc:
         log.exception("apply.prepare_crashed", application_id=str(application_id))
         reason = (

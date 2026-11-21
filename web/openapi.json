@@ -10656,6 +10656,13 @@
               }
             ],
             "title": "Help Text"
+          },
+          "menu_before": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Menu Before"
           }
         },
         "additionalProperties": false,
@@ -11220,6 +11227,13 @@
             ],
             "title": "Help Text"
           },
+          "menu_before": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Menu Before"
+          },
           "rememberable": {
             "type": "boolean",
             "title": "Rememberable"
@@ -11236,6 +11250,7 @@
           "current_value",
           "section",
           "help_text",
+          "menu_before",
           "rememberable"
         ],
         "title": "PreparedField"

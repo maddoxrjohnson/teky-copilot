@@ -271,6 +271,77 @@ async def test_preparing_again_replaces_the_form_in_review(harness: Harness) -> 
     assert review.id != old_review.id
 
 
+SOURCE_MENU = FormField(
+    key="#source",
+    label="How did you hear about us?",
+    kind="combobox",
+    options=["Referral", "LinkedIn", "Job Fair"],
+)
+
+
+def covered_source(pick: str) -> FormField:
+    # As a Workday draft draws an earlier run's pick: over the search box, hiding the menu.
+    return SOURCE_MENU.model_copy(update={"options": [], "current_value": [pick]})
+
+
+async def source_result(harness: Harness, app: Application) -> Answer | str:
+    sheet = form_sheet(await harness.form(app))
+    if (answer := sheet.answer_for("#source")) is not None:
+        return answer
+    [left] = [u.reason for u in sheet.unanswered if u.field_key == "#source"]
+    return left
+
+
+async def test_preparing_again_keeps_the_source_pick_teky_made_under_it(harness: Harness) -> None:
+    harness.adapter.pages = [[SOURCE_MENU], [covered_source("LinkedIn")]]
+    app = await harness.application()
+    await harness.prepare(app)
+    first = await source_result(harness, app)
+    assert isinstance(first, Answer)
+    assert (first.value, first.source) == ("LinkedIn", "default")
+
+    # The third prepare checks the second's answer, made over a menu it couldn't read.
+    for _ in range(2):
+        await harness.prepare(app)
+        again = await source_result(harness, app)
+        assert isinstance(again, Answer)
+        assert (again.value, again.source) == ("LinkedIn", "default")
+        assert harness.adapter.fills[-1] == [again]
+        # Review offers no menu the page didn't show.
+        [stored] = (await harness.form(app)).fields
+        assert (stored["options"], stored["menu_before"]) == ([], SOURCE_MENU.options)
+
+
+async def test_his_answer_over_a_kept_source_pick_stays_on_preparing_again(
+    harness: Harness,
+) -> None:
+    harness.adapter.pages = [[SOURCE_MENU], [covered_source("LinkedIn")]]
+    app = await harness.application()
+    await harness.prepare(app)
+    await harness.prepare(app)
+    await edit_answers(harness.db, app, [AnswerEdit(field_key="#source", value="Referral")])
+
+    await harness.prepare(app)
+
+    mine = await source_result(harness, app)
+    assert isinstance(mine, Answer)
+    assert (mine.value, mine.source) == ("Referral", "human")
+
+
+async def test_preparing_again_leaves_a_source_pick_teky_did_not_make_to_check(
+    harness: Harness,
+) -> None:
+    harness.adapter.pages = [[SOURCE_MENU], [covered_source("Referral")]]
+    app = await harness.application()
+    await harness.prepare(app)
+    await harness.prepare(app)
+
+    left = await source_result(harness, app)
+    assert left == "Referral is already chosen on the form; check it"
+    # His saved answer is never typed over the pick.
+    assert harness.adapter.fills[-1] == []
+
+
 async def test_copilot_applications_are_never_prepared(harness: Harness) -> None:
     app = await seed(harness.db, harness.resume, channel=ApplicationChannel.COPILOT)
 

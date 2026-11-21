@@ -18,6 +18,7 @@ from sqlalchemy.orm import selectinload
 
 from teky.api.app import create_app
 from teky.api.routes import copilot as copilot_routes
+from teky.api.schemas.copilot import PageField
 from teky.apply.answers import DraftAnswer, DraftAnswers
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import (
@@ -2008,3 +2009,10 @@ class TestFinishingInChrome:
         # The extension's fields aren't a form Teky's window can fill, so it's prepared again.
         assert (await client.get(f"/api/applications/{app.id}/prepared")).status_code == 404
         assert (await client.post(f"/api/applications/{app.id}/prepare")).status_code == 202
+
+
+def test_a_page_field_never_carries_an_earlier_menu_from_the_extension() -> None:
+    field = PageField.model_validate(
+        {"key": "#q", "label": "Source", "kind": "combobox", "menu_before": ["LinkedIn"]}
+    )
+    assert field.menu_before == []

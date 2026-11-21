@@ -15,7 +15,15 @@ from teky.apply.answers.source import own_site_choice
 from teky.apply.entries import major_aliases
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import EEO, BankAnswer, Clearance, Profile
-from teky.apply.sheet import Answer, Documents, FileRef, JobContext, Unanswered, pick_option
+from teky.apply.sheet import (
+    Answer,
+    Documents,
+    FileRef,
+    JobContext,
+    Source,
+    Unanswered,
+    pick_option,
+)
 from teky.resume.models import MasterResume
 
 CAPTURES = Path(__file__).parents[1] / "fixtures" / "captures"
@@ -861,6 +869,158 @@ def test_a_job_sites_row_is_where_linkedin_is_looked_for_never_career_websites(
     assert result is not None
     assert result.value == "Job Sites"
     assert "company" not in result.rationale
+
+
+SOURCE_KEY = "My Information :: #source--source"
+HOW_FOUND_JOB_BOARD = BankAnswer(
+    patterns=["How did you hear about us?"], answer="Job Board", question="how_found"
+)
+
+
+def covered(pick: str) -> FormField:
+    # A Workday draft an earlier run left: its pick sits over the search box, so no options read.
+    return FormField(
+        key=SOURCE_KEY, label="How Did You Hear About Us?", kind="combobox", current_value=[pick]
+    )
+
+
+def made_before(value: str, source: Source = "default") -> dict[str, tuple[FormField, Answer]]:
+    menu = FormField(
+        key=SOURCE_KEY, label="How Did You Hear About Us?", kind="combobox", options=AV_SOURCES
+    )
+    walked = Answer(field_key=SOURCE_KEY, value=value, source=source, confidence=0.95)
+    return {SOURCE_KEY: (menu, walked)}
+
+
+async def covered_result(
+    profile: Profile,
+    pick: str,
+    before: dict[str, tuple[FormField, Answer]],
+    *,
+    bank: list[BankAnswer] | None = None,
+    platforms: tuple[str, ...] = ("linkedin",),
+) -> Answer | Unanswered:
+    banked = profile.model_copy(update={"answer_bank": bank or [HOW_FOUND_JOB_BOARD]})
+    sheet = await map_answers([covered(pick)], banked, job=job_from(*platforms), made_before=before)
+    [result] = [*sheet.answers, *sheet.unanswered]
+    return result
+
+
+def saved_source(answer: str) -> list[BankAnswer]:
+    return [HOW_FOUND_JOB_BOARD.model_copy(update={"answer": answer})]
+
+
+@pytest.mark.parametrize(
+    ("pick", "value", "saved", "platforms"),
+    [
+        # The rule picked "Job Sites" and the menu walk went on to its LinkedIn row.
+        ("LinkedIn", "Job Sites > LinkedIn", "Job Board", ("linkedin",)),
+        # His saved answer named the whole path, and still does.
+        ("Indeed", "Job Sites > Indeed", "Job Sites > Indeed", ()),
+        ("Other", "Job Sites > Other", "Job Sites > Other", ()),
+    ],
+)
+async def test_a_source_pick_teky_made_on_the_earlier_form_is_kept(
+    profile: Profile, pick: str, value: str, saved: str, platforms: tuple[str, ...]
+) -> None:
+    result = await covered_result(
+        profile, pick, made_before(value), bank=saved_source(saved), platforms=platforms
+    )
+    assert isinstance(result, Answer)
+    assert (result.value, result.source) == (value, "default")
+    assert f"only {pick} shows over the menu now" in result.rationale
+
+
+@pytest.mark.parametrize(
+    ("pick", "value", "saved", "platforms"),
+    [
+        # Made from his saved path; the job has since been seen on LinkedIn, whose row the
+        # walk would take.
+        ("Indeed", "Job Sites > Indeed", "Job Sites > Indeed", ("linkedin",)),
+        # Made from his saved path, which now stops at "Job Sites".
+        ("Indeed", "Job Sites > Indeed", "Job Sites", ()),
+        # The walk reaches Other only where the list holds no board, which the pick hides.
+        ("Other", "Job Sites > Other", "Job Board", ("linkedin",)),
+    ],
+)
+async def test_a_step_past_the_rule_s_pick_teky_cant_tell_the_walk_made_is_not_kept(
+    profile: Profile, pick: str, value: str, saved: str, platforms: tuple[str, ...]
+) -> None:
+    result = await covered_result(
+        profile, pick, made_before(value), bank=saved_source(saved), platforms=platforms
+    )
+    assert isinstance(result, Unanswered), result
+
+
+@pytest.mark.parametrize(
+    ("pick", "before"),
+    [
+        ("LinkedIn", {}),
+        ("LinkedIn", made_before("Job Sites > LinkedIn", "human")),
+        ("LinkedIn", made_before("Job Sites > LinkedIn", "llm")),
+        ("LinkedIn", made_before("Job Sites > Indeed")),
+        ("LinkedIn", made_before("Job Fair > LinkedIn")),
+        ("Employee Referral", made_before("Job Sites > LinkedIn")),
+        ("LinkedIn InMail", made_before("Job Sites > LinkedIn")),
+    ],
+)
+async def test_a_source_pick_teky_cant_vouch_for_is_left_to_check_not_typed_over(
+    profile: Profile, pick: str, before: dict[str, tuple[FormField, Answer]]
+) -> None:
+    result = await covered_result(profile, pick, before)
+    assert isinstance(result, Unanswered), result
+    assert result.reason == f"{pick} is already chosen on the form; check it"
+
+
+async def test_a_source_pick_made_from_answers_since_changed_is_not_kept(
+    profile: Profile,
+) -> None:
+    # Made with no board seen and nothing saved; his saved answer now picks another row.
+    result = await covered_result(
+        profile,
+        "LinkedIn",
+        made_before("Job Sites > LinkedIn"),
+        bank=saved_source("Job Fair"),
+        platforms=(),
+    )
+    assert isinstance(result, Unanswered), result
+
+
+def remembered(text: str) -> BankAnswer:
+    return BankAnswer(patterns=["How Did You Hear About Us?"], answer=text, strict=True)
+
+
+async def test_a_strict_remembered_answer_matching_the_pick_keeps_it(profile: Profile) -> None:
+    result = await covered_result(profile, "LinkedIn", {}, bank=[remembered("LinkedIn")])
+    assert isinstance(result, Answer)
+    assert (result.value, result.source) == ("LinkedIn", "answer_bank")
+
+
+@pytest.mark.parametrize("text", ["Employee Referral", "Job Fair"])
+async def test_a_saved_answer_the_earlier_menu_takes_beats_teky_s_pick_but_is_not_typed_over_it(
+    profile: Profile, text: str
+) -> None:
+    for bank in (
+        [remembered(text)],
+        [BankAnswer(patterns=["How did you hear about us?"], answer=text)],
+    ):
+        result = await covered_result(
+            profile, "LinkedIn", made_before("Job Sites > LinkedIn"), bank=bank
+        )
+        assert isinstance(result, Unanswered), result
+
+
+async def test_a_saved_answer_no_row_of_the_earlier_menu_takes_leaves_teky_s_pick(
+    profile: Profile,
+) -> None:
+    careers = BankAnswer(
+        patterns=["How did you hear about us?"], answer="Company careers page", kind="choice"
+    )
+    result = await covered_result(
+        profile, "LinkedIn", made_before("Job Sites > LinkedIn"), bank=[careers]
+    )
+    assert isinstance(result, Answer)
+    assert (result.value, result.source) == ("Job Sites > LinkedIn", "default")
 
 
 def test_a_source_follow_up_labelled_only_details_is_answered_from_its_key() -> None:

@@ -46,6 +46,9 @@ class FormField(Schema):
     current_value: str | list[str] | None = None
     section: str | None = None
     help_text: str | None = None
+    # What an earlier prepare read of a menu that a pick it made now covers, kept to check that
+    # pick against on the next one. Never offered as options: the page didn't show them.
+    menu_before: list[str] = Field(default_factory=list)
 
     @property
     def is_choice(self) -> bool:

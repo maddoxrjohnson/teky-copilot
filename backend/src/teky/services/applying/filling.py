@@ -16,6 +16,7 @@ from teky.apply.adapters.base import (
     StepError,
 )
 from teky.apply.answers import map_answers
+from teky.apply.answers.source import asks_source, read_menu
 from teky.apply.entries import major_aliases, wanted
 from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
@@ -25,10 +26,11 @@ from teky.apply.sheet import (
     PATH,
     Answer,
     AnswerSheet,
+    Source,
     Unanswered,
     norm,
 )
-from teky.db.models import Application
+from teky.db.models import Application, PreparedForm
 from teky.domain.applications import ApplicationStatus
 from teky.services.applying.prepared_forms import form_fields, form_sheet, get_prepared
 from teky.services.applying.target import _Target
@@ -63,14 +65,29 @@ async def _human_answers(
     """What a person answered on the form prepared before, kept when it's prepared again and
     the question is still the same. A Workday form shows its later pages only once the earlier
     ones are answered, so it can take more than one prepare to see all of it."""
-    form = await get_prepared(session, application_id)
+    return _earlier_answers(await get_prepared(session, application_id), "human")
+
+
+async def _source_picks(
+    session: AsyncSession, application_id: uuid.UUID
+) -> dict[str, tuple[FormField, Answer]]:
+    """Where the job was found, as Teky itself picked it on the form prepared before, with the
+    menu it picked from: a Workday draft keeps that pick over the menu on the next prepare."""
+    picks = _earlier_answers(await get_prepared(session, application_id), "default")
+    menus = {key: (read_menu(f), a) for key, (f, a) in picks.items()}
+    return {key: pair for key, pair in menus.items() if asks_source(pair[0])}
+
+
+def _earlier_answers(
+    form: PreparedForm | None, source: Source
+) -> dict[str, tuple[FormField, Answer]]:
     if form is None:
         return {}
     fields = {f.key: f for f in form_fields(form)}
     return {
         a.field_key: (fields[a.field_key], a)
         for a in form_sheet(form).answers
-        if a.source == "human" and a.field_key in fields
+        if a.source == source and a.field_key in fields
     }
 
 
@@ -120,6 +137,7 @@ async def _fill_form(
     run: _Run,
     *,
     earlier: dict[str, tuple[FormField, Answer]],
+    made: dict[str, tuple[FormField, Answer]],
 ) -> _Prepared:
     profile = load_profile(run.settings.profile_path)
     adapter = run.adapter_for(target.url)
@@ -144,6 +162,7 @@ async def _fill_form(
                     target,
                     run,
                     earlier=earlier,
+                    made=made,
                 )
             except StepError as exc:
                 blockers.append(Blocker(reason="page", detail=str(exc)))
@@ -181,6 +200,7 @@ async def _prepare_step(
     run: _Run,
     *,
     earlier: dict[str, tuple[FormField, Answer]],
+    made: dict[str, tuple[FormField, Answer]],
 ) -> _Step:
     """Answer and fill what's on screen: the whole form, or one page of a paged one."""
 
@@ -193,6 +213,7 @@ async def _prepare_step(
             job=target.job,
             llm=run.llm,
             model=run.settings.llm_model_smart,
+            made_before=made,
         )
         return _with_kept_and_earlier(fields, mapped, adapter, earlier)
 
@@ -205,6 +226,7 @@ async def _prepare_step(
         nonlocal sheet
         more = await answer(batch)
         report = await adapter.fill(page, more.answers, target.documents, fields=batch)
+        batch = [_with_menu(f, more, made) for f in batch]
         sheet = AnswerSheet(
             answers=[*sheet.answers, *_as_taken(more.answers, report)],
             unanswered=[*sheet.unanswered, *more.unanswered],
@@ -290,6 +312,20 @@ def _with_kept_and_earlier(
         answers=[r for r in ordered if isinstance(r, Answer)],
         unanswered=[r for r in ordered if isinstance(r, Unanswered)],
     )
+
+
+def _with_menu(
+    field: FormField, sheet: AnswerSheet, made: dict[str, tuple[FormField, Answer]]
+) -> FormField:
+    """A pick kept over a covered menu is saved with the menu it was made from, so the next
+    prepare can check it the same way, not find no options and stop at it."""
+    before = made.get(field.key)
+    kept = sheet.answer_for(field.key)
+    if before is None or field.options or kept is None:
+        return field
+    if (kept.source, kept.value) != (before[1].source, before[1].value):
+        return field
+    return field.model_copy(update={"menu_before": before[0].options})
 
 
 def _as_taken(answers: Sequence[Answer], report: FillReport) -> list[Answer]:

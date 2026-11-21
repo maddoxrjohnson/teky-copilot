@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from teky.api.schemas.common import ORMModel
 from teky.apply.form import FormField
@@ -155,6 +155,12 @@ class PageField(FormField):
 
     # Only ever a request body, so the client gets one type and not an input/output pair.
     model_config = ConfigDict(json_schema_mode_override="validation")
+
+    @field_validator("menu_before")
+    @classmethod
+    def _never_from_the_page(cls, _: list[str]) -> list[str]:
+        # Only Teky's own prepares may vouch for what a menu showed before.
+        return []
 
 
 class AnswersRequest(BaseModel):

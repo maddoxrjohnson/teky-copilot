@@ -3281,6 +3281,8 @@ export interface components {
       section?: string | null;
       /** Help Text */
       help_text?: string | null;
+      /** Menu Before */
+      menu_before?: string[];
     };
     /** Page[ApplicationOut] */
     Page_ApplicationOut_: {
@@ -3547,6 +3549,8 @@ export interface components {
       section: string | null;
       /** Help Text */
       help_text: string | null;
+      /** Menu Before */
+      menu_before: string[];
       /** Rememberable */
       rememberable: boolean;
     };
