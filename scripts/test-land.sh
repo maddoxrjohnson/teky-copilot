@@ -23,6 +23,11 @@ mkdir -p "$tmp/bin"
 cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "gh $*" >>"$STUB_LOG"
+# What ci-local.sh's pre-push skip asks: the land's own run, and GitHub's filtered run list.
+case "$1 $2" in
+  "api repos/{owner}/{repo}/actions/runs/43" | "api repos/{owner}/{repo}/actions/runs/x1") echo "${STUB_LAND_RUN:-}"; exit ;;
+  "api repos/{owner}/{repo}/actions/workflows/ci.yml/runs?"*) echo "${STUB_PASSED_COUNT:-0}"; exit ;;
+esac
 [[ -n ${STUB_CONCLUSIONS:-}${STUB_HANG:-} ]] || exit 0
 read -ra conclusions <<<"${STUB_CONCLUSIONS:-}"
 attempt=$(cat "$STUB_LOG.attempt" 2>/dev/null || echo 1)
@@ -100,7 +105,7 @@ dev=$tmp/dev
 git init -q -b main "$dev"
 git -C "$dev" remote add origin "file://$tmp/origin.git"
 mkdir -p "$dev/scripts"
-cp "$src/scripts/land.sh" "$src/scripts/land-ledger.py" "$src/scripts/land-status.py" "$dev/scripts/"
+cp "$src/scripts/land.sh" "$src/scripts/land-ledger.py" "$src/scripts/land-status.py" "$src/scripts/ci-local.sh" "$dev/scripts/"
 echo "scripts/" >"$dev/.git/info/exclude"
 commit() {
   echo "$2" >"$1/$3"
@@ -236,8 +241,12 @@ expect_ledger lane-x failed tests
 [[ $(grep -c "actions/runs/42" "$STUB_LOG") == 2 ]] || fail "waited after the rerun failed"
 
 echo "green CI after in_progress: main fast-forwards to the rebased sha, the queue branch goes"
+printf '#!/bin/sh\necho "${TEKY_LAND_RUN:-}" >>"%s"\n' "$tmp/hook-runs" >"$dev/.git/hooks/pre-push"
+chmod +x "$dev/.git/hooks/pre-push"
 conclusions=success run "$dev"
 expect 0 "main is now"
+[[ $(cat "$tmp/hook-runs") == 42 ]] || fail "the pre-push hook wasn't told the land's run: $(cat "$tmp/hook-runs")"
+rm "$dev/.git/hooks/pre-push"
 grep -q "CI in_progress https://ci.invalid/42" "$tmp/out" || fail "in-progress line lost the run link"
 sha=$(git -C "$dev" rev-parse HEAD)
 [[ $(remote main) == "$sha" ]] || fail "main isn't the landed sha"
@@ -409,5 +418,26 @@ kill -KILL "$pid"
 { wait "$pid"; } 2>/dev/null || true
 expect_ledger lane-y running null
 [[ $(field lane-y pid) == "$pid" ]] || fail "ledger pid $(field lane-y pid), expected $pid"
+
+# hook_skip <TEKY_LAND_RUN> <run 43 as "path sha conclusion"> <filtered list count>: runs ci-local's
+# pre-push check for $dev's HEAD; HOME moved so ci-local's PATH can't put a real gh first.
+hook_skip() {
+  (cd "$dev" && HOME=$tmp PRE_COMMIT_TO_REF=$(git rev-parse HEAD) TEKY_LAND_RUN=$1 STUB_LAND_RUN=$2 \
+    STUB_PASSED_COUNT=$3 scripts/ci-local.sh --fast --plan) >"$tmp/out" 2>&1
+  grep -q "CI already passed" "$tmp/out"
+}
+head_sha=$(git -C "$dev" rev-parse HEAD)
+echo "pre-push: the land's own green run skips the tests, though GitHub's run list lags"
+hook_skip 43 ".github/workflows/ci.yml $head_sha success" 0 || fail "pre-push didn't trust the land's green run"
+echo "pre-push: the land's run for another sha, or a red one, doesn't"
+hook_skip 43 ".github/workflows/ci.yml $moved success" 0 && fail "skipped on a run for another sha"
+hook_skip 43 ".github/workflows/ci.yml $head_sha failure" 0 && fail "skipped on a red run"
+hook_skip 43 ".github/workflows/other.yml $head_sha success" 0 && fail "skipped on another workflow's run"
+echo "pre-push: a land's run that doesn't match still leaves the run list to decide"
+hook_skip 43 ".github/workflows/ci.yml $moved success" 1 || fail "ignored the run list after a mismatch"
+hook_skip x1 ".github/workflows/ci.yml $head_sha success" 0 && fail "used a run id that isn't a number"
+echo "pre-push by hand: the run list decides"
+hook_skip "" "" 1 || fail "pre-push didn't trust the run list"
+hook_skip "" "" 0 && fail "skipped with no green run"
 
 echo "land: all passed"

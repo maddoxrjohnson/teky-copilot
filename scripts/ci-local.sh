@@ -40,8 +40,14 @@ cd "$root" || exit 2
 export PATH="$HOME/.local/bin:$PATH"
 
 # scripts/land.sh has CI test the exact sha before main moves to it; the hook needn't redo that.
+# land.sh names its run, because GitHub's filtered run list lags a run's finish by a few seconds.
 ci_passed() {
   local n
+  if [[ ${TEKY_LAND_RUN:-} =~ ^[0-9]+$ ]]; then
+    n=$(timeout 20 gh api "repos/{owner}/{repo}/actions/runs/$TEKY_LAND_RUN" \
+      --jq '"\(.path) \(.head_sha) \(.conclusion)"' 2>/dev/null) || n=""
+    [[ $n == ".github/workflows/ci.yml $1 success" ]] && return 0
+  fi
   n=$(timeout 20 gh api "repos/{owner}/{repo}/actions/workflows/ci.yml/runs?head_sha=$1&status=success&per_page=1" \
     --jq .total_count 2>/dev/null) || return 1
   [[ $n =~ ^[0-9]+$ ]] && ((n > 0))
@@ -131,7 +137,7 @@ while IFS= read -r f; do
     extension/*) note extension "$f"; note e2e "$f"; note images "$f" ;;
     scripts/check-openapi.sh) note openapi "$f" ;;
     scripts/e2e-api.sh) note e2e "$f" ;;
-    scripts/land.sh | scripts/land-ledger.py | scripts/test-land.sh | scripts/land-status.sh | scripts/land-status.py | scripts/test-land-status.sh) note land "$f" ;;
+    scripts/land.sh | scripts/ci-local.sh | scripts/land-ledger.py | scripts/test-land.sh | scripts/land-status.sh | scripts/land-status.py | scripts/test-land-status.sh) note land "$f" ;;
     scripts/harness.sh | scripts/test-harness.sh) note harness "$f" ;;
     compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh) note images "$f" ;;
   esac

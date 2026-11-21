@@ -222,8 +222,9 @@ git fetch -q origin main || fail fetch "couldn't fetch origin main after CI; mai
 if ! git merge-base --is-ancestor origin/main "$sha"; then
   fail main-moved "main moved outside the queue while CI ran; land again"
 fi
-# The pre-push hook sees CI passed on this sha and skips its tests.
-git push -q origin "$sha:refs/heads/main" || fail push "pushing ${sha:0:12} to main failed (see above); main left alone"
+# The pre-push hook sees CI passed on this sha and skips its tests. It's told the run, since
+# GitHub's filtered run list can lag a run's finish.
+TEKY_LAND_RUN=$run_id git push -q origin "$sha:refs/heads/main" || fail push "pushing ${sha:0:12} to main failed (see above); main left alone"
 git push -q --no-verify origin --delete "$queue" || echo "land: couldn't delete $queue (harmless)" >&2
 echo "land: main is now ${sha:0:12}"
 if [[ -n $main_red ]]; then
