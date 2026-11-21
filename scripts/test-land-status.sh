@@ -289,7 +289,8 @@ assert [f["branch"] for f in r["resolved"]] == ["lane-r"], r["resolved"]
 assert [f["abandoned"] for f in r["failures"]] == [False, True]
 assert sorted(i["branch"] for i in r["interrupted"]) == ["lane-b", "lane-c"]
 assert {n["branch"]: n["ahead"] for n in r["not_landed"]} == {"lane-a": 1, "lane-b": 2}
-assert r["main"]["state"] == "green" and r["flaky"] == [{"test": "tests/test_f.py::test_flaky", "count": 2}]
+assert r["main"]["state"] == "green" and [(f["test"], f["count"]) for f in r["flaky"]] == [("tests/test_f.py::test_flaky", 2)]
+assert r["flaky"][0]["last"].endswith("Z") and len(r["flaky"][0]["last"]) == 20, r["flaky"]
 ' "$tmp/out" || fail "--json shape"
 
 echo "hooks: missing session id, ledger or events are silent"

@@ -440,4 +440,198 @@ echo "pre-push by hand: the run list decides"
 hook_skip "" "" 1 || fail "pre-push didn't trust the run list"
 hook_skip "" "" 0 && fail "skipped with no green run"
 
+# The lane loop's routing (scripts/lane-next.py), on hand-made land-status JSON and lane ledgers.
+lanes=$tmp/lanes
+mkdir -p "$lanes"
+status_base='{"ok": true, "failures": [], "resolved": [], "interrupted": [], "running": [], "not_landed": [],
+  "main": {"state": "green", "failing_tests": []}, "flaky": []}'
+# routes <status overrides> <lane or -> <action> [python check on d, i=d["inputs"]]
+routes() {
+  python3 -c 'import json, sys; b = json.loads(sys.argv[1]); b.update(json.loads(sys.argv[2])); print(json.dumps(b))' \
+    "$status_base" "$1" >"$tmp/status.json"
+  "$src/scripts/lane-next.py" --status "$tmp/status.json" --lanes "$lanes" >"$tmp/out" 2>&1 || fail "lane-next exited $?"
+  python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1])); i = d["inputs"]
+want = (None if sys.argv[2] == "-" else sys.argv[2], sys.argv[3])
+assert (d["lane"], d["action"]) == want, (d["lane"], d["action"], d["why"])
+exec(sys.argv[4])
+' "$tmp/out" "$2" "$3" "${4:-pass}" || fail "lane-next: expected $2 $3"
+}
+ledger() {
+  local lane=$1
+  shift
+  printf '%s\n' "$@" >"$lanes/$lane.jsonl"
+}
+reset_lanes() { rm -f "$lanes"/*; }
+fail_on() { # fail_on <branch> <reason> <test> <label> [extra json]: one land failure
+  python3 -c '
+import json, sys
+f = {"branch": sys.argv[1], "sha": "abc", "state": "failed", "reason": sys.argv[2], "worktree": "/wt",
+     "failed_tests": [sys.argv[3]] if sys.argv[3] else [], "log": sys.argv[5],
+     "attribution": [{"test": sys.argv[3], "label": sys.argv[4]}] if sys.argv[3] else [],
+     "commits": [{"sha": "abc", "subject": "Fix it"}], "fix": None, "abandoned": False}
+f.update(json.loads(sys.argv[6]))
+print(json.dumps({"failures": [f]}))
+' "$1" "$2" "$3" "$4" "$tmp/land.log" "${5:-{\}}"
+}
+printf 'line %s\n' $(seq 1 60) >"$tmp/land.log"
+
+echo "lane-next: nothing anywhere: lane A gets new work"
+routes '{}' access new 'assert i["item"] is None'
+
+echo "lane-next: round-robin goes to the lane that waited longest, S and C only with queue items"
+ledger access '{"ts": "2026-11-21T01:00:00Z", "action": "new", "land": null}'
+printf -- '- [x] done already\n- Adzuna for Quinn\n' >"$lanes/sources-queue.md"
+routes '{}' sources new 'assert i["item"] == "Adzuna for Quinn", i'
+ledger sources '{"ts": "2026-11-21T02:00:00Z", "action": "new", "item": "Adzuna for Quinn", "land": null}'
+routes '{}' access new
+echo "lane-next: a queue item a cycle already took isn't handed out again"
+ledger access '{"ts": "2026-11-21T03:00:00Z", "action": "new", "land": null}'
+routes '{}' access new
+printf -- '- Adzuna for Quinn\n- Greenhouse boards\n' >"$lanes/sources-queue.md"
+routes '{}' sources new 'assert i["item"] == "Greenhouse boards", i'
+reset_lanes
+
+echo "lane-next: only the three lanes and lanes with a ledger are the loop's"
+routes '{"not_landed": [{"branch": "lane/fix-workday", "worktree": "/wt/f", "ahead": 1, "subjects": ["wip"]}]}' access new
+routes "$(fail_on lane/drill tests tests/test_d.py::t 'new in abc')" access new
+ledger drill '{"ts": "1", "action": "new", "land": "started"}'
+routes "$(fail_on lane/drill tests tests/test_d.py::t 'new in abc')" drill fix-failure
+reset_lanes
+
+echo "lane-next: main red goes to the lane owning the failing tests, with --fix"
+routes '{"main": {"state": "red", "failing_tests": ["tests/ingest/test_parsers.py::test_x"], "run_url": "u"}}' \
+  sources fix-main 'assert i["land_args"][0] == "--fix" and i["failure"] == "main:tests/ingest/test_parsers.py::test_x"'
+routes '{"main": {"state": "red", "failing_tests": ["src/page/fill.test.ts > ticks"]}}' access fix-main
+echo "lane-next: main red on tests nobody owns goes to the last lander"
+ledger scoring '{"ts": "2026-11-21T03:00:00Z", "action": "new", "land": "started"}'
+ledger access '{"ts": "2026-11-21T02:00:00Z", "action": "new", "land": "started"}'
+routes '{"main": {"state": "red", "failing_tests": ["tests/test_config.py::test_y"]}}' scoring fix-main
+echo "lane-next: main red beats a lane's own failure, and its fix landing means wait"
+routes "$(python3 -c 'import json, sys; d = json.loads(sys.argv[1]); d["main"] = {"state": "red", "failing_tests": ["tests/services/test_scoring.py::t"]}; print(json.dumps(d))' "$(fail_on lane/access tests tests/apply/test_x.py::t 'new in abc')")" \
+  scoring fix-main
+routes '{"main": {"state": "red", "failing_tests": []}, "running": [{"branch": "lane/access", "fix": "fixes main"}]}' access wait
+echo "lane-next: fix-main starts from main, with the lane's unlanded commits and its failed fix land"
+routes '{"main": {"state": "red", "failing_tests": ["tests/ingest/test_a.py::t"], "run_id": "7"},
+  "not_landed": [{"branch": "lane/sources", "worktree": "/wt/s", "ahead": 1, "subjects": ["Half done"]}]}' sources fix-main \
+  'assert i["start_from"] == "origin/main" and i["unlanded"] == ["Half done"] and i["last_fix"] is None and i["attempt"] == 1, i'
+routes "$(python3 -c 'import json, sys; d = json.loads(sys.argv[1]); d["main"] = {"state": "red", "failing_tests": ["tests/apply/test_x.py::t"], "run_id": "7"}; print(json.dumps(d))' "$(fail_on lane/access tests tests/apply/test_x.py::t 'also failing on main (not this change)')")" \
+  access fix-main 'assert i["last_fix"]["failed_tests"] == ["tests/apply/test_x.py::t"] and i["last_fix"]["log_tail"][-1] == "line 60", i'
+echo "lane-next: a landed fix of main waits for main's next full run, not a second fix"
+ledger sources '{"ts": "1", "action": "fix-main", "item": "main:tests/ingest/test_a.py::t", "land": "started", "main_run_id": "7"}'
+routes '{"main": {"state": "red", "failing_tests": ["tests/ingest/test_a.py::t"], "run_id": "7"}}' sources wait
+routes '{"main": {"state": "red", "failing_tests": ["tests/ingest/test_a.py::t"], "run_id": "8"}}' sources fix-main 'assert i["attempt"] == 2'
+routes "$(python3 -c 'import json, sys; d = json.loads(sys.argv[1]); d["main"] = {"state": "red", "failing_tests": ["tests/ingest/test_a.py::t"], "run_id": "7"}; print(json.dumps(d))' "$(fail_on lane/sources tests tests/ingest/test_a.py::t 'new in abc')")" \
+  sources fix-main
+echo "lane-next: a fix of main that never got in is landed again, not waited on"
+routes '{"main": {"state": "red", "failing_tests": ["tests/ingest/test_a.py::t"], "run_id": "7"},
+  "interrupted": [{"branch": "lane/sources", "sha": "s1", "worktree": "/wt/s", "fix": "fixes main"}]}' sources fix-main
+routes '{"main": {"state": "red", "failing_tests": ["tests/ingest/test_a.py::t"], "run_id": "7"},
+  "not_landed": [{"branch": "lane/sources", "worktree": "/wt/s", "ahead": 1, "subjects": ["Fix main"]}]}' sources fix-main \
+  'assert i["unlanded"] == ["Fix main"] and i["attempt"] == 2, i'
+echo "lane-next: two failed fixes of main pause its lane; a paused owner leaves the loop idle"
+ledger sources '{"ts": "1", "action": "fix-main", "item": "main:tests/ingest/test_a.py::t", "land": "started"}' \
+  '{"ts": "2", "action": "fix-main", "item": "main:tests/ingest/test_a.py::t", "land": "started"}'
+routes '{"main": {"state": "red", "failing_tests": ["tests/ingest/test_a.py::t"]}}' sources pause
+ledger sources '{"ts": "3", "action": "pause"}'
+routes '{"main": {"state": "red", "failing_tests": ["tests/ingest/test_a.py::t"]}}' - idle
+reset_lanes
+
+echo "lane-next: a lane's failed land gets fixed first, with its tests, log tail and commits"
+routes "$(fail_on lane/scoring tests tests/services/test_scoring.py::t 'new in abc')" scoring fix-failure \
+  'assert i["failed_tests"] == ["tests/services/test_scoring.py::t"] and i["commits"][0]["subject"] == "Fix it" and i["log_tail"][-1] == "line 60" and len(i["log_tail"]) == 40 and i["attempt"] == 1, i'
+echo "lane-next: failures off lane branches aren't the loop's"
+routes "$(fail_on main tests tests/apply/test_x.py::t 'new in abc')" access new
+echo "lane-next: failing on main too, with main green again, or CI trouble: land again"
+routes "$(fail_on lane/access tests tests/apply/test_x.py::t 'also failing on main (not this change)')" access reland
+routes "$(fail_on lane/access runner-down '' '')" access reland 'assert i["worktree"] == "/wt" and i["log_tail"] == []'
+routes "$(fail_on lane/access main-red '' '' '{"fix": "fixes main"}')" access reland 'assert i["land_args"] == ["--fix", "fixes main"], i'
+echo "lane-next: two failed fixes of one failure pause the lane; a new failure starts the count again"
+key=tests:tests/apply/test_x.py::t
+ledger access "{\"ts\": \"1\", \"action\": \"fix-failure\", \"item\": \"$key\", \"land\": \"started\"}"
+routes "$(fail_on lane/access tests tests/apply/test_x.py::t 'new in abc')" access fix-failure 'assert i["attempt"] == 2'
+ledger access "{\"ts\": \"1\", \"action\": \"fix-failure\", \"item\": \"$key\", \"land\": \"started\"}" \
+  "{\"ts\": \"2\", \"action\": \"fix-failure\", \"item\": \"$key\", \"land\": \"started\"}"
+routes "$(fail_on lane/access tests tests/apply/test_x.py::t 'new in abc')" access pause 'assert i["failure"] == "'"$key"'"'
+ledger access "{\"ts\": \"1\", \"action\": \"fix-failure\", \"item\": \"$key\", \"land\": \"started\"}" '{"ts": "2", "action": "wait"}' \
+  "{\"ts\": \"3\", \"action\": \"fix-failure\", \"item\": \"$key\", \"land\": \"started\"}" '{"ts": "4", "action": "idle"}'
+routes "$(fail_on lane/access tests tests/apply/test_x.py::t 'new in abc')" access pause
+routes "$(fail_on lane/access tests tests/apply/test_y.py::t 'new in abc')" access fix-failure 'assert i["attempt"] == 1'
+echo "lane-next: an abandoned failure goes to Maddox"
+routes "$(fail_on lane/access tests tests/apply/test_y.py::t 'new in abc' '{"abandoned": true}')" access pause
+reset_lanes
+
+echo "lane-next: an interrupted land, or commits with no land, land again from their worktree"
+routes '{"interrupted": [{"branch": "lane/sources", "sha": "s1", "worktree": "/wt/s", "fix": "fixes main"}]}' sources reland \
+  'assert i["worktree"] == "/wt/s" and i["land_args"] == ["--fix", "fixes main"], i'
+routes '{"not_landed": [{"branch": "lane/scoring", "worktree": "/wt/c", "ahead": 1, "subjects": ["Rank Columbus first"]}]}' scoring reland
+echo "lane-next: a land in flight: other lanes go on, else wait"
+routes '{"running": [{"branch": "lane/access", "sha": "s"}]}' access wait
+printf -- '- a feed\n' >"$lanes/sources-queue.md"
+routes '{"running": [{"branch": "lane/access", "sha": "s"}]}' sources new
+ledger sources '{"ts": "1", "action": "pause"}'
+routes '{"running": [{"branch": "lane/access", "sha": "s"}]}' access wait 'assert "access landing" in d["why"]'
+reset_lanes
+
+echo "lane-next: a land waiting for the push lock counts as landing, whatever land-status still says"
+(exec -a land.sh sleep 60) &
+lock_pid=$!
+ledger access '{"ts": "1", "action": "new", "item": "Genpact", "land": "started", "recheck_ids": ["a1"], "land_pid": '"$lock_pid"'}'
+routes '{}' access wait
+routes "$(fail_on lane/access tests tests/apply/test_x.py::t 'new in abc')" access wait
+routes '{"not_landed": [{"branch": "lane/access", "worktree": "/wt", "ahead": 1, "subjects": ["Fix it"]}]}' access wait
+printf -- '- a feed\n' >"$lanes/sources-queue.md"
+routes '{}' sources new
+kill "$lock_pid"
+wait "$lock_pid" 2>/dev/null || true
+routes '{}' access recheck
+echo "lane-next: a live pid that isn't land.sh is no land"
+sleep 60 &
+other_pid=$!
+ledger access '{"ts": "1", "action": "new", "land": "started", "recheck_ids": ["a1"], "land_pid": '"$other_pid"'}'
+routes '{}' access recheck
+kill "$other_pid"
+wait "$other_pid" 2>/dev/null || true
+reset_lanes
+
+echo "lane-next: once a change lands its apps are rechecked before new work"
+ledger access '{"ts": "1", "action": "new", "item": "Genpact", "land": "started", "recheck_ids": ["a1"]}' \
+  '{"ts": "2", "action": "fix-failure", "item": "tests:x", "land": "started", "recheck_ids": ["a2", "a1"]}'
+routes '{}' access recheck 'assert i["recheck_ids"] == ["a1", "a2"] and i["command"].endswith("--n 0 --recheck a1 --recheck a2"), i'
+routes '{"running": [{"branch": "lane/access", "sha": "s"}]}' access wait
+ledger access '{"ts": "1", "action": "new", "land": "started", "recheck_ids": ["a1"]}' '{"ts": "2", "action": "recheck", "land": null}'
+routes '{}' access new
+echo "lane-next: a landed flake fix alone needs no recheck"
+ledger access '{"ts": "1", "action": "flake", "item": "t", "count": 2, "land": "started"}'
+routes '{}' access new
+reset_lanes
+
+echo "lane-next: a flaky test is a tests-only cycle for its lane, once per new flake"
+routes '{"flaky": [{"test": "tests/services/test_title_triage.py::t", "count": 2}]}' scoring flake 'assert i["count"] == 2'
+ledger scoring '{"ts": "1", "action": "flake", "item": "tests/services/test_title_triage.py::t", "count": 2, "land": "started"}'
+routes '{"flaky": [{"test": "tests/services/test_title_triage.py::t", "count": 2}]}' access new
+routes '{"flaky": [{"test": "tests/services/test_title_triage.py::t", "count": 3}]}' scoring flake
+echo "lane-next: a flake is fixed once, by time, whichever lane fixed it"
+ledger scoring '{"ts": "2026-11-21T05:00:00Z", "action": "flake", "item": "tests/test_config.py::t", "land": "started"}'
+ledger access '{"ts": "2026-11-21T06:00:00Z", "action": "new", "land": "started"}' '{"ts": "2026-11-21T07:00:00Z", "action": "recheck"}'
+routes '{"flaky": [{"test": "tests/test_config.py::t", "count": 2, "last": "2026-11-21T04:00:00Z"}]}' access new
+routes '{"flaky": [{"test": "tests/test_config.py::t", "count": 2, "last": "2026-11-21T08:00:00Z"}]}' access flake
+echo "lane-next: playwright and lint ids have owners too"
+routes '{"flaky": [{"test": "extension/e2e/fill.spec.ts:12 › ticks", "count": 2}]}' access flake
+routes '{"flaky": [{"test": "backend/src/teky/services/scoring.py:40", "count": 2}]}' scoring flake
+reset_lanes
+
+echo "lane-next: a metric flat for two cycles pauses the lane, until it is resumed"
+ledger access '{"ts": "1", "action": "recheck", "metric_before": 0.1, "metric_after": 0.2}' \
+  '{"ts": "2", "action": "recheck", "metric_before": 0.2, "metric_after": 0.2}' \
+  '{"ts": "3", "action": "recheck", "metric_before": 0.2, "metric_after": 0.1}'
+routes '{}' access pause
+ledger access '{"ts": "3", "action": "recheck", "metric_before": 0.2, "metric_after": 0.1}' '{"ts": "4", "action": "pause"}'
+routes '{}' - idle
+routes "$(fail_on lane/access tests tests/apply/test_x.py::t 'new in abc')" - idle
+ledger access '{"ts": "3", "action": "recheck", "metric_before": 0.2, "metric_after": 0.1}' '{"ts": "4", "action": "pause"}' '{"ts": "5", "action": "resume"}'
+routes '{}' access new
+reset_lanes
+
 echo "land: all passed"

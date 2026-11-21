@@ -322,11 +322,15 @@ def flaky() -> list[dict[str, Any]]:
     since = datetime.fromtimestamp(time.time() - FLAKE_DAYS * 86400, UTC)
     cutoff = since.strftime("%Y-%m-%dT%H:%M:%SZ")
     counts: Counter[str] = Counter()
+    last: dict[str, str] = {}
     for line in lines:
         parts = line.split(" ", 3)
         if len(parts) == 4 and parts[0] >= cutoff and parts[3] != "(no test ids)":
             counts[parts[3]] += 1
-    return [{"test": test, "count": n} for test, n in counts.most_common() if n >= 2]
+            last[parts[3]] = max(last.get(parts[3], ""), parts[0])
+    return [
+        {"test": test, "count": n, "last": last[test]} for test, n in counts.most_common() if n >= 2
+    ]
 
 
 def elapsed(started: Any) -> str:
@@ -341,7 +345,7 @@ def elapsed(started: Any) -> str:
 def summary(entry: Entry) -> Entry:
     keys = (
         "branch", "sha", "state", "reason", "failed_tests", "attribution", "run_url", "log",
-        "worktree", "pid", "files", "started", "finished", "fix",
+        "worktree", "pid", "files", "started", "finished", "fix", "commits",
     )  # fmt: skip
     return {k: entry.get(k) for k in keys}
 
