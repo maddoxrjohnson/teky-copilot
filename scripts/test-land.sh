@@ -602,6 +602,12 @@ routes '{}' access recheck 'assert i["recheck_ids"] == ["a1", "a2"] and i["comma
 routes '{"running": [{"branch": "lane/access", "sha": "s"}]}' access wait
 ledger access '{"ts": "1", "action": "new", "land": "started", "recheck_ids": ["a1"]}' '{"ts": "2", "action": "recheck", "land": null}'
 routes '{}' access new
+echo "lane-next: a recheck names the stops the landed new work went after"
+ledger access '{"ts": "1", "action": "new", "item": "workday | a | b", "land": "started", "recheck_ids": ["a1"]}' \
+  '{"ts": "2", "action": "new", "item": "workday | c | d", "land": null, "recheck_ids": ["a3"]}' \
+  '{"ts": "3", "action": "fix-failure", "item": "tests:x", "land": "started", "recheck_ids": ["a2"]}'
+routes '{}' access recheck 'assert i["targets"] == [{"item": "workday | a | b", "recheck_ids": ["a1"]}], i'
+reset_lanes
 echo "lane-next: a landed flake fix alone needs no recheck"
 ledger access '{"ts": "1", "action": "flake", "item": "t", "count": 2, "land": "started"}'
 routes '{}' access new
@@ -631,6 +637,97 @@ ledger access '{"ts": "3", "action": "recheck", "metric_before": 0.2, "metric_af
 routes '{}' - idle
 routes "$(fail_on lane/access tests tests/apply/test_x.py::t 'new in abc')" - idle
 ledger access '{"ts": "3", "action": "recheck", "metric_before": 0.2, "metric_after": 0.1}' '{"ts": "4", "action": "pause"}' '{"ts": "5", "action": "resume"}'
+routes '{}' access new
+reset_lanes
+
+# The lane loop's ledger writer (scripts/lane-ledger.py): what each cycle leaves for lane-next.
+ll() { TEKY_LANE_GRACE_S=0.5 "$src/scripts/lane-ledger.py" --lanes "$lanes" "$@"; }
+last_line() { tail -n 1 "$lanes/$1.jsonl"; }
+echo "lane-ledger: a cycle's line gets its ts and is what lane-next reads"
+ll append access '{"action": "new", "item": "workday | x | y", "land": null, "tokens": 120, "agents": 3}' || fail "append"
+last_line access | python3 -c '
+import json, re, sys
+d = json.loads(sys.stdin.read())
+assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", d["ts"]), d
+assert d["item"] == "workday | x | y" and d["tokens"] == 120, d' || fail "append line"
+ll append access '{"action": "pause", "why": "two fixes failed"}'
+routes '{}' - idle
+reset_lanes
+echo "lane-ledger: bad lines are refused, nothing written"
+ll append access '{"action": "new", "itme": "typo"}' 2>"$tmp/err" && fail "unknown key taken"
+grep -q "unknown keys: itme" "$tmp/err" || fail "unknown key message"
+ll append access '{"action": "wait"}' 2>/dev/null && fail "wait is no cycle"
+ll append access '{"action": "fix-main", "item": "main:t"}' 2>"$tmp/err" && fail "fix-main without run id"
+grep -q main_run_id "$tmp/err" || fail "fix-main message"
+ll append access '{"action": "new", "recheck_ids": "a1"}' 2>/dev/null && fail "recheck_ids not a list"
+ll append access '{"action": "new", "recheck_ids": ["a1; rm -rf x"]}' 2>/dev/null && fail "recheck id that isn't a UUID"
+ll append access '{"action": "fix-main", "item": "main:t", "main_run_id": 77, "land": null}' || fail "a fix-main line that didn't land"
+sed -i '$d' "$lanes/access.jsonl"
+ll append ../x '{"action": "new"}' 2>/dev/null && fail "lane name with a slash"
+ll append access '[1]' 2>/dev/null && fail "not an object"
+ll append access '{"action": "new", "land": "started", "land_pid": 1}' || fail "append keeps what it's given"
+ll land access /nowhere "$tmp/l.log" '{"action": "new", "land_pid": 5}' 2>/dev/null && fail "land took a land_pid"
+[[ $(wc -l <"$lanes/access.jsonl") == 1 ]] || fail "refused lines were written"
+reset_lanes
+
+echo "lane-ledger: land starts land.sh detached from the lane's worktree and records its pid"
+wt=$tmp/wt-access
+git init -q -b lane/access "$wt"
+mkdir -p "$wt/scripts"
+cat >"$wt/scripts/land.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "stub land in $PWD with: $*"
+[[ ${STUB_LAND_EXIT:-} ]] && exit "$STUB_LAND_EXIT"
+for _ in $(seq 600); do sleep 0.1; done
+STUB
+chmod +x "$wt/scripts/land.sh"
+app=ff38d38a-2586-4fa1-88d6-a78af67e18ea
+pid=$(ll land access "$wt" "$tmp/land-a.log" '{"action": "new", "item": "Genpact", "recheck_ids": ["'"$app"'"], "sha": "abc"}') || fail "land exited $?"
+kill -0 "$pid" 2>/dev/null || fail "land.sh isn't running"
+last_line access | python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read()); pid = int(sys.argv[1])
+assert d["land"] == "started" and d["land_pid"] == pid and d["land_log"] == sys.argv[2], d
+assert d["recheck_ids"] == [sys.argv[3]] and d["sha"] == "abc", d' "$pid" "$tmp/land-a.log" "$app" || fail "land line"
+grep -q "stub land in $wt with: \$" "$tmp/land-a.log" || fail "land.sh ran elsewhere or with args: $(cat "$tmp/land-a.log")"
+routes '{}' access wait
+kill "$pid"
+wait "$pid" 2>/dev/null || true
+routes '{}' access recheck 'assert i["recheck_ids"] == ["'"$app"'"], i'
+reset_lanes
+echo "lane-ledger: a fix-main land passes --fix and keeps main's run id"
+pid=$(ll land access "$wt" "$tmp/land-b.log" '{"action": "fix-main", "item": "main:t", "main_run_id": 77}' --fix "fixes t") || fail "fix land"
+grep -q "with: --fix fixes t" "$tmp/land-b.log" || fail "no --fix: $(cat "$tmp/land-b.log")"
+last_line access | grep -q '"main_run_id": 77' || fail "run id lost"
+kill "$pid"
+wait "$pid" 2>/dev/null || true
+reset_lanes
+echo "lane-ledger: a land that dies at once, or from the wrong branch, isn't recorded as started"
+STUB_LAND_EXIT=2 ll land access "$wt" "$tmp/land-c.log" '{"action": "reland", "item": "push:"}' 2>"$tmp/err" && fail "dead land exited 0"
+grep -q "land.sh exited 2" "$tmp/err" || fail "dead land message"
+last_line access | python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+assert d["land"] is None and d["land_exit"] == 2 and "land_pid" not in d, d' || fail "dead land line"
+git -C "$wt" checkout -q -b lane/sources
+ll land access "$wt" "$tmp/land-d.log" '{"action": "new"}' 2>"$tmp/err" && fail "wrong branch landed"
+grep -q "not lane/access" "$tmp/err" || fail "wrong branch message"
+git -C "$wt" symbolic-ref HEAD refs/heads/lane/access
+mkdir "$tmp/ro" && chmod 500 "$tmp/ro"
+rc=0
+ll land access "$wt" "$tmp/ro/x/land.log" '{"action": "new"}' 2>"$tmp/err" || rc=$?
+[[ $rc == 2 ]] || fail "unwritable log exited $rc, not 2"
+grep -q "can't write" "$tmp/err" || fail "unwritable log message: $(cat "$tmp/err")"
+[[ $(wc -l <"$lanes/access.jsonl") == 1 ]] || fail "wrong-branch land was written"
+reset_lanes
+
+echo "lane-ledger: tick marks one open queue item done, so lane-next moves on"
+printf -- '- [x] Adzuna for Quinn\n- Greenhouse boards\n* Lever boards\n' >"$lanes/sources-queue.md"
+ll tick sources "Lever boards" || fail "tick"
+ll tick sources "Greenhouse boards" || fail "tick"
+ll tick sources "Greenhouse boards" 2>/dev/null && fail "ticked twice"
+ll tick sources "Workable" 2>/dev/null && fail "ticked a missing item"
+[[ $(cat "$lanes/sources-queue.md") == $'- [x] Adzuna for Quinn\n- [x] Greenhouse boards\n* [x] Lever boards' ]] || fail "queue: $(cat "$lanes/sources-queue.md")"
 routes '{}' access new
 reset_lanes
 

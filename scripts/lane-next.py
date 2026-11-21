@@ -6,7 +6,8 @@ Stdlib only, like land-status.py. Prints one JSON object {lane, action, why, inp
   fix-failure   the lane's last land failed on its own change: fix that, nothing new
   reland        rerun scripts/land.sh from the lane's worktree (interrupted, refused, CI trouble)
   wait          a land is in flight and no other lane has anything to do
-  recheck       the lane's change landed: harness rechecks and the metric, before new work
+  recheck       the lane's change landed: harness rechecks and the metric, before new work;
+                targets are the items its landed new work went after, with their apps
   flake         a tests-only cycle for a test land-status calls flaky
   pause         two failed fixes for one failure, or the metric flat for two cycles: write it to
                 .notes/refine/decisions.md, tell Maddox, append a "pause" line to the lane's ledger
@@ -438,7 +439,15 @@ def recheck(c: Lanes) -> Entry | None:
             cmd = "scripts/practice.sh --remote run --n 0 " + " ".join(
                 f"--recheck {i}" for i in ids
             )
-        return out(lane, "recheck", "its change landed", recheck_ids=ids, command=cmd)
+        # The stops the landed new work went after: the lane's metric is how many of them are gone.
+        targets = [
+            {"item": line["item"], "recheck_ids": list(line.get("recheck_ids") or [])}
+            for line in lines
+            if line.get("action") == "new" and line.get("land") == "started" and line.get("item")
+        ]
+        return out(
+            lane, "recheck", "its change landed", recheck_ids=ids, command=cmd, targets=targets
+        )
     return None
 
 
