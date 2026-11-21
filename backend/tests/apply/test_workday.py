@@ -475,6 +475,32 @@ async def test_a_saved_choice_whose_list_is_one_row_takes_that_row(
     assert tenant.ats.workday.drafts[EMAIL]["source"] == "Careers at Acme Robotics"
 
 
+async def test_a_job_sites_row_goes_on_to_linkedin_in_its_list(tenant: Tenant) -> None:
+    # AeroVironment's rows bar the first and last, as this menu draws four at a time; no top row
+    # names a board, and "Career Websites" might be its own site or might not.
+    tenant.ats.workday.source_options = [
+        "Career Websites",
+        "Employee Referral",
+        "Job Fair",
+        "Job Sites",
+    ]
+    tenant.ats.workday.source_more = {
+        "Career Websites": ["Acme Robotics Careers", "LinkedIn"],
+        "Job Sites": ["Glassdoor", "Indeed", "LinkedIn", "Monster"],
+    }
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [source] = [r for r in form.fill_report if r["label"] == "How Did You Hear About Us?"]
+    assert source["ok"], source
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == "LinkedIn"
+    fields, sheet = await tenant.form()
+    [saved] = [a for a in sheet.answers if a.field_key == fields["How Did You Hear About Us?"].key]
+    assert saved.value == "Job Sites > LinkedIn"
+
+
 @pytest.mark.parametrize(
     ("options", "more", "saved", "expected"),
     [

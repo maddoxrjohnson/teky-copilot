@@ -798,7 +798,6 @@ def test_a_tenants_own_names_for_the_company_site_and_numbered_options_are_read(
     ("company", "options"),
     [
         ("Acme", ["Boeing Website", "Referral"]),
-        ("TSC", ["Career Fair", "Career Websites", "Job Sites"]),
         ("Acme", ["Acme Hosted Event", "Referral"]),
     ],
 )
@@ -808,6 +807,37 @@ def test_another_companys_website_or_a_general_one_is_not_taken_as_the_company_s
     f = field("How Did You Hear About Us?", "combobox", options)
     job = JobContext(title="Engineer", company=company, description="", platforms=("workday",))
     assert source_answer(f, job) is None
+
+
+AV_SOURCES = [
+    "Campus Campaign",
+    "Career Websites",
+    "Employee Referral",
+    "Job Fair",
+    "Job Sites",
+    "Other",
+]
+
+
+@pytest.mark.parametrize(
+    ("company", "options"),
+    [
+        # AeroVironment's top rows, each opening a list of its own.
+        ("AeroVironment", AV_SOURCES),
+        # TSC lists its own "TSC Career Page" beside "Career Websites", so that row is not it.
+        ("TSC", ["Career Fair", "Career Websites", "Job Sites"]),
+    ],
+)
+@pytest.mark.parametrize("platforms", [("workday",), ("linkedin",), ()])
+def test_a_job_sites_row_is_where_linkedin_is_looked_for_never_career_websites(
+    company: str, options: list[str], platforms: tuple[str, ...]
+) -> None:
+    f = field("How Did You Hear About Us?", "combobox", options)
+    job = JobContext(title="Engineer", company=company, description="", platforms=platforms)
+    result = source_answer(f, job)
+    assert result is not None
+    assert result.value == "Job Sites"
+    assert "company" not in result.rationale
 
 
 def test_a_source_follow_up_labelled_only_details_is_answered_from_its_key() -> None:

@@ -21,7 +21,7 @@ _ASKS_SOURCE = (
 )
 # How forms name each place Teky finds jobs, then the kind of site it is.
 _SOURCE_NAMES: dict[str, tuple[str, ...]] = {
-    "linkedin": ("LinkedIn", "Social Media", "Social Network", "Job Board"),
+    "linkedin": ("LinkedIn", "Social Media", "Social Network", "Job Board", "Job Sites"),
     "handshake": ("Handshake", "University/College", "College", "Job Board"),
     "indeed": ("Indeed", "Job Board"),
     "hiringcafe": ("Hiring Cafe", "HiringCafe", "Job Board"),
