@@ -220,6 +220,15 @@ async def test_refilling_with_new_answers_replaces_the_old_ones(
 
 
 @pytest.mark.browser
+async def test_greenhouse_open_survives_the_form_remounting_capture(
+    page: Page, ats: MockATS
+) -> None:
+    adapter = GreenhouseAdapter(pace=no_pause)
+    await adapter.open(page, ats.capture_pages("greenhouse-form-remounts")[0])
+    assert await page.locator("#application-form").count() == 1
+
+
+@pytest.mark.browser
 async def test_greenhouse_location_opens_on_a_key_press_capture(
     page: Page, ats: MockATS, documents: Documents
 ) -> None:

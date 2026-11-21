@@ -1,4 +1,5 @@
 import re
+import time
 from typing import ClassVar
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -46,7 +47,22 @@ class GreenhouseAdapter(GenericAdapter):
         if not await form.is_visible():
             # Some boards keep the form folded under an "Apply" button at the top.
             await self._follow_apply(page)
-        await form.scroll_into_view_if_needed()
+        await self._scroll_to(page, form)
+
+    async def _scroll_to(self, page: Page, form: Locator) -> None:
+        # The React boards re-mount the form after load; an action already holding the old
+        # element fails with "not attached" instead of finding the new one, so try again.
+        deadline = time.monotonic() + self.form_timeout_ms / 1000
+        while True:
+            try:
+                await form.scroll_into_view_if_needed()
+                return
+            except PlaywrightError as error:
+                if "not attached to the dom" not in str(error).lower():
+                    raise
+                if time.monotonic() >= deadline:
+                    raise
+            await page.wait_for_timeout(100)
 
     async def _form_shown(self, page: Page) -> bool:
         # The board's own search and filters, left on the page once a posting is gone, aren't

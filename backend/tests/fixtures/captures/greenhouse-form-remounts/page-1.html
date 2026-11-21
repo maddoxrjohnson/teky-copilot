@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Job Application for Software Engineer at Acme</title>
+</head>
+<body>
+<main class="main font-secondary job-post">
+  <div class="job-post-container">
+    <div class="application--container">
+      <form id="application-form" class="application--form">
+        <div class="application--questions">
+          <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper">
+            <label id="first_name-label" for="first_name" class="label label">First Name<span>*</span></label>
+            <input id="first_name" class="input input__single-line" aria-label="First Name" type="text">
+          </div></div></div>
+          <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper">
+            <label id="last_name-label" for="last_name" class="label label">Last Name<span>*</span></label>
+            <input id="last_name" class="input input__single-line" aria-label="Last Name" type="text">
+          </div></div></div>
+          <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper">
+            <label id="email-label" for="email" class="label label">Email<span>*</span></label>
+            <input id="email" class="input input__single-line" aria-label="Email" type="text">
+          </div></div></div>
+        </div>
+        <button type="submit">Submit application</button>
+      </form>
+    </div>
+  </div>
+</main>
+<script>
+  // Stands in for the board's hydration: the server-drawn form is swapped for a freshly
+  // rendered copy, frame after frame, for the first moments after load.
+  const until = performance.now() + 1500;
+  function remount() {
+    const form = document.getElementById("application-form");
+    form.replaceWith(form.cloneNode(true));
+    if (performance.now() < until) requestAnimationFrame(remount);
+  }
+  requestAnimationFrame(remount);
+</script>
+</body>
+</html>
