@@ -671,6 +671,9 @@ def test_a_phones_other_boxes_never_get_the_number(profile: Profile, master: Mas
     # Abbott's words for it.
     abbott = field("Country / Territory Phone Code", "combobox")
     assert answer(abbott, profile, master).value != profile.phone
+    # Genpact's, with the picker's options unread.
+    genpact = field("Country/Region Phone Code*", "combobox")
+    assert answer(genpact, profile, master).value != profile.phone
 
 
 @pytest.mark.parametrize(

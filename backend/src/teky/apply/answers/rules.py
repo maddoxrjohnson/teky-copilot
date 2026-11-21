@@ -91,6 +91,7 @@ RULES: tuple[_Rule, ...] = (
         (
             "country phone code",
             "country territory phone code",
+            "country region phone code",
             "phone country code",
             "country code",
             "dialing code",
