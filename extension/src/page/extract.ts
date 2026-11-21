@@ -299,6 +299,38 @@ interface Pending {
   labelOverride?: LabelRef;
 }
 
+// The legend naming these controls: the closest fieldset's, or with `outward`, the first one
+// found while the fieldsets around them hold nothing else. Workday puts a checkbox group's
+// legend one fieldset further out than the boxes.
+function legendFor(members: Element[], { outward }: { outward: boolean }): Element | null {
+  const onlyOurs = (set: Element) =>
+    [...set.querySelectorAll(CONTROLS)].filter(usable).every((c) => members.includes(c));
+  let set = members[0]?.closest("fieldset") ?? null;
+  for (; set && onlyOurs(set); set = set.parentElement?.closest("fieldset") ?? null) {
+    const legend = set.querySelector("legend");
+    if (legend && textOf(legend)) return legend;
+    if (!outward) break;
+  }
+  return null;
+}
+
+// Checkboxes with no name (Workday's) are held together only by the fieldset around them, when
+// it holds nothing else and has a legend. Not by a [role=group]: Workday's entry sections are
+// those. Boxes with no question over them, or two alike, may be questions of their own.
+function unnamedGroup(el: Element): { node: Element; boxes: Element[] } | null {
+  const node = el.closest("fieldset");
+  // Workday's dropdowns are buttons, but a fieldset holding one asks more than the boxes.
+  const all = `${CONTROLS}, button[aria-haspopup=listbox]`;
+  const controls = node ? [...node.querySelectorAll(all)].filter(usable) : [];
+  const boxes = controls.filter(
+    (c) => c.matches("input[type=checkbox]:not([name])") && c.closest("fieldset") === node,
+  );
+  if (!node || boxes.length < 2 || boxes.length !== controls.length) return null;
+  const labels = boxes.map(optionLabel);
+  if (labels.some((l) => !l) || new Set(labels).size !== labels.length) return null;
+  return legendFor(boxes, { outward: true }) ? { node, boxes } : null;
+}
+
 export interface Extraction {
   root: Element;
   fields: FormField[];
@@ -327,17 +359,14 @@ export function extractFields(root: Element): Extraction {
     let label = own.text;
     let labelNode = own.node;
     if (!label || members.length > 1) {
-      const fieldset = el.closest("fieldset");
-      const onlyOurs =
-        fieldset &&
-        [...fieldset.querySelectorAll(CONTROLS)].filter(usable).every((c) => members.includes(c));
-      const legend = onlyOurs ? fieldset.querySelector("legend") : null;
       const group = el.closest("[role=radiogroup], [role=group]");
       const groupLabel =
         (group &&
           (byIds(group.getAttribute("aria-labelledby")) ||
             clean(group.getAttribute("aria-label")))) ||
         "";
+      // A group's own label beats a section's legend further out.
+      const legend = legendFor(members, { outward: !groupLabel });
       if (legend && textOf(legend)) [label, labelNode] = [textOf(legend), legend];
       else if (groupLabel) label = groupLabel;
       else if (container) [label, labelNode] = [textOf(container.label), container.label];
@@ -362,6 +391,7 @@ export function extractFields(root: Element): Extraction {
   };
 
   const seenGroups = new Set<string>();
+  const seenBoxes = new Set<Element>();
   for (const el of root.querySelectorAll<Control>(CONTROLS)) {
     const type = (el.getAttribute("type") ?? "text").toLowerCase();
     if (el instanceof HTMLInputElement && SKIPPED_TYPES.has(type)) continue;
@@ -386,11 +416,17 @@ export function extractFields(root: Element): Extraction {
       const name = el.getAttribute("name");
       if (name && seenGroups.has(`${type}:${name}`)) continue;
       if (name) seenGroups.add(`${type}:${name}`);
+      if (seenBoxes.has(el)) continue;
+      const unnamed = !name && type === "checkbox" ? unnamedGroup(el) : null;
+      if (unnamed) unnamed.boxes.forEach((box) => seenBoxes.add(box));
       const members = name
         ? [...root.querySelectorAll(`input[type=${type}][name=${quote(name)}]`)].filter(usable)
-        : [el];
-      const key =
-        name && (members.length > 1 || !el.id)
+        : unnamed
+          ? unnamed.boxes
+          : [el];
+      const key = unnamed
+        ? `${keyFor(unnamed.node)} input[type=checkbox]`
+        : name && (members.length > 1 || !el.id)
           ? `input[type=${type}][name=${quote(name)}]`
           : keyFor(el);
       // A lone checkbox ("I agree...") is its own question, with itself as the one option.

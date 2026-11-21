@@ -325,6 +325,25 @@ describe("fill", () => {
     expect($<HTMLInputElement>("#global-search").value).toBe("");
   });
 
+  it("ticks an unnamed checkbox group's boxes by their labels", async () => {
+    load("workday-checkbox-group");
+    const found = scan();
+    const group = found.fields.find((f) => f.label === "Type of employment desired");
+    expect(group).toBeDefined();
+
+    const summary = await fill(
+      found.fields,
+      sheet([answer(group?.key ?? "", ["Temporary"])]),
+      null,
+      found,
+    );
+
+    expect(summary.filled).toBe(1);
+    expect(
+      [...document.querySelectorAll<HTMLInputElement>("input:checked")].map((i) => i.id),
+    ).toEqual(["c48d2fb4e0401001eaf1cca8253a0001-efd98b124a801001fb871542cc8a0004"]);
+  });
+
   it("keeps what the user typed or picked while Teky was answering", async () => {
     document.body.innerHTML = `
       <form>
