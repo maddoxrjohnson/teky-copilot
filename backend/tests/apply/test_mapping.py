@@ -160,6 +160,126 @@ def test_sponsorship_reads_the_tense_of_the_question(
     assert answer(field(label, "radio", YES_NO), sponsored, master).value == expected
 
 
+AUTH_STATEMENTS = [
+    "I am authorized to work in this country for any employer",
+    "I am authorized to work in this country for my present employer only",
+    "I require sponsorship to work in this country",
+]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        AUTH_STATEMENTS,
+        [
+            "I am legally authorized to work in the U.S. and will not require sponsorship",
+            "I will require sponsorship now or in the future",
+        ],
+        [
+            "Yes, I am authorized to work in the US and do not require visa sponsorship",
+            "I will require sponsorship",
+        ],
+        [
+            "I am eligible to work for any employer and will never require sponsorship",
+            "I will require sponsorship",
+        ],
+        [
+            "I am authorized to work in the United States for any employer",
+            "I will require visa sponsorship",
+            "I need an I-9 form explained",
+        ],
+    ],
+)
+def test_a_work_authorization_statement_is_picked_when_no_sponsorship_is_ever_needed(
+    profile: Profile, master: MasterResume, options: list[str]
+) -> None:
+    result = answer(field("Work Authorization:", "select", options), profile, master)
+    assert (result.value, result.source) == (options[0], "profile")
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"needs_sponsorship_future": True},
+        {"needs_sponsorship_now": True},
+        {"authorized_us": False},
+    ],
+)
+def test_a_work_authorization_statement_waits_for_him_when_sponsorship_comes_in(
+    profile: Profile, master: MasterResume, update: dict[str, bool]
+) -> None:
+    auth = profile.work_authorization.model_copy(update=update)
+    other = profile.model_copy(update={"work_authorization": auth})
+    f = field("Work Authorization:", "select", AUTH_STATEMENTS)
+    assert isinstance(deterministic_answer(f, other, master=master), Unanswered)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        [
+            "I am authorized to work for any employer",
+            "I am a U.S. citizen authorized to work for any employer",
+        ],
+        ["I am not authorized to work for any employer", "Other"],
+        ["I am temporarily authorized to work for any employer", "Other"],
+        ["U.S. Citizen", "Permanent Resident", "Visa holder"],
+        # Picking the one "any employer" line would claim the status it names, or the
+        # citizenship the other lines offer.
+        [
+            "U.S. Citizen",
+            "Green Card Holder",
+            "Authorized to work for any employer (EAD/OPT)",
+            "Require sponsorship",
+        ],
+        [
+            "I am a U.S. citizen or permanent resident authorized to work for any employer",
+            "I will require sponsorship",
+            "Other",
+        ],
+        ["I am authorized to work for any employer on an F-1 OPT visa", "Other"],
+        ["I am authorized to work without restriction and require sponsorship", "Other"],
+        [
+            "I am authorized to work and do not need sponsorship at this time, "
+            "though I will in the future",
+            "Other",
+        ],
+        ["I am authorized to work for any employer until my EAD expires", "Other"],
+        ["I am authorized to work and do not need sponsorship now, I will later", "Other"],
+        ["I have the right to work in the UK for any employer", "Other"],
+        ["Authorized to work for any employer (L-2 / H-4)", "Other"],
+        ["F1 student, authorized for any employer", "Other"],
+        ["Authorized for any employer (H1-B transfer)", "Other"],
+        ["Authorized to work for any employer as a naturalized national", "Other"],
+        ["Authorized for any employer for the next 12 months", "Other"],
+        ["Authorized to work without sponsorship for 3 years", "Other"],
+        ["Authorized to work for any employer for now", "Other"],
+        ["Authorized to work for any employer, pending renewal", "Other"],
+        ["I do not need sponsorship at this time and am authorized to work", "Other"],
+        ["I am authorized to work in any country for any employer", "Other"],
+        ["I am authorized to work in my country for any employer", "Other"],
+        ["I am authorized to work for my employer and do not need sponsorship", "Other"],
+        ["I am authorized to work for this employer without sponsorship", "Other"],
+        ["I am authorized to work for any employer", "I hold a valid work visa"],
+    ],
+)
+def test_a_work_authorization_statement_that_isnt_one_clear_fit_is_left(
+    profile: Profile, master: MasterResume, options: list[str]
+) -> None:
+    f = field("Work Authorization:", "select", options)
+    assert isinstance(deterministic_answer(f, profile, master=master), Unanswered)
+
+
+@pytest.mark.parametrize(
+    "options", [["Yes", "No", "Yes, but I will require sponsorship"], ["Yes", "No, I will need it"]]
+)
+def test_a_plain_yes_still_answers_authorization_beside_sponsorship_options(
+    profile: Profile, master: MasterResume, options: list[str]
+) -> None:
+    f = field("Are you legally authorized to work in the US?", "select", options)
+    assert answer(f, profile, master).value == "Yes"
+
+
 @pytest.mark.parametrize(
     ("label", "options"),
     [

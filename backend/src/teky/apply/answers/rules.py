@@ -19,6 +19,7 @@ from teky.apply.answers.facts import (
     _salary,
     _sponsorship,
     _state,
+    _work_authorization,
     _yes_or_no,
 )
 from teky.apply.answers.questionnaire import saved_answer
@@ -123,7 +124,7 @@ RULES: tuple[_Rule, ...] = (
             "work authorization",
             "right to work",
         ),
-        _profile(lambda p: p.work_authorization.authorized_us, "work authorization"),
+        _work_authorization,
         choices=True,
     ),
     _Rule(("relocate", "relocation"), _profile(lambda p: p.willing_to_relocate, ""), choices=True),

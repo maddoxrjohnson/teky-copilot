@@ -85,6 +85,142 @@ def _sponsorship(ctx: _Context, field: FormField) -> _Fact:
     return _Fact(auth.needs_sponsorship_now or auth.needs_sponsorship_future)
 
 
+_AUTHORIZED_WORDS = ("authorized", "authorised", "eligible", "legally permitted", "right to work")
+# "...and will not require visa sponsorship now or in the future". Only these words may sit in
+# between, so "without restriction and require sponsorship" or "at this time" never pass.
+_NO_SPONSORSHIP = re.compile(
+    r"\b(?:do not|don t|does not|will not|won t|will never|never|without)"
+    r"(?: (?:require|requiring|need|needing|any|visa|employer|employment|immigration|work))*"
+    r" sponsorship(?: now or in the future| now or at any time| in the future| ever)?\b"
+)
+# Every other word of a picked statement comes from here: what "authorized to work in the US
+# for any employer" says and nothing more. A status (L-2, F1, naturalized), a time limit
+# ("for now", "12 months") or another country leaves the option for him.
+_PLAIN_WORDS = frozenset(
+    [
+        "yes",
+        "i",
+        "am",
+        "m",
+        "a",
+        "an",
+        "the",
+        "this",
+        "legally",
+        "lawfully",
+        "currently",
+        "fully",
+        "authorized",
+        "authorised",
+        "eligible",
+        "permitted",
+        "have",
+        "right",
+        "to",
+        "work",
+        "in",
+        "within",
+        "for",
+        "any",
+        "employer",
+        "and",
+        "country",
+        "united",
+        "states",
+        "of",
+        "america",
+        "us",
+        "u",
+        "s",
+        "usa",
+        "without",
+        "restriction",
+        "restrictions",
+    ]
+)
+_STATUS_WORDS = (
+    "citizen",
+    "citizenship",
+    "national",
+    "naturalized",
+    "permanent resident",
+    "lpr",
+    "green card",
+    "visa",
+    "ead",
+    "opt",
+    "cpt",
+    "tn",
+    "tps",
+    "stem",
+    "daca",
+    "asylee",
+    "refugee",
+)
+# F-1, H-1B, H1-B, L-2, J1, O-1, E-3... as norm() leaves them.
+_VISA_CODE = re.compile(r"\b[efhjlo] ?\d{1,2} ?[a-z]?\b")
+_OTHER_COUNTRIES = (
+    "uk",
+    "united kingdom",
+    "britain",
+    "canada",
+    "eu",
+    "european union",
+    "india",
+    "australia",
+    "mexico",
+    "ireland",
+    "germany",
+)
+
+
+def _names_status(option: str) -> bool:
+    # "I will require visa sponsorship" asks about sponsorship, not a status held.
+    text = _NO_SPONSORSHIP.sub(" ", norm(option)).replace("visa sponsorship", "sponsorship")
+    return _has(text, _STATUS_WORDS + _OTHER_COUNTRIES) or _VISA_CODE.search(text) is not None
+
+
+def _only_after(text: str, word: str, before: str) -> bool:
+    # "in any country", "for this employer": the plain words, but saying more than the US.
+    words = text.split()
+    return all(i > 0 and words[i - 1] == before for i, w in enumerate(words) if w == word)
+
+
+def _unrestricted(option: str) -> bool:
+    """'Authorized for any employer' or 'authorized and won't need sponsorship', nothing less."""
+    text = norm(option)
+    rest = _NO_SPONSORSHIP.sub(" ", text)
+    says_free = rest != text or _has(text, ("any employer",))
+    return (
+        says_free
+        and _has(text, _AUTHORIZED_WORDS)
+        and set(rest.split()) <= _PLAIN_WORDS
+        and _only_after(rest, "country", "this")
+        and _only_after(rest, "employer", "any")
+        and not _names_status(text)
+    )
+
+
+def _work_authorization(ctx: _Context, field: FormField) -> _Fact:
+    auth = ctx.profile.work_authorization
+    plain = {"yes", "no"} & {norm(o) for o in field.options}
+    if field.is_choice and not plain:
+        # Statements like AeroVironment's "for any employer" / "for my present employer only" /
+        # "I require sponsorship": only the first is a profile fact, and only with no
+        # sponsorship ever needed. Which of the others fits is his call, and so is the whole
+        # question when any option names a status ("U.S. Citizen") he'd be expected to pick.
+        statements = [o for o in field.options if _unrestricted(o)]
+        free = auth.authorized_us and not (
+            auth.needs_sponsorship_now or auth.needs_sponsorship_future
+        )
+        status = any(_names_status(o) for o in field.options)
+        if free and len(statements) == 1 and not status:
+            return _Fact(statements[0])
+        if statements or status or any("sponsor" in norm(o) for o in field.options):
+            return _Fact(None, missing="which work authorization option fits is yours to pick")
+    return _Fact(auth.authorized_us)
+
+
 def _yes_or_no(field: FormField) -> bool:
     options = {norm(o) for o in field.options if not is_placeholder(o)}
     return field.is_choice and options == {"yes", "no"}
