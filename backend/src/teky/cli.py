@@ -20,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
 from teky.apply.browser import has_display
+from teky.apply.profile import ProfileError
 from teky.apply.sign_in import SIGN_IN_WAIT_S, google_sign_in, sign_in_window
 from teky.config import REPO_ROOT, Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
@@ -32,6 +33,7 @@ from teky.resume.importer import original_pdf
 from teky.resume.models import load_master
 from teky.resume.render import render
 from teky.services import (
+    carry_over,
     harness_sync,
     practice,
     practice_capture,
@@ -44,6 +46,7 @@ from teky.services.descriptions import repair_platform_applications
 from teky.services.sign_ins import SignInStore
 from teky.services.source_report import SourceWeek, alert_overlap, source_report, window_start
 from teky.services.tailoring import attach_original
+from teky.storage.yaml_files import SaveFailed, UnsavableText
 from teky.worker.applications import prepare_application, tailor
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
@@ -106,6 +109,7 @@ def main() -> None:  # noqa: PLR0912, PLR0915
     only = harness_sync_cmd.add_mutually_exclusive_group()
     only.add_argument("--pull", action="store_true", help="only pull, as before a run")
     only.add_argument("--push", action="store_true", help="only push, as after a run")
+    _add_carry_over(sub)
 
     args = parser.parse_args()
     if args.command == "serve":
@@ -134,6 +138,8 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         asyncio.run(steps.get(args.step, lambda: _practice(settings, args))())
     elif args.command == "harness":
         asyncio.run(_harness_sync(settings, pulling=not args.push, pushing=not args.pull))
+    elif args.command == "carry-over":
+        asyncio.run(_carry_over(settings, args))
     elif args.command == "busy":
         reason = asyncio.run(_busy(settings))
         if reason:
@@ -172,6 +178,33 @@ def _add_practice(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") ->
         "capture", help="save a practice run's pages, scrubbed of personal details, as a fixture"
     )
     capture.add_argument("id", type=uuid.UUID)
+
+
+def _add_carry_over(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    carry = sub.add_parser(
+        "carry-over", help="move sent applications, accounts and answers into a fresh database"
+    )
+    steps = carry.add_subparsers(dest="step", required=True)
+    export = steps.add_parser("export", help="write this database's keepers to a bundle")
+    export.add_argument("--out", type=Path, required=True)
+    export.add_argument("--label", required=True, help="names this bundle in reports")
+    load = steps.add_parser(
+        "import",
+        help="merge bundles (first wins ties) and write them into this database; run again, it "
+        "skips what's there but sets watched companies back to the bundles' choice",
+    )
+    load.add_argument("bundles", type=Path, nargs="+")
+    load.add_argument(
+        "--source-key-file",
+        type=Path,
+        help="the TEKY_SECRET_KEY a bundle from another install was made under",
+    )
+    load.add_argument("--dry-run", action="store_true", help="report the merge, write nothing")
+    answers = steps.add_parser(
+        "answers", help="after onboarding: merge the bundles' answers and feeds into the files"
+    )
+    answers.add_argument("bundles", type=Path, nargs="+")
+    steps.add_parser("verify", help="check every stored ATS password decrypts")
 
 
 def _serve(host: str, port: int, *, reload: bool = False) -> None:
@@ -515,6 +548,76 @@ async def _harness_sync(settings: Settings, *, pulling: bool, pushing: bool) -> 
         sys.stdout.write(f"{line}\n")
     if report.conflicts:
         sys.exit(4)
+
+
+async def _carry_over(settings: Settings, args: argparse.Namespace) -> None:
+    try:
+        if args.step == "answers":
+            bundles = [carry_over.read_bundle(p) for p in args.bundles]
+            lines = carry_over.merge_answers_into_files(settings, bundles).lines()
+        elif args.step == "export":
+            lines = await _carry_export(settings, args.out, args.label)
+        elif args.step == "import":
+            lines = await _carry_import(settings, args)
+        else:
+            good, bad = await _carry_verify(settings)
+            sys.stdout.write(f"{good} passwords decrypt, {bad} don't\n")
+            if bad:
+                sys.exit(1)
+            return
+    except (
+        carry_over.CarryOverError,
+        TokenStoreError,
+        ProfileError,
+        PreferencesError,
+        SaveFailed,
+        UnsavableText,
+    ) as exc:
+        sys.exit(f"teky: {exc}")
+    for line in lines:
+        sys.stdout.write(f"{line}\n")
+
+
+async def _carry_export(settings: Settings, out: Path, label: str) -> list[str]:
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session:
+            bundle, notes = await carry_over.export_bundle(session, settings, label)
+    finally:
+        await engine.dispose()
+    for note in notes:
+        sys.stderr.write(f"teky: {note}\n")
+    carry_over.write_bundle(out, bundle)
+    return [f"Wrote {out}: {len(bundle['applications'])} applications"]
+
+
+async def _carry_import(settings: Settings, args: argparse.Namespace) -> list[str]:
+    key = carry_over.read_key_file(args.source_key_file) if args.source_key_file else None
+    bundles = [carry_over.read_bundle(p) for p in args.bundles]
+    accounts = [carry_over.unlock(b, settings, key) for b in bundles]
+    plan, report = carry_over.merge(bundles, accounts)
+    lines = report.lines()
+    head = carry_over.alembic_head()
+    carry_over.check_bundle_revisions(plan, head)
+    if args.dry_run:
+        return [*lines, "Dry run: nothing was written."]
+    cipher = TokenCipher(settings)
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session, session.begin():
+            done = await carry_over.apply_plan(session, plan, cipher, head=head)
+    finally:
+        await engine.dispose()
+    return lines + done.lines()
+
+
+async def _carry_verify(settings: Settings) -> tuple[int, int]:
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session:
+            return await carry_over.verify_passwords(session, settings)
+    finally:
+        await engine.dispose()
 
 
 async def _capture(settings: Settings, app_id: uuid.UUID) -> None:
