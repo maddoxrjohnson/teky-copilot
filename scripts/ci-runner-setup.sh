@@ -29,9 +29,17 @@ corepack enable --install-directory "$HOME/.local/bin"
 
 command -v tectonic >/dev/null || "$(dirname "$0")/install-tectonic.sh"
 
-# The VM's clock drifts, and systemd-timesyncd corrects it in backward jumps that break tests
-# comparing two timestamps; chrony slews it instead.
-dpkg -s chrony >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chrony
+# lima-guestagent already sets the clock from the Mac's whenever they drift apart. Any NTP
+# client in here fights it (chrony ran the clock 1.6% fast, the agent stepped it back 164 ms
+# every 10 s), and those backward steps break tests comparing two timestamps.
+for ntp in chrony systemd-timesyncd; do
+  if systemctl list-unit-files "$ntp.service" --no-legend 2>/dev/null | grep -q .; then
+    sudo systemctl disable --now "$ntp" 2>/dev/null || true
+  fi
+done
+# A stopped chrony leaves its rate correction in the kernel.
+dpkg -s adjtimex >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq adjtimex
+sudo adjtimex --tick 10000 --frequency 0
 
 # Chromium's system libraries; the browsers themselves are fetched by each run's lockfile version.
 sudo env PATH="$PATH" npx -y playwright@1 install-deps chromium >/dev/null
