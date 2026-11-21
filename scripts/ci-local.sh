@@ -139,7 +139,7 @@ while IFS= read -r f; do
     scripts/e2e-api.sh) note e2e "$f" ;;
     scripts/land.sh | scripts/ci-local.sh | scripts/land-ledger.py | scripts/test-land.sh | scripts/land-status.sh | scripts/land-status.py | scripts/test-land-status.sh | scripts/lane-next.py | scripts/lane-ledger.py | scripts/review-tier.py) note land "$f" ;;
     scripts/harness.sh | scripts/test-harness.sh) note harness "$f" ;;
-    compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh) note images "$f" ;;
+    compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh | scripts/test-fresh-start.sh) note images "$f" ;;
   esac
 done <<<"$files"
 
@@ -384,6 +384,7 @@ if [[ -n "${why[images]:-}" ]]; then
   step "images: backup round trip" scripts/test-backup.sh
   step "images: auto-update" scripts/test-auto-update.sh
   step "images: promote-live" scripts/test-promote-live.sh
+  step "images: fresh start" scripts/test-fresh-start.sh
 fi
 
 echo

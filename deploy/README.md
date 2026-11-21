@@ -455,3 +455,30 @@ After that, only `scripts/promote-live.sh <sha>` moves it, from your own clone w
 `deploy/.env.promote` filled in from `deploy/promote.env.example`. It refuses unless the commit
 is on `main`, is what the second stack runs now (it reads its `deployed` file over ssh) and comes
 after `live`, then pushes it to `live`; the first stack updates within 5 minutes.
+
+## 13. Start over with an empty Teky
+
+`deploy/fresh-start.sh` wipes one stack back to a fresh install: an empty database (migrated to
+head), an empty job queue, and `/data` without `profile.yaml`, `preferences*.yaml`, `resume/` and
+`artifacts/`. It keeps `secrets/` (the Google client file) and `sign-ins/`. Pairings and the Gmail
+link live in the database, so they go too: sign in, run onboarding and pair the extension again.
+
+```sh
+deploy/fresh-start.sh --project teky-second --confirm teky-second.example.com --dry-run
+deploy/fresh-start.sh --project teky-second --confirm teky-second.example.com
+```
+
+Run it as the user that owns the checkout (the one the updater and backup timers run as).
+`--project` must be the project this checkout's `deploy/.env` names, and `--confirm` the host in
+its `TEKY_PUBLIC_URL`, so a typo can't wipe the other stack. It refuses while `teky busy` says an
+application or a send is running (or can't say), while the updater or a backup runs, and when
+the volume doesn't exist. The dry run makes the same checks except the two locks, and lists what
+would go and what stays. A real run stops api, worker and web, takes a dated backup the way
+`restore.sh` does (it prints its name; to undo the wipe, restore that one with section 11's
+`restore.sh`). That backup isn't copied off the server until the next nightly run, and is pruned
+after `BACKUP_KEEP_DAYS` like the others. Then it drops the database, flushes redis, removes those
+files and runs `dc up -d`. If the backup fails it wipes nothing and starts again what was running;
+if a later step fails it stops there with api, worker and web stopped and says so.
+
+Anything to keep (sent applications, ATS accounts, your answers, the watchlist) must be exported
+first with `teky carry-over export`; after the wipe it exists only in that backup.
