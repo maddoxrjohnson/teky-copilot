@@ -2,6 +2,7 @@
 # Runs scripts/land.sh in a throwaway clone of a throwaway origin, with a stub gh whose CI run is
 # in progress once, then ends with the next of $STUB_CONCLUSIONS for each attempt (no run at all
 # when it is empty). Right after a rerun the stub still shows the old attempt once, as GitHub does.
+# Main is green unless $STUB_MAIN (its nightly run) or $STUB_MAIN_PUSH (a failed push run) say not.
 set -euo pipefail
 
 # A pre-push hook in a worktree exports GIT_DIR and friends; they'd point git init at the real repo.
@@ -39,7 +40,9 @@ for i in "${!args[@]}"; do
 done
 case "$1 $2" in
   "run list")
+    [[ -z ${STUB_GH_DOWN:-} || " $* " != *" --branch main "* ]] || exit 1
     if [[ " $* " == *" --branch main --status completed --event schedule "* ]]; then echo "${STUB_MAIN:-}"
+    elif [[ " $* " == *" --branch main --status failure --event push "* ]]; then echo "${STUB_MAIN_PUSH:-}"
     elif [[ " $* " == *" --branch main --status completed --event workflow_dispatch "* ]]; then echo "${STUB_MAIN_DISPATCH:-}"
     elif [[ " $* " == *" --branch main "* ]]; then echo "2099-01-01T00:00:00Z|9|success"
     else echo 42; fi
@@ -97,7 +100,7 @@ dev=$tmp/dev
 git init -q -b main "$dev"
 git -C "$dev" remote add origin "file://$tmp/origin.git"
 mkdir -p "$dev/scripts"
-cp "$src/scripts/land.sh" "$src/scripts/land-ledger.py" "$dev/scripts/"
+cp "$src/scripts/land.sh" "$src/scripts/land-ledger.py" "$src/scripts/land-status.py" "$dev/scripts/"
 echo "scripts/" >"$dev/.git/info/exclude"
 commit() {
   echo "$2" >"$1/$3"
@@ -116,7 +119,8 @@ run() {
   status=0
   (cd "$dir" && STUB_CONCLUSIONS=${conclusions:-} STUB_MOVE=${move:-} STUB_FAILED_LOG=${failed_log:-step x failed} \
     STUB_MAIN=${main_run:-} STUB_MAIN_LOG=${main_log:-} STUB_RERUN_FAIL=${rerun_fail:-} \
-    STUB_MAIN_DISPATCH=${main_dispatch:-} STUB_RERUN_QUEUED=${rerun_queued:-} "$dev/scripts/land.sh") >"$tmp/out" 2>&1 || status=$?
+    STUB_MAIN_DISPATCH=${main_dispatch:-} STUB_RERUN_QUEUED=${rerun_queued:-} STUB_MAIN_PUSH=${main_push:-} \
+    STUB_GH_DOWN=${gh_down:-} "$dev/scripts/land.sh" ${fix_why:+--fix "$fix_why"}) >"$tmp/out" 2>&1 || status=$?
 }
 # Starts a land in $1 whose CI run never finishes, and returns once it is waiting on the run.
 run_hanging() {
@@ -213,8 +217,8 @@ grep -q "  tests/test_a.py::test_one: new in ${failed_sha:0:12}" "$tmp/out" || f
 [[ $(last_events 2) == $'3 lane-x running\n4 lane-x failed' ]] || fail "events: $(last_events 2)"
 
 echo "failing again: the same test is the earlier failure, one failing on main isn't this change"
-# The nightly (schedule) run is red; an older manual run was green.
-conclusions="failure failure" failed_log=$ci_log main_run="2026-11-20T07:00:00Z|7|failure" \
+# The nightly (schedule) run is red; an older manual run was green. Only a fix lands on red main.
+conclusions="failure failure" failed_log=$ci_log main_run="2026-11-20T07:00:00Z|7|failure" fix_why="fixes x" \
   main_dispatch="2026-11-19T12:00:00Z|8|success" main_log=$'lint\truff\t2026-11-20T09:00:00.0000000Z teky/x.py:12:5: F401 unused import' run "$dev"
 expect 1 "CI failure"
 grep -q "this land retries ${failed_sha:0:12}: tests/test_a.py::test_one" "$tmp/out" || fail "retry note lacks the tests"
@@ -276,6 +280,66 @@ commit "$dev" lane4 i.txt >/dev/null
 TEKY_LAND_QUEUED_MIN=0 conclusions="failure success" rerun_queued=1 run "$dev"
 expect 0 "main is now"
 grep -q "CI queued" "$tmp/out" || fail "the rerun never showed as queued"
+
+red_log=$'lint\truff\t2026-11-20T09:00:00.0000000Z teky/x.py:12:5: F401 unused import'
+echo "red main: the land is refused before CI, main stays"
+commit "$dev" lane6 k.txt >/dev/null
+before=$(remote main)
+conclusions=success main_run="2026-11-20T07:00:00Z|7|failure" main_log=$red_log run "$dev"
+expect 1 "main is red"
+grep -q "main red: run 7, failing teky/x.py:12" "$tmp/out" || fail "doesn't name the red run and its tests"
+grep -q -- '--fix "<why>"' "$tmp/out" || fail "no --fix hint"
+grep -q "gh workflow run ci.yml --ref main" "$tmp/out" || fail "no hint to rerun main's full run"
+[[ $(remote main) == "$before" ]] || fail "main moved while red"
+[[ -z $(remote queue/lane-x) ]] || fail "pushed to the queue while main is red"
+expect_ledger lane-x failed main-red
+[[ $(field lane-x fix) == null ]] || fail "fix recorded without --fix"
+
+echo "a failed push run on main newer than the green nightly is red too"
+conclusions=success main_run="2026-11-20T07:00:00Z|7|success" main_push="2026-11-20T08:00:00Z|7|failure" run "$dev"
+expect 1 "main is red"
+expect_ledger lane-x failed main-red
+
+echo "--fix lands on red main, records why, and starts a full run on main"
+lane6=$(git -C "$dev" rev-parse HEAD)
+conclusions=success main_run="2026-11-20T07:00:00Z|7|failure" main_log=$red_log fix_why="unbreaks x.py" run "$dev"
+expect 0 "landing anyway as a fix: unbreaks x.py"
+[[ $(remote main) == "$lane6" ]] || fail "main isn't the fix"
+expect_ledger lane-x landed null
+[[ $(field lane-x fix) == "unbreaks x.py" ]] || fail "ledger fix: $(field lane-x fix)"
+grep -qx "gh workflow run ci.yml --ref main" "$STUB_LOG" || fail "no full run started on main"
+
+echo "--fix needs a reason; other args are still usage errors"
+for args in --fix "--fix x y" --nope; do
+  status=0
+  # shellcheck disable=SC2086
+  (cd "$dev" && "$dev/scripts/land.sh" $args) >"$tmp/out" 2>&1 || status=$?
+  expect 2 "usage:"
+done
+
+echo "--fix on a green main doesn't start a full run"
+lane8=$(commit "$dev" lane8 m.txt)
+conclusions=success fix_why="belt and braces" run "$dev"
+expect 0 "main is now"
+[[ $(remote main) == "$lane8" ]] || fail "main isn't the land"
+! grep -q "workflow run" "$STUB_LOG" || fail "started a full run though main was green"
+
+echo "a broken health check warns and lands"
+cp "$dev/scripts/land-status.py" "$tmp/land-status.py"
+echo 'raise SystemExit(5)' >"$dev/scripts/land-status.py"
+lane9=$(commit "$dev" lane9 n.txt)
+conclusions=success run "$dev"
+cp "$tmp/land-status.py" "$dev/scripts/land-status.py"
+expect 0 "main's health check failed (exit 5)"
+[[ $(remote main) == "$lane9" ]] || fail "main isn't the land"
+
+echo "gh unreachable for main's health: lands anyway with a warning"
+lane7=$(commit "$dev" lane7 l.txt)
+conclusions=success gh_down=1 run "$dev"
+expect 0 "main is now"
+grep -q "couldn't check main's health" "$tmp/out" || fail "no warning about main's health"
+[[ $(remote main) == "$lane7" ]] || fail "main isn't the land"
+! grep -q "workflow run" "$STUB_LOG" || fail "started a full run without --fix"
 
 echo "main refusing the push: failed with reason push, main stays"
 commit "$dev" lane5 j.txt >/dev/null

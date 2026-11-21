@@ -7,11 +7,14 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: scripts/land.sh
+usage: scripts/land.sh [--fix "WHY"]
 
 Run from a lane worktree (or the main checkout) with a clean tree. Exits nonzero, leaving main
-alone, on a rebase conflict, a failed or missing CI run, or main moving outside the queue.
-A failed CI run gets its failed jobs rerun once; passing then lands it and logs a flake.
+alone, on red main, a rebase conflict, a failed or missing CI run, or main moving outside the
+queue. A failed CI run gets its failed jobs rerun once; passing then lands it and logs a flake.
+
+  --fix "WHY"        land even though main's last full CI run is red, because this commit fixes
+                     it; once landed, starts a full run on main so its health can clear
 
   TEKY_PUSH_LOCK     lock file (default ~/.cache/teky/push.lock)
   TEKY_LAND_DIR      ledger of each branch's last land, events and flakes (default ~/.cache/teky/land)
@@ -21,8 +24,13 @@ A failed CI run gets its failed jobs rerun once; passing then lands it and logs 
                      runner (30); the one automatic rerun gets the same again
 EOF
 }
+fix=""
 case "${1:-}" in
   -h | --help) usage; exit 0 ;;
+  --fix)
+    [[ $# == 2 && -n $2 ]] || { usage >&2; exit 2; }
+    fix=$2
+    ;;
   "") ;;
   *) usage >&2; exit 2 ;;
 esac
@@ -87,6 +95,24 @@ out_log=""
 [[ -f /proc/$$/fd/1 ]] && out_log=$(readlink /proc/$$/fd/1)
 ledger start "pid=$$" "log=$out_log"
 started=1
+[[ -z $fix ]] || ledger set "fix=$fix"
+# Landing on a red main buries the break under more changes, so only its fix goes in. A GitHub
+# outage or a broken checker mustn't stop every land, though.
+health_rc=0 main_red=""
+health=$(python3 -I "$here/land-status.py" main-health --fresh) || health_rc=$?
+if ((health_rc == 10)); then
+  if [[ -z $fix ]]; then
+    echo "land: $health" >&2
+    echo "land: if that red looks like a flake or a runner problem, run 'gh workflow run ci.yml --ref main' and land again once it passes" >&2
+    fail main-red "main is red, so nothing else lands; land again with --fix \"<why>\" if this commit fixes main"
+  fi
+  main_red=1
+  echo "land: $health; landing anyway as a fix: $fix"
+elif ((health_rc == 3)); then
+  echo "land: couldn't check main's health (gh unreachable?); landing anyway" >&2
+elif ((health_rc != 0)); then
+  echo "land: main's health check failed (exit $health_rc): $health; landing anyway" >&2
+fi
 if ! git rebase -q origin/main; then
   git rebase --abort 2>/dev/null || true
   fail rebase "$branch doesn't rebase cleanly on origin/main; rebase it by hand, then land again"
@@ -200,3 +226,10 @@ fi
 git push -q origin "$sha:refs/heads/main" || fail push "pushing ${sha:0:12} to main failed (see above); main left alone"
 git push -q --no-verify origin --delete "$queue" || echo "land: couldn't delete $queue (harmless)" >&2
 echo "land: main is now ${sha:0:12}"
+if [[ -n $main_red ]]; then
+  if gh workflow run ci.yml --ref main >/dev/null 2>&1; then
+    echo "land: started a full CI run on main so its health can clear"
+  else
+    echo "land: couldn't start a full CI run on main; run 'gh workflow run ci.yml --ref main'" >&2
+  fi
+fi

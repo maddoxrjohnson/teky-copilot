@@ -9,10 +9,12 @@ has jq. Run from the checkout being landed:
   parse                 failing test ids in a `gh run view --log-failed` on stdin
   attribute [MAIN_LOG]  labels each failing test, given main's failed log if main is red
   flakes                appends the first attempt's failing tests to the flakes file
+  dismiss               drops the branch's entry (refused while its land runs), with an event
 
 The ledger directory and branch come from LAND_DIR and LAND_BRANCH.
 """
 
+import fcntl
 import json
 import os
 import re
@@ -63,15 +65,19 @@ def from_git(entry: dict[str, Any]) -> None:
 
 def event(state: str, sha: str) -> None:
     events = ROOT / "events"
-    n = 0
-    try:
-        lines = events.read_text().splitlines()
-        if lines:
-            n = int(lines[-1].split()[0])
-    except (OSError, ValueError, IndexError):
-        pass
-    with events.open("a") as f:
-        f.write(f"{n + 1} {now()} {BRANCH} {state} {sha}\n")
+    ROOT.mkdir(parents=True, exist_ok=True)
+    # Lands of other branches and --dismiss append too; each number must be used once.
+    with (ROOT / "events.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        n = 0
+        try:
+            lines = events.read_text().splitlines()
+            if lines:
+                n = int(lines[-1].split()[0])
+        except (OSError, ValueError, IndexError):
+            pass
+        with events.open("a") as f:
+            f.write(f"{n + 1} {now()} {BRANCH} {state} {sha}\n")
 
 
 def assign(entry: dict[str, Any], pairs: list[str]) -> None:
@@ -106,6 +112,7 @@ def start(pairs: list[str]) -> None:
         "finished": None,
         "log": None,
         "previous": None,
+        "fix": None,
     }
     from_git(entry)
     assign(entry, pairs)
@@ -198,6 +205,46 @@ def flakes() -> None:
             f.write(f"{now()} {BRANCH} {sha} {test}\n")
 
 
+def alive(pid: Any) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+# Every land holds the push lock, so a live pid without it is a reused one (after a WSL crash).
+def lock_held() -> bool:
+    lock = os.environ.get("TEKY_PUSH_LOCK") or str(Path.home() / ".cache/teky/push.lock")
+    try:
+        fd = os.open(lock, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
+def dismiss() -> None:
+    entry = load()
+    if not entry:
+        sys.exit(f"land-ledger: no ledger entry for {BRANCH}")
+    pid = entry.get("pid")
+    if entry.get("state") == "running" and alive(pid) and lock_held():
+        sys.exit(f"land-ledger: the land of {BRANCH} is still running (pid {pid})")
+    ENTRY.unlink()
+    event("dismissed", entry.get("sha") or "-")
+    print(f"land: dismissed the ledger entry for {BRANCH}")
+
+
 def main(argv: list[str]) -> None:
     cmd, args = argv[0], argv[1:]
     if cmd == "parse":
@@ -221,6 +268,8 @@ def main(argv: list[str]) -> None:
         attribute(args[0] if args else None)
     elif cmd == "flakes":
         flakes()
+    elif cmd == "dismiss":
+        dismiss()
     else:
         sys.exit(f"land-ledger: unknown command {cmd}")
 

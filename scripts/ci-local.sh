@@ -131,7 +131,7 @@ while IFS= read -r f; do
     extension/*) note extension "$f"; note e2e "$f"; note images "$f" ;;
     scripts/check-openapi.sh) note openapi "$f" ;;
     scripts/e2e-api.sh) note e2e "$f" ;;
-    scripts/land.sh | scripts/land-ledger.py | scripts/test-land.sh) note land "$f" ;;
+    scripts/land.sh | scripts/land-ledger.py | scripts/test-land.sh | scripts/land-status.sh | scripts/land-status.py | scripts/test-land-status.sh) note land "$f" ;;
     scripts/harness.sh | scripts/test-harness.sh) note harness "$f" ;;
     compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh) note images "$f" ;;
   esac
@@ -201,7 +201,7 @@ fi
 [[ -n "${why[e2e]:-}" ]] && echo "  e2e            web and extension Playwright suites  <- ${why[e2e]}"
 [[ -n "${why[audit_python]:-}" ]] && echo "  audit          pip-audit on backend/uv.lock  <- ${why[audit_python]}"
 [[ -n "${why[audit_node]:-}" ]] && echo "  audit          pnpm audit --audit-level high  <- ${why[audit_node]}"
-[[ -n "${why[land]:-}" ]] && echo "  land           scripts/test-land.sh  <- ${why[land]}"
+[[ -n "${why[land]:-}" ]] && echo "  land           scripts/test-land.sh, scripts/test-land-status.sh  <- ${why[land]}"
 [[ -n "${why[harness]:-}" ]] && echo "  harness        scripts/test-harness.sh  <- ${why[harness]}"
 [[ -n "${why[images]:-}" ]] && echo "  images         compose.prod.yaml config, docker build backend and web, image file check, backup round trip, auto-update, promote-live  <- ${why[images]}"
 for s in "${skipped[@]}"; do echo "  skipped        $s"; done
@@ -362,6 +362,7 @@ if [[ -n "${why[e2e]:-}" ]]; then
 fi
 
 [[ -n "${why[land]:-}" ]] && step "land: merge queue" scripts/test-land.sh
+[[ -n "${why[land]:-}" ]] && step "land: status" scripts/test-land-status.sh
 [[ -n "${why[harness]:-}" ]] && step "harness: VM lock" scripts/test-harness.sh
 [[ -n "${why[audit_python]:-}" ]] && step "audit: pip-audit" pip_audit
 if [[ -n "${why[audit_node]:-}" ]]; then
