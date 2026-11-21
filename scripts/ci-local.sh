@@ -131,7 +131,7 @@ while IFS= read -r f; do
     extension/*) note extension "$f"; note e2e "$f"; note images "$f" ;;
     scripts/check-openapi.sh) note openapi "$f" ;;
     scripts/e2e-api.sh) note e2e "$f" ;;
-    scripts/land.sh | scripts/test-land.sh) note land "$f" ;;
+    scripts/land.sh | scripts/land-ledger.py | scripts/test-land.sh) note land "$f" ;;
     scripts/harness.sh | scripts/test-harness.sh) note harness "$f" ;;
     compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh) note images "$f" ;;
   esac
