@@ -236,6 +236,21 @@
         setTimeout(draw, 400);
       }
 
+      // A prompt whose list's request failed: it spins for good, deaf to Escape, until a click
+      // lands outside it.
+      function busyPopup(input) {
+        closeLists();
+        const popup = document.createElement("div");
+        popup.setAttribute("data-behavior-click-outside-close", "topmost");
+        popup.setAttribute("data-popper-placement", "bottom");
+        popup.dataset.searchFor = input.id;
+        const box = input.getBoundingClientRect();
+        popup.style.cssText = `position:absolute;z-index:30;width:344px;height:120px;background:#fff;left:${box.left + window.scrollX}px;top:${box.bottom + window.scrollY}px`;
+        popup.innerHTML = `<div data-automation-id="responsiveMonikerPrompt" data-automation-type="singleSelectPrompt" aria-busy="true"><div></div><div></div><div></div></div>`;
+        document.body.append(popup);
+        return popup;
+      }
+
       function openList(anchor, options, onPick, { automationId = "promptOption" } = {}) {
         closeLists();
         const list = document.createElement("ul");
@@ -820,6 +835,9 @@
             if (q.categories || q.flat) input.setAttribute("data-automation-id", "searchBox");
             if (q.flat) return flatList(input, q, choices);
             if (q.categories && !filter) {
+              document.querySelectorAll(`body > [data-search-for="${input.id}"]`).forEach((old) => old.remove());
+              state.fieldOpens = (state.fieldOpens || 0) + 1;
+              if ((state.config.field_list_busy || []).includes(state.fieldOpens)) return busyPopup(input);
               const categories = openList(input, ["Partial List (First 500 Entries)", "All"], () =>
                 openList(input, choices, pick));
               // The marker sits on a leaf node inside the row, not on the row.

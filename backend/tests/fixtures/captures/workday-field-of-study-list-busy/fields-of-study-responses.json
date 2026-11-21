@@ -1,0 +1,66 @@
+[
+  {
+    "request": "GET /wday/calypso/cxs/jobapplication/<tenant>/values/educations/fieldsOfStudy",
+    "seconds_into_trace": 31.7,
+    "status": 200,
+    "body": [
+      {
+        "id": "d19b08ae446c11de98360015c5e6daf6",
+        "descriptor": "Partial List (First 500 Entries)",
+        "href": "/wday/calypso/cxs/jobapplication/<tenant>/values/educations/fieldsOfStudy/d19b08ae446c11de98360015c5e6daf6?limit=100&offset=0"
+      },
+      {
+        "id": "d19792fa446c11de98360015c5e6daf6",
+        "descriptor": "All",
+        "href": "/wday/calypso/cxs/jobapplication/<tenant>/values/educations/fieldsOfStudy/d19792fa446c11de98360015c5e6daf6?limit=100&offset=0"
+      }
+    ]
+  },
+  {
+    "request": "GET /wday/calypso/cxs/jobapplication/<tenant>/values/educations/fieldsOfStudy",
+    "seconds_into_trace": 48.2,
+    "status": 500,
+    "body": {
+      "errorCode": "HTTP_500",
+      "errorCaseId": "7E4480MWQ1FSZL",
+      "httpStatus": 500,
+      "locale": "en-US",
+      "message": "",
+      "messageParams": {}
+    }
+  },
+  {
+    "request": "GET /wday/calypso/cxs/jobapplication/<tenant>/values/educations/fieldsOfStudy",
+    "seconds_into_trace": 59.6,
+    "status": 200,
+    "body": [
+      {
+        "id": "d19b08ae446c11de98360015c5e6daf6",
+        "descriptor": "Partial List (First 500 Entries)",
+        "href": "/wday/calypso/cxs/jobapplication/<tenant>/values/educations/fieldsOfStudy/d19b08ae446c11de98360015c5e6daf6?limit=100&offset=0"
+      },
+      {
+        "id": "d19792fa446c11de98360015c5e6daf6",
+        "descriptor": "All",
+        "href": "/wday/calypso/cxs/jobapplication/<tenant>/values/educations/fieldsOfStudy/d19792fa446c11de98360015c5e6daf6?limit=100&offset=0"
+      }
+    ]
+  },
+  {
+    "request": "GET /wday/calypso/cxs/jobapplication/<tenant>/values/educations/fieldsOfStudy",
+    "seconds_into_trace": 108.1,
+    "status": 200,
+    "body": [
+      {
+        "id": "d19b08ae446c11de98360015c5e6daf6",
+        "descriptor": "Partial List (First 500 Entries)",
+        "href": "/wday/calypso/cxs/jobapplication/<tenant>/values/educations/fieldsOfStudy/d19b08ae446c11de98360015c5e6daf6?limit=100&offset=0"
+      },
+      {
+        "id": "d19792fa446c11de98360015c5e6daf6",
+        "descriptor": "All",
+        "href": "/wday/calypso/cxs/jobapplication/<tenant>/values/educations/fieldsOfStudy/d19792fa446c11de98360015c5e6daf6?limit=100&offset=0"
+      }
+    ]
+  }
+]

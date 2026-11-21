@@ -89,6 +89,9 @@ class WorkdayTenant:
     # Field of Study is a search box whose popup lists only "Partial List (First 500 Entries)"
     # and "All", each opening the real list, as at Boeing.
     field_categories: bool = False
+    # With field_categories, the opens of Field of Study's popup (counted from 1, the field scan's
+    # included) that only spin, their list's request having failed with a 500, as one tenant's did.
+    field_list_busy: list[int] = field(default_factory=list)
     # Field of Study is a single-choice popup of the whole stock list (351 entries, from
     # Clark's), drawn a few rows at a time; the list has no "Computer Science".
     field_flat_list: bool = False
@@ -143,6 +146,7 @@ class WorkdayTenant:
                 "popup_searches": self.popup_searches,
                 "ticks_lone_match": self.ticks_lone_match,
                 "field_categories": self.field_categories,
+                "field_list_busy": self.field_list_busy,
                 "field_flat_list": self.field_flat_list,
                 "fields_of_study": _fields_of_study() if self.field_flat_list else [],
                 "went_wrong": self.went_wrong,

@@ -371,6 +371,37 @@ async def test_a_field_of_study_that_lists_only_categories_is_picked_from_all(
     assert tenant.ats.workday.drafts[EMAIL]["education1_field"] == ["Computer Science"]
 
 
+async def test_a_field_of_study_list_that_fails_to_load_is_opened_again(
+    tenant: Tenant,
+) -> None:
+    # The fill's open drew a spinner for good after the list request failed once.
+    tenant.ats.workday.field_categories = True
+    tenant.ats.workday.field_list_busy = [2]
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [study] = [r for r in form.fill_report if r["label"] == "Field of Study"]
+    assert study["ok"], study
+    assert tenant.ats.workday.drafts[EMAIL]["education1_field"] == ["Computer Science"]
+
+
+async def test_a_field_of_study_list_that_never_loads_stops_quickly(
+    tenant: Tenant,
+) -> None:
+    tenant.ats.workday.field_categories = True
+    tenant.ats.workday.field_list_busy = [2, 3, 4]
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [study] = [r for r in form.fill_report if r["label"] == "Field of Study"]
+    assert not study["ok"], study
+    assert "list didn't load" in str(study), study
+
+
 async def test_a_field_of_study_list_without_the_major_takes_its_family_name(
     tenant: Tenant,
 ) -> None:

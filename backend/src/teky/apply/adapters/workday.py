@@ -147,6 +147,8 @@ _SECTIONS_JS = """(names) => {
 # Workday puts the marker on a leaf node inside the row, not on the row.
 _CHARM = "[data-uxi-multiselectlistitem-hassidecharm=true]"
 _SIDE_CHARM = f"[role=option]:has({_CHARM}), [role=option]{_CHARM}"
+# A popup still spinning after its list request failed.
+_BUSY_POPUP = "[data-behavior-click-outside-close][data-popper-placement]:visible [aria-busy=true]"
 _SELECT_INPUT = "[data-uxi-widget-type=selectinput]"
 # "Something went wrong. Please refresh the page and then try again." with an error code.
 _WENT_WRONG = re.compile(r"something went wrong", re.IGNORECASE)
@@ -643,13 +645,20 @@ class WorkdayAdapter(WorkdaySignIn):
         if (kept := _kept_pill(value, current, exact=exact)) is not None:
             return kept
         control = page.locator(field.key)
-        await control.click()
-        menu = await menu_for(page, control)
-        try:
-            await menu.locator("[role=option]").first.wait_for(timeout=self.settle_ms)
-        except PlaywrightError:
-            await close_menus(page, self.settle_ms)
-            return None
+        for attempt in range(2):
+            await control.click()
+            menu = await menu_for(page, control)
+            try:
+                await menu.locator("[role=option]").first.wait_for(timeout=self.settle_ms)
+                break
+            except PlaywrightError:
+                # A list whose request failed spins for good; School's box is merely empty.
+                failed = bool(field.options) or await page.locator(_BUSY_POPUP).count() > 0
+                await close_menus(page, self.settle_ms)
+                if not failed:
+                    return None
+                if attempt:
+                    raise FillError("its list didn't load") from None
         try:
             rows = [r for r in await all_choices(menu) if norm(r).rstrip(".") != "no items"]
             if not rows:
