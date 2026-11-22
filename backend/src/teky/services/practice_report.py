@@ -21,6 +21,7 @@ from teky.apply.adapters import POSTING_CLOSED, WORKDAY_ACCOUNT, adapter_for
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED
 from teky.apply.adapters.ibm import CODE_MISSING, GOOGLE_SIGN_IN
 from teky.apply.adapters.icims import ICIMS_SIGN_IN
+from teky.apply.adapters.oracle import ORACLE_EMAIL_GATE
 from teky.apply.adapters.workday import STEP_SEPARATOR
 from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
 from teky.apply.browser import artifacts_for
@@ -62,6 +63,7 @@ POLICY_WORDS = tuple(
         SIGN_IN_FAILED,
         ALREADY_APPLIED,
         ICIMS_SIGN_IN,
+        ORACLE_EMAIL_GATE,
         GOOGLE_SIGN_IN,
         CODE_MISSING,
         "a login or a new account",

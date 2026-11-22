@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from teky.apply.adapters import POSTING_CLOSED, adapter_for
 from teky.apply.adapters.ibm import CODE_MISSING, GOOGLE_SIGN_IN
 from teky.apply.adapters.icims import ICIMS_SIGN_IN
+from teky.apply.adapters.oracle import ORACLE_EMAIL_GATE
 from teky.apply.adapters.workday import STEP_SEPARATOR
 from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
 from teky.db.models import Event, JobSourceRecord, PreparedForm
@@ -90,6 +91,7 @@ WHEN = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
         ("page", SIGN_IN_FAILED, "", Kind.POLICY),
         ("page", POSTING_CLOSED, "", Kind.POLICY),
         ("page", ICIMS_SIGN_IN, "", Kind.POLICY),
+        ("page", ORACLE_EMAIL_GATE, "", Kind.POLICY),
         ("page", GOOGLE_SIGN_IN, "", Kind.POLICY),
         ("page", CODE_MISSING, "", Kind.POLICY),
         # Answerable keywords are for questions; a page error about one is a breakage.
