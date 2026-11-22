@@ -1258,6 +1258,17 @@ async def test_generic_skips_a_careers_site_search_and_job_alert_capture(
 
 
 @pytest.mark.browser
+async def test_a_successfactors_page_for_a_posting_no_longer_posted_is_closed(
+    page: Page, ats: MockATS
+) -> None:
+    url = ats.capture_pages("successfactors-posting-closed")[0]
+    adapter = GenericAdapter(pace=no_pause)
+    await adapter.open(page, url)
+    assert await adapter.detect_blockers(page) == [POSTING_CLOSED]
+    assert await adapter.fields(page) == []
+
+
+@pytest.mark.browser
 @pytest.mark.parametrize("button", ["Create a Job Alert", "Sign up for job alerts", "Get notified"])
 async def test_a_job_alert_sign_up_is_not_read_as_a_form(page: Page, button: str) -> None:
     await page.set_content(
@@ -1447,6 +1458,13 @@ async def test_ashby_says_when_a_posting_is_gone(page: Page) -> None:
         ("Overview\nThe position has been filled.\nBack to jobs", True),
         ("The job you are looking for is no longer open.", True),
         ("The position you\u2019re looking for is no longer available", True),
+        ("Thank you for your interest. This position is no longer posted at this time.", True),
+        ("The job you are looking for is no longer posted", True),
+        (
+            "If a role is no longer posted on our site, our recruiters can still tell you about "
+            "the next one and keep your resume on file for later.",
+            False,
+        ),
         (
             "If the job you are looking for is no longer open, tell the recruiter you want to be "
             "kept in mind for the next one, and we will do that for you.",

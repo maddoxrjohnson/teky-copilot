@@ -180,9 +180,9 @@ CLOSED_POSTING = re.compile(
     r"^[^\n]{0,60}\b(?:"
     r"(?:no longer|not) accepting applications(?! (?:from|by|via|through))"
     r"|(?:job|position|posting) (?:you requested was )?not found"
-    r"|(?:job|position|posting) (?:is )?no longer (?:available|open|active)"
+    r"|(?:job|position|posting) (?:is )?no longer (?:available|open|active|posted)"
     r"|(?:job|position|posting) you(?:['\u2019]re| are) looking for is no longer"
-    r" (?:available|open|active)"
+    r" (?:available|open|active|posted)"
     r"|(?:job|position) has (?:already )?been filled"
     r"|(?:job|position|posting) (?:has been|is) closed"
     r")\b[^\n]{0,40}$",
