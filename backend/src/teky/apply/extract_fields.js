@@ -305,21 +305,55 @@
     });
   };
 
-  // Checkboxes with no name (Workday's) are held together only by the fieldset around them, when
-  // it holds nothing else and has a legend. Not by a [role=group]: Workday's entry sections are
-  // those. Boxes with no question over them, or two alike, may be questions of their own.
+  // Boxes held together only by the fieldset around them, when it holds nothing else and a
+  // heading asks the question: Workday's have no name, Ashby's each carry their own option label
+  // as one. Not by a [role=group]: Workday's entry sections are those. Boxes with no question
+  // over them, or two alike, may be questions of their own. Names only count within the
+  // fieldset: two questions may each offer "None".
+  const lonelyName = (c) => {
+    const name = c.getAttribute("name");
+    const scope = c.closest("fieldset") || document;
+    return (
+      !name || scope.querySelectorAll(`input[type=checkbox][name=${quote(name)}]`).length === 1
+    );
+  };
+  // A fieldset seldom has an id, so its path would be positional; a question wrapper that
+  // names itself (Ashby's data-field-path) is steadier when the form shifts.
+  const groupKey = (node, boxes) => {
+    const key = keyFor(node);
+    const path = node.closest("[data-field-path]")?.getAttribute("data-field-path");
+    const wrapper = path && `[data-field-path=${quote(path)}]`;
+    const positional = key.startsWith("body > ") || key.includes(":nth-of-type(");
+    const ours =
+      wrapper &&
+      isUnique(wrapper) &&
+      document.querySelectorAll(`${wrapper} input[type=checkbox]`).length === boxes.length;
+    return positional && ours ? wrapper : key;
+  };
+  // The name selector under the nearest element around all the boxes, if that finds only them.
+  const scopedKey = (boxes, exact) => {
+    let node = boxes[0].parentElement;
+    while (node && !boxes.every((b) => node.contains(b))) node = node.parentElement;
+    const key = node && `${keyFor(node)} ${exact}`;
+    return key && document.querySelectorAll(key).length === boxes.length ? key : null;
+  };
   const unnamedGroup = (el) => {
     const node = el.closest("fieldset");
     // Workday's dropdowns are buttons, but a fieldset holding one asks more than the boxes.
     const all = `${CONTROLS}, button[aria-haspopup=listbox]`;
     const controls = node ? [...node.querySelectorAll(all)].filter(usable) : [];
     const boxes = controls.filter(
-      (c) => c.matches("input[type=checkbox]:not([name])") && c.closest("fieldset") === node,
+      (c) => c.matches("input[type=checkbox]") && lonelyName(c) && c.closest("fieldset") === node,
     );
     if (boxes.length < 2 || boxes.length !== controls.length) return null;
     const labels = boxes.map(optionLabel);
     if (labels.some((l) => !l) || new Set(labels).size !== labels.length) return null;
-    return legendFor(boxes, { outward: true }) ? { node, boxes } : null;
+    // The question is a legend, or a title inside this fieldset (not one further out) over all
+    // the boxes, not one box's own caption.
+    const found = questionContainer(boxes);
+    const titled =
+      found && boxes.every((b) => found.node.contains(b)) && node.contains(found.label);
+    return legendFor(boxes, { outward: true }) || titled ? { node, boxes } : null;
   };
 
   const seenGroups = new Set();
@@ -358,21 +392,33 @@
     } else if (el.tagName === "TEXTAREA") {
       push([el], { key: keyFor(el), kind: "textarea", value: el.value || null });
     } else if (type === "radio" || type === "checkbox") {
-      const name = el.getAttribute("name");
-      if (name && seenGroups.has(`${type}:${name}`)) continue;
-      if (name) seenGroups.add(`${type}:${name}`);
       if (seenBoxes.has(el)) continue;
-      const unnamed = !name && type === "checkbox" ? unnamedGroup(el) : null;
-      if (unnamed) unnamed.boxes.forEach((box) => seenBoxes.add(box));
-      const members = name
-        ? [...document.querySelectorAll(`input[type=${type}][name=${quote(name)}]`)].filter(usable)
-        : unnamed
-          ? unnamed.boxes
-          : [el];
+      const claimed = el.getAttribute("name");
+      // Before the name check: another group may have claimed a box with this one's name.
+      const unnamed = type === "checkbox" && lonelyName(el) ? unnamedGroup(el) : null;
+      if (!unnamed && type === "radio" && claimed && seenGroups.has(`radio:${claimed}`)) continue;
+      const name = unnamed ? null : claimed;
+      if (name && type === "radio") seenGroups.add(`radio:${name}`);
+      // A checkbox name may repeat across questions ("None"), so a named checkbox group is the
+      // boxes of that name that no group held together by its fieldset has taken.
+      const named = name
+        ? [...document.querySelectorAll(`input[type=${type}][name=${quote(name)}]`)].filter(
+            (m) =>
+              usable(m) &&
+              (type === "radio" || !(seenBoxes.has(m) || (lonelyName(m) && unnamedGroup(m)))),
+          )
+        : [];
+      const members = name ? named : unnamed ? unnamed.boxes : [el];
+      members.forEach((m) => seenBoxes.add(m));
       const exact = name && `input[type=${type}][name=${quote(name)}]`;
+      // The name may also sit on boxes another group took; then no name selector is ours alone.
+      const shared =
+        type === "checkbox" && name && document.querySelectorAll(exact).length !== members.length;
+      const scoped = shared && members.length > 1 && scopedKey(members, exact);
       // Matching around a UUID is only safe while it finds the same group and nothing more.
       const around =
         name &&
+        !shared &&
         [afterFirstUuid("name", name), attrSelector("name", name)].find(
           (sel) =>
             sel &&
@@ -380,8 +426,10 @@
               document.querySelectorAll(exact).length,
         );
       const key = unnamed
-        ? `${keyFor(unnamed.node)} input[type=checkbox]`
-        : name && (members.length > 1 || !el.id)
+        ? `${groupKey(unnamed.node, unnamed.boxes)} input[type=checkbox]`
+        : scoped
+          ? scoped
+          : name && (members.length > 1 || (!el.id && !shared))
           ? around
             ? `input[type=${type}]${around}`
             : exact

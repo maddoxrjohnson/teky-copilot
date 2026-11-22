@@ -1400,6 +1400,48 @@ async def test_ashby_yes_no_clearance_question_is_a_radio_the_profile_answers(
     assert result.value == "No"
 
 
+CLEARANCE_QUESTION = "What is your current U.S. security clearance status?"
+
+
+@pytest.mark.browser
+async def test_ashby_checkbox_group_with_named_boxes_is_one_question(
+    page: Page, ats: MockATS
+) -> None:
+    await page.goto(ats.capture_pages("ashby-clearance-checkbox-group")[0])
+    fields = await AshbyAdapter(pace=no_pause).fields(page)
+    labels = [f.label for f in fields]
+    assert labels.count(CLEARANCE_QUESTION) == 1
+    assert "None" not in labels
+    (clearance,) = [f for f in fields if f.label == CLEARANCE_QUESTION]
+    assert (clearance.kind, clearance.required) == ("checkbox", True)
+    assert clearance.options == ["None", "Confidential", "Secret", "Top Secret", "Top Secret/SCI"]
+    assert len(clearance.option_keys) == 5
+    assert await page.locator(clearance.key).count() == 5
+    # The page load's UUID differs on every visit, so a key holding it would never match again.
+    assert "c094c385" not in clearance.key
+    assert (
+        clearance.key
+        == '[data-field-path="39be1323-c62a-4d9f-bbac-2ef672600eed"] input[type=checkbox]'
+    )
+
+
+@pytest.mark.browser
+async def test_ashby_checkbox_group_fills_the_chosen_option(page: Page, ats: MockATS) -> None:
+    await page.goto(ats.capture_pages("ashby-clearance-checkbox-group")[0])
+    adapter = AshbyAdapter(pace=no_pause)
+    (clearance,) = [f for f in await adapter.fields(page) if f.label == CLEARANCE_QUESTION]
+    report = await adapter.fill(page, [answer(clearance.key, ["None"])], Documents())
+    assert report.ok, report.mismatches
+    boxes = page.locator(clearance.key)
+    assert await boxes.evaluate_all("boxes => boxes.map(b => b.checked)") == [
+        True,
+        False,
+        False,
+        False,
+        False,
+    ]
+
+
 @pytest.mark.browser
 async def test_ashby_fully_onsite_question_picks_open_to_relocation(
     page: Page, ats: MockATS, profile: Profile
@@ -2295,6 +2337,129 @@ async def test_unnamed_checkboxes_are_not_grouped_without_a_clear_question(
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize(
+    ("html", "counts"),
+    [
+        # No question over them: two consents that happen to share a fieldset.
+        (
+            "<fieldset><div><input type=checkbox id=a name=privacy><label for=a>I agree to the "
+            "privacy policy</label></div><div><input type=checkbox id=b name=sms><label for=b>"
+            "Send me job alerts by SMS</label></div></fieldset>",
+            [1, 1],
+        ),
+        # Each caption is label-like, but it names its own box, not a question over both.
+        (
+            "<fieldset><label class=checkbox><input type=checkbox name=privacy>"
+            "<span class='checkbox-label'>I agree to the privacy policy</span></label>"
+            "<label class=checkbox><input type=checkbox name=sms>"
+            "<span class='checkbox-label'>Send me job alerts by SMS</span></label></fieldset>",
+            [1, 1],
+        ),
+        # Two boxes sharing a name are a group by name, not by the fieldset.
+        (
+            "<fieldset><div><input type=checkbox id=a name=x><label for=a>Remote</label></div>"
+            "<div><input type=checkbox id=b name=x><label for=b>Hybrid</label></div></fieldset>",
+            [2],
+        ),
+    ],
+)
+async def test_named_boxes_without_a_heading_stay_separate(
+    page: Page, html: str, counts: list[int]
+) -> None:
+    await page.set_content(html)
+    fields = await GenericAdapter(pace=no_pause).fields(page)
+    assert [len(f.options) for f in fields if f.kind == "checkbox"] == counts
+
+
+@pytest.mark.browser
+async def test_named_boxes_under_a_legend_are_one_question(page: Page) -> None:
+    await page.set_content(
+        "<fieldset><legend>Consent</legend><div><input type=checkbox id=a name=privacy required>"
+        "<label for=a>I agree to the privacy policy</label></div><div><input type=checkbox id=b "
+        "name=sms><label for=b>Send me job alerts by SMS</label></div></fieldset>"
+    )
+    [consent] = await GenericAdapter(pace=no_pause).fields(page)
+    assert (consent.label, consent.kind, consent.required) == ("Consent", "checkbox", True)
+    assert consent.options == ["I agree to the privacy policy", "Send me job alerts by SMS"]
+
+
+def ashby_checkbox_group(path: str, question: str, options: list[str]) -> str:
+    boxes = "".join(
+        f"<div><span><input type=checkbox id={path}-{i} name='{o}'></span>"
+        f"<label for={path}-{i}>{o}</label></div>"
+        for i, o in enumerate(options)
+    )
+    return (
+        f"<div data-field-path={path}><fieldset><label class=question-title for={path}>"
+        f"{question}</label>{boxes}</fieldset></div>"
+    )
+
+
+@pytest.mark.browser
+async def test_checkbox_groups_sharing_an_option_label_stay_apart(page: Page) -> None:
+    await page.set_content(
+        ashby_checkbox_group("q1", "Clearance?", ["None", "Other", "Secret"])
+        + ashby_checkbox_group("q2", "Cloud?", ["Other", "None", "AWS"])
+    )
+    fields = await GenericAdapter(pace=no_pause).fields(page)
+    assert [(f.label, f.options) for f in fields] == [
+        ("Clearance?", ["None", "Other", "Secret"]),
+        ("Cloud?", ["Other", "None", "AWS"]),
+    ]
+    for field in fields:
+        assert await page.locator(field.key).count() == 3
+
+
+LONE_NONE = (
+    "<div><input type=checkbox id=lone name=None required>"
+    "<label for=lone>None of the above apply to me</label></div>"
+)
+
+
+async def assert_group_and_lone_box_apart(page: Page) -> None:
+    fields = await GenericAdapter(pace=no_pause).fields(page)
+    by_label = {f.label: f for f in fields}
+    assert set(by_label) == {"Clearance?", "None of the above apply to me"}
+    group, lone = by_label["Clearance?"], by_label["None of the above apply to me"]
+    assert group.options == ["None", "Secret", "Top Secret"]
+    assert lone.options == ["None of the above apply to me"]
+    assert await page.locator(group.key).count() == 3
+    assert await page.locator(lone.key).count() == 1
+
+
+@pytest.mark.browser
+async def test_lone_checkbox_sharing_a_grouped_box_name_stays_its_own_question(
+    page: Page,
+) -> None:
+    group = ashby_checkbox_group("q1", "Clearance?", ["None", "Secret", "Top Secret"])
+    await page.set_content(group + LONE_NONE)
+    await assert_group_and_lone_box_apart(page)
+
+
+@pytest.mark.browser
+async def test_lone_checkbox_before_a_group_sharing_its_name_stays_its_own_question(
+    page: Page,
+) -> None:
+    group = ashby_checkbox_group("q1", "Clearance?", ["None", "Secret", "Top Secret"])
+    await page.set_content(LONE_NONE + group)
+    await assert_group_and_lone_box_apart(page)
+
+
+@pytest.mark.browser
+async def test_a_group_key_never_reaches_boxes_outside_the_group(page: Page) -> None:
+    # One data-field-path around a whole section: its boxes are not all this group's.
+    await page.set_content(
+        "<div data-field-path=section><fieldset><label class=question-title>Clearance?</label>"
+        "<div><input type=checkbox id=a name=None><label for=a>None</label></div>"
+        "<div><input type=checkbox id=b name=Secret><label for=b>Secret</label></div></fieldset>"
+        "<div><input type=checkbox id=c name=terms><label for=c>I agree</label></div></div>"
+    )
+    fields = await GenericAdapter(pace=no_pause).fields(page)
+    (clearance,) = [f for f in fields if f.label == "Clearance?"]
+    assert await page.locator(clearance.key).count() == 2
+
+
+@pytest.mark.browser
 async def test_nested_fieldsets_make_one_group_each_not_overlapping_ones(page: Page) -> None:
     await page.set_content(
         "<fieldset><legend>Where could you work?</legend>"
@@ -2307,6 +2472,61 @@ async def test_nested_fieldsets_make_one_group_each_not_overlapping_ones(page: P
     options = sorted(o for f in fields for o in f.options)
     assert options == ["Boston", "New York", "Remote"]
     assert ("US offices", ["New York", "Boston"]) in [(f.label, f.options) for f in fields]
+
+
+def named_box(name: str, id_: str, label: str) -> str:
+    return f"<div><input type=checkbox name={name} id={id_}><label for={id_}>{label}</label></div>"
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<fieldset><legend>Skills</legend><fieldset><legend>Front</legend>"
+        + named_box("s", "r", "React")
+        + named_box("s", "v", "Vue")
+        + "</fieldset><fieldset><legend>Back</legend>"
+        + named_box("s", "g", "Go")
+        + named_box("s", "u", "Rust")
+        + "</fieldset></fieldset>",
+        "<fieldset><legend>Front</legend>"
+        + named_box("s", "r", "React")
+        + named_box("s", "v", "Vue")
+        + "</fieldset><fieldset><legend>Back</legend>"
+        + named_box("s", "g", "Go")
+        + named_box("s", "u", "Rust")
+        + "</fieldset>",
+        # Back's "s" box belongs to the question its fieldset asks, so Front's key must skip it.
+        "<fieldset><legend>Front</legend>"
+        + named_box("s", "r", "React")
+        + named_box("s", "v", "Vue")
+        + "</fieldset><fieldset><legend>Back</legend>"
+        + named_box("s", "g", "Go")
+        + named_box("t", "u", "Rust")
+        + "</fieldset>",
+    ],
+    ids=["nested", "siblings", "one-taken-by-a-group"],
+)
+async def test_one_checkbox_name_across_fieldsets_loses_no_option(page: Page, html: str) -> None:
+    await page.set_content(html)
+    fields = await GenericAdapter(pace=no_pause).fields(page)
+    assert sorted(o for f in fields for o in f.options) == ["Go", "React", "Rust", "Vue"]
+    for field in fields:
+        assert await page.locator(field.key).count() == len(field.options)
+
+
+@pytest.mark.browser
+async def test_a_hidden_radio_option_keeps_the_key_off_the_page_loads_uuid(page: Page) -> None:
+    load = "c094c385-0000-4000-8000-000000000001"
+    question = "092ece57-0000-4000-8000-000000000002"
+    radios = "".join(
+        f"<input type=radio name={load}_{question} id=o{i}{hidden}><label for=o{i}>{o}</label>"
+        for i, (o, hidden) in enumerate([("Yes", ""), ("No", ""), ("Skip", " hidden")])
+    )
+    await page.set_content(f"<fieldset><legend>Clearance?</legend>{radios}</fieldset>")
+    [clearance] = await GenericAdapter(pace=no_pause).fields(page)
+    assert clearance.options == ["Yes", "No"]
+    assert load not in clearance.key
 
 
 @pytest.mark.browser

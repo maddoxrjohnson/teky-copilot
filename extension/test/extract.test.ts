@@ -128,6 +128,71 @@ describe("findScope", () => {
     expect(country?.options).not.toContain("Select an option");
     expect(country?.current_value).toBeNull();
   });
+
+  describe("checkboxes that carry their own option name", () => {
+    const group = (path: string, question: string, options: string[]) =>
+      `<div data-field-path="${path}"><fieldset><label class="question-title" for="${path}">${question}</label>${options
+        .map(
+          (o, i) =>
+            `<div><span><input type="checkbox" id="${path}-${i}" name="${o}" /></span><label for="${path}-${i}">${o}</label></div>`,
+        )
+        .join("")}</fieldset></div>`;
+    const lone = `<div><input type="checkbox" id="lone" name="None" required /><label for="lone">None of the above apply to me</label></div>`;
+    const page = (html: string) => {
+      document.body.innerHTML = `<form>${html}</form>`;
+      return byLabel(extract());
+    };
+    const options = ["None", "Secret", "Top Secret"];
+
+    it("makes one question of a titled fieldset whose boxes are each named", () => {
+      const f = page(group("q1", "Clearance?", options));
+      expect(Object.keys(f)).toEqual(["Clearance?"]);
+      expect(f["Clearance?"]).toMatchObject({
+        kind: "checkbox",
+        options,
+        key: '[data-field-path="q1"] input[type=checkbox]',
+      });
+    });
+
+    it.each([
+      ["after", (g: string) => g + lone],
+      ["before", (g: string) => lone + g],
+    ])("keeps a lone box sharing a grouped box's name apart, %s the group", (_, order) => {
+      const f = page(order(group("q1", "Clearance?", options)));
+      expect(Object.keys(f).sort()).toEqual(["Clearance?", "None of the above apply to me"]);
+      expect(f["Clearance?"]?.options).toEqual(options);
+      expect(f["None of the above apply to me"]?.options).toEqual([
+        "None of the above apply to me",
+      ]);
+      for (const field of Object.values(f)) {
+        expect(document.querySelectorAll(field.key)).toHaveLength(field.options.length);
+      }
+    });
+
+    const box = (name: string, id: string, label: string) =>
+      `<div><input type="checkbox" name="${name}" id="${id}" /><label for="${id}">${label}</label></div>`;
+    it.each([
+      [
+        "nested",
+        `<fieldset><legend>Skills</legend><fieldset><legend>Front</legend>${box("s", "r", "React")}${box("s", "v", "Vue")}</fieldset><fieldset><legend>Back</legend>${box("s", "g", "Go")}${box("s", "u", "Rust")}</fieldset></fieldset>`,
+      ],
+      [
+        "siblings",
+        `<fieldset><legend>Front</legend>${box("s", "r", "React")}${box("s", "v", "Vue")}</fieldset><fieldset><legend>Back</legend>${box("s", "g", "Go")}${box("s", "u", "Rust")}</fieldset>`,
+      ],
+      [
+        "one taken by a group",
+        `<fieldset><legend>Front</legend>${box("s", "r", "React")}${box("s", "v", "Vue")}</fieldset><fieldset><legend>Back</legend>${box("s", "g", "Go")}${box("t", "u", "Rust")}</fieldset>`,
+      ],
+    ])("loses no option of one name across fieldsets (%s)", (_, html) => {
+      document.body.innerHTML = `<form>${html}</form>`;
+      const fields = extract();
+      expect(fields.flatMap((f) => f.options).sort()).toEqual(["Go", "React", "Rust", "Vue"]);
+      for (const field of fields) {
+        expect(document.querySelectorAll(field.key)).toHaveLength(field.options.length);
+      }
+    });
+  });
 });
 
 describe("pageContext", () => {
