@@ -78,6 +78,10 @@ outreach:
 #   # vansh_internships, jobright_business_analyst_internships, jobright_consultant_internships
 #   # (their internships are scored as ones you want).
 #   feeds: []
+#   # Ready-made watch lists, off unless listed: implementation_partners (Workday, Salesforce
+#   # and ServiceNow partners and IT consultancies; only firms with a verified public board,
+#   # one so far).
+#   company_lists: []
 
 # Optional: "as_is" sends the resume PDF you uploaded, unchanged, instead of one tailored to
 # each job.

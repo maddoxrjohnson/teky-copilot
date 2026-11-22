@@ -21,7 +21,7 @@ from teky.domain.jobs import JobPosting
 from teky.http import RefusedHost
 from teky.llm.base import LLM, LLMUnavailable
 from teky.preferences import Preferences
-from teky.services import watchlist
+from teky.services import company_lists, watchlist
 from teky.services.events import record_event
 from teky.services.jobs import upsert_job_from_source
 from teky.services.scoring import excluded_title
@@ -140,6 +140,14 @@ async def poll_watched_boards(
     async with sessionmaker() as session, session.begin():
         await watchlist.sync_preference_companies(
             session, http, settings, prefs.discovery.companies, deadline=deadline
+        )
+        # Runs even with no lists named: that is what unwatches firms of a list turned off.
+        await company_lists.sync_company_lists(
+            session,
+            company_lists.companies_from_lists(prefs.discovery.company_lists),
+            keep=prefs.discovery.companies,
+            max_failures=settings.board_max_failures,
+            now=datetime.now(UTC),
         )
     # New jobs wait unscored until the next ingest run, which scores whatever came in.
     async with sessionmaker() as session:

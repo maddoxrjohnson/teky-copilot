@@ -55,6 +55,7 @@ describe("editing search preferences", () => {
         poll_boards: false,
         alert_emails: true,
         feeds: ["simplify_new_grad"],
+        company_lists: [],
       },
       resume_mode: "as_is",
     });
@@ -83,6 +84,7 @@ describe("editing search preferences", () => {
           poll_boards: false,
           alert_emails: false,
           feeds: ["simplify_new_grad"],
+          company_lists: [],
         },
       },
     ]);
@@ -262,7 +264,13 @@ describe("editing search preferences", () => {
           connection_note_chars: 200,
           auto_suggest: true,
         },
-        discovery: { companies: [], poll_boards: true, alert_emails: true, feeds: [] },
+        discovery: {
+          companies: [],
+          poll_boards: true,
+          alert_emails: true,
+          feeds: [],
+          company_lists: [],
+        },
         timezone: "UTC",
         resume_mode: "tailored",
         fill_essay_drafts: false,

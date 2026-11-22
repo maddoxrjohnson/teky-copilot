@@ -18,6 +18,10 @@ def test_preferences_discovery_defaults() -> None:
     assert prefs.discovery == Discovery(companies=[], poll_boards=True, alert_emails=True)
 
 
+def test_company_lists_default_to_empty() -> None:
+    assert Preferences(titles=["Analyst"]).discovery.company_lists == []
+
+
 def test_alert_emails_can_be_switched_off(tmp_path: Path) -> None:
     path = tmp_path / "preferences.yaml"
     path.write_text("titles: [Analyst]\ndiscovery:\n  alert_emails: false\n")

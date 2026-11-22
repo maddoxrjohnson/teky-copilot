@@ -70,6 +70,10 @@ class Discovery(Schema):
     # vansh_new_grad, vansh_internships, jobright_business_analyst, jobright_consultant,
     # jobright_business_analyst_internships, jobright_consultant_internships, jobicy.
     feeds: list[str] = []
+    # Ready-made watch lists, off unless listed: implementation_partners (Workday, Salesforce and
+    # ServiceNow partners and IT consultancies; only firms with a verified public board, one so
+    # far).
+    company_lists: list[str] = []
 
 
 class Preferences(Schema):

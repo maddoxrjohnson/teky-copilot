@@ -13,6 +13,7 @@ from teky.db.models import Company
 from teky.domain.enums import AtsProvider
 from teky.preferences import Preferences
 from teky.services import watchlist
+from teky.services.company_lists import LIST_SOURCE, ListedFirm, sync_company_lists
 from teky.services.jobs import upsert_company
 from teky.services.watchlist import (
     name_from_url,
@@ -68,6 +69,113 @@ async def test_new_entries_are_added_and_known_ones_left_alone(
     assert known.watched is False
     acme = await upsert_company(db, "Acme Robotics")
     assert (acme.watched, acme.watch_source, acme.ats_slug) == (True, "user", "acmerobotics")
+
+
+ACME_LISTED = ListedFirm("Acme Robotics", AtsProvider.GREENHOUSE, "acmerobotics")
+GLOBEX_LISTED = ListedFirm("Globex Corp", AtsProvider.LEVER, "globex")
+
+
+async def test_company_list_watches_its_verified_board_without_probing(
+    db: AsyncSession, respx_mock: respx.MockRouter
+) -> None:
+    now = datetime.now(UTC)
+
+    added = await sync_company_lists(db, [ACME_LISTED], keep=[], max_failures=5, now=now)
+
+    assert added == 1
+    acme = await upsert_company(db, "Acme Robotics")
+    assert (acme.watched, acme.watch_source) == (True, LIST_SOURCE)
+    assert (acme.ats_provider, acme.ats_slug, acme.ats_checked_at) == (
+        AtsProvider.GREENHOUSE,
+        "acmerobotics",
+        now,
+    )
+
+
+async def test_turning_company_lists_off_unwatches_only_list_firms(db: AsyncSession) -> None:
+    now = datetime.now(UTC)
+    mine = await upsert_company(db, "Initech")
+    mine.watched, mine.watch_source = True, "user"
+    await sync_company_lists(db, [ACME_LISTED], keep=[], max_failures=5, now=now)
+
+    await sync_company_lists(db, [], keep=[], max_failures=5, now=now)
+
+    acme = await upsert_company(db, "Acme Robotics")
+    assert (acme.watched, acme.watch_source) == (False, LIST_SOURCE)
+    assert (mine.watched, mine.watch_source) == (True, "user")
+    # Turning it back on watches the firm again.
+    await sync_company_lists(db, [ACME_LISTED], keep=[], max_failures=5, now=now)
+    assert acme.watched is True
+
+
+async def test_company_list_leaves_a_board_given_up_after_failures_unwatched(
+    db: AsyncSession,
+) -> None:
+    now = datetime.now(UTC)
+    await sync_company_lists(db, [ACME_LISTED], keep=[], max_failures=5, now=now)
+    acme = await upsert_company(db, "Acme Robotics")
+    acme.watched, acme.board_poll_failures = False, 5
+
+    added = await sync_company_lists(db, [ACME_LISTED], keep=[], max_failures=5, now=now)
+
+    assert added == 0
+    assert (acme.watched, acme.watch_source) == (False, LIST_SOURCE)
+
+
+async def test_removing_a_firm_from_a_list_unwatches_it(db: AsyncSession) -> None:
+    now = datetime.now(UTC)
+    await sync_company_lists(db, [ACME_LISTED, GLOBEX_LISTED], keep=[], max_failures=5, now=now)
+
+    await sync_company_lists(db, [GLOBEX_LISTED], keep=[], max_failures=5, now=now)
+
+    assert (await upsert_company(db, "Acme Robotics")).watched is False
+    assert (await upsert_company(db, "Globex Corp")).watched is True
+
+
+async def test_company_list_leaves_a_user_watched_company_alone(db: AsyncSession) -> None:
+    mine = await upsert_company(db, "Acme Robotics")
+    mine.watched, mine.watch_source = True, "user"
+    other = await upsert_company(
+        db, "Globex Corp", ats_provider=AtsProvider.ASHBY, ats_slug="globex-own"
+    )
+    other.watched, other.watch_source = True, "search"
+
+    added = await sync_company_lists(
+        db, [ACME_LISTED, GLOBEX_LISTED], keep=[], max_failures=5, now=datetime.now(UTC)
+    )
+
+    assert added == 0
+    assert (mine.watch_source, mine.ats_slug) == ("user", None)
+    assert (other.watch_source, other.ats_slug) == ("search", "globex-own")
+
+
+async def test_a_preference_entry_takes_over_a_list_firm(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    now = datetime.now(UTC)
+    await sync_company_lists(db, [ACME_LISTED], keep=[], max_failures=5, now=now)
+
+    # No board mocked: the takeover keeps the list's verified board instead of probing.
+    added = await sync_preference_companies(db, http, settings, ["Acme Robotics"])
+
+    assert added == 1
+    acme = await upsert_company(db, "Acme Robotics")
+    assert (acme.watch_source, acme.ats_slug) == ("user", "acmerobotics")
+    await sync_company_lists(db, [], keep=["Acme Robotics"], max_failures=5, now=now)
+    assert (acme.watched, acme.watch_source) == (True, "user")
+
+
+async def test_a_kept_preference_entry_stays_watched_when_its_list_is_off(
+    db: AsyncSession,
+) -> None:
+    # As when the preference sync ran out of time before taking the list firm over.
+    now = datetime.now(UTC)
+    await sync_company_lists(db, [ACME_LISTED], keep=[], max_failures=5, now=now)
+
+    await sync_company_lists(db, [], keep=["Acme Robotics"], max_failures=5, now=now)
+
+    acme = await upsert_company(db, "Acme Robotics")
+    assert (acme.watched, acme.watch_source) == (True, LIST_SOURCE)
 
 
 async def test_httpie_is_a_name(

@@ -11,8 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.config import Settings
 from teky.db.locks import Lock
 from teky.db.models import Company
+from teky.domain.enums import AtsProvider
 from teky.llm.fake import FakeLLM
-from teky.services import watchlist
+from teky.services import company_lists, watchlist
 from teky.services.jobs import upsert_company
 from teky.worker import discovery as discovery_jobs
 from teky.worker import main
@@ -138,6 +139,78 @@ async def test_preference_companies_are_added_before_polling(
     assert rows["Acme Robotics"].watched is True
     assert rows["Acme Robotics"].board_polled_at is not None
     assert rows["Globex Corp"].watched is False
+
+
+@pytest.mark.db
+async def test_a_named_company_list_is_watched_before_polling(
+    settings: Settings,
+    tmp_path: Path,
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        company_lists,
+        "COMPANY_LISTS",
+        {
+            "implementation_partners": (
+                company_lists.ListedFirm("Acme Robotics", AtsProvider.GREENHOUSE, "acmerobotics"),
+            )
+        },
+    )
+    prefs = tmp_path / "preferences.yaml"
+    prefs.write_text("titles: [Analyst]\ndiscovery:\n  company_lists: [implementation_partners]\n")
+    respx_mock.get("https://boards-api.greenhouse.io/v1/boards/acmerobotics/jobs").respond(
+        200, json={"jobs": []}
+    )
+    fast = settings.model_copy(
+        update={
+            "preferences_path": prefs,
+            "http_requests_per_second": 1000.0,
+            "http_burst": 100,
+        }
+    )
+    async with main.create_http_client(fast) as http:
+        ctx = {"settings": fast, "sessionmaker": committed, "http": http, "llm": FakeLLM()}
+
+        result = await discovery_jobs.poll_boards(ctx)
+
+    assert result["boards"] == 1
+    async with committed() as session:
+        rows = {c.name: c for c in await session.scalars(select(Company))}
+    assert rows["Acme Robotics"].watched is True
+    assert rows["Acme Robotics"].watch_source == "company_list"
+
+
+@pytest.mark.db
+async def test_an_unknown_company_list_does_not_stop_polling(
+    settings: Settings,
+    tmp_path: Path,
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+) -> None:
+    prefs = tmp_path / "preferences.yaml"
+    prefs.write_text(
+        "titles: [Analyst]\ndiscovery:\n  company_lists: [no_such_list]\n"
+        "  companies: [Acme Robotics]\n"
+    )
+    mock_greenhouse_board(respx_mock, "acmerobotics", "Acme Robotics")
+    respx_mock.get("https://boards-api.greenhouse.io/v1/boards/acmerobotics/jobs").respond(
+        200, json={"jobs": []}
+    )
+    fast = settings.model_copy(
+        update={
+            "preferences_path": prefs,
+            "http_requests_per_second": 1000.0,
+            "http_burst": 100,
+        }
+    )
+    async with main.create_http_client(fast) as http:
+        ctx = {"settings": fast, "sessionmaker": committed, "http": http, "llm": FakeLLM()}
+
+        result = await discovery_jobs.poll_boards(ctx)
+
+    assert result["boards"] == 1
 
 
 @pytest.mark.db

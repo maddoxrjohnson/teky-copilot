@@ -2089,6 +2089,11 @@ export interface components {
        * @default []
        */
       feeds: string[];
+      /**
+       * Company Lists
+       * @default []
+       */
+      company_lists: string[];
     };
     /** DraftAddress */
     DraftAddress: {
@@ -3488,7 +3493,8 @@ export interface components {
        *       "companies": [],
        *       "poll_boards": true,
        *       "alert_emails": true,
-       *       "feeds": []
+       *       "feeds": [],
+       *       "company_lists": []
        *     }
        */
       discovery: components["schemas"]["Discovery"];

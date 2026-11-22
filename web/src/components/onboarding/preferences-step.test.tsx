@@ -73,6 +73,7 @@ describe("what he's looking for", () => {
         poll_boards: false,
         alert_emails: true,
         feeds: ["simplify_new_grad"],
+        company_lists: [],
       },
     });
     const puts = serve(original);
@@ -95,6 +96,7 @@ describe("what he's looking for", () => {
           poll_boards: false,
           alert_emails: false,
           feeds: ["simplify_new_grad"],
+          company_lists: [],
         },
       },
     ]);

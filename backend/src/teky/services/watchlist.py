@@ -23,6 +23,7 @@ from teky.db.models import Company
 from teky.domain.enums import AtsProvider
 from teky.domain.jobs import normalize_company_name
 from teky.preferences import Preferences
+from teky.services.company_lists import LIST_SOURCE
 from teky.services.jobs import upsert_company
 
 log = structlog.get_logger()
@@ -251,20 +252,22 @@ async def sync_preference_companies(
         known = await session.scalar(
             select(Company).where(Company.normalized_name == normalize_company_name(name))
         )
-        if is_url and (known is None or known.watch_source is None):
+        if is_url and (known is None or known.watch_source in (None, LIST_SOURCE)):
             # A board can give the company a name its address doesn't.
             decided = await session.scalar(
                 select(Company)
                 .where(
                     _on_page(entry, detect_embedded_ats(entry)),
                     Company.watch_source.is_not(None),
+                    Company.watch_source != LIST_SOURCE,
                 )
                 .limit(1)
             )
             known = decided or known
         # A watch source means the user, or Teky, already decided about this company. A company
-        # only met through an alert email has none, and is exactly what a preference entry adds.
-        if known is not None and known.watch_source is not None:
+        # only met through an alert email has none, and is exactly what a preference entry adds;
+        # so is one a company list put there, which the entry then makes the user's own.
+        if known is not None and known.watch_source not in (None, LIST_SOURCE):
             continue
         # One bad entry must not undo the rest, so each gets its own savepoint.
         try:

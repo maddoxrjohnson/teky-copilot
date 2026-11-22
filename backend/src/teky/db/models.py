@@ -77,8 +77,8 @@ class Company(UUIDPrimaryKey, TimestampMixin, Base):
     board_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     board_poll_failures: Mapped[int] = mapped_column(default=0, server_default="0")
     board_poll_error: Mapped[str | None] = mapped_column(Text)
-    # How it got on the list: discovered, search, adzuna, feed or user. A plain string so a new
-    # source needs no migration.
+    # How it got on the list: discovered, search, adzuna, feed, company_list or user. A plain
+    # string so a new source needs no migration.
     watch_source: Mapped[str | None] = mapped_column(String(20))
 
 

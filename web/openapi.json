@@ -7843,6 +7843,14 @@
             "type": "array",
             "title": "Feeds",
             "default": []
+          },
+          "company_lists": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Company Lists",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -11113,7 +11121,8 @@
               "companies": [],
               "poll_boards": true,
               "alert_emails": true,
-              "feeds": []
+              "feeds": [],
+              "company_lists": []
             }
           },
           "timezone": {
