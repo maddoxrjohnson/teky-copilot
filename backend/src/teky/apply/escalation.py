@@ -5,7 +5,7 @@ from enum import StrEnum
 from playwright.async_api import Page
 
 from teky.apply.answers.llm import is_essay
-from teky.apply.form import FormField
+from teky.apply.form import PAGE_CHROME_JS, FormField
 from teky.apply.profile import Schema
 from teky.apply.sheet import Answer, AnswerSheet
 
@@ -68,7 +68,10 @@ _SIGNALS_JS = """() => {
   }
 
   const visible = (selector) => [...document.querySelectorAll(selector)].filter(shown);
+  // The site's page footer carries its account links, which say nothing about this page.
+  const pageFooter = __PAGE_CHROME__;
   const words = visible("button, a, h1, h2, h3, [role=button], input[type=submit]")
+    .filter((el) => !pageFooter(el))
     .map((el) => (el.innerText || el.value || "").toLowerCase())
     .join(" | ");
   const applicationish = visible("input[type=file], textarea").length > 0;
@@ -87,7 +90,7 @@ _SIGNALS_JS = """() => {
 
   const text = (document.body.innerText || "").slice(0, 5000);
   return { captcha, login_wall: loginWall, form: applicationish, text };
-}"""
+}""".replace("__PAGE_CHROME__", PAGE_CHROME_JS)
 
 
 CONFIRMATION = re.compile(

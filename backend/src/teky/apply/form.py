@@ -56,7 +56,12 @@ class FormField(Schema):
         return self.kind in CHOICE_KINDS and bool(self.options)
 
 
-SITE_WIDGET_JS = _SCRIPT.with_name("site_widget.js").read_text(encoding="utf-8")
+PAGE_CHROME_JS = _SCRIPT.with_name("page_chrome.js").read_text(encoding="utf-8")
+SITE_WIDGET_JS = (
+    _SCRIPT.with_name("site_widget.js")
+    .read_text(encoding="utf-8")
+    .replace("__PAGE_CHROME__", PAGE_CHROME_JS)
+)
 
 
 @cache

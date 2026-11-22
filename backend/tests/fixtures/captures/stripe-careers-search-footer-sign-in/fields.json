@@ -1,0 +1,21 @@
+{
+  "application_id": "00000000-0000-0000-0000-000000000000",
+  "status": "needs_human",
+  "apply_host": "stripe.com",
+  "adapter": "generic",
+  "stops": [
+    "the form wants a login or a new account"
+  ],
+  "blockers": [
+    {
+      "detail": "the form wants a login or a new account",
+      "reason": "page",
+      "field_key": null
+    }
+  ],
+  "fields": [],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": []
+}

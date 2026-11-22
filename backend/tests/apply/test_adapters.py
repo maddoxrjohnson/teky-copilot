@@ -1111,6 +1111,66 @@ async def test_a_header_sign_in_link_over_a_long_form_is_no_login_wall(page: Pag
 
 
 @pytest.mark.browser
+async def test_a_footer_sign_in_on_a_careers_search_capture_is_no_login_wall(
+    page: Page, ats: MockATS
+) -> None:
+    # Stripe: the role search page, with a "Sign in" link and a newsletter box in its site footer.
+    await page.goto(ats.capture_pages("stripe-careers-search-footer-sign-in")[0])
+    assert not (await read_signals(page)).login_wall
+    assert await GenericAdapter().detect_blockers(page) == []
+    assert await GenericAdapter(pace=no_pause).fields(page) == []
+
+
+@pytest.mark.browser
+async def test_a_sign_in_in_the_page_header_is_still_a_login_wall(page: Page) -> None:
+    await page.set_content(
+        "<header><a href=/login>Sign in</a></header><main><input type=email name=e></main>"
+    )
+    assert await GenericAdapter().detect_blockers(page) == [
+        "the form wants a login or a new account"
+    ]
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<div role=dialog><input type=email name=e><footer><button>Sign in</button></footer></div>",
+        "<form><input type=email name=e><footer><a href=/login>Log in</a></footer></form>",
+        "<main><a href=/login>Log in</a><input type=email name=e></main>",
+    ],
+)
+async def test_a_sign_in_in_a_dialog_or_form_footer_is_still_a_login_wall(
+    page: Page, html: str
+) -> None:
+    await page.set_content(html)
+    assert await GenericAdapter().detect_blockers(page) == [
+        "the form wants a login or a new account"
+    ]
+
+
+@pytest.mark.browser
+async def test_a_sign_in_in_the_page_footer_over_a_main_field_is_no_login_wall(
+    page: Page,
+) -> None:
+    await page.set_content(
+        "<main><input type=email name=e></main><footer><a href=/login>Log in</a></footer>"
+    )
+    assert await GenericAdapter().detect_blockers(page) == []
+
+
+@pytest.mark.browser
+async def test_a_newsletter_in_an_in_form_footer_is_still_read(page: Page) -> None:
+    await page.set_content(
+        "<form><label>Name <input name=name></label>"
+        "<footer><label>Email <input type=email name=email></label></footer>"
+        "<button type=submit>Submit</button></form>"
+    )
+    labels = [f.label for f in await GenericAdapter(pace=no_pause).fields(page)]
+    assert labels == ["Name", "Email"]
+
+
+@pytest.mark.browser
 async def test_workday_submits_nothing_from_its_sign_in_page(page: Page, ats: MockATS) -> None:
     await page.goto(ats.url("login_wall"))
     adapter = WorkdayAdapter(pace=no_pause)

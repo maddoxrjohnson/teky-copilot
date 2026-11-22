@@ -29,7 +29,7 @@ ATS = (
 ONE_ADAPTER = re.compile(r"^backend/src/teky/apply/adapters/(workday|eightfold|ibm|icims)\.py$")
 SHARED = re.compile(
     r"apply/adapters/(generic|base|choices|waiting|embedded|boards)\.py$"
-    r"|apply/(extract_fields|site_widget)\.js$|apply/(form|sheet|entries|browser)\.py$"
+    r"|apply/(extract_fields|site_widget|page_chrome)\.js$|apply/(form|sheet|entries|browser)\.py$"
     r"|apply/answers/rules\.py$|extension/src/page/(fill|extract|inject)\.ts$"
 )
 PARSER = re.compile(r"^backend/src/teky/ingest/(feeds|parsers)/(\w+)\.py$")
