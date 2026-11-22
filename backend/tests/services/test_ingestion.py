@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import replace
 from typing import Any
 
@@ -1106,3 +1107,109 @@ async def test_ingestion_leaves_practice_runs_to_the_practice_command(
     )
 
     assert f"tailor:{trial.id}" not in queue.jobs
+
+
+async def run_events(committed: async_sessionmaker[AsyncSession]) -> list[Event]:
+    async with committed() as session:
+        return list(
+            await session.scalars(
+                select(Event).where(Event.entity_type == EntityType.INGEST_RUN).order_by(Event.id)
+            )
+        )
+
+
+@pytest.mark.usefixtures("ats")
+async def test_a_run_past_its_budget_leaves_the_rest_for_the_next_one(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    master: MasterResume,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = await send(committed, http, from_linkedin())
+    async with committed() as session, session.begin():
+        for title in (
+            "Platform Engineer",
+            "Backend Software Engineer (Python)",
+            "Platform Engineer",
+        ):
+            await make_job(session, title, description=CONTOSO_DESCRIPTION)
+    # Each read of the clock is 100 s on, so a 250 s budget lets two jobs start.
+    ticks = iter(range(0, 10_000, 100))
+    monkeypatch.setattr("teky.services.ingestion.monotonic", lambda: next(ticks))
+
+    report = await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=FakeQueue(),
+        settings=settings.model_copy(update={"ingest_budget_seconds": 250.0}),
+        master=master,
+        gmail=False,
+    )
+
+    assert report.status is RunStatus.FINISHED
+    assert report.errors == []
+    counts = report.counts
+    assert (counts.jobs_considered, counts.scored, counts.deferred) == (2, 2, 2)
+    # Apply still ran: the job the user sent got its application.
+    assert counts.requested == 1
+    assert (await applications(committed))["Software Engineer, Platform"].job_id == sent.id
+    (event,) = await run_events(committed)
+    assert event.payload["status"] == RunStatus.FINISHED
+    assert event.payload["counts"]["deferred"] == 2
+
+    later = await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=FakeQueue(),
+        settings=settings,
+        master=master,
+        gmail=False,
+    )
+    assert (later.counts.jobs_considered, later.counts.deferred) == (2, 0)
+
+
+async def test_a_cancelled_run_is_recorded_as_failed_and_stays_cancelled(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    ats: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    async with committed() as session, session.begin():
+        await make_job(session, "Platform Engineer")
+        await make_job(session, "Backend Software Engineer (Python)")
+
+    def timed_out(call: LLMCall) -> FitScore:
+        # What the worker's hard timeout looks like from inside the run.
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await run(
+            committed,
+            http,
+            llm=FakeLLM({"FitScore": [scorer, timed_out]}),
+            queue=FakeQueue(),
+            settings=settings,
+            master=master,
+            gmail=False,
+        )
+
+    (event,) = await run_events(committed)
+    assert event.payload["status"] == RunStatus.FAILED
+    assert event.payload["counts"]["jobs_considered"] == 2
+    assert event.payload["counts"]["scored"] == 1
+    assert any("cancelled" in error for error in event.payload["errors"])
+    # The lock went with it, so the next run isn't skipped.
+    again = await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=FakeQueue(),
+        settings=settings,
+        master=master,
+        gmail=False,
+    )
+    assert again.status is RunStatus.FINISHED

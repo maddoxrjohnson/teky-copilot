@@ -2632,6 +2632,11 @@ export interface components {
        */
       jobs_failed: number;
       /**
+       * Deferred
+       * @default 0
+       */
+      deferred: number;
+      /**
        * Applied
        * @default 0
        */

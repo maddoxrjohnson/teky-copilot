@@ -9018,6 +9018,11 @@
             "title": "Jobs Failed",
             "default": 0
           },
+          "deferred": {
+            "type": "integer",
+            "title": "Deferred",
+            "default": 0
+          },
           "applied": {
             "type": "integer",
             "title": "Applied",

@@ -154,6 +154,9 @@ class Settings(BaseSettings):
     ingest_interval_minutes: int = Field(30, ge=1, le=60)
     # Each scheduled run starts up to this late, so Gmail and the ATS APIs don't see a fixed beat.
     ingest_jitter_seconds: float = 120.0
+    # After this long a run starts no new job, so one slow last job, apply and the run record
+    # still fit in the worker's 1800 s timeout (which starts after the jitter); le keeps 120 s.
+    ingest_budget_seconds: float = Field(1500.0, gt=0, le=1680)
 
     profile_path: Path = REPO_ROOT / "profile.yaml"
     # Any answer less certain than this sends the application to a human before submitting.

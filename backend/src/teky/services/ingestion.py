@@ -1,7 +1,9 @@
+import asyncio
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from time import monotonic
 from typing import Any
 
 import httpx
@@ -83,6 +85,8 @@ class IngestionCounts:
     # Scored from the title, company and location alone; no application until a description.
     needs_description: int = 0
     jobs_failed: int = 0
+    # Still pending when the run's time budget ran out; the next run takes them.
+    deferred: int = 0
     applied: int = 0
     # Applications for jobs the user sent from the extension, whatever their score.
     requested: int = 0
@@ -145,24 +149,35 @@ async def run_ingestion(
     report = IngestionReport(alert_emails=prefs.discovery.alert_emails)
     if gmail_error is not None:
         report.add_error("gmail", gmail_error)
-    async with advisory_lock(sessionmaker, Lock.INGEST_RUN) as acquired:
-        if acquired:
-            run = _Run(
-                sessionmaker,
-                http=http,
-                llm=llm,
-                queue=queue,
-                settings=settings,
-                prefs=prefs,
-                master=master,
-                report=report,
-            )
-            if gmail is not None and report.alert_emails:
-                await run.emails(gmail)
-            await run.jobs()
-            await run.apply()
-        else:
-            report.status = RunStatus.SKIPPED
+    try:
+        async with advisory_lock(sessionmaker, Lock.INGEST_RUN) as acquired:
+            if acquired:
+                run = _Run(
+                    sessionmaker,
+                    http=http,
+                    llm=llm,
+                    queue=queue,
+                    settings=settings,
+                    prefs=prefs,
+                    master=master,
+                    report=report,
+                )
+                deadline = monotonic() + settings.ingest_budget_seconds
+                if gmail is not None and report.alert_emails:
+                    await run.emails(gmail)
+                await run.jobs(deadline)
+                await run.apply()
+            else:
+                report.status = RunStatus.SKIPPED
+    except asyncio.CancelledError:
+        # The worker's hard timeout or a restart; without this the run would leave no trace.
+        report.status = RunStatus.FAILED
+        report.errors.append("run: cancelled before it finished (worker time limit or restart)")
+        try:
+            await record_run(sessionmaker, report)
+        except Exception:
+            log.exception("ingest.record_failed", run_id=str(report.run_id))
+        raise
     await record_run(sessionmaker, report)
     return report
 
@@ -281,7 +296,7 @@ class _Run:
         self.counts.emails_failed = summary.failed
         self.counts.postings = summary.jobs
 
-    async def jobs(self) -> None:
+    async def jobs(self, deadline: float) -> None:
         # Whichever run brought a job in, this pipeline isn't finished with it until it has a
         # score that took its description into account.
         async with self.sessionmaker() as session:
@@ -290,7 +305,13 @@ class _Run:
                     select(Job.id).where(_unfinished()).order_by(Job.created_at, Job.id)
                 )
             )
-        for job_id in pending:
+        for n, job_id in enumerate(pending):
+            # A backlog left to run on would hit the worker's timeout before apply and the run
+            # record, so what's left waits for the next run.
+            if monotonic() > deadline:
+                self.counts.deferred = len(pending) - n
+                log.info("ingest.budget_spent", deferred=self.counts.deferred)
+                break
             await self.job(job_id)
 
     async def job(self, job_id: uuid.UUID) -> None:
