@@ -14,6 +14,7 @@ from teky.apply.answers.questionnaire import (
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import BankAnswer, Profile, SalaryRange
 from teky.apply.sheet import Answer, JobContext
+from teky.llm.fake import FakeLLM
 
 
 def field(label: str, kind: FieldKind = "radio", options: list[str] | None = None) -> FormField:
@@ -304,6 +305,25 @@ def test_the_model_is_not_told_which_questions_are_asked_each_time(profile: Prof
     assert "former_employee" not in answer_system(asked, None)
 
 
+def test_the_model_is_not_told_the_profile_salary_range(profile: Profile) -> None:
+    paid = profile.model_copy(update={"salary_expectation": SalaryRange(min=91_000, max=97_000)})
+    assert "97000" not in answer_system(paid, None)
+    assert "desired or expected salary" in answer_system(paid, None)
+
+
+async def test_a_pay_question_the_rules_leave_never_reaches_the_model(profile: Profile) -> None:
+    llm = FakeLLM()
+    fields = [
+        field("Current salary", "text"),
+        field("Salary", "text"),
+        field("Desired salary", "select", ["$100k - $120k", "$120k+"]),
+    ]
+    sheet = await map_answers(fields, profile, job=job_at(), llm=llm)
+    assert llm.calls == []
+    assert not sheet.answers
+    assert len(sheet.unanswered) == len(fields)
+
+
 def test_saved_patterns_give_way_to_the_current_ones() -> None:
     stale = saved("former_employee", "No", patterns=["an old wording nobody uses"])
     f = field("Have you previously been employed by Booz Allen?", "radio", list(YES_NO))
@@ -329,7 +349,7 @@ async def test_the_profile_questions_are_answered_by_the_rules(profile: Profile)
     assert isinstance(start, Answer)
     assert start.value == "2027-01-04"
     assert isinstance(salary, Answer)
-    assert "90" in str(salary.value)
+    assert salary.value == "$100,000 - $105,000"
 
 
 SOURCES = ["Referral", "LinkedIn", "Company Website", "Career Fair", "Other"]

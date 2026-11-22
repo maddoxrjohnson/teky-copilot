@@ -271,35 +271,6 @@ def _clearance_held(ctx: _Context, field: FormField) -> _Fact:
     return _Fact(None)
 
 
-_AMOUNT = r"\$\s?\d[\d,]*(?:\.\d+)?\s?[kK]?"
-_PAY_RANGE = re.compile(
-    rf"(?P<low>{_AMOUNT})\s*(?:-|\u2013|\u2014|to)\s*(?P<high>{_AMOUNT}|\d[\d,]*(?:\.\d+)?\s?[kK]?)"
-    r"(?P<per>\s*(?:/|per|an|a)\s*(?:hour|hr|year|yr))?",
-    re.IGNORECASE,
-)
-
-
-def posted_pay_range(description: str) -> str | None:
-    match = _PAY_RANGE.search(description)
-    if match is None:
-        return None
-    low, high = match["low"].strip(), match["high"].strip()
-    high = high if high.startswith("$") else f"${high}"
-    per = (match["per"] or "").strip()
-    return f"{low} - {high}{'' if not per or per.startswith('/') else ' '}{per}"
-
-
-def _salary(ctx: _Context, _: FormField) -> _Fact:
-    pay = ctx.profile.salary_expectation
-    if pay is None:
-        # Left for the person, but with the posting's own range beside it to decide from.
-        posted = ctx.job and posted_pay_range(ctx.job.description)
-        note = f"; the posting lists {posted}" if posted else ""
-        return _Fact(None, missing=f"the profile has no salary expectation{note}")
-    symbol = "$" if pay.currency == "USD" else f"{pay.currency} "
-    return _Fact(f"{symbol}{pay.min:,} - {symbol}{pay.max:,}")
-
-
 def _education(attr: str) -> Callable[[_Context, FormField], _Fact]:
     def resolve(ctx: _Context, field: FormField) -> _Fact:
         source: Source = "profile" if ctx.profile.education else "resume"

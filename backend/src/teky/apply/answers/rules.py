@@ -16,13 +16,13 @@ from teky.apply.answers.facts import (
     _mobile,
     _none,
     _profile,
-    _salary,
     _sponsorship,
     _state,
     _work_authorization,
     _yes_or_no,
 )
 from teky.apply.answers.questionnaire import saved_answer
+from teky.apply.answers.salary import PAY_WORDS, _salary
 from teky.apply.entries import entry_answer
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, resolve_education
@@ -133,7 +133,7 @@ RULES: tuple[_Rule, ...] = (
         ("start date", "earliest start", "when can you start", "available to start"),
         _profile(lambda p: p.earliest_start, "earliest start date"),
     ),
-    _Rule(("salary", "compensation", "pay expectation", "desired pay"), _salary),
+    _Rule(PAY_WORDS, _salary, choices=True),
     _Rule(
         ("location", "current location", "where are you located", "city and state"),
         _profile(lambda p: f"{p.address.city}, {p.address.state}", "location"),

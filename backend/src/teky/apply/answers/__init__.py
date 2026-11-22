@@ -1,7 +1,7 @@
 from collections.abc import Mapping, Sequence
 
 from teky.apply.answers.bank import BANK_MIN_SCORE, BANK_MIN_SHAPE, bank_answer
-from teky.apply.answers.facts import US_STATES, posted_pay_range
+from teky.apply.answers.facts import US_STATES
 from teky.apply.answers.llm import (
     ANSWER_RULES,
     ESSAY_MAX_CONFIDENCE,
@@ -15,6 +15,7 @@ from teky.apply.answers.llm import (
 )
 from teky.apply.answers.questionnaire import HOW_FOUND, asked_each_time, saved_answer
 from teky.apply.answers.rules import RULES, deterministic_answer, relocation_option_answer
+from teky.apply.answers.salary import posted_pay_range
 from teky.apply.answers.source import asks_source, covered_pick, kept_pick, source_answer
 from teky.apply.form import FormField
 from teky.apply.profile import Profile

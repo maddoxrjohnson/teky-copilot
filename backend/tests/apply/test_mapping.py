@@ -14,7 +14,7 @@ from teky.apply.answers import (
 from teky.apply.answers.source import own_site_choice
 from teky.apply.entries import major_aliases
 from teky.apply.form import FieldKind, FormField
-from teky.apply.profile import EEO, BankAnswer, Clearance, Profile
+from teky.apply.profile import EEO, BankAnswer, Clearance, Profile, SalaryRange
 from teky.apply.sheet import (
     Answer,
     Documents,
@@ -82,7 +82,7 @@ def answer(
         ("Are you willing to relocate?", "select", ["yes", "no"], "yes"),
         ("Earliest start date", "date", None, "2026-06-01"),
         ("When can you start?", "text", None, "June 1, 2026"),
-        ("Desired salary", "text", None, "$110,000 - $135,000"),
+        ("Desired salary", "text", None, "$120,000 - $125,000"),
         ("What is your expected graduation date?", "text", None, "May 2026"),
         ("Graduation year", "text", None, "2026"),
         ("Graduation date", "date", None, "2026-05-15"),
@@ -556,33 +556,325 @@ def test_a_known_question_without_data_is_not_guessed(
     )
 
 
-def test_a_blank_salary_notes_the_range_the_posting_lists(
-    profile: Profile, master: MasterResume
-) -> None:
-    unpaid = profile.model_copy(update={"salary_expectation": None})
-    job = JobContext(
-        title="Engineer",
-        company="Acme",
-        description="Base pay ranges from ($130,000 - $200,000), depending on level.",
-    )
-    result = deterministic_answer(field("Salary expectations"), unpaid, master=master, job=job)
-    assert result == Unanswered(
-        field_key="#Salary expectations",
-        reason="the profile has no salary expectation; the posting lists $130,000 - $200,000",
-    )
-
-
 @pytest.mark.parametrize(
     ("text", "posted"),
     [
-        ("pays $130k\u2013$200k a year", "$130k - $200k a year"),
-        ("$45 to 55 per hour", "$45 - $55 per hour"),
+        ("Salary: $130k\u2013$200k a year", "$130k - $200k a year"),
+        ("pays $130k\u2013$200k a year", None),
+        ("Pay: $45 to 55 per hour", "$45 - $55 per hour"),
+        ("$45 to 55 per hour", None),
+        ("Project budget: $500,000 - $900,000", None),
         ("Pay: $60/hr", None),
         ("Competitive pay and equity.", None),
     ],
 )
 def test_posted_pay_ranges(text: str, posted: str | None) -> None:
     assert posted_pay_range(text) == posted
+
+
+def salary_answer(
+    profile: Profile,
+    master: MasterResume,
+    label: str = "Desired salary",
+    description: str | None = None,
+    *,
+    kind: FieldKind = "text",
+    options: list[str] | None = None,
+    help_text: str | None = None,
+) -> Answer | Unanswered | None:
+    f = field(label, kind, options).model_copy(update={"help_text": help_text})
+    job = (
+        JobContext(title="Engineer", company="Acme", description=description)
+        if description is not None
+        else None
+    )
+    return deterministic_answer(f, profile, master=master, job=job)
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        ("Base pay ranges from ($90,000 - $120,000), depending on level.", "$105,000 - $120,000"),
+        ("Salary: $90K-$120K", "$105,000 - $120,000"),
+        ("Salary: $90k-120k", "$105,000 - $120,000"),
+        ("Salary: $90-120K", "$105,000 - $120,000"),
+        ("Salary: $91,500 \u2014 $120,000", "$106,000 - $120,000"),
+        ("The pay range is $150-$180k per year", "$165,000 - $180,000 per year"),
+        ("Compensation: $90,000 to $120,000 annually", "$105,000 - $120,000 annually"),
+        ("Pay: $90,000 - $120,000\nKey Responsibilities", "$105,000 - $120,000"),
+        ("Home office stipend $500 - $1,000. Salary: $90,000 - $120,000", "$105,000 - $120,000"),
+        ("$5,000 - $10,000 signing bonus. Base pay $90,000 - $120,000", "$105,000 - $120,000"),
+        (
+            "Salary is competitive, with a signing bonus of $20,000 - $30,000. "
+            "Pay range: $90,000 - $120,000.",
+            "$105,000 - $120,000",
+        ),
+        ("Salary $90k - $120k, bonus $20k - $30k", "$105,000 - $120,000"),
+    ],
+)
+def test_a_desired_salary_asks_for_the_upper_half_of_the_posted_pay(
+    profile: Profile, master: MasterResume, description: str, expected: str
+) -> None:
+    result = salary_answer(profile, master, description=description)
+    assert isinstance(result, Answer), result
+    assert result.value == expected
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        ("Pay: $40.00/hr - $50.00/hr", "$45 - $50/hr"),
+        ("Hourly rate: $40 - $50 per hour", "$45 - $50 per hour"),
+        ("Pay: $45 to 55 per hour", "$50 - $55 per hour"),
+        ("Wage: $18.50 - $22.75 an hour", "$20.63 - $22.75 an hour"),
+    ],
+)
+def test_a_posted_hourly_range_stays_hourly(
+    profile: Profile, master: MasterResume, description: str, expected: str
+) -> None:
+    for label in ("Desired salary", "Expected hourly rate"):
+        result = salary_answer(profile, master, label, description)
+        assert isinstance(result, Answer), result
+        assert result.value == expected
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        None,
+        "Competitive pay and equity.",
+        "Pay: $60/hr",
+        # A dollar range no pay word names is a budget, a deal or a contract, not the pay.
+        "$90,000 - $120,000",
+        "$40 - $50/hr",
+        "You will own project budgets of $500,000 - $900,000.",
+        "Manage contracts worth $150,000 - $400,000 each.",
+        "The salary is competitive. Budget: $50,000 - $80,000",
+        "Relocation assistance of $5,000 - $10,000.",
+        "Equity: $20,000 - $40,000 in RSUs",
+        "We raised $10 - $20 million last year.",
+        "Pay range: $2 - $3 million",
+        "Salary: $90.000 - $120.000",
+        "Salary: $100k - $400k",
+        "Salary: $40,000 - $50,000 per hour",
+    ],
+)
+def test_without_a_named_posted_range_a_salary_is_just_above_the_profile_floor(
+    profile: Profile, master: MasterResume, description: str | None
+) -> None:
+    result = salary_answer(profile, master, "Salary expectations", description)
+    assert isinstance(result, Answer), result
+    assert result.value == "$120,000 - $125,000"
+
+
+def test_the_floor_keeps_the_profile_currency(profile: Profile, master: MasterResume) -> None:
+    cad = profile.model_copy(
+        update={"salary_expectation": SalaryRange(min=90_000, max=100_000, currency="CAD")}
+    )
+    result = salary_answer(cad, master, "Expected compensation")
+    assert isinstance(result, Answer), result
+    assert result.value == "CAD 100,000 - CAD 105,000"
+
+
+FLOOR = "$120,000 - $125,000"
+
+
+@pytest.mark.parametrize(
+    ("label", "description", "expected"),
+    [
+        # A unit Teky doesn't know, or none on a small figure, says nothing about the period.
+        ("Desired hourly rate", "Pay: $500 - $650/day", None),
+        ("Desired hourly rate", "Pay: $500 - $650 per day", None),
+        ("Desired salary", "Pay: $500 - $650 per day", None),
+        ("Desired hourly rate", "Instructors are paid $40 - $60 per class", None),
+        ("Desired salary", "Instructors are paid $40 - $60 per class", FLOOR),
+        ("Desired salary", "Pay: $40 - $60 per class", FLOOR),
+        ("Desired hourly rate", "Drivers are paid $0.50 - $0.70 per mile", None),
+        ("Desired hourly rate", "Pay: $25 - $30", None),
+        ("Desired salary", "Pay: $25 - $30", FLOOR),
+        # Pay as a verb doesn't name the employee's pay.
+        ("Desired salary", "We pay $50 - $100 per month toward your gym membership.", FLOOR),
+        ("Desired salary", "Commuter benefits paid at $100 - $200 per month.", FLOOR),
+        ("Desired salary", "Our clients pay $20,000 - $50,000 per year for the platform.", FLOOR),
+        ("Desired salary", "Salary: $5,000 - $6,000 per month", None),
+        (
+            "Desired monthly salary",
+            "Salary: $5,000 - $6,000 per month",
+            "$5,500 - $6,000 per month",
+        ),
+        ("Desired monthly salary", "Salary: $500 - $600 per month", None),
+        ("Expected hourly rate", "Hourly rate: $5 - $6 per hour", None),
+        ("Desired salary", "Pay: $500 - $650 daily", None),
+    ],
+)
+def test_a_posted_range_on_an_unclear_or_other_scale_is_not_used(
+    profile: Profile, master: MasterResume, label: str, description: str, expected: str | None
+) -> None:
+    result = salary_answer(profile, master, label, description)
+    if expected is None:
+        assert isinstance(result, Unanswered), result
+    else:
+        assert isinstance(result, Answer), result
+        assert result.value == expected
+
+
+@pytest.mark.parametrize(
+    ("label", "description", "expected"),
+    [
+        ("Desired salary", "Salary: US$90,000 - US$120,000", "$105,000 - $120,000"),
+        ("Desired salary", "Salary: \u00a350,000 - \u00a360,000", None),
+        ("Desired salary", "Salary: \u20ac50,000 - \u20ac60,000", None),
+        ("Desired salary", "Salary: $90,000 - $120,000 CAD", None),
+        ("Desired salary", "Salary: CAD $90,000 - $120,000", None),
+        ("Desired salary in EUR", None, None),
+        ("Desired salary (\u00a3)", None, None),
+    ],
+)
+def test_pay_in_another_currency_is_left(
+    profile: Profile,
+    master: MasterResume,
+    label: str,
+    description: str | None,
+    expected: str | None,
+) -> None:
+    result = salary_answer(profile, master, label, description)
+    if expected is None:
+        assert isinstance(result, Unanswered), result
+    else:
+        assert isinstance(result, Answer), result
+        assert result.value == expected
+
+
+def test_a_rate_expectation_is_a_desired_salary(profile: Profile, master: MasterResume) -> None:
+    result = salary_answer(profile, master, "What are your rate expectations?")
+    assert isinstance(result, Answer), result
+    assert result.value == FLOOR
+
+
+@pytest.mark.parametrize(
+    ("label", "kind", "options"),
+    [
+        ("This position pays $20 an hour. Is that acceptable?", "text", None),
+        ("This position pays $20 an hour. Is that acceptable?", "radio", YES_NO),
+        ("Remuneration", "text", None),
+        ("CTC", "text", None),
+        ("Expected earnings", "text", None),
+    ],
+)
+def test_other_pay_wordings_are_claimed_and_left(
+    profile: Profile, master: MasterResume, label: str, kind: FieldKind, options: list[str] | None
+) -> None:
+    result = salary_answer(profile, master, label, kind=kind, options=options)
+    assert isinstance(result, Unanswered), result
+
+
+@pytest.mark.parametrize("label", ["PayPal email", "Corporate email"])
+def test_an_email_with_pay_letters_in_it_is_still_the_email(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    assert answer(field(label, "email"), profile, master).value == "jordan.rivera@example.com"
+
+
+def test_a_blank_salary_notes_the_range_the_posting_lists(
+    profile: Profile, master: MasterResume
+) -> None:
+    unpaid = profile.model_copy(update={"salary_expectation": None})
+    description = "Base pay ranges from ($130,000 - $200,000), depending on level."
+    assert salary_answer(unpaid, master, "Salary expectations", description) == Unanswered(
+        field_key="#Salary expectations",
+        reason="the profile has no salary expectation; the posting lists $130,000 - $200,000",
+    )
+
+
+@pytest.mark.parametrize(
+    ("label", "help_text"),
+    [
+        ("What is your current salary?", None),
+        ("Current salary", None),
+        ("Previous salary", None),
+        ("Prior compensation", None),
+        ("Salary history", None),
+        ("Most recent salary", None),
+        ("Desired salary (current)", None),
+        ("Expected salary (previous position)", None),
+        ("Salary expectations [present role]", None),
+        ("What are your salary expectations? Please also share your current salary.", None),
+        ("Desired salary? And what do you earn now?", None),
+        ("Desired salary", "Please enter your current base pay."),
+        ("Expected salary; also your salary in the role you held most recently", None),
+        ("Desired salary and latest drawn salary", None),
+        ("Expected salary vs what you are paid today", None),
+    ],
+)
+def test_current_or_past_pay_is_left_for_the_person(
+    profile: Profile, master: MasterResume, label: str, help_text: str | None
+) -> None:
+    result = salary_answer(profile, master, label, "Pay: $90,000 - $120,000", help_text=help_text)
+    assert result == Unanswered(
+        field_key=field(label).key, reason="current or past pay is the person's to give"
+    )
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Salary",
+        "Compensation",
+        "Pay rate",
+        "Salary range",
+        "What salary are you looking to make?",
+        "Is the salary range for this role acceptable to you?",
+    ],
+)
+def test_a_pay_question_that_is_not_a_desired_salary_is_left(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    result = salary_answer(profile, master, label, "Pay: $90,000 - $120,000")
+    assert isinstance(result, Unanswered), result
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Is there anything else you would like to make us aware of?",
+        "What do you expect to earn from this internship in skills?",
+    ],
+)
+def test_a_question_that_only_sounds_like_pay_is_not_claimed(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    assert salary_answer(profile, master, label, "Salary: $90,000 - $120,000") is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "options"),
+    [
+        ("select", ["Under $100,000", "$100,000 - $140,000", "$140,000+"]),
+        ("radio", ["$100k - $120k", "$120k - $140k"]),
+        ("checkbox", ["Open to discussion"]),
+    ],
+)
+def test_a_salary_question_with_options_is_left(
+    profile: Profile, master: MasterResume, kind: FieldKind, options: list[str]
+) -> None:
+    result = salary_answer(
+        profile, master, "Desired salary", "Salary: $90,000 - $120,000", kind=kind, options=options
+    )
+    assert isinstance(result, Unanswered), result
+
+
+@pytest.mark.parametrize(
+    ("label", "description"),
+    [
+        ("Desired hourly rate", "Salary: $90,000 - $120,000"),
+        ("Desired hourly rate", None),
+        ("Expected annual salary", "Pay: $40 - $50 per hour"),
+    ],
+)
+def test_a_salary_question_for_another_period_is_left(
+    profile: Profile, master: MasterResume, label: str, description: str | None
+) -> None:
+    assert isinstance(salary_answer(profile, master, label, description), Unanswered)
 
 
 def test_a_fact_missing_from_the_options_is_unanswered(

@@ -51,8 +51,8 @@ their master resume and the job posting.
 the value is a list of the options to tick.
 - Use only facts the profile or resume states, or that follow directly from them. If an \
 answer would need a fact they don't give (years with a tool the resume doesn't show, a \
-certification, a referral, a past salary, a security clearance), set value to \
-"{NEEDS_HUMAN}". Never guess at those.
+certification, a referral, a past salary, a desired or expected salary or pay \
+rate, a security clearance), set value to "{NEEDS_HUMAN}". Never guess at those.
 - Only the resume's experience section is employment. Projects, even ones still under way, \
 are not employers or jobs: never give a project as a current or past company or job title.
 - Agreements, attestations and consent checkboxes are the candidate's to make: answer \
@@ -66,8 +66,10 @@ would say. 1 means the profile or resume states it outright.
 
 
 def _profile_prompt(profile: Profile, education: ProfileEducation | None) -> str:
+    # The salary range is for scoring jobs; the rules work out what an application asks for.
     facts = profile.model_dump(
-        mode="json", exclude={"eeo", "answer_bank", "ask_each_time", "education"}
+        mode="json",
+        exclude={"eeo", "answer_bank", "ask_each_time", "education", "salary_expectation"},
     )
     if education:
         facts["education"] = education.model_dump(mode="json")
