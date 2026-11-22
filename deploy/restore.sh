@@ -2,7 +2,8 @@
 # Puts a backup made by deploy/backup.sh back: the database and the whole teky-data volume.
 # Takes a fresh backup of the current state first, so a wrong restore can itself be undone.
 # usage: deploy/restore.sh <backup dir> [--yes] [--no-backup]
-set -euo pipefail
+# -E: the ERR trap set below must also fire when a command inside dc() fails.
+set -Eeuo pipefail
 
 die() {
   echo "restore: $*" >&2

@@ -139,7 +139,7 @@ while IFS= read -r f; do
     scripts/e2e-api.sh) note e2e "$f" ;;
     scripts/land.sh | scripts/ci-local.sh | scripts/land-ledger.py | scripts/test-land.sh | scripts/land-status.sh | scripts/land-status.py | scripts/test-land-status.sh | scripts/lane-next.py | scripts/lane-ledger.py | scripts/review-tier.py) note land "$f" ;;
     scripts/harness.sh | scripts/test-harness.sh) note harness "$f" ;;
-    compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh | scripts/test-fresh-start.sh) note images "$f" ;;
+    compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh | scripts/test-fresh-start.sh | scripts/test-restore.sh) note images "$f" ;;
   esac
 done <<<"$files"
 
@@ -209,7 +209,7 @@ fi
 [[ -n "${why[audit_node]:-}" ]] && echo "  audit          pnpm audit --audit-level high  <- ${why[audit_node]}"
 [[ -n "${why[land]:-}" ]] && echo "  land           scripts/test-land.sh, scripts/test-land-status.sh  <- ${why[land]}"
 [[ -n "${why[harness]:-}" ]] && echo "  harness        scripts/test-harness.sh  <- ${why[harness]}"
-[[ -n "${why[images]:-}" ]] && echo "  images         compose.prod.yaml config, docker build backend and web, image file check, backup round trip, auto-update, promote-live  <- ${why[images]}"
+[[ -n "${why[images]:-}" ]] && echo "  images         compose.prod.yaml config, docker build backend and web, image file check, backup round trip, auto-update, promote-live, fresh start, restore failures  <- ${why[images]}"
 for s in "${skipped[@]}"; do echo "  skipped        $s"; done
 [[ $mode == full ]] && echo "  not run        CodeQL (needs GitHub; run the codeql workflow by hand)"
 ((plan_only)) && exit 0
@@ -385,6 +385,7 @@ if [[ -n "${why[images]:-}" ]]; then
   step "images: auto-update" scripts/test-auto-update.sh
   step "images: promote-live" scripts/test-promote-live.sh
   step "images: fresh start" scripts/test-fresh-start.sh
+  step "images: restore failures" scripts/test-restore.sh
 fi
 
 echo
