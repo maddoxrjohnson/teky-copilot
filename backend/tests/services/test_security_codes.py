@@ -106,7 +106,23 @@ async def test_the_newest_verification_mail_is_used() -> None:
     )
     assert link is not None
     assert "abc123" in link
-    assert "from:(myworkday.com OR myworkdayjobs.com)" in mailbox.queries[0]
+    assert "from:(myworkday.com OR myworkdayjobs.com OR" in mailbox.queries[0]
+
+
+async def test_workdays_account_mail_from_its_otp_domain_is_searched_too() -> None:
+    # "Verify your candidate account" comes from <tenant>@otp.workday.com.
+    mailbox = FakeMailbox(mail("Verify your candidate account", WORKDAY_MAIL))
+    tenant = "cvshealth.wd1.myworkdayjobs.com"
+    assert await wait_for_verification(mailbox, tenant, CLICKED, timeout_s=0) is not None
+    # Only this tenant's own address, so another tenant's newer code can't be taken.
+    assert (
+        "from:(myworkday.com OR myworkdayjobs.com OR cvshealth@otp.workday.com)"
+        in mailbox.queries[0]
+    )
+    await wait_for_verification(mailbox, "wd1.myworkdaysite.com/acme", CLICKED, timeout_s=0)
+    assert "OR acme@otp.workday.com)" in mailbox.queries[1]
+    await wait_for_verification(mailbox, "login.ibm.com", CLICKED, timeout_s=0)
+    assert "otp.workday.com" not in mailbox.queries[2]
 
 
 IBM_MAIL = (

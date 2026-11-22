@@ -3,6 +3,9 @@
 GREENHOUSE = ("greenhouse-mail.io", "greenhouse.io")
 # Workday tenants send as <tenant>@myworkday.com.
 WORKDAY = ("myworkday.com", "myworkdayjobs.com")
+# Account mail ("Verify your candidate account") comes from <tenant>@otp.workday.com. Only the
+# verification search reads it; it says nothing about an application.
+WORKDAY_ACCOUNTS = ("otp.workday.com",)
 IBM = ("iam.ibm.com",)
 
 CONFIRMATIONS = (

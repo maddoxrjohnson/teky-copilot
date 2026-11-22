@@ -84,7 +84,15 @@ _IBM_CODE = re.compile(r"\b[A-Z]\d{4}-(\d{6})\b")
 
 def verification_query(since: datetime, tenant: str = "") -> str:
     after = int((since - SLACK).timestamp())
-    allowed = senders.IBM if tenant == IBM_TENANT else senders.WORKDAY
+    if tenant == IBM_TENANT:
+        allowed: tuple[str, ...] = senders.IBM
+    else:
+        # Only this tenant's own account mail: a newer code from another tenant must not win.
+        # wd1.myworkdaysite.com/acme names the tenant after the slash (workday_sign_in.tenant_key).
+        host, _, named = tenant.partition("/")
+        name = named or host.split(".", maxsplit=1)[0]
+        own = tuple(f"{name}@{domain}" for domain in senders.WORKDAY_ACCOUNTS) if name else ()
+        allowed = (*senders.WORKDAY, *own)
     return f"after:{after} from:({' OR '.join(allowed)})"
 
 
