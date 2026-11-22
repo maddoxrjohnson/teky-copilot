@@ -97,7 +97,8 @@ while IFS= read -r f; do
       rel=${f#backend/src/teky/}
       case "$rel" in
         api/*) tests[tests/api]=1; tests[tests/security]=1 ;;
-        apply/extract_fields.js) tests[tests/apply]=1; note extension "$f (parity with extension/src/page/extract.ts)" ;;
+        # extension/test/parity.test.ts loads extract_fields.js and the scripts it injects with it
+        apply/*.js) tests[tests/apply]=1; note extension "$f (parity with extension/src/page/extract.ts)" ;;
         apply/*) tests[tests/apply]=1 ;;
         ats/*) tests[tests/ats]=1 ;;
         domain/*) tests[tests/domain]=1; tests[tests/services]=1 ;;
