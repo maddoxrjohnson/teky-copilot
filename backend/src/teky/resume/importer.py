@@ -450,6 +450,7 @@ def check_pdf(data: bytes) -> None:
 @contextmanager
 def import_lock(settings: Settings) -> Iterator[None]:
     # A file lock, since uploads (the API) and reads (the worker) run in separate processes.
+    settings.resume_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(settings.resume_path.parent / IMPORT_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)

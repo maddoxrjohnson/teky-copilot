@@ -90,6 +90,7 @@ def write_bytes(path: Path, data: bytes) -> None:
     target = path.resolve()
     with _lock_for(target):
         try:
+            target.parent.mkdir(parents=True, exist_ok=True)
             _replace(target, data)
         except OSError as exc:
             raise SaveFailed(f"couldn't save {target.name}: {exc}") from exc

@@ -236,6 +236,19 @@ async def test_an_upload_is_stored_and_queued_for_reading(resume_dir: Settings) 
     assert not resume_dir.resume_path.exists()
 
 
+async def test_an_upload_makes_the_resume_folder_when_it_is_missing(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # A fresh install (or deploy/fresh-start.sh) has no resume folder until the first upload.
+    fresh = settings.model_copy(
+        update={"resume_path": tmp_path / "resume" / "master.yaml", "demo": False}
+    )
+    data = text_pdf(RESUME_LINES)
+    resp = await upload(fresh, data, FakeQueue())
+    assert resp.status_code == 202
+    assert original_pdf(fresh).read_bytes() == data
+
+
 def previous_upload(settings: Settings) -> tuple[bytes, bytes]:
     old = text_pdf(["Jordan Rivera", *RESUME_LINES[1:]])
     store_upload(settings, old, datetime.now(UTC))
@@ -483,6 +496,19 @@ async def test_saving_the_master_writes_it(resume_dir: Settings) -> None:
         resp = await c.put("/api/resume/master", json=master.model_dump(mode="json"))
     assert resp.status_code == 200
     assert load_master(resume_dir.resume_path) == master
+
+
+async def test_saving_the_master_makes_the_resume_folder_when_it_is_missing(
+    settings: Settings, tmp_path: Path
+) -> None:
+    fresh = settings.model_copy(
+        update={"resume_path": tmp_path / "resume" / "master.yaml", "demo": False}
+    )
+    master = small_master()
+    async with client_with(fresh) as c:
+        resp = await c.put("/api/resume/master", json=master.model_dump(mode="json"))
+    assert resp.status_code == 200
+    assert load_master(fresh.resume_path) == master
 
 
 async def test_an_invalid_master_leaves_the_file_alone(resume_dir: Settings) -> None:
