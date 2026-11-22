@@ -52,6 +52,17 @@
       .join("");
     return selector || null;
   };
+  // Ashby names a custom question "<load's UUID>_<question's UUID>", so matching around both
+  // finds every such question, or only this one while it happens to be alone. Tried first; it
+  // assumes only the first UUID changes from one load to the next.
+  const afterFirstUuid = (attr, value) => {
+    const first = UUID.exec(value);
+    if (!first) return null;
+    const before = value.slice(0, first.index);
+    const after = value.slice(first.index + first[0].length);
+    if (!UUID.test(after)) return null;
+    return `${before ? `[${attr}^=${quote(before)}]` : ""}[${attr}$=${quote(after)}]`;
+  };
   // Workday numbers its ids in render order (input-14), so they change from one visit to the
   // next. Its data-automation-id attributes stay put.
   const COUNTER_ID = /^input-\d+$/;
@@ -359,16 +370,19 @@
           ? unnamed.boxes
           : [el];
       const exact = name && `input[type=${type}][name=${quote(name)}]`;
-      const around = name && attrSelector("name", name);
       // Matching around a UUID is only safe while it finds the same group and nothing more.
-      const sameGroup =
-        around &&
-        document.querySelectorAll(`input[type=${type}]${around}`).length ===
-          document.querySelectorAll(exact).length;
+      const around =
+        name &&
+        [afterFirstUuid("name", name), attrSelector("name", name)].find(
+          (sel) =>
+            sel &&
+            document.querySelectorAll(`input[type=${type}]${sel}`).length ===
+              document.querySelectorAll(exact).length,
+        );
       const key = unnamed
         ? `${keyFor(unnamed.node)} input[type=checkbox]`
         : name && (members.length > 1 || !el.id)
-          ? sameGroup
+          ? around
             ? `input[type=${type}]${around}`
             : exact
           : keyFor(el);

@@ -187,13 +187,27 @@ async def test_keys_survive_ids_that_change_on_every_load(page: Page, ats: MockA
     for _ in range(2):
         await page.goto(ats.url("fresh_ids"))
         fields = await extract_fields(page)
-        assert [f.label for f in fields] == ["Gender", "I agree", "Only an id"]
+        assert [f.label for f in fields] == [
+            "Gender",
+            "Open to relocating?",
+            "Need sponsorship?",
+            "I agree",
+            "Only an id",
+        ]
         for field in fields:
             expected = len(field.options) if field.kind == "radio" else 1
             assert await page.locator(field.key).count() == expected, field.key
         keys.append([f.key for f in fields])
     assert keys[0] == keys[1]
     assert keys[0][0] == 'input[type=radio][name$="__systemfield_eeoc_gender"]'
+    assert keys[0][1] == 'input[type=radio][name$="_fa8724a5-0000-4000-8000-00000000aaaa"]'
+
+
+async def test_a_lone_custom_question_is_keyed_by_its_own_uuid(page: Page, ats: MockATS) -> None:
+    # Any other "_" radio name turning up in one load would change a key matched around both.
+    await page.goto(ats.url("fresh_ids_one_question"))
+    [field] = await extract_fields(page)
+    assert field.key == 'input[type=radio][name$="_fa8724a5-0000-4000-8000-00000000aaaa"]'
 
 
 async def test_a_dropdown_button_that_would_submit_its_form_is_never_opened(page: Page) -> None:

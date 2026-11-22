@@ -8,11 +8,27 @@
       Math.floor(Math.random() * 16).toString(16),
     );
   const id = uuid();
+  // A custom question's name is the load's UUID, then the question's own, which stays put.
+  const yesNo = (question) =>
+    ["Yes", "No"]
+      .map(
+        (choice, i) => `<input type="radio" id="${id}_${question}-labeled-radio-${i}"
+          name="${id}_${question}"><label for="${id}_${question}-labeled-radio-${i}">${choice}</label>`,
+      )
+      .join("");
   document.getElementById("form").innerHTML = `
     <fieldset>
       <legend>Gender</legend>
       <label><input type="radio" name="${id}__systemfield_eeoc_gender" value="m">Male</label>
       <label><input type="radio" name="${id}__systemfield_eeoc_gender" value="f">Female</label>
+    </fieldset>
+    <fieldset>
+      <legend>Open to relocating?</legend>
+      ${yesNo("fa8724a5-0000-4000-8000-00000000aaaa")}
+    </fieldset>
+    <fieldset>
+      <legend>Need sponsorship?</legend>
+      ${yesNo("bc54df7d-0000-4000-8000-00000000bbbb")}
     </fieldset>
     <input type="checkbox" id="${uuid()}__systemfield_consent-checkbox-0">
     <label>I agree</label>
