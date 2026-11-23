@@ -53,7 +53,13 @@ const viewOptions = [
   { value: "needs_description", label: "Needs description" },
 ];
 
-type Filters = { q: string; minFit: string | null; status: string; view: string };
+type Filters = {
+  q: string;
+  minFit: string | null;
+  status: string;
+  view: string;
+  described: boolean;
+};
 
 function readFilters(params: URLSearchParams): Filters {
   const minFit = params.get("min_fit");
@@ -62,10 +68,14 @@ function readFilters(params: URLSearchParams): Filters {
     minFit: minFit && fitOptions.includes(minFit) ? minFit : null,
     status: params.get("status") ?? "open",
     view: params.get("view") === "needs_description" ? "needs_description" : "all",
+    described: params.get("described") === "1",
   };
 }
 
-function toQuery({ q, minFit, status, view }: Filters, offset: number): QueryOf<"/api/jobs"> {
+function toQuery(
+  { q, minFit, status, view, described }: Filters,
+  offset: number,
+): QueryOf<"/api/jobs"> {
   return {
     limit: JOBS_PAGE_SIZE,
     offset,
@@ -73,6 +83,8 @@ function toQuery({ q, minFit, status, view }: Filters, offset: number): QueryOf<
     ...(minFit && { min_fit_score: Number(minFit) / 100 }),
     ...((status === "open" || status === "closed") && { status }),
     ...(view === "needs_description" && { needs_description: true }),
+    // That view is all provisional jobs, so the two would contradict.
+    ...(described && view !== "needs_description" && { described_only: true }),
   };
 }
 
@@ -105,11 +117,15 @@ export function JobsBrowser() {
 
   const waiting = filters.view === "needs_description";
   const filtered =
-    filters.q !== "" || filters.minFit !== null || filters.status !== "open" || waiting;
+    filters.q !== "" ||
+    filters.minFit !== null ||
+    filters.status !== "open" ||
+    waiting ||
+    filters.described;
 
   function clearFilters() {
     setSearch("");
-    setParams({ q: null, min_fit: null, status: null, view: null, page: null });
+    setParams({ q: null, min_fit: null, status: null, view: null, described: null, page: null });
   }
 
   return (
@@ -158,6 +174,19 @@ export function JobsBrowser() {
           onValueChange={(value) => setParams({ view: value === "all" ? null : value, page: null })}
           options={viewOptions}
         />
+        {!waiting && (
+          <label className="flex h-8 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={filters.described}
+              onChange={(event) =>
+                setParams({ described: event.target.checked ? "1" : null, page: null })
+              }
+              className="accent-primary size-4"
+            />
+            Described only
+          </label>
+        )}
         {filtered && (
           <Button type="button" variant="ghost" onClick={clearFilters}>
             Clear filters

@@ -114,6 +114,38 @@ describe("JobsBrowser", () => {
     await waitFor(() => expect(jobs.last().get("min_fit_score")).toBe("0.8"));
   });
 
+  it("shows only described jobs when the toggle is on", async () => {
+    memoryRouter.reset("/jobs?page=2");
+    const jobs = serveJobs(60);
+    const { user } = renderWithProviders(<JobsBrowser />);
+    await screen.findByRole("link", { name: "Job 26" });
+    const toggle = screen.getByRole("checkbox", { name: "Described only" });
+    expect(toggle).not.toBeChecked();
+    expect(jobs.last().has("described_only")).toBe(false);
+
+    await user.click(toggle);
+
+    expect(memoryRouter.searchParams.get("described")).toBe("1");
+    expect(memoryRouter.searchParams.has("page")).toBe(false);
+    await waitFor(() => expect(jobs.last().get("described_only")).toBe("true"));
+    expect(jobs.last().get("offset")).toBe("0");
+    expect(screen.getByRole("checkbox", { name: "Described only" })).toBeChecked();
+
+    await user.click(screen.getByRole("checkbox", { name: "Described only" }));
+    expect(memoryRouter.searchParams.has("described")).toBe(false);
+  });
+
+  it("leaves the toggle out of the needs-description view", async () => {
+    memoryRouter.reset("/jobs?view=needs_description&described=1");
+    const jobs = serveJobs(1);
+    renderWithProviders(<JobsBrowser />);
+    await screen.findByRole("link", { name: "Job 1" });
+
+    expect(screen.queryByRole("checkbox", { name: "Described only" })).not.toBeInTheDocument();
+    expect(jobs.last().get("needs_description")).toBe("true");
+    expect(jobs.last().has("described_only")).toBe(false);
+  });
+
   it("pages through results via the URL", async () => {
     const jobs = serveJobs(30);
     const { user } = renderWithProviders(<JobsBrowser />);
@@ -133,7 +165,7 @@ describe("JobsBrowser", () => {
   });
 
   it("clears every filter at once", async () => {
-    memoryRouter.reset("/jobs?q=rust&min_fit=90&status=all");
+    memoryRouter.reset("/jobs?q=rust&min_fit=90&status=all&described=1");
     serveJobs(0);
     const { user } = renderWithProviders(<JobsBrowser />);
     expect(await screen.findByText("No jobs match these filters.")).toBeInTheDocument();
@@ -142,6 +174,7 @@ describe("JobsBrowser", () => {
 
     expect(memoryRouter.searchParams.toString()).toBe("");
     expect(screen.getByLabelText("Search titles")).toHaveValue("");
+    expect(screen.getByRole("checkbox", { name: "Described only" })).not.toBeChecked();
     expect(await screen.findByText("No jobs discovered yet.")).toBeInTheDocument();
   });
 

@@ -472,6 +472,16 @@
             }
           },
           {
+            "name": "described_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Described Only"
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,

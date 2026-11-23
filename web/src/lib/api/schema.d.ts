@@ -4984,6 +4984,7 @@ export interface operations {
         company_id?: string | null;
         min_fit_score?: number | null;
         needs_description?: boolean | null;
+        described_only?: boolean;
         q?: string | null;
         limit?: number;
         offset?: number;

@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 export function FitScore({
@@ -31,12 +32,9 @@ export function FitScore({
         <span className="sr-only">% fit</span>
       </span>
       {provisional && (
-        <span
-          className="text-muted-foreground text-xs italic"
-          title="Scored from the title alone; a description will rescore it"
-        >
+        <Badge variant="outline" title="Scored from the title alone; a description will rescore it">
           provisional
-        </span>
+        </Badge>
       )}
     </div>
   );

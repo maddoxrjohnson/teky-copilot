@@ -40,6 +40,7 @@ async def list_jobs(
     company_id: uuid.UUID | None = None,
     min_fit_score: float | None = None,
     needs_description: bool | None = None,
+    described_only: bool = False,
     q: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     limit: Limit = 50,
     offset: Offset = 0,
@@ -60,6 +61,8 @@ async def list_jobs(
     if needs_description is not None:
         waiting = waiting_for_description()
         stmt = stmt.where(waiting if needs_description else ~waiting)
+    if described_only:
+        stmt = stmt.where(Job.fit_provisional.is_(False))
     if q:
         stmt = stmt.where(Job.title.icontains(q, autoescape=True))
     return await paginate(session, stmt, JobOut, limit, offset)
