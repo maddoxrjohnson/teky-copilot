@@ -81,6 +81,8 @@ async def test_the_prepared_form_shows_fields_answers_and_gaps(
         "source": "profile",
         "confidence": 0.95,
         "rationale": "",
+        "aliases": [],
+        "exact_name": False,
     }
     assert body["answers"][2]["value"] == {"kind": "resume", "path": str(tmp_path / "resume.pdf")}
     assert body["missing_required"] == ["#authorized"]

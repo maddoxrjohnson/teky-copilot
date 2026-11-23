@@ -426,6 +426,32 @@ async def test_greenhouse_school_taken_by_its_alias_refills_exactly_capture(
 
 
 @pytest.mark.browser
+async def test_greenhouse_major_typed_at_prepare_refills_exactly_capture(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    async def first_page() -> FormField:
+        await page.goto(ats.capture_pages("greenhouse-school-search")[0])
+        fields = await adapter.fields(page)
+        major = next(f for f in fields if f.key == "#discipline--0")
+        # The real list's first page ends at "General ...".
+        cut = major.options[: major.options.index("General Communications") + 1]
+        return major.model_copy(update={"options": cut})
+
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    major = await first_page()
+    report = await adapter.fill(
+        page, [answer("#discipline--0", "Mathematics")], documents, fields=[major]
+    )
+    assert outcome(report) == {"#discipline--0": ("Mathematics", True)}
+
+    major = await first_page()
+    report = await adapter.fill(
+        page, [answer("#discipline--0", "Mathematics")], documents, fields=[major], exact=True
+    )
+    assert outcome(report) == {"#discipline--0": ("Mathematics", True)}
+
+
+@pytest.mark.browser
 async def test_a_missed_button_menu_is_not_typed_into_and_is_closed(
     page: Page, documents: Documents
 ) -> None:

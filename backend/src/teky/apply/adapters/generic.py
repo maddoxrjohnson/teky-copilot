@@ -602,7 +602,11 @@ class GenericAdapter:
             # A list read off the page can be only its first page, the rest found by typing.
             if field.kind != "combobox" or PATH in wanted:
                 raise
-            return await self._typed_pick(page, field, [wanted, *names], current, missed)
+            # A reviewed answer saved off a typed row is taken back only as it was written.
+            strict = exact and not answer.exact_name
+            return await self._typed_pick(
+                page, field, [wanted, *names], current, missed, strict=strict
+            )
         if current == option:
             return option
         if field.kind == "select":
@@ -841,10 +845,18 @@ class GenericAdapter:
         names: Sequence[str],
         current: str | list[str] | None,
         missed: FillError,
+        *,
+        strict: bool = False,
     ) -> str:
         """A list that is searched as you type, where the rows read are only its first page: type
         each known name and take the row that is that name, never a near one."""
-        if isinstance(current, str) and equal_option([current], names):
+
+        def same(texts: list[str], name: str) -> str | None:
+            if strict:
+                return name if name in texts else None
+            return equal_option(texts, [name])
+
+        if isinstance(current, str) and any(same([current], name) for name in names):
             return current
         control = page.locator(field.key)
         # A button or a [role=combobox] div opens a fixed list: nothing to type into.
@@ -859,7 +871,7 @@ class GenericAdapter:
                 await control.press_sequentially(name, delay=120)
                 menu = await self._settled_menu(page, control)
                 texts = [clean(t) for t in await menu.get_by_role("option").all_inner_texts()]
-                if (hit := equal_option(texts, [name])) is not None:
+                if (hit := same(texts, name)) is not None:
                     # By name: the list may have been redrawn since it was read.
                     await (await scrolled_to(menu, hit)).click()
                     await close_menus(page, self.settle_ms)
