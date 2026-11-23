@@ -543,6 +543,22 @@ async def test_job_closed_by_poll_reopens_when_listed_again(
     assert (job.closed_at, job.board_missed_polls, job.board_seen_at) == (None, 0, NOW)
 
 
+async def test_a_listed_job_with_a_gmail_apply_link_gets_the_boards(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db)
+    job = await seen_job(db, company, "1")
+    job.apply_url = "https://mail.google.com/mail/u/0/#all/a1"
+    await db.flush()
+    board(respx_mock).respond(200, json={"jobs": [gh_job(1, "Business Analyst")]})
+
+    result = await poll_board(db, http, FakeLLM(), settings, PREFS, company, now=NOW)
+
+    assert result.new == 0
+    await db.refresh(job)
+    assert job.apply_url == "https://boards.greenhouse.io/acmerobotics/jobs/1"
+
+
 async def test_job_closed_otherwise_stays_closed(
     db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
 ) -> None:

@@ -147,6 +147,18 @@ async def test_an_ats_sighting_replaces_an_aggregators_apply_link(db: AsyncSessi
     assert job.apply_url == "https://boards.greenhouse.io/acme/jobs/1"
 
 
+async def test_an_ats_sighting_replaces_an_emails_apply_link(db: AsyncSession) -> None:
+    mail = "https://mail.google.com/mail/u/0/#all/a1"
+    job = await upsert_job_from_source(
+        db, posting(source=JobSource.HIRINGCAFE, external_id="hc", apply_url=mail, url=mail)
+    )
+    await upsert_job_from_source(
+        db, posting(ats_provider=AtsProvider.GREENHOUSE, ats_job_id="gh-1")
+    )
+    assert job.ats_job_id == "gh-1"
+    assert job.apply_url == "https://boards.greenhouse.io/acme/jobs/1"
+
+
 async def test_an_ats_sighting_keeps_a_company_apply_link(db: AsyncSession) -> None:
     own = "https://acme.example/careers/backend"
     job = await upsert_job_from_source(

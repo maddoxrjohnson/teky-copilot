@@ -30,6 +30,16 @@ def no_company_link(url: str | None, listed: Collection[str]) -> bool:
     return url in listed and not on_ats_host(url)
 
 
+def _gmail_link(url: str | None) -> bool:
+    return urlsplit(url or "").hostname == GMAIL_HOST
+
+
+def _replaceable_apply_link(url: str | None, listed: Collection[str]) -> bool:
+    """A link the ATS listing should replace: one Teky never opens, or the Gmail message link an
+    email-only job falls back to."""
+    return _gmail_link(url) or no_company_link(url, listed)
+
+
 def feed_links(sources: Iterable[JobSourceRecord]) -> set[str]:
     return {s.url for s in sources if s.source is JobSource.AGGREGATOR}
 
@@ -105,9 +115,9 @@ async def upsert_job_from_source(session: AsyncSession, posting: JobPosting) -> 
         if job.ats_job_id is None and posting.ats_job_id is not None:
             job.ats_provider = posting.ats_provider
             job.ats_job_id = posting.ats_job_id
-            # An aggregator's link is only a redirect Teky won't follow; the ATS listing is the
-            # one to apply through.
-            if no_company_link(job.apply_url, await _feed_links(session, job)):
+            # An aggregator's link is only a redirect Teky won't follow, and an email's link is
+            # Gmail itself; the ATS listing is the one to apply through.
+            if _replaceable_apply_link(job.apply_url, await _feed_links(session, job)):
                 job.apply_url = posting.apply_url
 
     seen = insert(JobSourceRecord).values(

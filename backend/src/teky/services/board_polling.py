@@ -19,6 +19,7 @@ from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import AtsProvider, EntityType, JobSource
 from teky.domain.jobs import JobPosting
 from teky.http import RefusedHost
+from teky.ingest.message import GMAIL_HOST
 from teky.llm.base import LLM, LLMUnavailable
 from teky.preferences import Preferences
 from teky.services import company_lists, watchlist
@@ -307,6 +308,14 @@ async def _reconcile(
         .values(closed_at=None)
         .execution_options(synchronize_session="fetch")
     )
+    # A job that learned its ATS id from an earlier merge may still carry an email's Gmail link,
+    # and later polls never upsert a known listing again.
+    on_gmail = await session.scalars(
+        select(Job).where(*still_listed, Job.apply_url.startswith(f"https://{GMAIL_HOST}/"))
+    )
+    for job in on_gmail:
+        assert job.ats_job_id is not None
+        job.apply_url = listed[job.ats_job_id].apply_url
     await session.execute(
         update(Job)
         .where(*still_listed)
