@@ -15,7 +15,7 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
       # Audits the locked versions, dev tools included, without installing anything.
       - run: uv export --frozen --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
       - run: uvx pip-audit --disable-pip --require-hashes -r "$RUNNER_TEMP/requirements.txt"
