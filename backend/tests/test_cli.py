@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.cli import demo_database_url, main, running_job_ids
 from teky.config import REPO_ROOT, Settings
-from teky.db.models import Application
+from teky.db.models import Application, Job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, RatingSource, RatingVerdict
 from teky.ingest.gmail import SCOPES, load_credentials
@@ -435,3 +435,37 @@ async def test_ratings_eval_prints_bands_and_one_metric(
     assert [line.split()[0] for line in out[1:4]] == ["high", "middle", "low"]
     assert out[-2] == "by source: manual 2, applied 0, dismissed 0"
     assert out[-1] == "metric: 1.000"
+
+
+@pytest.mark.db
+async def test_reprefilter_is_a_dry_run_until_applied(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        job = await make_job(session, fit_score=0.8)
+        job.location = "Berlin"
+        app = await make_application(session, job, ApplicationStatus.NEEDS_HUMAN)
+        for city in ("Denver, CO", "Seattle, WA"):
+            other = await make_job(session, f"Engineer {city}", fit_score=0.7)
+            other.location = city
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+
+    async def stored() -> float | None:
+        async with committed() as session:
+            return (await session.get_one(Job, job.id)).fit_score
+
+    monkeypatch.setattr("sys.argv", ["teky", "reprefilter"])
+    await asyncio.to_thread(main)
+    out = capsys.readouterr().out
+    assert "would zero 3 jobs" in out
+    assert "  2  not in the preferred locations" in out
+    assert "  1  outside the US" in out
+    assert str(app.id) in out
+    assert await stored() == 0.8
+
+    monkeypatch.setattr("sys.argv", ["teky", "reprefilter", "--apply"])
+    await asyncio.to_thread(main)
+    assert await stored() == 0.0

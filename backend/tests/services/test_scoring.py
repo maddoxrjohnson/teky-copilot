@@ -14,6 +14,7 @@ from teky.services.scoring import (
     describe_candidate,
     describe_preferences,
     prefilter,
+    rejection_kind,
     score_fit,
 )
 from tests.resume.canned import EXPERIENCED, FIXTURES, MASTER
@@ -97,9 +98,86 @@ def test_a_remote_role_in_another_country_is_rejected(location: str, rejected: s
     assert prefilter(PREFS, job(location=location, workplace=Workplace.REMOTE)) == rejected
 
 
+def test_a_preferred_us_city_in_an_office_list_is_kept() -> None:
+    austin = PREFS.model_copy(update={"locations": ["Austin, TX"]})
+    assert prefilter(austin, job(location="London, UK, Austin, TX")) is None
+
+
 def test_a_remote_role_abroad_passes_when_that_country_is_preferred() -> None:
     abroad = PREFS.model_copy(update={"locations": ["Toronto, Canada"]})
     assert prefilter(abroad, job(location="Remote Canada", workplace=Workplace.REMOTE)) is None
+
+
+# Kept for being (or maybe being) in the US; PREFS then turns some down for the city.
+KEPT_LOCATIONS = [
+    "New York, NY",
+    "Remote US",
+    "Remote - US, Canada",
+    "Remote within US and Canada",
+    "London; New York, NY",
+    "Remote",
+    None,
+    "",
+    "Remote - Multiple Locations",
+    "Cambridge, MA",
+    "Vancouver, WA",
+    "Cambridge",
+    "Vancouver",
+    "Columbus, OH, ON-SITE",
+    "Mexico, MO",
+    "London, UK, Austin, TX",
+    "London, San Francisco",
+    "Seattle, ON-SITE",
+    "San Francisco, ON SITE",
+    "Dublin",
+    "Melbourne",
+    "Vienna",
+    "Paris",
+    "Dublin, OH",
+]
+NOT_PREFERRED = {
+    "Cambridge, MA",
+    "Vancouver, WA",
+    "Columbus, OH, ON-SITE",
+    "Mexico, MO",
+    "London, UK, Austin, TX",
+    "Dublin, OH",
+}
+REJECTED_LOCATIONS = [
+    "London",
+    "London, UK",
+    "London, Berlin",
+    "Bangalore",
+    "Bengaluru, India",
+    "Berlin",
+    "Toronto, ON",
+    "Dublin, Ireland",
+    "GB-LND-London",
+    "IN-TN-Chennai",
+    "Remote - Germany",
+    "Paris, France",
+    "Melbourne, Australia",
+    "Vienna, Austria",
+]
+
+
+@pytest.mark.parametrize("prefs", [PREFS, PREFS.model_copy(update={"locations": []})])
+@pytest.mark.parametrize("location", [*KEPT_LOCATIONS, *REJECTED_LOCATIONS])
+def test_a_job_only_outside_the_us_is_rejected(prefs: Preferences, location: str | None) -> None:
+    rejection = prefilter(prefs, job(location=location))
+    if location in REJECTED_LOCATIONS:
+        assert rejection is not None
+        assert "outside the US" in rejection or "based in" in rejection
+    elif prefs.locations and location in NOT_PREFERRED:
+        assert rejection == f"{location} is not in the preferred locations"
+    else:
+        assert rejection is None
+
+
+def test_a_job_abroad_passes_when_that_country_is_preferred() -> None:
+    london = PREFS.model_copy(update={"locations": ["London, UK"]})
+    assert prefilter(london, job(location="London")) is None
+    assert prefilter(PREFS, job(location="London")) == "London is outside the US"
 
 
 def test_no_preferred_locations_accepts_anywhere() -> None:
@@ -436,3 +514,19 @@ async def test_a_title_cannot_close_the_untrusted_block() -> None:
     content = llm.calls[0].messages[0]["content"]
     assert content.count("</untrusted>") == 1
     assert content.endswith("</untrusted>")
+
+
+@pytest.mark.parametrize(
+    ("reason", "kind"),
+    [
+        ("London is outside the US", "outside the US"),
+        ("Denver, CO is not in the preferred locations", "not in the preferred locations"),
+        ("Cambridge, MA is not in the preferred locations", "not in the preferred locations"),
+        ("remote, but based in germany", "remote, but based abroad"),
+        ("remote, and remote work is off", "remote work is off"),
+        ("title mentions 'senior'", "title mentions"),
+        ("posting mentions '5+ years'", "posting mentions"),
+    ],
+)
+def test_rejection_kind_groups_by_rule(reason: str, kind: str) -> None:
+    assert rejection_kind(reason) == kind

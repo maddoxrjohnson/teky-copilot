@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import uuid
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,14 +17,16 @@ from alembic.config import Config
 from arq.connections import ArqRedis, RedisSettings, create_pool
 from arq.constants import in_progress_key_prefix, job_key_prefix
 from playwright.async_api import async_playwright
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 
 from teky.apply.browser import has_display
 from teky.apply.profile import ProfileError
 from teky.apply.sign_in import SIGN_IN_WAIT_S, google_sign_in, sign_in_window
 from teky.config import REPO_ROOT, Settings, get_settings
+from teky.db.models import Application
 from teky.db.session import create_engine, create_sessionmaker
+from teky.domain.applications import ApplicationStatus
 from teky.http import create_http_client
 from teky.ingest.gmail import GmailAuthError, run_consent_flow, save_credentials
 from teky.ingest.tokens import TokenCipher, TokenStoreError, rotate_tokens
@@ -43,7 +46,9 @@ from teky.services import (
 from teky.services.busy import busy_reason
 from teky.services.demo import DemoRefused, seed_demo
 from teky.services.descriptions import repair_platform_applications
+from teky.services.ingestion import reprefilter
 from teky.services.ratings import rating_eval
+from teky.services.scoring import rejection_kind
 from teky.services.sign_ins import SignInStore
 from teky.services.source_report import (
     FILLABLE_ATS_NAMES,
@@ -108,6 +113,11 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         type=datetime.fromisoformat,
         help="start date; a value with no offset is read as UTC (default: 7 days ago)",
     )
+    reprefilter_cmd = sub.add_parser(
+        "reprefilter",
+        help="zero the scored jobs the prefilter now rejects (a dry run unless --apply)",
+    )
+    reprefilter_cmd.add_argument("--apply", action="store_true", help="save the change")
     sub.add_parser(
         "ratings-eval",
         help="compare the stored fit scores with your job ratings and print one agreement number",
@@ -153,6 +163,8 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         asyncio.run(_sources_report(settings, args.weeks))
     elif args.command == "sources-metric":
         asyncio.run(_sources_metric(settings, args.since))
+    elif args.command == "reprefilter":
+        asyncio.run(_reprefilter(settings, args.apply))
     elif args.command == "ratings-eval":
         asyncio.run(_ratings_eval(settings))
     elif args.command == "practice":
@@ -437,6 +449,46 @@ async def _sources_metric(settings: Settings, since: datetime | None) -> None:
         f"window {since:%Y-%m-%d %H:%M}..{now:%Y-%m-%d %H:%M} UTC\n"
     )
     sys.stdout.write(f"metric: {result.per_week:.1f}\n")
+
+
+async def _reprefilter(settings: Settings, apply: bool) -> None:
+    prefs = load_preferences(settings.preferences_path)
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session:
+            rejected = await reprefilter(session, prefs, apply=apply)
+            reasons = dict(rejected)
+            open_apps = (
+                await session.execute(
+                    select(Application.id, Application.status, Application.job_id).where(
+                        Application.job_id.in_(reasons),
+                        Application.practice.is_(False),
+                        Application.status.not_in(
+                            [
+                                ApplicationStatus.SUBMITTED,
+                                ApplicationStatus.REJECTED,
+                                ApplicationStatus.WITHDRAWN,
+                            ]
+                        ),
+                    )
+                )
+            ).all()
+            # Nothing is saved on a dry run; the session just closes.
+            if apply:
+                await session.commit()
+    finally:
+        await engine.dispose()
+    by_kind = Counter(rejection_kind(reason) for reason in reasons.values())
+    verb = "zeroed" if apply else "would zero"
+    sys.stdout.write(f"{verb} {len(rejected)} job{'' if len(rejected) == 1 else 's'}\n")
+    for key, n in by_kind.most_common():
+        sys.stdout.write(f"  {n}  {key}\n")
+    if open_apps:
+        sys.stdout.write("applications still open on those jobs, to withdraw by hand if wanted:\n")
+        for app_id, status, job_id in open_apps:
+            sys.stdout.write(f"  {app_id}  {status.value}  job {job_id}  {reasons[job_id]}\n")
+    if not apply:
+        sys.stdout.write("dry run: nothing saved; pass --apply to save\n")
 
 
 async def _ratings_eval(settings: Settings) -> None:

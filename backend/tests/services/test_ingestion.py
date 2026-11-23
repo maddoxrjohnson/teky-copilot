@@ -1,4 +1,5 @@
 import asyncio
+import uuid
 from dataclasses import replace
 from typing import Any
 
@@ -40,6 +41,7 @@ from teky.services.ingestion import (
     MAX_SCORE_ATTEMPTS,
     IngestionReport,
     RunStatus,
+    reprefilter,
     rescore_described,
     run_ingestion,
 )
@@ -1244,3 +1246,60 @@ async def test_a_cancelled_run_is_recorded_as_failed_and_stays_cancelled(
         gmail=False,
     )
     assert again.status is RunStatus.FINISHED
+
+
+async def test_reprefilter_zeroes_scored_jobs_outside_the_us(
+    committed: async_sessionmaker[AsyncSession],
+) -> None:
+    async with committed() as session, session.begin():
+        jobs = {}
+        for location, score in (("London", 0.82), ("Austin, TX", 0.7), (None, 0.65)):
+            job = await make_job(session, f"Engineer {location}", fit_score=score)
+            job.location = location
+            jobs[location] = job.id
+        london_app = await make_application(
+            session, await session.get_one(Job, jobs["London"]), ApplicationStatus.NEEDS_HUMAN
+        )
+
+    async def run() -> list[tuple[uuid.UUID, str]]:
+        async with committed() as session, session.begin():
+            return await reprefilter(session, PREFS, apply=True)
+
+    assert await run() == [(jobs["London"], "London is outside the US")]
+    async with committed() as session:
+        scores = {
+            location: (await session.get_one(Job, job_id)).fit_score
+            for location, job_id in jobs.items()
+        }
+        events = (
+            await session.scalars(
+                select(Event).where(Event.entity_id == jobs["London"], Event.kind == "fit_scored")
+            )
+        ).all()
+        assert await session.scalar(select(func.count()).select_from(Job)) == 3
+        assert await session.get(Application, london_app.id) is not None
+    assert scores == {"London": 0.0, "Austin, TX": 0.7, None: 0.65}
+    assert [e.payload for e in events] == [{"score": 0.0, "rejected": "London is outside the US"}]
+
+    assert await run() == []
+    async with committed() as session:
+        again = await session.scalar(
+            select(func.count()).select_from(Event).where(Event.kind == "fit_scored")
+        )
+    assert again == 1
+
+
+async def test_reprefilter_dry_run_leaves_the_session_clean(
+    committed: async_sessionmaker[AsyncSession],
+) -> None:
+    async with committed() as session, session.begin():
+        london = await make_job(session, "Engineer London", fit_score=0.82)
+        london.location = "London"
+
+    async with committed() as session:
+        rejected = await reprefilter(session, PREFS, apply=False)
+        assert rejected == [(london.id, "London is outside the US")]
+        assert not session.dirty
+        assert not session.new
+    async with committed() as session:
+        assert (await session.get_one(Job, london.id)).fit_score == 0.82

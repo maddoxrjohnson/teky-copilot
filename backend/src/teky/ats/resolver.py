@@ -139,20 +139,90 @@ _CITY_ALIASES = {
 }
 _COUNTRIES = frozenset({"us", "usa", "united states", "united states of america", "america"})
 # Boards list one role once per country it hires in, and an alert from the US means the US one.
-_FOREIGN = frozenset(
-    {
-        "canada", "mexico", "brazil", "argentina", "colombia", "costa rica", "uk",
-        "united kingdom", "england", "ireland", "germany", "france", "spain", "portugal",
-        "netherlands", "poland", "romania", "india", "philippines", "singapore", "japan",
-        "australia", "israel",
-    }
-)  # fmt: skip
+# Maps each spelling to one name, so "UK" and "England" are the same country.
+_FOREIGN = {
+    "united kingdom": "united kingdom", "uk": "united kingdom", "u k": "united kingdom",
+    "england": "united kingdom", "great britain": "united kingdom", "scotland": "united kingdom",
+    "wales": "united kingdom", "northern ireland": "united kingdom",
+    "germany": "germany", "deutschland": "germany",
+    "south korea": "south korea", "korea": "south korea", "republic of korea": "south korea",
+    "uae": "united arab emirates", "united arab emirates": "united arab emirates",
+    "czechia": "czech republic", "czech republic": "czech republic", "turkiye": "turkey",
+    **{
+        name: name
+        for name in (
+            "canada", "mexico", "brazil", "argentina", "colombia", "chile", "uruguay",
+            "costa rica", "ireland", "france", "spain", "portugal", "netherlands", "belgium",
+            "luxembourg", "switzerland", "austria", "italy", "greece", "poland", "romania",
+            "bulgaria", "hungary", "ukraine", "lithuania", "latvia", "estonia", "serbia",
+            "croatia", "slovakia", "slovenia", "sweden", "norway", "denmark", "finland",
+            "iceland", "turkey", "israel", "egypt", "nigeria", "kenya", "south africa",
+            "morocco", "saudi arabia", "qatar", "india", "pakistan", "bangladesh", "sri lanka",
+            "china", "hong kong", "taiwan", "japan", "vietnam", "thailand", "indonesia",
+            "malaysia", "philippines", "singapore", "australia", "new zealand",
+        )
+    },
+}  # fmt: skip
+# Towns that are only ever abroad. Names a US town shares (Cambridge, Vancouver, Birmingham,
+# Manchester, Athens, Rome, Dublin, Melbourne, Vienna, Paris, Warsaw, Amsterdam, Hamburg, Cairo,
+# Lisbon, Milan, Delhi, Brisbane, Cologne, Stockholm, Brussels, Prague, Manila) are left out; a
+# country word still rejects them ("Dublin, Ireland") and "Paris, TX" keeps its state first.
+_FOREIGN_CITIES = {
+    **dict.fromkeys(("london", "edinburgh", "glasgow", "belfast"), "united kingdom"),
+    **dict.fromkeys(
+        ("bangalore", "bengaluru", "hyderabad", "pune", "chennai", "mumbai", "new delhi",
+         "gurgaon", "gurugram", "noida", "kolkata"), "india"),
+    **dict.fromkeys(("berlin", "munich", "frankfurt"), "germany"),
+    "lyon": "france",
+    **dict.fromkeys(("toronto", "montreal", "ottawa", "calgary"), "canada"),
+    **dict.fromkeys(("sydney",), "australia"),
+    **dict.fromkeys(("krakow", "wroclaw"), "poland"),
+    **dict.fromkeys(("madrid", "barcelona"), "spain"),
+    **dict.fromkeys(("tokyo", "osaka"), "japan"),
+    **dict.fromkeys(("shanghai", "beijing", "shenzhen"), "china"),
+    **dict.fromkeys(("mexico city", "guadalajara"), "mexico"),
+    "tel aviv": "israel", "zurich": "switzerland", "copenhagen": "denmark", "oslo": "norway",
+    "helsinki": "finland", "budapest": "hungary", "bucharest": "romania", "istanbul": "turkey",
+    "sao paulo": "brazil", "bogota": "colombia", "buenos aires": "argentina",
+    "jakarta": "indonesia", "kuala lumpur": "malaysia", "bangkok": "thailand",
+    "seoul": "south korea", "taipei": "taiwan", "dubai": "united arab emirates",
+    "lagos": "nigeria", "nairobi": "kenya", "cape town": "south africa",
+    "johannesburg": "south africa", "kyiv": "ukraine", "vilnius": "lithuania",
+}  # fmt: skip
+# Regions that only exist abroad; "Ontario" and "Alberta" are left out, US towns share them.
+_FOREIGN_REGIONS = {
+    **dict.fromkeys(("karnataka", "maharashtra", "telangana", "tamil nadu", "haryana"), "india"),
+    "quebec": "canada",
+    "british columbia": "canada",
+}
+_FOREIGN_PLACES = {**_FOREIGN_CITIES, **_FOREIGN_REGIONS}
+# Written after the town ("Toronto, ON"); none is a US state code, but "ON-SITE" is a word, so
+# the code must be a whole piece: capitals, then a comma, a bracket, a spaced dash, a postal
+# code or the end.
+_PROVINCE = re.compile(
+    r",\s*(?:ON|BC|QC|AB|MB|NS|NB|NL|PE|SK|YT|NT|NU)"
+    r"(?=\s*$|\s*,|\s*\)|\s*\(|\s+-|\s*[A-Z]\d[A-Z]\s?\d[A-Z]\d)"
+)
+# Workday writes the country as a code ("GB-LND-London"). Only there: "IN", "CA" and "DE" are
+# US states everywhere else.
+_ISO_COUNTRIES = {
+    "gb": "united kingdom", "ie": "ireland", "de": "germany", "fr": "france", "es": "spain",
+    "pt": "portugal", "nl": "netherlands", "be": "belgium", "ch": "switzerland",
+    "at": "austria", "it": "italy", "se": "sweden", "no": "norway", "dk": "denmark",
+    "fi": "finland", "pl": "poland", "ro": "romania", "cz": "czech republic",
+    "hu": "hungary", "tr": "turkey", "il": "israel", "in": "india", "cn": "china",
+    "jp": "japan", "kr": "south korea", "sg": "singapore", "my": "malaysia", "ph": "philippines",
+    "id": "indonesia", "th": "thailand", "vn": "vietnam", "tw": "taiwan", "hk": "hong kong",
+    "au": "australia", "nz": "new zealand", "ca": "canada", "mx": "mexico", "br": "brazil",
+    "ar": "argentina", "co": "colombia", "cl": "chile", "ae": "united arab emirates",
+    "sa": "saudi arabia", "za": "south africa", "eg": "egypt", "ng": "nigeria", "ke": "kenya",
+}  # fmt: skip
 _ZIP = re.compile(r"\b\d{5}(?:\s\d{4})?\b")
 # LinkedIn's "Greater Richmond Region" is the metro area around the city.
 _METRO = re.compile(r"^greater (.+?)(?: (?:metropolitan|metro|region|area))*$")
 _REMOTE = re.compile(r"\b(remote|anywhere|work from home)\b", re.IGNORECASE)
 _ALTERNATIVES = re.compile(r";|\||\s/\s|\bor\b|\n")
-_WORKDAY_LOCATION = re.compile(r"^([A-Z]{2})-([A-Z]{2})-(.+)$")
+_WORKDAY_LOCATION = re.compile(r"^([A-Z]{2})-([A-Z]{2,3})-(.+)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -341,15 +411,16 @@ def _places(location: str | None, workplace: Workplace) -> list[_Place]:
 
 def _place(text: str) -> _Place | None:
     text = text.strip()
+    iso_country = False
     if workday := _WORKDAY_LOCATION.match(text):
         country, state, town = workday.groups()
-        text = f"{town}, {state}, {country}"
+        text = f"{town}, {state}, {_ISO_COUNTRIES.get(country.lower(), country)}"
+        iso_country = True
     remote = bool(_REMOTE.search(text))
     # "Remote US" and "Remote - Canada" put the country in the same piece as the word remote.
     parts = [normalize_text(_REMOTE.sub(" ", p)) for p in re.split(r"[,()\-\u2013]", text)]
-    country = "us" if any(p in _COUNTRIES for p in parts) else None
-    named = frozenset({"us"} if country else set()) | {p for p in parts if p in _FOREIGN}
-    country = next((p for p in parts if p in _FOREIGN), country)
+    us_named = any(p in _COUNTRIES for p in parts)
+    abroad = [_FOREIGN[p] for p in parts if p in _FOREIGN]
     parts = [p for p in parts if p and p not in _COUNTRIES and p not in _FOREIGN]
 
     parts = [_METRO.sub(r"\1", _ZIP.sub("", p)).strip() for p in parts]
@@ -359,9 +430,34 @@ def _place(text: str) -> _Place | None:
     # "Washington, DC" both could be one.
     states = [i for i, p in enumerate(parts) if _state(p)]
     region = _state(parts.pop(states[-1])) if states else None
-    city = _CITY_ALIASES.get(parts[0], parts[0]) if parts else None
+    # The first part is the city ("Richmond (Innsbrook), VA"), unless it is a foreign town in an
+    # office list ("London, UK, Austin, TX"): then it is the part just before the US state.
+    city_at = (
+        states[-1] - 1
+        if states and states[-1] > 0 and _CITY_ALIASES.get(parts[0], parts[0]) in _FOREIGN_PLACES
+        else 0
+    )
+    # A US state beats a province or country word in the same piece ("Columbus, OH, ON-SITE",
+    # "Mexico, MO"), except in Workday's code form, whose ISO country is exact.
+    state_wins = region is not None and not iso_country
+    if _PROVINCE.search(text) and not state_wins:
+        abroad.append("canada")
+    named = frozenset({"us"} if us_named or state_wins else set()) | set(abroad)
+    country = "us" if us_named else None
+    if state_wins:
+        named = frozenset({"us"})
+        country = "us"
+    elif abroad:
+        country = abroad[0]
+    city = _CITY_ALIASES.get(parts[city_at], parts[city_at]) if parts else None
     if region and country is None:
         country = "us"
+    elif country is None and parts:
+        # Only when every part is abroad: "London, San Francisco" may be two US-bound towns.
+        abroad_towns = [_FOREIGN_PLACES.get(_CITY_ALIASES.get(p, p)) for p in parts]
+        if all(abroad_towns):
+            country = abroad_towns[0]
+            named = frozenset(t for t in abroad_towns if t)
     if city is None and region is None and not remote and country is None:
         return None
     if country and not named:

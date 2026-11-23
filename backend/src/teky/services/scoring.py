@@ -102,17 +102,18 @@ def _applying(keywords: list[str], *, internship: bool) -> list[str]:
 
 def _location_rejection(prefs: Preferences, job: Job) -> str | None:
     remote, _ = location_agreement("Remote", Workplace.REMOTE, job.location, job.workplace)
+    named = countries(job.location, job.workplace)
+    wanted = {"us"} | {c for place in prefs.locations for c in countries(place, Workplace.UNKNOWN)}
     if remote == 1.0:
         if not prefs.remote_ok:
             return "remote, and remote work is off"
         # Remote work usually has to be done from the country the role is in.
-        named = countries(job.location, job.workplace)
-        if None in named or "us" in named:
-            return None
-        wanted = {c for place in prefs.locations for c in countries(place, Workplace.UNKNOWN)}
-        if named & wanted:
+        if None in named or "us" in named or named & wanted:
             return None
         return f"remote, but based in {sorted(c for c in named if c)[0]}"
+    # Only when every place it names is abroad; a list with the US or a country-less place stays.
+    if named and None not in named and not named & wanted:
+        return f"{job.location} is outside the US"
     if not prefs.locations:
         return None
     best = max(
@@ -120,6 +121,22 @@ def _location_rejection(prefs: Preferences, job: Job) -> str | None:
         for place in prefs.locations
     )
     return None if best >= LOCATION_PASS else f"{job.location} is not in the preferred locations"
+
+
+def rejection_kind(reason: str) -> str:
+    """The rule behind a prefilter reason, for counting rejections without the place or word."""
+    if reason.endswith(" is outside the US"):
+        return "outside the US"
+    if reason.endswith(" is not in the preferred locations"):
+        return "not in the preferred locations"
+    if reason.startswith("remote, but based in "):
+        return "remote, but based abroad"
+    if reason.startswith("remote, and remote work is off"):
+        return "remote work is off"
+    for kind in ("title mentions", "posting mentions"):
+        if reason.startswith(kind):
+            return kind
+    return reason
 
 
 def describe_preferences(prefs: Preferences) -> str:

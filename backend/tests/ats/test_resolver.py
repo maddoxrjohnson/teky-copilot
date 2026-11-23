@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from teky.ats import AtsJob, resolve
-from teky.ats.resolver import location_agreement, title_similarity
+from teky.ats.resolver import countries, location_agreement, title_similarity
 from teky.domain.enums import AtsProvider, JobSource, Workplace
 from tests.factories import posting
 
@@ -310,6 +310,116 @@ def test_location_agreement(
     a: str | None, wa: Workplace, b: str | None, wb: Workplace, expected: float
 ) -> None:
     assert location_agreement(a, wa, b, wb)[0] == expected
+
+
+def test_countries_knows_foreign_cities_without_a_country() -> None:
+    assert countries("London", Workplace.UNKNOWN) == {"united kingdom"}
+    assert countries("Cambridge, MA", Workplace.UNKNOWN) == {"us"}
+    assert countries("Vancouver", Workplace.UNKNOWN) == {None}
+    assert countries("GB-LND-London", Workplace.UNKNOWN) == {"united kingdom"}
+    assert countries("Toronto, ON", Workplace.UNKNOWN) == {"canada"}
+    assert countries("Austin, IN", Workplace.UNKNOWN) == {"us"}
+    assert countries("Remote - UK", Workplace.UNKNOWN) == {"united kingdom"}
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("Columbus, OH, ON-SITE", {"us"}),
+        ("Portland, OR, ON", {"us"}),
+        ("Mexico, MO", {"us"}),
+        ("Poland, OH", {"us"}),
+        ("Toronto, ON", {"canada"}),
+        ("London, ON", {"canada"}),
+        ("IN-TN-Chennai", {"india"}),
+        ("AU-WA-Perth", {"australia"}),
+    ],
+)
+def test_countries_lets_a_us_state_win_over_a_province_or_country_word(
+    location: str, expected: set[str | None]
+) -> None:
+    assert countries(location, Workplace.UNKNOWN) == expected
+
+
+def test_countries_keeps_the_us_when_a_state_sits_beside_a_foreign_country() -> None:
+    assert "us" in countries("London, UK, Austin, TX", Workplace.UNKNOWN)
+
+
+def test_countries_office_list_is_abroad_only_when_every_part_is() -> None:
+    assert countries("London, San Francisco", Workplace.UNKNOWN) == {None}
+    assert countries("London, Berlin", Workplace.UNKNOWN) == {"united kingdom", "germany"}
+    assert countries("London, Dublin", Workplace.UNKNOWN) == {None}
+    assert countries("Bengaluru, Karnataka", Workplace.UNKNOWN) == {"india"}
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("Seattle, ON-SITE", {None}),
+        ("San Francisco, ON SITE", {None}),
+        ("Columbus, OH, ON-SITE", {"us"}),
+        ("Toronto, ON", {"canada"}),
+        ("Toronto, ON, Canada", {"canada"}),
+        ("London, ON", {"canada"}),
+        ("Toronto, ON M5V 2T6", {"canada"}),
+        ("Toronto, ON - Remote", {"canada"}),
+        ("Toronto, ON (Hybrid)", {"canada"}),
+        ("Toronto, ON - Hybrid", {"canada"}),
+    ],
+)
+def test_countries_on_site_is_not_a_province(location: str, expected: set[str | None]) -> None:
+    assert countries(location, Workplace.UNKNOWN) == expected
+
+
+def test_countries_city_is_the_one_beside_the_us_state() -> None:
+    office_list = "London, UK, Austin, TX"
+    assert "us" in countries(office_list, Workplace.UNKNOWN)
+    assert (
+        location_agreement("Austin, TX", Workplace.UNKNOWN, office_list, Workplace.UNKNOWN)[0]
+        == 1.0
+    )
+
+
+@pytest.mark.parametrize(
+    ("location", "preferred"),
+    [
+        ("US-VA-Richmond-Innsbrook", "Richmond, VA"),
+        ("Richmond (Innsbrook), VA", "Richmond, VA"),
+        ("San Francisco (HQ), CA", "San Francisco, CA"),
+        ("US-CA-San Francisco-Downtown", "San Francisco, CA"),
+        ("New York (Manhattan), NY", "New York, NY"),
+    ],
+)
+def test_location_agreement_keeps_the_first_city_before_a_qualifier(
+    location: str, preferred: str
+) -> None:
+    assert location_agreement(preferred, Workplace.UNKNOWN, location, Workplace.UNKNOWN)[0] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("Dublin", {None}),
+        ("Melbourne", {None}),
+        ("Vienna", {None}),
+        ("Paris", {None}),
+        ("Dublin, OH", {"us"}),
+        ("Melbourne, FL", {"us"}),
+        ("Dublin, Ireland", {"ireland"}),
+        ("Melbourne, Australia", {"australia"}),
+        ("Vienna, Austria", {"austria"}),
+        ("Paris, France", {"france"}),
+        ("London", {"united kingdom"}),
+    ],
+)
+def test_countries_town_shared_with_a_us_town_needs_a_country_word(
+    location: str, expected: set[str | None]
+) -> None:
+    assert countries(location, Workplace.UNKNOWN) == expected
+
+
+def test_countries_fallback_names_every_country() -> None:
+    assert countries("London, Berlin", Workplace.UNKNOWN) == {"united kingdom", "germany"}
 
 
 def seen(title: str, apply_url: str) -> Any:

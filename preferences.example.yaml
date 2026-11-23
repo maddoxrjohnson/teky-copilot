@@ -31,7 +31,7 @@ excluded_keywords:
     - 5+ years
     - 7+ years
 
-# Where you'd work in person, most wanted first. Leave empty to accept any location.
+# Where you'd work in person, most wanted first. Leave empty to accept any US location.
 locations:
   - New York, NY
   - Austin, TX

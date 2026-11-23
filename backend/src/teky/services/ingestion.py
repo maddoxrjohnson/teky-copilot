@@ -183,6 +183,27 @@ async def run_ingestion(
     return report
 
 
+def reject_job(session: AsyncSession, job: Job, reason: str) -> None:
+    # The Rate page, the review queue and the source report all key on this event.
+    job.fit_score = 0.0
+    job.fit_provisional = False
+    record_event(session, EntityType.JOB, job.id, "fit_scored", {"score": 0.0, "rejected": reason})
+
+
+async def reprefilter(
+    session: AsyncSession, prefs: Preferences, *, apply: bool
+) -> list[tuple[uuid.UUID, str]]:
+    """The scored jobs the prefilter would now reject, zeroed only when `apply`; none deleted."""
+    jobs = await session.scalars(select(Job).where(Job.fit_score > 0).options(*JOB_WITH_SOURCES))
+    rejected = []
+    for job in jobs.all():
+        if reason := prefilter(prefs, job, internship=internship(job)):
+            rejected.append((job.id, reason))
+            if apply:
+                reject_job(session, job, reason)
+    return rejected
+
+
 async def rescore_described(
     sessionmaker: async_sessionmaker[AsyncSession],
     job_id: uuid.UUID,
@@ -389,15 +410,7 @@ class _Run:
             if relinked_only and outcome is not Linked.LINKED:
                 return
             if rejection is not None:
-                job.fit_score = 0.0
-                job.fit_provisional = False
-                record_event(
-                    session,
-                    EntityType.JOB,
-                    job.id,
-                    "fit_scored",
-                    {"score": 0.0, "rejected": rejection},
-                )
+                reject_job(session, job, rejection)
                 self.counts.prefiltered += 1
                 return
             if previous is None and job.ats_job_id is None:
