@@ -30,7 +30,10 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-ACTIONS = ("fix-main", "fix-failure", "reland", "recheck", "flake", "pause", "resume", "new")
+ACTIONS = (
+    "fix-main", "fix-failure", "reland", "recheck", "flake", "pause", "resume", "new", "dependabot",
+    "ask", "close-pr",
+)  # fmt: skip
 KEYS = {
     "ts", "action", "item", "land", "land_pid", "main_run_id", "recheck_ids", "metric_before",
     "metric_after", "tokens", "agents", "sha", "tier", "outcome", "why", "land_log", "land_exit",

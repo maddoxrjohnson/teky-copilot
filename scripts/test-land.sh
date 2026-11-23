@@ -445,11 +445,27 @@ lanes=$tmp/lanes
 mkdir -p "$lanes"
 status_base='{"ok": true, "failures": [], "resolved": [], "interrupted": [], "running": [], "not_landed": [],
   "main": {"state": "green", "failing_tests": []}, "flaky": []}'
+# The open Dependabot PRs lane-next sees instead of asking gh; prs_file="" makes it ask (the stub).
+prs_file=$tmp/prs.json
+echo '[]' >"$prs_file"
+# prs "number|headRefName|createdAt[|headRefOid]"...: those PRs, the oid "a" * 40 unless given
+prs() {
+  python3 -c '
+import json, sys
+out = []
+for a in sys.argv[2:]:
+    n, head, created, *oid = a.split("|")
+    out.append({"number": int(n), "title": f"Bump {n}", "headRefName": head, "createdAt": created,
+                "headRefOid": oid[0] if oid else "a" * 40, "url": f"https://gh.invalid/pull/{n}"})
+json.dump(out, open(sys.argv[1], "w"))
+' "$prs_file" "$@"
+}
 # routes <status overrides> <lane or -> <action> [python check on d, i=d["inputs"]]
 routes() {
   python3 -c 'import json, sys; b = json.loads(sys.argv[1]); b.update(json.loads(sys.argv[2])); print(json.dumps(b))' \
     "$status_base" "$1" >"$tmp/status.json"
-  "$src/scripts/lane-next.py" --status "$tmp/status.json" --lanes "$lanes" >"$tmp/out" 2>&1 || fail "lane-next exited $?"
+  "$src/scripts/lane-next.py" --status "$tmp/status.json" --lanes "$lanes" ${prs_file:+--prs "$prs_file"} \
+    >"$tmp/out" 2>"$tmp/route.err" || fail "lane-next exited $?: $(cat "$tmp/route.err")"
   python3 -c '
 import json, sys
 d = json.load(open(sys.argv[1])); i = d["inputs"]
@@ -640,6 +656,98 @@ ledger access '{"ts": "3", "action": "recheck", "metric_before": 0.2, "metric_af
 routes '{}' access new
 reset_lanes
 
+auto=dependabot/uv/backend/minor-and-patch-cad336ca35
+auto2=dependabot/github_actions/minor-and-patch-0f1e2d
+major=dependabot/npm_and_yarn/extension/eslint-10.15.0
+docker=dependabot/docker/backend/minor-and-patch-python
+a12=aaaaaaaaaaaa
+echo "lane-next: an open grouped minor/patch Dependabot PR is the deps lane's, landed from its worktree"
+ledger access '{"ts": "2026-11-21T01:00:00Z", "action": "new", "land": null}'
+prs "3|$auto|2026-11-20T00:00:00Z"
+routes '{}' deps dependabot 'assert i["pr"] == 3 and i["item"] == "#3@'$a12'" and i["head"] == "'$auto'" and i["head_oid"] == "a" * 40 and i["title"] == "Bump 3" and i["url"].endswith("/3") and i["worktree"] == ".claude/worktrees/deps" and i["branch"] == "lane/deps", i'
+echo "lane-next: the oldest eligible PR goes first, and deps round-robins with the other lanes"
+prs "5|$auto|2026-11-21T00:00:00Z" "3|$auto2|2026-11-20T00:00:00Z"
+routes '{}' deps dependabot 'assert i["pr"] == 3, i'
+ledger deps '{"ts": "2026-11-21T02:00:00Z", "action": "dependabot", "item": "#3@'$a12'", "land": null, "outcome": "conflict"}'
+routes '{}' access new
+ledger access '{"ts": "2026-11-21T03:00:00Z", "action": "new", "land": null}'
+routes '{}' deps dependabot 'assert i["pr"] == 5, i'
+echo "lane-next: a PR a cycle took isn't handed out again, until Dependabot pushes it anew"
+prs "3|$auto2|2026-11-20T00:00:00Z"
+routes '{}' access new
+prs "3|$auto2|2026-11-20T00:00:00Z|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+routes '{}' deps dependabot 'assert i["item"] == "#3@bbbbbbbbbbbb", i'
+reset_lanes
+
+echo "lane-next: majors and runtime bumps need Maddox's OK, all asked at once, once"
+ledger access '{"ts": "2026-11-21T01:00:00Z", "action": "new", "land": null}'
+prs "1|$major|2026-11-19T00:00:00Z" "2|$docker|2026-11-19T01:00:00Z" "3|$auto|2026-11-20T00:00:00Z"
+routes '{}' deps ask 'assert [p["pr"] for p in i["prs"]] == [1, 2] and i["prs"][0]["item"] == "#1@'$a12'" and i["prs"][1]["head"] == "'$docker'" and "url" in i["prs"][0] and "title" in i["prs"][0], i'
+ledger deps '{"ts": "2026-11-21T00:00:00Z", "action": "ask", "item": "#1@'$a12'"}' '{"ts": "2026-11-21T00:00:00Z", "action": "ask", "item": "#2@'$a12'"}'
+routes '{}' deps dependabot 'assert i["pr"] == 3, i'
+prs "1|$major|2026-11-19T00:00:00Z" "2|$docker|2026-11-19T01:00:00Z"
+routes '{}' access new
+echo "lane-next: a major in deps-queue.md is approved"
+printf -- '- [x] #1\n- #2\n' >"$lanes/deps-queue.md"
+routes '{}' deps dependabot 'assert i["pr"] == 2, i'
+echo "lane-next: a major Dependabot pushes again isn't asked again"
+prs "1|$major|2026-11-19T00:00:00Z|cccccccccccccccccccccccccccccccccccccccc"
+rm "$lanes/deps-queue.md"
+routes '{}' access new
+reset_lanes
+
+echo "lane-next: a deps land that went in closes its PR, once"
+ledger access '{"ts": "2026-11-21T03:00:00Z", "action": "new", "land": null}'
+prs "3|$auto|2026-11-20T00:00:00Z"
+ledger deps '{"ts": "2026-11-21T02:00:00Z", "action": "dependabot", "item": "#3@'$a12'", "land": "started", "sha": "s"}'
+routes '{}' deps close-pr 'assert i["pr"] == 3 and i["item"] == "#3@'$a12'" and i["title"] == "Bump 3", i'
+routes '{"running": [{"branch": "lane/deps", "sha": "s"}]}' access new
+routes "$(fail_on lane/deps tests tests/test_x.py::t 'new in abc')" deps pause
+prs
+routes '{}' access new
+prs "3|$auto|2026-11-20T00:00:00Z"
+ledger deps '{"ts": "2026-11-21T02:00:00Z", "action": "dependabot", "item": "#3@'$a12'", "land": "started", "sha": "s"}' \
+  '{"ts": "2026-11-21T02:30:00Z", "action": "close-pr", "item": "#3@'$a12'"}'
+routes '{}' access new
+echo "lane-next: a PR pushed again after its land isn't closed under the old item, but landed anew"
+ledger deps '{"ts": "2026-11-21T02:00:00Z", "action": "dependabot", "item": "#3@'$a12'", "land": "started", "sha": "s"}'
+prs "3|$auto|2026-11-20T00:00:00Z|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+ledger access '{"ts": "2026-11-21T03:00:00Z", "action": "new", "land": null}'
+routes '{}' deps dependabot 'assert i["item"] == "#3@bbbbbbbbbbbb", i'
+echo "lane-next: a deps PR that went in through a reland is closed too"
+prs "3|$auto|2026-11-20T00:00:00Z"
+ledger deps '{"ts": "2026-11-21T02:00:00Z", "action": "dependabot", "item": "#3@'$a12'", "land": "started", "sha": "s"}' \
+  '{"ts": "2026-11-21T02:20:00Z", "action": "reland", "item": "runner-down:", "land": "started", "sha": "s"}'
+routes '{}' deps close-pr 'assert i["item"] == "#3@'$a12'", i'
+ledger deps '{"ts": "2026-11-21T02:00:00Z", "action": "dependabot", "item": "#3@'$a12'", "land": "started", "sha": "s"}' \
+  '{"ts": "2026-11-21T02:20:00Z", "action": "reland", "item": "runner-down:", "land": "started", "sha": "s"}' \
+  '{"ts": "2026-11-21T02:40:00Z", "action": "close-pr", "item": "#3@'$a12'", "outcome": "close_failed"}'
+routes '{}' access new
+reset_lanes
+
+echo "lane-next: a deps land failing on its change goes to Maddox, CI trouble lands again"
+routes "$(fail_on lane/deps tests tests/test_x.py::t 'new in abc')" deps pause 'assert "Dependabot" in d["why"], d'
+routes "$(fail_on lane/deps runner-down '' '')" deps reland
+routes "$(fail_on lane/deps tests tests/test_x.py::t 'also failing on main (not this change)')" deps reland
+echo "lane-next: main red and flakes never fall to deps as the last lander"
+ledger deps '{"ts": "2026-11-21T03:00:00Z", "action": "dependabot", "item": "#3@'$a12'", "land": "started"}'
+ledger access '{"ts": "2026-11-21T02:00:00Z", "action": "new", "land": "started"}' '{"ts": "2026-11-21T02:10:00Z", "action": "recheck"}'
+routes '{"main": {"state": "red", "failing_tests": ["tests/test_config.py::test_y"]}}' access fix-main
+routes '{"flaky": [{"test": "tests/test_config.py::t", "count": 2}]}' access flake
+prs
+reset_lanes
+
+echo "lane-next: when gh can't list the PRs there are none, and routing goes on"
+echo 'not json' >"$prs_file"
+routes '{}' access new
+grep -q "lane-next:" "$tmp/route.err" || fail "no word about the PR list: $(cat "$tmp/route.err")"
+: >"$STUB_LOG"
+prs_file="" routes '{}' access new
+grep -q "^gh pr list --author app/dependabot --state open" "$STUB_LOG" || fail "didn't ask gh: $(cat "$STUB_LOG")"
+grep -q "lane-next:" "$tmp/route.err" || fail "no word about gh's answer"
+prs
+reset_lanes
+
 # The lane loop's ledger writer (scripts/lane-ledger.py): what each cycle leaves for lane-next.
 ll() { TEKY_LANE_GRACE_S=0.5 "$src/scripts/lane-ledger.py" --lanes "$lanes" "$@"; }
 last_line() { tail -n 1 "$lanes/$1.jsonl"; }
@@ -668,6 +776,12 @@ ll append access '[1]' 2>/dev/null && fail "not an object"
 ll append access '{"action": "new", "land": "started", "land_pid": 1}' || fail "append keeps what it's given"
 ll land access /nowhere "$tmp/l.log" '{"action": "new", "land_pid": 5}' 2>/dev/null && fail "land took a land_pid"
 [[ $(wc -l <"$lanes/access.jsonl") == 1 ]] || fail "refused lines were written"
+reset_lanes
+
+echo "lane-ledger: the deps lane's lines"
+for a in dependabot ask close-pr; do
+  ll append deps '{"action": "'$a'", "item": "#3@aaaaaaaaaaaa", "land": null}' || fail "$a refused"
+done
 reset_lanes
 
 echo "lane-ledger: land starts land.sh detached from the lane's worktree and records its pid"

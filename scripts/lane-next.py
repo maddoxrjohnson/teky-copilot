@@ -12,18 +12,24 @@ Stdlib only, like land-status.py. Prints one JSON object {lane, action, why, inp
   pause         two failed fixes for one failure, or the metric flat for two cycles: write it to
                 .notes/refine/decisions.md, tell Maddox, append a "pause" line to the lane's ledger
   new           new work; round-robin over the lanes that have some
+  dependabot    lane deps' new work: land one open Dependabot PR through land-dependabot.sh
+  close-pr      a deps land went in: confirm it is on main, then close its PR
+  ask           Dependabot PRs that need Maddox's OK: ask him once, in decisions.md
   idle          nothing to do
 
-usage: scripts/lane-next.py [--status FILE] [--lanes DIR]
+usage: scripts/lane-next.py [--status FILE] [--lanes DIR] [--prs FILE]
   --status FILE   scripts/land-status.sh --json output (default: run it)
   --lanes DIR     the lane ledgers (default: .notes/lanes)
+  --prs FILE      the open Dependabot PRs as gh pr list --json prints them, - for stdin (default:
+                  ask gh; when that fails there are none)
 
 A lane's ledger is DIR/<lane>.jsonl, one JSON object per cycle that ran, oldest first (wait and
 idle run nothing and get no line):
   ts             "2026-11-21T07:00:00Z", when the cycle ended
   action         the action it ran, or "pause" / "resume" (a paused lane gets nothing until resume)
-  item           what it worked on: the queue item for new, the test for flake, and for fix-main,
-                 fix-failure and reland the inputs' failure key
+  item           what it worked on: the queue item for new, the test for flake, "#N@<oid>" (the
+                 PR and the first 12 of its head oid) for dependabot, ask and close-pr, and for
+                 fix-main, fix-failure and reland the inputs' failure key
   land           "started" when it started a land, else null
   land_pid       that land.sh's pid: the lane counts as landing while it lives, since land.sh
                  writes nothing to the land ledger while it waits for the push lock
@@ -36,6 +42,11 @@ Only the lanes in LANES and lanes with a ledger file are the loop's; other lane/
 people's. Lanes S and C only get new work from the items ("- ...") in DIR/<lane>-queue.md; lane A
 always has some (the cycle picks from the practice report). An item a new cycle already took
 isn't handed out again; the cycle ticks it ("- [x]") when it is done.
+
+Lane deps works the open Dependabot PRs, oldest first, one per cycle. It lands grouped minor and
+patch PRs (a minor-and-patch-* branch, not under dependabot/docker/) by itself; any other PR waits
+until DIR/deps-queue.md has an item "- #N" for it. A PR Dependabot pushes again is a new item. Deps
+never gets fix-main or fix-failure, and a red main or a flake never falls to it as the last lander.
 """
 
 import json
@@ -49,7 +60,8 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-LANES = ("access", "sources", "scoring")
+DEPS = "deps"
+LANES = ("access", "sources", "scoring", DEPS)
 ALWAYS_WORK = {"access"}
 MAX_ATTEMPTS = 2
 FLAT_CYCLES = 2
@@ -236,6 +248,8 @@ def metric_flat(ledger: list[Entry]) -> bool:
 def last_lander(ledgers: dict[str, list[Entry]]) -> str | None:
     best, when = None, ""
     for lane, ledger in ledgers.items():
+        if lane == DEPS:
+            continue
         for line in ledger:
             ts = str(line.get("ts") or "")
             if line.get("land") == "started" and ts > when:
@@ -258,6 +272,7 @@ class Lanes:
     interrupted: dict[str, Entry]
     running: dict[str, Entry]
     not_landed: dict[str, Entry]
+    prs: list[Entry]
 
     @property
     def open(self) -> list[str]:
@@ -357,6 +372,9 @@ def failed_land(c: Lanes) -> Entry | None:
             action, why = "reland", "its failing tests failed on main too, and main isn't red now"
         elif f.get("reason") in RETRY_REASONS:
             action, why = "reland", f"its land failed with {f.get('reason')}, not on the change"
+        elif lane == DEPS:
+            why = f"Dependabot PR's land failed: {f.get('reason') or '?'}; Maddox decides"
+            return out(lane, "pause", why, failure=key)
         else:
             action, why = "fix-failure", f"its land failed: {f.get('reason') or '?'}"
         tried = attempts(c.ledger[lane], key)
@@ -476,21 +494,98 @@ def flake(c: Lanes) -> Entry | None:
     return None
 
 
+def auto_lands(head: str) -> bool:
+    return not head.startswith("dependabot/docker/") and head.rsplit("/", 1)[-1].startswith(
+        "minor-and-patch-"
+    )
+
+
+def approved(c: Lanes, pr: Entry) -> bool:
+    return any(i.split()[:1] == [f"#{pr['pr']}"] for i in c.queues.get(DEPS) or [])
+
+
+def deps_items(c: Lanes, action: str) -> set[Any]:
+    return {line.get("item") for line in c.ledger.get(DEPS, []) if line.get("action") == action}
+
+
+def deps_close(c: Lanes) -> Entry | None:
+    if DEPS not in c.open or DEPS in c.running:
+        return None
+    if any(DEPS in s for s in (c.failures, c.interrupted, c.not_landed)):
+        return None
+    # The last land is the PR's own line, or a reland of the PR line before it.
+    started = [line for line in c.ledger[DEPS] if line.get("land") == "started"]
+    while started and started[-1].get("action") == "reland":
+        started.pop()
+    if not started or started[-1].get("action") != "dependabot":
+        return None
+    item = started[-1].get("item")
+    # By the whole item: a PR pushed again since is new work, landed or found on main anew.
+    pr = next((p for p in c.prs if p["item"] == item), None)
+    if pr is None or item in deps_items(c, "close-pr"):
+        return None
+    why = f"PR #{pr['pr']}'s land went in; confirm it is on main and close the PR"
+    return out(DEPS, "close-pr", why, pr=pr["pr"], item=item, title=pr["title"])
+
+
+def deps_ask(c: Lanes) -> Entry | None:
+    if DEPS not in c.open:
+        return None
+    # By number: a pending major rebased after another PR landed is the same question.
+    asked = {str(i).split("@")[0] for i in deps_items(c, "ask")}
+    ask = [
+        {k: p[k] for k in ("pr", "title", "head", "url", "item")}
+        for p in c.prs
+        if not auto_lands(p["head"]) and not approved(c, p) and f"#{p['pr']}" not in asked
+    ]
+    if not ask:
+        return None
+    why = f"{len(ask)} Dependabot PR(s) need Maddox's OK (major or runtime bumps)"
+    return out(DEPS, "ask", why, prs=ask)
+
+
+def dependabot(c: Lanes) -> Entry | None:
+    taken = deps_items(c, "dependabot")
+    prs = [p for p in c.prs if (auto_lands(p["head"]) or approved(c, p)) and p["item"] not in taken]
+    if not prs:
+        return None
+    pr = prs[0]
+    return out(
+        DEPS,
+        "dependabot",
+        f"round-robin: its turn, the oldest Dependabot PR it may land (#{pr['pr']})",
+        item=pr["item"],
+        pr=pr["pr"],
+        title=pr["title"],
+        head=pr["head"],
+        head_oid=pr["head_oid"],
+        url=pr["url"],
+        worktree=f".claude/worktrees/{DEPS}",
+        branch=f"lane/{DEPS}",
+    )
+
+
 def new_work(c: Lanes) -> Entry | None:
     candidates = []
     for lane in c.open:
+        if lane in c.running:
+            continue
+        if lane == DEPS:
+            if decision := dependabot(c):
+                candidates.append((last_cycle_ts(c.ledger[lane]), c.lanes.index(lane), decision))
+            continue
         taken = {line.get("item") for line in c.ledger[lane] if line.get("action") == "new"}
         items = [i for i in c.queues.get(lane) or [] if i not in taken]
-        if lane in c.running or (lane not in ALWAYS_WORK and not items):
+        if lane not in ALWAYS_WORK and not items:
             continue
         if metric_flat(c.ledger[lane]):
             why = f"its metric didn't rise in the last {FLAT_CYCLES} cycles, so it goes to Maddox"
             return out(lane, "pause", why)
-        candidates.append((last_cycle_ts(c.ledger[lane]), c.lanes.index(lane), lane, items))
+        decision = out(lane, "new", "round-robin: its turn", item=items[0] if items else None)
+        candidates.append((last_cycle_ts(c.ledger[lane]), c.lanes.index(lane), decision))
     if not candidates:
         return None
-    _, _, lane, items = min(candidates)
-    return out(lane, "new", "round-robin: its turn", item=items[0] if items else None)
+    return min(candidates, key=lambda x: (x[0], x[1]))[2]
 
 
 def nothing(c: Lanes) -> Entry:
@@ -501,10 +596,48 @@ def nothing(c: Lanes) -> Entry:
     return out(None, "idle", f"no lane has work{held}")
 
 
-RULES = (main_red, failed_land, interrupted_land, unlanded, recheck, flake, new_work)
+RULES = (
+    main_red,
+    failed_land,
+    interrupted_land,
+    unlanded,
+    recheck,
+    flake,
+    deps_close,
+    deps_ask,
+    new_work,
+)
 
 
-def decide(status: Entry, ledgers: dict[str, list[Entry]], queues: dict[str, list[str]]) -> Entry:
+# gh's PRs as the deps lane uses them, oldest first; anything malformed is left out.
+def dependabot_prs(raw: Any) -> list[Entry]:
+    prs = []
+    for p in raw if isinstance(raw, list) else []:
+        if not isinstance(p, dict):
+            continue
+        n, head, oid = p.get("number"), p.get("headRefName"), p.get("headRefOid")
+        if not (isinstance(n, int) and isinstance(head, str) and isinstance(oid, str) and oid):
+            continue
+        prs.append(
+            {
+                "pr": n,
+                "title": str(p.get("title") or ""),
+                "head": head,
+                "head_oid": oid,
+                "url": str(p.get("url") or ""),
+                "created": str(p.get("createdAt") or ""),
+                "item": f"#{n}@{oid[:12]}",
+            }
+        )
+    return sorted(prs, key=lambda p: (p["created"], p["pr"]))
+
+
+def decide(
+    status: Entry,
+    ledgers: dict[str, list[Entry]],
+    queues: dict[str, list[str]],
+    prs: Any = None,
+) -> Entry:
     def by_lane(section: str) -> dict[str, Entry]:
         found: dict[str, Entry] = {}
         for entry in status.get(section) or []:
@@ -527,7 +660,7 @@ def decide(status: Entry, ledgers: dict[str, list[Entry]], queues: dict[str, lis
         for lane in set(sections[name]) & set(sections["running"]):
             del sections[name][lane]
     held = {lane for lane in lanes if paused(ledger[lane])}
-    c = Lanes(status, lanes, ledger, queues, held, **sections)
+    c = Lanes(status, lanes, ledger, queues, held, **sections, prs=dependabot_prs(prs))
     for rule in RULES:
         if (decision := rule(c)) is not None:
             return decision
@@ -549,16 +682,46 @@ def load_status(path: str | None) -> Entry:
     return status
 
 
+GH_PRS = [
+    "gh", "pr", "list", "--author", "app/dependabot", "--state", "open",
+    "--json", "number,title,headRefName,headRefOid,createdAt,url", "--limit", "50",
+]  # fmt: skip
+
+
+# No PR list is no deps work, not a stop: the other lanes go on.
+def load_prs(path: str | None) -> Any:
+    try:
+        if path:
+            text = sys.stdin.read() if path == "-" else Path(path).read_text()
+        else:
+            r = subprocess.run(
+                GH_PRS, cwd=HERE.parent, check=True, capture_output=True, text=True, timeout=60
+            )
+            text = r.stdout
+        prs = json.loads(text)
+        if not isinstance(prs, list):
+            raise ValueError("not a list")
+        return prs
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        print(f"lane-next: no Dependabot PRs, couldn't list them: {e}", file=sys.stderr)
+        return []
+
+
 def main(argv: list[str]) -> int:
-    status_path, lanes_dir = None, HERE.parent / ".notes" / "lanes"
+    status_path, lanes_dir, prs_path = None, HERE.parent / ".notes" / "lanes", None
     args = iter(argv)
     for arg in args:
         if arg == "--status":
             status_path = next(args, None)
         elif arg == "--lanes":
             lanes_dir = Path(next(args, ""))
+        elif arg == "--prs":
+            prs_path = next(args, None)
         else:
-            print("usage: scripts/lane-next.py [--status FILE] [--lanes DIR]", file=sys.stderr)
+            print(
+                "usage: scripts/lane-next.py [--status FILE] [--lanes DIR] [--prs FILE]",
+                file=sys.stderr,
+            )
             return 2
     try:
         status = load_status(status_path)
@@ -570,7 +733,7 @@ def main(argv: list[str]) -> int:
         p.name.removesuffix("-queue.md"): queue_items(p)
         for p in sorted(lanes_dir.glob("*-queue.md"))
     }
-    print(json.dumps(decide(status, ledgers, queues), indent=1))
+    print(json.dumps(decide(status, ledgers, queues, load_prs(prs_path)), indent=1))
     return 0
 
 

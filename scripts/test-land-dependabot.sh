@@ -22,6 +22,7 @@ cat >"$tmp/bin/gh" <<'EOF'
 echo "gh $*" >>"$STUB_LOG"
 case "$1 $2" in
   "pr view")
+    [[ -z ${STUB_GH_FAIL:-} ]] || exit 1
     head=${STUB_PR_HEAD:-dependabot/uv/backend/x-1.2}
     oid=${STUB_PR_OID:-$(git ls-remote origin "refs/heads/$head" | cut -f1)}
     printf '{"state":"%s","author":{"login":"%s"},"headRefName":"%s","headRefOid":"%s","isCrossRepository":%s,"baseRefName":"%s","title":"Bump things"}\n' \
@@ -136,7 +137,7 @@ git -C "$wt" add -A
 git -C "$wt" commit -q -m "fix after CI"
 before=$(git -C "$wt" rev-parse HEAD)
 run 7
-expect 2 "it has commits beyond the PR; run scripts/land.sh there"
+expect 4 "it has commits beyond the PR; run scripts/land.sh there"
 ! grep -q '^land ' "$STUB_LOG" || fail "land ran"
 [[ $(git -C "$wt" rev-parse HEAD) == "$before" ]] || fail "worktree's commits dropped"
 git -C "$wt" reset -q --hard HEAD~1
@@ -146,7 +147,7 @@ echo "  ok  reuse with commits of its own refused"
 echo dirt >"$wt/dirt.txt"
 before=$(git -C "$wt" rev-parse HEAD)
 run 7
-expect 2 "dirty"
+expect 4 "dirty"
 ! grep -q '^land ' "$STUB_LOG" || fail "land ran"
 [[ -e $wt/dirt.txt && $(git -C "$wt" rev-parse HEAD) == "$before" ]] || fail "dirty worktree touched"
 cleanup
@@ -176,6 +177,20 @@ STUB_PR_AUTHOR='dependabot[bot]' run --prepare-only 7
 expect 0 "$wt"
 cleanup
 echo "  ok  accepts dependabot[bot]"
+
+# Trouble that may pass (gh, fetch) exits 3, not as a refusal of the PR.
+STUB_GH_FAIL=1 run 7
+expect 3 "couldn't read PR 7"
+ran_nothing
+STUB_PR_HEAD=dependabot/uv/backend/gone STUB_PR_OID=0123456789012345678901234567890123456789 run 7
+expect 3 "couldn't fetch"
+ran_nothing
+echo "  ok  gh or fetch trouble exits 3"
+mkdir -p "$wt"
+run 7
+expect 4 "isn't a worktree"
+rmdir "$wt"
+echo "  ok  a directory that isn't a worktree exits 4"
 
 # The PR branch moved since gh read it.
 STUB_PR_OID=0123456789012345678901234567890123456789 run 7
@@ -208,6 +223,7 @@ git -C "$dev" fetch -q origin
 [[ $(git -C "$dev" log -1 --format=%B origin/main) != *Signed-off-by* ]] || fail "sign-off landed"
 [[ ! -e $wt ]] || fail "default worktree kept"
 ! git -C "$dev" rev-parse -q --verify refs/heads/dependabot-7 >/dev/null || fail "default branch kept"
+! git -C "$dev" rev-parse -q --verify refs/land-dependabot/7 >/dev/null || fail "the PR's recorded tip kept"
 echo "  ok  happy path"
 
 # Run again once main has it: nothing lands, the PR is closed as already on main.
@@ -243,12 +259,14 @@ echo other >"$seed/f.txt"
 git -C "$seed" add -A
 git -C "$seed" commit -q -m "part one and more"
 git -C "$seed" push -q origin main
+part_one=$(git -C "$seed" rev-parse HEAD)
 STUB_PR_HEAD=$z STUB_LAND_LITTER=1 run 7
 expect 0 "Landed"
 grep -q "couldn't remove" "$tmp/out" || fail "no cleanup warning"
 git -C "$dev" fetch -q origin
 [[ $(git -C "$dev" log -1 --format=%s origin/main) == "Bump z part two" &&
   $(git -C "$dev" log -1 --format=%s origin/main~1) == "part one and more" ]] || fail "empty commit not dropped"
+[[ $(git -C "$dev" rev-parse origin/main~1) == "$part_one" ]] || fail "main's own commit rewritten"
 cleanup
 echo "  ok  empty commit dropped, cleanup failure only warns"
 
@@ -267,7 +285,44 @@ expect 1 "conflicts with origin/main in a.txt"
 [[ ! -d $(git -C "$wt" rev-parse --git-path rebase-merge) && ! -d $(git -C "$wt" rev-parse --git-path rebase-apply) ]] ||
   fail "rebase left in progress"
 [[ -z $(git -C "$wt" status --porcelain) ]] || fail "worktree left dirty"
+[[ -z $(git -C "$dev" rev-list origin/main..dependabot-7 2>&1) ]] || fail "branch left on the PR's own commits"
 cleanup
 echo "  ok  rebase conflict"
+
+# Prepared again after main moved, when the rebase changed the PR's patch (main touched a line
+# next to it): no false "commits beyond the PR". A commit of its own on top is still refused.
+git -C "$seed" pull -q --ff-only origin main
+printf '%s\n' 1 2 3 4 5 6 7 8 9 >"$seed/ctx.txt"
+git -C "$seed" add -A
+git -C "$seed" commit -q -m "ctx"
+git -C "$seed" push -q origin main
+c=dependabot/uv/backend/minor-and-patch-ctx
+git -C "$seed" checkout -q -b "$c"
+bot_commit ctx.txt $'1\nTWO\n3\n4\n5\n6\n7\n8\n9' "Bump ctx"
+git -C "$seed" push -q origin HEAD
+git -C "$seed" checkout -q main
+printf '%s\n' 1 2 3 4 FIVE 6 7 8 9 >"$seed/ctx.txt"
+git -C "$seed" commit -q -am "near ctx"
+git -C "$seed" push -q origin main
+STUB_PR_HEAD=$c run --prepare-only 7
+expect 0 "$wt"
+pid_of() { git -C "$dev" show "$1" | git patch-id | cut -d' ' -f1; }
+[[ $(pid_of "origin/$c") != $(pid_of "$(git -C "$wt" rev-parse HEAD)") ]] || fail "the rebase left the patch as it was"
+echo moved >"$seed/g.txt"
+git -C "$seed" add -A
+git -C "$seed" commit -q -m "main moved again"
+git -C "$seed" push -q origin main
+moved_again=$(git -C "$seed" rev-parse HEAD)
+STUB_PR_HEAD=$c run --prepare-only 7
+expect 0 "$wt"
+[[ $(git -C "$wt" rev-parse HEAD~1) == "$moved_again" ]] || fail "not rebased on the moved main"
+echo "  ok  prepared again after main moved"
+echo fix >"$wt/fix.txt"
+git -C "$wt" add -A
+git -C "$wt" commit -q -m "fix after CI"
+STUB_PR_HEAD=$c run --prepare-only 7
+expect 4 "it has commits beyond the PR; run scripts/land.sh there, or remove the worktree to start over"
+cleanup
+echo "  ok  a commit of its own still refused"
 
 echo "land-dependabot: all passed"
