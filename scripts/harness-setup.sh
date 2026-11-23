@@ -7,13 +7,16 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: scripts/harness-setup.sh [--dump FILE [--replace]]   (on WSL)
+usage: scripts/harness-setup.sh [--dump FILE [--replace] [--pdfs DIR]] [--original FILE]   (on WSL)
        scripts/harness-setup.sh --secret                    (on WSL, in your own terminal)
 
 The first form sends this machine's API keys, TEKY_SECRET_KEY (the dump's ATS passwords are
 encrypted with it), profile, preferences and master resume to the VM and sets the harness up.
 With --dump (pg_dump -Fc of teky_real) it restores teky_practice from it, then deletes the Gmail
 token, extension pairings and outreach drafts; --replace drops a teky_practice that has tables.
+The dump's tailored resume PDFs go along from DIR (default: this machine's var/artifacts/resumes)
+and their paths are pointed at the VM's copies. --original is the resume PDF he uploaded (default
+resume/original.pdf next to the master resume); without it every as-is application stops on upload.
 --secret asks for the harness Access token's secret, stores it in the VM's .env, and checks it
 against the hosted Teky.
 
@@ -43,11 +46,13 @@ send() {
 }
 
 from_wsl() {
-  local dump="" replace=0 secret=0
+  local dump="" replace=0 secret=0 pdfs="" original=""
   while (($#)); do
     case "$1" in
-      --dump) [[ -f ${2:-} ]] || { echo "harness-setup: no dump at '${2:-}'" >&2; exit 2; }; dump=$2; shift 2 ;;
+      --dump) [[ -f ${2:-} ]] || { echo "harness-setup: no dump at '${2:-}'" >&2; exit 2; }; dump=$(realpath "$2"); shift 2 ;;
       --replace) replace=1; shift ;;
+      --pdfs) [[ -d ${2:-} ]] || { echo "harness-setup: no folder at '${2:-}'" >&2; exit 2; }; pdfs=$(realpath "$2"); shift 2 ;;
+      --original) [[ -f ${2:-} ]] || { echo "harness-setup: no file at '${2:-}'" >&2; exit 2; }; original=$(realpath "$2"); shift 2 ;;
       --secret) secret=1; shift ;;
       -h | --help) usage; exit 0 ;;
       *) usage >&2; exit 2 ;;
@@ -85,14 +90,65 @@ from_wsl() {
     mkdir -p "$stage/files/$(dirname "$path")"
     cp "$path" "$stage/files/$path"
   done
+  # The VM keeps it where config.py's original_pdf looks: beside the master resume.
+  local resume_dir
+  resume_dir=$(dirname "$path")
+  original=${original:-$resume_dir/original.pdf}
+  if [[ -f $original ]]; then
+    cp "$original" "$stage/files/$resume_dir/original.pdf"
+  else
+    echo "harness-setup: no $original; as-is applications will stop at the resume upload" >&2
+  fi
   local repo
   repo=$(git remote get-url origin | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')
   echo "--repo $repo" >>"$stage/args"
   if [[ -n $dump ]]; then
     cp "$dump" "$stage/$db.dump"
     ((replace)) && echo --replace >>"$stage/args"
+    stage_pdfs "$dump" "${pdfs:-$(artifacts_dir)/resumes}" "$stage/pdfs"
   fi
   send "$stage"
+}
+
+artifacts_dir() {
+  local dir
+  dir=$(sed -n 's/^TEKY_ARTIFACTS_DIR=//p' .env 2>/dev/null | tail -1)
+  echo "${dir:-var/artifacts}"
+}
+
+# No Postgres client on WSL: the tests' container has one, and reading a dump needs no server.
+dump_restore() {
+  if command -v pg_restore >/dev/null; then
+    pg_restore "$@"
+  else
+    docker exec -i "${TEKY_PG_CONTAINER:-teky-postgres-1}" pg_restore "$@"
+  fi
+}
+
+# Copies the PDFs the dump's resume versions name, found by file name in $2, into $3.
+stage_pdfs() {
+  local dump=$1 from=$2 to=$3 rows named sent=0 missing=0 name
+  mkdir -p "$to"
+  rows=$(dump_restore -a -t resume_versions -f - <"$dump") ||
+    { echo "harness-setup: couldn't read resume_versions from $dump" >&2; exit 2; }
+  # Only the pdf_path column: other columns (the LaTeX source) can hold .pdf links too.
+  named=$(awk -F'\t' '
+    /^COPY / { n = split(substr($0, index($0, "(") + 1), cols, /[ ,)]+/); for (i = 1; i <= n; i++) if (cols[i] == "pdf_path") col = i; next }
+    /^\\\.$/ { col = 0 }
+    col && $col != "\\N" && $col != "" { print $col }' <<<"$rows" | sort -u)
+  while read -r name; do
+    [[ -n $name ]] || continue
+    name=${name##*/}
+    if [[ -f $from/$name ]]; then
+      cp "$from/$name" "$to/$name"
+      sent=$((sent + 1))
+    else
+      missing=$((missing + 1))
+    fi
+  done <<<"$named"
+  local note=""
+  ((missing == 0)) || note="; $missing named in the dump aren't there"
+  echo "sending $sent resume PDFs from $from$note"
 }
 
 # ---- In the VM. ----
@@ -213,6 +269,16 @@ delete from outreach_drafts;
 commit;
 SQL
     echo "restored $db from the dump; Gmail token, pairings and outreach drafts deleted"
+    # The dump's paths are the old machine's; the PDFs sit in this checkout under the same names.
+    local resumes
+    resumes=$(realpath -m "$(artifacts_dir)/resumes")
+    mkdir -p "$resumes"
+    [[ ! -d $dir/pdfs ]] || find "$dir/pdfs" -name '*.pdf' -exec install -m 600 -t "$resumes" {} +
+    psql_in -d "$db" -v dir="$resumes/" <<'SQL'
+update resume_versions set pdf_path = :'dir' || regexp_replace(pdf_path, '^.*/', '')
+where pdf_path is not null;
+SQL
+    echo "resume PDFs in $resumes: $(find "$resumes" -name '*.pdf' | wc -l)"
   elif [[ -z $exists ]]; then
     psql_in -d teky -c "create database $db"
     echo "created an empty $db (no dump given)"

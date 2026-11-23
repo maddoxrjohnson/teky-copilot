@@ -140,6 +140,7 @@ while IFS= read -r f; do
     scripts/e2e-api.sh) note e2e "$f" ;;
     scripts/land.sh | scripts/ci-local.sh | scripts/land-ledger.py | scripts/test-land.sh | scripts/land-status.sh | scripts/land-status.py | scripts/test-land-status.sh | scripts/lane-next.py | scripts/lane-ledger.py | scripts/review-tier.py) note land "$f" ;;
     scripts/harness.sh | scripts/test-harness.sh) note harness "$f" ;;
+    scripts/harness-setup.sh | scripts/test-harness-setup.sh) note harness_setup "$f" ;;
     compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh | scripts/test-fresh-start.sh | scripts/test-restore.sh) note images "$f" ;;
   esac
 done <<<"$files"
@@ -147,7 +148,7 @@ done <<<"$files"
 [[ -n "${why[backend_full]:-}" ]] && tests=()
 
 if [[ $mode == full ]]; then
-  for job in backend_lint openapi backend_full web extension e2e audit_python audit_node land harness images; do
+  for job in backend_lint openapi backend_full web extension e2e audit_python audit_node land harness harness_setup images; do
     note "$job" "--full"
   done
   tests=()
@@ -210,6 +211,7 @@ fi
 [[ -n "${why[audit_node]:-}" ]] && echo "  audit          pnpm audit --audit-level high  <- ${why[audit_node]}"
 [[ -n "${why[land]:-}" ]] && echo "  land           scripts/test-land.sh, scripts/test-land-status.sh  <- ${why[land]}"
 [[ -n "${why[harness]:-}" ]] && echo "  harness        scripts/test-harness.sh  <- ${why[harness]}"
+[[ -n "${why[harness_setup]:-}" ]] && echo "  harness setup  scripts/test-harness-setup.sh  <- ${why[harness_setup]}"
 [[ -n "${why[images]:-}" ]] && echo "  images         compose.prod.yaml config, docker build backend and web, image file check, backup round trip, auto-update, promote-live, fresh start, restore failures  <- ${why[images]}"
 for s in "${skipped[@]}"; do echo "  skipped        $s"; done
 [[ $mode == full ]] && echo "  not run        CodeQL (needs GitHub; run the codeql workflow by hand)"
@@ -371,6 +373,7 @@ fi
 [[ -n "${why[land]:-}" ]] && step "land: merge queue" scripts/test-land.sh
 [[ -n "${why[land]:-}" ]] && step "land: status" scripts/test-land-status.sh
 [[ -n "${why[harness]:-}" ]] && step "harness: VM lock" scripts/test-harness.sh
+[[ -n "${why[harness_setup]:-}" ]] && step "harness: setup staging" scripts/test-harness-setup.sh
 [[ -n "${why[audit_python]:-}" ]] && step "audit: pip-audit" pip_audit
 if [[ -n "${why[audit_node]:-}" ]]; then
   step "audit: web" in_dir web pnpm audit --audit-level high
