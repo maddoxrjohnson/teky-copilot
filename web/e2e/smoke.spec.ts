@@ -115,6 +115,30 @@ test("dark mode draws select option lists dark", async ({ page }) => {
   expect(option.color[0]).toBe(option.color[1]);
 });
 
+test("the theme choice overrides the OS and survives a reload", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/review");
+  await queueGroup(page, "Needs a human").getByRole("link", { name: "Open" }).click();
+  const select = page
+    .getByRole("row")
+    .filter({ hasText: "visa sponsorship" })
+    .getByRole("combobox");
+  const scheme = () => select.evaluate((el) => getComputedStyle(el).colorScheme);
+  const theme = page.getByRole("radiogroup", { name: "Theme" });
+  await expect(select).toBeVisible();
+  expect(await scheme()).toBe("dark");
+
+  await theme.getByRole("radio", { name: "Light" }).check();
+  await expect.poll(scheme).toBe("light");
+  await page.reload();
+  await expect(select).toBeVisible();
+  expect(await scheme()).toBe("light");
+  await expect(theme.getByRole("radio", { name: "Light" })).toBeChecked();
+
+  await theme.getByRole("radio", { name: "System" }).check();
+  await expect.poll(scheme).toBe("dark");
+});
+
 test("a stuck application's form can be answered from its workspace", async ({ page }) => {
   await page.goto("/review");
   await queueGroup(page, "Needs a human").getByRole("link", { name: "Open" }).click();

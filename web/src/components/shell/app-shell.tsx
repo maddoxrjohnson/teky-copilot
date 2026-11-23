@@ -11,6 +11,7 @@ import { GoShortcuts } from "./go-shortcuts";
 import { OnboardingRedirect } from "./onboarding-redirect";
 import { PendingReviewCount } from "./pending-review-count";
 import { SidebarNav } from "./sidebar-nav";
+import { ThemeToggle } from "./theme-toggle";
 
 export function AppShell({ children }: { children: ReactNode }) {
   return (
@@ -39,6 +40,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="ml-auto flex items-center gap-2">
               <PendingReviewCount />
               <HealthBadge />
+              <ThemeToggle />
             </div>
           </div>
           <SidebarNav className="overflow-x-auto px-2 pb-2 md:hidden" />
