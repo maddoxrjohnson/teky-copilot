@@ -17,6 +17,7 @@ from teky.apply.adapters import (
     POSTING_CLOSED,
     WORKDAY_ACCOUNT,
     AshbyAdapter,
+    EightfoldAdapter,
     FieldFill,
     FillReport,
     GenericAdapter,
@@ -1277,6 +1278,17 @@ async def test_a_successfactors_page_for_a_posting_no_longer_posted_is_closed(
 ) -> None:
     url = ats.capture_pages("successfactors-posting-closed")[0]
     adapter = GenericAdapter(pace=no_pause)
+    await adapter.open(page, url)
+    assert await adapter.detect_blockers(page) == [POSTING_CLOSED]
+    assert await adapter.fields(page) == []
+
+
+@pytest.mark.browser
+async def test_an_eightfold_closed_posting_with_a_header_sign_in_is_closed_not_a_login_wall(
+    page: Page, ats: MockATS
+) -> None:
+    url = ats.capture_pages("eightfold-posting-closed-header-sign-in")[0]
+    adapter = EightfoldAdapter(pace=no_pause)
     await adapter.open(page, url)
     assert await adapter.detect_blockers(page) == [POSTING_CLOSED]
     assert await adapter.fields(page) == []

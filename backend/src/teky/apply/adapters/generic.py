@@ -310,7 +310,7 @@ class GenericAdapter:
         blockers = await self._common_blockers(page, signals)
         if await page.locator(workday_account.SIGN_IN).count():
             blockers.append(workday_account.WORKDAY_ACCOUNT)
-        elif signals.login_wall:
+        elif signals.login_wall and POSTING_CLOSED not in blockers:
             blockers.append("the form wants a login or a new account")
         return blockers
 
