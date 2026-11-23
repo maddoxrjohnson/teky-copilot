@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 import structlog
-from sqlalchemy import ColumnElement, and_, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import load_only, selectinload
 
@@ -18,7 +18,7 @@ from teky.db.locks import Lock, advisory_lock
 from teky.db.models import Application, Event, Job, JobSourceRecord, holds_job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
-from teky.domain.enums import ApplicationChannel, EntityType
+from teky.domain.enums import ApplicationChannel, DescriptionSource, EntityType
 from teky.domain.jobs import usable_description
 from teky.ingest.gmail import Mailbox
 from teky.ingest.service import ingest_alerts
@@ -32,6 +32,7 @@ from teky.services.descriptions import described
 from teky.services.events import record_event
 from teky.services.listings import (
     APPLY_PAGE_CHECKED,
+    SENT,
     apply_requested,
     move_to_ats,
     pending_requests,
@@ -234,6 +235,19 @@ def _unfinished() -> ColumnElement[bool]:
     )
 
 
+def _users() -> ColumnElement[bool]:
+    # What the user sent or pasted queued its own rescore, which is skipped while a run holds the
+    # lock; behind a backlog the run's budget could defer it run after run. NULL for a job with no
+    # description source, which sorts first under DESC unless coalesced.
+    return or_(
+        exists().where(
+            Event.entity_type == EntityType.JOB, Event.entity_id == Job.id, Event.kind == SENT
+        ),
+        Job.description_source.in_((DescriptionSource.EXTENSION, DescriptionSource.PASTED)),
+        relink_due(),
+    )
+
+
 def _score_failures() -> ColumnElement[int]:
     # Counted per description state, so a job the model kept refusing on its title alone is
     # still tried again once a description comes in.
@@ -302,7 +316,9 @@ class _Run:
         async with self.sessionmaker() as session:
             pending = list(
                 await session.scalars(
-                    select(Job.id).where(_unfinished()).order_by(Job.created_at, Job.id)
+                    select(Job.id)
+                    .where(_unfinished())
+                    .order_by(func.coalesce(_users(), False).desc(), Job.created_at, Job.id)
                 )
             )
         for n, job_id in enumerate(pending):

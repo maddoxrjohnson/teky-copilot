@@ -1171,6 +1171,37 @@ async def test_a_run_past_its_budget_leaves_the_rest_for_the_next_one(
     assert (later.counts.jobs_considered, later.counts.deferred) == (2, 0)
 
 
+async def test_a_job_the_user_sent_goes_ahead_of_the_backlog(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    master: MasterResume,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Its own rescore is skipped while a run holds the lock, so a run is where it gets scored.
+    async with committed() as session, session.begin():
+        # Title-only, as many alert jobs are: no description, so no description source either.
+        for title in ("Platform Engineer", "Backend Software Engineer (Python)", "SRE"):
+            await make_job(session, title)
+    sent = await send(committed, http, from_linkedin())
+    ticks = iter(range(0, 10_000, 100))
+    monkeypatch.setattr("teky.services.ingestion.monotonic", lambda: next(ticks))
+
+    report = await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=FakeQueue(),
+        settings=settings.model_copy(update={"ingest_budget_seconds": 250.0}),
+        master=master,
+        gmail=False,
+    )
+
+    assert (report.counts.jobs_considered, report.counts.deferred) == (2, 2)
+    async with committed() as session:
+        assert (await session.get_one(Job, sent.id)).fit_score is not None
+
+
 async def test_a_cancelled_run_is_recorded_as_failed_and_stays_cancelled(
     committed: async_sessionmaker[AsyncSession],
     http: httpx.AsyncClient,
