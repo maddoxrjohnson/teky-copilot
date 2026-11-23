@@ -1,3 +1,8 @@
+import errno
+import json
+from math import isfinite
+from pathlib import Path
+
 import httpx
 import pytest
 import respx
@@ -8,8 +13,11 @@ from teky.http import (
     HostRateLimiter,
     PublicOnlyBackend,
     PublicOnlyTransport,
+    RateLimited,
+    WorkdayPacer,
     create_http_client,
     is_blocked_host,
+    is_workday_host,
 )
 
 
@@ -162,3 +170,332 @@ async def test_a_name_too_long_for_dns_does_not_resolve(settings: Settings) -> N
     async with create_http_client(settings, transport=transport) as http:
         with pytest.raises(httpx.ConnectError, match="can't resolve"):
             await http.get(f"https://{host}/")
+
+
+@pytest.mark.parametrize(
+    ("host", "workday"),
+    [
+        ("acme.wd5.myworkdayjobs.com", True),
+        ("wd3.myworkdaysite.com", True),
+        ("acme.wd1.myworkday.com", True),
+        ("ACME.WD5.MyWorkdayJobs.com.", True),
+        ("myworkdayjobs.com.example", False),
+        ("notmyworkday.com", False),
+        ("api.lever.co", False),
+    ],
+)
+def test_workday_hosts(host: str, workday: bool) -> None:
+    assert is_workday_host(host) is workday
+
+
+class Clock:
+    def __init__(self, now: float = 1_000_000.0) -> None:
+        self.now = now
+        self.sleeps: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+
+
+def workday_client(
+    settings: Settings, clock: Clock, *, path: Path | None = None, interval: float = 3.0
+) -> httpx.AsyncClient:
+    pacer = WorkdayPacer(interval, path=path, clock=clock, sleep=clock.sleep)
+    limiter = HostRateLimiter(1000.0, 100, sleep=clock.sleep)
+    return create_http_client(settings, limiter=limiter, sleep=clock.sleep, pacer=pacer)
+
+
+async def test_workday_tenants_share_one_pace(
+    settings: Settings, respx_mock: respx.MockRouter
+) -> None:
+    clock = Clock()
+    respx_mock.get(url__regex=r"https://\w+\.wd\d\.myworkdayjobs\.com/.*").respond(200)
+    respx_mock.get("https://api.lever.co/v0/postings/acme").respond(200)
+
+    async with workday_client(settings, clock) as http:
+        await http.get("https://acme.wd5.myworkdayjobs.com/a")
+        assert clock.sleeps == []
+        await http.get("https://globex.wd1.myworkdayjobs.com/b")
+        assert clock.sleeps == [3.0]
+        await http.get("https://api.lever.co/v0/postings/acme")
+        assert clock.sleeps == [3.0]
+
+
+async def test_workday_429_starts_a_cooldown_without_retrying(
+    settings: Settings, respx_mock: respx.MockRouter
+) -> None:
+    clock = Clock()
+    start = clock.now
+    url = "https://acme.wd5.myworkdayjobs.com/jobs"
+    route = respx_mock.get(url).mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "120"}),
+            httpx.Response(429),
+            httpx.Response(429),
+            httpx.Response(200),
+            httpx.Response(429),
+        ]
+    )
+
+    async with workday_client(settings, clock) as http:
+        assert (await http.get(url)).status_code == 429
+        assert route.call_count == 1
+        clock.now = start + 119
+        with pytest.raises(RateLimited) as refused:
+            await http.get("https://globex.wd1.myworkdayjobs.com/other")
+        assert refused.value.until == start + 120
+        assert route.call_count == 1
+
+        # Without a Retry-After each repeat backs off twice as long: 60 s, 120 s, 240 s.
+        clock.now = start + 121
+        assert (await http.get(url)).status_code == 429
+        clock.now = start + 200
+        with pytest.raises(RateLimited) as refused:
+            await http.get(url)
+        assert refused.value.until == start + 121 + 120
+
+        clock.now = start + 1000
+        assert (await http.get(url)).status_code == 429
+        clock.now = start + 1001
+        with pytest.raises(RateLimited) as refused:
+            await http.get(url)
+        assert refused.value.until == start + 1000 + 240
+
+        # A good answer forgets the strikes.
+        clock.now = start + 2000
+        assert (await http.get(url)).status_code == 200
+        assert (await http.get(url)).status_code == 429
+        clock.now = start + 2001
+        with pytest.raises(RateLimited) as refused:
+            await http.get(url)
+        assert refused.value.until == start + 2000 + 60
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "1e400"])
+async def test_workday_non_finite_retry_after_falls_back_to_backoff(
+    settings: Settings, respx_mock: respx.MockRouter, value: str
+) -> None:
+    clock = Clock()
+    url = "https://acme.wd5.myworkdayjobs.com/jobs"
+    respx_mock.get(url).respond(429, headers={"Retry-After": value})
+
+    async with workday_client(settings, clock) as http:
+        await http.get(url)
+        with pytest.raises(RateLimited) as refused:
+            await http.get(url)
+    assert refused.value.until == clock.now + 60
+
+
+async def test_non_finite_retry_after_is_ignored_off_workday(
+    settings: Settings, respx_mock: respx.MockRouter
+) -> None:
+    clock = Clock()
+    respx_mock.get("https://api.lever.co/x").mock(
+        side_effect=[httpx.Response(429, headers={"Retry-After": "nan"}), httpx.Response(200)]
+    )
+
+    async with workday_client(settings, clock) as http:
+        assert (await http.get("https://api.lever.co/x")).status_code == 200
+    assert clock.sleeps
+    assert all(isfinite(seconds) for seconds in clock.sleeps)
+
+
+async def test_workday_explicit_retry_after_is_honoured_up_to_a_day(
+    settings: Settings, respx_mock: respx.MockRouter
+) -> None:
+    clock = Clock()
+    start = clock.now
+    url = "https://acme.wd5.myworkdayjobs.com/jobs"
+    respx_mock.get(url).mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "7200"}),
+            httpx.Response(429, headers={"Retry-After": "999999"}),
+        ]
+    )
+
+    async with workday_client(settings, clock) as http:
+        await http.get(url)
+        with pytest.raises(RateLimited) as refused:
+            await http.get(url)
+        assert refused.value.until == start + 7200
+
+        # A later read must not cut the server's cooldown back to the computed ceiling.
+        clock.now = start + 1
+        with pytest.raises(RateLimited) as refused:
+            await http.get(url)
+        assert refused.value.until == start + 7200
+
+        clock.now = start + 7201
+        await http.get(url)
+        with pytest.raises(RateLimited) as refused:
+            await http.get(url)
+    assert refused.value.until == start + 7201 + 86400
+
+
+async def test_workday_computed_backoff_never_exceeds_the_ceiling(
+    settings: Settings, respx_mock: respx.MockRouter, tmp_path: Path
+) -> None:
+    clock = Clock()
+    start = clock.now
+    path = tmp_path / "workday.json"
+    path.write_text('{"strikes": 4}')
+    url = "https://acme.wd5.myworkdayjobs.com/jobs"
+    respx_mock.get(url).respond(429)
+
+    async with workday_client(settings, clock, path=path) as http:
+        await http.get(url)
+        with pytest.raises(RateLimited) as refused:
+            await http.get(url)
+        assert refused.value.until == start + 960
+
+        clock.now = start + 961
+        await http.get(url)
+        with pytest.raises(RateLimited) as refused:
+            await http.get(url)
+    assert refused.value.until == start + 961 + 1800
+
+
+@pytest.mark.parametrize(("strikes", "cooldown"), [("1e300", 1800), ("-5", 60)])
+async def test_a_huge_or_negative_strike_count_in_the_pace_file_is_clamped(
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+    tmp_path: Path,
+    strikes: str,
+    cooldown: int,
+) -> None:
+    clock = Clock()
+    path = tmp_path / "workday.json"
+    path.write_text('{"strikes": ' + strikes + "}")
+    url = "https://acme.wd5.myworkdayjobs.com/jobs"
+    respx_mock.get(url).respond(429)
+
+    async with workday_client(settings, clock, path=path) as http:
+        assert (await http.get(url)).status_code == 429
+        with pytest.raises(RateLimited) as refused:
+            await http.get(url)
+    assert refused.value.until == clock.now + cooldown
+
+
+async def test_a_far_future_cooldown_in_the_pace_file_reopens_within_a_day(
+    settings: Settings, respx_mock: respx.MockRouter, tmp_path: Path
+) -> None:
+    clock = Clock()
+    start = clock.now
+    path = tmp_path / "workday.json"
+    path.write_text(json.dumps({"cooldown_until": start + 10 * 86400}))
+    url = "https://acme.wd5.myworkdayjobs.com/jobs"
+    route = respx_mock.get(url).respond(200)
+
+    async with workday_client(settings, clock, path=path) as http:
+        with pytest.raises(RateLimited) as refused:
+            await http.get(url)
+        assert refused.value.until == start + 86400
+        assert json.loads(path.read_text())["cooldown_until"] == start + 86400
+
+        clock.now = start + 86401
+        assert (await http.get(url)).status_code == 200
+    assert route.call_count == 1
+
+
+@pytest.mark.parametrize(("field", "until"), [("strikes", 1800), ("cooldown_until", 86400)])
+async def test_a_huge_int_in_the_pace_file_is_clamped(
+    settings: Settings, respx_mock: respx.MockRouter, tmp_path: Path, field: str, until: int
+) -> None:
+    clock = Clock()
+    path = tmp_path / "workday.json"
+    path.write_text('{"' + field + '": 1' + "0" * 400 + "}")
+    url = "https://acme.wd5.myworkdayjobs.com/jobs"
+    respx_mock.get(url).respond(429)
+
+    async with workday_client(settings, clock, path=path) as http:
+        if field == "strikes":
+            assert (await http.get(url)).status_code == 429
+        with pytest.raises(RateLimited) as refused:
+            await http.get(url)
+    assert refused.value.until == clock.now + until
+
+
+async def test_a_pace_file_that_cannot_be_locked_falls_back_to_local_pacing(
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def cannot_lock(fd: int, operation: int) -> None:
+        raise OSError(errno.ENOLCK, "no locks available")
+
+    monkeypatch.setattr("teky.http.fcntl.flock", cannot_lock)
+    clock = Clock()
+    respx_mock.get("https://acme.wd5.myworkdayjobs.com/a").respond(200)
+
+    async with workday_client(settings, clock, path=tmp_path / "workday.json") as http:
+        assert (await http.get("https://acme.wd5.myworkdayjobs.com/a")).status_code == 200
+        assert (await http.get("https://acme.wd5.myworkdayjobs.com/a")).status_code == 200
+    assert clock.sleeps == [3.0]
+
+
+async def test_other_hosts_keep_retrying_a_429_while_workday_is_cooling_down(
+    settings: Settings, respx_mock: respx.MockRouter
+) -> None:
+    clock = Clock()
+    respx_mock.get("https://acme.wd5.myworkdayjobs.com/jobs").respond(429)
+    lever = respx_mock.get("https://api.lever.co/x").mock(
+        side_effect=[httpx.Response(429), httpx.Response(200)]
+    )
+
+    async with workday_client(settings, clock) as http:
+        await http.get("https://acme.wd5.myworkdayjobs.com/jobs")
+        assert (await http.get("https://api.lever.co/x")).status_code == 200
+    assert lever.call_count == 2
+
+
+async def test_workday_pace_is_shared_through_the_pace_file(
+    settings: Settings, respx_mock: respx.MockRouter, tmp_path: Path
+) -> None:
+    clock_a, clock_b = Clock(), Clock()
+    path = tmp_path / "pace" / "workday.json"
+    path.parent.mkdir()
+    respx_mock.get("https://acme.wd5.myworkdayjobs.com/a").respond(200)
+    respx_mock.get("https://globex.wd1.myworkdayjobs.com/b").respond(429)
+
+    async with (
+        workday_client(settings, clock_a, path=path) as one,
+        workday_client(settings, clock_b, path=path) as two,
+    ):
+        await one.get("https://acme.wd5.myworkdayjobs.com/a")
+        await two.get("https://acme.wd5.myworkdayjobs.com/a")
+        assert clock_b.sleeps == [3.0]
+
+        await two.get("https://globex.wd1.myworkdayjobs.com/b")
+        with pytest.raises(RateLimited):
+            await one.get("https://acme.wd5.myworkdayjobs.com/a")
+    assert json.loads(path.read_text())["strikes"] == 1
+
+
+@pytest.mark.parametrize("content", ["", "{not json", "[]", '{"next_at": "soon", "strikes": null}'])
+async def test_a_damaged_pace_file_counts_as_empty(
+    settings: Settings, respx_mock: respx.MockRouter, tmp_path: Path, content: str
+) -> None:
+    clock = Clock()
+    path = tmp_path / "workday.json"
+    path.write_text(content)
+    respx_mock.get("https://acme.wd5.myworkdayjobs.com/a").respond(200)
+
+    async with workday_client(settings, clock, path=path) as http:
+        assert (await http.get("https://acme.wd5.myworkdayjobs.com/a")).status_code == 200
+    assert clock.sleeps == []
+
+
+async def test_an_unusable_pace_file_does_not_stop_requests(
+    settings: Settings, respx_mock: respx.MockRouter, tmp_path: Path
+) -> None:
+    clock = Clock()
+    respx_mock.get("https://acme.wd5.myworkdayjobs.com/a").respond(200)
+
+    async with workday_client(settings, clock, path=tmp_path / "missing" / "workday.json") as http:
+        assert (await http.get("https://acme.wd5.myworkdayjobs.com/a")).status_code == 200
+        await http.get("https://acme.wd5.myworkdayjobs.com/a")
+    assert clock.sleeps == [3.0]

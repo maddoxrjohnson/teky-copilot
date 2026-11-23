@@ -30,7 +30,7 @@ FROM python:3.13-slim
 # directories and their owner on first mount, and the YAML writes don't create parents.
 RUN useradd --create-home --uid 1000 teky \
     && install -d -o teky -g teky /app/var/artifacts \
-        /data /data/resume /data/artifacts /data/sign-ins \
+        /data /data/resume /data/artifacts /data/sign-ins /pace \
     && install -d -m 700 -o teky -g teky /data/secrets
 WORKDIR /app
 COPY --from=tectonic /usr/local/bin/tectonic /usr/local/bin/tectonic

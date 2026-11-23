@@ -3,6 +3,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from time import monotonic
 
 import httpx
@@ -18,7 +19,7 @@ from teky.db.models import Application, Company, Event, Job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import AtsProvider, EntityType, JobSource
 from teky.domain.jobs import JobPosting
-from teky.http import RefusedHost
+from teky.http import RateLimited, RefusedHost, is_workday_host
 from teky.ingest.message import GMAIL_HOST
 from teky.llm.base import LLM, LLMUnavailable
 from teky.preferences import Preferences
@@ -34,6 +35,7 @@ log = structlog.get_logger()
 MAX_TITLE_SEARCHES = 8
 # A job gone from its board this many polls in a row is closed; one miss is often a flaky API.
 MISSES_TO_CLOSE = 2
+RATE_LIMITED = "rate limited"
 # The clients parse as they fetch, so a board in a shape they don't expect fails here too.
 _FETCH_ERRORS = (
     httpx.HTTPError,
@@ -101,16 +103,22 @@ async def poll_due_boards(
         )
     )
     results: list[PollResult] = []
+    workday_limited = False
     for company_id in due:
         if monotonic() > deadline:
             break
         company = await session.get(Company, company_id)
         assert company is not None
+        if workday_limited and company.ats_provider == AtsProvider.WORKDAY:
+            continue
         try:
             result = await poll_board(
                 session, http, llm, settings, prefs, company, now=now, deadline=deadline
             )
             await session.commit()
+            workday_limited |= (
+                company.ats_provider == AtsProvider.WORKDAY and result.error == RATE_LIMITED
+            )
         except Exception as exc:
             # Not the board's fault, so it isn't counted against it. It still waits for its next
             # turn, or a poll that always fails would go first every run and pay for triage again;
@@ -176,6 +184,9 @@ async def poll_board(  # noqa: PLR0917
         poll = start(http, slug) if start else None
         listing = await _fetch_listing(http, company, prefs, now, deadline, poll)
     except _FETCH_ERRORS as exc:
+        if provider == AtsProvider.WORKDAY and _is_rate_limit(exc):
+            # Workday asked us to slow down; that says nothing about the board, so it stays due.
+            return PollResult(company.id, 0, 0, 0, 0, error=RATE_LIMITED)
         return await _fetch_failed(session, settings, company, _describe(exc), now=now)
     listed = {job.job_id: job for job in listing.jobs}
     on_board = _on_board(company)
@@ -280,9 +291,13 @@ async def _insert(  # noqa: PLR0917
         # Each one is a page fetch; past the deadline the rest wait for the next poll.
         if n and monotonic() > deadline:
             break
-        await upsert_job_from_source(
-            session, posting_from_ats(await _described(http, job, poll), company.name)
-        )
+        try:
+            described = await _described(http, job, poll)
+        except (httpx.HTTPStatusError, RateLimited):
+            # Workday asked us to slow down; the jobs left over are still new and come in later.
+            log.info("board_poll.workday_rate_limited", company=company.name, inserted=inserted)
+            break
+        await upsert_job_from_source(session, posting_from_ats(described, company.name))
         inserted += 1
     return inserted
 
@@ -411,6 +426,8 @@ async def _described(http: httpx.AsyncClient, job: AtsJob, poll: Poll | None) ->
             return await poll.details(job)
         return await with_description(http, job)
     except _FETCH_ERRORS as exc:
+        if _is_workday_rate_limit(exc):
+            raise
         # The job is still worth keeping without it; scoring copes with a missing description.
         log.info("board_poll.description_failed", job_id=job.job_id, error=_describe(exc))
         return job
@@ -432,6 +449,18 @@ async def _rejected(session: AsyncSession, company: Company, triage_key: str) ->
         )
     )
     return {job_id for batch in batches for job_id in batch}
+
+
+def _is_rate_limit(exc: BaseException) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code == HTTPStatus.TOO_MANY_REQUESTS
+    return isinstance(exc, RateLimited)
+
+
+def _is_workday_rate_limit(exc: BaseException) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return _is_rate_limit(exc) and is_workday_host(exc.request.url.host)
+    return isinstance(exc, RateLimited)
 
 
 def _describe(exc: BaseException) -> str:

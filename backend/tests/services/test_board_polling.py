@@ -15,6 +15,7 @@ from teky.config import Settings
 from teky.db.models import Company, Job, JobSourceRecord
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import AtsProvider, JobSource
+from teky.http import create_http_client
 from teky.llm.base import LLMUnavailable
 from teky.llm.fake import FakeLLM, LLMCall
 from teky.preferences import ExcludedKeywords, Preferences
@@ -675,6 +676,72 @@ async def test_workday_search_failure_fails_the_poll(
     assert (await reload(db, company)).board_poll_failures == 1
 
 
+async def test_rate_limited_workday_board_is_not_counted_against_it(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    limited = await watched(
+        db,
+        "Acme Robotics",
+        WD_SLUG,
+        provider=AtsProvider.WORKDAY,
+        polled_at=NOW - timedelta(days=3),
+    )
+    skipped = await watched(
+        db,
+        "Globex",
+        "globex|wd1|Careers",
+        provider=AtsProvider.WORKDAY,
+        polled_at=NOW - timedelta(days=2),
+    )
+    other = await watched(db, "Initech", "initech", polled_at=NOW - timedelta(days=1))
+    search = respx_mock.post(f"{WD_API}/jobs").respond(429, headers={"Retry-After": "120"})
+    respx_mock.get(f"{API}/initech/jobs").respond(200, json={"jobs": []})
+
+    results = await poll_due_boards(db, http, FakeLLM(), settings, PREFS, now=NOW, deadline=FAR_OFF)
+
+    assert [(r.company_id, r.error) for r in results] == [
+        (limited.id, "rate limited"),
+        (other.id, None),
+    ]
+    assert search.call_count == 1
+    for name in (limited, skipped):
+        fresh = await reload(db, name)
+        assert (fresh.board_poll_failures, fresh.board_poll_error, fresh.watched) == (0, None, True)
+    assert (await reload(db, limited)).board_polled_at == NOW - timedelta(days=3)
+    assert (await reload(db, skipped)).board_polled_at == NOW - timedelta(days=2)
+    assert (await reload(db, other)).board_polled_at == NOW
+
+
+async def test_a_cooldown_from_an_earlier_poll_also_leaves_the_board_due(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    first = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    second = await watched(
+        db, "Globex", "globex|wd1|Careers", provider=AtsProvider.WORKDAY, failures=4
+    )
+    search = respx_mock.post(f"{WD_API}/jobs").respond(429)
+
+    await poll_board(db, http, FakeLLM(), settings, PREFS, first, now=NOW)
+    result = await poll_board(db, http, FakeLLM(), settings, PREFS, second, now=NOW)
+
+    assert result.error == "rate limited"
+    assert search.call_count == 1
+    second = await reload(db, second)
+    assert (second.board_poll_failures, second.board_polled_at, second.watched) == (4, None, True)
+
+
+async def test_a_429_from_another_provider_still_counts_as_a_failure(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db)
+    board(respx_mock).respond(429)
+
+    result = await poll_board(db, http, FakeLLM(), settings, PREFS, company, now=NOW)
+
+    assert result.error == "HTTP 429 from boards-api.greenhouse.io"
+    assert company.board_poll_failures == 1
+
+
 async def test_workday_due_boards_stop_at_deadline(
     db: AsyncSession,
     http: httpx.AsyncClient,
@@ -1202,3 +1269,52 @@ async def test_job_pages_stop_past_the_deadline(
     assert len(await jobs_of(db, company)) == 1
     details = [c for c in respx_mock.calls if "/job/Remote/" in c.request.url.path]
     assert len(details) == 1
+
+
+async def test_a_workday_429_on_a_job_page_stops_the_insert(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    wd_search(
+        respx_mock,
+        {"Business Analyst": [wd_job(f"R{n}", f"Business Analyst {n}") for n in range(3)]},
+    )
+    page = {"jobPostingInfo": {"jobDescription": "<p>Work on the numbers.</p>"}}
+    details = respx_mock.get(url__regex=rf"{WD_API}/job/.*").mock(
+        side_effect=[httpx.Response(200, json=page), httpx.Response(429)]
+    )
+    llm = FakeLLM({"TitleTriage": [pick("Analyst"), pick("Analyst")]})
+
+    result = await poll_board(db, http, llm, settings, PREFS, company, now=NOW)
+
+    assert (result.new, result.error) == (1, None)
+    jobs = await jobs_of(db, company)
+    assert len(jobs) == 1
+    assert "Work on the numbers." in (jobs[0].description or "")
+    assert details.call_count == 2
+
+    # The rest were never saved, so the next poll fetches them, with their pages.
+    details.mock(side_effect=None)
+    details.respond(200, json=page)
+    fast = settings.model_copy(update={"http_requests_per_second": 1000.0, "http_burst": 100})
+    async with create_http_client(fast) as fresh:
+        again = await poll_board(db, fresh, llm, settings, PREFS, company, now=NOW)
+
+    assert again.new == 2
+    jobs = await jobs_of(db, company)
+    assert len(jobs) == 3
+    assert all("Work on the numbers." in (job.description or "") for job in jobs)
+
+
+async def test_a_429_on_a_non_workday_job_page_still_keeps_the_job(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, provider=AtsProvider.SMARTRECRUITERS)
+    sr_board(respx_mock, [1, 2])
+    respx_mock.get(url__regex=rf"{SR_API}/acmerobotics/postings/\d+").respond(429)
+    llm = FakeLLM({"TitleTriage": [pick("Analyst")]})
+
+    result = await poll_board(db, http, llm, settings, PREFS, company, now=NOW)
+
+    assert (result.new, result.error) == (2, None)
+    assert len(await jobs_of(db, company)) == 2

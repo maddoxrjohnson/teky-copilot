@@ -41,8 +41,10 @@ x-backend: &backend
     TEKY_GOOGLE_CLIENT_SECRETS: /data/secrets/google_client.json
     TEKY_ARTIFACTS_DIR: /data/artifacts
     TEKY_SIGN_INS_DIR: /data/sign-ins
+    TEKY_WORKDAY_PACE_FILE: /pace/workday.json
   volumes:
     - teky-data:/data
+    - teky-workday-pace:/pace
   restart: unless-stopped
   depends_on:
     postgres: { condition: service_healthy }
@@ -135,3 +137,7 @@ volumes:
   pgdata:
   redis-data:
   teky-data:
+  # Named outright, without the project prefix, so teky-maddox and teky-prod share one Workday pace
+  # on the server's single IP. The second project to start warns that the volume already exists.
+  teky-workday-pace:
+    name: teky-workday-pace

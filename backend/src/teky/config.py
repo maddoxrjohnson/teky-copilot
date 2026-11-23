@@ -118,6 +118,10 @@ class Settings(BaseSettings):
     # Per host, so one slow-to-anger ATS doesn't throttle the others.
     http_requests_per_second: float = 1.0
     http_burst: int = 2
+    # Every Workday tenant is its own host but they all see one IP, so Workday gets one slot of its
+    # own across all tenants (and, through the pace file, both stacks on the server).
+    workday_min_interval_seconds: float = Field(3.0, ge=1.0)
+    workday_pace_file: Path | None = None
     http_user_agent: str = "Teky/0.1 (personal job search assistant; low volume, rate limited)"
     # Outbound fetches only reach public addresses; these hosts are let through anyway, for a
     # service you run yourself on a private network.
