@@ -1,4 +1,5 @@
 import asyncio
+import struct
 from pathlib import Path
 from typing import cast
 
@@ -9,6 +10,7 @@ from playwright.async_api import Error as PlaywrightError
 from teky.apply import browser
 from teky.apply.answers import DraftAnswer, DraftAnswers, map_answers
 from teky.apply.browser import (
+    ApplySession,
     application_session,
     hide_window,
     new_context,
@@ -88,6 +90,21 @@ async def test_a_context_refuses_private_addresses_it_was_not_told_about(
             await (await context.new_page()).goto(ats.url("confirmation"))
     finally:
         await context.close()
+
+
+async def test_a_prepared_form_is_captured_at_twice_its_css_size(
+    browser: Browser, tmp_path: Path
+) -> None:
+    # Sharp enough to read small labels when the review page zooms in on it.
+    context = await new_context(browser)
+    try:
+        page = await context.new_page()
+        await page.set_content('<body style="margin:0"><div style="height:3000px"></div></body>')
+        shot = await ApplySession(context, page, tmp_path).screenshot("prepared")
+    finally:
+        await context.close()
+    width, height = struct.unpack(">II", shot.read_bytes()[16:24])
+    assert (width, height) == (2560, 6000)
 
 
 async def test_a_page_cannot_reach_other_private_hosts(page: Page, ats: MockATS) -> None:

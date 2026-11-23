@@ -212,6 +212,8 @@ async def new_context(
         accept_downloads=False,
         viewport=None if shown else {"width": 1280, "height": 900},
         no_viewport=shown,
+        # Twice the pixels, so the prepared form's screenshot stays legible zoomed in on review.
+        device_scale_factor=None if shown else 2,
     )
     context.set_default_timeout(ACTION_TIMEOUT_MS)
     context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
