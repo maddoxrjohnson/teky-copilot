@@ -83,6 +83,38 @@ test("the application workspace shows the resume diff and PDF", async ({ page, r
   ).toHaveAttribute("target", "_blank");
 });
 
+test("dark mode draws select option lists dark", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/review");
+  await queueGroup(page, "Needs a human").getByRole("link", { name: "Open" }).click();
+  const select = page
+    .getByRole("row")
+    .filter({ hasText: "visa sponsorship" })
+    .getByRole("combobox");
+  await expect(select).toBeVisible();
+  // The browser paints a select's popup from color-scheme; without it the list is light.
+  expect(await select.evaluate((el) => getComputedStyle(el).colorScheme)).toBe("dark");
+  const option = await select
+    .locator("option")
+    .first()
+    .evaluate((el) => {
+      const probe = document.createElement("div");
+      probe.style.backgroundColor = "var(--popover)";
+      probe.style.color = "var(--popover-foreground)";
+      document.body.append(probe);
+      const want = getComputedStyle(probe);
+      const got = getComputedStyle(el);
+      const result = {
+        background: [got.backgroundColor, want.backgroundColor],
+        color: [got.color, want.color],
+      };
+      probe.remove();
+      return result;
+    });
+  expect(option.background[0]).toBe(option.background[1]);
+  expect(option.color[0]).toBe(option.color[1]);
+});
+
 test("a stuck application's form can be answered from its workspace", async ({ page }) => {
   await page.goto("/review");
   await queueGroup(page, "Needs a human").getByRole("link", { name: "Open" }).click();
