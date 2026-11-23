@@ -90,6 +90,7 @@ def test_an_adzuna_town_and_state_matches_a_city_preference() -> None:
         ("Remote US or Canada", None),
         ("Remote Canada or UK", "remote, but based in canada"),
         ("Toronto, Canada", "remote, but based in canada"),
+        ("Toronto, ON \u2013 Remote", "remote, but based in canada"),
         ("Remote - Multiple Locations", None),
         ("Remote", None),
     ],

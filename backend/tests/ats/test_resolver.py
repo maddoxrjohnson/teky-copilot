@@ -371,6 +371,62 @@ def test_countries_on_site_is_not_a_province(location: str, expected: set[str | 
     assert countries(location, Workplace.UNKNOWN) == expected
 
 
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("Toronto, ON \u2013 Remote", {"canada"}),
+        ("Toronto, ON \u2014 Remote", {"canada"}),
+        ("Toronto, ON-Remote", {"canada"}),
+        ("Toronto, ON Remote", {"canada"}),
+        ("Toronto, ON M5V", {"canada"}),
+        ("Toronto, ON, CA", {"canada"}),
+        ("Vancouver, BC, CA", {"canada"}),
+        ("London, ON, CA", {"canada"}),
+        ("Kitchener, ON, CA - Remote", {"canada"}),
+        ("Toronto, ON, CA Remote", {"canada"}),
+        ("Toronto, ON, CAN", {"canada"}),
+        ("Toronto, ON-Hybrid", {"canada"}),
+        ("Toronto, ON Hybrid", {"canada"}),
+        ("FR-75-Paris", {"france"}),
+        ("JP-13-Tokyo", {"japan"}),
+        ("IE-D-Dublin", {"ireland"}),
+        ("GR-I-Athens", {"greece"}),
+        ("UY-MO-Montevideo", {"uruguay"}),
+        ("PL-14-Warsaw", {"poland"}),
+        ("CZ-10-Prague", {"czech republic"}),
+        ("TR-34-Istanbul", {"turkey"}),
+        ("LT-VL-Vilnius", {"lithuania"}),
+    ],
+)
+def test_countries_canadian_and_workday_forms_abroad(
+    location: str, expected: set[str | None]
+) -> None:
+    assert countries(location, Workplace.ONSITE) == expected
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("Seattle, ON - SITE", {None}),
+        ("Seattle, ON \u2013 SITE", {None}),
+        ("Seattle, ON \u2014 SITE", {None}),
+        ("Ontario, CA", {"us"}),
+        ("Ontario, CA, US", {"us"}),
+        ("San Diego, CA", {"us"}),
+        ("Remote - CA", {"us"}),
+        ("US-CA-San Jose", {"us"}),
+        ("US-MO-Kansas City", {"us"}),
+        ("NY-NYC-New York", {"us"}),
+        ("CA-123-San Diego", {"us"}),
+        ("IN-5-Indianapolis", {"us"}),
+        ("IL-1-Chicago", {"us"}),
+        ("Toronto, ON / Remote", {None, "canada"}),
+    ],
+)
+def test_countries_us_or_unsure_forms_are_kept(location: str, expected: set[str | None]) -> None:
+    assert countries(location, Workplace.ONSITE) == expected
+
+
 def test_countries_city_is_the_one_beside_the_us_state() -> None:
     office_list = "London, UK, Austin, TX"
     assert "us" in countries(office_list, Workplace.UNKNOWN)

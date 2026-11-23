@@ -197,11 +197,20 @@ _FOREIGN_REGIONS = {
 }
 _FOREIGN_PLACES = {**_FOREIGN_CITIES, **_FOREIGN_REGIONS}
 # Written after the town ("Toronto, ON"); none is a US state code, but "ON-SITE" is a word, so
-# the code must be a whole piece: capitals, then a comma, a bracket, a spaced dash, a postal
-# code or the end.
+# the code must be a whole piece: capitals, then a comma, a bracket, a dash (not before
+# "site"; an unspaced hyphen only before remote or hybrid), remote or hybrid, a postal code or
+# the end.
+_PROVINCE_CODES = r"(?:ON|BC|QC|AB|MB|NS|NB|NL|PE|SK|YT|NT|NU)"
 _PROVINCE = re.compile(
-    r",\s*(?:ON|BC|QC|AB|MB|NS|NB|NL|PE|SK|YT|NT|NU)"
-    r"(?=\s*$|\s*,|\s*\)|\s*\(|\s+-|\s*[A-Z]\d[A-Z]\s?\d[A-Z]\d)"
+    rf",\s*{_PROVINCE_CODES}"
+    r"(?=\s*$|\s*,|\s*\)|\s*\(|\s+-(?!\s*(?i:site)\b)|\s*[\u2013\u2014](?!\s*(?i:site)\b)"
+    r"|-(?=(?i:remote|hybrid)\b)|\s+(?=(?i:remote|hybrid)\b)"
+    r"|\s*[A-Z]\d[A-Z]\s?\d[A-Z]\d|\s+[A-Z]\d[A-Z]\b)"
+)
+# "Toronto, ON, CA": after a province the CA is Canada's code, not California's.
+_PROVINCE_CA = re.compile(
+    rf"(,\s*{_PROVINCE_CODES}\s*),\s*CAN?"
+    r"(?=\s*$|\s*[,()\-\u2013\u2014]|\s+(?=(?i:remote|hybrid)\b))"
 )
 # Workday writes the country as a code ("GB-LND-London"). Only there: "IN", "CA" and "DE" are
 # US states everywhere else.
@@ -216,13 +225,17 @@ _ISO_COUNTRIES = {
     "au": "australia", "nz": "new zealand", "ca": "canada", "mx": "mexico", "br": "brazil",
     "ar": "argentina", "co": "colombia", "cl": "chile", "ae": "united arab emirates",
     "sa": "saudi arabia", "za": "south africa", "eg": "egypt", "ng": "nigeria", "ke": "kenya",
+    "gr": "greece", "uy": "uruguay", "cr": "costa rica", "lt": "lithuania", "lv": "latvia",
+    "ee": "estonia", "rs": "serbia", "hr": "croatia", "sk": "slovakia", "si": "slovenia",
+    "bg": "bulgaria", "ua": "ukraine", "lu": "luxembourg", "is": "iceland", "pk": "pakistan",
+    "bd": "bangladesh", "lk": "sri lanka", "qa": "qatar",
 }  # fmt: skip
 _ZIP = re.compile(r"\b\d{5}(?:\s\d{4})?\b")
 # LinkedIn's "Greater Richmond Region" is the metro area around the city.
 _METRO = re.compile(r"^greater (.+?)(?: (?:metropolitan|metro|region|area))*$")
 _REMOTE = re.compile(r"\b(remote|anywhere|work from home)\b", re.IGNORECASE)
 _ALTERNATIVES = re.compile(r";|\||\s/\s|\bor\b|\n")
-_WORKDAY_LOCATION = re.compile(r"^([A-Z]{2})-([A-Z]{2,3})-(.+)$")
+_WORKDAY_LOCATION = re.compile(r"^([A-Z]{2})-([A-Z0-9]{1,3})-(.+)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -410,15 +423,19 @@ def _places(location: str | None, workplace: Workplace) -> list[_Place]:
 
 
 def _place(text: str) -> _Place | None:
-    text = text.strip()
+    text = _PROVINCE_CA.sub(r"\1, Canada", text.strip())
     iso_country = False
-    if workday := _WORKDAY_LOCATION.match(text):
+    # A digit or one-letter middle code ("FR-75-Paris") reads abroad only when the country
+    # code isn't also a US state: "CA-123-San Diego" stays in California.
+    if (workday := _WORKDAY_LOCATION.match(text)) and (
+        (workday[2].isalpha() and len(workday[2]) >= 2) or workday[1].lower() not in _US_STATES
+    ):
         country, state, town = workday.groups()
         text = f"{town}, {state}, {_ISO_COUNTRIES.get(country.lower(), country)}"
         iso_country = True
     remote = bool(_REMOTE.search(text))
     # "Remote US" and "Remote - Canada" put the country in the same piece as the word remote.
-    parts = [normalize_text(_REMOTE.sub(" ", p)) for p in re.split(r"[,()\-\u2013]", text)]
+    parts = [normalize_text(_REMOTE.sub(" ", p)) for p in re.split(r"[,()\-\u2013\u2014]", text)]
     us_named = any(p in _COUNTRIES for p in parts)
     abroad = [_FOREIGN[p] for p in parts if p in _FOREIGN]
     parts = [p for p in parts if p and p not in _COUNTRIES and p not in _FOREIGN]
