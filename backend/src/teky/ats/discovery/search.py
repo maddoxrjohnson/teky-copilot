@@ -257,6 +257,17 @@ class _Search:
         except httpx.HTTPError as exc:
             log.info("ats.web_search_failed", company=self.company_name, error=str(exc))
             return None
+        found = await self._searched_board(urls)
+        # Each search is paid for; this is how its worth gets counted.
+        log.info(
+            "ats.web_search",
+            company=self.company_name,
+            results=len(urls),
+            linked=f"{found[0]}:{found[1]}" if found else None,
+        )
+        return found
+
+    async def _searched_board(self, urls: list[str]) -> Found | None:
         for url in urls:
             hit = detect_embedded_ats(url)
             if hit is None:

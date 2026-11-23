@@ -4,6 +4,7 @@ import httpx
 import pytest
 import respx
 from sqlalchemy.ext.asyncio import AsyncSession
+from structlog.testing import capture_logs
 
 from teky.ats import discover_ats, discover_company_ats, slug_candidates, taleo
 from teky.ats.discovery import (
@@ -1107,9 +1108,19 @@ async def test_a_web_search_finds_a_board_no_guess_leads_to(
         ]
 
     alert = posting("Junior Software Engineer", company="Kareer Basycs")
-    found = await discover_ats(http, "Kareer Basycs", postings=[alert], web_search=search)
+    with capture_logs() as logs:
+        found = await discover_ats(http, "Kareer Basycs", postings=[alert], web_search=search)
 
     assert found == (AtsProvider.GREENHOUSE, "zylo")
+    # Each paid search is logged with what it linked, so its worth can be counted.
+    [searched] = [e for e in logs if e["event"] == "ats.web_search"]
+    assert searched | {"log_level": None} == {
+        "event": "ats.web_search",
+        "log_level": None,
+        "company": "Kareer Basycs",
+        "results": 2,
+        "linked": "greenhouse:zylo",
+    }
     [query] = queries
     assert query.startswith('"Junior Software Engineer" "Kareer Basycs" (site:greenhouse.io OR')
 
@@ -1128,7 +1139,12 @@ async def test_a_searched_board_that_doesnt_list_the_job_is_ignored(
         return ["https://job-boards.greenhouse.io/zylo/jobs/4471"]
 
     alert = posting("Junior Software Engineer", company="Kareer Basycs")
-    assert await discover_ats(http, "Kareer Basycs", postings=[alert], web_search=search) is None
+    with capture_logs() as logs:
+        found = await discover_ats(http, "Kareer Basycs", postings=[alert], web_search=search)
+
+    assert found is None
+    [searched] = [e for e in logs if e["event"] == "ats.web_search"]
+    assert (searched["results"], searched["linked"]) == (1, None)
 
 
 async def test_no_web_search_without_a_posting_to_look_for(
