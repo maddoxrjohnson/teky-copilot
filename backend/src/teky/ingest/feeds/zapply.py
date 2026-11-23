@@ -8,15 +8,21 @@ from teky.ingest.parsers.common import clean
 RAW = "https://raw.githubusercontent.com/zapplyjobs/{repo}/main/README.md"
 _LINK = re.compile(r"\]\((https://[^)\s]+)\)")
 # zapply.jobs/l/d/<ats>-<board>-<job id> redirects to the job. Only these ATSs' links can be
-# rebuilt from it; a Workday one, say, lacks the tenant's host.
+# rebuilt from it; SmartRecruiters ones too, but a Workday one lacks the tenant's host.
 _UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+# The id after the slug is anchored, so the slug itself may hold hyphens, dots and capitals.
+_SLUG_CHARS = "[A-Za-z0-9][A-Za-z0-9._-]*"
 _ON_ATS = {
     "greenhouse": (
         re.compile(r"^greenhouse-([a-z0-9]+)-(\d+)$"),
         "https://job-boards.greenhouse.io/{}/jobs/{}",
     ),
-    "lever": (re.compile(f"^lever-([a-z0-9]+)-({_UUID})$"), "https://jobs.lever.co/{}/{}"),
-    "ashby": (re.compile(f"^ashby-([a-z0-9]+)-({_UUID})$"), "https://jobs.ashbyhq.com/{}/{}"),
+    "lever": (re.compile(f"^lever-({_SLUG_CHARS})-({_UUID})$"), "https://jobs.lever.co/{}/{}"),
+    "ashby": (re.compile(f"^ashby-({_SLUG_CHARS})-({_UUID})$"), "https://jobs.ashbyhq.com/{}/{}"),
+    "sr": (
+        re.compile(rf"^sr-({_SLUG_CHARS})-(\d+)$"),
+        "https://jobs.smartrecruiters.com/{}/{}",
+    ),
 }
 _SLUG = re.compile(r"^https://(?:www\.)?zapply\.jobs/l/d/([^/?#]+)")
 _ESCAPED = re.compile(r"\\(.)")

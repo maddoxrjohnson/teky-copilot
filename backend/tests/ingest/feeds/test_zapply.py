@@ -94,6 +94,44 @@ async def test_zapply_links_naming_an_ats_job_are_rebuilt(
     assert aggregator_link(by_company["Mytra"].apply_url)
 
 
+async def test_zapply_smartrecruiters_link_is_rebuilt(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    respx_mock.get(NEW_GRAD.url).respond(200, text=readme("new_grad"))
+
+    fetched = await NEW_GRAD.fetch(http, everything(settings), PREFS, cursor={}, now=NOW)
+
+    by_id = {p.external_id: p for p in fetched.postings}
+    wellmark = by_id["zapply_new_grad:sr-WellmarkInc-744000148918178"]
+    assert wellmark.apply_url == "https://jobs.smartrecruiters.com/WellmarkInc/744000148918178"
+    assert not aggregator_link(wellmark.apply_url)
+
+
+async def test_zapply_lever_and_ashby_slugs_with_hyphens_are_rebuilt(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    lever_id = "0f42ac76-3821-4805-8b59-446477d1e1db"
+    ashby_id = "2893060b-3795-4780-b538-48bb7d52254b"
+    base = "https://zapply.jobs/l/d/"
+    text = "\n".join(
+        [
+            "| Company | Apply | Role | Location | Posted |",
+            "|---|---|---|---|---|",
+            f"| Acme Labs | [Apply]({base}lever-acme-labs-{lever_id}) | Engineer | Remote | 1d |",
+            f"| Foo Bar | [Apply]({base}ashby-Foo.Bar-{ashby_id}) | Engineer | Remote | 1d |",
+            f"| Nope | [Apply]({base}lever-acme-notauuid) | Engineer | Remote | 1d |",
+        ]
+    )
+    respx_mock.get(NEW_GRAD.url).respond(200, text=text)
+
+    fetched = await NEW_GRAD.fetch(http, everything(settings), PREFS, cursor={}, now=NOW)
+
+    by_company = {p.company_name: p for p in fetched.postings}
+    assert by_company["Acme Labs"].apply_url == f"https://jobs.lever.co/acme-labs/{lever_id}"
+    assert by_company["Foo Bar"].apply_url == f"https://jobs.ashbyhq.com/Foo.Bar/{ashby_id}"
+    assert by_company["Nope"].apply_url == f"{base}lever-acme-notauuid"
+
+
 async def test_zapply_internships_parses_fixture(
     http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
 ) -> None:
