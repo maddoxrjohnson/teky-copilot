@@ -7,6 +7,7 @@ export const handlers = [
   mockApi.get("/api/review-items", () => page([])),
   mockApi.get("/api/applications", () => page([])),
   mockApi.get("/api/jobs", () => page([])),
+  mockApi.get("/api/ratings/next", () => ({ job: null, band: null, rated: 0, target: 60 })),
   mockApi.get("/api/outreach-drafts", () => page([])),
   mockApi.get("/api/events", () => page([])),
   mockApi.get("/api/companies", () => page([])),

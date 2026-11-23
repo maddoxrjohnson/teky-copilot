@@ -24,6 +24,10 @@ export const queryKeys = {
     list: (query: QueryOf<"/api/jobs"> = {}) => ["jobs", "list", query] as const,
     detail: (id: string) => ["jobs", "detail", id] as const,
   },
+  ratings: {
+    all: ["ratings"] as const,
+    next: (skip: string[]) => ["ratings", "next", skip] as const,
+  },
   outreachDrafts: {
     all: ["outreach-drafts"] as const,
     list: (query: QueryOf<"/api/outreach-drafts"> = {}) =>

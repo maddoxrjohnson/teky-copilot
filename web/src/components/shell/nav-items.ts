@@ -6,6 +6,7 @@ import {
   MailIcon,
   SendIcon,
   SettingsIcon,
+  ThumbsUpIcon,
   type LucideIcon,
 } from "lucide-react";
 
@@ -17,6 +18,7 @@ export const navItems: NavItem[] = [
   { href: "/review", label: "Review queue", icon: InboxIcon, shortcut: "r" },
   { href: "/applications", label: "Applications", icon: SendIcon, shortcut: "a" },
   { href: "/jobs", label: "Jobs", icon: BriefcaseIcon, shortcut: "j" },
+  { href: "/rate", label: "Rate jobs", icon: ThumbsUpIcon, shortcut: "t" },
   { href: "/outreach", label: "Outreach", icon: MailIcon, shortcut: "o" },
   { href: "/resume", label: "Resume", icon: FileUserIcon, shortcut: "c" },
   { href: "/analytics", label: "Analytics", icon: ChartNoAxesColumnIcon, shortcut: "n" },

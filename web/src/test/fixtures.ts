@@ -20,6 +20,7 @@ import type {
   Profile,
   ProfileDraft,
   RankedContact,
+  RateJob,
   ResumeImport,
   ResumeVersion,
   ReviewItem,
@@ -120,6 +121,17 @@ export function makeJob(overrides: Partial<Job> = {}): Job {
     description_source: "ats",
     created_at: NOW,
     platforms: [],
+    ...overrides,
+  };
+}
+
+export function makeRateJob(overrides: Partial<RateJob> = {}): RateJob {
+  return {
+    ...makeJob(),
+    company_name: "Acme",
+    description_excerpt: "Build and run the services behind the product.",
+    reasons: ["Matches your stack"],
+    red_flags: [],
     ...overrides,
   };
 }
