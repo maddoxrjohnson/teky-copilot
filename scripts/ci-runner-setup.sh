@@ -41,6 +41,9 @@ done
 dpkg -s adjtimex >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq adjtimex
 sudo adjtimex --tick 10000 --frequency 0
 
+# Playwright's own Node driver links libatomic, which install-deps doesn't bring.
+dpkg -s libatomic1 >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libatomic1
+
 # Chromium's system libraries; the browsers themselves are fetched by each run's lockfile version.
 sudo env PATH="$PATH" npx -y playwright@1 install-deps chromium >/dev/null
 
