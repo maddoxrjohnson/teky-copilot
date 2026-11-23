@@ -169,6 +169,50 @@ test("a stuck application's form can be answered from its workspace", async ({ p
   ).toBeVisible();
 });
 
+test("a prepared form's screenshot opens full size and zooms", async ({ page }) => {
+  await page.goto("/review");
+  await queueGroup(page, "Needs a human").getByRole("link", { name: "Open" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: STUCK })).toBeVisible();
+
+  await page.getByRole("button", { name: /Open .*before submitting full size/ }).click();
+  const viewer = page.getByRole("dialog", { name: /before submitting/ });
+  const image = viewer.getByRole("img", { name: /before submitting/ });
+  await expect(image).toBeVisible();
+  await expect
+    .poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+
+  await viewer.getByRole("button", { name: "100%" }).click();
+  await expect(viewer.getByRole("status", { name: "Zoom level" })).toHaveText("100%");
+  const natural = await image.evaluate((img: HTMLImageElement) => img.naturalWidth);
+  await expect.poll(() => image.evaluate((img) => img.getBoundingClientRect().width)).toBe(natural);
+
+  // Ctrl+wheel keeps the point under the cursor where it was. The demo screenshot is 640px wide,
+  // so zoom until it overflows both ways first.
+  for (let i = 0; i < 4; i++) await viewer.getByRole("button", { name: "Zoom in" }).click();
+  await expect(viewer.getByRole("status", { name: "Zoom level" })).toHaveText("300%");
+  const box = (await viewer.getByTestId("screenshot-viewport").boundingBox())!;
+  const cursor = { x: box.x + box.width * 0.7, y: box.y + box.height * 0.6 };
+  const underCursor = () =>
+    image.evaluate((img, c) => {
+      const r = img.getBoundingClientRect();
+      return { x: (c.x - r.left) / r.width, y: (c.y - r.top) / r.height };
+    }, cursor);
+  const before = await underCursor();
+  await page.mouse.move(cursor.x, cursor.y);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up("Control");
+  await expect(viewer.getByRole("status", { name: "Zoom level" })).toHaveText("385%");
+  const after = await underCursor();
+  expect(after.x).toBeCloseTo(before.x, 2);
+  expect(after.y).toBeCloseTo(before.y, 2);
+
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+  await expect(page.getByRole("img", { name: /before submitting/ })).toHaveCount(1);
+});
+
 test("approving an application takes it out of the queue", async ({ page }) => {
   await page.goto("/review");
   await queueGroup(page, "Applications").getByRole("link", { name: "Open" }).click();

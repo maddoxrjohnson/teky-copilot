@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils";
 
 import { AnswerEditor } from "./answer-editor";
 import { PrepareButton } from "./prepare-button";
+import { ScreenshotViewer } from "./screenshot-viewer";
 
 const SOURCES: Record<AnswerSource, { label: string; tone: string }> = {
   profile: { label: "Profile", tone: "bg-sky-500/15 text-sky-800 dark:text-sky-300" },
@@ -195,13 +196,13 @@ function Prepared({
 
       <div className="grid gap-4 xl:grid-cols-2">
         {form.has_screenshot && (
-          <Screenshot
+          <ScreenshotViewer
             src={screenshotUrl(application.id, "prepared", version)}
             caption="The form as Teky filled it in, before submitting"
           />
         )}
         {form.has_final_screenshot && (
-          <Screenshot
+          <ScreenshotViewer
             src={screenshotUrl(application.id, "final", version)}
             caption={form.confirmation_text ?? "The page after the last submit or dry run"}
           />
@@ -413,18 +414,5 @@ function ConfidenceMeter({ value, low }: { value: number; low: boolean }) {
         {percent}%
       </span>
     </span>
-  );
-}
-
-function Screenshot({ src, caption }: { src: string; caption: string }) {
-  return (
-    <figure className="space-y-2">
-      <div className="bg-muted max-h-[32rem] overflow-auto rounded-lg border">
-        {/* The API serves these at whatever size the page was; next/image would need it up front. */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} alt={caption} className="w-full" loading="lazy" />
-      </div>
-      <figcaption className="text-muted-foreground text-xs">{caption}</figcaption>
-    </figure>
   );
 }
