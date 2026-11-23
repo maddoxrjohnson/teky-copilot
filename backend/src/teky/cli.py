@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +45,13 @@ from teky.services.demo import DemoRefused, seed_demo
 from teky.services.descriptions import repair_platform_applications
 from teky.services.ratings import rating_eval
 from teky.services.sign_ins import SignInStore
-from teky.services.source_report import SourceWeek, alert_overlap, source_report, window_start
+from teky.services.source_report import (
+    SourceWeek,
+    alert_overlap,
+    fillable_metric,
+    source_report,
+    window_start,
+)
 from teky.services.tailoring import attach_original
 from teky.storage.yaml_files import SaveFailed, UnsavableText
 from teky.worker.applications import prepare_application, tailor
@@ -92,6 +98,13 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         "sources-report", help="count the new jobs each source brought in, per week"
     )
     sources.add_argument("--weeks", type=int, default=8)
+    metric = sub.add_parser(
+        "sources-metric",
+        help="count the good-fit jobs a week that link to an ATS Teky can fill",
+    )
+    metric.add_argument(
+        "--since", type=datetime.fromisoformat, help="start date, UTC (default: 7 days ago)"
+    )
     sub.add_parser(
         "ratings-eval",
         help="compare the stored fit scores with your job ratings and print one agreement number",
@@ -135,6 +148,8 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         asyncio.run(_repair_platform_applications(settings))
     elif args.command == "sources-report":
         asyncio.run(_sources_report(settings, args.weeks))
+    elif args.command == "sources-metric":
+        asyncio.run(_sources_metric(settings, args.since))
     elif args.command == "ratings-eval":
         asyncio.run(_ratings_eval(settings))
     elif args.command == "practice":
@@ -382,6 +397,36 @@ async def _sources_report(settings: Settings, weeks: int) -> None:
     sys.stdout.write(
         f"\n{polled} of {alerts} alert jobs in this window were also found by a board poll.\n"
     )
+
+
+async def _sources_metric(settings: Settings, since: datetime | None) -> None:
+    min_fit = load_preferences(settings.preferences_path).min_fit_score
+    now = datetime.now(UTC)
+    since = now - timedelta(days=7) if since is None else since.replace(tzinfo=since.tzinfo or UTC)
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session:
+            result = await fillable_metric(session, since=since, now=now, min_fit=min_fit)
+    finally:
+        await engine.dispose()
+    header = ("pool", "source", "via", "good_fit", "company_page", "fillable_ats")
+    lines = [header] + [
+        (r.pool, r.source.value, r.via, str(r.good_fit), str(r.company_page), str(r.fillable_ats))
+        for r in result.rows
+    ]
+    widths = [max(len(line[i]) for line in lines) for i in range(len(header))]
+    for line in lines:
+        sys.stdout.write("  ".join(c.ljust(w) for c, w in zip(line, widths, strict=True)).rstrip())
+        sys.stdout.write("\n")
+    sys.stdout.write(
+        "\nfillable_ats counts good-fit jobs whose apply link is on a Workday, IBM, Greenhouse, "
+        "Lever, Ashby or Eightfold host, per 7 days; company_page counts any company page.\n"
+    )
+    sys.stdout.write(
+        f"note: fit_score is the stored score (provisional scores left out); min_fit={min_fit:g}; "
+        f"window {since:%Y-%m-%d %H:%M}..{now:%Y-%m-%d %H:%M} UTC\n"
+    )
+    sys.stdout.write(f"metric: {result.per_week:.1f}\n")
 
 
 async def _ratings_eval(settings: Settings) -> None:

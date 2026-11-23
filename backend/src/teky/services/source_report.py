@@ -6,8 +6,14 @@ from sqlalchemy import Date, Select, String, case, cast, exists, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teky.apply.adapters.boards import AshbyAdapter, GreenhouseAdapter, LeverAdapter
+from teky.apply.adapters.eightfold import EightfoldAdapter
+from teky.apply.adapters.ibm import IbmAdapter
+from teky.apply.adapters.workday import WorkdayAdapter
 from teky.db.models import Job, JobSourceRecord
 from teky.domain.enums import JobSource
+from teky.services.practice import in_quinn_pool
+from teky.services.workflow import company_page
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +24,35 @@ class SourceWeek:
     new_jobs: int
     passed_prefilter: int
     fit_at_least_min: int
+
+
+@dataclass(frozen=True, slots=True)
+class FillableRow:
+    pool: str
+    source: JobSource
+    via: str
+    good_fit: int
+    company_page: int
+    fillable_ats: int
+
+
+@dataclass(frozen=True, slots=True)
+class FillableMetric:
+    rows: list[FillableRow]
+    since: datetime
+    now: datetime
+    per_week: float
+
+
+# iCIMS and Oracle also have adapters, but practice.UNFILLABLE says they never reach a form.
+_FILLABLE_ADAPTERS = (
+    WorkdayAdapter,
+    IbmAdapter,
+    GreenhouseAdapter,
+    LeverAdapter,
+    AshbyAdapter,
+    EightfoldAdapter,
+)
 
 
 def window_start(now: datetime, weeks: int) -> datetime:
@@ -98,3 +133,35 @@ async def alert_overlap(session: AsyncSession, *, since: datetime) -> tuple[int,
         )
     ).one()
     return row[0], row[1]
+
+
+def on_fillable_ats(url: str) -> bool:
+    return any(adapter.matches(url) for adapter in _FILLABLE_ADAPTERS)
+
+
+async def fillable_metric(
+    session: AsyncSession, *, since: datetime, now: datetime, min_fit: float
+) -> FillableMetric:
+    """Good-fit jobs that came in during the window and link to an ATS Teky can fill."""
+    first = _first_sources().subquery()
+    pool = case((in_quinn_pool(), "quinn"), else_="user")
+    rows = await session.execute(
+        select(pool, first.c.source, first.c.via, Job.apply_url)
+        .join(first, first.c.job_id == Job.id)
+        .where(
+            Job.created_at >= since,
+            Job.created_at <= now,
+            Job.fit_score.is_not(None),
+            Job.fit_score >= min_fit,
+            Job.fit_provisional.is_(False),
+        )
+    )
+    counts: dict[tuple[str, JobSource, str], list[int]] = {}
+    for key_pool, source, via, apply_url in rows.all():
+        count = counts.setdefault((key_pool, source, via), [0, 0, 0])
+        count[0] += 1
+        count[1] += company_page(apply_url)
+        count[2] += on_fillable_ats(apply_url)
+    result = [FillableRow(*key, *count) for key, count in sorted(counts.items())]
+    days = max((now - since).total_seconds() / 86400, 1e-9)
+    return FillableMetric(result, since, now, sum(r.fillable_ats for r in result) * 7 / days)

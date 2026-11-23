@@ -8,7 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Job, JobSourceRecord
 from teky.domain.enums import JobSource
-from teky.services.source_report import SourceWeek, alert_overlap, source_report
+from teky.services.source_report import (
+    SourceWeek,
+    alert_overlap,
+    fillable_metric,
+    on_fillable_ats,
+    source_report,
+)
 from tests.factories import make_job
 
 pytestmark = pytest.mark.db
@@ -156,3 +162,70 @@ async def test_alert_later_sent_from_extension_stays_alert(db: AsyncSession) -> 
     report = await source_report(db, weeks=1, now=NOW, min_fit=MIN_FIT)
 
     assert [r.via for r in report] == ["alert"]
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://boards.greenhouse.io/acme/jobs/1", True),
+        ("https://jobs.lever.co/acme/abc", True),
+        ("https://jobs.ashbyhq.com/acme/abc", True),
+        ("https://acme.wd5.myworkdayjobs.com/en-US/External/job/x_R1", True),
+        ("https://acme.eightfold.ai/careers/job/1", True),
+        ("https://careers-acme.icims.com/jobs/1/job", False),
+        ("https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/X/job/1", False),
+        ("https://example.com/careers", False),
+        ("https://www.linkedin.com/jobs/view/1", False),
+        ("mailto:jobs@example.com", False),
+        ("", False),
+    ],
+)
+def test_on_fillable_ats_host(url: str, expected: bool) -> None:
+    assert on_fillable_ats(url) is expected
+
+
+async def add_listing(
+    db: AsyncSession,
+    url: str,
+    fit: float | None,
+    *,
+    created: datetime = THIS_WEEK,
+    provisional: bool = False,
+    raw: dict[str, Any] | None = None,
+) -> Job:
+    job = await add_job(db, created, JobSource.GREENHOUSE, fit=fit, raw=raw)
+    await db.execute(
+        update(Job).where(Job.id == job.id).values(apply_url=url, fit_provisional=provisional)
+    )
+    return job
+
+
+async def test_fillable_metric_counts_good_fit_jobs_on_known_ats_hosts(db: AsyncSession) -> None:
+    await add_listing(db, "https://boards.greenhouse.io/acme/jobs/1", 0.9)
+    await add_listing(db, "https://acme.wd5.myworkdayjobs.com/en-US/X/job/y_R1", 0.8)
+    await add_listing(db, "https://careers-acme.icims.com/jobs/1/job", 0.9)
+    await add_listing(db, "https://example.com/careers/1", 0.9)
+    await add_listing(db, "https://boards.greenhouse.io/acme/jobs/2", 0.3)
+    await add_listing(db, "https://boards.greenhouse.io/acme/jobs/3", 0.9, provisional=True)
+    await add_listing(
+        db, "https://boards.greenhouse.io/acme/jobs/4", 0.9, created=NOW - timedelta(days=10)
+    )
+
+    week = await fillable_metric(db, since=NOW - timedelta(days=7), now=NOW, min_fit=MIN_FIT)
+    assert week.per_week == 2
+    assert sum(r.good_fit for r in week.rows) == 4
+    assert sum(r.company_page for r in week.rows) == 4
+    assert sum(r.fillable_ats for r in week.rows) == 2
+
+    fortnight = await fillable_metric(db, since=NOW - timedelta(days=14), now=NOW, min_fit=MIN_FIT)
+    assert sum(r.fillable_ats for r in fortnight.rows) == 3
+    assert fortnight.per_week == 1.5
+
+
+async def test_fillable_metric_splits_the_quinn_pool(db: AsyncSession) -> None:
+    await add_listing(db, "https://jobs.lever.co/acme/a", 0.9, raw={"practice_pool": "quinn"})
+    await add_listing(db, "https://jobs.lever.co/acme/b", 0.9)
+
+    metric = await fillable_metric(db, since=NOW - timedelta(days=7), now=NOW, min_fit=MIN_FIT)
+
+    assert {(r.pool, r.fillable_ats) for r in metric.rows} == {("quinn", 1), ("user", 1)}

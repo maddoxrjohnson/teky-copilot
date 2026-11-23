@@ -207,6 +207,26 @@ async def test_sources_report_prints_a_table_and_the_overlap(
 
 
 @pytest.mark.db
+async def test_sources_metric_prints_rows_and_one_metric_line(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        await make_job(session, fit_score=0.9)
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "sources-metric"])
+
+    await asyncio.to_thread(main)
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].split() == ["pool", "source", "via", "good_fit", "company_page", "fillable_ats"]
+    assert "stored score" in out[-2]
+    assert out[-1] == "metric: 1.0"
+
+
+@pytest.mark.db
 @pytest.mark.parametrize(
     "case", [([], 0, ""), (["rescore:x", "prepare:abc"], 3, "preparing application abc\n")]
 )
