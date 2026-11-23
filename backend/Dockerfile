@@ -53,8 +53,11 @@ ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 \
     TEKY_PREFERENCES_PATH=/app/preferences.yaml \
     TEKY_GOOGLE_CLIENT_SECRETS=/app/secrets/google_client.json \
     TEKY_ARTIFACTS_DIR=/app/var/artifacts
-# The worker fills forms in Chromium; the API never starts it.
-RUN playwright install --with-deps chromium
+# The worker fills forms in Chromium; the API never starts it. Playwright's bundled Node needs
+# libatomic before it can install anything, and --with-deps doesn't bring it.
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && playwright install --with-deps chromium
 USER teky
 # Compiling once fills the TeX bundle cache, so compiles at runtime never need the network.
 RUN mkdir /tmp/prewarm \
