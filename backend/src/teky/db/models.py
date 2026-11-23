@@ -40,6 +40,8 @@ from teky.domain.enums import (
     NotificationKind,
     NotificationStatus,
     OutreachChannel,
+    RatingSource,
+    RatingVerdict,
     ResumeMode,
     ReviewKind,
     ReviewStatus,
@@ -131,6 +133,20 @@ class Job(UUIDPrimaryKey, TimestampMixin, Base):
     @property
     def has_description(self) -> bool:
         return usable_description(self.description)
+
+
+class JobRating(UUIDPrimaryKey, TimestampMixin, Base):
+    """What the user thought of a job. Each Teky has one user, so a job has one rating."""
+
+    __tablename__ = "job_ratings"
+
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), unique=True
+    )
+    verdict: Mapped[RatingVerdict] = mapped_column(pg_enum(RatingVerdict, "rating_verdict"))
+    reason: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[RatingSource] = mapped_column(pg_enum(RatingSource, "rating_source"))
+    rated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class JobSourceRecord(UUIDPrimaryKey, TimestampMixin, Base):

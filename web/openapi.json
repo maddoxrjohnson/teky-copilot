@@ -6176,6 +6176,149 @@
           }
         }
       }
+    },
+    "/api/ratings/next": {
+      "get": {
+        "tags": ["ratings"],
+        "summary": "Get Next To Rate",
+        "description": "The next job to rate by hand, for checking the scorer; skip ids the page has passed over.",
+        "operationId": "get_next_to_rate_api_ratings_next_get",
+        "parameters": [
+          {
+            "name": "skip",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Skip"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextToRate"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/jobs/{job_id}/rating": {
+      "put": {
+        "tags": ["ratings"],
+        "summary": "Put Rating",
+        "operationId": "put_rating_api_jobs__job_id__rating_put",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RatingIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -10090,6 +10233,43 @@
         "required": ["url"],
         "title": "MatchRequest"
       },
+      "NextToRate": {
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RateJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "band": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["high", "middle", "low"]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Band"
+          },
+          "rated": {
+            "type": "integer",
+            "title": "Rated"
+          },
+          "target": {
+            "type": "integer",
+            "title": "Target"
+          }
+        },
+        "type": "object",
+        "required": ["job", "band", "rated", "target"],
+        "title": "NextToRate"
+      },
       "OnboardingOut": {
         "properties": {
           "resume": {
@@ -12324,6 +12504,181 @@
         ],
         "title": "RankedContact"
       },
+      "RateJob": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "company_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Company Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "workplace": {
+            "$ref": "#/components/schemas/Workplace"
+          },
+          "apply_url": {
+            "type": "string",
+            "title": "Apply Url"
+          },
+          "ats_provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AtsProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ats_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ats Job Id"
+          },
+          "posted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posted At"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "fit_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit Score"
+          },
+          "fit_provisional": {
+            "type": "boolean",
+            "title": "Fit Provisional"
+          },
+          "has_description": {
+            "type": "boolean",
+            "title": "Has Description"
+          },
+          "description_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DescriptionSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "platforms": {
+            "items": {
+              "$ref": "#/components/schemas/JobSource"
+            },
+            "type": "array",
+            "title": "Platforms"
+          },
+          "company_name": {
+            "type": "string",
+            "title": "Company Name"
+          },
+          "description_excerpt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Excerpt"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "red_flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Red Flags"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "company_id",
+          "title",
+          "location",
+          "workplace",
+          "apply_url",
+          "ats_provider",
+          "ats_job_id",
+          "posted_at",
+          "closed_at",
+          "fit_score",
+          "fit_provisional",
+          "has_description",
+          "description_source",
+          "created_at",
+          "platforms",
+          "company_name",
+          "description_excerpt",
+          "reasons",
+          "red_flags"
+        ],
+        "title": "RateJob"
+      },
       "RateRow": {
         "properties": {
           "key": {
@@ -12353,6 +12708,72 @@
         "type": "object",
         "required": ["key", "total", "responded", "rate"],
         "title": "RateRow"
+      },
+      "RatingIn": {
+        "properties": {
+          "verdict": {
+            "$ref": "#/components/schemas/RatingVerdict"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": ["verdict"],
+        "title": "RatingIn"
+      },
+      "RatingOut": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/RatingVerdict"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "source": {
+            "$ref": "#/components/schemas/RatingSource"
+          },
+          "rated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Rated At"
+          }
+        },
+        "type": "object",
+        "required": ["job_id", "verdict", "reason", "source", "rated_at"],
+        "title": "RatingOut"
+      },
+      "RatingSource": {
+        "type": "string",
+        "enum": ["manual", "applied", "dismissed"],
+        "title": "RatingSource"
+      },
+      "RatingVerdict": {
+        "type": "string",
+        "enum": ["yes", "maybe", "no"],
+        "title": "RatingVerdict"
       },
       "RecheckQueued": {
         "properties": {

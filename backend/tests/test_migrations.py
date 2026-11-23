@@ -393,3 +393,50 @@ async def test_practice_upgrade_defaults_and_downgrade(settings: Settings) -> No
     finally:
         await engine.dispose()
         await drop_database(scratch)
+
+
+async def test_ratings_downgrade_keeps_hand_labels_unless_told_to_drop_them(
+    settings: Settings,
+) -> None:
+    url = make_url(str(settings.database_url))
+    scratch = url.set(database=f"{url.database}_migrations").render_as_string(hide_password=False)
+    config = alembic_config(scratch)
+    await recreate_database(scratch)
+    engine = create_engine(scratch)
+    try:
+        await asyncio.to_thread(command.upgrade, config, "0029")
+        async with engine.begin() as conn:
+            company = await conn.scalar(
+                text(
+                    "insert into companies (name, normalized_name) values ('Acme', 'acme') "
+                    "returning id"
+                )
+            )
+            job = await conn.scalar(
+                text(
+                    "insert into jobs (company_id, title, apply_url, dedupe_key, role_key) "
+                    "values (:company, 'Role', 'https://example.com/1', 'role', 'role') "
+                    "returning id"
+                ),
+                {"company": company},
+            )
+            await conn.execute(
+                text(
+                    "insert into job_ratings (job_id, verdict, source, rated_at) "
+                    "values (:job, 'yes', 'manual', now())"
+                ),
+                {"job": job},
+            )
+
+        with pytest.raises(RuntimeError, match="drop_job_ratings"):
+            await asyncio.to_thread(command.downgrade, config, "0028")
+        async with engine.connect() as conn:
+            assert await conn.scalar(text("select count(*) from job_ratings")) == 1
+
+        config.cmd_opts = argparse.Namespace(x=["drop_job_ratings=1"])
+        await asyncio.to_thread(command.downgrade, config, "0028")
+        async with engine.connect() as conn:
+            assert await conn.scalar(text("select to_regclass('job_ratings')")) is None
+    finally:
+        await engine.dispose()
+        await drop_database(scratch)

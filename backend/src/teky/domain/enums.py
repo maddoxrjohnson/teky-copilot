@@ -98,6 +98,18 @@ class ReviewStatus(StrEnum):
     DISMISSED = "dismissed"
 
 
+class RatingVerdict(StrEnum):
+    YES = "yes"
+    MAYBE = "maybe"
+    NO = "no"
+
+
+class RatingSource(StrEnum):
+    MANUAL = "manual"
+    APPLIED = "applied"
+    DISMISSED = "dismissed"
+
+
 class EntityType(StrEnum):
     JOB = "job"
     APPLICATION = "application"

@@ -1442,6 +1442,43 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/ratings/next": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Next To Rate
+     * @description The next job to rate by hand, for checking the scorer; skip ids the page has passed over.
+     */
+    get: operations["get_next_to_rate_api_ratings_next_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/jobs/{job_id}/rating": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Put Rating */
+    put: operations["put_rating_api_jobs__job_id__rating_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3056,6 +3093,16 @@ export interface components {
       /** Company */
       company?: string | null;
     };
+    /** NextToRate */
+    NextToRate: {
+      job: components["schemas"]["RateJob"] | null;
+      /** Band */
+      band: ("high" | "middle" | "low") | null;
+      /** Rated */
+      rated: number;
+      /** Target */
+      target: number;
+    };
     /**
      * OnboardingOut
      * @description Which setup steps are done; a file that is there but invalid counts as not done.
@@ -3926,6 +3973,55 @@ export interface components {
       /** Rank Reason */
       rank_reason: string;
     };
+    /** RateJob */
+    RateJob: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Company Id
+       * Format: uuid
+       */
+      company_id: string;
+      /** Title */
+      title: string;
+      /** Location */
+      location: string | null;
+      workplace: components["schemas"]["Workplace"];
+      /** Apply Url */
+      apply_url: string;
+      ats_provider: components["schemas"]["AtsProvider"] | null;
+      /** Ats Job Id */
+      ats_job_id: string | null;
+      /** Posted At */
+      posted_at: string | null;
+      /** Closed At */
+      closed_at: string | null;
+      /** Fit Score */
+      fit_score: number | null;
+      /** Fit Provisional */
+      fit_provisional: boolean;
+      /** Has Description */
+      has_description: boolean;
+      description_source: components["schemas"]["DescriptionSource"] | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Platforms */
+      platforms: components["schemas"]["JobSource"][];
+      /** Company Name */
+      company_name: string;
+      /** Description Excerpt */
+      description_excerpt: string | null;
+      /** Reasons */
+      reasons: string[];
+      /** Red Flags */
+      red_flags: string[];
+    };
     /** RateRow */
     RateRow: {
       /** Key */
@@ -3937,6 +4033,39 @@ export interface components {
       /** Rate */
       rate: number | null;
     };
+    /** RatingIn */
+    RatingIn: {
+      verdict: components["schemas"]["RatingVerdict"];
+      /** Reason */
+      reason?: string | null;
+    };
+    /** RatingOut */
+    RatingOut: {
+      /**
+       * Job Id
+       * Format: uuid
+       */
+      job_id: string;
+      verdict: components["schemas"]["RatingVerdict"];
+      /** Reason */
+      reason: string | null;
+      source: components["schemas"]["RatingSource"];
+      /**
+       * Rated At
+       * Format: date-time
+       */
+      rated_at: string;
+    };
+    /**
+     * RatingSource
+     * @enum {string}
+     */
+    RatingSource: "manual" | "applied" | "dismissed";
+    /**
+     * RatingVerdict
+     * @enum {string}
+     */
+    RatingVerdict: "yes" | "maybe" | "no";
     /** RecheckQueued */
     RecheckQueued: {
       /** Jobs */
@@ -9191,6 +9320,108 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["BankAnswer-Output"][];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_next_to_rate_api_ratings_next_get: {
+    parameters: {
+      query?: {
+        skip?: string[] | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NextToRate"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  put_rating_api_jobs__job_id__rating_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RatingIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RatingOut"];
         };
       };
       /** @description Not Found */

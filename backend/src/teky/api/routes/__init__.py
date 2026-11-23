@@ -14,6 +14,7 @@ from teky.api.routes import (
     jobs,
     onboarding,
     outreach,
+    ratings,
     resume,
     reviews,
     settings,
@@ -42,5 +43,6 @@ for module in (
     analytics,
     watchlist,
     harness,
+    ratings,
 ):
     api_router.include_router(module.router)
