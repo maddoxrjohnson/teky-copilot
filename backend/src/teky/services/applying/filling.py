@@ -29,6 +29,7 @@ from teky.apply.sheet import (
     Source,
     Unanswered,
     norm,
+    pick_option,
 )
 from teky.db.models import Application, PreparedForm
 from teky.domain.applications import ApplicationStatus
@@ -347,7 +348,17 @@ def _taken(answer: Answer, went: str | list[str] | None) -> Answer:
         )
         rationale = f"{saved[-1]!r} opens more choices here; {went}, {why}"
         return answer.model_copy(update={"value": went, "rationale": rationale})
-    if PATH not in answer.value:
+    if (
+        PATH not in answer.value
+        and norm(path[0]) != norm(saved[0])
+        and pick_option([path[0]], ["Other"], close=False) is not None
+    ):
+        # The saved pick's own list held none of the sites Teky can name, so the walk backed
+        # out to the first list's Other row, as the adapter's _pick does.
+        rationale = (
+            f"{saved[0]!r} lists none of the sites Teky can name here; {went}, its Other row"
+        )
+    elif PATH not in answer.value:
         if norm(went) not in {norm(a) for a in major_aliases(answer.value)}:
             return answer
         rationale = f"{answer.value!r} isn't in this list; its family name, {went}"

@@ -1211,6 +1211,17 @@ def test_a_saved_source_path_the_page_took_as_it_is_or_swapped_for_a_sibling(
     assert _taken_from(saved, went).value == value
 
 
+@pytest.mark.parametrize("went", ["Other", "Other > Other", "Other > Online > Other"])
+def test_a_source_pick_the_walk_backed_out_of_is_saved_as_the_other_row_it_took(
+    went: str,
+) -> None:
+    taken = _taken_from("Social Media", went)
+    assert taken.value == went
+    assert taken.rationale == (
+        f"'Social Media' lists none of the sites Teky can name here; {went}, its Other row"
+    )
+
+
 async def test_a_form_taken_back_from_chrome_can_be_finished_in_a_window(
     harness: Harness,
 ) -> None:

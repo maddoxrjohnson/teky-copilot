@@ -532,6 +532,80 @@ async def test_a_job_sites_row_goes_on_to_linkedin_in_its_list(tenant: Tenant) -
     assert saved.value == "Job Sites > LinkedIn"
 
 
+# The tenant's real list had 12 rows, every one opening a list; this menu draws only four.
+_SOURCE_ROWS = ["Job Board - Asia", "Job Board - Europe", "Other", "Social Media"]
+
+
+async def test_a_source_list_with_nothing_to_take_steps_back_to_other(tenant: Tenant) -> None:
+    # Every row of this tenant's list opens a list of its own. "Social Media", the rule's pick,
+    # holds only sites that would state a false source, so the walk backs out to "Other". What
+    # "Other" opens wasn't captured: its one row is assumed.
+    tenant.ats.workday.source_options = _SOURCE_ROWS
+    tenant.ats.workday.source_more = {
+        "Social Media": ["Facebook", "Instagram", "Twitter", "We Chat"],
+        "Other": ["Other"],
+    }
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [source] = [r for r in form.fill_report if r["label"] == "How Did You Hear About Us?"]
+    assert source["ok"], source
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == "Other"
+    fields, sheet = await tenant.form()
+    [saved] = [a for a in sheet.answers if a.field_key == fields["How Did You Hear About Us?"].key]
+    assert saved.value == "Other > Other"
+    assert saved.rationale is not None
+    assert "'Social Media'" in saved.rationale
+
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": True})
+    assert await tenant.submit() is SubmitOutcome.DRY_RUN, tenant.app.failure_reason
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == "Other"
+
+
+async def test_a_source_list_with_nothing_to_take_steps_back_to_a_plain_other_row(
+    tenant: Tenant,
+) -> None:
+    tenant.ats.workday.source_options = _SOURCE_ROWS
+    tenant.ats.workday.source_more = {
+        "Social Media": ["Facebook", "Instagram", "Twitter", "We Chat"]
+    }
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == "Other"
+    fields, sheet = await tenant.form()
+    [saved] = [a for a in sheet.answers if a.field_key == fields["How Did You Hear About Us?"].key]
+    assert saved.value == "Other"
+    assert saved.rationale is not None
+    assert "'Social Media'" in saved.rationale
+
+    await tenant.approve()
+    tenant.settings = tenant.settings.model_copy(update={"apply_dry_run": True})
+    assert await tenant.submit() is SubmitOutcome.DRY_RUN, tenant.app.failure_reason
+    assert tenant.ats.workday.drafts[EMAIL]["source"] == "Other"
+
+
+async def test_a_source_list_whose_other_row_is_also_a_dead_end_stops(tenant: Tenant) -> None:
+    tenant.ats.workday.source_options = _SOURCE_ROWS
+    tenant.ats.workday.source_more = {
+        "Social Media": ["Facebook", "Instagram", "Twitter", "We Chat"],
+        "Other": ["Billboard", "Radio"],
+    }
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    form = await get_prepared(tenant.db, tenant.app.id)
+    assert form is not None
+    [source] = [r for r in form.fill_report if r["label"] == "How Did You Hear About Us?"]
+    assert not source["ok"]
+    assert "Facebook" in source["error"]
+    assert "Billboard" in source["error"]
+    assert "source" not in tenant.ats.workday.drafts.get(EMAIL, {})
+
+
 @pytest.mark.parametrize(
     ("options", "more", "saved", "expected"),
     [

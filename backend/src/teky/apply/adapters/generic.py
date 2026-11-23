@@ -61,6 +61,16 @@ _NOTHING_FOUND = re.compile(r"^\s*no (items|results|matches)", re.IGNORECASE)
 _MORE = '.wd-icon-chevron-right-small, [data-uxi-multiselectlistitem-hassidecharm="true"]'
 
 
+class _DeadEnd(FillError):
+    """The list under a menu's first pick holds nothing the source rule may honestly take;
+    `above` is the list that pick was in, to try another row of."""
+
+    def __init__(self, message: str, taken: str, above: list[str]) -> None:
+        super().__init__(message)
+        self.taken = taken
+        self.above = above
+
+
 # Marks the one button that would send the application, if there is exactly one. Buttons that
 # open file pickers, toggle dropdowns or pick Yes/No are type=button, so they don't count.
 _FIND_SUBMIT_JS = """([mark, words]) => {
@@ -619,6 +629,31 @@ class GenericAdapter:
     ) -> str:
         if await control.evaluate(SUBMITS_JS):
             raise FillError("opening it would send the form, so it's left to a person")
+        menu = await self._open_menu(page, control)
+        try:
+            try:
+                return await self._walk(menu, option, fallbacks)
+            except _DeadEnd as dead:
+                other = pick_option(dead.above, ["Other"], close=False)
+                if other is None or norm(other) == norm(dead.taken):
+                    raise
+                first_message = str(dead)
+            # Reopened rather than stepped back: Workday's popup can ignore Escape, and its
+            # back button isn't on every menu. Stepping back once, never twice.
+            await close_menus(page, self.settle_ms)
+            menu = await self._open_menu(page, control)
+            try:
+                return await self._walk(menu, other, fallbacks)
+            except _DeadEnd as again:
+                raise FillError(
+                    f"{first_message}; {other!r} has none to take either: {again}"
+                ) from None
+        except (PlaywrightError, FillError):
+            # Left open, the menu would sit over the next fields and take their clicks.
+            await close_menus(page, self.settle_ms)
+            raise
+
+    async def _open_menu(self, page: Page, control: Locator) -> Locator:
         await control.click()
         # Read once it's open: Workday's buttons only point at their list while it shows.
         menu = await menu_for(page, control)
@@ -627,12 +662,7 @@ class GenericAdapter:
         except PlaywrightError:
             # A click on the input doesn't always open react-select's menu; the arrow key does.
             await control.press("ArrowDown")
-        try:
-            return await self._walk(menu, option, fallbacks)
-        except (PlaywrightError, FillError):
-            # Left open, the menu would sit over the next fields and take their clicks.
-            await close_menus(page, self.settle_ms)
-            raise
+        return menu
 
     async def _walk(self, menu: Locator, option: str, fallbacks: Sequence[str] = ()) -> str:
         """Clicks the choice, and down "Job Boards > LinkedIn" one list at a time where a
@@ -698,10 +728,13 @@ class GenericAdapter:
                 choices, [*fallbacks, "Other"]
             )
             if not name:
-                raise FillError(
+                message = (
                     f"{taken[-1]!r} opens more choices: {', '.join(choices)}; "
                     f"save one as '{PATH.join(taken)}{PATH}<choice>'"
                 )
+                if len(taken) == 1:
+                    raise _DeadEnd(message, taken[0], above)
+                raise FillError(message)
             item = await scrolled_to(menu, name)
             opens_more = await item.locator(_MORE).count() > 0
             await item.click(timeout=self.settle_ms * 3)
