@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -1352,9 +1353,11 @@ async def covered_result(
     *,
     bank: list[BankAnswer] | None = None,
     platforms: tuple[str, ...] = ("linkedin",),
+    company: str = "Acme",
 ) -> Answer | Unanswered:
     banked = profile.model_copy(update={"answer_bank": bank or [HOW_FOUND_JOB_BOARD]})
-    sheet = await map_answers([covered(pick)], banked, job=job_from(*platforms), made_before=before)
+    job = replace(job_from(*platforms), company=company)
+    sheet = await map_answers([covered(pick)], banked, job=job, made_before=before)
     [result] = [*sheet.answers, *sheet.unanswered]
     return result
 
@@ -1421,6 +1424,47 @@ async def test_a_source_pick_teky_cant_vouch_for_is_left_to_check_not_typed_over
     profile: Profile, pick: str, before: dict[str, tuple[FormField, Answer]]
 ) -> None:
     result = await covered_result(profile, pick, before)
+    assert isinstance(result, Unanswered), result
+    assert result.reason == f"{pick} is already chosen on the form; check it"
+
+
+@pytest.mark.parametrize(
+    ("company", "pick", "before"),
+    [
+        ("Acme Corporation", "acme.org", {}),
+        # The earlier fill didn't take, so only the row's first step was written back.
+        ("Acme Corporation", "acme.org", made_before("Acme Website")),
+        ("Acme", "Corporate Website", {}),
+        ("Acme Systems Company", "ASC Career Page", {}),
+    ],
+)
+async def test_a_covered_pick_naming_the_company_s_own_site_is_kept_for_a_job_seen_on_its_ats(
+    profile: Profile, company: str, pick: str, before: dict[str, tuple[FormField, Answer]]
+) -> None:
+    result = await covered_result(
+        profile, pick, before, bank=[HOW_FOUND_JOB_BOARD], platforms=("workday",), company=company
+    )
+    assert isinstance(result, Answer), result
+    assert (result.value, result.source) == (pick, "default")
+
+
+@pytest.mark.parametrize(
+    ("pick", "platforms"),
+    [
+        ("acme.org", ("linkedin",)),
+        ("acme.org", ()),
+        ("Other Website", ("workday",)),
+        ("Job Website", ("workday",)),
+        ("Indeed", ("workday",)),
+        ("beta.org", ("workday",)),
+    ],
+)
+async def test_a_covered_own_site_pick_stays_to_check_unless_the_job_was_seen_on_its_ats(
+    profile: Profile, pick: str, platforms: tuple[str, ...]
+) -> None:
+    result = await covered_result(
+        profile, pick, {}, bank=[HOW_FOUND_JOB_BOARD], platforms=platforms, company="Acme"
+    )
     assert isinstance(result, Unanswered), result
     assert result.reason == f"{pick} is already chosen on the form; check it"
 

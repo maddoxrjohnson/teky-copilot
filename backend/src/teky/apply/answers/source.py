@@ -130,6 +130,24 @@ def own_site_choice(parent: str, choices: Sequence[str]) -> str | None:
     return choices[0] if len(choices) == 1 else None
 
 
+def names_own_site(pick: str, company: str) -> bool:
+    """Whether a pick names the company's own site, by its own words and with no fallback to
+    a lone choice: "Acme Website", "Corporate Website", "acme.org", "ACME Career Page"."""
+    if _own_site([pick], company) == pick or _pick([pick], COMPANY_SITE) is not None:
+        return True
+    words = [w for w in norm(company).split() if w not in _NAME_FILLER]
+    spelled = [w for w in norm(company).split() if w != "the"]
+    initials = {"".join(w[0] for w in group) for group in (words, spelled) if len(group) > 1}
+    lead = _site_lead(pick)
+    if lead is not None:
+        allowed = {"corporate", "company", "official", *words}
+        return not _NOT_OWN.intersection(lead) and (
+            set(lead) <= allowed or "".join(lead) in initials
+        )
+    match = _ADDRESS.match(pick.strip().lower())
+    return match is not None and match["first"] in {*words, "".join(words), *initials} - {""}
+
+
 def asks_source(field: FormField) -> bool:
     if not field.is_choice or field.kind == "checkbox" or _yes_or_no(field):
         return False
@@ -230,6 +248,26 @@ def kept_pick(
             "now, so only that last step was seen here"
         )
         return made.model_copy(update={"rationale": rationale})
+    elif (
+        banked is None
+        and job is not None
+        and job.platforms
+        and job.platforms[0] in _ATS_SOURCES
+        and job.platforms[0] not in _SOURCE_NAMES
+        and names_own_site(pick, job.company)
+    ):
+        # The source rule's first pick for a job seen on its ATS, though the menu walk's last
+        # step may never have been stored (a fill that didn't take writes nothing back).
+        return Answer(
+            field_key=field.key,
+            value=pick,
+            source="default",
+            confidence=DETERMINISTIC_CONFIDENCE,
+            rationale=(
+                f"the job was found on the company's careers site; {pick}, its own site, "
+                "already shows over the menu"
+            ),
+        )
     return Unanswered(field_key=field.key, reason=f"{pick} is already chosen on the form; check it")
 
 
