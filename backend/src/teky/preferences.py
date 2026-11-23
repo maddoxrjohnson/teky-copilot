@@ -72,7 +72,7 @@ class Discovery(Schema):
     feeds: list[str] = []
     # Ready-made watch lists, off unless listed: implementation_partners (Workday, Salesforce and
     # ServiceNow partners and IT consultancies; only firms with a verified public board, one so
-    # far).
+    # far) and swe_ai (software and AI companies with verified public boards).
     company_lists: list[str] = []
 
 

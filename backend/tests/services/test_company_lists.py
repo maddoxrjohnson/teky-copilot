@@ -1,5 +1,6 @@
 import pytest
 
+from teky.ats.clients import POLLED
 from teky.domain.enums import AtsProvider
 from teky.services import company_lists
 from teky.services.company_lists import ListedFirm, companies_from_lists
@@ -30,3 +31,17 @@ def test_companies_from_lists_skips_unknown_lists(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(company_lists, "COMPANY_LISTS", {"first": (ACME,)})
 
     assert companies_from_lists(["no_such_list", "first"]) == [ACME]
+
+
+def test_swe_ai_list_is_known_with_unique_polled_boards() -> None:
+    # The raw list, since companies_from_lists drops duplicates itself.
+    firms = company_lists.COMPANY_LISTS["swe_ai"]
+
+    assert len(firms) >= 40
+    assert all(firm.provider in POLLED for firm in firms)
+    keys = [(firm.provider, firm.slug.lower()) for firm in firms]
+    assert len(set(keys)) == len(keys)
+    partners = {
+        (f.provider, f.slug.lower()) for f in companies_from_lists(["implementation_partners"])
+    }
+    assert not partners & set(keys)
