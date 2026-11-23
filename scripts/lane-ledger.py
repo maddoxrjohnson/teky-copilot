@@ -11,7 +11,8 @@ usage: scripts/lane-ledger.py [--lanes DIR] append LANE JSON
   land     starts WORKTREE's scripts/land.sh [--fix WHY] detached, output to LOG, then adds the
            line with land "started" and its land_pid; prints the pid. WORKTREE must be on
            lane/LANE. A land that dies within a few seconds gets land null, land_exit and exit 1.
-  tick     marks the queue item "- ITEM" in DIR/LANE-queue.md done ("- [x] ITEM")
+  tick     marks the queue item "- ITEM" in DIR/LANE-queue.md done ("- [x] ITEM"); ITEM may be
+           just its opening words when no other open item starts with them
 
 A fix-main line needs main_run_id, or lane-next takes its landed fix for a failed one.
 """
@@ -149,14 +150,24 @@ def tick(lanes: Path, lane: str, item: str) -> None:
         lines = path.read_text().splitlines(keepends=True)
     except OSError as e:
         raise Refused(f"can't read {path}: {e}") from None
+    want = item.strip()
+    open_items = []
     for i, raw in enumerate(lines):
         m = ITEM.match(raw.rstrip("\n"))
-        if m and m.group(2) not in ("x", "X") and m.group(3).strip() == item.strip():
-            end = "\n" if raw.endswith("\n") else ""
-            lines[i] = f"{m.group(1)}[x] {m.group(3).strip()}{end}"
-            path.write_text("".join(lines))
-            return
-    raise Refused(f"no open item {item!r} in {path}")
+        if m and m.group(2) not in ("x", "X"):
+            open_items.append((i, m))
+    # A land may name an item by its title alone; the queue line goes on to explain it.
+    found = [(i, m) for i, m in open_items if m.group(3).strip() == want]
+    if not found:
+        found = [(i, m) for i, m in open_items if m.group(3).strip().startswith(want)]
+    if len(found) > 1:
+        raise Refused(f"{len(found)} open items start with {item!r} in {path}; give more of it")
+    if not found:
+        raise Refused(f"no open item {item!r} in {path}")
+    i, m = found[0]
+    end = "\n" if lines[i].endswith("\n") else ""
+    lines[i] = f"{m.group(1)}[x] {m.group(3).strip()}{end}"
+    path.write_text("".join(lines))
 
 
 USAGE = __doc__.split("\n\n")[1]

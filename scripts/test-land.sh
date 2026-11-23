@@ -731,6 +731,15 @@ ll tick sources "Workable" 2>/dev/null && fail "ticked a missing item"
 routes '{}' access new
 reset_lanes
 
+echo "lane-ledger: tick takes an item's opening words when only one open item starts with them"
+printf -- '- Lever boards (entry-level): grow the list\n- Greenhouse boards for Quinn: more\n- Greenhouse boards for Maddox: more\n' >"$lanes/sources-queue.md"
+ll tick sources "Lever boards" || fail "tick by its opening words"
+ll tick sources "Greenhouse boards" 2>"$tmp/err" && fail "ticked one of two items that start alike"
+grep -q "2 open items start with" "$tmp/err" || fail "ambiguous tick message: $(cat "$tmp/err")"
+ll tick sources "Greenhouse boards for Quinn" || fail "tick by a longer opening"
+[[ $(cat "$lanes/sources-queue.md") == $'- [x] Lever boards (entry-level): grow the list\n- [x] Greenhouse boards for Quinn: more\n- Greenhouse boards for Maddox: more' ]] || fail "queue: $(cat "$lanes/sources-queue.md")"
+reset_lanes
+
 # Which changes need a reviewer (scripts/review-tier.py), on hand-made diffs.
 # fake_diff "M|A|D path line"...: one file per argument, the line added (removed for D).
 fake_diff() {
