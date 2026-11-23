@@ -23,6 +23,7 @@ EOF
 
 [[ ${1:-} == run ]] || { usage >&2; exit 2; }
 shift
+args=("$@")
 n=8
 rechecks=()
 while (($#)); do
@@ -47,8 +48,11 @@ grep -qE '^TEKY_DATABASE_URL=[^#]*/teky_practice$' .env 2>/dev/null ||
   { echo "harness: .env's TEKY_DATABASE_URL isn't teky_practice; run scripts/harness-setup.sh" >&2; exit 2; }
 
 mkdir -p "${lock%/*}"
-exec 7<>"${lock%/*}/harness.lock"
-flock -n 7 || { echo "harness: another harness run is going" >&2; exit 1; }
+# A rerun after the fast-forward below already holds the harness lock on fd 7.
+if [[ -z ${TEKY_HARNESS_REEXEC:-} ]]; then
+  exec 7<>"${lock%/*}/harness.lock"
+  flock -n 7 || { echo "harness: another harness run is going" >&2; exit 1; }
+fi
 exec 9<>"$lock"
 
 say() { echo "harness $(date +%H:%M:%S): $*"; }
@@ -80,9 +84,16 @@ with_vm() {
 
 teky() { (cd backend && uv run --frozen teky "$@"); }
 
-git fetch -q origin main
-git merge -q --ff-only origin/main
-say "checkout at $(git rev-parse --short HEAD)"
+if [[ -z ${TEKY_HARNESS_REEXEC:-} ]]; then
+  before=$(git rev-parse HEAD)
+  git fetch -q origin main
+  git merge -q --ff-only origin/main
+  say "checkout at $(git rev-parse --short HEAD)"
+  # Bash goes on reading the file it started with, so a new harness.sh would only count next run.
+  if ! git diff --quiet "$before" HEAD -- scripts/harness.sh; then
+    TEKY_HARNESS_REEXEC=1 exec scripts/harness.sh run "${args[@]}"
+  fi
+fi
 (cd backend && uv sync --frozen --quiet && uv run --frozen playwright install chromium >/dev/null &&
   uv run --frozen alembic upgrade head)
 

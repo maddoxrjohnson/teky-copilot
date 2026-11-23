@@ -26,7 +26,9 @@ shift 2  # run --frozen
 shift
 held=unlocked
 flock -n "$TEKY_VM_LOCK" true || held=locked
-echo "teky $* [$held dry_run=$TEKY_APPLY_DRY_RUN readonly=$TEKY_GMAIL_READONLY]" >>"$STUB_LOG"
+run_lock=free
+flock -n "${TEKY_VM_LOCK%/*}/harness.lock" true || run_lock=held
+echo "teky $* [$held run_lock=$run_lock dry_run=$TEKY_APPLY_DRY_RUN readonly=$TEKY_GMAIL_READONLY]" >>"$STUB_LOG"
 case "$*" in
   "harness sync --pull") exit "${STUB_PULL_EXIT:-0}" ;;
   "practice run --n 1")
@@ -98,7 +100,7 @@ teky practice prepare --after-fix $id
 teky practice report
 teky harness sync --push"
 [[ $(calls) == "$expected" ]] || fail "steps out of order: $(calls)"
-grep '^teky practice \(run\|prepare\)' "$STUB_LOG" | grep -qv '\[locked dry_run=true readonly=true\]' &&
+grep '^teky practice \(run\|prepare\)' "$STUB_LOG" | grep -qv '\[locked run_lock=held dry_run=true readonly=true\]' &&
   fail "an application ran without the VM lock or outside dry run"
 grep '^teky \(harness\|practice ingest\|practice report\)' "$STUB_LOG" | grep -qv '\[unlocked' &&
   fail "a step outside the applications held the VM lock"
@@ -111,6 +113,31 @@ teky practice prepare --after-fix $id
 teky practice report
 teky harness sync --push"
 [[ $(calls) == "$expected" ]] || fail "recheck-only steps: $(calls)"
+
+echo "a run that fast-forwards harness.sh itself goes on with the new version"
+# A checkout that tracks harness.sh, unlike $h: bash would keep reading the file it started with.
+sh=$tmp/self
+git clone -q "file://$tmp/origin.git" "$sh"
+mkdir -p "$sh/scripts"
+cp "$src/scripts/harness.sh" "$sh/scripts/"
+git -C "$sh" add scripts/harness.sh
+git -C "$sh" commit -qm "add harness"
+git -C "$sh" push -q origin main
+cp "$h/.env" "$sh/.env"
+printf '.env\n' >"$sh/.git/info/exclude"
+git -C "$work" pull -q origin main
+sed -i 's/^teky harness sync --pull || {$/say "new harness"\n&/' "$work/scripts/harness.sh"
+grep -q 'say "new harness"' "$work/scripts/harness.sh" || fail "test setup: marker not added"
+git -C "$work" commit -qam "new harness"
+git -C "$work" push -q origin main
+rm -f "$STUB_LOG"
+status=0
+"$sh/scripts/harness.sh" run --n 0 >"$tmp/out" 2>&1 || status=$?
+((status == 0)) || fail "exit $status"
+grep -q "new harness" "$tmp/out" || fail "ran the old harness.sh after fast-forwarding it"
+[[ $(grep -c '^teky harness sync --pull' "$STUB_LOG") == 1 ]] || fail "pulled more than once"
+grep '^teky ' "$STUB_LOG" | grep -qv 'run_lock=held' && fail "the rerun let go of the harness lock"
+[[ $(grep -c 'checkout at' "$tmp/out") == 1 ]] || fail "fast-forwarded more than once"
 
 echo "stops once nothing is left to pick"
 STUB_PICKS=1 run --n 5
