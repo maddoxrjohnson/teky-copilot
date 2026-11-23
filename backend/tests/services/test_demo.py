@@ -14,6 +14,7 @@ from teky.db.models import (
     Contact,
     Event,
     Job,
+    JobRating,
     OAuthCredential,
     OutreachDraft,
     PreparedForm,
@@ -21,7 +22,13 @@ from teky.db.models import (
     ReviewItem,
 )
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, ContactKind, ReviewKind, ReviewStatus
+from teky.domain.enums import (
+    ApplicationChannel,
+    ContactKind,
+    RatingSource,
+    ReviewKind,
+    ReviewStatus,
+)
 from teky.domain.outreach import OutreachKind, OutreachStatus
 from teky.resume.models import TailoredSnapshot, load_master
 from teky.resume.pdf import page_count
@@ -180,6 +187,28 @@ async def test_the_history_gives_analytics_something_to_show(
     # Every history job is closed, so the open job list stays the queue's seven.
     open_jobs = await db.scalar(select(func.count()).where(Job.closed_at.is_(None)))
     assert open_jobs == len(demo.LISTINGS) - 1
+
+
+@pytest.mark.usefixtures("readable")
+async def test_history_ratings_are_dated_when_the_application_was_sent(
+    db: AsyncSession, demo_settings: Settings
+) -> None:
+    assert await seed_demo(db, demo_settings)
+
+    rows = (
+        await db.execute(
+            select(JobRating, Application)
+            .join(Application, Application.job_id == JobRating.job_id)
+            .where(
+                JobRating.source == RatingSource.APPLIED,
+                Application.status == ApplicationStatus.SUBMITTED,
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    assert len(rows) > len(demo.HISTORY)
+    for rating, app in rows:
+        assert rating.rated_at == app.submitted_at
 
 
 async def test_seeding_twice_changes_nothing(db: AsyncSession, demo_settings: Settings) -> None:

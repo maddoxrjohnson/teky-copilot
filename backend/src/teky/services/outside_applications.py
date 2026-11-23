@@ -31,7 +31,15 @@ from teky.config import Settings
 from teky.db.models import Application, Company, Contact, IngestedEmail, Job, in_flight
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus, InterviewKind
 from teky.domain.contacts import contact_key
-from teky.domain.enums import ApplicationChannel, ContactKind, EmailStatus, EntityType, JobSource
+from teky.domain.enums import (
+    ApplicationChannel,
+    ContactKind,
+    EmailStatus,
+    EntityType,
+    JobSource,
+    RatingSource,
+    RatingVerdict,
+)
 from teky.domain.jobs import JobPosting, normalize_company_name, normalize_text
 from teky.ingest import senders
 from teky.ingest.gmail import Mailbox, quote_label
@@ -41,6 +49,7 @@ from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 from teky.network.search import mentions
 from teky.services.events import record_event
 from teky.services.jobs import upsert_job_from_source
+from teky.services.ratings import save_rating
 from teky.services.workflow import InterviewEmail, record_interview, record_outcome
 
 log = structlog.get_logger()
@@ -485,6 +494,14 @@ async def _record(
     )
     session.add(app)
     await session.flush()
+    await save_rating(
+        session,
+        job.id,
+        verdict=RatingVerdict.YES,
+        reason=None,
+        source=RatingSource.APPLIED,
+        now=at,
+    )
     record_event(
         session,
         EntityType.APPLICATION,

@@ -68,8 +68,8 @@ async def test_an_automatic_rating_never_overwrites_a_manual_one(db: AsyncSessio
 
     first = await rate(RatingVerdict.YES, RatingSource.APPLIED)
     assert (first.verdict, first.source) == (RatingVerdict.YES, RatingSource.APPLIED)
-    auto = await rate(RatingVerdict.NO, RatingSource.DISMISSED)
-    assert (auto.verdict, auto.source) == (RatingVerdict.NO, RatingSource.DISMISSED)
+    dismissed = await rate(RatingVerdict.NO, RatingSource.DISMISSED)
+    assert (dismissed.verdict, dismissed.source) == (RatingVerdict.YES, RatingSource.APPLIED)
     manual = await rate(RatingVerdict.MAYBE, RatingSource.MANUAL)
     assert (manual.verdict, manual.source) == (RatingVerdict.MAYBE, RatingSource.MANUAL)
     kept = await rate(RatingVerdict.YES, RatingSource.APPLIED)

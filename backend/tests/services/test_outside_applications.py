@@ -5,9 +5,16 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
-from teky.db.models import Application, Contact, IngestedEmail, Job, JobSourceRecord
+from teky.db.models import Application, Contact, IngestedEmail, Job, JobRating, JobSourceRecord
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus, InterviewKind
-from teky.domain.enums import ApplicationChannel, ContactKind, EmailStatus, JobSource
+from teky.domain.enums import (
+    ApplicationChannel,
+    ContactKind,
+    EmailStatus,
+    JobSource,
+    RatingSource,
+    RatingVerdict,
+)
 from teky.ingest.message import MailMessage
 from teky.llm.base import LLMUnavailable
 from teky.llm.fake import FakeLLM
@@ -122,6 +129,20 @@ async def test_a_confirmation_is_recorded_as_an_application_sent_outside_teky(
     # The company can say so later, like for any other submitted application.
     await record_outcome(db, app, ApplicationOutcome.REJECTED)
     assert app.outcome is ApplicationOutcome.REJECTED
+
+
+async def test_an_outside_application_rates_its_job_yes(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    [app_id] = await run(
+        sessions, FakeMailbox(mail()), FakeLLM({"ApplicationEmail": [confirmed()]}), settings
+    )
+
+    app = await db.get_one(Application, app_id)
+    rating = await db.scalar(select(JobRating).where(JobRating.job_id == app.job_id))
+    assert rating is not None
+    assert (rating.verdict, rating.source) == (RatingVerdict.YES, RatingSource.APPLIED)
+    assert rating.rated_at == SENT
 
 
 async def test_a_job_teky_already_knows_is_matched_by_company_and_title(

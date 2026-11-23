@@ -38,9 +38,15 @@ async def save_rating(
         index_elements=[JobRating.job_id],
         # ORM onupdate doesn't fire on ON CONFLICT DO UPDATE.
         set_={k: v for k, v in values.items() if k != "job_id"} | {"updated_at": func.now()},
-        # Applying or dismissing a job never overwrites what the user said by hand.
-        where=(JobRating.source != RatingSource.MANUAL)
-        | (new.excluded.source == RatingSource.MANUAL),
+        # Applying or dismissing a job never overwrites what the user said by hand, and a
+        # dismissed second application doesn't undo an applied one.
+        where=(
+            (JobRating.source != RatingSource.MANUAL) | (new.excluded.source == RatingSource.MANUAL)
+        )
+        & ~(
+            (JobRating.source == RatingSource.APPLIED)
+            & (new.excluded.source == RatingSource.DISMISSED)
+        ),
     ).returning(JobRating)
     rating = await session.scalar(stmt, execution_options={"populate_existing": True})
     if rating is None:

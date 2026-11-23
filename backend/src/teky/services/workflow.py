@@ -23,6 +23,8 @@ from teky.domain.enums import (
     ApplicationChannel,
     EntityType,
     NotificationKind,
+    RatingSource,
+    RatingVerdict,
     ReviewKind,
     ReviewStatus,
 )
@@ -38,6 +40,7 @@ from teky.observability.metrics import (
 from teky.services.events import record_event
 from teky.services.jobs import feed_links, lacks_company_link
 from teky.services.notifications import notify
+from teky.services.ratings import save_rating
 
 APPLICATION_REVIEWS = {
     ApplicationStatus.PENDING_REVIEW: ReviewKind.APPLICATION,
@@ -227,6 +230,15 @@ async def transition_application(
     app.failure_reason = reason if failing else None
     if to is ApplicationStatus.SUBMITTED:
         app.submitted_at = datetime.now(UTC)
+        if not app.practice:
+            await save_rating(
+                session,
+                app.job_id,
+                verdict=RatingVerdict.YES,
+                reason=None,
+                source=RatingSource.APPLIED,
+                now=app.submitted_at,
+            )
 
     record_event(
         session, EntityType.APPLICATION, app.id, "status_changed", _moved(src, to, reason, actor)
@@ -382,6 +394,16 @@ async def resolve_review(
             _check_application(app, to_app)
             _close(session, item, decision, actor, notes=notes)
             await transition_application(session, app, to_app, reason=notes, actor=actor)
+            # A human reject is a no on the job; it never undoes an applied yes (save_rating).
+            if not approved and not app.practice:
+                await save_rating(
+                    session,
+                    app.job_id,
+                    verdict=RatingVerdict.NO,
+                    reason=notes,
+                    source=RatingSource.DISMISSED,
+                    now=datetime.now(UTC),
+                )
         case ReviewKind.OUTREACH:
             draft = await session.get_one(OutreachDraft, item.subject_id)
             to_draft = OutreachStatus.APPROVED if approved else OutreachStatus.REJECTED

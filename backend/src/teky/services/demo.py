@@ -37,6 +37,8 @@ from teky.domain.enums import (
     EntityType,
     JobSource,
     OutreachChannel,
+    RatingSource,
+    RatingVerdict,
     ReviewStatus,
     Workplace,
 )
@@ -59,6 +61,7 @@ from teky.services.applying import Blocker
 from teky.services.events import record_event
 from teky.services.ingestion import IngestionCounts, IngestionReport, RunStatus
 from teky.services.jobs import upsert_company, upsert_job_from_source
+from teky.services.ratings import save_rating
 from teky.services.tailoring import store_resume
 from teky.services.workflow import (
     create_application,
@@ -391,6 +394,14 @@ async def _seed_history(session: AsyncSession, master: MasterResume, settings: S
             app.outcome_at = submitted_at + timedelta(days=heard_after)
         job.created_at = now - timedelta(days=days_ago)
         app.created_at = app.applied_at = app.submitted_at = submitted_at
+        await save_rating(
+            session,
+            job.id,
+            verdict=RatingVerdict.YES,
+            reason=None,
+            source=RatingSource.APPLIED,
+            now=submitted_at,
+        )
         app.outreach_suggested_at = submitted_at
         applied[company] = (job, app)
 
