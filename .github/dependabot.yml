@@ -44,6 +44,10 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 1
+    # The tests and .python-version pin the Python minor version; the image moves with them by hand.
+    ignore:
+      - dependency-name: python
+        update-types: [version-update:semver-minor, version-update:semver-major]
     groups:
       minor-and-patch:
         update-types: [minor, patch]
