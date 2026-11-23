@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Job Application</title></head>
+<body><main class="main font-secondary job-post"><div class="job-post-container"><div class="application--container"><form method="get" id="application-form" class="application--form">
+<div class="education--container"><div class="education--form"><hr><div class="education--header"><p class="body body--medium">Education</p></div>
+<div class="select"><div class="select__container"><label id="school--0-label" for="school--0" class="label select__label">School</label><div class="select-shell remix-css-b62m3t-container" data-type="school"><span aria-live="polite" aria-atomic="false" aria-relevant="additions text" role="log" class="remix-css-7pg0cj-a11yText"><span id="aria-results"></span></span><div><div class="select__control remix-css-13cymwt-control"><div class="select__value-container remix-css-hlgwow"><div class="select__placeholder remix-css-1jqq78o-placeholder" id="react-select-school--0-placeholder">Select...</div><div class="select__input-container remix-css-19bb58m" data-value=""><input class="select__input" autocapitalize="none" autocomplete="off" autocorrect="off" id="school--0" spellcheck="false" tabindex="0" type="text" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-errormessage="school--0-error" aria-invalid="false" aria-labelledby="school--0-label" aria-required="false" role="combobox" aria-activedescendant="" aria-describedby="react-select-school--0-placeholder school--0-error" enterkeyhint="done" value=""></div></div><div class="select__indicators remix-css-1wy0on6"></div></div></div></div></div></div>
+<div class="select"><div class="select__container"><label id="degree--0-label" for="degree--0" class="label select__label">Degree</label><div class="select-shell remix-css-b62m3t-container" data-type="degree"><span aria-live="polite" aria-atomic="false" aria-relevant="additions text" role="log" class="remix-css-7pg0cj-a11yText"><span id="aria-results"></span></span><div><div class="select__control remix-css-13cymwt-control"><div class="select__value-container remix-css-hlgwow"><div class="select__placeholder remix-css-1jqq78o-placeholder" id="react-select-degree--0-placeholder">Select...</div><div class="select__input-container remix-css-19bb58m" data-value=""><input class="select__input" autocapitalize="none" autocomplete="off" autocorrect="off" id="degree--0" spellcheck="false" tabindex="0" type="text" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-errormessage="degree--0-error" aria-invalid="false" aria-labelledby="degree--0-label" aria-required="false" role="combobox" aria-activedescendant="" aria-describedby="react-select-degree--0-placeholder degree--0-error" enterkeyhint="done" value=""></div></div><div class="select__indicators remix-css-1wy0on6"></div></div></div></div></div></div>
+<div class="select"><div class="select__container"><label id="discipline--0-label" for="discipline--0" class="label select__label">Discipline</label><div class="select-shell remix-css-b62m3t-container" data-type="discipline"><span aria-live="polite" aria-atomic="false" aria-relevant="additions text" role="log" class="remix-css-7pg0cj-a11yText"><span id="aria-results"></span></span><div><div class="select__control remix-css-13cymwt-control"><div class="select__value-container remix-css-hlgwow"><div class="select__placeholder remix-css-1jqq78o-placeholder" id="react-select-discipline--0-placeholder">Select...</div><div class="select__input-container remix-css-19bb58m" data-value=""><input class="select__input" autocapitalize="none" autocomplete="off" autocorrect="off" id="discipline--0" spellcheck="false" tabindex="0" type="text" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-errormessage="discipline--0-error" aria-invalid="false" aria-labelledby="discipline--0-label" aria-required="false" role="combobox" aria-activedescendant="" aria-describedby="react-select-discipline--0-placeholder discipline--0-error" enterkeyhint="done" value=""></div></div><div class="select__indicators remix-css-1wy0on6"></div></div></div></div></div></div>
+</div></div>
+<button type="submit" class="btn btn--pill">Submit application</button>
+</form></div></div></main>
+<script>
+// Stands in for Greenhouse job-boards' education menus (react-select-async-paginate, from its
+// entry.client bundle): loadOptions(search, _, {page}) GETs /education/<type>?term=<search>&page=N,
+// 100 rows a page, hasMore while a page is full; debounceTimeout 300. Here the "server" is
+// in-page, and every request is logged in window.__educationRequests.
+(() => {
+  const DEGREES = ["Assoc. Degree/College Diploma", "Bachelor's Degree", "Doctorate Degree",
+    "Higher Degree", "High School Diploma/GED", "Master’s Degree", "Non-Degree Program",
+    "None", "Other", "Technical Diploma"];
+  // Made-up schools, sorted as the real list is: page 1 ends long before N.
+  const first = ["Abbott", "Alder", "Amber", "Ashford", "Avalon", "Bayside", "Birch", "Brook",
+    "Cedar", "Clearwater", "Crestview", "Dale", "Elm", "Fairhaven", "Glen", "Harbor", "Hillcrest",
+    "Ivy", "Juniper", "Kingsley", "Larch", "Maple", "Meadow", "Oak", "Pine", "Quarry", "Ridge",
+    "Shore", "Stone", "Valley"];
+  const kinds = ["College", "Community College", "Institute", "State College",
+    "State University", "University", "Technical College", "School of Design"];
+  const SCHOOLS = first.flatMap((f) => kinds.map((k) => `${f} ${k}`)).concat([
+    "Northfield State University", "Northfield State College", "North Field State University",
+    "Northfield University", "Lakemont Tech", "Lakemont State University",
+  ]).sort((a, b) => a.localeCompare(b));
+  const DISCIPLINES = ["Accounting", "Biology", "Chemistry", "Computer Science", "Economics",
+    "Finance", "General Communications", "Mathematics", "Physics", "Statistics"];
+  const DATA = { school: SCHOOLS, degree: DEGREES, discipline: DISCIPLINES };
+  const PER_PAGE = 100;
+  window.__educationRequests = [];
+
+  const server = (type, term, page) => {
+    window.__educationRequests.push({ type, term, page });
+    const all = DATA[type].filter((n) => n.toLowerCase().includes(term.toLowerCase()));
+    const items = all.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+    return new Promise((done) => setTimeout(() => done(items), 150));
+  };
+
+  for (const shell of document.querySelectorAll(".select-shell[data-type]")) {
+    const type = shell.dataset.type;
+    const input = shell.querySelector("input[role=combobox]");
+    const control = shell.querySelector(".select__control");
+    const values = shell.querySelector(".select__value-container");
+    const placeholder = shell.querySelector(".select__placeholder");
+    const results = shell.querySelector("#aria-results");
+    const hidden = document.createElement("input");
+    hidden.type = "hidden";
+    hidden.name = `${type}--0`;
+    shell.appendChild(hidden);
+    const listboxId = `react-select-${input.id}-listbox`;
+    // Loaded rows per search, as the component caches them.
+    const cache = {};
+    let menu = null, list = null, search = "", timer = null, loading = false;
+
+    const notice = (kind, text) => {
+      list.replaceChildren();
+      const n = document.createElement("div");
+      n.className = `select__menu-notice select__menu-notice--${kind}`;
+      n.textContent = text;
+      list.appendChild(n);
+    };
+    const draw = () => {
+      if (!menu) return;
+      const entry = cache[search];
+      if (!entry) return notice("loading", "Loading...");
+      if (!entry.rows.length) return notice(loading ? "loading" : "no-options",
+        loading ? "Loading..." : "No options");
+      list.replaceChildren();
+      entry.rows.forEach((option, i) => {
+        const item = document.createElement("div");
+        item.className = "select__option";
+        item.setAttribute("role", "option");
+        item.setAttribute("aria-selected", "false");
+        item.id = `react-select-${input.id}-option-${i}`;
+        item.textContent = option;
+        item.addEventListener("mousedown", (e) => { e.preventDefault(); choose(option); });
+        list.appendChild(item);
+      });
+      results.textContent = `${entry.rows.length} results available.`;
+    };
+    const load = async (term) => {
+      const entry = (cache[term] ||= { rows: [], page: 1, more: true });
+      if (!entry.more || loading) return draw();
+      loading = true;
+      draw();
+      const items = await server(type, term, entry.page);
+      entry.rows.push(...items);
+      entry.page += 1;
+      entry.more = items.length >= PER_PAGE;
+      loading = false;
+      if (term === search) draw();
+    };
+    const open = () => {
+      if (menu) return;
+      menu = document.createElement("div");
+      menu.className = "select__menu";
+      list = document.createElement("div");
+      list.className = "select__menu-list";
+      list.style.maxHeight = "300px";
+      list.style.overflowY = "auto";
+      list.setAttribute("role", "listbox");
+      list.id = listboxId;
+      list.addEventListener("scroll", () => {
+        if (list.scrollTop + list.clientHeight >= list.scrollHeight - 4) load(search);
+      });
+      menu.appendChild(list);
+      shell.appendChild(menu);
+      input.setAttribute("aria-expanded", "true");
+      input.setAttribute("aria-controls", listboxId);
+      cache[search] ? draw() : load(search);
+    };
+    const close = () => {
+      clearTimeout(timer);
+      menu?.remove();
+      menu = list = null;
+      search = "";
+      input.value = "";
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-controls");
+    };
+    const choose = (option) => {
+      hidden.value = option;
+      values.querySelector(".select__single-value")?.remove();
+      const single = document.createElement("div");
+      single.className = "select__single-value";
+      single.textContent = option;
+      values.prepend(single);
+      placeholder.hidden = true;
+      close();
+    };
+
+    control.addEventListener("mousedown", () => { input.focus(); open(); });
+    input.addEventListener("focus", open);
+    input.addEventListener("blur", close);
+    input.addEventListener("input", () => {
+      open();
+      clearTimeout(timer);
+      const typed = input.value;
+      // Until the debounce runs out, react-select filters only the rows already loaded.
+      search = typed;
+      if (!cache[typed]) {
+        const base = cache[""]?.rows || [];
+        const shown = base.filter((o) => o.toLowerCase().includes(typed.toLowerCase()));
+        cache[typed] = { rows: shown, page: 1, more: true, local: true };
+      }
+      draw();
+      timer = setTimeout(() => {
+        if (cache[typed]?.local) delete cache[typed];
+        load(typed);
+      }, 300);
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") close();
+      if (e.key === "Enter" && menu) {
+        e.preventDefault();
+        const top = list.querySelector("[role=option]");
+        if (top) choose(top.textContent);
+      }
+    });
+  }
+})();
+</script>
+</body></html>

@@ -50,9 +50,12 @@ from teky.apply.form import (
     close_menus,
     extract_fields,
 )
-from teky.apply.sheet import PATH, Answer, Documents, FileRef, norm, pick_option
+from teky.apply.sheet import PATH, Answer, Documents, FileRef, equal_option, norm, pick_option
 
 log = structlog.get_logger()
+
+# react-select's "Loading..." row under any class prefix, or a list marked busy.
+_LOADING = "[class*='menu-notice--loading'], [aria-busy=true]"
 
 _YES = frozenset({"yes", "true", "y", "i agree", "agree", "checked"})
 _SUBMIT_MARK = "data-teky-submit"
@@ -571,7 +574,35 @@ class GenericAdapter:
         if field.kind == "combobox" and (not field.options or several):
             return await self._type_ahead(page, field, value, current)
 
-        option = option_for(field, first_choice(value), exact=exact, partial=self.partial_lists)
+        return await self._fill_choice(page, field, answer, current, exact=exact)
+
+    async def _fill_choice(
+        self,
+        page: Page,
+        field: FormField,
+        answer: Answer,
+        current: str | list[str] | None,
+        *,
+        exact: bool,
+    ) -> str:
+        value = answer.value
+        assert not isinstance(value, FileRef)
+        wanted = first_choice(value)
+        names = [] if exact else answer.aliases
+        try:
+            option = option_for(
+                field,
+                wanted,
+                exact=exact,
+                partial=self.partial_lists,
+                names=names,
+                equal=answer.exact_name,
+            )
+        except FillError as missed:
+            # A list read off the page can be only its first page, the rest found by typing.
+            if field.kind != "combobox" or PATH in wanted:
+                raise
+            return await self._typed_pick(page, field, [wanted, *names], current, missed)
         if current == option:
             return option
         if field.kind == "select":
@@ -802,6 +833,66 @@ class GenericAdapter:
         # Workday's search lists stay open after a pick, over the questions below.
         await close_menus(page, self.settle_ms)
         return choice
+
+    async def _typed_pick(
+        self,
+        page: Page,
+        field: FormField,
+        names: Sequence[str],
+        current: str | list[str] | None,
+        missed: FillError,
+    ) -> str:
+        """A list that is searched as you type, where the rows read are only its first page: type
+        each known name and take the row that is that name, never a near one."""
+        if isinstance(current, str) and equal_option([current], names):
+            return current
+        control = page.locator(field.key)
+        # A button or a [role=combobox] div opens a fixed list: nothing to type into.
+        if not await control.evaluate("el => el.tagName === 'INPUT' && !el.readOnly"):
+            raise missed
+        await close_menus(page, self.settle_ms)
+        try:
+            for name in names:
+                await self.pace()
+                await control.click()
+                await control.fill("")
+                await control.press_sequentially(name, delay=120)
+                menu = await self._settled_menu(page, control)
+                texts = [clean(t) for t in await menu.get_by_role("option").all_inner_texts()]
+                if (hit := equal_option(texts, [name])) is not None:
+                    # By name: the list may have been redrawn since it was read.
+                    await (await scrolled_to(menu, hit)).click()
+                    await close_menus(page, self.settle_ms)
+                    return hit
+            await control.fill("")
+        except PlaywrightError:
+            await close_menus(page, self.settle_ms)
+            raise missed from None
+        await close_menus(page, self.settle_ms)
+        raise missed
+
+    async def _settled_menu(self, page: Page, control: Locator) -> Locator:
+        """The menu once a typed search has been answered: past the page's own wait
+        before it asks, with nothing still loading and the count no longer changing."""
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        # Typing alone doesn't always open react-select's menu; the arrow key does.
+        menu = await menu_for(page, control)
+        if not await menu.count():
+            await control.press("ArrowDown")
+            menu = await menu_for(page, control)
+        rows = menu.get_by_role("option")
+        count = -1
+        while True:
+            await asyncio.sleep(0.25)
+            now = await rows.count()
+            loading = await menu.locator(_LOADING).count()
+            waited = loop.time() - start
+            if waited >= self.settle_ms / 1000 and not loading and now == count:
+                return menu
+            if waited >= self.settle_ms * 3 / 1000:
+                return menu
+            count = now
 
     async def _type_ahead(
         self, page: Page, field: FormField, value: str | list[str], current: str | list[str] | None

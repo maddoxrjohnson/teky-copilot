@@ -1,12 +1,13 @@
 import asyncio
 import json
 import re
+from collections.abc import Sequence
 
 from playwright.async_api import Locator, Page
 
 from teky.apply.adapters.base import TEXT_KINDS, FillError
 from teky.apply.form import OPEN_MENU, FormField, clean
-from teky.apply.sheet import PATH, pick_option
+from teky.apply.sheet import PATH, equal_option, pick_option
 
 
 async def menu_for(page: Page, control: Locator) -> Locator:
@@ -114,7 +115,15 @@ async def option_control(page: Page, field: FormField, option: str) -> Locator:
     return page.locator(field.key).nth(index)
 
 
-def option_for(field: FormField, value: str, *, exact: bool = False, partial: bool = False) -> str:
+def option_for(
+    field: FormField,
+    value: str,
+    *,
+    exact: bool = False,
+    partial: bool = False,
+    names: Sequence[str] = (),
+    equal: bool = False,
+) -> str:
     if value in field.options:
         return value
     if PATH in value:
@@ -123,7 +132,11 @@ def option_for(field: FormField, value: str, *, exact: bool = False, partial: bo
         chosen = option_for(field, first, exact=exact)
         # Only a menu has a second step; an answer saved with one for a fixed list drops it.
         return f"{chosen}{PATH}{rest}" if field.kind == "combobox" else chosen
-    option = None if exact else pick_option(field.options, [value])
+    if names or equal:
+        # A row is only taken when it is the value or one of its other names.
+        option = equal_option(field.options, [value, *names])
+    else:
+        option = None if exact else pick_option(field.options, [value])
     if option is not None:
         return option
     if partial and field.kind == "combobox":

@@ -1196,6 +1196,23 @@ def test_a_saved_source_path_gives_way_to_the_pill_the_menu_already_held() -> No
     )
 
 
+def test_taken_alias_is_saved_as_shown() -> None:
+    answer = Answer(
+        field_key="k",
+        value="Lakemont Institute of Technology",
+        aliases=["Lakemont Tech"],
+        source="profile",
+        confidence=0.9,
+    )
+    taken = _taken(answer, "Lakemont Tech")
+    assert taken.value == "Lakemont Tech"
+    assert taken.rationale == (
+        "the list names 'Lakemont Institute of Technology' as 'Lakemont Tech'"
+    )
+    assert _taken(answer, "Lakemont State University") is answer
+    assert _taken(answer, "Lakemont Institute of Technology") is answer
+
+
 @pytest.mark.parametrize(
     ("saved", "went", "value"),
     [

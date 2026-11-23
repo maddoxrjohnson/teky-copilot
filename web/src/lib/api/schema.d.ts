@@ -1560,6 +1560,13 @@ export interface components {
        * @default
        */
       rationale: string;
+      /** Aliases */
+      aliases: string[];
+      /**
+       * Exact Name
+       * @default false
+       */
+      exact_name: boolean;
     };
     /** AnswerEdit */
     AnswerEdit: {
@@ -3779,6 +3786,11 @@ export interface components {
     "ProfileEducation-Input": {
       /** School */
       school: string;
+      /**
+       * Other Names
+       * @default []
+       */
+      other_names: string[];
       /** Degree */
       degree: string;
       /** Major */
@@ -3799,6 +3811,11 @@ export interface components {
     "ProfileEducation-Output": {
       /** School */
       school: string;
+      /**
+       * Other Names
+       * @default []
+       */
+      other_names: string[];
       /** Degree */
       degree: string;
       /** Major */

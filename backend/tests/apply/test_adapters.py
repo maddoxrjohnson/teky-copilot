@@ -336,6 +336,120 @@ async def test_greenhouse_education_years_take_just_the_year(
     }
 
 
+@pytest.mark.browser
+async def test_greenhouse_school_past_the_first_page_is_typed_capture(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("greenhouse-school-search")[0])
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    school = next(f for f in fields if f.key == "#school--0")
+    assert "Northfield State University" not in school.options
+    report = await adapter.fill(
+        page, [answer("#school--0", "Northfield State University")], documents, fields=[school]
+    )
+    assert outcome(report) == {"#school--0": ("Northfield State University", True)}
+    requests = await page.evaluate("window.__educationRequests")
+    assert {"type": "school", "term": "Northfield State University", "page": 1} in requests
+
+
+@pytest.mark.browser
+async def test_greenhouse_school_takes_only_a_known_name_capture(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("greenhouse-school-search")[0])
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    school = next(f for f in fields if f.key == "#school--0")
+    known = answer("#school--0", "Lakemont Institute of Technology").model_copy(
+        update={"aliases": ["Lakemont Tech"]}
+    )
+    report = await adapter.fill(page, [known], documents, fields=[school])
+    assert outcome(report) == {"#school--0": ("Lakemont Tech", True)}
+
+    await page.goto(ats.capture_pages("greenhouse-school-search")[0])
+    fields = await adapter.fields(page)
+    school = next(f for f in fields if f.key == "#school--0")
+    report = await adapter.fill(
+        page, [answer("#school--0", "Northfield Institute")], documents, fields=[school]
+    )
+    (filled,) = report.fields
+    assert not filled.ok
+    assert filled.error is not None
+    assert "isn't one of" in filled.error
+    assert await page.locator(".select__single-value").count() == 0
+    assert await page.locator(".select__menu").count() == 0
+
+
+@pytest.mark.browser
+async def test_greenhouse_school_skips_a_near_row_among_those_read_capture(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("greenhouse-school-search")[0])
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    school = next(f for f in fields if f.key == "#school--0")
+    near = school.model_copy(update={"options": [*school.options, "North Field State University"]})
+    wanted = answer("#school--0", "Northfield State University").model_copy(
+        update={"exact_name": True}
+    )
+    report = await adapter.fill(page, [wanted], documents, fields=[near])
+    assert outcome(report) == {"#school--0": ("Northfield State University", True)}
+
+    # Typed, "Northfield State" brings back only longer names: none is taken.
+    await page.goto(ats.capture_pages("greenhouse-school-search")[0])
+    fields = await adapter.fields(page)
+    school = next(f for f in fields if f.key == "#school--0")
+    short = answer("#school--0", "Northfield State").model_copy(update={"exact_name": True})
+    report = await adapter.fill(page, [short], documents, fields=[school])
+    (filled,) = report.fields
+    assert not filled.ok
+    assert await page.locator(".select__single-value").count() == 0
+    assert await page.locator(".select__menu").count() == 0
+
+
+@pytest.mark.browser
+async def test_greenhouse_school_taken_by_its_alias_refills_exactly_capture(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("greenhouse-school-search")[0])
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    school = next(f for f in fields if f.key == "#school--0")
+    assert "Lakemont Tech" not in school.options
+    # As review saved it: the list's own name, the resume's kept as the other name.
+    reviewed = answer("#school--0", "Lakemont Tech").model_copy(
+        update={"aliases": ["Lakemont Institute of Technology"], "exact_name": True}
+    )
+    report = await adapter.fill(page, [reviewed], documents, fields=[school], exact=True)
+    assert outcome(report) == {"#school--0": ("Lakemont Tech", True)}
+
+
+@pytest.mark.browser
+async def test_a_missed_button_menu_is_not_typed_into_and_is_closed(
+    page: Page, documents: Documents
+) -> None:
+    await page.set_content(
+        "<label for=pet>Pet</label><button id=pet type=button aria-haspopup=listbox>Select</button>"
+        "<script>document.getElementById('pet').addEventListener('click', () => {"
+        "  if (document.querySelector('[role=listbox]')) return;"
+        "  const list = document.createElement('div'); list.setAttribute('role', 'listbox');"
+        "  list.innerHTML = '<div role=option>Cat</div><div role=option>Dog</div>';"
+        "  document.body.appendChild(list); });"
+        "document.addEventListener('keydown', (e) => {"
+        "  if (e.key === 'Escape') document.querySelector('[role=listbox]')?.remove(); });"
+        "</script>"
+    )
+    pet = FormField(key="#pet", label="Pet", kind="combobox", options=["Cat", "Dog"])
+    adapter = GenericAdapter(pace=no_pause, settle_ms=300)
+    report = await adapter.fill(page, [answer("#pet", "Fish")], documents, fields=[pet])
+    (filled,) = report.fields
+    assert not filled.ok
+    assert filled.error is not None
+    assert "isn't one of" in filled.error
+    assert await page.locator("[role=listbox]").count() == 0
+
+
 def test_pick_place_spells_out_the_state_but_never_guesses_it() -> None:
     columbus = ["Columbus, Georgia", "Columbus, Ohio", "Columbus, Indiana"]
     assert _pick_place(columbus, "Columbus, OH", "Columbus") == "Columbus, Ohio"

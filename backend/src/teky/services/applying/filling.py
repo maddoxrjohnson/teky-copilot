@@ -28,6 +28,7 @@ from teky.apply.sheet import (
     AnswerSheet,
     Source,
     Unanswered,
+    equal_option,
     norm,
     pick_option,
 )
@@ -336,6 +337,17 @@ def _as_taken(answers: Sequence[Answer], report: FillReport) -> list[Answer]:
     return [_taken(a, filled.get(a.field_key)) for a in answers]
 
 
+def _renamed(value: str, went: str, aliases: Sequence[str]) -> str:
+    """Why the list's own spelling stands for the saved value, or nothing where it doesn't."""
+    if norm(went) == norm(value):
+        return ""
+    if equal_option([went], aliases) is not None:
+        return f"the list names {value!r} as {went!r}"
+    if norm(went) in {norm(a) for a in major_aliases(value)}:
+        return f"{value!r} isn't in this list; its family name, {went}"
+    return ""
+
+
 def _taken(answer: Answer, went: str | list[str] | None) -> Answer:
     if not (isinstance(answer.value, str) and isinstance(went, str)):
         return answer
@@ -359,9 +371,8 @@ def _taken(answer: Answer, went: str | list[str] | None) -> Answer:
             f"{saved[0]!r} lists none of the sites Teky can name here; {went}, its Other row"
         )
     elif PATH not in answer.value:
-        if norm(went) not in {norm(a) for a in major_aliases(answer.value)}:
+        if not (rationale := _renamed(answer.value, went, answer.aliases)):
             return answer
-        rationale = f"{answer.value!r} isn't in this list; its family name, {went}"
     elif PATH not in went:
         if norm(went) == norm(saved[-1]):
             return answer

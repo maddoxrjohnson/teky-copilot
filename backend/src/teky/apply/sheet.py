@@ -30,6 +30,11 @@ class Answer(Schema):
     source: Source
     confidence: float = Field(ge=0.0, le=1.0)
     rationale: str = ""
+    # Other names for the same value (a school's short name): tried, in order, after the value
+    # where the list has to be searched for it.
+    aliases: list[str] = Field(default_factory=list)
+    # A name (a school's) that is only taken where a row is it or an alias word for word.
+    exact_name: bool = False
 
 
 class Unanswered(Schema):
@@ -77,6 +82,20 @@ def is_placeholder(option: str) -> bool:
 def has(text: str, phrases: Sequence[str]) -> bool:
     padded = f" {text} "
     return any(f" {phrase} " in padded for phrase in phrases)
+
+
+def _name(text: str) -> str:
+    return norm(text.replace("&", " and "))
+
+
+def equal_option(options: Sequence[str], names: Sequence[str]) -> str | None:
+    """The option that is one of the names, spelled as it is but for case, punctuation and "&"
+    for "and": never one that merely starts the same or is close. Names come in preference order."""
+    normed = [(option, _name(option)) for option in options]
+    for name in map(_name, names):
+        if hit := next((o for o, n in normed if n == name), None):
+            return hit
+    return None
 
 
 def pick_option(

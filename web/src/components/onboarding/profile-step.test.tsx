@@ -37,6 +37,7 @@ const existing = makeProfile({
   },
   education: {
     school: "State College",
+    other_names: [],
     degree: "BS Business",
     major: "Finance",
     gpa: null,

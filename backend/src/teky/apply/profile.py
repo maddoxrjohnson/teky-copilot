@@ -70,6 +70,9 @@ class SalaryRange(Schema):
 
 class ProfileEducation(Schema):
     school: str
+    # Other names the school goes by on application forms, taken only where a list has one
+    # word for word.
+    other_names: list[str] = []
     degree: str
     major: str | None = None
     gpa: str | None = None

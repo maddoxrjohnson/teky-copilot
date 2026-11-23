@@ -10,13 +10,14 @@ from datetime import date
 from typing import Literal
 
 from teky.apply.form import FormField
-from teky.apply.profile import Language, Profile, major_of, resolve_education
+from teky.apply.profile import Language, Profile, ProfileEducation, major_of, resolve_education
 from teky.apply.sheet import (
     DETERMINISTIC_CONFIDENCE,
     SHORT_LABEL_WORDS,
     Answer,
     Source,
     Unanswered,
+    equal_option,
     has,
     norm,
     pick_option,
@@ -117,6 +118,15 @@ def jobs(profile: Profile, master: MasterResume | None) -> list[Job]:
     ]
 
 
+def _other_names(resume_school: str, mine: ProfileEducation | None) -> tuple[str, ...]:
+    if mine is None:
+        return ()
+    names = {} if mine.school == resume_school else {mine.school: None}
+    names.update(dict.fromkeys(mine.other_names))
+    names.pop(resume_school, None)
+    return tuple(names)
+
+
 def schools(profile: Profile, master: MasterResume | None) -> list[School]:
     resumed = master.education if master else []
     own = resolve_education(profile, master)
@@ -128,7 +138,7 @@ def schools(profile: Profile, master: MasterResume | None) -> list[School]:
         found.append(
             School(
                 name=e.school,
-                other_names=(mine.school,) if mine and mine.school != e.school else (),
+                other_names=_other_names(e.school, mine),
                 degree=e.degree,
                 major=major,
                 gpa=(mine.gpa if mine else None) or e.gpa,
@@ -197,11 +207,18 @@ def _answer(
     why: str,
     aliases: Sequence[str] = (),
     missing: str = "",
+    exact: bool = False,
 ) -> Answer | Unanswered:
     if value is None or value == "":
         return Unanswered(field_key=field.key, reason=missing or f"nothing on record for {why}")
+    other_names: list[str] = []
     if isinstance(value, str) and field.is_choice:
-        option = pick_option(field.options, [value, *aliases])
+        # A name must be the list's word for word: a near one is another school.
+        if exact:
+            option = equal_option(field.options, [value, *aliases])
+            other_names = [a for a in aliases if a != value]
+        else:
+            option = pick_option(field.options, [value, *aliases])
         if option is None and field.kind != "combobox":
             return Unanswered(field_key=field.key, reason=f"{value!r} isn't one of {field.options}")
         # A long dropdown's rows past those read are looked for when it's filled.
@@ -213,6 +230,8 @@ def _answer(
         source=source,
         confidence=DETERMINISTIC_CONFIDENCE,
         rationale=why,
+        aliases=other_names,
+        exact_name=exact,
     )
 
 
@@ -313,6 +332,9 @@ def major_aliases(major: str) -> tuple[str, ...]:
     return _MAJOR_ALIASES.get(norm(major), ())
 
 
+_SCHOOL_PHRASES = ("school or university", "school", "university", "institution", "college")
+
+
 def _school_answer(
     field: FormField, label: str, number: int, attended: list[School]
 ) -> Answer | Unanswered:
@@ -325,7 +347,7 @@ def _school_answer(
     # Each part: the words that ask for it, its value, and other ways an option may spell it.
     parts: list[tuple[tuple[str, ...], str | None, tuple[str, ...]]] = [
         (
-            ("school or university", "school", "university", "institution", "college"),
+            _SCHOOL_PHRASES,
             school.name,
             school.other_names,
         ),
@@ -353,7 +375,14 @@ def _school_answer(
     ]
     for phrases, value, aliases in parts:
         if _is(label, *phrases):
-            return _answer(field, value, source="profile", why=why, aliases=aliases)
+            return _answer(
+                field,
+                value,
+                source="profile",
+                why=why,
+                aliases=aliases,
+                exact=phrases is _SCHOOL_PHRASES,
+            )
     return Unanswered(field_key=field.key, reason=f"no part of a school answers {field.label!r}")
 
 

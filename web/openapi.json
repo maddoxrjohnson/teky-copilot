@@ -6523,11 +6523,31 @@
             "type": "string",
             "title": "Rationale",
             "default": ""
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Aliases"
+          },
+          "exact_name": {
+            "type": "boolean",
+            "title": "Exact Name",
+            "default": false
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": ["field_key", "value", "source", "confidence", "rationale"],
+        "required": [
+          "field_key",
+          "value",
+          "source",
+          "confidence",
+          "rationale",
+          "aliases",
+          "exact_name"
+        ],
         "title": "Answer"
       },
       "AnswerEdit": {
@@ -11889,6 +11909,14 @@
             "type": "string",
             "title": "School"
           },
+          "other_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Other Names",
+            "default": []
+          },
           "degree": {
             "type": "string",
             "title": "Degree"
@@ -11956,6 +11984,14 @@
             "type": "string",
             "title": "School"
           },
+          "other_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Other Names",
+            "default": []
+          },
           "degree": {
             "type": "string",
             "title": "Degree"
@@ -12016,6 +12052,7 @@
         "type": "object",
         "required": [
           "school",
+          "other_names",
           "degree",
           "major",
           "gpa",

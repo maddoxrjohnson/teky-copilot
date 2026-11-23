@@ -44,6 +44,8 @@ salary_expectation:
 # Leave out to use the first school in the master resume.
 education:
   school: Northfield State University
+  # Other names forms list the school under; taken only where a list has one word for word.
+  # other_names: [Northfield State]
   degree: B.S. in Computer Science
   major: Computer Science
   gpa: "3.78"

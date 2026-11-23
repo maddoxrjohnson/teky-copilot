@@ -176,6 +176,40 @@ def test_greenhouses_year_and_month_boxes_get_just_the_year_or_month(
     assert value(school, profile, master) == "Northfield State University"
 
 
+def test_school_other_names_come_from_the_profile(profile: Profile, master: MasterResume) -> None:
+    assert profile.education is not None
+    named = profile.model_copy(
+        update={
+            "education": profile.education.model_copy(
+                update={
+                    "school": "Lakemont Institute of Technology",
+                    "other_names": ["Lakemont Tech", "Lakemont Institute of Technology"],
+                }
+            )
+        }
+    )
+    first = schools(named, master)[0]
+    assert first.other_names == ("Lakemont Institute of Technology", "Lakemont Tech")
+    # No table in source: with no other names on the profile there are none.
+    assert schools(profile, master)[0].other_names == ()
+    school = field("School", "Education 1", "combobox", ["Abbott College", "Lakemont Tech"])
+    found = entry_answer(school, named, master)
+    assert isinstance(found, Answer)
+    assert found.value == "Lakemont Tech"
+    # A page-1 near name is never taken for the school.
+    near = field("School", "Education 1", "combobox", ["Northfield State Universty"])
+    typed = entry_answer(near, profile, master)
+    assert isinstance(typed, Answer)
+    assert typed.value == "Northfield State University"
+    # Nor when it's filled.
+    assert typed.exact_name
+    searched = entry_answer(
+        school.model_copy(update={"options": ["Abbott College"]}), named, master
+    )
+    assert isinstance(searched, Answer)
+    assert searched.aliases == ["Lakemont Institute of Technology", "Lakemont Tech"]
+
+
 def test_workdays_year_attended_stays_year_and_month(
     profile: Profile, master: MasterResume
 ) -> None:

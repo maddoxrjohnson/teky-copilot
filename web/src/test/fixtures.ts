@@ -478,6 +478,8 @@ export function makeFormAnswer(overrides: Partial<FormAnswer> = {}): FormAnswer 
     source: "profile",
     confidence: 0.98,
     rationale: "",
+    aliases: [],
+    exact_name: false,
     ...overrides,
   };
 }
