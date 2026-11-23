@@ -46,6 +46,7 @@ from teky.services.descriptions import repair_platform_applications
 from teky.services.ratings import rating_eval
 from teky.services.sign_ins import SignInStore
 from teky.services.source_report import (
+    FILLABLE_ATS_NAMES,
     SourceWeek,
     alert_overlap,
     fillable_metric,
@@ -103,7 +104,9 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         help="count the good-fit jobs a week that link to an ATS Teky can fill",
     )
     metric.add_argument(
-        "--since", type=datetime.fromisoformat, help="start date, UTC (default: 7 days ago)"
+        "--since",
+        type=datetime.fromisoformat,
+        help="start date; a value with no offset is read as UTC (default: 7 days ago)",
     )
     sub.add_parser(
         "ratings-eval",
@@ -402,7 +405,12 @@ async def _sources_report(settings: Settings, weeks: int) -> None:
 async def _sources_metric(settings: Settings, since: datetime | None) -> None:
     min_fit = load_preferences(settings.preferences_path).min_fit_score
     now = datetime.now(UTC)
-    since = now - timedelta(days=7) if since is None else since.replace(tzinfo=since.tzinfo or UTC)
+    if since is None:
+        since = now - timedelta(days=7)
+    elif since.tzinfo is None:
+        since = since.replace(tzinfo=UTC)
+    else:
+        since = since.astimezone(UTC)
     engine = create_engine(str(settings.database_url))
     try:
         async with create_sessionmaker(engine)() as session:
@@ -419,8 +427,10 @@ async def _sources_metric(settings: Settings, since: datetime | None) -> None:
         sys.stdout.write("  ".join(c.ljust(w) for c, w in zip(line, widths, strict=True)).rstrip())
         sys.stdout.write("\n")
     sys.stdout.write(
-        "\nfillable_ats counts good-fit jobs whose apply link is on a Workday, IBM, Greenhouse, "
-        "Lever, Ashby or Eightfold host, per 7 days; company_page counts any company page.\n"
+        "\nColumns are counts in the window. fillable_ats counts good-fit jobs whose apply link "
+        f"is on a {', '.join(FILLABLE_ATS_NAMES)} host; company_page counts any company page. "
+        "The metric line is the user pool's fillable_ats per 7 days (a window under 7 days "
+        "gives the raw count).\n"
     )
     sys.stdout.write(
         f"note: fit_score is the stored score (provisional scores left out); min_fit={min_fit:g}; "

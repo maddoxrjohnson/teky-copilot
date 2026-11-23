@@ -2,7 +2,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import Date, Select, String, case, cast, exists, func, select
+from sqlalchemy import ColumnElement, Date, Select, String, case, cast, exists, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,6 +53,12 @@ _FILLABLE_ADAPTERS = (
     AshbyAdapter,
     EightfoldAdapter,
 )
+FILLABLE_ATS_NAMES = tuple(adapter.name for adapter in _FILLABLE_ADAPTERS)
+
+
+def _passed_prefilter() -> ColumnElement[bool]:
+    # The prefilter marks a rejected job with exactly 0.0; unscored jobs are null.
+    return (Job.fit_score.is_not(None)) & (Job.fit_score != 0.0)
 
 
 def window_start(now: datetime, weeks: int) -> datetime:
@@ -97,8 +103,7 @@ async def source_report(
 ) -> list[SourceWeek]:
     first = _first_sources().subquery()
     week = cast(func.date_trunc("week", func.timezone("UTC", Job.created_at)), Date)
-    # The prefilter marks a rejected job with exactly 0.0; unscored jobs are null.
-    passed = (Job.fit_score.is_not(None)) & (Job.fit_score != 0.0)
+    passed = _passed_prefilter()
     rows = await session.execute(
         select(
             week.label("week_start"),
@@ -151,7 +156,7 @@ async def fillable_metric(
         .where(
             Job.created_at >= since,
             Job.created_at <= now,
-            Job.fit_score.is_not(None),
+            _passed_prefilter(),
             Job.fit_score >= min_fit,
             Job.fit_provisional.is_(False),
         )
@@ -163,5 +168,7 @@ async def fillable_metric(
         count[1] += company_page(apply_url)
         count[2] += on_fillable_ats(apply_url)
     result = [FillableRow(*key, *count) for key, count in sorted(counts.items())]
-    days = max((now - since).total_seconds() / 86400, 1e-9)
-    return FillableMetric(result, since, now, sum(r.fillable_ats for r in result) * 7 / days)
+    # A window under a week gives the raw count; scaling a day up by 7 only magnifies noise.
+    days = max((now - since).total_seconds() / 86400, 7)
+    user_fillable = sum(r.fillable_ats for r in result if r.pool == "user")
+    return FillableMetric(result, since, now, user_fillable * 7 / days)

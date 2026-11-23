@@ -1,7 +1,7 @@
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,7 @@ from teky.ingest.tokens import TokenCipher, load_token, save_token
 from teky.services.ats_accounts import get_or_create, reveal_password
 from teky.services.descriptions import LEGACY_NO_DESCRIPTION
 from teky.services.ratings import save_rating
+from teky.services.source_report import FILLABLE_ATS_NAMES
 from teky.services.workflow import transition_application
 from tests.factories import DESCRIPTION, make_application, make_job
 
@@ -223,6 +224,29 @@ async def test_sources_metric_prints_rows_and_one_metric_line(
     out = capsys.readouterr().out.splitlines()
     assert out[0].split() == ["pool", "source", "via", "good_fit", "company_page", "fillable_ats"]
     assert "stored score" in out[-2]
+    assert out[-1] == "metric: 1.0"
+
+
+@pytest.mark.db
+async def test_sources_metric_since_with_offset_is_shown_in_utc(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        await make_job(session, fit_score=0.9)
+    since = (datetime.now(UTC) - timedelta(days=2)).astimezone(timezone(timedelta(hours=-5)))
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr(
+        "sys.argv", ["teky", "sources-metric", "--since", since.isoformat(timespec="minutes")]
+    )
+
+    await asyncio.to_thread(main)
+
+    out = capsys.readouterr().out.splitlines()
+    assert f"window {since.astimezone(UTC):%Y-%m-%d %H:%M}.." in out[-2]
+    assert all(name in " ".join(out) for name in FILLABLE_ATS_NAMES)
     assert out[-1] == "metric: 1.0"
 
 

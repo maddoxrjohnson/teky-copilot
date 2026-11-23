@@ -229,3 +229,32 @@ async def test_fillable_metric_splits_the_quinn_pool(db: AsyncSession) -> None:
     metric = await fillable_metric(db, since=NOW - timedelta(days=7), now=NOW, min_fit=MIN_FIT)
 
     assert {(r.pool, r.fillable_ats) for r in metric.rows} == {("quinn", 1), ("user", 1)}
+
+
+async def test_fillable_metric_headline_counts_only_the_user_pool(db: AsyncSession) -> None:
+    await add_listing(db, "https://jobs.lever.co/acme/a", 0.9, raw={"practice_pool": "quinn"})
+    await add_listing(db, "https://jobs.lever.co/acme/b", 0.9)
+
+    metric = await fillable_metric(db, since=NOW - timedelta(days=7), now=NOW, min_fit=MIN_FIT)
+
+    assert metric.per_week == 1
+    assert len(metric.rows) == 2
+
+
+async def test_fillable_metric_leaves_out_the_prefilter_marker(db: AsyncSession) -> None:
+    await add_listing(db, "https://boards.greenhouse.io/acme/jobs/1", 0.0)
+
+    metric = await fillable_metric(db, since=NOW - timedelta(days=7), now=NOW, min_fit=0.0)
+
+    assert metric.rows == []
+    assert metric.per_week == 0
+
+
+async def test_fillable_metric_short_window_gives_the_raw_count(db: AsyncSession) -> None:
+    await add_listing(
+        db, "https://boards.greenhouse.io/acme/jobs/1", 0.9, created=NOW - timedelta(hours=1)
+    )
+
+    metric = await fillable_metric(db, since=NOW - timedelta(days=1), now=NOW, min_fit=MIN_FIT)
+
+    assert metric.per_week == 1
