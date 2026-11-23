@@ -103,6 +103,15 @@ grep '^teky practice \(run\|prepare\)' "$STUB_LOG" | grep -qv '\[locked dry_run=
 grep '^teky \(harness\|practice ingest\|practice report\)' "$STUB_LOG" | grep -qv '\[unlocked' &&
   fail "a step outside the applications held the VM lock"
 
+echo "a recheck-only run fetches no new jobs: nothing it does reads them"
+run --n 0 --recheck "$id"
+((status == 0)) || fail "exit $status"
+expected="teky harness sync --pull
+teky practice prepare --after-fix $id
+teky practice report
+teky harness sync --push"
+[[ $(calls) == "$expected" ]] || fail "recheck-only steps: $(calls)"
+
 echo "stops once nothing is left to pick"
 STUB_PICKS=1 run --n 5
 ((status == 0)) || fail "exit $status"

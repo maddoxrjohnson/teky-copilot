@@ -10,10 +10,10 @@ usage() {
 usage: scripts/harness.sh run [--n N] [--recheck APP_ID]...
 
 Fast-forwards this checkout to origin/main, migrates teky_practice, pulls ATS accounts and
-answers from the hosted Teky, reads new jobs once, then fills N practice applications (default 8)
-one at a time, and re-prepares each --recheck application once for this commit (after a fix).
-Ends with the scoreboard (var/practice) and a push of new accounts. Exits 4 if the sync found an
-account conflict.
+answers from the hosted Teky, reads new jobs once (skipped with --n 0), then fills N practice
+applications (default 8) one at a time, and re-prepares each --recheck application once for this
+commit (after a fix). Ends with the scoreboard (var/practice) and a push of new accounts. Exits 4
+if the sync found an account conflict.
 
   TEKY_VM_LOCK            lock shared with CI (default ~/.cache/teky/vm.lock)
   TEKY_HARNESS_POLL_S     seconds between checks while CI runs (default 30)
@@ -93,7 +93,10 @@ teky harness sync --pull || {
   ((status == 4)) || { say "pull failed; nothing run"; exit 1; }
   conflict=1
 }
-teky practice ingest || say "ingest failed; picking from the jobs already here"
+# A recheck re-prepares applications already here; new jobs only matter to the picks.
+if ((n > 0)); then
+  teky practice ingest || say "ingest failed; picking from the jobs already here"
+fi
 
 for ((i = 1; i <= n; i++)); do
   out=$(mktemp)
