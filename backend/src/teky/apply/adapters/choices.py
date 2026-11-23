@@ -120,7 +120,9 @@ def option_for(field: FormField, value: str, *, exact: bool = False, partial: bo
     if PATH in value:
         # "Job Boards > LinkedIn": only the first step is among the options read off the page.
         first, rest = value.split(PATH, 1)
-        return f"{option_for(field, first, exact=exact)}{PATH}{rest}"
+        chosen = option_for(field, first, exact=exact)
+        # Only a menu has a second step; an answer saved with one for a fixed list drops it.
+        return f"{chosen}{PATH}{rest}" if field.kind == "combobox" else chosen
     option = None if exact else pick_option(field.options, [value])
     if option is not None:
         return option

@@ -38,7 +38,7 @@ from teky.apply.adapters.generic import CLOSED_POSTING, _pick_place
 from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.answers import deterministic_answer, map_answers
 from teky.apply.answers.questionnaire import BY_ID
-from teky.apply.answers.source import FALLBACK_SOURCES
+from teky.apply.answers.source import FALLBACK_SOURCES, source_answer
 from teky.apply.browser import application_session
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField, close_menus, extract_fields
@@ -454,6 +454,20 @@ async def test_lever_picks_the_location_from_its_suggestions(page: Page, ats: Mo
     posted = ats.last("lever")
     assert posted.value("location") == "Columbus, OH, USA"
     assert posted.value("selectedLocation") == '{"name":"Columbus, OH, USA"}'
+
+
+@pytest.mark.browser
+async def test_lever_source_radio_takes_the_first_step_of_a_saved_path(
+    page: Page, ats: MockATS
+) -> None:
+    await page.goto(ats.capture_pages("lever-source-radio-path")[0])
+    found = next(f for f in await extract_fields(page) if "How did you hear" in f.label)
+    picked = source_answer(found, None, "Job Boards > Internet - Job Boards/Search Engines")
+    assert picked is not None
+
+    report = await LeverAdapter(pace=no_pause).fill(page, [picked], Documents())
+    assert outcome(report)[found.key] == ("Job Board", True)
+    assert await page.locator('input[value="Job Board"]').is_checked()
 
 
 @pytest.mark.browser

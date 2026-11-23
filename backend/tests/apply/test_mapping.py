@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from teky.apply.adapters.choices import option_for
 from teky.apply.answers import (
     bank_answer,
     deterministic_answer,
@@ -1284,6 +1285,43 @@ def test_a_job_sites_row_is_where_linkedin_is_looked_for_never_career_websites(
     assert result is not None
     assert result.value == "Job Sites"
     assert "company" not in result.rationale
+
+
+@pytest.mark.parametrize(
+    ("kind", "options", "expected"),
+    [
+        (
+            "radio",
+            ["Referral", "Company Website", "Job Board", "Social Media", "Other"],
+            "Job Board",
+        ),
+        ("select", ["Referral", "Job Board", "Other"], "Job Board"),
+        # A menu can open a second list, so it keeps the rest of the path.
+        (
+            "combobox",
+            ["Job Boards", "Referral"],
+            "Job Boards > Internet - Job Boards/Search Engines",
+        ),
+    ],
+)
+def test_a_saved_source_path_answers_a_radio_with_its_first_step(
+    kind: FieldKind, options: list[str], expected: str
+) -> None:
+    f = field("How did you hear about us?", kind, options)
+    result = source_answer(f, None, "Job Boards > Internet - Job Boards/Search Engines")
+    assert result is not None
+    assert result.value == expected
+
+
+PATHED = "Job Board > Internet - Job Boards/Search Engines"
+
+
+@pytest.mark.parametrize(("kind", "expected"), [("radio", "Job Board"), ("combobox", PATHED)])
+def test_a_path_already_saved_on_a_form_loses_its_second_step_for_a_fixed_list(
+    kind: FieldKind, expected: str
+) -> None:
+    f = field("How did you hear about us?", kind, ["Referral", "Job Board"])
+    assert option_for(f, PATHED) == expected
 
 
 SOURCE_KEY = "My Information :: #source--source"

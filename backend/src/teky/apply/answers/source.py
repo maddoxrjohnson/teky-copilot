@@ -158,8 +158,11 @@ def source_answer(
         tiers.append((COMPANY_SITE, company_site))
         if job and (own := _own_site(field.options, job.company)):
             tiers.append(((_numbered(own),), company_site))
-    # "Job Boards > LinkedIn" for a menu whose choice opens another list.
+    # "Job Boards > LinkedIn" for a menu whose choice opens another list; a radio group,
+    # select or checkbox group has no second step, so only the first is kept.
     first, *rest = saved.split(PATH) if saved else ("",)
+    if field.kind != "combobox":
+        rest = []
     if first:
         tiers.append(((first,), "the saved answer for where jobs are found"))
     tiers += [
