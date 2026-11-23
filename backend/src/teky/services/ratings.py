@@ -1,4 +1,6 @@
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
@@ -70,6 +72,15 @@ def _in_band(band: Band, min_fit: float) -> ColumnElement[bool]:
     return Job.fit_score < min_fit / 2
 
 
+def band_of(score: float, min_fit: float) -> Band:
+    """The same edges as `_in_band`, for a score already in hand."""
+    if score >= min_fit:
+        return "high"
+    if score >= min_fit / 2:
+        return "middle"
+    return "low"
+
+
 def _prefilter_rejected() -> ColumnElement[bool]:
     return (
         select(Event.id)
@@ -139,3 +150,76 @@ async def score_notes(session: AsyncSession, job_id: uuid.UUID) -> tuple[list[st
     )
     payload = payload or {}
     return list(payload.get("reasons") or []), list(payload.get("red_flags") or [])
+
+
+_VERDICT_RANK = {RatingVerdict.NO: 0, RatingVerdict.MAYBE: 1, RatingVerdict.YES: 2}
+_BAND_VERDICT: dict[Band, RatingVerdict] = {
+    "high": RatingVerdict.YES,
+    "middle": RatingVerdict.MAYBE,
+    "low": RatingVerdict.NO,
+}
+
+
+@dataclass(frozen=True)
+class BandEval:
+    band: Band
+    n: int
+    yes: int
+    maybe: int
+    no: int
+    agree: float | None
+
+
+@dataclass(frozen=True)
+class RatingEval:
+    bands: list[BandEval]
+    sources: dict[RatingSource, int]
+    metric: float | None
+
+
+def concordance(rows: Sequence[tuple[RatingVerdict, float]]) -> float | None:
+    """Share of verdict-differing pairs the score orders like the verdicts; a tie counts half."""
+    total = 0.0
+    pairs = 0
+    for i, (verdict_a, score_a) in enumerate(rows):
+        for verdict_b, score_b in rows[i + 1 :]:
+            if verdict_a == verdict_b:
+                continue
+            pairs += 1
+            if score_a == score_b:
+                total += 0.5
+            elif (_VERDICT_RANK[verdict_a] > _VERDICT_RANK[verdict_b]) == (score_a > score_b):
+                total += 1
+    return total / pairs if pairs else None
+
+
+async def rating_eval(session: AsyncSession, *, min_fit: float) -> RatingEval:
+    """How well the stored fit scores agree with the ratings. Read-only."""
+    result = await session.execute(
+        select(JobRating.verdict, JobRating.source, Job.fit_score)
+        .join(Job, Job.id == JobRating.job_id)
+        .where(
+            Job.fit_score.is_not(None),
+            Job.fit_provisional.is_(False),
+            # Prefilter rejections are rules, not scorer output.
+            (Job.fit_score > 0) | ~_prefilter_rejected(),
+        )
+    )
+    rows = [(v, src, score) for v, src, score in result.all() if score is not None]
+    bands = []
+    for band in BANDS:
+        verdicts = [v for v, _, score in rows if band_of(score, min_fit) == band]
+        counts = {v: verdicts.count(v) for v in RatingVerdict}
+        agree = counts[_BAND_VERDICT[band]] / len(verdicts) if verdicts else None
+        bands.append(
+            BandEval(
+                band,
+                len(verdicts),
+                counts[RatingVerdict.YES],
+                counts[RatingVerdict.MAYBE],
+                counts[RatingVerdict.NO],
+                agree,
+            )
+        )
+    sources = {src: sum(1 for _, s, _ in rows if s == src) for src in RatingSource}
+    return RatingEval(bands, sources, concordance([(v, score) for v, _, score in rows]))

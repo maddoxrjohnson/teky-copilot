@@ -43,6 +43,7 @@ from teky.services import (
 from teky.services.busy import busy_reason
 from teky.services.demo import DemoRefused, seed_demo
 from teky.services.descriptions import repair_platform_applications
+from teky.services.ratings import rating_eval
 from teky.services.sign_ins import SignInStore
 from teky.services.source_report import SourceWeek, alert_overlap, source_report, window_start
 from teky.services.tailoring import attach_original
@@ -92,6 +93,10 @@ def main() -> None:  # noqa: PLR0912, PLR0915
     )
     sources.add_argument("--weeks", type=int, default=8)
     sub.add_parser(
+        "ratings-eval",
+        help="compare the stored fit scores with your job ratings and print one agreement number",
+    )
+    sub.add_parser(
         "busy",
         help="exit 3 and say why when a restart now would cut off an application or a send",
     )
@@ -130,6 +135,8 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         asyncio.run(_repair_platform_applications(settings))
     elif args.command == "sources-report":
         asyncio.run(_sources_report(settings, args.weeks))
+    elif args.command == "ratings-eval":
+        asyncio.run(_ratings_eval(settings))
     elif args.command == "practice":
         steps = {
             "capture": lambda: _capture(settings, args.id),
@@ -375,6 +382,32 @@ async def _sources_report(settings: Settings, weeks: int) -> None:
     sys.stdout.write(
         f"\n{polled} of {alerts} alert jobs in this window were also found by a board poll.\n"
     )
+
+
+async def _ratings_eval(settings: Settings) -> None:
+    min_fit = load_preferences(settings.preferences_path).min_fit_score
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session:
+            result = await rating_eval(session, min_fit=min_fit)
+    finally:
+        await engine.dispose()
+    lines: list[tuple[str, ...]] = [("band", "n", "yes", "maybe", "no", "agree")]
+    for row in result.bands:
+        agree = "-" if row.agree is None else f"{row.agree:.0%}"
+        lines.append((row.band, *map(str, (row.n, row.yes, row.maybe, row.no)), agree))
+    widths = [max(len(line[i]) for line in lines) for i in range(6)]
+    for line in lines:
+        sys.stdout.write("  ".join(c.ljust(w) for c, w in zip(line, widths, strict=True)).rstrip())
+        sys.stdout.write("\n")
+    by_source = ", ".join(f"{src.value} {n}" for src, n in result.sources.items())
+    sys.stdout.write(f"by source: {by_source}\n")
+    metric = (
+        f"{result.metric:.3f}"
+        if result.metric is not None
+        else "n/a (need ratings with two different verdicts)"
+    )
+    sys.stdout.write(f"metric: {metric}\n")
 
 
 async def running_job_ids(redis: ArqRedis) -> list[str]:

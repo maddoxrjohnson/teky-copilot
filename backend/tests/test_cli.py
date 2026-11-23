@@ -1,6 +1,7 @@
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,11 +15,12 @@ from teky.cli import demo_database_url, main, running_job_ids
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel
+from teky.domain.enums import ApplicationChannel, RatingSource, RatingVerdict
 from teky.ingest.gmail import SCOPES, load_credentials
 from teky.ingest.tokens import TokenCipher, load_token, save_token
 from teky.services.ats_accounts import get_or_create, reveal_password
 from teky.services.descriptions import LEGACY_NO_DESCRIPTION
+from teky.services.ratings import save_rating
 from teky.services.workflow import transition_application
 from tests.factories import DESCRIPTION, make_application, make_job
 
@@ -359,3 +361,33 @@ async def test_practice_prepare_after_fix_passes_the_head_commit(
         monkeypatch.setattr("sys.argv", ["teky", "practice", "prepare", *argv, str(app_id)])
         await asyncio.to_thread(main)
         assert seen.pop() == ([app_id], sha)
+
+
+@pytest.mark.db
+async def test_ratings_eval_prints_bands_and_one_metric(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        for score, verdict in ((0.9, RatingVerdict.YES), (0.2, RatingVerdict.NO)):
+            job = await make_job(session, fit_score=score)
+            await save_rating(
+                session,
+                job.id,
+                verdict=verdict,
+                reason=None,
+                source=RatingSource.MANUAL,
+                now=datetime.now(UTC),
+            )
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "ratings-eval"])
+
+    await asyncio.to_thread(main)
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].split() == ["band", "n", "yes", "maybe", "no", "agree"]
+    assert [line.split()[0] for line in out[1:4]] == ["high", "middle", "low"]
+    assert out[-2] == "by source: manual 2, applied 0, dismissed 0"
+    assert out[-1] == "metric: 1.000"

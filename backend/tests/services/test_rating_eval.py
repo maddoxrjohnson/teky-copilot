@@ -1,0 +1,87 @@
+from datetime import UTC, datetime
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from teky.domain.enums import EntityType, RatingSource, RatingVerdict
+from teky.services.events import record_event
+from teky.services.ratings import band_of, concordance, rating_eval, save_rating
+from tests.factories import make_job
+
+YES, MAYBE, NO = RatingVerdict.YES, RatingVerdict.MAYBE, RatingVerdict.NO
+
+
+def test_concordance_counts_pairs_the_score_orders_like_the_verdicts() -> None:
+    assert concordance([(YES, 0.9), (MAYBE, 0.5), (NO, 0.2)]) == 1.0
+    assert concordance([(YES, 0.2), (MAYBE, 0.5), (NO, 0.9)]) == 0.0
+    assert concordance([(YES, 0.7), (MAYBE, 0.5), (NO, 0.9)]) == pytest.approx(1 / 3)
+    assert concordance([(YES, 0.5), (NO, 0.5)]) == 0.5
+    assert concordance([(YES, 0.9), (YES, 0.1)]) is None
+    assert concordance([]) is None
+
+
+def test_band_of_matches_the_next_to_rate_bands() -> None:
+    assert band_of(0.6, 0.6) == "high"
+    assert band_of(0.59, 0.6) == "middle"
+    assert band_of(0.3, 0.6) == "middle"
+    assert band_of(0.29, 0.6) == "low"
+    assert band_of(0.0, 0.6) == "low"
+
+
+async def _rate(db: AsyncSession, job_id, verdict: RatingVerdict, source=RatingSource.MANUAL):
+    await save_rating(
+        db, job_id, verdict=verdict, reason=None, source=source, now=datetime.now(UTC)
+    )
+
+
+@pytest.mark.db
+async def test_rating_eval_leaves_out_unscored_provisional_and_prefilter_rejected(
+    db: AsyncSession,
+) -> None:
+    kept = await make_job(db, "Backend Engineer", fit_score=0.9)
+    zero = await make_job(db, "Sales Lead", fit_score=0.0)
+    record_event(db, EntityType.JOB, zero.id, "fit_scored", {"score": 0.0, "reasons": ["Sales"]})
+    unscored = await make_job(db, "Unscored")
+    provisional = await make_job(db, "Provisional", fit_score=0.9)
+    provisional.fit_provisional = True
+    rejected = await make_job(db, "Prefilter Rejected", fit_score=0.0)
+    record_event(db, EntityType.JOB, rejected.id, "fit_scored", {"score": 0.0, "rejected": "title"})
+    closed = await make_job(db, "Closed", fit_score=0.8, closed=True)
+    await db.flush()
+    for job in (kept, zero, unscored, provisional, rejected, closed):
+        await _rate(db, job.id, YES)
+
+    result = await rating_eval(db, min_fit=0.6)
+
+    by_band = {row.band: row for row in result.bands}
+    assert (by_band["high"].n, by_band["middle"].n, by_band["low"].n) == (2, 0, 1)
+    assert sum(result.sources.values()) == 3
+
+
+@pytest.mark.db
+async def test_rating_eval_reports_each_band_and_source(db: AsyncSession) -> None:
+    for title, score, verdict, source in [
+        ("Backend Engineer", 0.9, YES, RatingSource.APPLIED),
+        ("Platform Engineer", 0.8, NO, RatingSource.MANUAL),
+        ("Data Engineer", 0.45, MAYBE, RatingSource.MANUAL),
+        ("Support Engineer", 0.1, NO, RatingSource.DISMISSED),
+        ("Staff Engineer", 0.2, YES, RatingSource.MANUAL),
+    ]:
+        job = await make_job(db, title, fit_score=score)
+        await _rate(db, job.id, verdict, source)
+
+    result = await rating_eval(db, min_fit=0.6)
+
+    rows = {row.band: row for row in result.bands}
+    assert [row.band for row in result.bands] == ["high", "middle", "low"]
+    assert (rows["high"].n, rows["high"].yes, rows["high"].maybe, rows["high"].no) == (2, 1, 0, 1)
+    assert rows["high"].agree == 0.5
+    assert (rows["middle"].n, rows["middle"].agree) == (1, 1.0)
+    assert (rows["low"].n, rows["low"].yes, rows["low"].no, rows["low"].agree) == (2, 1, 1, 0.5)
+    assert result.sources == {
+        RatingSource.MANUAL: 3,
+        RatingSource.APPLIED: 1,
+        RatingSource.DISMISSED: 1,
+    }
+    # 8 pairs with differing verdicts; the score orders 5 of them like the verdicts.
+    assert result.metric == 5 / 8
