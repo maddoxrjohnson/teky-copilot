@@ -44,10 +44,12 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 1
-    # The tests and .python-version pin the Python minor version; the image moves with them by hand.
+    # The tests pin Python's minor version and CI runs Node 22, so the images move with them by hand.
     ignore:
       - dependency-name: python
         update-types: [version-update:semver-minor, version-update:semver-major]
+      - dependency-name: node
+        update-types: [version-update:semver-major]
     groups:
       minor-and-patch:
         update-types: [minor, patch]
