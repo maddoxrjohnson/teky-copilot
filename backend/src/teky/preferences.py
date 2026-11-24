@@ -71,8 +71,9 @@ class Discovery(Schema):
     # jobright_business_analyst_internships, jobright_consultant_internships, jobicy.
     feeds: list[str] = []
     # Ready-made watch lists, off unless listed: implementation_partners (Workday, Salesforce and
-    # ServiceNow partners and IT consultancies; only firms with a verified public board, one so
-    # far) and swe_ai (software and AI companies with verified public boards).
+    # ServiceNow partners and IT consultancies; only firms with a verified public board, on
+    # Workday, Greenhouse, Lever or Ashby) and swe_ai (software and AI companies with verified
+    # public boards).
     company_lists: list[str] = []
 
 

@@ -92,6 +92,40 @@ async def test_company_list_watches_its_verified_board_without_probing(
     )
 
 
+async def test_company_list_watches_a_workday_board(db: AsyncSession) -> None:
+    firm = ListedFirm("Initech", AtsProvider.WORKDAY, "initech|wd5|External")
+
+    added = await sync_company_lists(db, [firm], keep=[], max_failures=5, now=datetime.now(UTC))
+
+    assert added == 1
+    initech = await upsert_company(db, "Initech")
+    assert (initech.watched, initech.watch_source) == (True, LIST_SOURCE)
+    assert (initech.ats_provider, initech.ats_slug) == (AtsProvider.WORKDAY, "initech|wd5|External")
+
+
+async def test_company_list_rewatches_its_own_row_on_a_shared_board(db: AsyncSession) -> None:
+    board = "initech|wd5|External"
+    agency = await upsert_company(
+        db, "Initrode Staffing", ats_provider=AtsProvider.WORKDAY, ats_slug=board
+    )
+    agency.watched, agency.watch_source = True, "adzuna"
+    await db.flush()
+    initech = await upsert_company(db, "Initech", ats_provider=AtsProvider.WORKDAY, ats_slug=board)
+    initech.watched, initech.watch_source, initech.board_poll_failures = False, LIST_SOURCE, 0
+    await db.flush()
+
+    await sync_company_lists(
+        db,
+        [ListedFirm("Initech", AtsProvider.WORKDAY, board)],
+        keep=[],
+        max_failures=5,
+        now=datetime.now(UTC),
+    )
+
+    assert (initech.watched, initech.watch_source) == (True, LIST_SOURCE)
+    assert (agency.watched, agency.watch_source) == (True, "adzuna")
+
+
 async def test_turning_company_lists_off_unwatches_only_list_firms(db: AsyncSession) -> None:
     now = datetime.now(UTC)
     mine = await upsert_company(db, "Initech")

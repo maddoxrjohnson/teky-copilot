@@ -1,6 +1,7 @@
 import pytest
 
 from teky.ats.clients import POLLED
+from teky.ats.workday import Tenant
 from teky.domain.enums import AtsProvider
 from teky.services import company_lists
 from teky.services.company_lists import ListedFirm, companies_from_lists
@@ -45,3 +46,18 @@ def test_swe_ai_list_is_known_with_unique_polled_boards() -> None:
         (f.provider, f.slug.lower()) for f in companies_from_lists(["implementation_partners"])
     }
     assert not partners & set(keys)
+
+
+def test_implementation_partners_list_has_unique_polled_boards() -> None:
+    firms = company_lists.COMPANY_LISTS["implementation_partners"]
+
+    assert len(firms) >= 12
+    assert all(firm.provider in POLLED for firm in firms)
+    workday = [firm for firm in firms if firm.provider == AtsProvider.WORKDAY]
+    assert workday
+    for firm in workday:
+        Tenant.parse(firm.slug)
+    keys = [(firm.provider, firm.slug.lower()) for firm in firms]
+    assert len(set(keys)) == len(keys)
+    swe_ai = {(f.provider, f.slug.lower()) for f in company_lists.COMPANY_LISTS["swe_ai"]}
+    assert not swe_ai & set(keys)

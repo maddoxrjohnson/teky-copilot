@@ -22,11 +22,27 @@ class ListedFirm(NamedTuple):
     slug: str
 
 
-# Each board was checked against the public board API on 2026-11-22. A firm with no verified
-# Greenhouse, Lever, Ashby or SmartRecruiters board is left out and never guessed, and the list
-# never goes through name discovery: a wrong guess would watch some other company's board.
+# Workday entries are boards Teky already polls, copied from real company rows. Greenhouse, Lever
+# and Ashby entries were each checked with one public board-API GET. A firm with no verified board
+# is left out and never guessed, and the list never goes through name discovery: a wrong guess
+# would watch some other company's board.
 COMPANY_LISTS: dict[str, tuple[ListedFirm, ...]] = {
-    "implementation_partners": (ListedFirm("Point B", AtsProvider.LEVER, "pointb"),),
+    "implementation_partners": (
+        ListedFirm("Point B", AtsProvider.LEVER, "pointb"),
+        ListedFirm("Accenture", AtsProvider.WORKDAY, "accenture|wd103|AccentureCareers"),
+        ListedFirm("PwC", AtsProvider.WORKDAY, "pwc|wd3|US_Experienced_Careers"),
+        ListedFirm("Guidehouse", AtsProvider.WORKDAY, "guidehouse|wd1|External"),
+        ListedFirm("ICF", AtsProvider.WORKDAY, "icf|wd5|ICFExternal_Career_Site"),
+        ListedFirm("Genpact", AtsProvider.WORKDAY, "genpact|wd108|External_Careers"),
+        ListedFirm("Unisys", AtsProvider.WORKDAY, "unisys|wd5|External"),
+        ListedFirm("Booz Allen", AtsProvider.WORKDAY, "bah|wd1|BAH_Jobs"),
+        ListedFirm("Leidos", AtsProvider.WORKDAY, "leidos|wd5|External"),
+        ListedFirm(
+            "Accenture Federal Services", AtsProvider.GREENHOUSE, "accenturefederalservices"
+        ),
+        ListedFirm("Spaulding Ridge", AtsProvider.GREENHOUSE, "spauldingridge"),
+        ListedFirm("Plative", AtsProvider.GREENHOUSE, "plative"),
+    ),
     "swe_ai": (
         ListedFirm("Anthropic", AtsProvider.GREENHOUSE, "anthropic"),
         ListedFirm("Databricks", AtsProvider.GREENHOUSE, "databricks"),
@@ -101,16 +117,19 @@ async def sync_company_lists(
     how many firms were newly watched. Makes no HTTP calls."""
     added = 0
     for firm in firms:
+        key = normalize_company_name(firm.name)
+        # Subsidiaries and staffing agencies can share a Workday board; take the firm's own row.
         company = await session.scalar(
-            select(Company).where(
+            select(Company)
+            .where(
                 Company.ats_provider == firm.provider,
                 func.lower(Company.ats_slug) == firm.slug.lower(),
             )
+            .order_by((Company.normalized_name == key).desc(), Company.id)
+            .limit(1)
         )
         if company is None:
-            company = await session.scalar(
-                select(Company).where(Company.normalized_name == normalize_company_name(firm.name))
-            )
+            company = await session.scalar(select(Company).where(Company.normalized_name == key))
         # A user, search, discovered or aggregator decision about this company wins.
         if company is not None and company.watch_source not in (None, LIST_SOURCE):
             continue
