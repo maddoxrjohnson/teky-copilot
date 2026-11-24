@@ -129,6 +129,8 @@ class NotificationKind(StrEnum):
     OUTREACH_ATTENTION = "outreach_attention"
     # Gmail's refresh token is about to lapse and the user has to reconnect.
     GMAIL_EXPIRING = "gmail_expiring"
+    # Teky reset the password of an account on an ATS, replacing whatever it was before.
+    ATS_PASSWORD_RESET = "ats_password_reset"
 
 
 class NotificationStatus(StrEnum):

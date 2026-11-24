@@ -139,6 +139,24 @@ async def test_dispatch_sends_with_a_deep_link(
     assert note.attempts == 1
 
 
+async def test_a_password_reset_says_where_the_new_password_is(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    await notify(db, NotificationKind.ATS_PASSWORD_RESET, {"tenant": "initech.wd5.example.com"})
+    outbox = Outbox()
+    [note] = await pending(db)
+
+    await dispatch_notifications(
+        sessions, outbox, settings=settings, now=note.created_at + timedelta(minutes=10)
+    )
+
+    [message] = outbox.sent
+    assert message.subject == "Teky reset your password on initech.wd5.example.com"
+    assert "replaced your own old password" in message.text
+    assert "Settings, Accounts Teky created" in message.text
+    assert f'href="{settings.web_origin}/settings"' in message.html
+
+
 async def test_a_failed_send_is_retried_with_backoff(
     db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
 ) -> None:

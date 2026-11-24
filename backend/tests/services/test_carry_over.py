@@ -530,6 +530,28 @@ async def test_carry_over_keeps_link_opened_at(
     assert (stored.verified_at, stored.link_opened_at) == (None, opened)
 
 
+async def test_carry_over_keeps_a_reset_and_its_stop(
+    db: AsyncSession, keyed: Settings, tmp_path: Path
+) -> None:
+    await account(db, keyed, "acme.wd1.myworkdayjobs.com", "pw-for-acme")
+    stored = await db.scalar(select(AtsAccount))
+    assert stored is not None
+    stored.password_reset_at = DAY + timedelta(2)
+    stored.reset_failed_at = DAY + timedelta(3)
+    await db.flush()
+    path = await export(db, keyed, tmp_path, "hosted")
+    await wipe(db)
+
+    await carry(db, keyed, path)
+
+    stored = await db.scalar(select(AtsAccount))
+    assert stored is not None
+    assert (stored.password_reset_at, stored.reset_failed_at) == (
+        DAY + timedelta(2),
+        DAY + timedelta(3),
+    )
+
+
 async def test_carry_over_merge_takes_the_latest_link_opened_at(
     db: AsyncSession, keyed: Settings, tmp_path: Path
 ) -> None:

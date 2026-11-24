@@ -5,7 +5,7 @@ import asyncio
 import contextlib
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -15,7 +15,13 @@ from playwright.async_api import Locator, Page
 
 from teky.apply.adapters.base import INBOX_SLACK, EmailCheck, FillError, StepError
 from teky.apply.adapters.generic import GenericAdapter
-from teky.apply.adapters.workday_account import SIGN_IN_FAILED
+from teky.apply.adapters.waiting import appears, until
+from teky.apply.adapters.workday_account import (
+    SIGN_IN_FAILED,
+    reset_failed,
+    reset_recent,
+    reset_stopped,
+)
 from teky.apply.browser import masked_screenshot, untraced
 from teky.apply.escalation import read_signals
 from teky.apply.form import clean
@@ -38,6 +44,9 @@ _AUTH_SUBMIT = (
 )
 _CREATE_BUTTON = f'{_AUTH} [data-automation-id="createAccountSubmitButton"]'
 _SIGN_IN_BUTTON = f'{_AUTH} [data-automation-id="signInSubmitButton"]'
+_FORGOT_LINK = '[data-automation-id="forgotPasswordLink"]:visible'
+# The page an emailed reset link opens: a new password, typed twice.
+_NEW_PASSWORDS = 'input[type="password"]:visible'
 _CODE_BOX = (
     f'{_AUTH} input[autocomplete="one-time-code"], {_AUTH} [data-automation-id="verificationCode"]'
 )
@@ -55,6 +64,13 @@ _EXISTS_WORDS = re.compile(
 _REFUSED_WORDS = re.compile(
     r"wrong email|incorrect (?:email|password)|invalid (?:email|password|user)|might be locked",
     re.IGNORECASE,
+)
+# Workday's "An email has been sent to you." after "Forgot your password?".
+_SENT_WORDS = re.compile(
+    r"email has been sent|sent (?:you )?an email|check your (?:email|inbox)", re.IGNORECASE
+)
+_RESET_WORDS = re.compile(
+    r"password (?:has been|was) (?:reset|changed|updated)|you can now sign in", re.IGNORECASE
 )
 _APPLIED_WORDS = re.compile(
     r"already applied|you.ve applied for this|application (?:for this job )?already exists",
@@ -84,6 +100,10 @@ OWN_SIGN_IN = "Workday went back to its sign-in choices"
 LEFT = "left"
 # A new account sent on to a plain sign-in form, saying nothing more.
 SIGN_IN_FORM = "sign in"
+# Asked Workday to email a password reset link.
+RESET_SENT = "reset"
+# Teky asks a tenant to reset the password at most this often, however many runs refuse.
+RESET_EVERY = timedelta(days=1)
 # Long enough for a page between two others, which can show a spinner for seconds.
 _GONE_S = 8.0
 _FORM_S = 2.0
@@ -104,6 +124,9 @@ class Login:
     known: bool
     created_at: datetime
     link_opened_at: datetime | None = None
+    password_reset_at: datetime | None = None
+    # Set when a reset didn't get Teky signed in; nothing is tried on the tenant until cleared.
+    reset_failed_at: datetime | None = None
 
 
 class Accounts(Protocol):
@@ -114,6 +137,23 @@ class Accounts(Protocol):
     async def link_opened(self, tenant: str) -> None: ...
 
     async def used(self, tenant: str) -> None: ...
+
+    async def reset_asked(self, tenant: str) -> bool:
+        """Claims the tenant's one reset of the day; False when it's already taken."""
+        ...
+
+    async def new_password(self, tenant: str) -> str:
+        """Makes, keeps and returns the password a reset sets, before Workday is sent it."""
+        ...
+
+    async def reset_done(self, tenant: str) -> None: ...
+
+    async def reset_failed(self, tenant: str, *, restore: str | None = None) -> None: ...
+
+
+def _may_reset(login: Login) -> bool:
+    asked = login.password_reset_at
+    return asked is None or datetime.now(UTC) - asked >= RESET_EVERY
 
 
 def tenant_key(url: str) -> str:
@@ -139,6 +179,8 @@ class WorkdaySignIn(GenericAdapter):
     _waiting: EmailCheck | None
     _link_spent: bool
     _problem: str | None
+    # The password was just reset, so this sign-in is the one that shows whether it worked.
+    _just_reset: bool
 
     async def _enter(self, page: Page) -> bool:
         raise NotImplementedError
@@ -153,14 +195,19 @@ class WorkdaySignIn(GenericAdapter):
         if self.accounts is None or not await page.locator(_AUTH).count():
             return
         login = await self.accounts.login(tenant_key(page.url))
+        just_reset, self._just_reset = self._just_reset, False
+        if login.reset_failed_at is not None:
+            self._problem = f"{SIGN_IN_FAILED}: {reset_stopped(login.tenant)}"
+            log.info("apply.workday_sign_in", tenant=login.tenant, state="stopped")
+            return
+        # A reset only works on an account that's there, whatever Teky knew of it before.
+        known = login.known or just_reset
         if await page.locator(_EMAIL_SIGN_IN).count():
             # Some tenants open on Google and LinkedIn buttons; only email is ever used.
             await page.locator(_EMAIL_SIGN_IN).first.click()
             await page.locator(_EMAIL).first.wait_for(timeout=self.page_timeout_ms)
         async with untraced(page, login.password):
-            state = await (
-                self._with_password(page, login) if login.known else self._create(page, login)
-            )
+            state = await (self._with_password(page, login) if known else self._create(page, login))
             asked = False
             if state in ("exists", SIGN_IN_FORM):
                 # Made on an earlier run that never got as far as signing in, or (quietly) by
@@ -170,8 +217,10 @@ class WorkdaySignIn(GenericAdapter):
                 # Where CVS sends a new account: its own sign-in page, out of the application.
                 state, asked = await self._sign_in_on_own_page(page, login), True
             await self._note(page, "answer")
-        if asked and not login.known and _REFUSED_WORDS.search(state):
-            state = f"{state} {ALREADY_THERE}"
+        if _REFUSED_WORDS.search(state):
+            state = await self._refused(
+                page, login, state, just_reset=just_reset, signed_in=known or asked
+            )
         if state == LEFT:
             # Signed in, but on Workday's home page rather than the job's.
             state = "in" if await self._back_to_application(page) else "Workday asked again"
@@ -186,9 +235,82 @@ class WorkdaySignIn(GenericAdapter):
             if login.link_opened_at is not None:
                 since = max(since, login.link_opened_at + _INBOX_READ_BACK)
             self._waiting = EmailCheck(tenant=login.tenant, since=since)
-        elif state != "captcha":
+        elif state not in ("captcha", RESET_SENT):
             self._problem = f"{SIGN_IN_FAILED}: {state}"
         log.info("apply.workday_sign_in", tenant=login.tenant, state=state.split(":")[0])
+
+    async def _refused(
+        self, page: Page, login: Login, refused: str, *, just_reset: bool, signed_in: bool
+    ) -> str:
+        """What follows Workday refusing the password: one reset a day, and after a reset that
+        didn't help, nothing more. Making an account that Workday refused is no reason."""
+        assert self.accounts is not None
+        if just_reset:
+            await self.accounts.reset_failed(login.tenant)
+            return f"{refused} {reset_failed(login.tenant, set_one=True)}"
+        if not signed_in:
+            return refused
+        # Another run may have reset it meanwhile; its password gets the one try instead.
+        fresh = await self.accounts.login(login.tenant)
+        if fresh.reset_failed_at is not None:
+            return reset_stopped(login.tenant)
+        if fresh.password != login.password:
+            async with untraced(page, fresh.password):
+                state = await self._with_password(page, fresh)
+            if not _REFUSED_WORDS.search(state):
+                return state
+            login, refused = fresh, state
+        if _may_reset(login) and await page.locator(_FORGOT_LINK).count():
+            return await self._ask_reset(page, login, refused)
+        if not login.known:
+            refused = f"{refused} {ALREADY_THERE}"
+        if not _may_reset(login):
+            refused = f"{refused} {reset_recent(login.tenant)}"
+        return refused
+
+    async def _ask_reset(self, page: Page, login: Login, refused: str) -> str:
+        """Workday's "Forgot your password?" for the account's email, asked once; the emailed
+        link is followed by verify_email."""
+        assert self.accounts is not None
+        await self.pace()
+        await page.locator(_FORGOT_LINK).first.click()
+        if not await self._forgot_form(page):
+            return f"{refused} (and Workday's Forgot your password? form didn't open)"
+        if (await read_signals(page)).captcha:
+            return "captcha"
+        await self._type(page, _EMAIL, login.email)
+        await self._note(page, "forgot")
+        asked_at = datetime.now(UTC)
+        # Claimed before the click, so a run that dies after it still counts as the day's reset.
+        if not await self.accounts.reset_asked(login.tenant):
+            return f"{refused} {reset_recent(login.tenant)}"
+        await self._press(page, f"{_AUTH} button[type=submit]")
+        answer = NO_ANSWER
+        async for _ in until(self.page_timeout_ms / 1000):
+            with contextlib.suppress(PlaywrightError):
+                if (await read_signals(page)).captcha:
+                    return "captcha"
+                if errors := [clean(t) for t in await page.locator(_ERRORS).all_inner_texts()]:
+                    answer = "; ".join(errors)
+                    break
+                if _SENT_WORDS.search(await page.evaluate(_AUTH_TEXT_JS) or ""):
+                    answer = RESET_SENT
+                    break
+        await self._note(page, "reset-asked")
+        log.info("apply.workday_reset_asked", tenant=login.tenant, sent=answer == RESET_SENT)
+        # Only an error says no email is coming; a page that says nothing may still send one.
+        if answer not in (RESET_SENT, NO_ANSWER):
+            return f"{refused} (Teky asked for a password reset, and Workday answered: {answer})"
+        self._waiting = EmailCheck(tenant=login.tenant, since=asked_at, reset=True)
+        return RESET_SENT
+
+    async def _forgot_form(self, page: Page) -> bool:
+        # The sign-in form's own email box is there until the forgot form replaces it.
+        async for _ in until(self.page_timeout_ms / 1000):
+            with contextlib.suppress(PlaywrightError):
+                if await page.locator(_EMAIL).count() and not await page.locator(_PASSWORD).count():
+                    return True
+        return False
 
     async def _sign_in_on_own_page(self, page: Page, login: Login) -> str:
         await self._note(page, "own-page")
@@ -345,6 +467,9 @@ class WorkdaySignIn(GenericAdapter):
         check = self._waiting
         if check is None or self.accounts is None:
             raise FillError("Workday isn't waiting for an emailed link")
+        if check.reset:
+            await self._reset_password(page, check, proof)
+            return
         async with untraced(page, proof):
             link = proof.startswith(("http://", "https://"))
             if link:
@@ -369,3 +494,68 @@ class WorkdaySignIn(GenericAdapter):
                 await page.wait_for_load_state("networkidle", timeout=self.page_timeout_ms)
             # Signing in again also moves off the link's page, which has its token in the URL.
             await self.open(page, self._entry)
+
+    async def _reset_password(self, page: Page, check: EmailCheck, link: str) -> None:
+        """Sets a new password from the emailed reset link, keeps it, and signs in with it."""
+        assert self.accounts is not None
+        site = check.tenant
+        if tenant_key(link).split("/")[0] != site.split("/")[0]:
+            raise FillError("the emailed link doesn't go to the company's Workday site")
+        self._waiting = None
+        problem: str | None = None
+        async with untraced(page, link):
+            await self._goto(page, link)
+            boxes = page.locator(_NEW_PASSWORDS)
+            if not await appears(boxes.nth(1), self.page_timeout_ms):
+                problem = "the emailed reset link's page asked for no new password"
+            elif (await read_signals(page)).captcha:
+                problem = "the emailed reset link's page wants a CAPTCHA solved"
+            if problem is not None:
+                self._problem = f"{SIGN_IN_FAILED}: {problem} {reset_recent(site)}"
+            else:
+                before = await self.accounts.login(site)
+                password = await self.accounts.new_password(site)
+                async with untraced(page, password):
+                    await self._type(page, f"{_NEW_PASSWORDS} >> nth=0", password)
+                    await self._type(page, f"{_NEW_PASSWORDS} >> nth=1", password)
+                    await self._note(page, "new-password")
+                    await self._press(page, "button[type=submit]")
+                    answer = await self._reset_answer(page)
+                    await self._note(page, "password-reset")
+                log.info("apply.workday_password_reset", tenant=site, ok=answer is None)
+                if answer is None:
+                    await self.accounts.reset_done(site)
+                    self._just_reset = True
+                else:
+                    # Turned down outright, the new password never reached Workday; with no
+                    # answer at all it may have, so it's kept.
+                    turned_down = answer != NO_ANSWER
+                    restore = before.password if turned_down else None
+                    await self.accounts.reset_failed(site, restore=restore)
+                    failed = reset_failed(site, set_one=not turned_down)
+                    self._problem = f"{SIGN_IN_FAILED}: {answer} {failed}"
+        if self._just_reset:
+            await self.open(page, self._entry)
+        else:
+            # Back to the application's sign-in, off the page with the link's token in its URL.
+            await self._enter(page)
+
+    async def _reset_answer(self, page: Page) -> str | None:
+        """What the reset link's page said to the new password: None when it took it."""
+        gone_since: float | None = None
+        loop = asyncio.get_running_loop()
+        async for _ in until(self.page_timeout_ms / 1000):
+            with contextlib.suppress(PlaywrightError):
+                if errors := [clean(t) for t in await page.locator(_ERRORS).all_inner_texts()]:
+                    return "; ".join(errors)
+                if await page.get_by_text(_RESET_WORDS).count():
+                    return None
+                # Some pages just move on, to a sign-in or the candidate's home.
+                still = await page.locator(_NEW_PASSWORDS).count() >= 2
+                if still or await page.locator(_SPINNER).count():
+                    gone_since = None
+                elif gone_since is None:
+                    gone_since = loop.time()
+                elif loop.time() - gone_since >= _FORM_S:
+                    return None
+        return NO_ANSWER

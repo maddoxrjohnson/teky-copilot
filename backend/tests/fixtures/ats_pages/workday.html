@@ -9,6 +9,7 @@
     /workday/acme/job/<location>/<title>_R123/apply               the posting with "Start Your Application"
     /workday/acme/job/<location>/<title>_R123/apply/applyManually the wizard
     /workday/acme/activate/<token>                                the emailed verification link
+    /workday/acme/passwordreset/<token>                           the emailed password reset link
 -->
 <html lang="en">
   <head>
@@ -428,6 +429,7 @@
           });
           return;
         }
+        if (state.auth === "forgot") return renderForgot(step);
         const [emailId, passwordId, verifyId, termsId, alertsId, honeypotId] = [1, 2, 3, 4, 5, 6].map(nextId);
         const field = (aid, id, label, type, autocomplete) => `
           <div data-automation-id="formField-${aid}">
@@ -461,6 +463,12 @@
           </div>
           <div><label for="${honeypotId}">Enter website. This input is for robots only, do not enter if you're human.</label>
             <input data-automation-id="beecatcher" id="${honeypotId}" name="website" type="text"></div>`;
+        step.querySelector("[data-automation-id=forgotPasswordLink]").addEventListener("click", () => {
+          state.auth = "forgot";
+          state.errors = [];
+          state.notice = null;
+          renderFlow();
+        });
         const switcher = step.querySelector("[data-automation-id=signInLink], [data-automation-id=createAccountLink]");
         switcher.addEventListener("click", () => {
           state.auth = creating ? "signin" : "create";
@@ -479,6 +487,41 @@
             body.alerts = step.querySelector("[data-automation-id=jobAlertsCheckbox]").checked;
           }
           signIn(creating ? "create" : "signin", body);
+        };
+        step.querySelector("form").addEventListener("submit", send);
+        step.querySelector("[data-automation-id=click_filter]").addEventListener("click", send);
+      }
+
+      function renderForgot(step) {
+        const emailId = nextId();
+        step.innerHTML = `
+          <div data-automation-id="signInContent">
+            <h3 id="authViewTitle">Forgot Password</h3>
+            ${state.notice ? `<p data-automation-id="alertMessage" role="alert">${esc(state.notice)}</p>` : ""}
+            <form>
+              <div data-automation-id="formField-email">
+                <label for="${emailId}"><span>Email Address<abbr aria-hidden="true">*</abbr></span></label>
+                <div><input type="text" data-automation-id="email" id="${emailId}" aria-required="true" autocomplete="email"></div>
+              </div>
+              ${state.config.forgot_captcha ? `<div class="h-captcha" data-sitekey="test">hCaptcha: I am human</div>` : ""}
+              ${errorList()}
+              <div data-automation-id="noCaptchaWrapper">
+                <div aria-label="Reset Password" role="button" tabindex="0" data-automation-id="click_filter"></div>
+                <button type="submit" data-automation-id="resetPasswordSubmitButton" tabindex="-2" aria-hidden="true">Reset Password</button>
+              </div>
+            </form>
+            <div>Already have an account?<button data-automation-id="signInLink">Sign In</button></div>
+          </div>`;
+        step.querySelector("[data-automation-id=signInLink]").addEventListener("click", () => {
+          state.auth = "signin";
+          state.notice = null;
+          renderFlow();
+        });
+        const send = async (event) => {
+          event.preventDefault();
+          await api("forgot", { email: step.querySelector("[data-automation-id=email]").value });
+          if (!state.config.forgot_silent) state.notice = "An email has been sent to you.";
+          renderFlow();
         };
         step.querySelector("form").addEventListener("submit", send);
         step.querySelector("[data-automation-id=click_filter]").addEventListener("click", send);
@@ -939,6 +982,39 @@
           : `<div data-automation-id="errorMessage">${esc(answer.error)}</div>`;
       }
 
+      // ---- the emailed password reset link ----
+      function renderReset(token, errors = []) {
+        app.innerHTML = `
+          <div data-automation-id="signInContent">
+            <h3>Reset Password</h3>
+            <form>
+              <div data-automation-id="formField-password">
+                <label for="reset-password">Password</label>
+                <input type="password" data-automation-id="password" id="reset-password" autocomplete="new-password">
+              </div>
+              <div data-automation-id="formField-verifyPassword">
+                <label for="reset-verify">Verify New Password</label>
+                <input type="password" data-automation-id="verifyPassword" id="reset-verify" autocomplete="new-password">
+              </div>
+              ${errors.map((e) => `<div data-automation-id="errorMessage">${esc(e)}</div>`).join("")}
+              <div data-automation-id="noCaptchaWrapper">
+                <div aria-label="Submit" role="button" tabindex="0" data-automation-id="click_filter"></div>
+                <button type="submit" tabindex="-2" aria-hidden="true">Submit</button>
+              </div>
+            </form>
+          </div>`;
+        const send = async (event) => {
+          event.preventDefault();
+          const password = app.querySelector("#reset-password").value;
+          if (password !== app.querySelector("#reset-verify").value) return renderReset(token, ["Passwords do not match."]);
+          const answer = await api("newpassword", { token, password });
+          if (answer.error) return renderReset(token, [answer.error]);
+          app.innerHTML = `<div data-automation-id="passwordResetSuccess"><p>Your password has been reset. You can now sign in.</p></div>`;
+        };
+        app.querySelector("form").addEventListener("submit", send);
+        app.querySelector("[data-automation-id=click_filter]").addEventListener("click", send);
+      }
+
       async function start() {
         state.config = await api("config");
         if (state.config.source_boards.length) QUESTIONS[1][0].more["Job Boards"] = state.config.source_boards;
@@ -947,6 +1023,8 @@
         STEPS[5] = state.config.review_title;
         const activate = location.pathname.match(/\/activate\/([^/]+)$/);
         if (activate) return renderActivate(activate[1]);
+        const reset = location.pathname.match(/\/passwordreset\/([^/]+)$/);
+        if (reset) return renderReset(reset[1]);
         if (location.pathname.endsWith("/apply/applyManually")) {
           // Signed in already in this tab, the way a Workday session lasts across its pages.
           const email = sessionStorage.getItem("signedIn");

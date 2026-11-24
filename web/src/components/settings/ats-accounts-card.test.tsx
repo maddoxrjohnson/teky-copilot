@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { AtsAccount } from "@/lib/api/types";
@@ -16,6 +16,8 @@ const ACCOUNT: AtsAccount = {
   created_at: "2026-10-21T12:00:00Z",
   verified_at: "2026-10-21T12:03:00Z",
   last_used_at: null,
+  password_reset_at: null,
+  reset_failed_at: null,
 };
 
 describe("AtsAccountsCard", () => {
@@ -58,5 +60,33 @@ describe("AtsAccountsCard", () => {
       }),
     );
     expect(list).not.toHaveTextContent("Xy7!secret-pass-123");
+    expect(within(list).queryByRole("button", { name: /fixed/ })).not.toBeInTheDocument();
+  });
+
+  it("lets a site a reset didn't fix be marked fixed", async () => {
+    let account: AtsAccount = {
+      ...ACCOUNT,
+      password_reset_at: "2026-11-23T12:00:00Z",
+      reset_failed_at: "2026-11-23T12:05:00Z",
+    };
+    const marked: string[] = [];
+    server.use(
+      mockApi.get("/api/settings/ats-accounts", () => [account]),
+      mockApi.post("/api/settings/ats-accounts/{account_id}/fixed", ({ params }) => {
+        marked.push(String(params.account_id));
+        account = { ...account, reset_failed_at: null };
+        return account;
+      }),
+    );
+    const { user } = renderWithProviders(<AtsAccountsCard />);
+
+    const list = await screen.findByRole("list", { name: "Accounts" });
+    expect(within(list).getByText("Stopped")).toBeInTheDocument();
+    await user.click(
+      within(list).getByRole("button", { name: "Mark cvshealth.wd1.myworkdayjobs.com fixed" }),
+    );
+
+    expect(marked).toEqual([ACCOUNT.id]);
+    await waitFor(() => expect(within(list).queryByText("Stopped")).not.toBeInTheDocument());
   });
 });

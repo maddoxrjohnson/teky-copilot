@@ -49,6 +49,8 @@ async def render(session: AsyncSession, note: Notification, settings: Settings) 
             return render_outreach_attention(note.payload, settings)
         case NotificationKind.GMAIL_EXPIRING:
             return render_gmail_expiring(note.payload, settings)
+        case NotificationKind.ATS_PASSWORD_RESET:
+            return render_password_reset(note.payload, settings)
 
 
 def outreach_link(settings: Settings) -> str:
@@ -107,6 +109,22 @@ def render_gmail_expiring(payload: dict[str, Any], settings: Settings) -> Messag
         f'<p><a href="{html.escape(link)}">Open settings</a></p>'
     )
     return Message(subject="Teky: Gmail access expires tomorrow", text=text, html=body)
+
+
+def render_password_reset(payload: dict[str, Any], settings: Settings) -> Message:
+    site = payload.get("tenant") or "a company's site"
+    link = f"{settings.web_origin.rstrip('/')}/settings"
+    what = (
+        f"Workday wouldn't let Teky sign in on {site}, so Teky reset the password there from "
+        "the emailed link and set a new one. It replaced your own old password on that site."
+    )
+    where = "The new password is in Settings, Accounts Teky created (Show password)."
+    text = f"{what}\n\n{where}\n{link}\n"
+    body = (
+        f"<p>{html.escape(what)}</p><p>{html.escape(where)}</p>"
+        f'<p><a href="{html.escape(link)}">Open settings</a></p>'
+    )
+    return Message(subject=f"Teky reset your password on {site}", text=text, html=body)
 
 
 async def _render_needs_human(

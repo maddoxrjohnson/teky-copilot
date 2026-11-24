@@ -54,8 +54,13 @@ OpenWorkspace = Callable[[uuid.UUID], AbstractAsyncContextManager[Workspace]]
 CodeSource = Callable[[str, datetime], Awaitable[str | None]]
 
 
-# The link (or code) Workday emails to confirm a new account: (tenant, sent no earlier than).
-VerifySource = Callable[[str, datetime], Awaitable[str | None]]
+class VerifySource(Protocol):
+    """The link (or code) Workday emails to confirm a new account, or with `reset` the link
+    that sets a new password: (tenant, sent no earlier than)."""
+
+    async def __call__(
+        self, tenant: str, since: datetime, *, reset: bool = False
+    ) -> str | None: ...
 
 
 class MailUnavailable(Exception):

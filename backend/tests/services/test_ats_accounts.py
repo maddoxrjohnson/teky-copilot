@@ -7,13 +7,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
-from teky.db.models import AtsAccount, AtsProvider
+from teky.db.models import AtsAccount, AtsProvider, Notification
+from teky.domain.enums import NotificationKind
 from teky.ingest.tokens import TokenCipher
 from teky.services.ats_accounts import (
     AccountStore,
     generate_password,
     get_or_create,
     list_accounts,
+    mark_fixed,
     reveal_password,
     sync_account,
 )
@@ -149,3 +151,104 @@ async def test_sync_replaces_a_never_used_row_with_one_whose_link_was_opened(
 
     assert result == expected
     assert (account.email == "other@example.com") is (expected == "updated")
+
+
+@pytest.mark.db
+async def test_a_reset_keeps_the_new_password_and_says_so(
+    db: AsyncSession, cipher: TokenCipher
+) -> None:
+    sessions = async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+    store = AccountStore(sessions, cipher, "jordan@example.com")
+    tenant = "initech.wd5.myworkdayjobs.com"
+    old = await store.login(tenant)
+    assert await store.reset_asked(tenant)
+    new = await store.new_password(tenant)
+    await store.reset_done(tenant)
+
+    login = await store.login(tenant)
+    assert login.password == new != old.password
+    assert login.password_reset_at is not None
+    assert login.reset_failed_at is None
+    [note] = await db.scalars(select(Notification))
+    assert (note.kind, note.payload) == (NotificationKind.ATS_PASSWORD_RESET, {"tenant": tenant})
+    assert new not in str(note.payload)
+
+    await store.reset_failed(tenant)
+    stopped = await store.login(tenant)
+    assert stopped.reset_failed_at is not None
+    account = await db.scalar(select(AtsAccount))
+    assert account is not None
+    fixed = await mark_fixed(db, account.id)
+    assert fixed is not None
+    assert fixed.reset_failed_at is None
+    assert (await store.login(tenant)).reset_failed_at is None
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(("signed_in_after", "expected"), [(True, "updated"), (False, "conflict")])
+async def test_sync_takes_a_password_a_newer_reset_set_once_it_signed_in(
+    db: AsyncSession, cipher: TokenCipher, signed_in_after: bool, expected: str
+) -> None:
+    tenant = "initech.wd5.myworkdayjobs.com"
+    held = await get_or_create(db, cipher, tenant, email="jordan@example.com")
+    held.verified_at = held.last_used_at = datetime.now(UTC) - timedelta(days=3)
+    await db.flush()
+    reset = datetime.now(UTC) - timedelta(hours=2)
+    used = reset + timedelta(minutes=5) if signed_in_after else reset - timedelta(days=2)
+
+    result, account = await sync_account(
+        db,
+        cipher,
+        tenant=tenant,
+        provider=AtsProvider.WORKDAY,
+        email="jordan@example.com",
+        password="Reset-by-the-other-1",
+        verified_at=held.verified_at,
+        last_used_at=used,
+        password_reset_at=reset,
+    )
+
+    assert result == expected
+    took = cipher.decrypt(account.encrypted_password) == "Reset-by-the-other-1"
+    assert took is signed_in_after
+    # Either way the other install's ask counts toward the day's one reset.
+    assert account.password_reset_at == reset
+
+
+@pytest.mark.db
+async def test_only_one_reset_a_day_is_claimed_however_many_runs_ask(
+    db: AsyncSession, cipher: TokenCipher
+) -> None:
+    sessions = async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+    store = AccountStore(sessions, cipher, "jordan@example.com")
+    tenant = "initech.wd5.myworkdayjobs.com"
+    await store.login(tenant)
+    assert await store.reset_asked(tenant)
+    assert not await store.reset_asked(tenant)
+    account = await db.scalar(select(AtsAccount))
+    assert account is not None
+    account.password_reset_at = datetime.now(UTC) - timedelta(hours=25)
+    await db.flush()
+    assert await store.reset_asked(tenant)
+
+
+@pytest.mark.db
+async def test_a_rejected_new_password_puts_the_old_one_back(
+    db: AsyncSession, cipher: TokenCipher
+) -> None:
+    sessions = async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+    store = AccountStore(sessions, cipher, "jordan@example.com")
+    tenant = "initech.wd5.myworkdayjobs.com"
+    old = (await store.login(tenant)).password
+    await store.new_password(tenant)
+    await store.reset_failed(tenant, restore=old)
+
+    login = await store.login(tenant)
+    assert login.password == old
+    assert login.reset_failed_at is not None

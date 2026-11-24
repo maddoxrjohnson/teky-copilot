@@ -73,6 +73,9 @@ class AtsAccountOut(ORMModel):
     created_at: datetime
     verified_at: datetime | None
     last_used_at: datetime | None
+    password_reset_at: datetime | None
+    # A reset that didn't get Teky signed in; it stays off the site until this is cleared.
+    reset_failed_at: datetime | None
 
 
 class AtsPasswordOut(BaseModel):

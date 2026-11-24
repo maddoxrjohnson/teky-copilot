@@ -43,6 +43,7 @@ from teky.apply.adapters.workday_account import (
     VERIFY_EMAIL_HELP,
     VERIFY_EMAIL_SENT_HELP,
     WORKDAY_ACCOUNT,
+    reset_waiting,
 )
 from teky.apply.adapters.workday_sign_in import (
     _APPLIED_WORDS,
@@ -309,6 +310,7 @@ class WorkdayAdapter(WorkdaySignIn):
     _waiting: EmailCheck | None = field(default=None, init=False, repr=False)
     _link_spent: bool = field(default=False, init=False, repr=False)
     _problem: str | None = field(default=None, init=False, repr=False)
+    _just_reset: bool = field(default=False, init=False, repr=False)
     _kept: set[str] = field(default_factory=set, init=False, repr=False)
     _refreshed: bool = field(default=False, init=False, repr=False)
 
@@ -469,6 +471,8 @@ class WorkdayAdapter(WorkdaySignIn):
         if await page.locator(_AUTH).count():
             if self.accounts is None:
                 blockers.append(WORKDAY_ACCOUNT)
+            elif self._waiting is not None and self._waiting.reset:
+                blockers.append(f"{SIGN_IN_FAILED}: {reset_waiting(self._waiting.tenant)}")
             elif self._waiting is not None:
                 help_text = VERIFY_EMAIL_HELP if self._link_spent else VERIFY_EMAIL_SENT_HELP
                 blockers.append(f"{VERIFY_EMAIL}: {help_text}")

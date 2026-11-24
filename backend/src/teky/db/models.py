@@ -503,3 +503,7 @@ class AtsAccount(UUIDPrimaryKey, TimestampMixin, Base):
     # about verification, only that the account exists and which emails are already used up.
     link_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When Teky last asked the ATS to email a password reset; it asks once a day at most.
+    password_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A reset that still didn't get Teky signed in: no more tries there until it's cleared.
+    reset_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

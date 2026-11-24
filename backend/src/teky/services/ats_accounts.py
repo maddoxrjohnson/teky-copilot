@@ -12,14 +12,16 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import structlog
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.adapters.workday import Login
+from teky.apply.adapters.workday_sign_in import RESET_EVERY
 from teky.db.models import AtsAccount
-from teky.domain.enums import AtsProvider
+from teky.domain.enums import AtsProvider, NotificationKind
 from teky.ingest.tokens import TokenCipher
+from teky.services.notifications.outbox import notify
 
 log = structlog.get_logger()
 
@@ -91,6 +93,59 @@ async def mark_used(session: AsyncSession, tenant: str, now: datetime | None = N
     )
 
 
+async def claim_reset(session: AsyncSession, tenant: str, now: datetime | None = None) -> bool:
+    """Takes the tenant's one reset of the day; False when another run already took it, so
+    two runs at once never both ask."""
+    moment = now or datetime.now(UTC)
+    claimed = await session.scalar(
+        update(AtsAccount)
+        .where(
+            AtsAccount.tenant == tenant,
+            or_(
+                AtsAccount.password_reset_at.is_(None),
+                AtsAccount.password_reset_at <= moment - RESET_EVERY,
+            ),
+        )
+        .values(password_reset_at=moment)
+        .returning(AtsAccount.id)
+    )
+    return claimed is not None
+
+
+async def replace_password(session: AsyncSession, cipher: TokenCipher, tenant: str) -> str:
+    """A new password for the tenant's account, kept in place of the old one before the ATS
+    is sent it: once sent, it may be the only one that works."""
+    password = generate_password()
+    await session.execute(
+        update(AtsAccount)
+        .where(AtsAccount.tenant == tenant)
+        .values(encrypted_password=cipher.encrypt(password))
+    )
+    return password
+
+
+async def mark_reset_failed(
+    session: AsyncSession,
+    tenant: str,
+    now: datetime | None = None,
+    *,
+    restore: bytes | None = None,
+) -> None:
+    values: dict[str, object] = {"reset_failed_at": now or datetime.now(UTC)}
+    if restore is not None:
+        values["encrypted_password"] = restore
+    await session.execute(update(AtsAccount).where(AtsAccount.tenant == tenant).values(**values))
+
+
+async def mark_fixed(session: AsyncSession, account_id: uuid.UUID) -> AtsAccount | None:
+    """A person sorted out the account a reset didn't, so Teky may sign in there again."""
+    account = await session.get(AtsAccount, account_id)
+    if account is not None:
+        account.reset_failed_at = None
+        await session.flush()
+    return account
+
+
 async def list_accounts(session: AsyncSession) -> list[AtsAccount]:
     rows = await session.scalars(select(AtsAccount).order_by(AtsAccount.created_at))
     return list(rows)
@@ -128,6 +183,7 @@ async def sync_account(
     last_used_at: datetime | None,
     link_opened_at: datetime | None = None,
     created_at: datetime | None = None,
+    password_reset_at: datetime | None = None,
 ) -> tuple[SyncResult, AtsAccount]:
     """Merges an account another Teky install holds for the tenant. Rows are never deleted."""
     # The confirmation email is looked for from created_at on, so it keeps the harness's
@@ -144,6 +200,7 @@ async def sync_account(
             verified_at=verified_at,
             last_used_at=last_used_at,
             link_opened_at=link_opened_at,
+            password_reset_at=password_reset_at,
             created_at=made,
         )
         .on_conflict_do_nothing(index_elements=[AtsAccount.tenant])
@@ -164,14 +221,16 @@ async def sync_account(
         verified = _earlier(account.verified_at, verified_at)
         used = _later(account.last_used_at, last_used_at)
         opened = _later(account.link_opened_at, link_opened_at)
-        if (verified, used, opened) == (
+        reset = _later(account.password_reset_at, password_reset_at)
+        if (verified, used, opened, reset) == (
             account.verified_at,
             account.last_used_at,
             account.link_opened_at,
+            account.password_reset_at,
         ):
             return "kept", account
         account.verified_at, account.last_used_at = verified, used
-        account.link_opened_at = opened
+        account.link_opened_at, account.password_reset_at = opened, reset
         await session.flush()
         return "updated", account
     # get_or_create writes a row before the ATS account exists, so an unverified row may be an
@@ -179,8 +238,17 @@ async def sync_account(
     # link, even a spent one, still shows the account exists with that password.
     incoming_made = verified_at is not None or link_opened_at is not None
     held_made = account.verified_at is not None or account.link_opened_at is not None
-    if (verified_at is not None and account.verified_at is None) or (
-        incoming_made and not held_made
+    # A reset replaced the password the ATS has; signing in after it proves the new one.
+    reset_newer = (
+        password_reset_at is not None
+        and last_used_at is not None
+        and last_used_at >= password_reset_at
+        and (account.password_reset_at is None or password_reset_at > account.password_reset_at)
+    )
+    if (
+        (verified_at is not None and account.verified_at is None)
+        or (incoming_made and not held_made)
+        or reset_newer
     ):
         account.email = email
         account.encrypted_password = cipher.encrypt(password)
@@ -188,10 +256,16 @@ async def sync_account(
         # Its link was for the password being replaced, so the other install's value stands,
         # empty or not.
         account.link_opened_at = link_opened_at
+        account.password_reset_at = _later(account.password_reset_at, password_reset_at)
         account.created_at = made
         await session.flush()
         log.info("harness.account_replaced", tenant=tenant)
         return "updated", account
+    # Either side's ask counts toward the once-a-day limit, whichever password is kept.
+    reset = _later(account.password_reset_at, password_reset_at)
+    if reset != account.password_reset_at:
+        account.password_reset_at = reset
+        await session.flush()
     return "conflict", account
 
 
@@ -219,6 +293,8 @@ class AccountStore:
                 ),
                 created_at=account.created_at,
                 link_opened_at=account.link_opened_at,
+                password_reset_at=account.password_reset_at,
+                reset_failed_at=account.reset_failed_at,
             )
 
     async def link_opened(self, tenant: str) -> None:
@@ -228,3 +304,21 @@ class AccountStore:
     async def used(self, tenant: str) -> None:
         async with self.sessionmaker() as session, session.begin():
             await mark_used(session, tenant)
+
+    async def reset_asked(self, tenant: str) -> bool:
+        async with self.sessionmaker() as session, session.begin():
+            return await claim_reset(session, tenant)
+
+    async def new_password(self, tenant: str) -> str:
+        async with self.sessionmaker() as session, session.begin():
+            return await replace_password(session, self.cipher, tenant)
+
+    async def reset_done(self, tenant: str) -> None:
+        async with self.sessionmaker() as session, session.begin():
+            # The new password replaced the person's own on that site, so they hear of it.
+            await notify(session, NotificationKind.ATS_PASSWORD_RESET, {"tenant": tenant})
+
+    async def reset_failed(self, tenant: str, *, restore: str | None = None) -> None:
+        async with self.sessionmaker() as session, session.begin():
+            blob = None if restore is None else self.cipher.encrypt(restore)
+            await mark_reset_failed(session, tenant, restore=blob)

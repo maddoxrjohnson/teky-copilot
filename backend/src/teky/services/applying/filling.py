@@ -104,7 +104,7 @@ async def _open(
         return None
     # The applicant's own inbox, for the account Teky made to apply with.
     try:
-        proof = await verify_source(check.tenant, check.since)
+        proof = await verify_source(check.tenant, check.since, reset=check.reset)
     except MailUnavailable as exc:
         if exc.reconnect:
             return (

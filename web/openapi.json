@@ -3841,6 +3841,67 @@
         }
       }
     },
+    "/api/settings/ats-accounts/{account_id}/fixed": {
+      "post": {
+        "tags": ["settings"],
+        "summary": "Post Ats Account Fixed",
+        "operationId": "post_ats_account_fixed_api_settings_ats_accounts__account_id__fixed_post",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AtsAccountOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
     "/api/settings/ats-accounts/{account_id}/password": {
       "post": {
         "tags": ["settings"],
@@ -7153,6 +7214,30 @@
               }
             ],
             "title": "Last Used At"
+          },
+          "password_reset_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Reset At"
+          },
+          "reset_failed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reset Failed At"
           }
         },
         "type": "object",
@@ -7163,7 +7248,9 @@
           "email",
           "created_at",
           "verified_at",
-          "last_used_at"
+          "last_used_at",
+          "password_reset_at",
+          "reset_failed_at"
         ],
         "title": "AtsAccountOut",
         "description": "An account Teky made on a company's ATS. The password is only ever sent on its own,\nwhen someone asks to see it."
@@ -8929,6 +9016,18 @@
               }
             ],
             "title": "Created At"
+          },
+          "password_reset_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Reset At"
           }
         },
         "type": "object",
@@ -8989,6 +9088,18 @@
             "format": "date-time",
             "title": "Created At"
           },
+          "password_reset_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Reset At"
+          },
           "password": {
             "type": "string",
             "title": "Password"
@@ -9003,6 +9114,7 @@
           "link_opened_at",
           "last_used_at",
           "created_at",
+          "password_reset_at",
           "password"
         ],
         "title": "HarnessAccountOut"
@@ -9060,6 +9172,18 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "password_reset_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Reset At"
           }
         },
         "type": "object",
@@ -9070,7 +9194,8 @@
           "verified_at",
           "link_opened_at",
           "last_used_at",
-          "created_at"
+          "created_at",
+          "password_reset_at"
         ],
         "title": "HarnessAccountState"
       },

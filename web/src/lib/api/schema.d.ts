@@ -884,6 +884,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/settings/ats-accounts/{account_id}/fixed": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Post Ats Account Fixed */
+    post: operations["post_ats_account_fixed_api_settings_ats_accounts__account_id__fixed_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/settings/ats-accounts/{account_id}/password": {
     parameters: {
       query?: never;
@@ -1807,6 +1824,10 @@ export interface components {
       verified_at: string | null;
       /** Last Used At */
       last_used_at: string | null;
+      /** Password Reset At */
+      password_reset_at: string | null;
+      /** Reset Failed At */
+      reset_failed_at: string | null;
     };
     /** AtsPasswordOut */
     AtsPasswordOut: {
@@ -2518,6 +2539,8 @@ export interface components {
       last_used_at?: string | null;
       /** Created At */
       created_at?: string | null;
+      /** Password Reset At */
+      password_reset_at?: string | null;
     };
     /** HarnessAccountOut */
     HarnessAccountOut: {
@@ -2537,6 +2560,8 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+      /** Password Reset At */
+      password_reset_at: string | null;
       /** Password */
       password: string;
     };
@@ -2558,6 +2583,8 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+      /** Password Reset At */
+      password_reset_at: string | null;
     };
     /** HarnessSyncOut */
     HarnessSyncOut: {
@@ -7453,6 +7480,55 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AtsAccountOut"][];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  post_ats_account_fixed_api_settings_ats_accounts__account_id__fixed_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        account_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AtsAccountOut"];
         };
       };
       /** @description Not Found */

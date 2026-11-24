@@ -43,6 +43,21 @@ export function useRevealPassword() {
   });
 }
 
+/** Lets Teky sign in again on a site where its password reset didn't help. */
+export function useMarkAccountFixed() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(
+        api.POST("/api/settings/ats-accounts/{account_id}/fixed", {
+          params: { path: { account_id: id } },
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.atsAccounts }),
+  });
+}
+
 export function useSavePreferences() {
   const queryClient = useQueryClient();
 

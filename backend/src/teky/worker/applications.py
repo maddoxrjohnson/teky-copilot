@@ -139,11 +139,13 @@ def _code_source(ctx: dict[str, Any]) -> applying.CodeSource:
 
 
 def _verify_source(ctx: dict[str, Any]) -> applying.VerifySource:
-    async def from_gmail(tenant: str, since: datetime) -> str | None:
+    async def from_gmail(tenant: str, since: datetime, *, reset: bool = False) -> str | None:
         return await _read_mail(
             ctx,
             "worker.verify_gmail_unavailable",
-            lambda gmail: security_codes.wait_for_verification(gmail, tenant, since, timeout_s=120),
+            lambda gmail: security_codes.wait_for_verification(
+                gmail, tenant, since, timeout_s=120, reset=reset
+            ),
         )
 
     return from_gmail

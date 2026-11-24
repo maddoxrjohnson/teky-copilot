@@ -91,6 +91,31 @@ def test_the_verification_link_is_the_one_back_to_the_tenant() -> None:
     assert verification_in("Your verification code is: 482913", "", tenant) == "482913"
 
 
+WORKDAY_RESET_MAIL = (
+    "We received a request to reset the password for your candidate account.\n"
+    "https://initech.wd5.myworkdayjobs.com/en-US/Initech_Careers/passwordreset/"
+    "tok456?redirect=%2Fjob\n"
+    "If you didn't ask for this, ignore this email."
+)
+
+
+def test_a_reset_link_is_taken_only_when_a_reset_is_waited_for() -> None:
+    tenant = "initech.wd5.myworkdayjobs.com"
+    assert verification_in(WORKDAY_RESET_MAIL, "", tenant, reset=True) == (
+        "https://initech.wd5.myworkdayjobs.com/en-US/Initech_Careers/passwordreset/"
+        "tok456?redirect=%2Fjob"
+    )
+    assert verification_in(WORKDAY_RESET_MAIL, "", tenant) is None
+    # An account's confirmation link, or a code, never sets a password.
+    activate = WORKDAY_MAIL.replace("cvshealth.wd1", "initech.wd5")
+    assert verification_in(activate, "", tenant, reset=True) is None
+    assert verification_in("Your verification code is: 482913", "", tenant, reset=True) is None
+    assert (
+        verification_in(WORKDAY_RESET_MAIL, "", "cvshealth.wd1.myworkdayjobs.com", reset=True)
+        is None
+    )
+
+
 async def test_the_newest_verification_mail_is_used() -> None:
     mailbox = FakeMailbox(
         mail("Verify your candidate account", WORKDAY_MAIL, gmail_id="new"),

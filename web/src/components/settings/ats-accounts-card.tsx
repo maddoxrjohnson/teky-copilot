@@ -11,7 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import type { AtsAccount } from "@/lib/api/types";
 import { formatDate, timeAgo } from "@/lib/format";
-import { useAtsAccounts, useRevealPassword } from "@/lib/queries/settings";
+import { useAtsAccounts, useMarkAccountFixed, useRevealPassword } from "@/lib/queries/settings";
 
 export function AtsAccountsCard() {
   const accounts = useAtsAccounts();
@@ -55,7 +55,14 @@ export function AtsAccountsCard() {
 
 function AccountRow({ account }: { account: AtsAccount }) {
   const reveal = useRevealPassword();
+  const markFixed = useMarkAccountFixed();
   const [password, setPassword] = useState<string | null>(null);
+
+  function fixed() {
+    markFixed.mutate(account.id, {
+      onError: (error) => toast.error("Couldn’t mark it fixed", { description: error.message }),
+    });
+  }
 
   function toggle() {
     if (password !== null) {
@@ -90,6 +97,25 @@ function AccountRow({ account }: { account: AtsAccount }) {
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {account.reset_failed_at && (
+            <>
+              <Badge
+                variant="destructive"
+                title="Teky reset the password here and still couldn’t sign in"
+              >
+                Stopped
+              </Badge>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={markFixed.isPending}
+                aria-label={`Mark ${account.tenant} fixed`}
+                onClick={fixed}
+              >
+                Mark fixed
+              </Button>
+            </>
+          )}
           {account.verified_at ? (
             <Badge variant="outline" title={`Verified ${formatDate(account.verified_at)}`}>
               Verified

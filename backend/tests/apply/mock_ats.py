@@ -106,6 +106,20 @@ class WorkdayTenant:
     expire_links: bool = False
     # How many times an emailed link's page asked whether it is good.
     verify_calls: int = 0
+    # The emails "Forgot your password?" was asked for, in order.
+    resets: list[str] = field(default_factory=list)
+    # The forgot-password form wants a CAPTCHA solved.
+    forgot_captcha: bool = False
+    # The forgot-password form says nothing after it's sent, though the email still goes.
+    forgot_silent: bool = False
+    # Create Account answers with the catch-all sign-in refusal.
+    refuse_create: bool = False
+    # The emailed reset link's page won't take a new password.
+    refuse_new_password: bool = False
+    # Every sign-in is refused, the right password's too.
+    locked: bool = False
+    # Every sign-in tried, whatever came of it.
+    sign_in_tries: int = 0
     # Reads an uploaded resume into a Work Experience of its own, where there's none yet.
     parses_resume: bool = False
     # What the last page and its footer button say; tenants word them their own way.
@@ -121,7 +135,7 @@ class WorkdayTenant:
     source_options: list[str] = field(default_factory=list)
     source_more: dict[str, list[str]] = field(default_factory=dict)
     accounts: dict[str, dict[str, Any]] = field(default_factory=dict)
-    # (email, path of the verification link) in the order they were sent.
+    # (email, path of the verification or reset link) in the order they were sent.
     mail: list[tuple[str, str]] = field(default_factory=list)
     # When each of them was sent, for an inbox that only reads back so far.
     mail_sent: list[datetime] = field(default_factory=list)
@@ -132,6 +146,7 @@ class WorkdayTenant:
     # Clicks on the account Settings menu in the header, outside the application.
     settings_clicks: int = 0
     _tokens: dict[str, str] = field(default_factory=dict)
+    _reset_tokens: dict[str, str] = field(default_factory=dict)
 
     def reset(self) -> None:
         fresh = WorkdayTenant()
@@ -146,6 +161,8 @@ class WorkdayTenant:
                 "extra_question": self.extra_question,
                 "slow_sign_in": self.slow_sign_in,
                 "own_sign_in_page": self.own_sign_in_page,
+                "forgot_captcha": self.forgot_captcha,
+                "forgot_silent": self.forgot_silent,
                 "quiet_exists": self.quiet_exists,
                 "slow_step": self.slow_step,
                 "late_questions": self.late_questions,
@@ -168,7 +185,13 @@ class WorkdayTenant:
         if route == "settings":
             self.settings_clicks += 1
             return 200, {"ok": True}
-        open_routes = {"create": self._create, "signin": self._sign_in, "verify": self._verify}
+        open_routes = {
+            "create": self._create,
+            "signin": self._sign_in,
+            "verify": self._verify,
+            "forgot": self._forgot,
+            "newpassword": self._new_password,
+        }
         if route in open_routes:
             return open_routes[route](body)
         email = body.get("email", "")
@@ -201,10 +224,30 @@ class WorkdayTenant:
         self.accounts[email]["verified"] = True
         return 200, {"ok": True}
 
+    def _forgot(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        email = body.get("email", "")
+        self.resets.append(email)
+        # Like Workday, the same answer whether or not the email has an account.
+        if email in self.accounts:
+            token = secrets.token_urlsafe(12)
+            self._reset_tokens[token] = email
+            self.mail.append((email, f"/workday/acme/passwordreset/{token}"))
+            self.mail_sent.append(datetime.now(UTC))
+        return 200, {"sent": True}
+
+    def _new_password(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        email = self._reset_tokens.pop(body.get("token", ""), None)
+        if email is None or self.refuse_new_password:
+            return 400, {"error": "This link has expired. Request a new one."}
+        self.accounts[email]["password"] = body["password"]
+        return 200, {"ok": True}
+
     def _create(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         if body.get("website"):
             return 400, {"error": "robot"}
         email, password = body["email"], body["password"]
+        if self.refuse_create:
+            return 401, {"error": LOCKED_OUT}
         if email in self.accounts and self.quiet_exists:
             return 200, {"ok": True, "quiet": True}
         if email in self.accounts:
@@ -224,8 +267,9 @@ class WorkdayTenant:
         return 200, {"ok": True}
 
     def _sign_in(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        self.sign_in_tries += 1
         account = self.accounts.get(body["email"])
-        if account is None or account["password"] != body["password"]:
+        if account is None or account["password"] != body["password"] or self.locked:
             if self.quiet_exists:
                 return 401, {"error": LOCKED_OUT}
             return 401, {"error": "Wrong email address or password. Try again."}

@@ -13,7 +13,7 @@ from teky.apply.profile import Profile, load_profile
 from teky.config import Settings, secret_value
 from teky.ingest.tokens import TokenCipher, TokenStoreError
 from teky.preferences import Preferences, PreferencesError, load_preferences
-from teky.services.ats_accounts import list_accounts, reveal_password
+from teky.services.ats_accounts import list_accounts, mark_fixed, reveal_password
 from teky.services.gmail_access import gmail_status
 from teky.services.notifications import gmail_connect_link
 from teky.services.outreach import send_blocker
@@ -117,6 +117,15 @@ def _has(key: SecretStr | None) -> bool:
 @router.get("/settings/ats-accounts")
 async def get_ats_accounts(session: SessionDep) -> list[AtsAccountOut]:
     return [AtsAccountOut.model_validate(a) for a in await list_accounts(session)]
+
+
+@router.post("/settings/ats-accounts/{account_id}/fixed")
+async def post_ats_account_fixed(session: SessionDep, account_id: uuid.UUID) -> AtsAccountOut:
+    account = await mark_fixed(session, account_id)
+    if account is None:
+        raise NotFound("AtsAccount", account_id)
+    await session.commit()
+    return AtsAccountOut.model_validate(account)
 
 
 # A POST, so it takes JSON only and a page elsewhere can't so much as trigger it.

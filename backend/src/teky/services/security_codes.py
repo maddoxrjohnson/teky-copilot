@@ -1,6 +1,6 @@
 """The security code an ATS emails mid-submit (Greenhouse: "Security code for your application
 to Affirm"), read from the applicant's own inbox for an application they approved. Also the
-link Workday emails to confirm a new account's address.
+link Workday emails to confirm a new account's address, or to reset its password.
 
 Only mail sent after the submit was clicked (or the account was made), from the ATS's sender
 and naming the company, is looked at; neither the code nor the link is ever logged.
@@ -72,6 +72,7 @@ def _named(company: str) -> str:
 
 _LINK = re.compile(r"https?://[^\s\"'<>]+")
 _VERIFY_PATH = re.compile(r"activat|verif|confirm", re.IGNORECASE)
+_RESET_PATH = re.compile(r"reset|passw", re.IGNORECASE)
 _VERIFY_CODE = re.compile(
     r"\b(?:verification|confirmation) code\b[^:\n]{0,40}:\s*([A-Za-z0-9]{4,12})\b", re.IGNORECASE
 )
@@ -97,17 +98,21 @@ def verification_query(since: datetime, tenant: str = "") -> str:
     return f"after:{after} from:({' OR '.join(allowed)})"
 
 
-def verification_in(text: str, markup: str, tenant: str) -> str | None:
-    """The link back to the tenant's own site that confirms the address, or else a code."""
+def verification_in(text: str, markup: str, tenant: str, *, reset: bool = False) -> str | None:
+    """The link back to the tenant's own site that confirms the address, or else a code; with
+    `reset`, only the link that sets a new password."""
     if tenant == IBM_TENANT:
         match = _IBM_CODE.search(text or _TAGS.sub(" ", markup))
         return str(match.group(1)) if match else None
     host = tenant.split("/", maxsplit=1)[0]
+    wanted = _RESET_PATH if reset else _VERIFY_PATH
     for raw in _LINK.findall(html.unescape(f"{markup} {text}")):
         url = str(raw).rstrip(").,;")
         parts = urlsplit(url)
-        if (parts.hostname or "").lower() == host and _VERIFY_PATH.search(url):
+        if (parts.hostname or "").lower() == host and wanted.search(url):
             return url
+    if reset:
+        return None
     match = _VERIFY_CODE.search(text or _TAGS.sub(" ", markup))
     return str(match.group(1)) if match else None
 
@@ -119,17 +124,18 @@ async def wait_for_verification(
     *,
     timeout_s: float = 120.0,
     poll_s: float = 10.0,
+    reset: bool = False,
 ) -> str | None:
     """The newest confirmation link (or code) Workday sent for this tenant since `since`, or
-    the code IBMid sent to finish signing in."""
+    the code IBMid sent to finish signing in; with `reset`, the password reset link."""
 
     def find(_: str, text: str, markup: str) -> str | None:
-        return verification_in(text, markup, tenant)
+        return verification_in(text, markup, tenant, reset=reset)
 
     found = await _wait(
         mailbox, verification_query(since, tenant), since, find, timeout_s=timeout_s, poll_s=poll_s
     )
-    log.info("apply.email_verification", tenant=tenant, found=found is not None)
+    log.info("apply.email_verification", tenant=tenant, found=found is not None, reset=reset)
     return found
 
 

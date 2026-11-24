@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.config import Settings
 from teky.ingest.tokens import TokenCipher
-from teky.services.ats_accounts import get_or_create, mark_used
+from teky.services.ats_accounts import get_or_create, mark_reset_failed, mark_used
 
 pytestmark = pytest.mark.db
 
@@ -87,3 +87,20 @@ async def test_a_password_under_an_old_key_points_at_rotate_not_gmail(
     assert shown.status_code == 409
     assert "teky secrets rotate" in shown.text
     assert "auth gmail" not in shown.text
+
+
+async def test_an_account_a_reset_didnt_fix_can_be_marked_fixed(
+    client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings
+) -> None:
+    tenant = "initech.wd5.myworkdayjobs.com"
+    account = await get_or_create(db, TokenCipher(api_settings), tenant, email="j@example.com")
+    await mark_reset_failed(db, tenant)
+
+    [row] = (await client.get("/api/settings/ats-accounts")).json()
+    assert row["reset_failed_at"] is not None
+
+    fixed = await client.post(f"/api/settings/ats-accounts/{account.id}/fixed", headers=DASHBOARD)
+    assert fixed.status_code == 200
+    assert fixed.json()["reset_failed_at"] is None
+    [row] = (await client.get("/api/settings/ats-accounts")).json()
+    assert row["reset_failed_at"] is None

@@ -12,6 +12,39 @@ VERIFY_EMAIL_SENT_HELP = (
     "yet; open that email's link (check spam), or wait a few minutes, then re-prepare"
 )
 SIGN_IN_FAILED = "workday wouldn't sign in with the account Teky made for it"
+# Where a person finds the password Teky keeps for a site, the one a reset sets included.
+_SAVED = "Settings, Accounts Teky created"
+
+
+def reset_waiting(site: str) -> str:
+    return (
+        f"Teky asked {site} to email a password reset, and the email with its link hasn't come "
+        "yet; Teky asks once a day at most, so re-prepare tomorrow"
+    )
+
+
+def reset_recent(site: str) -> str:
+    return (
+        f"(Teky asked {site} for a password reset in the last day already, and asks once a day "
+        "at most; re-prepare tomorrow, or sign in there yourself)"
+    )
+
+
+def reset_failed(site: str, *, set_one: bool) -> str:
+    kept = "the password Teky set there" if set_one else "Teky's password from before the reset"
+    return (
+        f"Teky tried resetting the password on {site} and still couldn't sign in, so it won't "
+        f"try {site} again until you mark it fixed ({_SAVED}, which has {kept})"
+    )
+
+
+def reset_stopped(site: str) -> str:
+    return (
+        f"a password reset on {site} didn't get Teky signed in, so it stopped trying there; "
+        f"sign in yourself with the password in {_SAVED} (Show password), then mark it fixed there"
+    )
+
+
 ALREADY_APPLIED = "workday says this job was already applied for"
 
 # Workday's own sign-in controls, rather than its data-automation-id attributes in general,

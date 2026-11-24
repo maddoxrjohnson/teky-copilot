@@ -80,6 +80,8 @@ class EmailCheck(Schema):
     # Whose mail to look for (the tenant's host), and how far back.
     tenant: str
     since: datetime
+    # The link that sets a new password, rather than one that confirms the address.
+    reset: bool = False
 
 
 class SubmitResult(Schema):

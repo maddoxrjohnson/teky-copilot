@@ -6,7 +6,7 @@ import zipfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -25,22 +25,26 @@ from teky.apply.adapters.workday_account import (
     SIGN_IN_FAILED,
     VERIFY_EMAIL,
     VERIFY_EMAIL_SENT_HELP,
+    reset_failed,
+    reset_recent,
+    reset_stopped,
+    reset_waiting,
 )
 from teky.apply.adapters.workday_sign_in import _INBOX_READ_BACK, ALREADY_THERE, WorkdaySignIn
 from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers
 from teky.apply.browser import application_session, artifacts_for
 from teky.apply.form import FormField
 from teky.config import Settings
-from teky.db.models import Application, AtsAccount, Job
+from teky.db.models import Application, AtsAccount, Job, Notification
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ReviewStatus
+from teky.domain.enums import NotificationKind, ReviewStatus
 from teky.ingest.tokens import TokenCipher
 from teky.llm.fake import FakeLLM, LLMCall
 from teky.preferences import Preferences
 from teky.resume.models import MasterResume
 from teky.services import applying
 from teky.services.applying import AnswerEdit, SubmitOutcome, Workspace, edit_answers, get_prepared
-from teky.services.ats_accounts import AccountStore, get_or_create, mark_used
+from teky.services.ats_accounts import AccountStore, get_or_create, mark_fixed, mark_used
 from teky.services.security_codes import SLACK
 from teky.services.workflow import resolve_review
 from tests.apply.mock_ats import LOCAL, LOCKED_OUT, MockATS
@@ -139,14 +143,17 @@ class Tenant:
             submit_timeout_s=self.submit_timeout_s,
         )
 
-    async def inbox(self, tenant: str, since: datetime) -> str | None:
-        # The applicant's mailbox: the newest link the tenant sent, read back as far as the
-        # real inbox does, a little before `since`.
+    async def inbox(self, tenant: str, since: datetime, *, reset: bool = False) -> str | None:
+        # The applicant's mailbox: the newest link of the kind asked for that the tenant sent,
+        # read back as far as the real inbox does, a little before `since`.
         self.checked.append((tenant, since))
-        mail = self.ats.workday.mail
-        if not mail or self.ats.workday.mail_sent[-1] < since - SLACK:
-            return None
-        return self.ats.url(mail[-1][1])
+        workday = self.ats.workday
+        for (_, path), sent in reversed(list(zip(workday.mail, workday.mail_sent, strict=True))):
+            if sent < since - SLACK:
+                return None
+            if ("/passwordreset/" in path) == reset:
+                return self.ats.url(path)
+        return None
 
     async def prepare(self) -> None:
         llm = FakeLLM()
@@ -930,7 +937,7 @@ async def test_an_expired_emailed_link_is_not_taken_as_verified(tenant: Tenant) 
 async def test_a_new_account_whose_email_isnt_found_yet_says_to_confirm_it_not_resend(
     tenant: Tenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def nothing_yet(tenant_name: str, since: datetime) -> str | None:
+    async def nothing_yet(tenant_name: str, since: datetime, *, reset: bool = False) -> None:
         return None
 
     monkeypatch.setattr(tenant, "inbox", nothing_yet)
@@ -1343,18 +1350,202 @@ async def test_a_handed_off_wizard_is_filled_up_to_review(tenant: Tenant, note: 
     assert tenant.app.status is ApplicationStatus.SUBMITTED
 
 
+async def _reset_asked(tenant: Tenant, ago: timedelta) -> None:
+    async with tenant.sessions() as session, session.begin():
+        account = await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+        account.password_reset_at = datetime.now(UTC) - ago
+
+
+async def _resets_told(tenant: Tenant) -> list[dict[str, Any]]:
+    notes = await tenant.db.scalars(
+        select(Notification).where(Notification.kind == NotificationKind.ATS_PASSWORD_RESET)
+    )
+    return [n.payload for n in notes]
+
+
 async def test_a_refused_sign_in_goes_to_a_person(tenant: Tenant) -> None:
     async with tenant.sessions() as session, session.begin():
         await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
         await mark_used(session, "127.0.0.1")
+    await _reset_asked(tenant, timedelta(hours=1))
     tenant.ats.workday.accounts[EMAIL] = {"password": "Someone-else's-1", "verified": True}
     await tenant.prepare()
 
     assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
     assert tenant.app.failure_reason == (
-        f"{SIGN_IN_FAILED}: Wrong email address or password. Try again."
+        f"{SIGN_IN_FAILED}: Wrong email address or password. Try again. {reset_recent('127.0.0.1')}"
     )
     assert tenant.ats.workday.created == []
+    # Once a day at most, counted from what's stored.
+    assert tenant.ats.workday.resets == []
+
+
+@pytest.mark.parametrize("known", [True, False])
+async def test_a_refused_sign_in_resets_the_password_once_and_signs_in(
+    tenant: Tenant, known: bool
+) -> None:
+    """An account the user made at an employer themselves, with their own password.
+    Teky asks for one reset, sets a password of its own from the emailed link, keeps it and
+    signs in with it."""
+    workday = tenant.ats.workday
+    workday.quiet_exists = not known
+    workday.accounts[EMAIL] = {"password": "His-own-old-1", "verified": True}
+    if known:
+        async with tenant.sessions() as session, session.begin():
+            await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+            await mark_used(session, "127.0.0.1")
+    before = datetime.now(UTC)
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert workday.resets == [EMAIL]
+    assert workday.created == []
+    assert workday.sign_ins == [EMAIL]
+    assert workday.submitted == []
+    account = await _account(tenant)
+    password = TokenCipher(tenant.settings).decrypt(account.encrypted_password)
+    assert workday.accounts[EMAIL]["password"] == password != "His-own-old-1"
+    assert account.password_reset_at is not None
+    assert account.password_reset_at >= before
+    assert account.reset_failed_at is None
+    assert account.last_used_at is not None
+    # Only mail sent after the request is read for its link.
+    assert tenant.checked[-1][1] >= before
+    assert await _resets_told(tenant) == [{"tenant": "127.0.0.1"}]
+
+    # Signed in with the new password from then on; no second reset.
+    await tenant.prepare()
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert workday.resets == [EMAIL]
+    assert len(await _resets_told(tenant)) == 1
+
+
+async def test_a_reset_a_day_old_may_be_asked_for_again(tenant: Tenant) -> None:
+    async with tenant.sessions() as session, session.begin():
+        await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+        await mark_used(session, "127.0.0.1")
+    await _reset_asked(tenant, timedelta(hours=25))
+    tenant.ats.workday.accounts[EMAIL] = {"password": "His-own-old-1", "verified": True}
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert tenant.ats.workday.resets == [EMAIL]
+
+
+@pytest.mark.parametrize("why", ["link refused", "still locked"])
+async def test_a_reset_that_doesnt_get_it_signed_in_stops_until_marked_fixed(
+    tenant: Tenant, why: str
+) -> None:
+    workday = tenant.ats.workday
+    workday.accounts[EMAIL] = {"password": "His-own-old-1", "verified": True}
+    async with tenant.sessions() as session, session.begin():
+        await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+        await mark_used(session, "127.0.0.1")
+    held = TokenCipher(tenant.settings).decrypt((await _account(tenant)).encrypted_password)
+    workday.refuse_new_password = why == "link refused"
+    workday.locked = why == "still locked"
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    reason = tenant.app.failure_reason or ""
+    assert reason.startswith(f"{SIGN_IN_FAILED}: "), reason
+    assert reset_failed("127.0.0.1", set_one=why == "still locked") in reason
+    assert workday.resets == [EMAIL]
+    account = await _account(tenant)
+    assert account.reset_failed_at is not None
+    assert workday.submitted == []
+    # A new password the page turned down never replaces the one Teky had.
+    kept = TokenCipher(tenant.settings).decrypt(account.encrypted_password)
+    assert (kept == held) is (why == "link refused")
+    assert len(await _resets_told(tenant)) == int(why == "still locked")
+
+    # No more tries at all on that site, not even a sign-in, until he says it's fixed.
+    tries = workday.sign_in_tries
+    await tenant.prepare()
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert tenant.app.failure_reason == f"{SIGN_IN_FAILED}: {reset_stopped('127.0.0.1')}"
+    assert (workday.sign_in_tries, workday.resets) == (tries, [EMAIL])
+
+    async with tenant.sessions() as session, session.begin():
+        await mark_fixed(session, account.id)
+    workday.locked = workday.refuse_new_password = False
+    workday.accounts[EMAIL]["password"] = TokenCipher(tenant.settings).decrypt(
+        account.encrypted_password
+    )
+    await tenant.prepare()
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert workday.resets == [EMAIL]
+
+
+async def test_a_reset_email_that_doesnt_come_is_not_asked_for_twice(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def nothing_yet(tenant_name: str, since: datetime, *, reset: bool = False) -> None:
+        return None
+
+    monkeypatch.setattr(tenant, "inbox", nothing_yet)
+    workday = tenant.ats.workday
+    workday.accounts[EMAIL] = {"password": "His-own-old-1", "verified": True}
+    async with tenant.sessions() as session, session.begin():
+        await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+        await mark_used(session, "127.0.0.1")
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert tenant.app.failure_reason == f"{SIGN_IN_FAILED}: {reset_waiting('127.0.0.1')}"
+    assert workday.resets == [EMAIL]
+    account = await _account(tenant)
+    assert account.password_reset_at is not None
+    assert account.reset_failed_at is None
+    assert await _resets_told(tenant) == []
+
+    await tenant.prepare()
+    assert workday.resets == [EMAIL]
+
+
+async def test_a_reset_workday_says_nothing_about_still_waits_for_its_email(
+    tenant: Tenant,
+) -> None:
+    workday = tenant.ats.workday
+    workday.forgot_silent = True
+    workday.accounts[EMAIL] = {"password": "His-own-old-1", "verified": True}
+    async with tenant.sessions() as session, session.begin():
+        await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+        await mark_used(session, "127.0.0.1")
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert workday.resets == [EMAIL]
+
+
+async def test_a_refused_create_account_is_no_reason_to_reset(tenant: Tenant) -> None:
+    """Only a sign-in Workday refused leads to a reset, not making an account."""
+    workday = tenant.ats.workday
+    workday.refuse_create = True
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert tenant.app.failure_reason == f"{SIGN_IN_FAILED}: {LOCKED_OUT}"
+    assert workday.resets == []
+    assert (await _account(tenant)).password_reset_at is None
+
+
+async def test_a_captcha_on_the_forgot_password_form_is_left_to_a_person(
+    tenant: Tenant,
+) -> None:
+    workday = tenant.ats.workday
+    workday.forgot_captcha = True
+    workday.accounts[EMAIL] = {"password": "His-own-old-1", "verified": True}
+    async with tenant.sessions() as session, session.begin():
+        await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+        await mark_used(session, "127.0.0.1")
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert "captcha" in (tenant.app.failure_reason or "").lower(), tenant.app.failure_reason
+    assert workday.resets == []
+    account = await _account(tenant)
+    assert account.password_reset_at is None
 
 
 @pytest.mark.parametrize("verify", [False, True])
@@ -1388,11 +1579,13 @@ async def test_a_wrong_password_on_workdays_own_sign_in_page_goes_to_a_person(
     tenant.ats.workday.own_sign_in_page = True
     tenant.ats.workday.verify = False
     tenant.ats.workday.accounts[EMAIL] = {"password": "Someone-else's-1", "verified": True}
+    await _reset_asked(tenant, timedelta(hours=1))
     await tenant.prepare()
 
     assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
     assert tenant.app.failure_reason == (
-        f"{SIGN_IN_FAILED}: Wrong email address or password. Try again. {ALREADY_THERE}"
+        f"{SIGN_IN_FAILED}: Wrong email address or password. Try again. {ALREADY_THERE} "
+        f"{reset_recent('127.0.0.1')}"
     )
     assert tenant.ats.workday.submitted == []
 
@@ -1407,10 +1600,13 @@ async def test_an_account_already_there_with_another_password_goes_to_a_person(
     workday = tenant.ats.workday
     workday.quiet_exists, workday.own_sign_in_page = True, own_page
     workday.accounts[EMAIL] = {"password": "Made-by-hand-1", "verified": True}
+    await _reset_asked(tenant, timedelta(hours=1))
     await tenant.prepare()
 
     assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
-    assert tenant.app.failure_reason == f"{SIGN_IN_FAILED}: {LOCKED_OUT} {ALREADY_THERE}"
+    assert tenant.app.failure_reason == (
+        f"{SIGN_IN_FAILED}: {LOCKED_OUT} {ALREADY_THERE} {reset_recent('127.0.0.1')}"
+    )
     assert workday.created == []
     assert tenant.checked == []
     # Nothing marks Teky's password as one that works.
