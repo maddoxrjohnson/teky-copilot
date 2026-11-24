@@ -137,6 +137,40 @@ _CITY_ALIASES = {
     "washington d c": "washington",
     "washington dc": "washington",
 }
+# Big US cities no foreign town shares; London, Kingston, Waterloo and the like are left out
+# because a Canadian town has the same name.
+_US_CITIES = frozenset(
+    {
+        "seattle",
+        "san francisco",
+        "new york",
+        "los angeles",
+        "san jose",
+        "san diego",
+        "austin",
+        "boston",
+        "chicago",
+        "denver",
+        "atlanta",
+        "dallas",
+        "houston",
+        "phoenix",
+        "philadelphia",
+        "pittsburgh",
+        "minneapolis",
+        "detroit",
+        "nashville",
+        "raleigh",
+        "charlotte",
+        "salt lake city",
+        "miami",
+        "baltimore",
+        "sunnyvale",
+        "mountain view",
+        "palo alto",
+        "redmond",
+    }
+)
 _COUNTRIES = frozenset({"us", "usa", "united states", "united states of america", "america"})
 # Boards list one role once per country it hires in, and an alert from the US means the US one.
 # Maps each spelling to one name, so "UK" and "England" are the same country.
@@ -457,7 +491,8 @@ def _place(text: str) -> _Place | None:
     # A US state beats a province or country word in the same piece ("Columbus, OH, ON-SITE",
     # "Mexico, MO"), except in Workday's code form, whose ISO country is exact.
     state_wins = region is not None and not iso_country
-    if _PROVINCE.search(text) and not state_wins:
+    city = _CITY_ALIASES.get(parts[city_at], parts[city_at]) if parts else None
+    if _PROVINCE.search(text) and not state_wins and city not in _US_CITIES:
         abroad.append("canada")
     named = frozenset({"us"} if us_named or state_wins else set()) | set(abroad)
     country = "us" if us_named else None
@@ -466,7 +501,6 @@ def _place(text: str) -> _Place | None:
         country = "us"
     elif abroad:
         country = abroad[0]
-    city = _CITY_ALIASES.get(parts[city_at], parts[city_at]) if parts else None
     if region and country is None:
         country = "us"
     elif country is None and parts:

@@ -427,6 +427,23 @@ def test_countries_us_or_unsure_forms_are_kept(location: str, expected: set[str 
     assert countries(location, Workplace.ONSITE) == expected
 
 
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("Seattle, ON Hybrid", {None}),
+        ("Seattle, ON-Hybrid", {None}),
+        ("Seattle, ON Remote", {None}),
+        ("Seattle, ON-Remote", {None}),
+        ("Seattle, ON", {None}),
+        ("Austin, ON Hybrid", {None}),
+        ("London, ON", {"canada"}),
+        ("Kingston, ON", {"canada"}),
+    ],
+)
+def test_countries_us_city_beats_bare_province(location: str, expected: set[str | None]) -> None:
+    assert countries(location, Workplace.ONSITE) == expected
+
+
 def test_countries_city_is_the_one_beside_the_us_state() -> None:
     office_list = "London, UK, Austin, TX"
     assert "us" in countries(office_list, Workplace.UNKNOWN)
