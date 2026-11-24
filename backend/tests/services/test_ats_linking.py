@@ -11,9 +11,11 @@ from sqlalchemy.orm import selectinload
 from teky.config import Settings
 from teky.db.models import Company, Event, Job
 from teky.domain.enums import AtsProvider
+from teky.http import WorkdayPacer, create_http_client
 from teky.network.search import BRAVE_URL
 from teky.services.ats_linking import JOB_WITH_SOURCES, AtsLinker
 from tests.ats.conftest import fixture, taleo_page
+from tests.conftest import no_sleep
 
 pytestmark = pytest.mark.db
 
@@ -465,3 +467,92 @@ async def test_a_busy_company_is_rechecked_after_two_days_while_it_keeps_posting
     lookup = await linker.lookup(job)
 
     assert (lookup.checked_at is not None) is rechecked
+
+
+WORKDAY_SEARCH = "https://initech.wd5.myworkdayjobs.com/wday/cxs/initech/External/jobs"
+WORKDAY_LINK = '<a href="https://initech.wd5.myworkdayjobs.com/en-US/External/job/X_R1">Apply</a>'
+
+
+async def initech_job(committed: async_sessionmaker[AsyncSession]) -> Job:
+    async with committed() as session, session.begin():
+        session.add_all(unlinked_jobs("Initech", 1))
+    return (await loaded(committed, "Initech"))[0]
+
+
+async def test_discovery_deferred_by_workday_rate_limit_leaves_the_company_unchecked(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    respx_mock.get(url__regex=r"/robots\.txt$").respond(404)
+    respx_mock.get("https://www.initech.com/careers").respond(200, html=WORKDAY_LINK)
+    respx_mock.post(WORKDAY_SEARCH).respond(429)
+    respx_mock.route().respond(404)
+    job = await initech_job(committed)
+    linker = AtsLinker(committed, http=http, settings=settings)
+
+    lookup = await linker.lookup(job)
+    assert lookup.checked_at is None
+    assert lookup.rate_limited
+    async with committed() as session, session.begin():
+        stored = await session.get_one(Job, job.id, options=JOB_WITH_SOURCES)
+        await linker.link(session, stored, lookup)
+    assert (await loaded(committed, "Initech"))[0].company.ats_checked_at is None
+
+    # Its other jobs this run neither search again nor count as checked.
+    sent = len(respx_mock.calls)
+    again = await linker.lookup(job)
+    assert again.checked_at is None
+    assert again.rate_limited
+    assert len(respx_mock.calls) == sent
+
+
+async def test_a_rate_limit_retry_rediscovers_a_company_without_a_board(
+    committed: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    respx_mock.get(url__regex=r"/robots\.txt$").respond(404)
+    respx_mock.route().respond(404)
+    job = await initech_job(committed)
+    clock = [1_000_000.0]
+    pacer = WorkdayPacer(0, clock=lambda: clock[0])
+    fast = settings.model_copy(update={"http_requests_per_second": 1000.0, "http_burst": 100})
+    async with create_http_client(fast, pacer=pacer, sleep=no_sleep) as client:
+        linker = AtsLinker(committed, http=client, settings=settings)
+        await pacer.rate_limited("initech.wd5.myworkdayjobs.com", None)
+        cooling = await linker.lookup(job, retry=True)
+        assert cooling.skipped
+        assert cooling.checked_at is None
+        assert not respx_mock.calls
+
+        clock[0] += 3600
+        await pacer.succeeded()
+        rediscovered = await linker.lookup(job, retry=True)
+        assert not rediscovered.skipped
+        assert rediscovered.checked_at is not None
+        assert respx_mock.calls
+
+
+async def test_a_retry_at_a_company_deferred_this_run_is_skipped_without_a_request(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    respx_mock.get(url__regex=r"/robots\.txt$").respond(404)
+    respx_mock.get("https://www.initech.com/careers").respond(200, html=WORKDAY_LINK)
+    respx_mock.post(WORKDAY_SEARCH).respond(429)
+    respx_mock.route().respond(404)
+    async with committed() as session, session.begin():
+        session.add_all(unlinked_jobs("Initech", 2))
+    new, waiting = await loaded(committed, "Initech")
+    linker = AtsLinker(committed, http=http, settings=settings)
+    assert (await linker.lookup(new)).rate_limited
+
+    sent = len(respx_mock.calls)
+    retried = await linker.lookup(waiting, retry=True)
+    assert retried.skipped
+    assert not retried.rate_limited
+    assert len(respx_mock.calls) == sent

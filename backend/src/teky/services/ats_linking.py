@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from teky.ats import (
     AtsJob,
+    DiscoveryDeferred,
     Found,
     Resolution,
     WebSearch,
@@ -92,6 +93,8 @@ class AtsLinker:
         self.requests = 0
         # Per company, so its other jobs this run don't each search the web for its board.
         self.discovered: dict[uuid.UUID, Found | None] = {}
+        # Those among them whose discovery hit a Workday rate limit, so their misses mean nothing.
+        self.deferred: set[uuid.UUID] = set()
         self.web_searches_left = settings.ats_web_searches_per_run
         # Set by plan_searches: the companies whose lookups the web searches are kept for, busiest
         # first, and those of them that are only due because they keep posting.
@@ -212,27 +215,17 @@ class AtsLinker:
         return match is None or not _fetches_details(match)
 
     async def lookup(self, job: Job, *, retry: bool = False) -> Lookup:
-        """With retry, only a known Workday board is searched again, after a rate limit."""
+        """With retry, only a known Workday board is searched again after a rate limit, and a
+        company with no board known is discovered again."""
         lookup = Lookup()
         now = datetime.now(UTC)
         company = job.company
         found = known_ats(company)
-        if not retry and self.due(company, now):
-            lookup.checked_at = now
-            if company.id not in self.discovered:
-                self.discovered[company.id] = await discover_ats(
-                    self.http,
-                    company.name,
-                    company.careers_url,
-                    prefer=company.ats_provider,
-                    domain=company.domain,
-                    postings=await self._postings(job),
-                    threshold=self.settings.ats_match_threshold,
-                    fetched=self.boards,
-                    web_search=self._web_search(company.id),
-                    visits=self.visits,
-                )
-            found = lookup.found = self.discovered[company.id]
+        # A retry also rediscovers a company whose discovery was cut short by a rate limit.
+        if self.due(company, now) and (not retry or found is None):
+            if not await self._discover(job, lookup, now, retry=retry):
+                return lookup
+            found = lookup.found
         # A name variant's own discovery goes first: the alias is only a guess from the name.
         if found is None:
             found = await self.known(company)
@@ -272,20 +265,63 @@ class AtsLinker:
             lookup.match = await self._described(resolution.job)
         return lookup
 
+    async def _discover(self, job: Job, lookup: Lookup, now: datetime, *, retry: bool) -> bool:
+        """Fills in the lookup from the company's discovery. False when that is as far as the
+        lookup goes: a retry not made yet, or a Workday rate limit that left the company
+        unchecked."""
+        company = job.company
+        if company.id in self.deferred:
+            # A deferral means the pacer stopped accepting, so a retry is simply not made yet.
+            if retry:
+                lookup.skipped = True
+            else:
+                lookup.rate_limited = True
+            return False
+        if company.id not in self.discovered:
+            if retry and not await self._pacer_accepting():
+                lookup.skipped = True
+                return False
+            try:
+                self.discovered[company.id] = await discover_ats(
+                    self.http,
+                    company.name,
+                    company.careers_url,
+                    prefer=company.ats_provider,
+                    domain=company.domain,
+                    postings=await self._postings(job),
+                    threshold=self.settings.ats_match_threshold,
+                    fetched=self.boards,
+                    web_search=self._web_search(company.id),
+                    visits=self.visits,
+                )
+            except DiscoveryDeferred:
+                self.discovered[company.id] = None
+                self.deferred.add(company.id)
+                # Discovery sent requests, which the practice cap counts.
+                self.requests += 1
+                lookup.rate_limited = True
+                return False
+        lookup.checked_at = now
+        lookup.found = self.discovered[company.id]
+        return True
+
     async def _retryable(self, found: Found | None) -> bool:
         if found is None or found in self.retried_boards:
             return False
         # Per job rather than per run, so a 429 on this retry stops the rest.
+        if not await self._pacer_accepting():
+            return False
+        self.retried_boards.add(found)
+        return True
+
+    async def _pacer_accepting(self) -> bool:
         pacer = pacer_of(self.http)
         if pacer is None:
             if not self.no_pacer_logged:
                 log.warning("ingest.retry_without_pacer")
                 self.no_pacer_logged = True
             return False
-        if not await asyncio.to_thread(pacer.accepting):
-            return False
-        self.retried_boards.add(found)
-        return True
+        return await asyncio.to_thread(pacer.accepting)
 
     def _resolve(self, job: Job, candidates: list[AtsJob]) -> Resolution:
         # A company or title the LLM read out of an alert may be made up, so only an exact

@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.ats.clients import UNSUPPORTED
 from teky.ats.discovery.detection import Found
-from teky.ats.discovery.search import discover_ats
+from teky.ats.discovery.search import DiscoveryDeferred, discover_ats
 from teky.config import Settings
 from teky.db.models import Company
 
@@ -24,14 +24,18 @@ async def discover_company_ats(
     now = now or datetime.now(UTC)
     if not discovery_due(company, settings=settings, now=now):
         return known_ats(company)
-    found = await discover_ats(
-        http,
-        company.name,
-        company.careers_url,
-        prefer=company.ats_provider,
-        domain=company.domain,
-        threshold=settings.ats_match_threshold,
-    )
+    try:
+        found = await discover_ats(
+            http,
+            company.name,
+            company.careers_url,
+            prefer=company.ats_provider,
+            domain=company.domain,
+            threshold=settings.ats_match_threshold,
+        )
+    except DiscoveryDeferred:
+        # Left unchecked, so the next run looks again instead of waiting out the recheck days.
+        return None
     record_discovery(company, found, now)
     await session.flush()
     return found

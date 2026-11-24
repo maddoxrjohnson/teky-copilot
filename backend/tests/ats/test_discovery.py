@@ -8,6 +8,7 @@ from structlog.testing import capture_logs
 
 from teky.ats import discover_ats, discover_company_ats, slug_candidates, taleo
 from teky.ats.discovery import (
+    DiscoveryDeferred,
     career_links,
     careers_pages,
     detect_embedded_ats,
@@ -991,6 +992,49 @@ async def test_a_guessed_careers_site_leads_to_workday(
     found = await discover_ats(http, "Initech", postings=[alert])
     assert found == (AtsProvider.WORKDAY, "initech|wd5|External")
     assert any(b"Data Analyst" in call.request.content for call in search.calls)
+
+
+async def test_a_workday_board_behind_a_rate_limit_defers_discovery(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://www.initech.com/careers").respond(
+        200, html='<h1>Careers at Initech</h1><a href="/careers/search">Search all jobs</a>'
+    )
+    respx_mock.get("https://www.initech.com/careers/search").respond(
+        200,
+        html='<a href="https://initech.wd5.myworkdayjobs.com/en-US/External/job/X_R1">Apply</a>',
+    )
+    respx_mock.post(WORKDAY_CXS).respond(429)
+    everything_else_misses(respx_mock)
+
+    # Not finding the board is not the same as there being none.
+    alert = posting("Data Analyst", company="Initech")
+    with pytest.raises(DiscoveryDeferred):
+        await discover_ats(http, "Initech", postings=[alert])
+
+
+async def test_a_board_found_anyway_is_kept_when_a_workday_link_was_refused(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://www.initech.com/careers").respond(
+        200,
+        html='<a href="https://initech.wd5.myworkdayjobs.com/en-US/External/job/X_R1">Apply</a>',
+    )
+    respx_mock.post(WORKDAY_CXS).respond(429)
+    respx_mock.get(f"{GREENHOUSE}/zylo").respond(200, json={"name": "Zylo Inc"})
+    respx_mock.get(f"{GREENHOUSE}/zylo/jobs").respond(
+        200, json=greenhouse_jobs(("Data Analyst", "Richmond, VA"))
+    )
+    everything_else_misses(respx_mock)
+
+    async def search(query: str) -> list[str]:
+        return ["https://job-boards.greenhouse.io/zylo/jobs/4471"]
+
+    alert = posting("Data Analyst", company="Initech")
+    found = await discover_ats(http, "Initech", postings=[alert], web_search=search)
+    assert found == (AtsProvider.GREENHOUSE, "zylo")
 
 
 async def test_a_phenom_site_is_read_from_its_search_page(

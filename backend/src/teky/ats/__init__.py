@@ -1,6 +1,7 @@
 from teky.ats.base import AtsJob, Board, html_to_text
 from teky.ats.clients import fetch_jobs, with_description
 from teky.ats.discovery import (
+    DiscoveryDeferred,
     Found,
     WebSearch,
     discover_ats,
@@ -15,6 +16,7 @@ from teky.ats.resolver import Resolution, resolve
 __all__ = [
     "AtsJob",
     "Board",
+    "DiscoveryDeferred",
     "Found",
     "Resolution",
     "WebSearch",

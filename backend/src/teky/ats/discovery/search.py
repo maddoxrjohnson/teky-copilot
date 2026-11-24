@@ -14,10 +14,15 @@ from teky.ats.discovery.detection import Found, _page_boards, career_links, dete
 from teky.ats.resolver import location_agreement, resolve, same_city
 from teky.domain.enums import AtsProvider
 from teky.domain.jobs import JobPosting, normalize_company_name
-from teky.http import RefusedHost, is_blocked_host
+from teky.http import RefusedHost, is_blocked_host, is_workday_rate_limit
 from teky.network.fetch import PageFetcher
 
 log = structlog.get_logger()
+
+
+class DiscoveryDeferred(Exception):
+    """Nothing was found, but a Workday board on the way could not be read for a rate limit, so
+    the company may well have one: a miss to try again later, not to record."""
 
 
 # A board's listings by (provider, slug, search), shared with whoever resolves against it next.
@@ -187,6 +192,8 @@ async def discover_ats(
         and (found := await search.searched(web_search, search.postings[0]))
     ):
         return found
+    if search.best is None and search.workday_refused:
+        raise DiscoveryDeferred(company_name)
     if search.best is not None:
         log.info("ats.board_without_posting", company=company_name, board=search.best)
     return search.best
@@ -206,6 +213,8 @@ class _Search:
     _best_score: tuple[float, int] = (-1.0, 0)
     _seen: set[Found] = field(default_factory=set)
     _unreadable: set[Found] = field(default_factory=set)
+    # A Workday board was met but not read because of a rate limit.
+    workday_refused: bool = False
 
     def __post_init__(self) -> None:
         self.fetcher = PageFetcher(self.http)
@@ -240,7 +249,7 @@ class _Search:
     async def pages(self, starts: Sequence[tuple[str, bool]]) -> Found | None:
         for url, own in starts:
             async for provider, slug in self._site(url):
-                board = await probe_found(self.http, (provider, slug), self.visits)
+                board = await self._probe((provider, slug))
                 if provider is AtsProvider.WORKDAY:
                     named = own or _tenant_named(slug, self.company_name)
                 else:
@@ -272,11 +281,17 @@ class _Search:
             hit = detect_embedded_ats(url)
             if hit is None:
                 continue
-            board = await probe_found(self.http, hit, self.visits)
+            board = await self._probe(hit)
             # A search result could be any company's board: it counts only if it lists the job.
             if board is not None and (found := await self.weigh(board, named=False)):
                 return found
         return None
+
+    async def _probe(self, found: Found) -> Board | None:
+        return await probe_found(self.http, found, self.visits, on_rate_limit=self._refused)
+
+    def _refused(self) -> None:
+        self.workday_refused = True
 
     # Boards the page leads to, likeliest first. Only the ones the caller asks for past are
     # fetched, so a page that merely looks like a SuccessFactors site is read on.
@@ -335,6 +350,8 @@ class _Search:
                     # Not cached: the cache is shared across companies, and a failure read back
                     # from it would look like an empty board.
                     log.info("ats.board_unreadable", board=board.slug, error=str(exc))
+                    if is_workday_rate_limit(exc):
+                        self.workday_refused = True
                     self._unreadable.add((board.provider, board.slug))
                     continue
             jobs += self.fetched[key]
@@ -373,13 +390,19 @@ class _Search:
 
 
 async def probe_found(
-    http: httpx.AsyncClient, found: Found, visits: Visits | None = None
+    http: httpx.AsyncClient,
+    found: Found,
+    visits: Visits | None = None,
+    *,
+    on_rate_limit: Callable[[], None] | None = None,
 ) -> Board | None:
     provider, slug = found
     try:
         return await (visits or Visits(http)).probe(provider, slug)
     # A 200 can still be a bot-challenge page or some other shape than the API's JSON.
     except (httpx.HTTPError, RefusedHost, ValueError, KeyError, TypeError, AttributeError) as exc:
+        if on_rate_limit is not None and is_workday_rate_limit(exc):
+            on_rate_limit()
         log.info("ats.probe_failed", provider=provider, slug=slug, error=str(exc))
         return None
 

@@ -15,6 +15,7 @@ from teky.ats.discovery.detection import (
 from teky.ats.discovery.search import (
     ATS_SITES,
     BoardJobs,
+    DiscoveryDeferred,
     WebSearch,
     ats_search_query,
     careers_pages,
@@ -27,6 +28,7 @@ from teky.ats.discovery.search import (
 __all__ = [
     "ATS_SITES",
     "BoardJobs",
+    "DiscoveryDeferred",
     "Found",
     "WebSearch",
     "ats_board",
