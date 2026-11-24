@@ -1,6 +1,8 @@
 import asyncio
+import io
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -21,6 +23,7 @@ from teky.ingest.tokens import TokenCipher, load_token, save_token
 from teky.services.ats_accounts import get_or_create, reveal_password
 from teky.services.descriptions import LEGACY_NO_DESCRIPTION
 from teky.services.events import record_event
+from teky.services.notifications import LogNotifier, Message, Notifier
 from teky.services.ratings import save_rating
 from teky.services.source_report import FILLABLE_ATS_NAMES
 from teky.services.workflow import transition_application
@@ -326,6 +329,69 @@ async def test_busy_exits_3_with_the_reason(
         exited = int(exc.code or 0)
 
     assert (exited, capsys.readouterr().out) == (status, out)
+
+
+class FakeNotifier:
+    def __init__(self) -> None:
+        self.sent: list[Message] = []
+
+    async def send(self, message: Message) -> None:
+        self.sent.append(message)
+
+
+def use_notifier(monkeypatch: pytest.MonkeyPatch, notifier: Notifier | None) -> None:
+    @asynccontextmanager
+    async def open_notifier(*_: object) -> AsyncIterator[Notifier | None]:
+        yield notifier
+
+    monkeypatch.setattr("teky.cli.open_notifier", open_notifier)
+
+
+def test_send_note_mails_stdin_as_text_and_escaped_html(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    notifier = FakeNotifier()
+    use_notifier(monkeypatch, notifier)
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "send-note", "--subject", "Lanes: 2 landed"])
+    monkeypatch.setattr("sys.stdin", io.StringIO("# Lanes\n**a** <b> & c\n"))
+
+    main()
+
+    assert notifier.sent == [
+        Message(
+            subject="Lanes: 2 landed",
+            text="# Lanes\n**a** <b> & c\n",
+            html="<pre># Lanes\n**a** &lt;b&gt; &amp; c\n</pre>",
+        )
+    ]
+
+
+@pytest.mark.parametrize("notifier", [None, LogNotifier()])
+def test_send_note_fails_without_a_gmail_to_send_from(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, notifier: Notifier | None
+) -> None:
+    use_notifier(monkeypatch, notifier)
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "send-note", "--subject", "x"])
+    monkeypatch.setattr("sys.stdin", io.StringIO("body\n"))
+
+    with pytest.raises(SystemExit, match="send-note: no Gmail to send from"):
+        main()
+
+
+def test_send_note_refuses_an_empty_body(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    notifier = FakeNotifier()
+    use_notifier(monkeypatch, notifier)
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "send-note", "--subject", "x"])
+    monkeypatch.setattr("sys.stdin", io.StringIO("  \n"))
+
+    with pytest.raises(SystemExit, match="nothing to send"):
+        main()
+    assert notifier.sent == []
 
 
 class FakeRedis:

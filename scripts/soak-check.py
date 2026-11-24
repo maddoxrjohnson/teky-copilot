@@ -19,7 +19,8 @@ every teky-<project> container up and healthy, no failed recheck in any lane led
 commit was deployed there, and Quinn's Teky not filling or sending anything.
 
 usage: scripts/soak-check.py [--promote] [--hours N] [--lanes DIR] [--now ISO]
-  --promote   on "promote", run scripts/promote-live.sh --soaked <sha>
+  --promote   on "promote", run scripts/promote-live.sh --soaked <sha> and append
+              "<time> <sha> <old live>" to ~/.cache/teky/soak/promotes
   --hours N   the soak, and the error baseline before it (default 48)
   --lanes DIR the lane ledgers (default .notes/lanes)
   --now ISO   the time to decide at (default now), for tests
@@ -436,6 +437,11 @@ def main() -> int:
         if done.returncode:
             print(f"soak-check: promote-live.sh exited {done.returncode}", file=sys.stderr)
             return 2
+        # For the daily lane digest: what went to live without Maddox's "promote <sha>".
+        promotes = Path.home() / ".cache/teky/soak/promotes"
+        promotes.parent.mkdir(parents=True, exist_ok=True)
+        with promotes.open("a") as f:
+            f.write(f"{iso(datetime.now(UTC))} {verdict['sha']} {verdict['live']}\n")
     return 0
 
 

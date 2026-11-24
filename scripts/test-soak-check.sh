@@ -16,7 +16,7 @@ export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
 export GIT_AUTHOR_DATE=2026-11-15T00:00:00Z GIT_COMMITTER_DATE=2026-11-15T00:00:00Z
 export TEKY_PROMOTE_CONFIG="$tmp/config" STUB_LOG="$tmp/calls" FIX="$tmp/fix"
-export PATH="$tmp/bin:$PATH"
+export PATH="$tmp/bin:$PATH" HOME="$tmp/home"
 
 mkdir -p "$tmp/bin" "$FIX" "$tmp/lanes"
 cat >"$tmp/bin/ssh" <<'EOF'
@@ -144,6 +144,7 @@ echo "--promote runs promote-live.sh --soaked"
 run --promote
 expect promote "$c2"
 grep -qx "promote-live --soaked $c2" "$STUB_LOG" || fail "promote-live.sh wasn't run with --soaked $c2"
+grep -Eqx "[0-9T:-]+Z $c2 $c1" "$tmp/home/.cache/teky/soak/promotes" || fail "the promote wasn't recorded for the digest"
 
 echo "too young"
 {
@@ -289,10 +290,12 @@ sed -i '/PROMOTE_DIR/d' "$tmp/config"
 echo "ssh failing is an error, not a verdict"
 reset
 touch "$FIX/down"
+rm -f "$tmp/home/.cache/teky/soak/promotes"
 run --promote
 [[ $status == 2 ]] || fail "exit status $status, expected 2"
 grep -q "soak-check: ssh" "$tmp/err" || fail "the error should say ssh failed"
 not_promoted
+[[ ! -e $tmp/home/.cache/teky/soak/promotes ]] || fail "nothing was promoted, so nothing should be recorded"
 
 echo "what counts as risky"
 git -C "$dev" checkout -q -b side "$c1"

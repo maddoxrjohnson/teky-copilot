@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import html
 import os
 import subprocess
 import sys
@@ -47,6 +48,7 @@ from teky.services.busy import busy_reason
 from teky.services.demo import DemoRefused, seed_demo
 from teky.services.descriptions import repair_platform_applications
 from teky.services.ingestion import reprefilter
+from teky.services.notifications import LogNotifier, Message, open_notifier
 from teky.services.ratings import RatingExample, rating_eval
 from teky.services.scoring import rejection_kind
 from teky.services.sign_ins import SignInStore
@@ -137,6 +139,11 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         "busy",
         help="exit 3 and say why when a restart now would cut off an application or a send",
     )
+    send_note = sub.add_parser(
+        "send-note",
+        help="email the body on stdin to this Teky's own user through its connected Gmail",
+    )
+    send_note.add_argument("--subject", required=True)
     _add_practice(sub)
     harness = sub.add_parser(
         "harness",
@@ -195,6 +202,10 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         if reason:
             sys.stdout.write(f"{reason}\n")
             sys.exit(3)
+    elif args.command == "send-note":
+        problem = asyncio.run(_send_note(settings, args.subject, sys.stdin.read()))
+        if problem:
+            sys.exit(f"send-note: {problem}")
 
 
 def _add_practice(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
@@ -598,6 +609,25 @@ async def _busy(settings: Settings) -> str | None:
             return await busy_reason(session, job_ids, datetime.now(UTC))
     finally:
         await engine.dispose()
+
+
+async def _send_note(settings: Settings, subject: str, body: str) -> str | None:
+    if not body.strip():
+        return "nothing to send: the body on stdin is empty"
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with open_notifier(create_sessionmaker(engine), settings) as notifier:
+            # The log stand-in would drop the note silently.
+            if notifier is None or isinstance(notifier, LogNotifier):
+                return (
+                    "no Gmail to send from: connect it with `teky auth gmail` and set a recipient"
+                )
+            await notifier.send(
+                Message(subject=subject, text=body, html=f"<pre>{html.escape(body)}</pre>")
+            )
+    finally:
+        await engine.dispose()
+    return None
 
 
 def head_sha() -> str:
