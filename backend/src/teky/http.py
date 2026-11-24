@@ -44,12 +44,14 @@ RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 MAX_RETRY_AFTER = 60.0
 WORKDAY_DOMAINS = frozenset({"myworkdayjobs.com", "myworkdaysite.com", "myworkday.com"})
 # A 429 from Workday stops all Workday traffic for the longer of its Retry-After (honoured up to
-# 24 h) and base * 2**strikes, which the ceiling caps.
+# 24 h) and base * 2**strikes, which the ceiling caps. Once the strikes reach MAX_STRIKES it waits
+# a full day: asking every 30 min kept getting 429s.
 WORKDAY_COOLDOWN_BASE = 60.0
 WORKDAY_COOLDOWN_CEILING = 1800.0
 MAX_HONOURED_RETRY_AFTER = 86400.0
-# The first strike count whose backoff reaches the ceiling; anything above it adds nothing.
+# The first strike count whose backoff reaches the ceiling; at this count the cooldown is a day.
 MAX_STRIKES = 5
+WORKDAY_COOLDOWN_AT_MAX_STRIKES = 86400.0
 # Slots reserved further out than this are a sign of a bad file, not a real queue.
 MAX_PACE_BACKLOG = 600.0
 
@@ -223,10 +225,12 @@ class WorkdayPacer:
     def _start_cooldown(self, host: str, retry_after: float | None) -> None:
         with self._locked() as state:
             strikes = int(state["strikes"])
-            cooldown = max(
-                min(retry_after or 0.0, MAX_HONOURED_RETRY_AFTER),
-                min(WORKDAY_COOLDOWN_BASE * 2.0**strikes, WORKDAY_COOLDOWN_CEILING),
+            computed = (
+                WORKDAY_COOLDOWN_AT_MAX_STRIKES
+                if strikes >= MAX_STRIKES
+                else min(WORKDAY_COOLDOWN_BASE * 2.0**strikes, WORKDAY_COOLDOWN_CEILING)
             )
+            cooldown = max(min(retry_after or 0.0, MAX_HONOURED_RETRY_AFTER), computed)
             state["cooldown_until"] = max(state["cooldown_until"], self._clock() + cooldown)
             state["strikes"] = strikes + 1
         log.warning(

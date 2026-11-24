@@ -335,7 +335,24 @@ async def test_workday_explicit_retry_after_is_honoured_up_to_a_day(
     assert refused.value.until == start + 7201 + 86400
 
 
-async def test_workday_computed_backoff_never_exceeds_the_ceiling(
+async def test_workday_429_at_max_strikes_cools_down_for_a_day(
+    settings: Settings, respx_mock: respx.MockRouter, tmp_path: Path
+) -> None:
+    clock = Clock()
+    start = clock.now
+    path = tmp_path / "workday.json"
+    path.write_text('{"strikes": 5}')
+    url = "https://acme.wd5.myworkdayjobs.com/jobs"
+    respx_mock.get(url).respond(429)
+
+    async with workday_client(settings, clock, path=path) as http:
+        assert (await http.get(url)).status_code == 429
+        with pytest.raises(RateLimited) as refused:
+            await http.get(url)
+    assert refused.value.until == start + 86400
+
+
+async def test_workday_computed_backoff_steps_to_a_day_at_max_strikes(
     settings: Settings, respx_mock: respx.MockRouter, tmp_path: Path
 ) -> None:
     clock = Clock()
@@ -355,10 +372,10 @@ async def test_workday_computed_backoff_never_exceeds_the_ceiling(
         await http.get(url)
         with pytest.raises(RateLimited) as refused:
             await http.get(url)
-    assert refused.value.until == start + 961 + 1800
+    assert refused.value.until == start + 961 + 86400
 
 
-@pytest.mark.parametrize(("strikes", "cooldown"), [("1e300", 1800), ("-5", 60)])
+@pytest.mark.parametrize(("strikes", "cooldown"), [("1e300", 86400), ("-5", 60)])
 async def test_a_huge_or_negative_strike_count_in_the_pace_file_is_clamped(
     settings: Settings,
     respx_mock: respx.MockRouter,
@@ -400,7 +417,7 @@ async def test_a_far_future_cooldown_in_the_pace_file_reopens_within_a_day(
     assert route.call_count == 1
 
 
-@pytest.mark.parametrize(("field", "until"), [("strikes", 1800), ("cooldown_until", 86400)])
+@pytest.mark.parametrize(("field", "until"), [("strikes", 86400), ("cooldown_until", 86400)])
 async def test_a_huge_int_in_the_pace_file_is_clamped(
     settings: Settings, respx_mock: respx.MockRouter, tmp_path: Path, field: str, until: int
 ) -> None:
