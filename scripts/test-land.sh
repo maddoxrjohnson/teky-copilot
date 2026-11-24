@@ -3,6 +3,7 @@
 # in progress once, then ends with the next of $STUB_CONCLUSIONS for each attempt (no run at all
 # when it is empty). Right after a rerun the stub still shows the old attempt once, as GitHub does.
 # Main is green unless $STUB_MAIN (its nightly run) or $STUB_MAIN_PUSH (a failed push run) say not.
+# A red attempt failed a test unless the same place in $STUB_LOST says its runner was "lost".
 set -euo pipefail
 
 # A pre-push hook in a worktree exports GIT_DIR and friends; they'd point git init at the real repo.
@@ -27,6 +28,15 @@ echo "gh $*" >>"$STUB_LOG"
 case "$1 $2" in
   "api repos/{owner}/{repo}/actions/runs/43" | "api repos/{owner}/{repo}/actions/runs/x1") echo "${STUB_LAND_RUN:-}"; exit ;;
   "api repos/{owner}/{repo}/actions/workflows/ci.yml/runs?"*) echo "${STUB_PASSED_COUNT:-0}"; exit ;;
+  "api repos/{owner}/{repo}/actions/runs/42/jobs?"*)
+    read -ra lost <<<"${STUB_LOST:-}"
+    step=failure
+    [[ ${lost[$(($(cat "$STUB_LOG.attempt" 2>/dev/null || echo 1) - 1))]:-} == lost ]] && step=null
+    printf '{"jobs":[{"id":1,"conclusion":"success","runner_name":"mac-mini","steps":[{"conclusion":"success"}]},'
+    printf '{"id":2,"conclusion":"failure","runner_name":"gaming-pc","steps":[{"conclusion":"success"},{"conclusion":%s}]}]}\n' \
+      "$([[ $step == null ]] && echo null || echo '"failure"')"
+    exit
+    ;;
 esac
 [[ -n ${STUB_CONCLUSIONS:-}${STUB_HANG:-} ]] || exit 0
 read -ra conclusions <<<"${STUB_CONCLUSIONS:-}"
@@ -105,7 +115,8 @@ dev=$tmp/dev
 git init -q -b main "$dev"
 git -C "$dev" remote add origin "file://$tmp/origin.git"
 mkdir -p "$dev/scripts"
-cp "$src/scripts/land.sh" "$src/scripts/land-ledger.py" "$src/scripts/land-status.py" "$src/scripts/ci-local.sh" "$dev/scripts/"
+cp "$src/scripts/land.sh" "$src/scripts/land-ledger.py" "$src/scripts/land-status.py" "$src/scripts/ci-local.sh" \
+  "$src/scripts/ci-lost-jobs.py" "$dev/scripts/"
 echo "scripts/" >"$dev/.git/info/exclude"
 commit() {
   echo "$2" >"$1/$3"
@@ -125,7 +136,7 @@ run() {
   (cd "$dir" && STUB_CONCLUSIONS=${conclusions:-} STUB_MOVE=${move:-} STUB_FAILED_LOG=${failed_log:-step x failed} \
     STUB_MAIN=${main_run:-} STUB_MAIN_LOG=${main_log:-} STUB_RERUN_FAIL=${rerun_fail:-} \
     STUB_MAIN_DISPATCH=${main_dispatch:-} STUB_RERUN_QUEUED=${rerun_queued:-} STUB_MAIN_PUSH=${main_push:-} \
-    STUB_GH_DOWN=${gh_down:-} "$dev/scripts/land.sh" ${fix_why:+--fix "$fix_why"}) >"$tmp/out" 2>&1 || status=$?
+    STUB_GH_DOWN=${gh_down:-} STUB_LOST=${lost:-} "$dev/scripts/land.sh" ${fix_why:+--fix "$fix_why"}) >"$tmp/out" 2>&1 || status=$?
 }
 # Starts a land in $1 whose CI run never finishes, and returns once it is waiting on the run.
 run_hanging() {
@@ -238,7 +249,7 @@ conclusions="failure success" rerun_fail=1 run "$dev"
 expect 1 "couldn't start a rerun"
 expect_ledger lane-x failed tests
 [[ $(field lane-x rerun) == false ]] || fail "rerun recorded though it never started"
-[[ $(grep -c "actions/runs/42" "$STUB_LOG") == 2 ]] || fail "waited after the rerun failed"
+[[ $(grep -c "actions/runs/42 " "$STUB_LOG") == 2 ]] || fail "waited after the rerun failed"
 
 echo "green CI after in_progress: main fast-forwards to the rebased sha, the queue branch goes"
 printf '#!/bin/sh\necho "${TEKY_LAND_RUN:-}" >>"%s"\n' "$tmp/hook-runs" >"$dev/.git/hooks/pre-push"
@@ -289,6 +300,58 @@ commit "$dev" lane4 i.txt >/dev/null
 TEKY_LAND_QUEUED_MIN=0 conclusions="failure success" rerun_queued=1 run "$dev"
 expect 0 "main is now"
 grep -q "CI queued" "$tmp/out" || fail "the rerun never showed as queued"
+
+echo "a lost runner: its jobs rerun without spending the flake rerun, and it lands with no flake"
+lost_sha=$(commit "$dev" lost1 lost1.txt)
+flakes_before=$(wc -l <"$TEKY_LAND_DIR/flakes")
+conclusions="failure success" lost=lost run "$dev"
+expect 0 "main is now"
+[[ $(remote main) == "$lost_sha" ]] || fail "main isn't the lost run's sha"
+grep -q "land: runner lost on gaming-pc; rerunning its jobs" "$tmp/out" || fail "doesn't say the runner was lost"
+grep -q "counts as a flake" "$tmp/out" && fail "a lost runner counted as a flake"
+[[ $(reruns) == 1 ]] || fail "reran $(reruns) times"
+[[ $(field lane-x rerun) == false ]] || fail "the flake rerun was spent on a lost runner"
+[[ $(field lane-x lost_reruns) == 1 ]] || fail "lost_reruns: $(field lane-x lost_reruns)"
+[[ $(wc -l <"$TEKY_LAND_DIR/flakes") == "$flakes_before" ]] || fail "flakes: $(cat "$TEKY_LAND_DIR/flakes")"
+
+echo "a failing step isn't a lost runner: the one flake rerun, as before"
+commit "$dev" lost2 lost2.txt >/dev/null
+conclusions="failure success" lost=real run "$dev"
+expect 0 "counts as a flake"
+grep -q "runner lost" "$tmp/out" && fail "a failing step read as a lost runner"
+[[ $(reruns) == 1 ]] || fail "reran $(reruns) times"
+[[ $(field lane-x rerun) == true ]] || fail "rerun not recorded"
+[[ $(field lane-x lost_reruns) == 0 ]] || fail "lost_reruns: $(field lane-x lost_reruns)"
+
+echo "lost, then failing a test: the flake rerun still comes"
+commit "$dev" lost3 lost3.txt >/dev/null
+conclusions="failure failure success" lost="lost real" run "$dev"
+expect 0 "counts as a flake"
+[[ $(reruns) == 2 ]] || fail "reran $(reruns) times"
+[[ $(field lane-x lost_reruns) == 1 && $(field lane-x rerun) == true ]] || fail "lost_reruns/rerun not both recorded"
+
+echo "lost every time: two lost-runner reruns, then the normal rerun, then it says the runner is gone"
+commit "$dev" lost4 lost4.txt >/dev/null
+before=$(remote main)
+conclusions="failure failure failure failure" lost="lost lost lost lost" run "$dev"
+expect 1 "the rerun lost its runner too; rerun when a runner is up: 'gh run rerun 42 --failed'"
+grep -q "fix it" "$tmp/out" && fail "a lost runner told to fix the change"
+[[ $(grep -c "runner lost on" "$tmp/out") == 2 ]] || fail "lost-runner reruns: $(grep -c "runner lost on" "$tmp/out")"
+[[ $(reruns) == 3 ]] || fail "reran $(reruns) times"
+[[ $(field lane-x lost_reruns) == 2 && $(field lane-x rerun) == true ]] || fail "lost_reruns/rerun not both recorded"
+[[ $(remote main) == "$before" ]] || fail "main moved after a failure"
+expect_ledger lane-x failed runner-down
+git -C "$dev" reset -q --hard HEAD~1
+git -C "$dev" push -q origin --delete queue/lane-x
+
+echo "lost twice, then the normal rerun fails a test: fix it"
+commit "$dev" lost5 lost5.txt >/dev/null
+conclusions="failure failure failure failure" lost="lost lost lost real" run "$dev"
+expect 1 "rerun failed too; fix it"
+[[ $(reruns) == 3 ]] || fail "reran $(reruns) times"
+expect_ledger lane-x failed tests
+git -C "$dev" reset -q --hard HEAD~1
+git -C "$dev" push -q origin --delete queue/lane-x
 
 red_log=$'lint\truff\t2026-11-20T09:00:00.0000000Z teky/x.py:12:5: F401 unused import'
 echo "red main: the land is refused before CI, main stays"

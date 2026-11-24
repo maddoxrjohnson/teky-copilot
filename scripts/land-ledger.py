@@ -4,7 +4,8 @@ has jq. Run from the checkout being landed:
 
   start KEY=VALUE...    a fresh entry in state running (prints a note if it retries a failure)
   refresh               the sha, commits and files again, after the rebase
-  set KEY=VALUE...      fields; failed_tests takes one id per line, rerun takes true/false
+  set KEY=VALUE...      fields; failed_tests takes one id per line, rerun takes true/false,
+                        pid and lost_reruns a number
   state STATE [REASON]  a state change, appended to the events file too
   parse                 failing test ids in a `gh run view --log-failed` on stdin
   attribute [MAIN_LOG]  labels each failing test, given main's failed log if main is red
@@ -87,7 +88,7 @@ def assign(entry: dict[str, Any], pairs: list[str]) -> None:
             entry[key] = [line for line in value.splitlines() if line]
         elif key == "rerun":
             entry[key] = value == "true"
-        elif key == "pid":
+        elif key in ("pid", "lost_reruns"):
             entry[key] = int(value)
         else:
             entry[key] = value or None
@@ -108,6 +109,7 @@ def start(pairs: list[str]) -> None:
         "failed_tests": [],
         "attribution": [],
         "rerun": False,
+        "lost_reruns": 0,
         "started": now(),
         "finished": None,
         "log": None,

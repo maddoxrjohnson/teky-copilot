@@ -5,7 +5,7 @@ set -uo pipefail
 
 usage() {
   cat <<'EOF'
-usage: scripts/ci-local.sh [--fast | --full] [--plan] [<git range>]
+usage: scripts/ci-local.sh [--fast | --full] [--plan] [--shard I/N] [<git range>]
 
   (default)  checks for the changed areas; scoped backend tests, or the full suite when a
              change can reach everything (conftest, migrations, config, unmapped files);
@@ -14,7 +14,10 @@ usage: scripts/ci-local.sh [--fast | --full] [--plan] [<git range>]
              browser and LaTeX tests (~2 min for all the rest); no builds, e2e or audits
   --full     every job: full backend suite, web and extension builds, both e2e suites,
              audits, image builds and gitleaks over all history
-  --plan     print the plan and exit
+  --plan     print the plan and exit; a shard with no steps prints a "  nothing" line
+  --shard I/N  run only shard I of N (CI's matrix): the backend tests are split item by item
+             across all N; shard 1 also runs hygiene, lint, web, extension and e2e, shard N
+             the script tests, audits and images
   <range>    e.g. origin/main..HEAD or HEAD~3 (anything `git diff --name-only` takes)
 
   TEKY_CI_DB  database name the tests derive <name>_test from (default teky_fix)
@@ -23,17 +26,33 @@ usage: scripts/ci-local.sh [--fast | --full] [--plan] [<git range>]
 EOF
 }
 
-mode=default plan_only=0 range=""
-for arg in "$@"; do
-  case "$arg" in
+mode=default plan_only=0 range="" shard="" shard_i=1 shard_n=1
+while (($#)); do
+  case "$1" in
     --fast) mode=fast ;;
     --full) mode=full ;;
     --plan) plan_only=1 ;;
+    --shard)
+      shard=${2:--}
+      shift
+      ;;
+    --shard=*) shard=${1#--shard=} ;;
     -h | --help) usage; exit 0 ;;
     -*) usage >&2; exit 2 ;;
-    *) range=$arg ;;
+    *) range=$1 ;;
   esac
+  shift
 done
+if [[ -n $shard ]]; then
+  if [[ ! $shard =~ ^([0-9]+)/([0-9]+)$ ]] || ((BASH_REMATCH[1] < 1 || BASH_REMATCH[1] > BASH_REMATCH[2])); then
+    usage >&2
+    exit 2
+  fi
+  shard_i=$((10#${BASH_REMATCH[1]})) shard_n=$((10#${BASH_REMATCH[2]}))
+fi
+# in_first: the steps shard 1 runs; in_last: the ones shard N runs. Without --shard both are this run's.
+in_first() { ((shard_i == 1)); }
+in_last() { ((shard_i == shard_n)); }
 
 root=$(git rev-parse --show-toplevel)
 cd "$root" || exit 2
@@ -138,7 +157,7 @@ while IFS= read -r f; do
     extension/*) note extension "$f"; note e2e "$f"; note images "$f" ;;
     scripts/check-openapi.sh) note openapi "$f" ;;
     scripts/e2e-api.sh) note e2e "$f" ;;
-    scripts/land.sh | scripts/ci-local.sh | scripts/land-ledger.py | scripts/test-land.sh | scripts/land-status.sh | scripts/land-status.py | scripts/test-land-status.sh | scripts/lane-next.py | scripts/lane-ledger.py | scripts/review-tier.py) note land "$f" ;;
+    scripts/land.sh | scripts/ci-local.sh | scripts/land-ledger.py | scripts/test-land.sh | scripts/land-status.sh | scripts/land-status.py | scripts/test-land-status.sh | scripts/lane-next.py | scripts/lane-ledger.py | scripts/review-tier.py | scripts/ci-lost-jobs.py | scripts/test-ci-lost-jobs.sh | scripts/test-ci-local.sh) note land "$f" ;;
     scripts/harness.sh | scripts/test-harness.sh) note harness "$f" ;;
     scripts/land-dependabot.sh | scripts/test-land-dependabot.sh) note land_dependabot "$f" ;;
     scripts/harness-setup.sh | scripts/test-harness-setup.sh) note harness_setup "$f" ;;
@@ -164,6 +183,14 @@ if [[ $mode == fast ]]; then
   [[ -n "${why[images]:-}" ]] && skipped+=("image builds (${why[images]})")
   [[ -n "${why[audit_python]:-}${why[audit_node]:-}" ]] && skipped+=("dependency audits")
   unset 'why[e2e]' 'why[images]' 'why[audit_python]' 'why[audit_node]'
+fi
+
+if ! in_first; then
+  unset 'why[backend_lint]' 'why[openapi]' 'why[web]' 'why[extension]' 'why[e2e]'
+fi
+if ! in_last; then
+  unset 'why[audit_python]' 'why[audit_node]' 'why[land]' 'why[harness]' 'why[land_dependabot]' \
+    'why[harness_setup]' 'why[images]'
 fi
 
 test_paths=$(printf '%s\n' "${!tests[@]}" | sed '/^$/d' | sort)
@@ -192,31 +219,34 @@ check_extension_version() {
 }
 
 n_files=$(grep -c . <<<"$files")
-echo "ci-local ($mode): $n_files changed file(s) in ${range:-$log_range}"
+echo "ci-local ($mode${shard:+, shard $shard}): $n_files changed file(s) in ${range:-$log_range}"
 echo "plan:"
-echo "  hygiene        forbidden files, assistant trailers, gitleaks ($([[ $mode == full ]] && echo "all history" || echo "$log_range"))"
-extension_shipped && echo "  hygiene        extension version bumped  <- the shipped extension changed"
+in_first && echo "  hygiene        forbidden files, assistant trailers, gitleaks ($([[ $mode == full ]] && echo "all history" || echo "$log_range"))"
+in_first && extension_shipped && echo "  hygiene        extension version bumped  <- the shipped extension changed"
 [[ -n "${why[backend_lint]:-}" ]] && echo "  backend        ruff format --check, ruff check, mypy  <- ${why[backend_lint]}"
 [[ -n "${why[openapi]:-}" ]] && echo "  openapi        scripts/check-openapi.sh  <- ${why[openapi]}"
+part=${shard:+ (shard $shard)}
 if [[ -n "${why[backend_full]:-}" && $mode == fast ]]; then
-  echo "  pytest         all tests but browser/tectonic (~2 min)  <- ${why[backend_full]}"
+  echo "  pytest         all tests but browser/tectonic (~2 min)$part  <- ${why[backend_full]}"
 elif [[ -n "${why[backend_full]:-}" ]]; then
-  echo "  pytest         full suite (~23 min)  <- ${why[backend_full]}"
+  echo "  pytest         full suite (~23 min)$part  <- ${why[backend_full]}"
 elif [[ -n "$test_paths" ]]; then
-  echo "  pytest         $(tr '\n' ' ' <<<"$test_paths")${pytest_marks[*]:+(not browser/tectonic)}"
+  echo "  pytest         $(tr '\n' ' ' <<<"$test_paths")${pytest_marks[*]:+(not browser/tectonic)}$part"
 fi
 [[ -n "${why[web]:-}" ]] && echo "  web            format:check, lint, typecheck, test$([[ $mode == full ]] && echo ", build")  <- ${why[web]}"
 [[ -n "${why[extension]:-}" ]] && echo "  extension      format:check, lint, typecheck, test$([[ $mode == full ]] && echo ", build")  <- ${why[extension]}"
 [[ -n "${why[e2e]:-}" ]] && echo "  e2e            web and extension Playwright suites  <- ${why[e2e]}"
 [[ -n "${why[audit_python]:-}" ]] && echo "  audit          pip-audit on backend/uv.lock  <- ${why[audit_python]}"
 [[ -n "${why[audit_node]:-}" ]] && echo "  audit          pnpm audit --audit-level high  <- ${why[audit_node]}"
-[[ -n "${why[land]:-}" ]] && echo "  land           scripts/test-land.sh, scripts/test-land-status.sh  <- ${why[land]}"
+[[ -n "${why[land]:-}" ]] && echo "  land           scripts/test-land.sh, scripts/test-land-status.sh, scripts/test-ci-lost-jobs.sh, scripts/test-ci-local.sh  <- ${why[land]}"
 [[ -n "${why[harness]:-}" ]] && echo "  harness        scripts/test-harness.sh  <- ${why[harness]}"
 [[ -n "${why[land_dependabot]:-}" ]] && echo "  dependabot     scripts/test-land-dependabot.sh  <- ${why[land_dependabot]}"
 [[ -n "${why[harness_setup]:-}" ]] && echo "  harness setup  scripts/test-harness-setup.sh  <- ${why[harness_setup]}"
 [[ -n "${why[images]:-}" ]] && echo "  images         compose.prod.yaml config, docker build backend and web, image file check, backup round trip, auto-update, promote-live, soak check, lane digest, fresh start, restore failures  <- ${why[images]}"
-for s in "${skipped[@]}"; do echo "  skipped        $s"; done
-[[ $mode == full ]] && echo "  not run        CodeQL (needs GitHub; run the codeql workflow by hand)"
+in_first && for s in "${skipped[@]}"; do echo "  skipped        $s"; done
+in_first && [[ $mode == full ]] && echo "  not run        CodeQL (needs GitHub; run the codeql workflow by hand)"
+# CI skips a shard's setup on this line. Only shard 1 always has a step (hygiene).
+in_first || [[ -n "${!why[*]}$test_paths" ]] || echo "  nothing        no steps in this shard"
 ((plan_only)) && exit 0
 
 # One local test run at a time across the checkout and every lane worktree (WSL memory). A pytest
@@ -303,7 +333,22 @@ pytest_run() {
     fi
     local workers=()
     [[ ${TEKY_TEST_WORKERS:-1} -gt 1 ]] && workers=(-n "$TEKY_TEST_WORKERS" --dist worksteal)
+    local marker=""
+    if [[ -n $shard ]]; then
+      export TEKY_TEST_SHARD=$shard
+      marker=$(mktemp)
+      export TEKY_TEST_SHARD_DESELECTED=$marker
+    fi
     uv run --frozen pytest -q "${workers[@]}" "${pytest_marks[@]}" "$@"
+    local status=$?
+    # A scoped run of a few tests can leave a shard none (pytest's exit 5). conftest.py marks when
+    # the split left tests out; with no mark, nothing was selected at all, which stays a failure.
+    if [[ $status == 5 && -n $marker && -s $marker ]]; then
+      echo "ci-local: the other shard runs these tests"
+      status=0
+    fi
+    [[ -z $marker ]] || rm -f "$marker"
+    exit $status
   )
 }
 
@@ -341,9 +386,11 @@ node_checks() {
 
 started=$SECONDS
 
-step "hygiene: forbidden files" scripts/check-forbidden-files.sh --all
-step "hygiene: gitleaks" gitleaks_run
-extension_shipped && step "hygiene: extension version" check_extension_version
+if in_first; then
+  step "hygiene: forbidden files" scripts/check-forbidden-files.sh --all
+  step "hygiene: gitleaks" gitleaks_run
+  extension_shipped && step "hygiene: extension version" check_extension_version
+fi
 
 if [[ -n "${why[backend_lint]:-}${why[openapi]:-}${why[backend_full]:-}$test_paths" ]]; then
   step "backend: uv sync" in_dir backend uv sync --frozen --quiet
@@ -355,10 +402,10 @@ if [[ -n "${why[backend_lint]:-}" ]]; then
 fi
 [[ -n "${why[openapi]:-}" ]] && step "backend: check-openapi" scripts/check-openapi.sh
 if [[ -n "${why[backend_full]:-}" ]]; then
-  step "backend: pytest (all${pytest_marks[*]:+, $mode})" pytest_run
+  step "backend: pytest (all${pytest_marks[*]:+, $mode}${shard:+, shard $shard})" pytest_run
 elif [[ -n "$test_paths" ]]; then
   mapfile -t paths <<<"$test_paths"
-  step "backend: pytest ${paths[*]}" pytest_run "${paths[@]}"
+  step "backend: pytest ${paths[*]}${shard:+ (shard $shard)}" pytest_run "${paths[@]}"
 fi
 
 [[ -n "${why[web]:-}" ]] && node_checks web
@@ -374,6 +421,8 @@ fi
 
 [[ -n "${why[land]:-}" ]] && step "land: merge queue" scripts/test-land.sh
 [[ -n "${why[land]:-}" ]] && step "land: status" scripts/test-land-status.sh
+[[ -n "${why[land]:-}" ]] && step "land: lost CI runners" scripts/test-ci-lost-jobs.sh
+[[ -n "${why[land]:-}" ]] && step "land: CI shards" scripts/test-ci-local.sh
 [[ -n "${why[harness]:-}" ]] && step "harness: VM lock" scripts/test-harness.sh
 [[ -n "${why[land_dependabot]:-}" ]] && step "land: dependabot PRs" scripts/test-land-dependabot.sh
 [[ -n "${why[harness_setup]:-}" ]] && step "harness: setup staging" scripts/test-harness-setup.sh

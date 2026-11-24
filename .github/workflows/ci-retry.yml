@@ -1,0 +1,45 @@
+name: ci-retry
+
+# Reruns a red ci run's failed jobs when every one of them was lost with its runner (the gaming PC
+# slept or was switched off mid-job) rather than failing a step, so main and the nightly don't go
+# red for that. queue/ branches are left to scripts/land.sh, which does the same while it waits.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun-lost:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      !startsWith(github.event.workflow_run.head_branch, 'queue/') &&
+      github.event.workflow_run.run_attempt < 3
+    # GitHub's machine, which has gh; the self-hosted runners don't. A minute per red run.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/ci-lost-jobs.py
+          sparse-checkout-cone-mode: false
+      - name: Rerun jobs lost with their runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          status=0
+          lost=$(python3 -I scripts/ci-lost-jobs.py "$RUN_ID") || status=$?
+          if ((status == 1)); then
+            echo "run $RUN_ID failed a step; nothing to rerun"
+            exit 0
+          elif ((status != 0)); then
+            exit "$status"
+          fi
+          echo "runner lost in run $RUN_ID (job, runner):"
+          echo "$lost"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/rerun-failed-jobs"

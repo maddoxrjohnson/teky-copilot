@@ -1,6 +1,7 @@
 import asyncio
 import functools
 import os
+import re
 import shutil
 import sys
 from collections.abc import AsyncIterator
@@ -161,6 +162,7 @@ def public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    config.stash[_shard] = shard_of(os.environ.get("TEKY_TEST_SHARD", ""))
     # One local test run at a time across all lanes (WSL memory). xdist workers run under their
     # controller's lock, and ci-local.sh takes it for its whole run.
     if os.environ.get("PYTEST_XDIST_WORKER") or os.environ.get("TEKY_TEST_LOCK_HELD"):
@@ -176,8 +178,21 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 
 
 _lock_fd = pytest.StashKey[int]()
+_shard = pytest.StashKey[tuple[int, int] | None]()
 
 
+def shard_of(spec: str) -> tuple[int, int] | None:
+    if not spec:
+        return None
+    m = re.fullmatch(r"(\d+)/(\d+)", spec)
+    if not m or not 1 <= int(m[1]) <= int(m[2]):
+        raise pytest.UsageError(f"TEKY_TEST_SHARD must be I/N with 1 <= I <= N, not {spec!r}")
+    return int(m[1]), int(m[2])
+
+
+# Last, so the shard splits what is left after -k/-m; every xdist worker collects in the same
+# order, so they all keep the same items.
+@pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     skips: dict[str, pytest.MarkDecorator] = {}
     if not os.environ.get("TEKY_TEST_DB"):
@@ -188,3 +203,17 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         for keyword, skip in skips.items():
             if keyword in item.keywords:
                 item.add_marker(skip)
+    shard = config.stash.get(_shard, None)
+    if shard is None:
+        return
+    index, count = shard
+    keep = [item for i, item in enumerate(items) if i % count == index - 1]
+    drop = [item for i, item in enumerate(items) if i % count != index - 1]
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        # Tells ci-local.sh that a shard with no tests left ran none because of the split, so
+        # pytest's "no tests ran" isn't a failure there.
+        marker = os.environ.get("TEKY_TEST_SHARD_DESELECTED")
+        if marker:
+            Path(marker).write_text("1")
+    items[:] = keep

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# One-time setup of the Linux machine behind the self-hosted Actions runner (Ubuntu 24.04 x86_64,
-# with Docker and passwordless sudo): the tools scripts/ci-local.sh expects, plus Postgres and
-# Redis containers that stay up between runs. Safe to run again.
+# One-time setup of the Linux machine behind a self-hosted Actions runner (Ubuntu 24.04 x86_64,
+# with Docker and passwordless sudo: the Mac mini's Colima VM, or the gaming PC's WSL distro from
+# scripts/pc-runner): the tools scripts/ci-local.sh expects, plus Postgres and Redis containers
+# that stay up between runs. Safe to run again; .github/workflows/runner-setup.yml runs it.
 set -euo pipefail
 
 node_version=22.23.3
@@ -29,9 +30,9 @@ corepack enable --install-directory "$HOME/.local/bin"
 
 command -v tectonic >/dev/null || "$(dirname "$0")/install-tectonic.sh"
 
-# lima-guestagent already sets the clock from the Mac's whenever they drift apart. Any NTP
-# client in here fights it (chrony ran the clock 1.6% fast, the agent stepped it back 164 ms
-# every 10 s), and those backward steps break tests comparing two timestamps.
+# lima-guestagent already sets the clock from the Mac's whenever they drift apart (WSL does the
+# same from Windows). Any NTP client in here fights it (chrony ran the clock 1.6% fast, the agent
+# stepped it back 164 ms every 10 s), and those backward steps break tests comparing two timestamps.
 for ntp in chrony systemd-timesyncd; do
   if systemctl list-unit-files "$ntp.service" --no-legend 2>/dev/null | grep -q .; then
     sudo systemctl disable --now "$ntp" 2>/dev/null || true

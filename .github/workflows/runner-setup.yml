@@ -1,0 +1,23 @@
+name: runner-setup
+
+# Installs or updates the tools CI needs on a self-hosted runner (scripts/ci-runner-setup.sh).
+# A new runner joins with only the teky-setup label, so this is the first job it can take; once
+# it passes, its labels are switched to the ones ci.yml asks for. Rerun it to bring a runner's
+# tools up to date.
+on:
+  workflow_dispatch:
+    inputs:
+      label:
+        description: Runner label to run on
+        default: teky-setup
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: [self-hosted, "${{ inputs.label }}"]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: scripts/ci-runner-setup.sh

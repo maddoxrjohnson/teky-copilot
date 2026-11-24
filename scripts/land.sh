@@ -12,6 +12,8 @@ usage: scripts/land.sh [--fix "WHY"]
 Run from a lane worktree (or the main checkout) with a clean tree. Exits nonzero, leaving main
 alone, on red main, a rebase conflict, a failed or missing CI run, or main moving outside the
 queue. A failed CI run gets its failed jobs rerun once; passing then lands it and logs a flake.
+A run that failed only because a runner went away (scripts/ci-lost-jobs.py) is rerun up to twice
+more first, without counting as that one rerun.
 
   --fix "WHY"        land even though main's last full CI run is red, because this commit fixes
                      it; once landed, starts a full run on main so its health can clear
@@ -191,6 +193,15 @@ report_failure() {
 
 wait_run 0
 ledger set "run_url=$url"
+lost_reruns=0
+while [[ $conclusion == failure ]] && ((lost_reruns < 2)) &&
+  lost=$(python3 -I "$here/ci-lost-jobs.py" "$run_id" 2>/dev/null); do
+  echo "land: runner lost on $(awk '{print $2}' <<<"$lost" | sort -u | paste -sd, - | sed 's/,/, /g'); rerunning its jobs"
+  gh run rerun "$run_id" --failed >/dev/null 2>&1 || break
+  lost_reruns=$((lost_reruns + 1))
+  ledger set "lost_reruns=$lost_reruns"
+  wait_run "$attempt"
+done
 if [[ $conclusion == failure ]]; then
   failed_log
   echo "land: CI failure on ${sha:0:12}: $url; rerunning the failed jobs once in case it was a flake"
@@ -210,6 +221,9 @@ if [[ $conclusion == failure ]]; then
   fi
 fi
 if [[ $conclusion != success ]]; then
+  if [[ ${first_attempt:-} ]] && python3 -I "$here/ci-lost-jobs.py" "$run_id" >/dev/null 2>&1; then
+    fail runner-down "the rerun lost its runner too; rerun when a runner is up: 'gh run rerun $run_id --failed', then land again"
+  fi
   [[ -f $work/failed.log ]] || failed_log
   report_failure
   if [[ ${first_attempt:-} ]]; then

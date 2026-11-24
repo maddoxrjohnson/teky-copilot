@@ -1,8 +1,11 @@
 name: ci
 
-# Runs on the self-hosted runner (scripts/ci-runner-setup.sh), never on GitHub's paid machines.
+# Runs on the self-hosted runners (scripts/ci-runner-setup.sh); only ci-retry.yml's short rerun
+# job uses a GitHub machine.
 # Pushes run the checks for what changed, the same picks as the pre-push hook plus browser tests
-# and builds; the nightly run and a manual run do everything.
+# and builds; the nightly run and a manual run do everything. The checks run as two shards
+# (ci-local.sh --shard), so a second runner can take one; with one runner they run in turn. A
+# shard lost with its runner is rerun by ci-retry.yml (or by land.sh on queue/ branches).
 on:
   push:
     # queue/* branches carry the sha scripts/land.sh is about to put on main.
@@ -25,6 +28,10 @@ jobs:
     if: ${{ !github.event.deleted }}
     runs-on: [self-hosted, teky]
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       # A sha that landed through the queue already passed on its queue/ branch.
       - name: Passed in the merge queue
@@ -62,8 +69,29 @@ jobs:
       # The containers from ci-runner-setup.sh; ci-local.sh reads the database URL from .env.
       - if: steps.queue.outputs.passed != 'true'
         run: cp .env.example .env
-      - name: Browsers for this lockfile
+      # What this shard runs: the range is worked out once here for the plan and the run.
+      - name: Plan
+        id: plan
         if: steps.queue.outputs.passed != 'true'
+        env:
+          BEFORE: ${{ github.event.before }}
+          SHARD: ${{ matrix.shard }}/2
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/queue/* ]]; then
+            what="$(git merge-base origin/main "$GITHUB_SHA")..$GITHUB_SHA"
+          elif [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
+            what="$BEFORE..$GITHUB_SHA"
+          else
+            what=--full
+          fi
+          echo "CI_WHAT=$what" >>"$GITHUB_ENV"
+          plan=$(scripts/ci-local.sh --plan --shard "$SHARD" "$what")
+          echo "$plan"
+          if grep -q '^  nothing ' <<<"$plan"; then
+            echo "empty=true" >>"$GITHUB_OUTPUT"
+          fi
+      - name: Browsers for this lockfile
+        if: steps.queue.outputs.passed != 'true' && steps.plan.outputs.empty != 'true'
         run: |
           (cd backend && uv sync --frozen --quiet && uv run --frozen playwright install chromium)
           for dir in web extension; do
@@ -73,14 +101,14 @@ jobs:
       - name: ci-local
         if: steps.queue.outputs.passed != 'true'
         env:
-          BEFORE: ${{ github.event.before }}
-          # The VM has 5 CPUs and 5 GB; each worker runs its own Chromium.
-          TEKY_TEST_WORKERS: "3"
+          EMPTY: ${{ steps.plan.outputs.empty }}
+          SHARD: ${{ matrix.shard }}/2
         run: |
-          if [[ "$GITHUB_REF" == refs/heads/queue/* ]]; then
-            scripts/ci-local.sh "$(git merge-base origin/main "$GITHUB_SHA")..$GITHUB_SHA"
-          elif [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
-            scripts/ci-local.sh "$BEFORE..$GITHUB_SHA"
-          else
-            scripts/ci-local.sh --full
+          if [[ $EMPTY == true ]]; then
+            echo "shard $SHARD has nothing to run for this change"
+            exit 0
           fi
+          # The Mac's VM has 5 CPUs and 5 GB and each worker runs its own Chromium, so 3 there; a
+          # bigger runner sets TEKY_CI_WORKERS in its .env.
+          export TEKY_TEST_WORKERS=${TEKY_CI_WORKERS:-3}
+          scripts/ci-local.sh --shard "$SHARD" "$CI_WHAT"
