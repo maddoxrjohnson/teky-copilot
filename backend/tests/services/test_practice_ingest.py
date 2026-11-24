@@ -258,6 +258,31 @@ async def test_a_job_at_a_known_board_is_looked_up_before_one_needing_discovery(
     assert (got.candidates, got.linked, got.skipped) == (2, 0, 1)
 
 
+async def test_jobs_at_the_busiest_unlinked_company_take_lookup_turns_first(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    respx_mock.get(API).respond(200, json=adzuna_page())
+    respx_mock.route().respond(404)
+    async with committed() as session, session.begin():
+        fresh = Company(name="Fresh Co", normalized_name="fresh co")
+        busy = Company(name="Busy Co", normalized_name="busy co")
+        session.add(unfillable_job(fresh, "Planner", hours_ago=5))
+        session.add(unfillable_job(busy, "Planner", hours_ago=2))
+        session.add(unfillable_job(busy, "Scheduler", hours_ago=1))
+    capped = with_key(settings).model_copy(update={"practice_link_lookups_per_run": 1})
+
+    await practice_ingest.ingest(committed, http, FakeLLM(), capped, PREFS, now=datetime.now(UTC))
+
+    async with committed() as session:
+        checked = {
+            c.name: c.ats_checked_at is not None for c in await session.scalars(select(Company))
+        }
+    assert checked == {"Busy Co": True, "Fresh Co": False}
+
+
 async def test_a_job_at_a_name_variant_of_a_known_board_is_looked_up(
     committed: async_sessionmaker[AsyncSession],
     http: httpx.AsyncClient,

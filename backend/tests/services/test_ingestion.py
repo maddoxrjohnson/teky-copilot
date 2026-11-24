@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from pydantic import SecretStr
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -33,6 +34,7 @@ from teky.http import PoliteTransport, is_blocked_host
 from teky.ingest.fallback import ExtractedJob, ExtractedJobs
 from teky.llm.base import LLMError
 from teky.llm.fake import FakeLLM, LLMCall
+from teky.network.search import BRAVE_URL
 from teky.preferences import DailyCaps, Discovery, ExcludedKeywords, Preferences
 from teky.resume.models import MasterResume, load_master
 from teky.services.copilot import create_pairing
@@ -1202,6 +1204,82 @@ async def test_a_job_the_user_sent_goes_ahead_of_the_backlog(
     assert (report.counts.jobs_considered, report.counts.deferred) == (2, 2)
     async with committed() as session:
         assert (await session.get_one(Job, sent.id)).fit_score is not None
+
+
+def unlinked(company: Company, title: str, *, fit_score: float | None = None) -> Job:
+    return Job(
+        company=company,
+        title=title,
+        location="Remote",
+        apply_url=f"https://mail.example/alert/{uuid.uuid4()}",
+        dedupe_key=str(uuid.uuid4()),
+        fit_score=fit_score,
+        sources=[],
+    )
+
+
+async def searched_for(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> list[str]:
+    brave = respx_mock.get(BRAVE_URL).respond(200, json={"web": {"results": []}})
+    respx_mock.route().respond(404)
+    keyed = settings.model_copy(
+        update={"brave_api_key": SecretStr("brave"), "ats_web_searches_per_run": 1}
+    )
+    await run(
+        committed,
+        http,
+        llm=FakeLLM({"FitScore": [lukewarm] * 10}),
+        queue=FakeQueue(),
+        settings=keyed,
+        master=master,
+        gmail=False,
+    )
+    return [call.request.url.params["q"] for call in brave.calls]
+
+
+async def test_the_web_search_goes_to_the_company_with_the_most_jobs_to_link(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    async with committed() as session, session.begin():
+        # The oldest job would reach the search first.
+        session.add(unlinked(Company(name="Small Co", normalized_name="small co"), "Planner"))
+    async with committed() as session, session.begin():
+        busy = Company(name="Busy Co", normalized_name="busy co")
+        session.add_all([unlinked(busy, "Planner"), unlinked(busy, "Scheduler")])
+
+    queries = await searched_for(committed, http, respx_mock, settings, master)
+
+    assert len(queries) == 1
+    assert "Busy Co" in queries[0]
+
+
+async def test_a_company_whose_jobs_are_all_ruled_out_does_not_hold_the_web_search(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    async with committed() as session, session.begin():
+        busy = Company(name="Busy Co", normalized_name="busy co")
+        # Ruled out earlier, still open and unlinked, and its one new job is ruled out by title.
+        session.add_all([unlinked(busy, f"Planner {n}", fit_score=0.0) for n in range(4)])
+        session.add(unlinked(busy, "Senior Planner"))
+        session.add(unlinked(Company(name="Small Co", normalized_name="small co"), "Planner"))
+
+    queries = await searched_for(committed, http, respx_mock, settings, master)
+
+    assert len(queries) == 1
+    assert "Small Co" in queries[0]
 
 
 async def test_a_cancelled_run_is_recorded_as_failed_and_stays_cancelled(

@@ -1,12 +1,12 @@
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
 import httpx
 import structlog
-from sqlalchemy import delete, exists, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
@@ -28,7 +28,7 @@ from teky.domain.jobs import JobPosting, alias_of, company_match_key
 from teky.http import RefusedHost
 from teky.network.search import result_urls
 from teky.services.events import record_event
-from teky.services.listings import carry_request
+from teky.services.listings import LINK_WINDOW, carry_request
 
 log = structlog.get_logger()
 
@@ -78,14 +78,75 @@ class AtsLinker:
         # Per company, so its other jobs this run don't each search the web for its board.
         self.discovered: dict[uuid.UUID, Found | None] = {}
         self.web_searches_left = settings.ats_web_searches_per_run
+        # Set by plan_searches: the companies whose lookups the web searches are kept for, busiest
+        # first, and those of them that are only due because they keep posting.
+        self.search_first: list[uuid.UUID] = []
+        self.recheck_early: set[uuid.UUID] = set()
         # Companies with a known board, loaded on first use, to find a name variant's board.
         self._boards_by_company: list[tuple[uuid.UUID, str, Found]] | None = None
         self._known: dict[uuid.UUID, Found | None] = {}
 
-    def _web_search(self) -> WebSearch | None:
+    async def plan_searches(self, company_ids: set[uuid.UUID], now: datetime) -> None:
+        """Keeps this run's web searches for the companies with the most unlinked recent jobs,
+        rather than for whichever lookup reaches the last discovery step first."""
+        limit = self.settings.ats_web_searches_per_run
+        self.search_first, self.recheck_early = [], set()
+        if not company_ids or limit <= 0:
+            return
+        # Without a key an early recheck would only repeat the probes that found nothing.
+        keyed = secret_value(self.settings.brave_api_key) is not None
+        busy = timedelta(days=self.settings.ats_busy_recheck_after_days)
+        async with self.sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    select(Company, func.count(Job.id), func.max(Job.created_at))
+                    .join(Job, Job.company_id == Company.id)
+                    .where(
+                        Company.id.in_(company_ids),
+                        Job.ats_job_id.is_(None),
+                        Job.closed_at.is_(None),
+                        Job.created_at >= now - LINK_WINDOW,
+                    )
+                    .group_by(Company.id)
+                )
+            ).all()
+        eligible: list[tuple[int, datetime, uuid.UUID]] = []
+        early: set[uuid.UUID] = set()
+        for company, count, newest in rows:
+            if known_ats(company) is not None:
+                continue
+            if not discovery_due(company, settings=self.settings, now=now):
+                checked = company.ats_checked_at
+                # Checked a while ago, and has posted since.
+                if not keyed or checked is None or now - checked < busy or newest <= checked:
+                    continue
+                early.add(company.id)
+            eligible.append((count, newest, company.id))
+        eligible.sort(key=lambda e: (-e[0], -e[1].timestamp(), e[2]))
+        self.search_first = [cid for _, _, cid in eligible[:limit]]
+        self.recheck_early = early & set(self.search_first)
+
+    def due(self, company: Company, now: datetime) -> bool:
+        if discovery_due(company, settings=self.settings, now=now):
+            return True
+        checked = company.ats_checked_at
+        return (
+            company.id in self.recheck_early
+            and known_ats(company) is None
+            and checked is not None
+            and now - checked >= timedelta(days=self.settings.ats_busy_recheck_after_days)
+        )
+
+    def _web_search(self, company_id: uuid.UUID) -> WebSearch | None:
         key = secret_value(self.settings.brave_api_key)
         if key is None or self.web_searches_left <= 0:
             return None
+        # Searches planned for companies not yet looked up are held back from the others, and
+        # fall through once those companies have had their turn.
+        if company_id not in self.search_first:
+            held = sum(1 for c in self.search_first if c not in self.discovered)
+            if self.web_searches_left <= held:
+                return None
 
         async def search(query: str) -> list[str]:
             self.web_searches_left -= 1
@@ -124,7 +185,7 @@ class AtsLinker:
         now = datetime.now(UTC)
         company = job.company
         found = known_ats(company)
-        if discovery_due(company, settings=self.settings, now=now):
+        if self.due(company, now):
             lookup.checked_at = now
             if company.id not in self.discovered:
                 self.discovered[company.id] = await discover_ats(
@@ -136,7 +197,7 @@ class AtsLinker:
                     postings=await self._postings(job),
                     threshold=self.settings.ats_match_threshold,
                     fetched=self.boards,
-                    web_search=self._web_search(),
+                    web_search=self._web_search(company.id),
                     visits=self.visits,
                 )
             found = lookup.found = self.discovered[company.id]

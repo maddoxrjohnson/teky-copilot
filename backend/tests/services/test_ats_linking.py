@@ -1,8 +1,9 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 import respx
+from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -10,6 +11,7 @@ from sqlalchemy.orm import selectinload
 from teky.config import Settings
 from teky.db.models import Company, Event, Job
 from teky.domain.enums import AtsProvider
+from teky.network.search import BRAVE_URL
 from teky.services.ats_linking import JOB_WITH_SOURCES, AtsLinker
 from tests.ats.conftest import fixture, taleo_page
 
@@ -306,3 +308,136 @@ async def test_a_variant_without_one_alias_is_not_searched_on_another_board(
 
     assert lookup.payload is None
     assert not searched.called
+
+
+def unlinked_jobs(
+    name: str, count: int, *, days_ago: float = 1, checked_days_ago: float | None = None
+) -> list[Job]:
+    now = datetime.now(UTC)
+    company = Company(
+        name=name,
+        normalized_name=name.lower(),
+        ats_checked_at=None if checked_days_ago is None else now - timedelta(days=checked_days_ago),
+    )
+    return [
+        Job(
+            company=company,
+            title=f"Planner {n}",
+            apply_url=f"https://mail.example/alert/{name}/{n}",
+            dedupe_key=f"{name}-{n}",
+            created_at=now - timedelta(days=days_ago, minutes=n),
+            sources=[],
+        )
+        for n in range(count)
+    ]
+
+
+async def loaded(committed: async_sessionmaker[AsyncSession], name: str) -> list[Job]:
+    async with committed() as session:
+        return list(
+            await session.scalars(
+                select(Job)
+                .options(*JOB_WITH_SOURCES)
+                .where(Job.company.has(Company.name == name))
+                .order_by(Job.title)
+            )
+        )
+
+
+async def test_web_searches_go_to_the_company_with_the_most_unlinked_jobs_first(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    brave = respx_mock.get(BRAVE_URL).respond(200, json={"web": {"results": []}})
+    respx_mock.route().respond(404)
+    async with committed() as session, session.begin():
+        session.add_all([*unlinked_jobs("Small Co", 1), *unlinked_jobs("Busy Co", 3)])
+    keyed = settings.model_copy(
+        update={"brave_api_key": SecretStr("brave"), "ats_web_searches_per_run": 1}
+    )
+    linker = AtsLinker(committed, http=http, settings=keyed)
+    small_job = (await loaded(committed, "Small Co"))[0]
+    busy_job = (await loaded(committed, "Busy Co"))[0]
+
+    await linker.plan_searches({small_job.company_id, busy_job.company_id}, datetime.now(UTC))
+    await linker.lookup(small_job)
+    await linker.lookup(busy_job)
+
+    assert brave.call_count == 1
+    assert "Busy Co" in brave.calls.last.request.url.params["q"]
+
+
+async def test_a_search_kept_for_others_goes_to_the_next_company_once_they_have_had_theirs(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    brave = respx_mock.get(BRAVE_URL).respond(200, json={"web": {"results": []}})
+    greenhouse = "https://boards-api.greenhouse.io/v1/boards"
+    respx_mock.get(f"{greenhouse}/acme").respond(200, json={"name": "Acme"})
+    listed = {
+        "id": 1000,
+        "title": "Planner 0",
+        "location": {"name": "Remote"},
+        "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/1000",
+        "content": "Plans things.",
+    }
+    respx_mock.get(f"{greenhouse}/acme/jobs").respond(200, json={"jobs": [listed]})
+    respx_mock.route().respond(404)
+    async with committed() as session, session.begin():
+        session.add_all(
+            [
+                *unlinked_jobs("Acme", 3),
+                *unlinked_jobs("Busy Co", 2),
+                *unlinked_jobs("Small Co", 1),
+            ]
+        )
+    keyed = settings.model_copy(
+        update={"brave_api_key": SecretStr("brave"), "ats_web_searches_per_run": 2}
+    )
+    linker = AtsLinker(committed, http=http, settings=keyed)
+    jobs = [(await loaded(committed, name))[0] for name in ("Acme", "Busy Co", "Small Co")]
+
+    await linker.plan_searches({j.company_id for j in jobs}, datetime.now(UTC))
+    assert "Small Co" not in {j.company.name for j in jobs if j.company_id in linker.search_first}
+    for job in jobs:
+        await linker.lookup(job)
+
+    # Acme's board turned up without a search, which leaves one for a company not planned.
+    queries = [c.request.url.params["q"] for c in brave.calls]
+    assert len(queries) == 2
+    assert "Busy Co" in queries[0]
+    assert "Small Co" in queries[1]
+
+
+@pytest.mark.parametrize(
+    ("days_ago", "keyed", "rechecked"), [(1, True, True), (5, True, False), (1, False, False)]
+)
+async def test_a_busy_company_is_rechecked_after_two_days_while_it_keeps_posting(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+    *,
+    days_ago: float,
+    keyed: bool,
+    rechecked: bool,
+) -> None:
+    respx_mock.get(BRAVE_URL).respond(200, json={"web": {"results": []}})
+    respx_mock.route().respond(404)
+    async with committed() as session, session.begin():
+        session.add_all(unlinked_jobs("Acme Co", 1, days_ago=days_ago, checked_days_ago=3))
+    # Without a key there's no search to recheck for.
+    key = SecretStr("brave") if keyed else None
+    linker = AtsLinker(
+        committed, http=http, settings=settings.model_copy(update={"brave_api_key": key})
+    )
+    job = (await loaded(committed, "Acme Co"))[0]
+
+    await linker.plan_searches({job.company_id}, datetime.now(UTC))
+    lookup = await linker.lookup(job)
+
+    assert (lookup.checked_at is not None) is rechecked

@@ -129,6 +129,8 @@ class Settings(BaseSettings):
 
     ats_match_threshold: float = 0.82
     ats_recheck_after_days: int = 7
+    # Only for the companies picked for this run's web searches, while they keep posting.
+    ats_busy_recheck_after_days: int = Field(2, ge=1)
     # Searches for a job's own title on the ATS sites, with the Brave key, when nothing else finds
     # its board. Capped per ingest run to stay inside the key's monthly quota.
     ats_web_searches_per_run: int = Field(10, ge=0)

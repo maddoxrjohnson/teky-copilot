@@ -335,13 +335,37 @@ class _Run:
         # Whichever run brought a job in, this pipeline isn't finished with it until it has a
         # score that took its description into account.
         async with self.sessionmaker() as session:
-            pending = list(
-                await session.scalars(
-                    select(Job.id)
+            rows = (
+                await session.execute(
+                    select(Job.id, func.coalesce(_users(), False))
                     .where(_unfinished())
                     .order_by(func.coalesce(_users(), False).desc(), Job.created_at, Job.id)
                 )
+            ).all()
+            # The same test _process makes before a lookup: a company planned for a web search
+            # that never gets a lookup would hold the search back from the others all run.
+            looked_up = {
+                job.id: job.company_id
+                for job in await session.scalars(
+                    select(Job)
+                    .options(*JOB_WITH_SOURCES)
+                    .where(
+                        _unfinished(),
+                        Job.ats_job_id.is_(None),
+                        or_(Job.fit_score.is_(None), relink_due()),
+                    )
+                )
+                if prefilter(self.prefs, job, internship=internship(job)) is None
+            }
+        await self.ats.plan_searches(set(looked_up.values()), datetime.now(UTC))
+        planned = set(self.ats.search_first)
+        # Right after what the user sent, so the deadline doesn't cut the run before them.
+        pending = [
+            job_id
+            for job_id, _ in sorted(
+                rows, key=lambda r: (not r[1], looked_up.get(r[0]) not in planned)
             )
+        ]
         for n, job_id in enumerate(pending):
             # A backlog left to run on would hit the worker's timeout before apply and the run
             # record, so what's left waits for the next run.
