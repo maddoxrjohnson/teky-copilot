@@ -5,7 +5,13 @@ from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from teky.domain.enums import JobSource
-from teky.domain.jobs import JobPosting, dedupe_key, normalize_company_name, normalize_text
+from teky.domain.jobs import (
+    JobPosting,
+    alias_of,
+    dedupe_key,
+    normalize_company_name,
+    normalize_text,
+)
 
 words = st.lists(
     st.text(alphabet=string.ascii_letters + string.digits, min_size=1, max_size=8),
@@ -89,6 +95,37 @@ def test_non_latin_titles_give_distinct_keys() -> None:
 )
 def test_company_suffixes_are_dropped_only_at_the_end(name: str, expected: str) -> None:
     assert normalize_company_name(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "candidates", "expected"),
+    [
+        ("Booz Allen Hamilton", ["Booz Allen"], "Booz Allen"),
+        ("Booz Allen", ["Booz Allen Hamilton"], "Booz Allen Hamilton"),
+        ("CACI International Inc", ["CACI"], "CACI"),
+        ("Capital One Careers", ["Capital One", "Capital Group"], "Capital One"),
+        ("Intermountain Health", ["Intermountain Healthcare"], None),
+        ("Adventist Health", ["Adventist HealthCare"], None),
+        ("Capital One", ["Capital"], None),
+        ("Delta", ["Delta Dental"], None),
+        ("University of California San Diego", ["University of California"], None),
+        ("Booz Allen Hamilton", ["Booz Allen", "Booz Allen Hamilton Inc"], None),
+        ("Booz Allen Hamilton", [], None),
+        ("Booz Allen Hamilton Inc", ["Booz Allen"], "Booz Allen"),
+        ("American Express Global Business Travel", ["American Express"], None),
+        ("Allen Institute for AI", ["Allen Institute"], None),
+        ("General Dynamics", ["General Dynamics Mission Systems"], None),
+        ("General Dynamics Information Technology", ["General Dynamics"], None),
+        ("Hewlett Packard", ["Hewlett Packard Enterprise"], None),
+        ("Penn State Health", ["Penn State"], None),
+        ("Baptist Health South Florida", ["Baptist Health"], None),
+        ("First National Bank", ["First National Bank of Omaha"], None),
+    ],
+)
+def test_alias_of_matches_only_unambiguous_variants(
+    name: str, candidates: list[str], expected: str | None
+) -> None:
+    assert alias_of(name, candidates) == expected
 
 
 @given(st.data(), words, words, words)

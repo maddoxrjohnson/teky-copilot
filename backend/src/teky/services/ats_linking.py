@@ -22,9 +22,9 @@ from teky.ats import (
 )
 from teky.ats.clients import SEARCHED, UNSUPPORTED, Visits
 from teky.config import Settings, secret_value
-from teky.db.models import Application, Job, JobSourceRecord
+from teky.db.models import Application, Company, Job, JobSourceRecord
 from teky.domain.enums import AtsProvider, DescriptionSource, EntityType, JobSource
-from teky.domain.jobs import JobPosting
+from teky.domain.jobs import JobPosting, alias_of
 from teky.http import RefusedHost
 from teky.network.search import result_urls
 from teky.services.events import record_event
@@ -78,6 +78,9 @@ class AtsLinker:
         # Per company, so its other jobs this run don't each search the web for its board.
         self.discovered: dict[uuid.UUID, Found | None] = {}
         self.web_searches_left = settings.ats_web_searches_per_run
+        # Companies with a known board, loaded on first use, to find a name variant's board.
+        self._boards_by_company: list[tuple[uuid.UUID, str, Found]] | None = None
+        self._known: dict[uuid.UUID, Found | None] = {}
 
     def _web_search(self) -> WebSearch | None:
         key = secret_value(self.settings.brave_api_key)
@@ -90,10 +93,36 @@ class AtsLinker:
 
         return search
 
+    async def known(self, company: Company) -> Found | None:
+        """The company's own board, or else that of the one company whose name is the same firm
+        ('Acme Careers' for 'Acme'). The variant row itself stays as it is."""
+        found = known_ats(company)
+        # A board of its own that Teky can't read still says where the company hires.
+        if found is not None or company.ats_provider is not None:
+            return found
+        if company.id not in self._known:
+            if self._boards_by_company is None:
+                async with self.sessionmaker() as session:
+                    rows = await session.scalars(
+                        select(Company).where(
+                            Company.ats_provider.is_not(None), Company.ats_slug.is_not(None)
+                        )
+                    )
+                    self._boards_by_company = [
+                        (c.id, c.name, board) for c in rows if (board := known_ats(c))
+                    ]
+            others = [
+                (name, board) for cid, name, board in self._boards_by_company if cid != company.id
+            ]
+            name = alias_of(company.name, (n for n, _ in others))
+            self._known[company.id] = next((b for n, b in others if n == name), None)
+        return self._known[company.id]
+
     async def lookup(self, job: Job) -> Lookup:
         lookup = Lookup()
         now = datetime.now(UTC)
         company = job.company
+        found = known_ats(company)
         if discovery_due(company, settings=self.settings, now=now):
             lookup.checked_at = now
             if company.id not in self.discovered:
@@ -110,8 +139,9 @@ class AtsLinker:
                     visits=self.visits,
                 )
             found = lookup.found = self.discovered[company.id]
-        else:
-            found = known_ats(company)
+        # A name variant's own discovery goes first: the alias is only a guess from the name.
+        if found is None:
+            found = await self.known(company)
         if found is None or found[0] in UNSUPPORTED:
             return lookup
         provider, slug = found

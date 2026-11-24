@@ -256,3 +256,26 @@ async def test_a_job_at_a_known_board_is_looked_up_before_one_needing_discovery(
 
     assert quiet.called
     assert (got.candidates, got.linked, got.skipped) == (2, 0, 1)
+
+
+async def test_a_job_at_a_name_variant_of_a_known_board_is_looked_up(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    respx_mock.get(API).respond(200, json=adzuna_page())
+    quiet = respx_mock.get(f"{GREENHOUSE}/quiet/jobs").respond(200, json={"jobs": []})
+    async with committed() as session, session.begin():
+        session.add(on_greenhouse("quiet"))
+        variant = Company(
+            name="Quiet Careers", normalized_name="quiet careers", ats_checked_at=datetime.now(UTC)
+        )
+        session.add(unfillable_job(variant, "Planner"))
+
+    got = await practice_ingest.ingest(
+        committed, http, FakeLLM(), with_key(settings), PREFS, now=datetime.now(UTC)
+    )
+
+    assert quiet.call_count == 1
+    assert got.candidates == 1

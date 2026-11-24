@@ -13,7 +13,7 @@ import structlog
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.ats import discovery_due, known_ats
+from teky.ats import discovery_due
 from teky.config import Settings, secret_value
 from teky.db.models import Event, Job
 from teky.domain.enums import EntityType
@@ -113,16 +113,18 @@ async def _link(
                 .order_by(Job.created_at, Job.id)
             )
         )
-    unfillable = [j for j in jobs if not fillable(j) and _needs_lookup(j, settings, now)]
+    linker = AtsLinker(sessionmaker, http=http, settings=settings)
+    unfillable = [
+        j for j in jobs if not fillable(j) and await _needs_lookup(j, linker, settings, now)
+    ]
     # Jobs at a company with a known board go first: one cached search per company and title.
     # Quinn-type jobs arrive last, so they take turns from the front or the cap starves them.
     turns: list[uuid.UUID] = []
     for known in (True, False):
-        group = [j for j in unfillable if (known_ats(j.company) is not None) is known]
+        group = [j for j in unfillable if (await linker.known(j.company) is not None) is known]
         quinn = [j.id for j in group if _quinn_type(j)]
         rest = [j.id for j in group if not _quinn_type(j)]
         turns += [i for i in chain.from_iterable(zip_longest(quinn, rest)) if i is not None]
-    linker = AtsLinker(sessionmaker, http=http, settings=settings)
     linked = looked_up = moot = 0
     for job_id in turns:
         if looked_up >= settings.practice_link_lookups_per_run:
@@ -132,8 +134,8 @@ async def _link(
                 job = await session.get_one(Job, job_id, options=JOB_WITH_SOURCES)
             # Discovery for an earlier job may have just ruled this company out, or its board
             # failed earlier this run and would only be skipped again, sending nothing.
-            found = known_ats(job.company)
-            if not _needs_lookup(job, settings, datetime.now(UTC)) or (
+            found = await linker.known(job.company)
+            if not await _needs_lookup(job, linker, settings, datetime.now(UTC)) or (
                 found is not None and linker.board_failed(found)
             ):
                 moot += 1
@@ -153,9 +155,9 @@ async def _link(
     return len(unfillable), linked, len(unfillable) - looked_up - moot
 
 
-def _needs_lookup(job: Job, settings: Settings, now: datetime) -> bool:
+async def _needs_lookup(job: Job, linker: AtsLinker, settings: Settings, now: datetime) -> bool:
     # Otherwise the lookup returns at once, having nothing to search.
-    return known_ats(job.company) is not None or discovery_due(
+    return await linker.known(job.company) is not None or discovery_due(
         job.company, settings=settings, now=now
     )
 

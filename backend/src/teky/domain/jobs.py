@@ -1,6 +1,7 @@
 import hashlib
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -11,6 +12,11 @@ from teky.domain.enums import AtsProvider, JobSource, Workplace
 _NON_WORD = re.compile(r"[\W_]+")
 _ACCENTS = re.compile("[\u0300-\u036f]")
 _COMPANY_SUFFIXES = frozenset({"inc", "llc", "ltd", "corp", "corporation", "co", "plc", "gmbh"})
+# Extra trailing words that name the same firm when matching a company to a known board.
+_MATCH_SUFFIXES = _COMPANY_SUFFIXES | {"careers", "jobs", "international", "intl", "company"}
+# Names that are the same firm but differ by more than a suffix. A shared first few words is not
+# enough: "General Dynamics" and "General Dynamics Information Technology" hire separately.
+_SAME_FIRM = {"booz allen hamilton": "booz allen"}
 
 # Anything shorter is an alert's teaser line, too little to score or tailor a resume against.
 DESCRIPTION_MIN_CHARS = 200
@@ -90,6 +96,22 @@ def normalize_company_name(name: str) -> str:
         words.pop()
     # A name made only of punctuation must not collide with every other such name on "".
     return " ".join(words) or name.strip().casefold()
+
+
+def company_match_key(name: str) -> str:
+    words = normalize_company_name(name).split()
+    while len(words) > 1 and words[-1] in _MATCH_SUFFIXES:
+        words.pop()
+    key = " ".join(words)
+    return _SAME_FIRM.get(key, key)
+
+
+def alias_of(name: str, candidates: Iterable[str]) -> str | None:
+    """The one candidate that is unambiguously the same firm as `name`, else None: when in
+    doubt, no match, since a wrong one would tie a job to another firm's listing."""
+    key = company_match_key(name)
+    found = [candidate for candidate in candidates if company_match_key(candidate) == key]
+    return found[0] if len(found) == 1 else None
 
 
 def dedupe_key(company: str, title: str, location: str | None) -> str:
