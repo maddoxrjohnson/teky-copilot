@@ -2116,7 +2116,7 @@ export interface components {
      * DescriptionSource
      * @enum {string}
      */
-    DescriptionSource: "ats" | "alert" | "pasted" | "extension";
+    DescriptionSource: "ats" | "alert" | "pasted" | "extension" | "snippet";
     /** DiscoverQueued */
     DiscoverQueued: {
       /**

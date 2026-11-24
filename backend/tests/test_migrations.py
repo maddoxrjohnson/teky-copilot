@@ -211,6 +211,91 @@ async def test_downgrade_closes_jobs_only_adzuna_links_to(settings: Settings) ->
         await drop_database(scratch)
 
 
+async def test_snippet_migration_marks_adzuna_snippets(settings: Settings) -> None:
+    url = make_url(str(settings.database_url))
+    scratch = url.set(database=f"{url.database}_migrations").render_as_string(hide_password=False)
+    config = alembic_config(scratch)
+    await recreate_database(scratch)
+    engine = create_engine(scratch)
+    snippet = "Build backend services in Python and ship small changes. " * 8
+    snippet = snippet[:480] + "…"
+    cases = {
+        "match": {},
+        "ats id": {"ats": True},
+        "greenhouse only": {"sources": ["greenhouse"]},
+        "has application": {"application": True},
+        "prefilter rejected": {"rejected": True},
+        "long": {"text": snippet[:-1] * 2 + "…"},
+        "no ellipsis": {"text": snippet[:-1] + "."},
+    }
+    try:
+        await asyncio.to_thread(command.upgrade, config, "0031")
+        async with engine.begin() as conn:
+            company = await conn.scalar(
+                text(
+                    "insert into companies (name, normalized_name) values ('Acme', 'acme') "
+                    "returning id"
+                )
+            )
+            for title, case in cases.items():
+                job = await conn.scalar(
+                    text(
+                        "insert into jobs (company_id, title, apply_url, dedupe_key, role_key, "
+                        "description, description_source, ats_provider, ats_job_id) "
+                        "values (:company, :title, 'https://example.com/x', :title, :title, "
+                        ":text, 'alert', :provider, :ats_id) returning id"
+                    ),
+                    {
+                        "company": company,
+                        "title": title,
+                        "text": case.get("text", snippet),
+                        "provider": "greenhouse" if case.get("ats") else None,
+                        "ats_id": "1" if case.get("ats") else None,
+                    },
+                )
+                for source in case.get("sources", ["adzuna"]):
+                    await conn.execute(
+                        text(
+                            "insert into job_sources (job_id, source, external_id, url) "
+                            "values (:job, :source, :title, 'https://example.com/x')"
+                        ),
+                        {"job": job, "source": source, "title": title},
+                    )
+                if case.get("application"):
+                    await conn.execute(
+                        text("insert into applications (job_id, channel) values (:job, 'ats')"),
+                        {"job": job},
+                    )
+                if case.get("rejected"):
+                    await conn.execute(
+                        text(
+                            "insert into events (entity_type, entity_id, kind, payload) values "
+                            "('job', :job, 'fit_scored', "
+                            '\'{"score": 0.0, "rejected": "title"}\')'
+                        ),
+                        {"job": job},
+                    )
+
+        await asyncio.to_thread(command.upgrade, config, "head")
+        async with engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text("select title, description_source, fit_provisional from jobs")
+                )
+            ).all()
+        assert {r.title: (r.description_source, r.fit_provisional) for r in rows} == {
+            title: ("snippet", True) if title == "match" else ("alert", False) for title in cases
+        }
+
+        await asyncio.to_thread(command.downgrade, config, "0031")
+        async with engine.connect() as conn:
+            sources = set(await conn.scalars(text("select description_source from jobs")))
+        assert sources == {"alert"}
+    finally:
+        await engine.dispose()
+        await drop_database(scratch)
+
+
 async def test_feeds_downgrade_closes_jobs_only_a_feed_links_to(settings: Settings) -> None:
     url = make_url(str(settings.database_url))
     scratch = url.set(database=f"{url.database}_migrations").render_as_string(hide_password=False)

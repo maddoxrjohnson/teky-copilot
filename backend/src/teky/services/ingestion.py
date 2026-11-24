@@ -19,7 +19,6 @@ from teky.db.models import Application, Event, Job, JobSourceRecord, holds_job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
 from teky.domain.enums import ApplicationChannel, DescriptionSource, EntityType
-from teky.domain.jobs import usable_description
 from teky.ingest.gmail import Mailbox
 from teky.ingest.service import ingest_alerts
 from teky.llm.base import LLM, LLMError, LLMUnavailable
@@ -486,7 +485,7 @@ class _Run:
     async def _score(self, job: Job, previous: float | None) -> None:
         # Alert emails carry no description, and Teky never opens the boards they link to, so
         # those jobs are scored on title, company and location until the user brings one.
-        provisional = not usable_description(job.description)
+        provisional = not job.has_description
         # The LLM call runs with no transaction open too; a failure leaves the job unscored for
         # the next run, while the ATS match above is already kept.
         try:

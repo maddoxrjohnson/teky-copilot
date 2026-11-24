@@ -23,6 +23,7 @@ from teky.services.descriptions import (
     recheck_waiting,
     repair_platform_applications,
     set_description,
+    waiting_for_description,
 )
 from teky.services.events import record_event
 from teky.services.workflow import transition_application
@@ -65,6 +66,26 @@ async def test_a_teaser_is_not_a_description(db: AsyncSession) -> None:
     job = await make_job(db)
     with pytest.raises(DescriptionTooShort):
         await set_description(db, job, "Apply now! " * 5 + " " * 300, DescriptionSource.PASTED)
+
+
+async def test_pasted_text_replaces_a_snippet(db: AsyncSession) -> None:
+    job = await make_job(db, fit_score=0.7, description=DESCRIPTION)
+    job.description_source = DescriptionSource.SNIPPET
+    job.fit_provisional = True
+    await db.flush()
+    assert await db.scalar(select(Job.id).where(Job.id == job.id, waiting_for_description()))
+
+    await set_description(
+        db, job, DESCRIPTION + " More.", DescriptionSource.PASTED, only_if_missing=True
+    )
+
+    assert (job.description, job.description_source) == (
+        DESCRIPTION + " More.",
+        DescriptionSource.PASTED,
+    )
+    assert (
+        await db.scalar(select(Job.id).where(Job.id == job.id, waiting_for_description())) is None
+    )
 
 
 async def test_a_job_with_an_application_keeps_its_description(db: AsyncSession) -> None:

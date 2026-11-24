@@ -12,7 +12,6 @@ from teky.config import Settings
 from teky.db.models import Application, Company, Event, Job, ResumeVersion
 from teky.domain.applications import TAILORABLE, ApplicationStatus, application_machine
 from teky.domain.enums import ApplicationChannel, EntityType, ResumeMode
-from teky.domain.jobs import usable_description
 from teky.domain.state import InvalidTransition
 from teky.llm.base import LLM, LLMError
 from teky.preferences import PreferencesError, load_preferences
@@ -66,7 +65,7 @@ async def tailor_application(
             raise InvalidTransition(app.status, ApplicationStatus.TAILORED)
         job = await session.get_one(Job, app.job_id)
         company = await session.get_one(Company, job.company_id)
-        if not usable_description(job.description):
+        if not job.has_description:
             # Ingestion only applies to described jobs, so this is one made by hand or from
             # before that. It isn't the user's problem to solve: it waits for a description.
             await _no_description(session, app, job)

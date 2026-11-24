@@ -107,7 +107,7 @@ async def upsert_job_from_source(session: AsyncSession, posting: JobPosting) -> 
         # A teaser from one alert gives way to the full text another source carries. A job left
         # provisional is rescored once it has it; any other score is a final rejection.
         better = job.description is None or usable_description(posting.description)
-        if posting.description and better and not usable_description(job.description):
+        if posting.description and better and not job.has_description:
             job.description = posting.description
             job.description_source = _source_of(posting)
         job.posted_at = job.posted_at or posting.posted_at
@@ -144,7 +144,12 @@ async def upsert_job_from_source(session: AsyncSession, posting: JobPosting) -> 
 
 
 def _source_of(posting: JobPosting) -> DescriptionSource:
-    return DescriptionSource.ATS if posting.ats_job_id else DescriptionSource.ALERT
+    if posting.ats_job_id:
+        return DescriptionSource.ATS
+    # Adzuna's API cuts every description to a teaser; other sources send what they have.
+    return (
+        DescriptionSource.SNIPPET if posting.source is JobSource.ADZUNA else DescriptionSource.ALERT
+    )
 
 
 async def _company_named(session: AsyncSession, normalized: str) -> Company | None:

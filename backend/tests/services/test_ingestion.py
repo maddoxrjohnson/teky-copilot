@@ -312,6 +312,48 @@ async def test_run_without_gmail_scores_pending_jobs(
     assert (mailbox.queries, mailbox.fetched) == ([], [])
 
 
+async def test_an_adzuna_snippet_is_scored_provisionally(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    teaser = ("Build and run backend services in Python, with tests and small releases. " * 7)[
+        :480
+    ] + "…"
+    async with committed() as session, session.begin():
+        await upsert_job_from_source(
+            session,
+            posting(
+                title="Software Engineer, Platform",
+                source=JobSource.ADZUNA,
+                external_id="az-1",
+                description=teaser,
+            ),
+        )
+    queue = FakeQueue()
+
+    report = await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=queue,
+        settings=settings,
+        master=master,
+        gmail=False,
+    )
+
+    assert report.counts.scored == 1
+    job = await job_titled(committed, "Software Engineer, Platform")
+    assert (job.description_source, job.fit_score, job.fit_provisional) == (
+        DescriptionSource.SNIPPET,
+        0.85,
+        True,
+    )
+    assert await applications(committed) == {}
+    assert queue.jobs == {}
+
+
 async def test_alerts_skipped_when_off(
     committed: async_sessionmaker[AsyncSession],
     http: httpx.AsyncClient,

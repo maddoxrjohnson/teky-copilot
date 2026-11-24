@@ -132,7 +132,9 @@ class Job(UUIDPrimaryKey, TimestampMixin, Base):
 
     @property
     def has_description(self) -> bool:
-        return usable_description(self.description)
+        return self.description_source is not DescriptionSource.SNIPPET and usable_description(
+            self.description
+        )
 
 
 class JobRating(UUIDPrimaryKey, TimestampMixin, Base):

@@ -39,7 +39,9 @@ def described() -> ColumnElement[bool]:
     # Trimmed the way usable_description trims, newlines and tabs too, or a padded short text
     # would count as described here and be rescored on every pass.
     trimmed = func.regexp_replace(Job.description, r"^\s+|\s+$", "", "g")
-    return func.coalesce(func.length(trimmed), 0) >= DESCRIPTION_MIN_CHARS
+    long_enough = func.coalesce(func.length(trimmed), 0) >= DESCRIPTION_MIN_CHARS
+    # is_distinct_from, because the source is NULL while a job has no description at all.
+    return and_(long_enough, Job.description_source.is_distinct_from(DescriptionSource.SNIPPET))
 
 
 def unapplied() -> ColumnElement[bool]:
@@ -76,7 +78,7 @@ async def set_description(
     if job.closed_at is not None:
         raise DescriptionRefused(f"job {job.id} is closed")
     # Checked under the lock: a send racing another, or an ATS link, may have filled it.
-    if only_if_missing and usable_description(job.description):
+    if only_if_missing and job.has_description:
         raise DescriptionRefused(f"job {job.id} already has a description")
     if job.description_source is DescriptionSource.ATS:
         raise DescriptionRefused(f"job {job.id} has the description its ATS listing gives")
@@ -129,7 +131,7 @@ async def shelve(
     await transition_application(
         session, app, ApplicationStatus.WITHDRAWN, reason=reason, actor=actor
     )
-    if job.fit_score is not None and not usable_description(job.description):
+    if job.fit_score is not None and not job.has_description:
         job.fit_provisional = True
     record_event(
         session,

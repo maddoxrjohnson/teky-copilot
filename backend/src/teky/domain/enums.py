@@ -27,6 +27,8 @@ class DescriptionSource(StrEnum):
     # Both come from the user: typed into the dashboard, or read off the listing they had open.
     PASTED = "pasted"
     EXTENSION = "extension"
+    # An aggregator's truncated teaser: kept for the scorer, but it never counts as described.
+    SNIPPET = "snippet"
 
 
 class AtsProvider(StrEnum):

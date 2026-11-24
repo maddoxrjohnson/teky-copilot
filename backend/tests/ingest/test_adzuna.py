@@ -422,6 +422,7 @@ async def test_an_unlinked_adzuna_job_is_scored_but_never_applied_to(
 
     _, job = await acme(committed)
     assert job.ats_job_id is None
-    assert (job.fit_score, job.fit_provisional) == (0.8, False)
+    # Adzuna gives a snippet, so the score stays provisional until the full text is fetched.
+    assert (job.fit_score, job.fit_provisional) == (0.8, True)
     async with committed() as session:
         assert (await session.scalars(select(Application))).all() == []

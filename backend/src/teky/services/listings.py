@@ -233,7 +233,7 @@ async def _from_board(
         await _hand_to_teky(session, application)
     if application is None:
         # Nothing to score or tailor against without it.
-        if not usable_description(job.description):
+        if not job.has_description:
             raise DescriptionTooShort
         _request(session, job, listing.url, listing.apply, page, pairing_id=pairing_id)
     return Sent(
@@ -266,7 +266,7 @@ async def _from_apply_page(
     if application is not None:
         # The company's own form, reached from a listing whose Apply hid its address.
         await _hand_to_teky(session, application)
-    elif usable_description(job.description):
+    elif job.has_description:
         _request(session, job, page, ApplyKind.EXTERNAL, page, pairing_id=pairing_id)
     return Sent(
         SendOutcome.LINKED,
@@ -366,7 +366,7 @@ def keep_board(company: Company, page: str, probed: Board | None) -> Found | Non
 async def _describe(
     session: AsyncSession, job: Job, text: str | None, extra: dict[str, Any]
 ) -> bool:
-    if not usable_description(text) or usable_description(job.description):
+    if not usable_description(text) or job.has_description:
         return False
     assert text is not None
     # set_description reloads the job under a lock, which would drop edits not yet flushed.

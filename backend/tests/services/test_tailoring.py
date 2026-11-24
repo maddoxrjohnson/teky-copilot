@@ -9,9 +9,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.profile import load_profile
 from teky.config import Settings
-from teky.db.models import Application, Notification, ResumeVersion
+from teky.db.models import Application, Job, Notification, ResumeVersion
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, ResumeMode, ReviewKind, ReviewStatus
+from teky.domain.enums import (
+    ApplicationChannel,
+    DescriptionSource,
+    ResumeMode,
+    ReviewKind,
+    ReviewStatus,
+)
 from teky.domain.state import InvalidTransition
 from teky.llm.base import LLMError
 from teky.llm.fake import FakeLLM
@@ -400,6 +406,20 @@ async def test_a_job_without_a_description_goes_back_to_waiting_for_one(
     assert job.fit_provisional
     [event] = [e for e in await events_for(harness.db, job.id) if e.kind == "needs_description"]
     assert event.payload["application_id"] == str(app.id)
+
+
+async def test_a_snippet_job_waits_for_a_description(harness: Harness) -> None:
+    app = await harness.application()
+    job = await harness.db.get_one(Job, app.job_id)
+    job.description_source, job.fit_score = DescriptionSource.SNIPPET, 0.8
+    await harness.db.flush()
+    llm = FakeLLM()
+
+    assert await harness.run(app, llm) is None
+    assert app.status is ApplicationStatus.WITHDRAWN
+    assert llm.calls == []
+    await harness.db.refresh(job)
+    assert job.fit_provisional
 
 
 @pytest.mark.parametrize(

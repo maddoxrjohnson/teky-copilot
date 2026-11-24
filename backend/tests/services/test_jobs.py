@@ -8,6 +8,7 @@ from teky.db.models import Application, Company, Event, Job, JobSourceRecord, ho
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import AtsProvider, DescriptionSource, JobSource
 from teky.domain.jobs import JobPosting
+from teky.services.descriptions import described
 from teky.services.jobs import _insert_job, find_job, upsert_company, upsert_job_from_source
 from tests.factories import DESCRIPTION, events_for, make_application, posting
 
@@ -258,6 +259,24 @@ async def test_a_full_description_replaces_an_earlier_teaser(db: AsyncSession) -
     # Never the other way round.
     await upsert_job_from_source(db, posting(description="Apply now."))
     assert again.description == DESCRIPTION
+
+
+async def test_an_adzuna_snippet_is_stored_as_a_snippet_and_not_described(
+    db: AsyncSession,
+) -> None:
+    teaser = ("You will build backend services in Python and ship small changes. " * 7)[:480] + "…"
+    job = await upsert_job_from_source(
+        db, posting(source=JobSource.ADZUNA, external_id="az-1", description=teaser)
+    )
+    assert (job.description, job.description_source) == (teaser, DescriptionSource.SNIPPET)
+    assert not job.has_description
+    assert await db.scalar(select(Job.id).where(Job.id == job.id, described())) is None
+
+    again = await upsert_job_from_source(db, posting(description=DESCRIPTION))
+    assert again.id == job.id
+    assert (again.description, again.description_source) == (DESCRIPTION, DescriptionSource.ALERT)
+    assert again.has_description
+    assert await db.scalar(select(Job.id).where(Job.id == job.id, described())) == job.id
 
 
 async def test_a_role_posted_again_after_closing_is_a_new_job(db: AsyncSession) -> None:

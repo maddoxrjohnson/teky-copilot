@@ -8039,7 +8039,7 @@
       },
       "DescriptionSource": {
         "type": "string",
-        "enum": ["ats", "alert", "pasted", "extension"],
+        "enum": ["ats", "alert", "pasted", "extension", "snippet"],
         "title": "DescriptionSource"
       },
       "DiscoverQueued": {
