@@ -1,6 +1,6 @@
 import contextlib
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import ClassVar, Protocol
 from urllib.parse import urlsplit
 
@@ -70,6 +70,10 @@ CODE_REQUESTED = "the site emailed a security code to enter before it takes the 
 
 class StepError(Exception):
     """The site wouldn't move on to the next step of its form."""
+
+
+# A mail sent a moment before the time it is looked up from still counts as that step's.
+INBOX_SLACK = timedelta(minutes=2)
 
 
 class EmailCheck(Schema):

@@ -13,7 +13,7 @@ import structlog
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
 
-from teky.apply.adapters.base import EmailCheck, FillError, StepError
+from teky.apply.adapters.base import INBOX_SLACK, EmailCheck, FillError, StepError
 from teky.apply.adapters.generic import GenericAdapter
 from teky.apply.adapters.workday_account import SIGN_IN_FAILED
 from teky.apply.browser import masked_screenshot, untraced
@@ -87,8 +87,8 @@ SIGN_IN_FORM = "sign in"
 # Long enough for a page between two others, which can show a spinner for seconds.
 _GONE_S = 8.0
 _FORM_S = 2.0
-# What services.security_codes.SLACK reads back before the time it is given.
-_INBOX_READ_BACK = timedelta(minutes=2, seconds=1)
+# One second past what the inbox reads back before the time it is given.
+_INBOX_READ_BACK = INBOX_SLACK + timedelta(seconds=1)
 _SPINNER = (
     '[data-automation-id*="oading" i]:visible, [role="progressbar"]:visible, '
     '[aria-busy="true"]:visible'
@@ -355,18 +355,17 @@ class WorkdaySignIn(GenericAdapter):
                 if not await page.locator(_CODE_BOX).count():
                     raise FillError("Workday shows no box for the emailed code")
                 await self._type(page, _CODE_BOX, proof)
-            # Once the proof may have reached Workday it is spent, even if the page then fails.
-            try:
-                if link:
-                    await self._goto(page, proof)
-                else:
-                    await self._press(page, f"{_AUTH} button[type=submit]")
-                await page.wait_for_load_state("load")
-                # The app sends the proof on only after the page has loaded; leaving first
-                # loses it.
-                with contextlib.suppress(PlaywrightError):
-                    await page.wait_for_load_state("networkidle", timeout=self.page_timeout_ms)
-            finally:
-                await self.accounts.link_opened(check.tenant)
+            # Once the proof may reach Workday it is spent, so note it before the page loads: a
+            # worker lost mid-load must not leave the link looking unopened.
+            await self.accounts.link_opened(check.tenant)
+            if link:
+                await self._goto(page, proof)
+            else:
+                await self._press(page, f"{_AUTH} button[type=submit]")
+            await page.wait_for_load_state("load")
+            # The app sends the proof on only after the page has loaded; leaving first
+            # loses it.
+            with contextlib.suppress(PlaywrightError):
+                await page.wait_for_load_state("networkidle", timeout=self.page_timeout_ms)
             # Signing in again also moves off the link's page, which has its token in the URL.
             await self.open(page, self._entry)

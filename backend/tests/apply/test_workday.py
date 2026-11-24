@@ -26,7 +26,7 @@ from teky.apply.adapters.workday_account import (
     VERIFY_EMAIL,
     VERIFY_EMAIL_SENT_HELP,
 )
-from teky.apply.adapters.workday_sign_in import ALREADY_THERE, WorkdaySignIn
+from teky.apply.adapters.workday_sign_in import _INBOX_READ_BACK, ALREADY_THERE, WorkdaySignIn
 from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers
 from teky.apply.browser import application_session, artifacts_for
 from teky.apply.form import FormField
@@ -996,6 +996,29 @@ async def test_an_emailed_link_whose_page_fails_to_load_still_counts_as_opened(
 
     assert tenant.ats.workday.mail
     assert (await _account(tenant)).link_opened_at is not None
+
+
+async def test_an_emailed_link_counts_as_opened_before_its_page_is_asked_for(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    goto = WorkdaySignIn._goto
+    seen: list[datetime | None] = []
+
+    async def reads_the_row_first(self: WorkdaySignIn, page: Page, url: str) -> Any:
+        if "/activate/" in url:
+            seen.append((await _account(tenant)).link_opened_at)
+        return await goto(self, page, url)
+
+    monkeypatch.setattr(WorkdaySignIn, "_goto", reads_the_row_first)
+    await tenant.prepare()
+
+    assert tenant.ats.workday.mail
+    assert seen
+    assert all(opened is not None for opened in seen)
+
+
+def test_the_spent_link_window_reads_past_the_inbox_slack() -> None:
+    assert _INBOX_READ_BACK > SLACK
 
 
 async def test_the_password_and_emailed_link_stay_out_of_the_trace(tenant: Tenant) -> None:

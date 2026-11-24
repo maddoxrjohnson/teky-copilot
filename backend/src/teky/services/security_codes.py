@@ -10,11 +10,12 @@ import asyncio
 import html
 import re
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime
 from urllib.parse import urlsplit
 
 import structlog
 
+from teky.apply.adapters.base import INBOX_SLACK
 from teky.domain.jobs import normalize_company_name
 from teky.ingest import senders
 from teky.ingest.gmail import Mailbox
@@ -26,7 +27,7 @@ log = structlog.get_logger()
 CODE = re.compile(r"\bcode\b[^:\n]{0,80}:\s*([A-Za-z0-9]{6,12})\b", re.IGNORECASE)
 _TAGS = re.compile(r"<[^>]+>")
 # A code sent a moment before the click's timestamp was taken is still this submit's.
-SLACK = timedelta(minutes=2)
+SLACK = INBOX_SLACK
 
 
 def code_query(company: str, since: datetime) -> str:
