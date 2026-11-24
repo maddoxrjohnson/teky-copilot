@@ -163,11 +163,10 @@ function JobCard({
 
         {job.description ? (
           <div
-            key={job.id}
             role="region"
             aria-label="Job description"
             tabIndex={0}
-            className="max-h-96 overflow-auto rounded-md border p-3 text-sm leading-relaxed whitespace-pre-line"
+            className="max-h-96 overflow-auto rounded-md border p-3 text-sm leading-relaxed break-words whitespace-pre-line"
           >
             {job.description}
           </div>

@@ -58,6 +58,15 @@ describe("RateJobs", () => {
     expect(box).toHaveClass("overflow-auto");
   });
 
+  it("wraps a long unbroken link in the description box", async () => {
+    const description = "Apply here: https://example.com/track?" + "a".repeat(400);
+    server.use(mockApi.get("/api/ratings/next", () => next({ job: makeRateJob({ description }) })));
+    renderWithProviders(<RateJobs />);
+
+    const box = await screen.findByRole("region", { name: "Job description" });
+    expect(box).toHaveClass("break-words");
+  });
+
   it("says when there is no description", async () => {
     server.use(
       mockApi.get("/api/ratings/next", () => next({ job: makeRateJob({ description: null }) })),
