@@ -196,6 +196,11 @@ async def test_list_jobs_described_only_needs_a_real_description(
     client: httpx.AsyncClient, db: AsyncSession
 ) -> None:
     await waiting_job(db, "Provisional", 0.9)
+    provisional_described = await make_job(
+        db, "ProvisionalDescribed", fit_score=0.9, description=DESCRIPTION
+    )
+    provisional_described.fit_provisional = True
+    await db.flush()
     await make_job(db, "Described", fit_score=0.9, description=DESCRIPTION)
     await make_job(db, "Unscored")
     await make_job(db, "Rejected", fit_score=0.0)
@@ -206,6 +211,7 @@ async def test_list_jobs_described_only_needs_a_real_description(
 
     assert {item["title"] for item in everything["items"]} == {
         "Provisional",
+        "ProvisionalDescribed",
         "Described",
         "Unscored",
         "Rejected",

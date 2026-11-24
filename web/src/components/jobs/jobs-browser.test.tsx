@@ -158,6 +158,17 @@ describe("JobsBrowser", () => {
     expect(jobs.last().has("described_only")).toBe(false);
   });
 
+  it("leaves Described only out of a direct needs-description load", async () => {
+    memoryRouter.reset("/jobs?view=needs_description&described=1");
+    const jobs = serveJobs(1);
+    renderWithProviders(<JobsBrowser />);
+    await screen.findByRole("link", { name: "Job 1" });
+
+    expect(screen.queryByRole("checkbox", { name: "Described only" })).not.toBeInTheDocument();
+    expect(jobs.last().get("needs_description")).toBe("true");
+    expect(jobs.last().has("described_only")).toBe(false);
+  });
+
   it("pages through results via the URL", async () => {
     const jobs = serveJobs(30);
     const { user } = renderWithProviders(<JobsBrowser />);
