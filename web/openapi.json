@@ -12845,7 +12845,7 @@
             "type": "string",
             "title": "Company Name"
           },
-          "description_excerpt": {
+          "description": {
             "anyOf": [
               {
                 "type": "string"
@@ -12854,7 +12854,7 @@
                 "type": "null"
               }
             ],
-            "title": "Description Excerpt"
+            "title": "Description"
           },
           "reasons": {
             "items": {
@@ -12890,7 +12890,7 @@
           "created_at",
           "platforms",
           "company_name",
-          "description_excerpt",
+          "description",
           "reasons",
           "red_flags"
         ],

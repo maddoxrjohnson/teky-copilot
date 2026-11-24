@@ -48,6 +48,26 @@ describe("RateJobs", () => {
     expect(screen.getByText("Rated 1 of 60")).toBeInTheDocument();
   });
 
+  it("shows the whole description in a scrollable box", async () => {
+    const description = "Intro. ".repeat(200) + "Duties: ship the API.";
+    server.use(mockApi.get("/api/ratings/next", () => next({ job: makeRateJob({ description }) })));
+    renderWithProviders(<RateJobs />);
+
+    const box = await screen.findByRole("region", { name: "Job description" });
+    expect(box).toHaveTextContent("Duties: ship the API.");
+    expect(box).toHaveClass("overflow-auto");
+  });
+
+  it("says when there is no description", async () => {
+    server.use(
+      mockApi.get("/api/ratings/next", () => next({ job: makeRateJob({ description: null }) })),
+    );
+    renderWithProviders(<RateJobs />);
+
+    expect(await screen.findByText("No description")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Job description" })).not.toBeInTheDocument();
+  });
+
   it("sends the typed reason with the No button", async () => {
     const a = makeRateJob({ title: "Alpha Engineer" });
     const puts: RatingIn[] = [];

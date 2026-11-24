@@ -161,9 +161,19 @@ function JobCard({
         <ReasonList title="Why it fits" items={job.reasons} />
         <ReasonList title="Red flags" items={job.red_flags} />
 
-        <p className="text-sm whitespace-pre-line">
-          {job.description_excerpt ?? <span className="text-muted-foreground">No description</span>}
-        </p>
+        {job.description ? (
+          <div
+            key={job.id}
+            role="region"
+            aria-label="Job description"
+            tabIndex={0}
+            className="max-h-96 overflow-auto rounded-md border p-3 text-sm leading-relaxed whitespace-pre-line"
+          >
+            {job.description}
+          </div>
+        ) : (
+          <p className="text-muted-foreground text-sm">No description</p>
+        )}
 
         <div className="flex gap-4 text-sm">
           <ExternalLink href={job.apply_url} className="underline underline-offset-4">

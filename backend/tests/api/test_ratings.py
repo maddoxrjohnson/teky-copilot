@@ -197,13 +197,29 @@ async def test_next_to_rate_carries_the_score_reasons(
     assert body["job"]["reasons"] == ["Matches the stack"]
     assert body["job"]["red_flags"] == ["On-site only"]
     assert body["job"]["company_name"] == "Acme"
-    assert len(body["job"]["description_excerpt"]) <= 600
+    assert body["job"]["description"] == "x" * 700
     assert body["target"] == 60
 
     bare = await make_job(db, "Other Role", fit_score=0.5)
     other = await _next(client, job.id)
     assert other["job"]["id"] == str(bare.id)
     assert (other["job"]["reasons"], other["job"]["red_flags"]) == ([], [])
+
+
+async def test_next_to_rate_sends_the_whole_description(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    text = "intro " * 50 + "the actual duties"
+    job = await make_job(db, "Platform Engineer", fit_score=0.9, description=text)
+    body = await _next(client)
+    assert body["job"]["description"] == text
+    assert body["job"]["description"].endswith("the actual duties")
+    assert "description_excerpt" not in body["job"]
+
+    blank = await make_job(db, "Blank Role", fit_score=0.8, description="   \n")
+    other = await _next(client, job.id)
+    assert other["job"]["id"] == str(blank.id)
+    assert other["job"]["description"] is None
 
 
 async def test_next_to_rate_stops_at_the_seed_size(

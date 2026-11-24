@@ -4065,8 +4065,8 @@ export interface components {
       platforms: components["schemas"]["JobSource"][];
       /** Company Name */
       company_name: string;
-      /** Description Excerpt */
-      description_excerpt: string | null;
+      /** Description */
+      description: string | null;
       /** Reasons */
       reasons: string[];
       /** Red Flags */

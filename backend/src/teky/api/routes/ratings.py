@@ -15,7 +15,6 @@ from teky.services import ratings
 
 router = APIRouter(tags=["ratings"])
 
-EXCERPT_CHARS = 600
 # The page sends every id it passed over; the oldest ones can come round again.
 SKIP_KEPT = 50
 
@@ -37,11 +36,11 @@ async def get_next_to_rate(
         return NextToRate(job=None, band=None, rated=rated, target=target)
     job, band = picked
     reasons, red_flags = await ratings.score_notes(session, job.id)
-    excerpt = (job.description or "")[:EXCERPT_CHARS] or None
+    description = job.description if job.description and job.description.strip() else None
     rate_job = RateJob(
         **JobOut.model_validate(job).model_dump(),
         company_name=job.company.name,
-        description_excerpt=excerpt,
+        description=description,
         reasons=reasons,
         red_flags=red_flags,
     )

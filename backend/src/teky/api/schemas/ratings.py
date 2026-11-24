@@ -24,7 +24,7 @@ class RatingOut(ORMModel):
 
 class RateJob(JobOut):
     company_name: str
-    description_excerpt: str | None
+    description: str | None
     reasons: list[str]
     red_flags: list[str]
 
