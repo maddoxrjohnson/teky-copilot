@@ -15,11 +15,12 @@ from teky.cli import demo_database_url, main, running_job_ids
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import Application, Job, JobSourceRecord
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, RatingSource, RatingVerdict
+from teky.domain.enums import ApplicationChannel, EntityType, RatingSource, RatingVerdict
 from teky.ingest.gmail import SCOPES, load_credentials
 from teky.ingest.tokens import TokenCipher, load_token, save_token
 from teky.services.ats_accounts import get_or_create, reveal_password
 from teky.services.descriptions import LEGACY_NO_DESCRIPTION
+from teky.services.events import record_event
 from teky.services.ratings import save_rating
 from teky.services.source_report import FILLABLE_ATS_NAMES
 from teky.services.workflow import transition_application
@@ -497,3 +498,49 @@ async def test_reprefilter_is_a_dry_run_until_applied(
     monkeypatch.setattr("sys.argv", ["teky", "reprefilter", "--apply"])
     await asyncio.to_thread(main)
     assert await stored() == 0.0
+
+
+@pytest.mark.db
+async def test_ratings_eval_examples_prints_the_disagreements(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        low = await make_job(session, "Low Yes Role", fit_score=0.1)
+        record_event(
+            session,
+            EntityType.JOB,
+            low.id,
+            "fit_scored",
+            {"score": 0.1, "reasons": ["Wrong stack"]},
+        )
+        high = await make_job(session, "High No Role", fit_score=0.9)
+        for job, verdict, reason in (
+            (low, RatingVerdict.YES, "Loved it"),
+            (high, RatingVerdict.NO, None),
+        ):
+            await save_rating(
+                session,
+                job.id,
+                verdict=verdict,
+                reason=reason,
+                source=RatingSource.MANUAL,
+                now=datetime.now(UTC),
+            )
+        low_id = low.id
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "ratings-eval", "--examples", "3"])
+
+    await asyncio.to_thread(main)
+
+    out = capsys.readouterr().out
+    yes_title, no_title = "rated yes, scored low", "rated no, scored high"
+    assert out.index("metric:") < out.index(yes_title) < out.index(no_title)
+    yes_part, no_part = out.split(no_title)
+    assert str(low_id) in yes_part
+    for expected in ("0.10", "Low Yes Role", "Acme", "reason: Loved it", "scored: Wrong stack"):
+        assert expected in yes_part
+    assert "High No Role" in no_part
+    assert "Low Yes Role" not in no_part

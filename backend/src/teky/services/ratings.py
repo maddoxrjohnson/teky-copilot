@@ -1,6 +1,6 @@
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
@@ -171,10 +171,23 @@ class BandEval:
 
 
 @dataclass(frozen=True)
+class RatingExample:
+    job: Job
+    rating: JobRating
+    score_reasons: list[str]
+
+    @property
+    def reason(self) -> str | None:
+        return self.rating.reason
+
+
+@dataclass(frozen=True)
 class RatingEval:
     bands: list[BandEval]
     sources: dict[RatingSource, int]
     metric: float | None
+    rated_yes_low: list[RatingExample] = field(default_factory=list)
+    rated_no_high: list[RatingExample] = field(default_factory=list)
 
 
 def concordance(rows: Sequence[tuple[RatingVerdict, float]]) -> float | None:
@@ -193,17 +206,40 @@ def concordance(rows: Sequence[tuple[RatingVerdict, float]]) -> float | None:
     return total / pairs if pairs else None
 
 
-async def rating_eval(session: AsyncSession, *, min_fit: float) -> RatingEval:
+def _eval_filter() -> tuple[ColumnElement[bool], ...]:
+    return (
+        Job.fit_score.is_not(None),
+        Job.fit_provisional.is_(False),
+        # Prefilter rejections are rules, not scorer output.
+        (Job.fit_score > 0) | ~_prefilter_rejected(),
+    )
+
+
+async def _disagreements(
+    session: AsyncSession, verdict: RatingVerdict, *, limit: int
+) -> list[RatingExample]:
+    """Rated jobs the scorer got most wrong: lowest scores for a yes, highest for a no."""
+    order = Job.fit_score.asc() if verdict == RatingVerdict.YES else Job.fit_score.desc()
+    result = await session.execute(
+        select(JobRating, Job)
+        .join(Job, Job.id == JobRating.job_id)
+        .where(JobRating.verdict == verdict, *_eval_filter())
+        .options(selectinload(Job.company))
+        .order_by(order, Job.id)
+        .limit(limit)
+    )
+    return [
+        RatingExample(job, rating, (await score_notes(session, job.id))[0])
+        for rating, job in result.all()
+    ]
+
+
+async def rating_eval(session: AsyncSession, *, min_fit: float, examples: int = 0) -> RatingEval:
     """How well the stored fit scores agree with the ratings. Read-only."""
     result = await session.execute(
         select(JobRating.verdict, JobRating.source, Job.fit_score)
         .join(Job, Job.id == JobRating.job_id)
-        .where(
-            Job.fit_score.is_not(None),
-            Job.fit_provisional.is_(False),
-            # Prefilter rejections are rules, not scorer output.
-            (Job.fit_score > 0) | ~_prefilter_rejected(),
-        )
+        .where(*_eval_filter())
     )
     rows = [(v, src, score) for v, src, score in result.all() if score is not None]
     bands = []
@@ -222,4 +258,13 @@ async def rating_eval(session: AsyncSession, *, min_fit: float) -> RatingEval:
             )
         )
     sources = {src: sum(1 for _, s, _ in rows if s == src) for src in RatingSource}
-    return RatingEval(bands, sources, concordance([(v, score) for v, _, score in rows]))
+    metric = concordance([(v, score) for v, _, score in rows])
+    if examples <= 0:
+        return RatingEval(bands, sources, metric)
+    return RatingEval(
+        bands,
+        sources,
+        metric,
+        await _disagreements(session, RatingVerdict.YES, limit=examples),
+        await _disagreements(session, RatingVerdict.NO, limit=examples),
+    )

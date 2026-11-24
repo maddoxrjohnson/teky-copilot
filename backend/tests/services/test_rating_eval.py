@@ -85,3 +85,64 @@ async def test_rating_eval_reports_each_band_and_source(db: AsyncSession) -> Non
     }
     # 8 pairs with differing verdicts; the score orders 5 of them like the verdicts.
     assert result.metric == 5 / 8
+
+
+@pytest.mark.db
+async def test_rating_eval_examples_list_the_worst_disagreements_first(db: AsyncSession) -> None:
+    for title, score, verdict in [
+        ("Low Yes", 0.1, YES),
+        ("Lower Yes", 0.05, YES),
+        ("High Yes", 0.9, YES),
+        ("High No", 0.95, NO),
+        ("Higher No", 0.99, NO),
+        ("Low No", 0.1, NO),
+        ("Middle Maybe", 0.5, MAYBE),
+    ]:
+        job = await make_job(db, title, fit_score=score)
+        await _rate(db, job.id, verdict)
+    zeroed = await make_job(db, "Prefilter Rejected", fit_score=0.0)
+    record_event(db, EntityType.JOB, zeroed.id, "fit_scored", {"score": 0.0, "rejected": "title"})
+    await db.flush()
+    await _rate(db, zeroed.id, YES)
+
+    result = await rating_eval(db, min_fit=0.6, examples=2)
+
+    assert [e.job.title for e in result.rated_yes_low] == ["Lower Yes", "Low Yes"]
+    assert [e.job.title for e in result.rated_no_high] == ["Higher No", "High No"]
+
+
+@pytest.mark.db
+async def test_rating_eval_examples_carry_the_rating_reason_and_score_reasons(
+    db: AsyncSession,
+) -> None:
+    job = await make_job(db, "Backend Engineer", fit_score=0.2)
+    record_event(
+        db, EntityType.JOB, job.id, "fit_scored", {"score": 0.2, "reasons": ["Stack mismatch"]}
+    )
+    await db.flush()
+    await save_rating(
+        db,
+        job.id,
+        verdict=YES,
+        reason="Great team",
+        source=RatingSource.MANUAL,
+        now=datetime.now(UTC),
+    )
+
+    result = await rating_eval(db, min_fit=0.6, examples=5)
+
+    (example,) = result.rated_yes_low
+    assert example.job.company.name == "Acme"
+    assert example.reason == "Great team"
+    assert example.score_reasons == ["Stack mismatch"]
+    assert result.rated_no_high == []
+
+
+@pytest.mark.db
+async def test_rating_eval_has_no_examples_by_default(db: AsyncSession) -> None:
+    job = await make_job(db, "Backend Engineer", fit_score=0.2)
+    await _rate(db, job.id, YES)
+
+    result = await rating_eval(db, min_fit=0.6)
+
+    assert result.rated_yes_low == result.rated_no_high == []

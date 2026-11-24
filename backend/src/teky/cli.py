@@ -47,7 +47,7 @@ from teky.services.busy import busy_reason
 from teky.services.demo import DemoRefused, seed_demo
 from teky.services.descriptions import repair_platform_applications
 from teky.services.ingestion import reprefilter
-from teky.services.ratings import rating_eval
+from teky.services.ratings import RatingExample, rating_eval
 from teky.services.scoring import rejection_kind
 from teky.services.sign_ins import SignInStore
 from teky.services.source_report import (
@@ -118,9 +118,15 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         help="zero the scored jobs the prefilter now rejects (a dry run unless --apply)",
     )
     reprefilter_cmd.add_argument("--apply", action="store_true", help="save the change")
-    sub.add_parser(
+    ratings_eval = sub.add_parser(
         "ratings-eval",
         help="compare the stored fit scores with your job ratings and print one agreement number",
+    )
+    ratings_eval.add_argument(
+        "--examples",
+        type=int,
+        default=0,
+        help="also list up to N jobs you rated yes but scored low, and rated no but scored high",
     )
     sub.add_parser(
         "busy",
@@ -166,7 +172,7 @@ def main() -> None:  # noqa: PLR0912, PLR0915
     elif args.command == "reprefilter":
         asyncio.run(_reprefilter(settings, args.apply))
     elif args.command == "ratings-eval":
-        asyncio.run(_ratings_eval(settings))
+        asyncio.run(_ratings_eval(settings, args.examples))
     elif args.command == "practice":
         steps = {
             "capture": lambda: _capture(settings, args.id),
@@ -498,12 +504,12 @@ async def _reprefilter(settings: Settings, apply: bool) -> None:
         sys.stdout.write("dry run: nothing saved; pass --apply to save\n")
 
 
-async def _ratings_eval(settings: Settings) -> None:
+async def _ratings_eval(settings: Settings, examples: int) -> None:
     min_fit = load_preferences(settings.preferences_path).min_fit_score
     engine = create_engine(str(settings.database_url))
     try:
         async with create_sessionmaker(engine)() as session:
-            result = await rating_eval(session, min_fit=min_fit)
+            result = await rating_eval(session, min_fit=min_fit, examples=examples)
     finally:
         await engine.dispose()
     lines: list[tuple[str, ...]] = [("band", "n", "yes", "maybe", "no", "agree")]
@@ -522,6 +528,25 @@ async def _ratings_eval(settings: Settings) -> None:
         else "n/a (need ratings with two different verdicts)"
     )
     sys.stdout.write(f"metric: {metric}\n")
+    for title, found in (
+        ("rated yes, scored low", result.rated_yes_low),
+        ("rated no, scored high", result.rated_no_high),
+    ):
+        if examples > 0:
+            sys.stdout.write(f"\n{title}\n")
+            sys.stdout.writelines(_rating_example_lines(example) for example in found)
+
+
+def _rating_example_lines(example: RatingExample) -> str:
+    job = example.job
+    flags = [f"fit {job.fit_score or 0:.2f}", "provisional" if job.fit_provisional else "final"]
+    head = f"{job.id}  {'  '.join(flags)}  {job.title} | {job.company.name} | {job.location or '-'}"
+    notes = []
+    if example.reason:
+        notes.append(f"reason: {' '.join(example.reason.split())}")
+    if example.score_reasons:
+        notes.append(f"scored: {'; '.join(example.score_reasons)[:160]}")
+    return head + "".join(f"\n    {note}" for note in notes) + "\n"
 
 
 async def running_job_ids(redis: ArqRedis) -> list[str]:
