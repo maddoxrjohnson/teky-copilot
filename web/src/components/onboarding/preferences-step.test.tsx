@@ -90,16 +90,29 @@ describe("what he's looking for", () => {
       {
         ...original,
         titles: ["Data Analyst"],
-        resume_mode: "as_is",
         discovery: {
           companies: ["Acme"],
           poll_boards: false,
-          alert_emails: false,
+          alert_emails: true,
           feeds: ["simplify_new_grad"],
           company_lists: [],
         },
       },
     ]);
+  });
+
+  it("keeps alert emails, resume mode and exclusions a saved search already has", async () => {
+    const original = makePreferences();
+    const puts = serve(original);
+    const { user, props } = renderStep();
+
+    const titles = await screen.findByRole("textbox", { name: "Job titles" });
+    await user.clear(titles);
+    await user.paste("Data Analyst");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    await vi.waitFor(() => expect(props.onNext).toHaveBeenCalled());
+    expect(puts).toEqual([{ ...original, titles: ["Data Analyst"] }]);
   });
 
   it("needs at least one title and never shows the alert-email switch", async () => {

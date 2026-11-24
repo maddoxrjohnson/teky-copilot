@@ -84,10 +84,15 @@ function PreferencesStepForm({
         titles: list,
         locations: toList(locations),
         remote_ok: remoteOk,
-        // Teky sends the uploaded PDF as it is and finds jobs without reading alert emails.
-        resume_mode: "as_is",
-        discovery: { ...base.discovery, alert_emails: false },
-        timezone: existing ? existing.timezone : browserZone(),
+        // Fresh start only: send the uploaded PDF as it is, find jobs without reading alert
+        // emails. A saved search keeps what it already chose.
+        ...(existing
+          ? {}
+          : {
+              resume_mode: "as_is" as const,
+              discovery: { ...base.discovery, alert_emails: false },
+              timezone: browserZone(),
+            }),
       },
       { onSuccess: onNext },
     );
