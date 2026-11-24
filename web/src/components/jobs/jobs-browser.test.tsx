@@ -135,14 +135,26 @@ describe("JobsBrowser", () => {
     expect(memoryRouter.searchParams.has("described")).toBe(false);
   });
 
-  it("leaves the toggle out of the needs-description view", async () => {
-    memoryRouter.reset("/jobs?view=needs_description&described=1");
-    const jobs = serveJobs(1);
-    renderWithProviders(<JobsBrowser />);
+  it("drops Described only when switching to the needs-description view", async () => {
+    memoryRouter.reset("/jobs?described=1");
+    const jobs = serveJobs(3);
+    const { user } = renderWithProviders(<JobsBrowser />);
     await screen.findByRole("link", { name: "Job 1" });
+    expect(screen.getByRole("checkbox", { name: "Described only" })).toBeChecked();
 
+    await user.click(screen.getByRole("combobox", { name: "Show" }));
+    await user.click(screen.getByRole("option", { name: "Needs description" }));
+
+    expect(memoryRouter.searchParams.has("described")).toBe(false);
     expect(screen.queryByRole("checkbox", { name: "Described only" })).not.toBeInTheDocument();
-    expect(jobs.last().get("needs_description")).toBe("true");
+    await waitFor(() => expect(jobs.last().get("needs_description")).toBe("true"));
+    expect(jobs.last().has("described_only")).toBe(false);
+
+    await user.click(screen.getByRole("combobox", { name: "Show" }));
+    await user.click(screen.getByRole("option", { name: "All jobs" }));
+
+    expect(await screen.findByRole("checkbox", { name: "Described only" })).not.toBeChecked();
+    await waitFor(() => expect(jobs.last().has("needs_description")).toBe(false));
     expect(jobs.last().has("described_only")).toBe(false);
   });
 

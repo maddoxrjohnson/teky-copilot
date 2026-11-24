@@ -171,7 +171,9 @@ export function JobsBrowser() {
         <FilterSelect
           label="Show"
           value={filters.view}
-          onValueChange={(value) => setParams({ view: value === "all" ? null : value, page: null })}
+          onValueChange={(value) =>
+            setParams({ view: value === "all" ? null : value, described: null, page: null })
+          }
           options={viewOptions}
         />
         {!waiting && (

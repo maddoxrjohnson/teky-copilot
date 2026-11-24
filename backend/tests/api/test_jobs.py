@@ -192,12 +192,14 @@ async def test_jobs_waiting_for_a_description_are_listed_by_provisional_score(
     assert {item["title"] for item in others["items"]} == {"Described", "Applied"}
 
 
-async def test_list_jobs_described_only_hides_provisional(
+async def test_list_jobs_described_only_needs_a_real_description(
     client: httpx.AsyncClient, db: AsyncSession
 ) -> None:
     await waiting_job(db, "Provisional", 0.9)
     await make_job(db, "Described", fit_score=0.9, description=DESCRIPTION)
     await make_job(db, "Unscored")
+    await make_job(db, "Rejected", fit_score=0.0)
+    await make_job(db, "UnscoredDescribed", description=DESCRIPTION)
 
     everything = (await client.get("/api/jobs")).json()
     described = (await client.get("/api/jobs", params={"described_only": "true"})).json()
@@ -206,8 +208,10 @@ async def test_list_jobs_described_only_hides_provisional(
         "Provisional",
         "Described",
         "Unscored",
+        "Rejected",
+        "UnscoredDescribed",
     }
-    assert {item["title"] for item in described["items"]} == {"Described", "Unscored"}
+    assert {item["title"] for item in described["items"]} == {"Described", "UnscoredDescribed"}
 
 
 async def test_a_pasted_description_is_stored_and_queues_a_rescore(

@@ -2,7 +2,7 @@ import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -22,6 +22,7 @@ from teky.db.models import Job
 from teky.domain.enums import DescriptionSource
 from teky.queue import enqueue_ingest_now, enqueue_rescore
 from teky.services.descriptions import (
+    described,
     recheck_waiting,
     rescore_open,
     set_description,
@@ -62,7 +63,7 @@ async def list_jobs(
         waiting = waiting_for_description()
         stmt = stmt.where(waiting if needs_description else ~waiting)
     if described_only:
-        stmt = stmt.where(Job.fit_provisional.is_(False))
+        stmt = stmt.where(and_(described(), Job.fit_provisional.is_(False)))
     if q:
         stmt = stmt.where(Job.title.icontains(q, autoescape=True))
     return await paginate(session, stmt, JobOut, limit, offset)
