@@ -1,11 +1,16 @@
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teky.db.models import Job
 from teky.domain.enums import EntityType, RatingSource, RatingVerdict
+from teky.llm.fake import FakeLLM
+from teky.preferences import Preferences
 from teky.services.events import record_event
 from teky.services.ratings import band_of, concordance, rating_eval, save_rating
+from teky.services.scoring import FitScore, score_fit
 from tests.factories import make_job
 
 YES, MAYBE, NO = RatingVerdict.YES, RatingVerdict.MAYBE, RatingVerdict.NO
@@ -146,3 +151,62 @@ async def test_rating_eval_has_no_examples_by_default(db: AsyncSession) -> None:
     result = await rating_eval(db, min_fit=0.6)
 
     assert result.rated_yes_low == result.rated_no_high == []
+
+
+@pytest.mark.db
+async def test_hours_and_date_caps_improve_rating_eval_in_every_band(db: AsyncSession) -> None:
+    prefs = Preferences(titles=["Software Engineer"], min_fit_score=0.6)
+    # title, the scorer's own reply, the verdict
+    rated = [
+        ("Part-time Analyst", FitScore(score=0.78, part_time=True), NO),
+        ("Evening Developer", FitScore(score=0.68, part_time=True), NO),
+        (
+            "Winter Term Intern",
+            FitScore(score=0.6, date_clash="term ends before they graduate"),
+            NO,
+        ),
+        ("Platform Engineer", FitScore(score=0.9), YES),
+        ("Backend Engineer", FitScore(score=0.72), YES),
+        ("Data Engineer", FitScore(score=0.66), MAYBE),
+        ("Support Engineer", FitScore(score=0.45), MAYBE),
+        ("Sales Engineer", FitScore(score=0.4), NO),
+        ("Field Engineer", FitScore(score=0.2), YES),
+    ]
+    raw: dict[str, float] = {}
+    capped: dict[str, float] = {}
+    for title, reply, verdict in rated:
+        job = await make_job(db, title)
+        fit = await score_fit(
+            FakeLLM({"FitScore": [reply]}),
+            "fast",
+            prefs=prefs,
+            candidate="",
+            job=job,
+            company="Initech",
+        )
+        raw[title], capped[title] = reply.score, fit.score
+        await _rate(db, job.id, verdict)
+    jobs = {job.title: job for job in (await db.scalars(select(Job))).all()}
+
+    async def evaluate(scores: dict[str, float]):
+        for title, score in scores.items():
+            jobs[title].fit_score = score
+        await db.flush()
+        return await rating_eval(db, min_fit=prefs.min_fit_score)
+
+    before = await evaluate(raw)
+    after = await evaluate(capped)
+
+    def summary(result) -> str:
+        bands = ", ".join(f"{row.band} n={row.n} agree={row.agree}" for row in result.bands)
+        return f"metric={result.metric:.3f}; {bands}"
+
+    print(f"ratings-eval before: {summary(before)}")
+    print(f"ratings-eval after:  {summary(after)}")
+    assert before.metric is not None
+    assert after.metric is not None
+    assert after.metric > before.metric
+    before_agree = {row.band: row.agree for row in before.bands}
+    for row in after.bands:
+        assert row.agree is not None
+        assert before_agree[row.band] is None or row.agree >= before_agree[row.band]

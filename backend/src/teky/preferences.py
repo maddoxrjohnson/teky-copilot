@@ -85,6 +85,8 @@ class Preferences(Schema):
     locations: list[str] = []
     remote_ok: bool = True
     travel_ok: bool | None = None
+    # Off by default: most searches want full-time, and the scorer caps part-time roles.
+    part_time_ok: bool = False
     min_fit_score: float = Field(0.6, ge=0.0, le=1.0)
     daily_caps: DailyCaps = DailyCaps()
     outreach: Outreach = Outreach()

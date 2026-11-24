@@ -3554,6 +3554,11 @@ export interface components {
       /** Travel Ok */
       travel_ok?: boolean | null;
       /**
+       * Part Time Ok
+       * @default false
+       */
+      part_time_ok: boolean;
+      /**
        * Min Fit Score
        * @default 0.6
        */

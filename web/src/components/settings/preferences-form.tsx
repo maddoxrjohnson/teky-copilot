@@ -17,6 +17,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   excluded_keywords: { title: [], anywhere: [] },
   locations: [],
   remote_ok: true,
+  part_time_ok: false,
   min_fit_score: 0.6,
   daily_caps: { applications_per_day: 10, outreach_per_day: 5 },
   outreach: {

@@ -390,6 +390,7 @@ export function makePreferences(overrides: Partial<Preferences> = {}): Preferenc
     excluded_keywords: { title: ["senior", "staff"], anywhere: ["security clearance"] },
     locations: ["New York, NY"],
     remote_ok: true,
+    part_time_ok: false,
     min_fit_score: 0.6,
     daily_caps: { applications_per_day: 10, outreach_per_day: 5 },
     outreach: {

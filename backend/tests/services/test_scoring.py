@@ -562,3 +562,86 @@ async def test_a_title_cannot_close_the_untrusted_block() -> None:
 )
 def test_rejection_kind_groups_by_rule(reason: str, kind: str) -> None:
     assert rejection_kind(reason) == kind
+
+
+async def _fit(reply: FitScore, prefs: Preferences = PREFS) -> FitScore:
+    llm = FakeLLM({"FitScore": [reply]})
+    return await score_fit(
+        llm, "fast", prefs=prefs, candidate="", job=job(description="Java."), company="Initech"
+    )
+
+
+async def test_a_part_time_role_is_capped_below_min_fit() -> None:
+    fit = await _fit(FitScore(score=0.78, reasons=["java"], part_time=True))
+
+    assert fit.score < PREFS.min_fit_score / 2
+    assert any("part-time" in flag for flag in fit.red_flags)
+    assert fit.uncapped == 0.78
+
+
+async def test_part_time_ok_keeps_the_score() -> None:
+    prefs = PREFS.model_copy(update={"part_time_ok": True})
+
+    fit = await _fit(FitScore(score=0.78, part_time=True), prefs)
+
+    assert fit.score == 0.78
+    assert fit.red_flags == []
+    assert fit.uncapped is None
+
+
+async def test_a_graduation_date_clash_is_capped() -> None:
+    clash = "term runs January to April, before they graduate"
+    fit = await _fit(
+        FitScore(score=0.6, date_clash=clash), PREFS.model_copy(update={"part_time_ok": True})
+    )
+
+    assert fit.score < PREFS.min_fit_score / 2
+    assert clash in fit.red_flags
+    assert fit.uncapped == 0.6
+
+
+@pytest.mark.parametrize(
+    "reply", ["none", "N/A", "no", "None.", " n/a ", "No clash", "not applicable", "-"]
+)
+async def test_a_no_clash_reply_is_not_a_clash(reply: str) -> None:
+    fit = await _fit(FitScore(score=0.78, date_clash=reply))
+
+    assert (fit.score, fit.red_flags, fit.uncapped) == (0.78, [], None)
+
+
+async def test_a_null_date_clash_is_no_clash() -> None:
+    llm = FakeLLM({"FitScore": [{"score": 0.78, "date_clash": None}]})
+
+    fit = await score_fit(
+        llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="Initech"
+    )
+
+    assert (fit.score, fit.red_flags, fit.uncapped) == (0.78, [], None)
+
+
+async def test_an_unflagged_job_keeps_its_score() -> None:
+    fit = await _fit(FitScore(score=0.3, reasons=["java"]))
+
+    assert (fit.score, fit.uncapped, fit.red_flags) == (0.3, None, [])
+
+
+async def test_a_cap_never_raises_a_score_that_is_already_lower() -> None:
+    fit = await _fit(FitScore(score=0.05, part_time=True))
+
+    assert fit.score == 0.05
+
+
+async def test_the_scorer_is_told_about_hours_and_graduation_dates() -> None:
+    llm = FakeLLM({"FitScore": [FitScore(score=0.5), FitScore(score=0.5)]})
+    for part_time_ok in (False, True):
+        prefs = PREFS.model_copy(update={"part_time_ok": part_time_ok})
+        await score_fit(
+            llm, "fast", prefs=prefs, candidate="", job=job(description="Java."), company="X"
+        )
+
+    strict, lenient = llm.calls
+    assert "Hours: full-time only" in strict.system
+    assert "Hours: full-time or part-time" in lenient.system
+    assert "part_time" in strict.system
+    assert "date_clash" in strict.system
+    assert '"Graduates" in CANDIDATE is when they finish school' in strict.system

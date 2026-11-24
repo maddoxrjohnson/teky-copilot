@@ -1,7 +1,7 @@
 import re
 from datetime import UTC, date, datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from teky.apply.profile import Profile
 from teky.ats.resolver import countries, location_agreement
@@ -16,6 +16,9 @@ MAX_DESCRIPTION_CHARS = 8_000
 # location_agreement gives 0.7 when one side is unknown or too coarse to compare. Those pass,
 # so the scorer can weigh them; a definite clash (another city or state) doesn't.
 LOCATION_PASS = 0.7
+# A job the posting rules out (part-time hours, a date they can't meet) is scored at min_fit
+# over this, which is under the middle band's lower edge of min_fit / 2.
+RULED_OUT_DIVISOR = 4
 
 SYSTEM = """\
 You judge how well a job posting fits one candidate's job search.
@@ -29,6 +32,12 @@ have.
 reasons: the few facts that decided the score. red_flags: anything that would make applying a \
 waste of time, such as required years of experience, an unpaid role or a location they can't \
 work from. Judge only from what the posting says; leave red_flags empty if none.
+
+part_time: true only if the posting says the role is part-time. date_clash: when the posting \
+names a graduation window, a class year or work dates that the candidate's graduation date can't \
+meet, say which in a few words (for example a window that starts after they graduate, or a term \
+outside summer that falls before they finish school); otherwise leave it empty. Judge both only \
+from the posting. "Graduates" in CANDIDATE is when they finish school.
 
 How to read the candidate:
 - A skill they list is one they know well. One they used in a job counts for more, but never treat \
@@ -62,10 +71,28 @@ INTERNSHIP_NOTE = (
 )
 
 
+_NO_CLASH = {"", "none", "n/a", "na", "no", "no clash", "null", "false", "not applicable", "-"}
+
+
 class FitScore(BaseModel):
     score: float = Field(ge=0.0, le=1.0)
     reasons: list[str] = []
     red_flags: list[str] = []
+    part_time: bool = False
+    date_clash: str = ""
+    # The model's own score when a rule above capped it.
+    uncapped: float | None = None
+
+    # The model sometimes writes "none" or null instead of leaving date_clash empty.
+    @field_validator("date_clash", mode="before")
+    @classmethod
+    def _clean_date_clash(cls, value: object) -> object:
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            return value
+        text = value.strip()
+        return "" if text.rstrip(".").strip().casefold() in _NO_CLASH else text
 
 
 def _mentions(text: str, keyword: str) -> bool:
@@ -151,7 +178,8 @@ def describe_preferences(prefs: Preferences) -> str:
         where = "Locations: any US location, on-site, hybrid or remote"
     else:
         where = "Locations: any US location, on-site or hybrid; remote not wanted"
-    lines = [f"Target titles: {', '.join(prefs.titles)}", where]
+    hours = "full-time or part-time" if prefs.part_time_ok else "full-time only"
+    lines = [f"Target titles: {', '.join(prefs.titles)}", where, f"Hours: {hours}"]
     if prefs.travel_ok is not None:
         lines.append("Travel: " + ("fine" if prefs.travel_ok else "not wanted"))
     if prefs.keywords:
@@ -309,7 +337,7 @@ async def score_fit(
     )
     if internship:
         posting = f"{posting}\n\n{INTERNSHIP_NOTE}"
-    return await llm.structured(
+    fit = await llm.structured(
         system=SYSTEM.format(
             preferences=describe_preferences(prefs),
             candidate=candidate,
@@ -319,4 +347,19 @@ async def score_fit(
         schema=FitScore,
         model=model,
         cache_system=True,
+    )
+    reasons = []
+    if fit.part_time and not prefs.part_time_ok:
+        reasons.append("part-time role")
+    if fit.date_clash:
+        reasons.append(fit.date_clash)
+    if not reasons:
+        return fit
+    capped = min(fit.score, prefs.min_fit_score / RULED_OUT_DIVISOR)
+    return fit.model_copy(
+        update={
+            "score": capped,
+            "red_flags": [*fit.red_flags, *reasons],
+            "uncapped": fit.score if capped < fit.score else None,
+        }
     )
