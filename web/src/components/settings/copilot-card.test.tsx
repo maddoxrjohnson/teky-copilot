@@ -87,9 +87,9 @@ describe("CopilotCard", () => {
 
     const details = screen.getByText("How to install the extension").closest("details")!;
     expect(details).toHaveAttribute("open");
-    expect(screen.getByRole("link", { name: "Download the extension" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /Chrome Web Store/ })).toHaveAttribute(
       "href",
-      "/teky-copilot.zip",
+      "https://chromewebstore.google.com/detail/teky-copilot/ajhmepdlddpcmblfhkaehlehncpfcgpa",
     );
     expect(screen.getByRole("list", { name: "Install steps" })).toBeVisible();
   });
@@ -104,16 +104,16 @@ describe("CopilotCard", () => {
     expect(screen.getByRole("list", { name: "Install steps" })).not.toBeVisible();
   });
 
-  it("says to unzip into a folder that is kept, and how to update it", async () => {
+  it("says to add it from the store, remove a downloaded copy, and that Chrome updates it", async () => {
     server.use(mockApi.get("/api/copilot/pairings", () => []));
     renderWithProviders(<CopilotCard />);
     await screen.findByText("No browser is paired yet.");
 
     const steps = screen.getByRole("list", { name: "Install steps" });
-    expect(steps).toHaveTextContent("a folder you keep");
-    expect(screen.getByText(/To update later/)).toHaveTextContent(
-      "unzip the new download over that same folder",
-    );
+    expect(steps).toHaveTextContent("Add to Chrome");
+    expect(steps).toHaveTextContent("Remove");
+    expect(steps).not.toHaveTextContent("Load unpacked");
+    expect(screen.getByText(/updates it on its own/)).toBeInTheDocument();
   });
 
   it("shows each browser's extension version and says when one is behind", async () => {
@@ -138,12 +138,9 @@ describe("CopilotCard", () => {
       "A new version is available (0.10.0; this browser has 0.9.1).",
     );
     const update = within(row("Behind")).getByRole("list", { name: "Update steps" });
-    expect(update).toHaveTextContent("same folder");
-    expect(update).toHaveTextContent("reload");
-    expect(within(row("Behind")).getByRole("link", { name: /Download/ })).toHaveAttribute(
-      "href",
-      "http://localhost:3000/teky-copilot.zip",
-    );
+    expect(update).toHaveTextContent("Web Store");
+    expect(update).toHaveTextContent("Update");
+    expect(within(row("Behind")).queryByRole("link", { name: /Download/ })).not.toBeInTheDocument();
     // A build from before extensions reported a version had no fixed ID, so it pairs again.
     const old = row("Old build");
     expect(within(old).getByText(/A new version is available/)).toBeInTheDocument();

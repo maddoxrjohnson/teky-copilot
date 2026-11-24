@@ -49,16 +49,16 @@ describe("pairing the browser extension", () => {
     expect(screen.getByRole("button", { name: "Next" })).toBeVisible();
   });
 
-  it("links the extension download and says how to install it", async () => {
+  it("links the extension in the Chrome Web Store and says how to install it", async () => {
     renderStep(false);
-    const link = await screen.findByRole("link", { name: "Download the extension" });
-    expect(link).toHaveAttribute("href", "/teky-copilot.zip");
+    const link = await screen.findByRole("link", { name: /Chrome Web Store/ });
+    expect(link).toHaveAttribute(
+      "href",
+      "https://chromewebstore.google.com/detail/teky-copilot/ajhmepdlddpcmblfhkaehlehncpfcgpa",
+    );
     const steps = screen.getByRole("list", { name: "Install steps" });
-    expect(steps).toHaveTextContent("chrome://extensions");
-    expect(steps).toHaveTextContent("Developer mode");
-    expect(steps).toHaveTextContent("Load unpacked");
-    expect(steps).toHaveTextContent("a folder you keep");
-    expect(screen.getByText(/To update later/)).toHaveTextContent("same folder");
+    expect(steps).toHaveTextContent("Add to Chrome");
+    expect(steps).toHaveTextContent("Pair the extension");
   });
 
   it("can be skipped, or left to go back", async () => {

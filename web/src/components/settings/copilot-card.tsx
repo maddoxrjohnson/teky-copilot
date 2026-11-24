@@ -156,7 +156,7 @@ function PairingRow({
               above, then revoke this one.
             </p>
           )}
-          <UpdateExtension href={release.download_url} />
+          <UpdateExtension />
         </div>
       ) : null}
     </li>
