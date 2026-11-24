@@ -984,6 +984,17 @@ async def test_workday_does_not_keep_a_source_pill_over_his_own_answer(
     _not_kept(await _fill_covered_source(page, ats, by="human"))
 
 
+def _school_refused(filled: FieldFill) -> None:
+    assert not filled.ok
+    assert "no row is named" in (filled.error or "")
+
+
+async def _pill_count(page: Page) -> int:
+    return await page.locator(
+        "[data-automation-id=formField-school] [data-automation-id=selectedItem]"
+    ).count()
+
+
 _TAKE_LONE_MATCH_JS = """name => {
   const input = document.querySelector("#education-30--school");
   const field = document.querySelector("[data-automation-id=formField-school]");
@@ -998,10 +1009,14 @@ _TAKE_LONE_MATCH_JS = """name => {
           <li role="presentation" data-automation-id="menuItem" data-automation-selected="true">
             <div role="option" data-automation-id="selectedItem"
                  aria-label="${name}, press delete to clear value.">
+              <div data-automation-id="DELETE_charm" role="presentation" aria-hidden="true"
+                   style="display:inline-block;width:20px;height:20px;background:#999"></div>
               <p data-automation-id="promptOption" data-automation-label="${name}">${name}</p>
             </div>
           </li>
         </ul>`;
+      pill.querySelector("[data-automation-id=DELETE_charm]")
+        .addEventListener("click", () => pill.remove());
       input.parentElement.after(pill);
       input.value = "";
     }, 300);
@@ -1056,13 +1071,25 @@ async def test_workday_school_search_taking_a_different_school_is_not_accepted(
 
 
 @pytest.mark.browser
+async def test_workday_school_search_taking_a_different_school_is_taken_off(
+    page: Page, ats: MockATS
+) -> None:
+    filled = await _fill_school_the_search_takes_on_enter(
+        page, ats, "Ohio State University", exact_name=True
+    )
+    _school_refused(filled)
+    assert await _pill_count(page) == 0
+
+
+@pytest.mark.browser
 async def test_workday_school_search_taking_a_near_name_is_not_accepted(
     page: Page, ats: MockATS
 ) -> None:
     filled = await _fill_school_the_search_takes_on_enter(
         page, ats, "The Northfield State University", exact_name=True
     )
-    _not_kept(filled)
+    _school_refused(filled)
+    assert await _pill_count(page) == 0
 
 
 @pytest.mark.browser
@@ -1075,6 +1102,190 @@ async def test_workday_school_with_a_comma_the_search_takes_on_enter_counts_as_f
     )
     assert filled.ok, filled.error
     assert filled.actual == [school]
+
+
+# Workday's school search as one tenant's shows it: Enter opens a popup of the rows that contain the
+# typed text, or one "No Items." row; the popup ignores Escape and closes on a click outside it.
+# A pill's x removes it. With takeLone, a lone match becomes a pill on Enter and no popup opens.
+_SCHOOL_POPUP_JS = """({schools, takeLone, preloaded}) => {
+  const input = document.querySelector("#education-30--school");
+  const field = document.querySelector("[data-automation-id=formField-school]");
+  const close = () => document.querySelector("[data-automation-id=activeListContainer]")
+    ?.closest("[data-behavior-click-outside-close]")?.remove();
+  const count = () => {
+    const n = field.querySelectorAll("[data-automation-id=selectedItem]").length;
+    field.querySelector("[data-automation-id=promptAriaInstruction]")
+      .textContent = `${n} item${n === 1 ? "" : "s"} selected`;
+  };
+  const row = (name) => `
+    <div role="option" aria-label="${name}" data-automation-id="menuItem">
+      <div data-automation-id="promptOption" data-automation-label="${name}">${name}</div>
+    </div>`;
+  const take = (name) => {
+    const pill = document.createElement("div");
+    pill.innerHTML = `
+      <ul role="listbox" data-automation-id="selectedItemList" aria-label="items selected">
+        <li role="presentation" data-automation-id="menuItem" data-automation-selected="true">
+          <div role="option" data-automation-id="selectedItem"
+               aria-label="${name}, press delete to clear value.">
+            <div data-automation-id="DELETE_charm" role="presentation" aria-hidden="true"
+                 style="display:inline-block;width:20px;height:20px;background:#999"></div>
+            <p data-automation-id="promptOption" data-automation-label="${name}">${name}</p>
+          </div>
+        </li>
+      </ul>`;
+    pill.querySelector("[data-automation-id=DELETE_charm]").addEventListener("click", () => {
+      pill.remove();
+      count();
+    });
+    input.parentElement.after(pill);
+    input.value = "";
+    close();
+    count();
+  };
+  if (preloaded) take(preloaded);
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !input.value) return;
+    close();
+    const typed = input.value.toLowerCase();
+    const found = schools.filter((s) => s.toLowerCase().includes(typed));
+    if (takeLone && found.length === 1) {
+      setTimeout(() => take(found[0]), 100);
+      return;
+    }
+    const popup = document.createElement("div");
+    popup.setAttribute("data-behavior-click-outside-close", "topmost");
+    popup.setAttribute("data-popper-placement", "bottom");
+    popup.innerHTML = `<div role="listbox" data-automation-id="activeListContainer"
+      aria-label="Options Expanded">${(found.length ? found : ["No Items."]).map(row).join("")}
+      </div>`;
+    if (found.length) {
+      for (const el of popup.querySelectorAll("[role=option]")) {
+        el.addEventListener("click", () => take(el.getAttribute("aria-label")));
+      }
+    }
+    input.parentElement.after(popup);
+  });
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("[data-behavior-click-outside-close]")) close();
+  });
+}"""
+
+
+async def _fill_school_from_popup(
+    page: Page,
+    ats: MockATS,
+    schools: list[str],
+    answer: Answer,
+    *,
+    take_lone: bool = False,
+    preloaded: str | None = None,
+) -> tuple[FieldFill, str, int]:
+    await page.goto(ats.capture_pages("workday-school-lone-match")[0])
+    adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=2_000)
+    await page.evaluate(
+        _SCHOOL_POPUP_JS, {"schools": schools, "takeLone": take_lone, "preloaded": preloaded}
+    )
+    fields = await adapter.fields(page)
+    field = next(f for f in fields if f.key.endswith("#education-30--school"))
+    report = await adapter.fill(
+        page,
+        [answer.model_copy(update={"field_key": field.key})],
+        Documents(),
+        fields=fields,
+    )
+    filled = next(f for f in report.fields if f.field_key == field.key)
+    return (
+        filled,
+        await page.locator("#education-30--school").input_value(),
+        await page.locator("[data-automation-id=activeListContainer]").count(),
+    )
+
+
+def _school_answer(value: str, aliases: list[str] | None = None) -> Answer:
+    return Answer(
+        field_key="",
+        value=value,
+        source="profile",
+        confidence=0.95,
+        exact_name=True,
+        aliases=aliases or [],
+    )
+
+
+_FULL_NAME = "Northfield College and State University"
+
+
+@pytest.mark.browser
+async def test_workday_school_no_items_searches_the_start_and_takes_the_exact_row(
+    page: Page, ats: MockATS
+) -> None:
+    filled, shown, menus = await _fill_school_from_popup(
+        page,
+        ats,
+        ["Northfield College & State University", "Northfield College of Art"],
+        _school_answer(_FULL_NAME),
+    )
+    assert filled.ok, filled.error
+    assert filled.actual == ["Northfield College & State University"]
+    assert (shown, menus, await _pill_count(page)) == ("", 0, 1)
+
+
+@pytest.mark.browser
+async def test_workday_school_no_items_tries_an_other_name(page: Page, ats: MockATS) -> None:
+    filled, shown, menus = await _fill_school_from_popup(
+        page, ats, ["Northfield State"], _school_answer(_FULL_NAME, ["Northfield State"])
+    )
+    assert filled.ok, filled.error
+    assert filled.actual == ["Northfield State"]
+    assert (shown, menus, await _pill_count(page)) == ("", 0, 1)
+
+
+@pytest.mark.browser
+async def test_workday_school_lone_match_of_another_school_is_removed(
+    page: Page, ats: MockATS
+) -> None:
+    filled, shown, _ = await _fill_school_from_popup(
+        page, ats, ["Northfield College of Art"], _school_answer(_FULL_NAME), take_lone=True
+    )
+    _school_refused(filled)
+    assert (shown, await _pill_count(page)) == ("", 0)
+
+
+@pytest.mark.browser
+async def test_workday_school_wrong_pill_is_removed_before_searching(
+    page: Page, ats: MockATS
+) -> None:
+    filled, shown, menus = await _fill_school_from_popup(
+        page, ats, [_FULL_NAME], _school_answer(_FULL_NAME), preloaded="Ohio State University"
+    )
+    assert filled.ok, filled.error
+    assert filled.actual == [_FULL_NAME]
+    assert (shown, menus, await _pill_count(page)) == ("", 0, 1)
+
+
+@pytest.mark.browser
+async def test_workday_school_no_exact_row_leaves_the_field_empty(page: Page, ats: MockATS) -> None:
+    filled, shown, menus = await _fill_school_from_popup(
+        page,
+        ats,
+        ["Northfield College of Art", "Northfield College for the Deaf"],
+        _school_answer(_FULL_NAME),
+        preloaded="Ohio State University",
+    )
+    _school_refused(filled)
+    assert (shown, menus, await _pill_count(page)) == ("", 0, 0)
+
+
+@pytest.mark.browser
+async def test_workday_school_with_the_exact_pill_already_there_keeps_it(
+    page: Page, ats: MockATS
+) -> None:
+    filled, _, _ = await _fill_school_from_popup(
+        page, ats, [_FULL_NAME], _school_answer(_FULL_NAME), preloaded=_FULL_NAME
+    )
+    assert filled.ok, filled.error
+    assert (filled.actual, await _pill_count(page)) == ([_FULL_NAME], 1)
 
 
 _SCHOOL_SEARCH_JS = """rows => {

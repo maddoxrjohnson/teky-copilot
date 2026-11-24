@@ -34,7 +34,7 @@ from teky.apply.adapters.choices import (
     option_for,
     scrolled_to,
 )
-from teky.apply.adapters.generic import CLOSED_POSTING, _pick_place
+from teky.apply.adapters.generic import _NOTHING_FOUND, CLOSED_POSTING, _pick_place
 from teky.apply.adapters.waiting import appears, moved_on, until
 from teky.apply.adapters.workday_account import (
     ALREADY_APPLIED,
@@ -114,6 +114,9 @@ _DATE_WRAPPER = "[data-automation-id=dateInputWrapper]"
 _DATE_PARTS = "input[data-automation-id^=dateSection][data-automation-id$=-input]"
 
 # On Review the same footer button submits, so Next is only clicked when it says it goes on.
+# The text extract_fields.js reads for a chosen pill.
+_CHIP_LABEL_JS = "c => c.getAttribute('data-automation-label') || c.textContent"
+_AND_SPLIT = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
 _CONTINUE_TEXT = re.compile(r"next|continue|save (?:and|&) continue", re.IGNORECASE)
 _SUBMIT_TEXT = re.compile(r"\bsubmit\b", re.IGNORECASE)
 _REVIEW_TITLE = re.compile(r"\breview\b", re.IGNORECASE)
@@ -277,6 +280,17 @@ def _date_text(value: str, parts: Sequence[str]) -> str:
     if any(p is None for p in out):
         raise FillError(f"{value!r} has no day for Workday's day box")
     return "/".join(p for p in out if p)
+
+
+def _search_starts(names: Sequence[str]) -> list[str]:
+    """Each name cut before its "and" or "&", for a list that spells the rest another way.
+    Only to search with, never to pick by."""
+    starts = []
+    for name in names:
+        head = _AND_SPLIT.split(name.strip(), maxsplit=1)[0].strip()
+        if head != name.strip() and len(head.split()) >= 2:
+            starts.append(head)
+    return starts
 
 
 def _is_rule_pick(pill: str, saved: str) -> bool:
@@ -635,6 +649,8 @@ class WorkdayAdapter(WorkdaySignIn):
         current: str | list[str] | None,
         names: Sequence[str] = (),
     ) -> str:
+        if names:
+            return await self._pick_school(page, field, value, current, names)
         try:
             return await super()._search_and_pick(page, field, value, current, names)
         except FillError:
@@ -652,6 +668,88 @@ class WorkdayAdapter(WorkdaySignIn):
             ):
                 return clean(picks[0])
             raise
+
+    async def _pick_school(
+        self,
+        page: Page,
+        field: FormField,
+        value: str,
+        current: str | list[str] | None,
+        names: Sequence[str],
+    ) -> str:
+        """School search: the box ends up holding the school by one of its names, or nothing. A
+        search can come back "No Items." for a name the list spells another way, or Enter can
+        take a lone match that is another school, so every exit clears what isn't the school."""
+        value = value.rsplit(PATH, 1)[-1]
+        control = page.locator(field.key)
+        try:
+            pills = current if isinstance(current, list) else await self._pills(page, field)
+            if len(pills) == 1 and (kept := equal_option(pills, names)):
+                return kept
+            await self._drop_pills(page, field, names)
+            names_all = list(dict.fromkeys([value, *names]))
+            terms = list(dict.fromkeys([*names_all, *_search_starts(names_all)]))
+            for turn, term in enumerate(terms):
+                if turn:
+                    await self.pace()
+                try:
+                    options = await self._suggestions(page, control, term)
+                except FillError:
+                    # No list opened: Enter may have taken a lone match as a pill.
+                    pass
+                else:
+                    texts = [clean(t) for t in await options.all_inner_texts()]
+                    if not all(_NOTHING_FOUND.search(t) for t in texts):
+                        choice = equal_option(texts, names)
+                        if choice is not None:
+                            await options.nth(texts.index(choice)).click()
+                            await close_menus(page, self.settle_ms)
+                            return choice
+                        await close_menus(page, self.settle_ms)
+                        await control.fill("")
+                        continue
+                    # "No Items." can still come with a pill Enter took a moment later.
+                    await close_menus(page, self.settle_ms)
+                    await asyncio.sleep(self.settle_ms / 1000)
+                if kept := equal_option(await self._pills(page, field), names):
+                    return kept
+                await self._drop_pills(page, field, names)
+                await control.fill("")
+            raise FillError(f"no row is named {value!r}")
+        except Exception:
+            with contextlib.suppress(PlaywrightError, FillError):
+                await self._drop_pills(page, field, names)
+                await control.fill("")
+                await close_menus(page, self.settle_ms)
+            raise
+
+    async def _pills(self, page: Page, field: FormField) -> list[str]:
+        picks = (await self._current(page)).get(field.key)
+        return picks if isinstance(picks, list) else []
+
+    async def _drop_pills(self, page: Page, field: FormField, names: Sequence[str]) -> None:
+        """Take off every chosen school that isn't one of the names, as a person would with its
+        x. Workday keeps a wrong school on the form otherwise."""
+        chips = (
+            page.locator(field.key)
+            .locator("xpath=ancestor::*[starts-with(@data-automation-id, 'formField-')][1]")
+            .locator("[data-automation-id=selectedItem]")
+        )
+        for _ in range(await chips.count() + 1):
+            labels = [clean(await chip.evaluate(_CHIP_LABEL_JS)) for chip in await chips.all()]
+            wrong = next((i for i, t in enumerate(labels) if not equal_option([t], names)), None)
+            if wrong is None:
+                return
+            chip = chips.nth(wrong)
+            charm = chip.locator("[data-automation-id=DELETE_charm]")
+            if await charm.count():
+                await charm.click()
+            else:
+                await chip.focus()
+                await page.keyboard.press("Delete")
+            await asyncio.sleep(0.3)
+            await self.pace()
+        raise FillError("a school that isn't the right one could not be taken off")
 
     async def _pick_from_popup(
         self,
