@@ -723,6 +723,10 @@ ledger sources '{"ts": "2026-11-21T01:00:00Z", "action": "new", "item": "adzuna"
   '{"ts": "2026-11-21T02:00:00Z", "action": "new", "item": "jooble", "land": "started", "sha": "s6", "targets": [{"metric": "sources-report", "before": 2, "sha": "s6"}]}'
 routes '{}' sources recheck 'assert [t["sha"] for t in i["targets"]] == ["s6"], i'
 reset_lanes
+echo "lane-next: an S/C queue item that landed with no numbers to read gets no recheck"
+ledger scoring '{"ts": "2026-11-21T02:00:00Z", "action": "new", "item": "onboarding", "land": "started", "sha": "c9"}'
+routes '{}' access new
+reset_lanes
 echo "lane-next: a self-pick that changed nothing needs no recheck when a fix lands after it"
 ledger scoring '{"ts": "2026-11-21T02:00:00Z", "action": "fix-main", "item": "main:x", "land": "started", "main_run_id": "7"}'
 routes '{}' access new

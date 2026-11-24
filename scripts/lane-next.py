@@ -520,6 +520,10 @@ def recheck(c: Lanes) -> Entry | None:
                 continue
             why = "its change landed; read its numbers again"
             return out(lane, "recheck", why, recheck_ids=[], command=None, targets=ready)
+        if lane in SELF_PICK:
+            # S and C measure only through numbers recorded at land time; a change without any
+            # has nothing a recheck could read.
+            continue
         lines = pending_recheck(c.ledger[lane])
         if lines is None:
             continue
