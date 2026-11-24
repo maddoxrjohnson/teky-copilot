@@ -2091,6 +2091,44 @@ def test_one_choice_in_a_multi_select_matches_its_answer() -> None:
     assert not same_value(race, "White", [])
 
 
+@pytest.mark.parametrize(
+    ("expected", "shown"),
+    [
+        ("May 19, 2027", "05/19/2027"),
+        ("May 19, 2027", "5/19/2027"),
+        ("19 May 2027", "05/19/2027"),
+        ("May 19 2027", "2027-05-19"),
+        ("2027-05-19", "May 19, 2027"),
+        ("05/19/2027", "19 May 2027"),
+    ],
+)
+def test_a_date_box_that_reformats_the_date_still_matches(expected: str, shown: str) -> None:
+    start = FormField(key="#s", label="When can you start a new role?", kind="text")
+    assert same_value(start, expected, shown)
+
+
+@pytest.mark.parametrize(
+    ("expected", "shown"),
+    [
+        ("May 19, 2027", "05/20/2027"),
+        ("May 19, 2027", "05/19/2028"),
+        ("May 19, 2027", "06/19/2027"),
+        ("May 2027", "05/19/2027"),
+        ("May 19, 2027", "05/2027"),
+        ("05/2027", "May 2027"),
+        ("May 19, 2027", "19/05/2027"),
+        ("5/6/2027", "05/06/2027"),
+        ("05/06/2027", "06/05/2027"),
+        ("May 19, 2027", "soon"),
+        ("May 32, 2027", "05/32/2027"),
+        ("ASAP", "asap"),
+    ],
+)
+def test_a_different_or_partial_date_does_not_match(expected: str, shown: str) -> None:
+    start = FormField(key="#s", label="When can you start a new role?", kind="text")
+    assert not same_value(start, expected, shown)
+
+
 # Greenhouse's emailed-code step: the first submit asks for 8 characters, one box each, and the
 # resubmit with the right code goes through.
 EMAIL_CODE_FORM = """
@@ -2196,6 +2234,22 @@ async def test_a_phone_box_that_starts_at_the_dialing_code_keeps_it(page: Page) 
 
     assert report.ok, report.fields
     assert await page.locator("#p").input_value() == "+15405550187"
+
+
+@pytest.mark.browser
+async def test_a_date_box_that_reformats_what_is_typed_is_not_a_mismatch(page: Page) -> None:
+    await page.set_content(
+        "<label for=d>When can you start a new role?</label><input type=text id=d "
+        'oninput="const m = this.value.match(/^May (\\d+), (\\d+)$/); '
+        "if (m) this.value = '05/' + m[1].padStart(2, '0') + '/' + m[2]\">"
+    )
+    field = FormField(key="#d", label="When can you start a new role?", kind="text")
+    report = await GenericAdapter(pace=no_pause).fill(
+        page, [answer("#d", "May 19, 2027")], Documents(), fields=[field]
+    )
+
+    assert report.ok, report.fields
+    assert await page.locator("#d").input_value() == "05/19/2027"
 
 
 @pytest.mark.browser

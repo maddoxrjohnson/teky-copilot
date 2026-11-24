@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 from collections.abc import Sequence
+from datetime import date, datetime
 
 from playwright.async_api import Locator, Page
 
@@ -170,7 +171,41 @@ def _same_text(field: FormField, expected: str | list[str], actual: str | list[s
     if field.kind == "tel" and isinstance(expected, str) and isinstance(actual, str):
         # Phone boxes reformat what's typed into them: "(540) 555-0187" shows as "540 555 0187".
         return _DIGITS.sub("", expected) == _DIGITS.sub("", actual)
+    if isinstance(expected, str) and isinstance(actual, str) and expected != actual:
+        # Date boxes reformat what's typed too: "May 19, 2027" shows as "05/19/2027".
+        day = _calendar_date(expected)
+        return (
+            day is not None and not _day_or_month_first(expected) and day == _calendar_date(actual)
+        )
     return expected == actual
+
+
+# Numeric slash dates are read as US month/day; Teky fills US forms.
+_DATE_FORMATS = (
+    "%B %d, %Y",
+    "%B %d %Y",
+    "%d %B %Y",
+    "%b %d, %Y",
+    "%b %d %Y",
+    "%d %b %Y",
+    "%m/%d/%Y",
+    "%Y-%m-%d",
+)
+
+
+def _day_or_month_first(text: str) -> bool:
+    # "5/6/2027" could be read either way, so a box showing it back can't be trusted to agree.
+    parts = text.strip().split("/")
+    return len(parts) == 3 and parts[0] != parts[1] and int(parts[0]) <= 12 and int(parts[1]) <= 12
+
+
+def _calendar_date(text: str) -> date | None:
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(text.strip(), fmt).date()
+        except ValueError:
+            continue
+    return None
 
 
 def matching_lines(text: str, pattern: re.Pattern[str]) -> str | None:
