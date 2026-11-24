@@ -13,6 +13,7 @@ class HarnessAccountIn(BaseModel):
     email: str = Field(min_length=1, max_length=320)
     password: str = Field(min_length=1, max_length=256)
     verified_at: AwareDatetime | None = None
+    link_opened_at: AwareDatetime | None = None
     last_used_at: AwareDatetime | None = None
     # When the harness made it: the cutoff for its confirmation email.
     created_at: AwareDatetime | None = None
@@ -23,6 +24,7 @@ class HarnessAccountState(ORMModel):
     provider: AtsProvider
     email: str
     verified_at: datetime | None
+    link_opened_at: datetime | None
     last_used_at: datetime | None
     created_at: datetime
 

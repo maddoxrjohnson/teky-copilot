@@ -2512,6 +2512,8 @@ export interface components {
       password: string;
       /** Verified At */
       verified_at?: string | null;
+      /** Link Opened At */
+      link_opened_at?: string | null;
       /** Last Used At */
       last_used_at?: string | null;
       /** Created At */
@@ -2526,6 +2528,8 @@ export interface components {
       email: string;
       /** Verified At */
       verified_at: string | null;
+      /** Link Opened At */
+      link_opened_at: string | null;
       /** Last Used At */
       last_used_at: string | null;
       /**
@@ -2545,6 +2549,8 @@ export interface components {
       email: string;
       /** Verified At */
       verified_at: string | null;
+      /** Link Opened At */
+      link_opened_at: string | null;
       /** Last Used At */
       last_used_at: string | null;
       /**

@@ -8894,6 +8894,18 @@
             ],
             "title": "Verified At"
           },
+          "link_opened_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link Opened At"
+          },
           "last_used_at": {
             "anyOf": [
               {
@@ -8948,6 +8960,18 @@
             ],
             "title": "Verified At"
           },
+          "link_opened_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link Opened At"
+          },
           "last_used_at": {
             "anyOf": [
               {
@@ -8976,6 +9000,7 @@
           "provider",
           "email",
           "verified_at",
+          "link_opened_at",
           "last_used_at",
           "created_at",
           "password"
@@ -9007,6 +9032,18 @@
             ],
             "title": "Verified At"
           },
+          "link_opened_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link Opened At"
+          },
           "last_used_at": {
             "anyOf": [
               {
@@ -9026,7 +9063,15 @@
           }
         },
         "type": "object",
-        "required": ["tenant", "provider", "email", "verified_at", "last_used_at", "created_at"],
+        "required": [
+          "tenant",
+          "provider",
+          "email",
+          "verified_at",
+          "link_opened_at",
+          "last_used_at",
+          "created_at"
+        ],
         "title": "HarnessAccountState"
       },
       "HarnessSyncOut": {

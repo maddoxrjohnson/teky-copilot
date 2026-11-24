@@ -68,6 +68,7 @@ async def test_accounts_come_with_their_passwords(
         "email": "j@example.com",
         "password": password,
         "verified_at": "2026-11-01T09:00:00Z",
+        "link_opened_at": None,
         "last_used_at": "2026-11-01T09:00:00Z",
         "created_at": rows[TENANT]["created_at"],
     }
@@ -105,6 +106,25 @@ async def test_a_new_tenant_is_created(client: httpx.AsyncClient) -> None:
     assert row["email"] == "j@example.com"
     assert row["verified_at"] == "2026-11-01T09:00:00Z"
     assert row["last_used_at"] is None
+
+
+async def test_an_opened_link_is_carried_without_verifying(
+    client: httpx.AsyncClient, db: AsyncSession, cipher: TokenCipher
+) -> None:
+    password = await stored(db, cipher)
+
+    result = await push(
+        client, email="j@example.com", password=password, link_opened_at=EARLY.isoformat()
+    )
+    assert result["result"] == "updated"
+    later = await push(
+        client, email="j@example.com", password=password, link_opened_at=LATE.isoformat()
+    )
+    assert later["result"] == "updated"
+
+    row = (await accounts(client))[TENANT]
+    assert row["link_opened_at"] == "2026-11-10T09:00:00Z"
+    assert row["verified_at"] is None
 
 
 async def test_the_same_account_takes_the_later_times(

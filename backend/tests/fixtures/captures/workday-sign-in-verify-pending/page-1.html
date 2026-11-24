@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Software Engineer (Java) - Acme Corporation Careers</title>
+  </head>
+  <body>
+    <div data-automation-id="progressBar">
+      <div data-automation-id="progressBarActiveStep">Create Account/Sign In</div>
+      <div>My Information</div>
+      <div>My Experience</div>
+      <div>Application Questions 1 of 2</div>
+      <div>Application Questions 2 of 2</div>
+      <div>Review</div>
+    </div>
+    <div data-automation-id="signInContent">
+      <div>
+        <div>
+          <h3 id="authViewTitle">Sign In</h3>
+          <div data-automation-id="errorMessage" role="alert">
+            Verify your account before you sign in or request a verification email.
+          </div>
+          <div>
+            Still can't sign in? Be sure to check your spam folder, your account may need
+            verification
+          </div>
+          <button type="button" data-automation-id="resendAccountVerificationLink">
+            Resend Account Verification
+          </button>
+          <form data-automation-id="signInFormo">
+            <div data-automation-id="formField-email">
+              <label for="input-4"><span>Email Address<abbr aria-hidden="true">*</abbr></span></label>
+              <div><input type="text" data-automation-id="email" id="input-4" aria-required="true" autocomplete="email" value="" /></div>
+            </div>
+            <div data-automation-id="formField-password">
+              <label for="input-5"><span>Password<abbr aria-hidden="true">*</abbr></span></label>
+              <div><input type="password" data-automation-id="password" id="input-5" aria-required="true" autocomplete="current-password" value="" /></div>
+            </div>
+            <div data-automation-id="noCaptchaWrapper">
+              <div aria-label="Sign In" role="button" data-automation-id="click_filter"></div>
+              <button type="submit" data-automation-id="signInSubmitButton">Sign In</button>
+            </div>
+          </form>
+        </div>
+        <div>
+          Don't have an account yet?
+          <button data-automation-id="createAccountLink">Create Account</button>
+        </div>
+        <div><button data-automation-id="forgotPasswordLink">Forgot your password?</button></div>
+      </div>
+    </div>
+  </body>
+</html>

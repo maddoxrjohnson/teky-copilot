@@ -1207,6 +1207,40 @@ async def test_a_workday_page_that_says_it_does_not_exist_is_a_closed_posting_at
         assert took < 2
 
 
+_VERIFY_ERROR = """<div data-automation-id="errorMessage" role="alert">
+            Verify your account before you sign in or request a verification email.
+          </div>"""
+_VERIFY_ALERT = """<div data-automation-id="alertMessage" role="alert">
+      An email has been sent to you. Please verify your account.
+    </div>"""
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("alert", [None, "inside", "outside"])
+async def test_a_workday_sign_in_asking_for_verification_reads_as_verify(
+    page: Page, alert: str | None
+) -> None:
+    body = (CAPTURES / "workday-sign-in-verify-pending" / "page-1.html").read_text()
+    assert _VERIFY_ERROR in body
+    # Another tenant says it in an alertMessage instead, in or beside the sign-in box.
+    if alert == "inside":
+        body = body.replace(_VERIFY_ERROR, _VERIFY_ALERT)
+    elif alert == "outside":
+        body = body.replace(_VERIFY_ERROR, "").replace(
+            '<div data-automation-id="signInContent">',
+            f'{_VERIFY_ALERT}\n    <div data-automation-id="signInContent">',
+        )
+
+    async def shell(route: Route) -> None:
+        await route.fulfill(status=200, content_type="text/html", body=body)
+
+    await page.route("https://acme.wd5.myworkdayjobs.com/**", shell)
+    await page.goto("https://acme.wd5.myworkdayjobs.com/External/job/Remote/Engineer_R123")
+    adapter = WorkdayAdapter(page_timeout_ms=5_000)
+
+    assert await adapter._auth_answer(page) == "verify"
+
+
 @pytest.mark.browser
 @pytest.mark.parametrize("status", [404, 500])
 async def test_a_form_on_a_page_that_answers_an_error_is_not_blocked(

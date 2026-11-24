@@ -97,7 +97,15 @@ WATCH_COLUMNS = (
 )
 SOURCE_COLUMNS = ("source", "external_id", "url", "seen_at", "raw")
 EVENT_COLUMNS = ("kind", "payload", "created_at")
-ACCOUNT_COLUMNS = ("tenant", "provider", "email", "verified_at", "last_used_at", "created_at")
+ACCOUNT_COLUMNS = (
+    "tenant",
+    "provider",
+    "email",
+    "verified_at",
+    "link_opened_at",
+    "last_used_at",
+    "created_at",
+)
 
 
 class CarryOverError(Exception):
@@ -331,6 +339,7 @@ class Account:
     last_used_at: datetime | None
     created_at: datetime | None
     label: str
+    link_opened_at: datetime | None = None
 
 
 def read_key_file(path: Path) -> str:
@@ -825,11 +834,12 @@ def _merge_watchlist(bundles: Sequence[Bundle], report: Report) -> dict[str, dic
     return merged
 
 
-def _newness(account: Account) -> tuple[datetime, datetime, datetime]:
+def _newness(account: Account) -> tuple[datetime, datetime, datetime, datetime]:
     oldest = datetime.min.replace(tzinfo=UTC)
     return (
         account.last_used_at or oldest,
         account.verified_at or oldest,
+        account.link_opened_at or oldest,
         account.created_at or oldest,
     )
 
@@ -857,6 +867,9 @@ def _merge_accounts(accounts: Sequence[list[Account]], report: Report) -> list[A
                 password=kept.password,
                 verified_at=_earliest(a.verified_at for a in same),
                 last_used_at=max((a.last_used_at for a in same if a.last_used_at), default=None),
+                link_opened_at=max(
+                    (a.link_opened_at for a in same if a.link_opened_at), default=None
+                ),
                 created_at=_earliest(a.created_at for a in same),
                 label=kept.label,
             )
@@ -993,6 +1006,7 @@ async def apply_plan(
                 email=account.email,
                 encrypted_password=cipher.encrypt(account.password),
                 verified_at=account.verified_at,
+                link_opened_at=account.link_opened_at,
                 last_used_at=account.last_used_at,
                 created_at=account.created_at,
             )

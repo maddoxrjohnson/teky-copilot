@@ -41,6 +41,7 @@ class _Account(BaseModel):
     password: str
     verified_at: AwareDatetime | None
     last_used_at: AwareDatetime | None
+    link_opened_at: AwareDatetime | None = None
     created_at: AwareDatetime | None = None
 
 
@@ -189,6 +190,7 @@ async def push(
                 or_(
                     AtsAccount.created_at >= since - OVERLAP,
                     AtsAccount.verified_at >= since - OVERLAP,
+                    AtsAccount.link_opened_at >= since - OVERLAP,
                 )
             )
         accounts = list(await session.scalars(query))
@@ -199,6 +201,7 @@ async def push(
             email=account.email,
             password=cipher.decrypt(account.encrypted_password),
             verified_at=account.verified_at,
+            link_opened_at=account.link_opened_at,
             last_used_at=account.last_used_at,
             created_at=account.created_at,
         )

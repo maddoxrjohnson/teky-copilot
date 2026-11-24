@@ -112,6 +112,7 @@ async def account(
     email: str = "sam@example.com",
     verified: datetime | None = None,
     used: datetime | None = None,
+    link_opened: datetime | None = None,
     created: datetime = DAY,
 ) -> None:
     db.add(
@@ -122,6 +123,7 @@ async def account(
             encrypted_password=TokenCipher(settings).encrypt(password),
             verified_at=verified,
             last_used_at=used,
+            link_opened_at=link_opened,
             created_at=created,
         )
     )
@@ -511,6 +513,68 @@ async def test_accounts_keep_the_newest_and_merge_the_same_credentials(
         ("split.wd5.myworkdayjobs.com", "local", "sam@example.com")
     ]
     assert not any("-pw" in line for line in report.lines())
+
+
+async def test_carry_over_keeps_link_opened_at(
+    db: AsyncSession, keyed: Settings, tmp_path: Path
+) -> None:
+    opened = DAY + timedelta(2)
+    await account(db, keyed, "acme.wd1.myworkdayjobs.com", "pw-for-acme", link_opened=opened)
+    path = await export(db, keyed, tmp_path, "hosted")
+    await wipe(db)
+
+    await carry(db, keyed, path)
+
+    stored = await db.scalar(select(AtsAccount))
+    assert stored is not None
+    assert (stored.verified_at, stored.link_opened_at) == (None, opened)
+
+
+async def test_carry_over_merge_takes_the_latest_link_opened_at(
+    db: AsyncSession, keyed: Settings, tmp_path: Path
+) -> None:
+    await account(
+        db, keyed, "acme.wd1.myworkdayjobs.com", "shared-pw", link_opened=DAY + timedelta(4)
+    )
+    hosted = await export(db, keyed, tmp_path, "hosted")
+    await wipe(db)
+    await account(
+        db, keyed, "acme.wd1.myworkdayjobs.com", "shared-pw", link_opened=DAY + timedelta(1)
+    )
+    local = await export(db, keyed, tmp_path, "local")
+    await wipe(db)
+
+    await carry(db, keyed, hosted, local)
+
+    stored = await db.scalar(select(AtsAccount))
+    assert stored is not None
+    assert stored.link_opened_at == DAY + timedelta(4)
+
+
+async def test_carry_over_ranks_an_opened_link_as_newer(
+    db: AsyncSession, keyed: Settings, tmp_path: Path
+) -> None:
+    await account(
+        db, keyed, "acme.wd1.myworkdayjobs.com", "opened-pw", link_opened=DAY + timedelta(2)
+    )
+    hosted = await export(db, keyed, tmp_path, "hosted")
+    await wipe(db)
+    await account(
+        db,
+        keyed,
+        "acme.wd1.myworkdayjobs.com",
+        "bare-pw",
+        email="sam.other@example.com",
+        created=DAY + timedelta(5),
+    )
+    local = await export(db, keyed, tmp_path, "local")
+    await wipe(db)
+
+    await carry(db, keyed, hosted, local)
+
+    stored = await db.scalar(select(AtsAccount))
+    assert stored is not None
+    assert TokenCipher(keyed).decrypt(stored.encrypted_password) == "opened-pw"
 
 
 async def test_the_users_own_watch_choice_wins(

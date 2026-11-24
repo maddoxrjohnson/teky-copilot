@@ -5,7 +5,7 @@ import asyncio
 import contextlib
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -63,7 +63,12 @@ _APPLIED_WORDS = re.compile(
 _AUTH_TEXT_JS = """() => {
   const box = [...document.querySelectorAll("[data-automation-id=signInContent]")].find((el) =>
     el.checkVisibility());
-  return box ? box.innerText : null;
+  if (!box) return null;
+  // Some tenants put their alert beside the box instead of in it.
+  const alerts = [...document.querySelectorAll("[data-automation-id=alertMessage]")]
+    .filter((el) => !box.contains(el) && el.checkVisibility())
+    .map((el) => el.innerText);
+  return [box.innerText, ...alerts].join("\\n");
 }"""
 NO_ANSWER = "Workday gave no answer"
 # Workday never says an email already has an account: making it again just leads to a sign-in
@@ -82,6 +87,8 @@ SIGN_IN_FORM = "sign in"
 # Long enough for a page between two others, which can show a spinner for seconds.
 _GONE_S = 8.0
 _FORM_S = 2.0
+# What services.security_codes.SLACK reads back before the time it is given.
+_INBOX_READ_BACK = timedelta(minutes=2, seconds=1)
 _SPINNER = (
     '[data-automation-id*="oading" i]:visible, [role="progressbar"]:visible, '
     '[aria-busy="true"]:visible'
@@ -93,9 +100,10 @@ class Login:
     tenant: str
     email: str
     password: str = field(repr=False)
-    # Teky signed in with it before, or Workday confirmed its email: sign in, don't create.
+    # Teky signed in with it before, or opened its emailed link: sign in, don't create.
     known: bool
     created_at: datetime
+    link_opened_at: datetime | None = None
 
 
 class Accounts(Protocol):
@@ -103,7 +111,7 @@ class Accounts(Protocol):
 
     async def login(self, tenant: str) -> Login: ...
 
-    async def verified(self, tenant: str) -> None: ...
+    async def link_opened(self, tenant: str) -> None: ...
 
     async def used(self, tenant: str) -> None: ...
 
@@ -169,7 +177,13 @@ class WorkdaySignIn(GenericAdapter):
         if state == "in":
             await self.accounts.used(login.tenant)
         elif state == "verify":
-            self._waiting = EmailCheck(tenant=login.tenant, since=login.created_at)
+            # A link opened before is spent whatever Workday said, so only newer mail counts.
+            # The inbox reads back a little before `since`; start past that, or the spent
+            # link's own mail is found again.
+            since = login.created_at
+            if login.link_opened_at is not None:
+                since = max(since, login.link_opened_at + _INBOX_READ_BACK)
+            self._waiting = EmailCheck(tenant=login.tenant, since=since)
         elif state != "captcha":
             self._problem = f"{SIGN_IN_FAILED}: {state}"
         log.info("apply.workday_sign_in", tenant=login.tenant, state=state.split(":")[0])
@@ -330,22 +344,27 @@ class WorkdaySignIn(GenericAdapter):
         if check is None or self.accounts is None:
             raise FillError("Workday isn't waiting for an emailed link")
         async with untraced(page, proof):
-            if proof.startswith(("http://", "https://")):
+            link = proof.startswith(("http://", "https://"))
+            if link:
                 # Only a link back to the tenant's own site is followed.
                 if tenant_key(proof).split("/")[0] != check.tenant.split("/")[0]:
                     raise FillError("the emailed link doesn't go to the company's Workday site")
-                await self._goto(page, proof)
-                await page.wait_for_load_state("load")
             else:
-                box = page.locator(_CODE_BOX)
-                if not await box.count():
+                if not await page.locator(_CODE_BOX).count():
                     raise FillError("Workday shows no box for the emailed code")
                 await self._type(page, _CODE_BOX, proof)
-                await self._press(page, f"{_AUTH} button[type=submit]")
+            # Once the proof may have reached Workday it is spent, even if the page then fails.
+            try:
+                if link:
+                    await self._goto(page, proof)
+                else:
+                    await self._press(page, f"{_AUTH} button[type=submit]")
                 await page.wait_for_load_state("load")
-            # The app sends the proof on only after the page has loaded; leaving first loses it.
-            with contextlib.suppress(PlaywrightError):
-                await page.wait_for_load_state("networkidle", timeout=self.page_timeout_ms)
-            await self.accounts.verified(check.tenant)
+                # The app sends the proof on only after the page has loaded; leaving first
+                # loses it.
+                with contextlib.suppress(PlaywrightError):
+                    await page.wait_for_load_state("networkidle", timeout=self.page_timeout_ms)
+            finally:
+                await self.accounts.link_opened(check.tenant)
             # Signing in again also moves off the link's page, which has its token in the URL.
             await self.open(page, self._entry)

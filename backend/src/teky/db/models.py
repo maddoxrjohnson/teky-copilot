@@ -499,4 +499,7 @@ class AtsAccount(UUIDPrimaryKey, TimestampMixin, Base):
     encrypted_password: Mapped[bytes] = mapped_column(LargeBinary)
     # When the ATS accepted the email as confirmed, or first let Teky sign in.
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When Teky last opened an emailed link; the link may have been spent, so it proves nothing
+    # about verification, only that the account exists and which emails are already used up.
+    link_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -106,6 +106,7 @@ async def local(
     *,
     created: datetime,
     verified: datetime | None = None,
+    link_opened: datetime | None = None,
 ) -> None:
     async with committed() as session, session.begin():
         session.add(
@@ -115,6 +116,7 @@ async def local(
                 email="maddox@example.com",
                 encrypted_password=TokenCipher(harness).encrypt(password),
                 verified_at=verified,
+                link_opened_at=link_opened,
                 created_at=created,
             )
         )
@@ -189,6 +191,28 @@ async def test_a_push_sends_only_accounts_made_or_verified_since_the_last(
     assert sorted(p["tenant"] for p in hosted.posted) == ["new", "verified-later"]
     assert second.pushed == {"created": 1, "kept": 1}
     assert {p["password"] for p in hosted.posted} == {"pw2", "pw3"}
+
+
+async def test_push_sends_an_account_whose_link_was_opened_since(
+    committed: async_sessionmaker[AsyncSession], harness: Settings, hosted: Hosted
+) -> None:
+    old = NOW - timedelta(days=5)
+    await local(committed, harness, "opened-later", "pw1", created=old)
+    await local(committed, harness, "untouched", "pw2", created=old)
+    await sync(committed, harness, hosted, pulling=False)
+    hosted.posted.clear()
+
+    opened = datetime.now(UTC)
+    async with committed() as session, session.begin():
+        row = await session.scalar(select(AtsAccount).where(AtsAccount.tenant == "opened-later"))
+        assert row is not None
+        row.link_opened_at = opened
+    await sync(committed, harness, hosted, pulling=False)
+
+    [sent] = hosted.posted
+    assert sent["tenant"] == "opened-later"
+    assert sent["link_opened_at"] is not None
+    assert sent["verified_at"] is None
 
 
 async def test_a_push_conflict_is_kept_until_the_next_push(

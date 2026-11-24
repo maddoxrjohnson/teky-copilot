@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from playwright.async_api import Browser, Page
+from playwright.async_api import Error as PlaywrightError
 from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -19,8 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.apply.adapters import workday as workday_module
 from teky.apply.adapters.base import Pace
 from teky.apply.adapters.workday import WorkdayAdapter
-from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED
-from teky.apply.adapters.workday_sign_in import ALREADY_THERE
+from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
+from teky.apply.adapters.workday_sign_in import ALREADY_THERE, WorkdaySignIn
 from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers
 from teky.apply.browser import application_session, artifacts_for
 from teky.apply.form import FormField
@@ -35,6 +36,7 @@ from teky.resume.models import MasterResume
 from teky.services import applying
 from teky.services.applying import AnswerEdit, SubmitOutcome, Workspace, edit_answers, get_prepared
 from teky.services.ats_accounts import AccountStore, get_or_create, mark_used
+from teky.services.security_codes import SLACK
 from teky.services.workflow import resolve_review
 from tests.apply.mock_ats import LOCAL, LOCKED_OUT, MockATS
 from tests.factories import reviews_for
@@ -133,9 +135,13 @@ class Tenant:
         )
 
     async def inbox(self, tenant: str, since: datetime) -> str | None:
-        # The applicant's mailbox: the newest link the tenant sent.
+        # The applicant's mailbox: the newest link the tenant sent, read back as far as the
+        # real inbox does, a little before `since`.
         self.checked.append((tenant, since))
-        return self.ats.url(self.ats.workday.mail[-1][1]) if self.ats.workday.mail else None
+        mail = self.ats.workday.mail
+        if not mail or self.ats.workday.mail_sent[-1] < since - SLACK:
+            return None
+        return self.ats.url(mail[-1][1])
 
     async def prepare(self) -> None:
         llm = FakeLLM()
@@ -894,6 +900,77 @@ async def test_an_emailed_link_slow_to_verify_is_waited_for(tenant: Tenant) -> N
 
     assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
     assert tenant.ats.workday.accounts[EMAIL]["verified"]
+
+
+async def _account(tenant: Tenant) -> AtsAccount:
+    account = await tenant.db.scalar(select(AtsAccount))
+    assert account is not None
+    await tenant.db.refresh(account)
+    return account
+
+
+async def test_an_expired_emailed_link_is_not_taken_as_verified(tenant: Tenant) -> None:
+    tenant.ats.workday.expire_links = True
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    reason = tenant.app.failure_reason or ""
+    assert reason.startswith(VERIFY_EMAIL), reason
+    assert "Resend Account Verification" in reason
+    account = await _account(tenant)
+    assert account.verified_at is None
+    assert account.link_opened_at is not None
+
+
+async def test_a_later_run_after_an_opened_link_signs_in_without_creating_again(
+    tenant: Tenant,
+) -> None:
+    tenant.ats.workday.expire_links = True
+    await tenant.prepare()
+    opened = (await _account(tenant)).link_opened_at
+    assert opened is not None
+    tenant.checked.clear()
+
+    await tenant.prepare()
+
+    assert tenant.ats.workday.created == [EMAIL]
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    # Only an email newer than the spent link is looked for.
+    [(_, since)] = tenant.checked
+    assert since > opened
+
+
+async def test_a_spent_emailed_link_is_not_opened_twice(tenant: Tenant) -> None:
+    tenant.ats.workday.expire_links = True
+    await tenant.prepare()
+    [first] = tenant.ats.workday.mail
+    verifies = tenant.ats.workday.verify_calls
+    assert verifies == 1
+
+    await tenant.prepare()
+
+    assert tenant.ats.workday.mail == [first]
+    assert tenant.ats.workday.verify_calls == verifies
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert "Resend Account Verification" in (tenant.app.failure_reason or "")
+
+
+async def test_an_emailed_link_whose_page_fails_to_load_still_counts_as_opened(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    goto = WorkdaySignIn._goto
+
+    async def opens_then_fails(self: WorkdaySignIn, page: Page, url: str) -> Any:
+        response = await goto(self, page, url)
+        if "/activate/" in url:
+            raise PlaywrightError("Timeout 30000ms exceeded")
+        return response
+
+    monkeypatch.setattr(WorkdaySignIn, "_goto", opens_then_fails)
+    await tenant.prepare()
+
+    assert tenant.ats.workday.mail
+    assert (await _account(tenant)).link_opened_at is not None
 
 
 async def test_the_password_and_emailed_link_stay_out_of_the_trace(tenant: Tenant) -> None:

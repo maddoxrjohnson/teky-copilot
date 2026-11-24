@@ -44,6 +44,7 @@ async def get_accounts(
                 email=a.email,
                 password=cipher.decrypt(a.encrypted_password),
                 verified_at=a.verified_at,
+                link_opened_at=a.link_opened_at,
                 last_used_at=a.last_used_at,
                 created_at=a.created_at,
             )

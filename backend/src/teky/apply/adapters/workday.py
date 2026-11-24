@@ -40,6 +40,7 @@ from teky.apply.adapters.workday_account import (
     ALREADY_APPLIED,
     SIGN_IN_FAILED,
     VERIFY_EMAIL,
+    VERIFY_EMAIL_HELP,
     WORKDAY_ACCOUNT,
 )
 from teky.apply.adapters.workday_sign_in import (
@@ -466,7 +467,7 @@ class WorkdayAdapter(WorkdaySignIn):
             if self.accounts is None:
                 blockers.append(WORKDAY_ACCOUNT)
             elif self._waiting is not None:
-                blockers.append(VERIFY_EMAIL)
+                blockers.append(f"{VERIFY_EMAIL}: {VERIFY_EMAIL_HELP}")
             elif not signals.captcha:
                 blockers.append(self._problem or SIGN_IN_FAILED)
         elif not blockers and not await self._on_step(page):
