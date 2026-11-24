@@ -147,6 +147,15 @@ grep -q "land-status --json $tmp/land" "$STUB_LOG" || fail "land-status wasn't r
 [[ ! -e $tmp/notes/lanes/digest-2026-11-23.md ]] || fail "wrote a file without --write"
 [[ ! -e $FIX/mailed ]] || fail "mailed without --email"
 
+echo "before Quinn onboards, risky commits are said to promote by themselves"
+cat >"$FIX/soak" <<'EOF2'
+{"verdict": "promote", "mode": "pre-onboarding", "sha": "fffffff6666", "reasons": [],
+ "risky": [{"sha": "fffffff6666", "subject": "Add a column", "why": "migration"}]}
+EOF2
+run
+says "promotes by itself: Add a column (migration)"
+! grep -qF "waits for your" "$tmp/out" || fail "a pre-onboarding risky commit shouldn't wait for him"
+
 echo "all pulls fine"
 sed -i 's/status=1/status=0/' "$FIX/backups"
 run

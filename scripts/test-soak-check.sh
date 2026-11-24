@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Runs scripts/soak-check.py in a clone of a throwaway origin, with a stub ssh that answers from
 # files in $FIX: journal (the second Teky's update journal), saved (the error lines its updater
-# saved), logs-api and logs-worker (docker logs), ps (docker ps) and busy-exit and busy-out (Quinn's
-# teky busy), and a stub promote-live.sh that only logs its arguments.
+# saved), logs-api and logs-worker (docker logs), ps (docker ps), deployed (what its checkout
+# runs), inspect (docker inspect of its containers: name, StartedAt, RestartCount), onboarded (the
+# files found in Quinn's /data, one per line; onboard-fail makes the check fail) and busy-exit and busy-out (Quinn's teky busy), and a stub promote-live.sh that only logs
+# its arguments.
 set -euo pipefail
 
 unset $(git rev-parse --local-env-vars)
@@ -25,9 +27,15 @@ echo "ssh $*" >>"$STUB_LOG"
 [[ ! -f $FIX/down ]] || exit 255
 case "${*: -1}" in
   *journalctl*) cat "$FIX/journal" ;;
+  *TEKY_PROFILE_PATH*)
+    [[ ! -f $FIX/onboard-fail ]] || exit 1
+    cat "$FIX/onboarded"
+    ;;
+  cat\ *deployed) cat "$FIX/deployed" ;;
   find\ *) cat "$FIX/saved" 2>/dev/null || true ;;
   *"docker logs"*-api-1*) cat "$FIX/logs-api" 2>/dev/null || true ;;
   *"docker logs"*-worker-1*) cat "$FIX/logs-worker" 2>/dev/null || true ;;
+  *"docker inspect"*) cat "$FIX/inspect" 2>/dev/null || true ;;
   *"docker ps"*) cat "$FIX/ps" ;;
   *"teky busy"*)
     cat "$FIX/busy-out" 2>/dev/null || true
@@ -84,7 +92,12 @@ updated() {
   echo "$(at "$(($1 + ${4:-0}))") vmi1 auto-update.sh[$1]: update: starting ${3:0:7}"
   echo "$(at "$1") vmi1 auto-update.sh[$1]: update: ${2:0:7} -> ${3:0:7}: updated"
 }
+# updated_min <minutes before now> <old> <new>: an update that came up that many minutes ago.
+updated_min() {
+  echo "$(TZ=Europe/Berlin date -d "@$((now_s - $1 * 60))" +%Y-%m-%dT%H:%M:%S%:z) vmi1 auto-update.sh[1]: update: ${2:0:7} -> ${3:0:7}: updated"
+}
 stamp() { date -u -d "@$((now_s - $1 * 3600))" +%Y-%m-%dT%H:%M:%S.000000000Z; }
+stamp_min() { date -u -d "@$((now_s - $1 * 60))" +%Y-%m-%dT%H:%M:%S.000000000Z; }
 # error <hours before now> <event> [level]: a log line as the backend writes it, with docker logs
 # --timestamps' prefix.
 error() {
@@ -103,6 +116,9 @@ reset() {
     updated 50 "$c1" "$c2"
     echo "$(at 49) vmi1 auto-update.sh[1]: update: ${c2:0:7} is current"
   } >"$FIX/journal"
+  echo "$c2" >"$FIX/deployed"
+  echo profile >"$FIX/onboarded"
+  echo "/teky-second-web-1 $(stamp 48) 0" >"$FIX/inspect"
   printf 'teky-second-web-1\trunning\tUp 2 days (healthy)\nteky-second-worker-1\trunning\tUp 2 days\nteky-second-migrate-1\texited\tExited (0) 2 days ago\n' >"$FIX/ps"
   echo 'INFO:     Application startup complete.' >"$FIX/logs-api"
   error 1 jobs.slow info >"$FIX/logs-worker"
@@ -129,6 +145,7 @@ echo "promote"
 reset
 run
 expect promote "$c2"
+[[ $(field mode) == soak ]] || fail "mode is $(field mode), expected soak"
 [[ $(field live) == "$c1" && $(field deployed_at) == 2026-11-22T10:00:00Z ]] || fail "live or deployed_at is wrong"
 grep -q "sudo journalctl -u teky-update@teky-second.service --since -14d --no-pager -o short-iso" "$STUB_LOG" ||
   fail "the journal wasn't read"
@@ -146,7 +163,185 @@ expect promote "$c2"
 grep -qx "promote-live --soaked $c2" "$STUB_LOG" || fail "promote-live.sh wasn't run with --soaked $c2"
 grep -Eqx "[0-9T:-]+Z $c2 $c1" "$tmp/home/.cache/teky/soak/promotes" || fail "the promote wasn't recorded for the digest"
 
+# pre <minutes up> [commit]: Quinn hasn't onboarded; the second Teky came up on the commit (c5,
+# which is risky, by default) that many minutes ago.
+pre() {
+  reset
+  : >"$FIX/onboarded"
+  echo "${2:-$c5}" >"$FIX/deployed"
+  {
+    updated 100 "$c0" "$c1"
+    updated_min "$1" "$c1" "${2:-$c5}"
+  } >"$FIX/journal"
+}
+
+echo "before Quinn onboards, what the second Teky runs goes after 10 minutes, risky or not, errors or not"
+pre 20
+error 1 jobs.boom >"$FIX/logs-api"
+recheck 10 rechecked 0 >>"$tmp/lanes/sources.jsonl"
+run --promote
+expect promote "$c5"
+[[ $(field mode) == pre-onboarding ]] || fail "mode is $(field mode), expected pre-onboarding"
+says "hasn't onboarded"
+[[ $(field '[r["sha"] for r in risky]') == "['$c3', '$c5']" ]] || fail "risky should still be listed: $(field risky)"
+grep -qx "promote-live --soaked $c5" "$STUB_LOG" || fail "promote-live.sh wasn't run with --soaked $c5"
+grep -Eqx "[0-9T:-]+Z $c5 $c1" "$tmp/home/.cache/teky/soak/promotes" || fail "the promote wasn't recorded for the digest"
+grep -q "cat .local/state/teky-update/teky-second/deployed" "$STUB_LOG" || fail "what the checkout runs wasn't read"
+grep -q "exec -T api sh -c" "$STUB_LOG" || fail "the onboarding check should run in the live api container"
+
+echo "up for less than 10 minutes holds"
+pre 3
+run --promote
+expect hold "$c5"
+says "10 min"
+not_promoted
+
+echo "an unhealthy container holds before onboarding"
+pre 20
+printf 'teky-second-api-1\trunning\tUp 2 days (unhealthy)\n' >>"$FIX/ps"
+run --promote
+expect hold "$c5"
+says "teky-second-api-1: Up 2 days (unhealthy)"
+not_promoted
+
+echo "Quinn busy holds before onboarding"
+pre 20
+echo 3 >"$FIX/busy-exit"
+echo "submitting application x" >"$FIX/busy-out"
+run --promote
+expect hold "$c5"
+says "Quinn's Teky is busy: submitting application x"
+not_promoted
+
+echo "what the checkout runs must be the newest deploy"
+pre 20
+echo "$c4" >"$FIX/deployed"
+run --promote
+expect hold "$c5"
+says "checkout runs"
+not_promoted
+
+echo "nothing to promote when the second Teky runs what live runs"
+pre 20 "$c1"
+run --promote
+expect nothing None
+[[ $(field mode) == pre-onboarding ]] || fail "mode is $(field mode), expected pre-onboarding"
+not_promoted
+
+echo "any one of the three files means onboarded: the soak rules"
+for file in profile preferences resume; do
+  pre 20
+  echo "$file" >"$FIX/onboarded"
+  run --promote
+  expect nothing None
+  [[ $(field mode) == soak ]] || fail "$file: mode is $(field mode), expected soak"
+  not_promoted
+done
+
+echo "a failed onboarding check falls back to the soak rules, with a note"
+reset
+touch "$FIX/onboard-fail"
+run --promote
+expect promote "$c2"
+[[ $(field mode) == soak ]] || fail "mode is $(field mode), expected soak"
+says "couldn't tell whether Quinn has onboarded"
+pre 20
+touch "$FIX/onboard-fail"
+run --promote
+expect nothing None
+not_promoted
+
+echo "a container started in the last 10 minutes, or restarted since the deploy, holds before onboarding"
+pre 20
+echo "/teky-second-web-1 $(stamp_min 5) 0" >"$FIX/inspect"
+run --promote
+expect hold "$c5"
+says "teky-second-web-1 was started"
+not_promoted
+pre 20
+printf '/teky-second-web-1 %s 0\n/teky-second-worker-1 %s 2\n' "$(stamp 48)" "$(stamp_min 15)" >"$FIX/inspect"
+run --promote
+expect hold "$c5"
+says "teky-second-worker-1 has restarted 2 times since the deploy"
+not_promoted
+# A container the deploy didn't recreate keeps restarts from before it.
+pre 20
+printf '/teky-second-web-1 %s 0\n/teky-second-cloudflared-1 %s 3\n' "$(stamp 48)" "$(stamp 48)" >"$FIX/inspect"
+run
+expect promote "$c5"
+pre 20
+printf '/teky-second-web-1 %s 0\n' "$(stamp 48)" >"$FIX/inspect"
+run --promote
+expect promote "$c5"
+
+echo "a deploy that isn't on main and ahead of live holds before onboarding"
+git -C "$dev" checkout -q -b offmain "$c1"
+c6=$(commit "never on main")
+git -C "$dev" checkout -q main
+pre 20 "$c6"
+run --promote
+expect hold "$c6"
+says "isn't on main and ahead of live"
+not_promoted
+
+echo "the onboarding check, run against temp dirs"
+data=$tmp/onboard
+# onboard_run [env VAR=value ...]: runs the check's script with the data root and mounts changed.
+onboard_run() {
+  python3 -I -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("soak", sys.argv[1])
+soak = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(soak)
+print(soak.onboarding_script(mounts=sys.argv[2], data=sys.argv[3]))' "$dev/scripts/soak-check.py" "$tmp/mounts" "$data" >"$tmp/onboard.sh"
+  onboard_status=0
+  onboard_out=$(env -u TEKY_PROFILE_PATH -u TEKY_PREFERENCES_PATH -u TEKY_RESUME_PATH "$@" sh -c "$(cat "$tmp/onboard.sh")") || onboard_status=$?
+}
+onboard_env() {
+  echo "TEKY_PROFILE_PATH=$data/profile.yaml TEKY_PREFERENCES_PATH=$data/preferences.yaml TEKY_RESUME_PATH=$data/resume/master.yaml"
+}
+onboard_expect() {
+  [[ $onboard_status == "$1" && $onboard_out == "$2" ]] ||
+    fail "onboarding check: exit $onboard_status, '$onboard_out'; expected exit $1, '$2'"
+}
+rm -rf "$data"
+mkdir -p "$data/resume"
+echo "x /dev/sda1 $data ext4 rw 0 0" >"$tmp/mounts"
+# shellcheck disable=SC2046
+onboard_run $(onboard_env)
+onboard_expect 0 ""
+touch "$data/resume/.keep"
+onboard_run $(onboard_env)
+onboard_expect 0 "resume"
+rm "$data/resume/.keep"
+mkdir -p "$data/resume/old"
+touch "$data/resume/old/a.yaml"
+onboard_run $(onboard_env)
+onboard_expect 0 "resume"
+rm -r "$data/resume/old"
+touch "$data/profile.yaml"
+onboard_run $(onboard_env)
+onboard_expect 0 "profile"
+touch "$data/preferences.yaml"
+onboard_run $(onboard_env)
+onboard_expect 0 "$(printf 'profile\npreferences')"
+rm -r "$data/resume"
+onboard_run $(onboard_env)
+onboard_expect 3 ""
+mkdir "$data/resume"
+echo "x /dev/sda1 /elsewhere ext4 rw 0 0" >"$tmp/mounts"
+onboard_run $(onboard_env)
+onboard_expect 3 ""
+echo "x /dev/sda1 $data ext4 rw 0 0" >"$tmp/mounts"
+onboard_run TEKY_PROFILE_PATH="$data/profile.yaml" TEKY_PREFERENCES_PATH="$data/preferences.yaml"
+onboard_expect 3 ""
+onboard_run TEKY_PROFILE_PATH= TEKY_PREFERENCES_PATH="$data/preferences.yaml" TEKY_RESUME_PATH="$data/resume/master.yaml"
+onboard_expect 3 ""
+mkdir -p "$tmp/elsewhere/resume"
+onboard_run TEKY_PROFILE_PATH="$data/profile.yaml" TEKY_PREFERENCES_PATH="$data/preferences.yaml" TEKY_RESUME_PATH="$tmp/elsewhere/resume/master.yaml"
+onboard_expect 3 ""
+
 echo "too young"
+reset
 {
   updated 100 "$c0" "$c1"
   updated 47 "$c1" "$c2"

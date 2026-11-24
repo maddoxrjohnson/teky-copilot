@@ -3,8 +3,9 @@
 live, which Quinn's Teky follows (plan: .plans/hosted-only-and-parallel-lanes-spec.md, "Promotion
 to Quinn"). Stdlib only, like lane-next.py. Prints one JSON verdict:
 
-  {"verdict": "promote" | "hold" | "nothing", "sha", "live", "deployed_at", "reasons": [...],
-   "risky": [{"sha", "subject", "why"}], "new_errors": {event: {"count", "first"}}, "notes": [...]}
+  {"verdict": "promote" | "hold" | "nothing", "mode": "soak" | "pre-onboarding", "sha", "live",
+   "deployed_at", "reasons": [...], "risky": [{"sha", "subject", "why"}],
+   "new_errors": {event: {"count", "first"}}, "notes": [...]}
 
   nothing   no commit past live has run long enough there, or every one that has comes at or
             after a risky commit (listed in risky, for Maddox's "promote <sha>")
@@ -17,6 +18,13 @@ deploy started that wasn't there in the --hours before (the updater saves the er
 containers it replaces; tracebacks and arq job failures count too, as plaintext:<what failed>),
 every teky-<project> container up and healthy, no failed recheck in any lane ledger since live's
 commit was deployed there, and Quinn's Teky not filling or sending anything.
+
+Until Quinn has onboarded (his stack has no /data/profile.yaml, no /data/preferences.yaml and no
+file in /data/resume/; mode "pre-onboarding") none of that applies: the commit the second Teky
+runs now goes to live, risky ones included (still listed), once it has been up
+PRE_ONBOARDING_MIN_UP, its containers are healthy and none was (re)started that lately or has
+restarted since, and Quinn's Teky isn't busy. If the onboarding
+check itself fails, the soak rules apply, with a note.
 
 usage: scripts/soak-check.py [--promote] [--hours N] [--lanes DIR] [--now ISO]
   --promote   on "promote", run scripts/promote-live.sh --soaked <sha> and append
@@ -77,6 +85,9 @@ RISKY = [
     ("Quinn's data", "deploy/fresh-start*", None),
     ("Quinn's data", "deploy/backup.sh", None),
 ]
+
+# Before Quinn onboards, a deploy must have run this long, so a crash loop shows first.
+PRE_ONBOARDING_MIN_UP = timedelta(minutes=10)
 
 # Containers that run once and exit; exiting 0 is how they succeed.
 ONE_SHOT = {"migrate"}
@@ -319,6 +330,64 @@ def quinn_busy(config: dict[str, str]) -> tuple[str | None, str | None]:
     return None, "couldn't tell whether Quinn's Teky is busy; counted as idle, as its updater does"
 
 
+# Run in Quinn's api container, by its own settings: the files that mean he has onboarded, one per
+# line. Exits 3, printing nothing, whenever it couldn't look properly (a setting unset, /data not
+# a mount, the resume dir missing or unreadable), so that never reads as "not onboarded".
+ONBOARDING_SCRIPT = (
+    "p=$TEKY_PROFILE_PATH; q=$TEKY_PREFERENCES_PATH; r=$TEKY_RESUME_PATH; "
+    '[ -n "$p" ] && [ -n "$q" ] && [ -n "$r" ] || exit 3; '
+    'for f in "$p" "$q" "$r"; do case "$f" in @DATA@/*) ;; *) exit 3;; esac; done; '
+    'd=$(dirname "$r"); '
+    'grep -q " @DATA@ " @MOUNTS@ || exit 3; '
+    '[ -d "$d" ] || exit 3; '
+    'l=$(find -H "$d" -type f) || exit 3; '
+    '[ -f "$p" ] && echo profile; [ -f "$q" ] && echo preferences; '
+    '[ -n "$l" ] && echo resume; exit 0'
+)
+
+
+# The script with the mounts file and the data mount point filled in; a test points them at temp
+# dirs.
+def onboarding_script(mounts: str = "/proc/mounts", data: str = "/data") -> str:
+    return ONBOARDING_SCRIPT.replace("@DATA@", data).replace("@MOUNTS@", mounts)
+
+
+# The files Quinn's api container has that mean he has onboarded; None when it couldn't tell.
+def onboarding_files(config: dict[str, str]) -> list[str] | None:
+    command = (
+        f"cd ~/{config['LIVE_DIR']} && timeout 60 docker compose -p {config['LIVE_PROJECT']} "
+        f"--env-file deploy/.env -f compose.prod.yaml exec -T api sh -c '{onboarding_script()}'"
+    )
+    try:
+        _, out = ssh(config, command)
+    except (Failed, subprocess.TimeoutExpired):
+        return None
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+# Containers of the second Teky started less than PRE_ONBOARDING_MIN_UP ago, or restarted after
+# the deploy came up. A deploy recreates only the services whose image changed, so postgres,
+# redis and cloudflared keep restart counts from before it.
+def recently_restarted(config: dict[str, str], now: datetime, deployed: datetime) -> list[str]:
+    project = config["PROMOTE_PROJECT"]
+    fields = "{{.Name}} {{.State.StartedAt}} {{.RestartCount}}"
+    _, out = ssh(
+        config,
+        f"docker ps -aq --filter name={project}- | xargs -r docker inspect --format '{fields}'",
+    )
+    found = []
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        name, started, count = line.split()
+        name = name.lstrip("/")
+        if int(count) > 0 and parse_time(started) >= deployed:
+            found.append(f"{name} has restarted {count} times since the deploy")
+        elif now - parse_time(started) < PRE_ONBOARDING_MIN_UP:
+            found.append(f"{name} was started {iso(parse_time(started))}")
+    return found
+
+
 def decide(args: argparse.Namespace, config: dict[str, str]) -> dict:
     now = parse_time(args.now) if args.now else datetime.now(UTC)
     soak = timedelta(hours=args.hours)
@@ -335,6 +404,7 @@ def decide(args: argparse.Namespace, config: dict[str, str]) -> dict:
     main = git("rev-parse", "origin/main")
     verdict: dict = {
         "verdict": "nothing",
+        "mode": "soak",
         "sha": None,
         "live": live,
         "deployed_at": None,
@@ -343,11 +413,24 @@ def decide(args: argparse.Namespace, config: dict[str, str]) -> dict:
         "new_errors": {},
         "notes": [],
     }
+    onboarded = onboarding_files(config)
+    if onboarded is None:
+        verdict["notes"].append(
+            "couldn't tell whether Quinn has onboarded; using the soak rules, as if he had"
+        )
+    elif not onboarded:
+        verdict["mode"] = "pre-onboarding"
+        verdict["notes"].append(
+            "Quinn hasn't onboarded (no profile, preferences or resume): "
+            "promoting what maddox runs, no soak"
+        )
     history = deploys(config)
     if not history:
         verdict["reasons"].append("no deploys in the second Teky's update journal for 14 days")
         return verdict
     running = history[-1][2]
+    if verdict["mode"] == "pre-onboarding":
+        return decide_pre_onboarding(config, verdict, history[-1], live=live, main=main, now=now)
     soaked = [
         (up, started, sha)
         for up, started, sha in history
@@ -362,13 +445,7 @@ def decide(args: argparse.Namespace, config: dict[str, str]) -> dict:
         return verdict
     deployed_at, started, sha = max(soaked, key=lambda d: d[0])
 
-    # Every commit live..sha, on every side of a merge.
-    risky = []
-    for commit in git("rev-list", "--reverse", f"{live}..{sha}").splitlines():
-        if why := risky_reasons(commit):
-            subject = git("log", "-1", "--format=%s", commit)
-            verdict["risky"].append({"sha": commit, "subject": subject, "why": ", ".join(why)})
-            risky.append(commit)
+    risky = list_risky(verdict, live, sha)
     if risky:
         clean = [d for d in soaked if not any(is_ancestor(r, d[2]) for r in risky)]
         if not clean:
@@ -379,6 +456,59 @@ def decide(args: argparse.Namespace, config: dict[str, str]) -> dict:
     live_up = [up for up, _, s in history if s == live]
     live_since = live_up[0] if live_up else parse_time(git("log", "-1", "--format=%cI", live))
     check(args, config, verdict, started, live_since)
+    if not verdict["reasons"]:
+        verdict["verdict"] = "promote"
+    return verdict
+
+
+# Every commit live..sha, on every side of a merge, into verdict["risky"].
+def list_risky(verdict: dict, live: str, sha: str) -> list[str]:
+    risky = []
+    for commit in git("rev-list", "--reverse", f"{live}..{sha}").splitlines():
+        if why := risky_reasons(commit):
+            subject = git("log", "-1", "--format=%s", commit)
+            verdict["risky"].append({"sha": commit, "subject": subject, "why": ", ".join(why)})
+            risky.append(commit)
+    return risky
+
+
+# Quinn has nothing to lose yet: the commit the second Teky runs goes if it is healthy and has been
+# up a while. Risky commits are only listed.
+def decide_pre_onboarding(
+    config: dict[str, str],
+    verdict: dict,
+    newest: tuple[datetime, datetime, str],
+    *,
+    live: str,
+    main: str,
+    now: datetime,
+) -> dict:
+    up, started, sha = newest
+    if sha == live or is_ancestor(sha, live):
+        verdict["reasons"].append("the second Teky runs nothing past live")
+        return verdict
+    verdict.update(sha=sha, deployed_at=iso(up), verdict="hold")
+    list_risky(verdict, live, sha)
+    if not is_ancestor(sha, main) or not is_ancestor(live, sha):
+        verdict["reasons"].append(f"{sha[:7]} isn't on main and ahead of live")
+    state = f".local/state/teky-update/{config['PROMOTE_PROJECT']}/deployed"
+    _, out = ssh(config, f"cat {state}")
+    if resolve(out.strip()) != sha:
+        verdict["reasons"].append(
+            f"its checkout runs {out.strip()[:7] or 'nothing'}, not the journal's {sha[:7]}"
+        )
+    if now - up < PRE_ONBOARDING_MIN_UP:
+        minutes = PRE_ONBOARDING_MIN_UP.total_seconds() / 60
+        verdict["reasons"].append(f"came up less than {minutes:g} min ago; waiting to see it run")
+    if bad := unhealthy(config):
+        verdict["reasons"].append(f"not all running and healthy: {'; '.join(bad)}")
+    if again := recently_restarted(config, now, started):
+        verdict["reasons"].append(f"restarted lately: {'; '.join(again)}")
+    busy, note = quinn_busy(config)
+    if busy:
+        verdict["reasons"].append(f"Quinn's Teky is busy: {busy}")
+    if note:
+        verdict["notes"].append(note)
     if not verdict["reasons"]:
         verdict["verdict"] = "promote"
     return verdict

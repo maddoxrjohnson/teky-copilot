@@ -252,11 +252,15 @@ def soak_section(lanes: Path, day: date, out: list[str]) -> None:
         reasons = "; ".join(verdict.get("reasons") or [])
         line = f"- **Soak (now):** {verdict.get('verdict')} {sha}".rstrip()
         out.append(line + (f" ({reasons})" if reasons else ""))
+        # Before Quinn onboards, risky commits go without a soak or his OK.
+        by_itself = verdict.get("mode") == "pre-onboarding"
         for r in verdict.get("risky") or []:
-            out.append(
-                f"  - waits for your `promote {str(r.get('sha'))[:SHORT]}`: "
-                f"{r.get('subject')} ({r.get('why')})"
+            goes = (
+                "promotes by itself"
+                if by_itself
+                else f"waits for your `promote {str(r.get('sha'))[:SHORT]}`"
             )
+            out.append(f"  - {goes}: {r.get('subject')} ({r.get('why')})")
     promotes = Path.home() / ".cache/teky/soak/promotes"
     try:
         lines = promotes.read_text().splitlines() if promotes.exists() else []
