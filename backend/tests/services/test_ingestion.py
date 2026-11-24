@@ -830,6 +830,9 @@ async def test_a_description_rescores_the_job_and_then_it_is_applied_to(
         "source": "pasted",
         "reasons": [],
         "red_flags": [],
+        "part_time": False,
+        "date_clash": "",
+        "uncapped": None,
     }
     app = (await applications(committed))["Platform Engineer"]
     assert (app.status, app.channel) == (ApplicationStatus.MATCHED, ApplicationChannel.COPILOT)
