@@ -16,13 +16,20 @@ from teky.ats.clients import CLIENTS, POLLED, Poll, fetch_board, with_descriptio
 from teky.config import Settings
 from teky.db.models import Application, Company, Event, Job
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import AtsProvider, EntityType, JobSource
+from teky.domain.enums import AtsProvider, DescriptionSource, EntityType, JobSource
 from teky.domain.jobs import JobPosting
 from teky.http import RateLimited, RefusedHost, is_rate_limit, is_workday_rate_limit
 from teky.ingest.message import GMAIL_HOST
 from teky.llm.base import LLM, LLMUnavailable
 from teky.preferences import Preferences
 from teky.services import company_lists, watchlist
+from teky.services.descriptions import (
+    DescriptionRefused,
+    DescriptionTooShort,
+    described,
+    set_description,
+    unapplied,
+)
 from teky.services.events import record_event
 from teky.services.jobs import upsert_job_from_source
 from teky.services.scoring import excluded_title
@@ -57,6 +64,7 @@ class PollResult:
     new: int
     closed: int
     error: str | None
+    redescribed: int = 0
 
 
 def posting_from_ats(job: AtsJob, company_name: str) -> JobPosting:
@@ -195,9 +203,14 @@ async def poll_board(  # noqa: PLR0917
         return await _fetch_failed(session, settings, company, "board returned no jobs", now=now)
 
     candidates, relevant = await _triage(session, llm, settings, prefs, company, listed)
-    inserted = await _insert(
+    inserted, rate_limited = await _insert(
         session, http, settings, company, relevant, poll, now=now, deadline=deadline
     )
+    redescribed = 0
+    if not rate_limited:
+        redescribed = await _redescribe(
+            session, http, settings, company, listed, poll, deadline=deadline
+        )
     closed_count = await _reconcile(session, company, listed, complete=listing.complete, now=now)
 
     company.board_poll_failures = 0
@@ -211,8 +224,15 @@ async def poll_board(  # noqa: PLR0917
         new=inserted,
         closed=closed_count,
         error=None,
+        redescribed=redescribed,
     )
-    log.info("board_poll.done", company=company.name, fetched=result.fetched, new=result.new)
+    log.info(
+        "board_poll.done",
+        company=company.name,
+        fetched=result.fetched,
+        new=result.new,
+        redescribed=redescribed,
+    )
     return result
 
 
@@ -281,7 +301,8 @@ async def _insert(  # noqa: PLR0917
     *,
     now: datetime,
     deadline: float,
-) -> int:
+) -> tuple[int, bool]:
+    # Returns how many came in, and whether Workday's rate limit cut the loop short.
     # Newest first; the rest are still new next poll and come in then.
     oldest = datetime.min.replace(tzinfo=now.tzinfo)
     newest = sorted(relevant, key=lambda job: job.posted_at or oldest, reverse=True)
@@ -291,14 +312,75 @@ async def _insert(  # noqa: PLR0917
         if n and monotonic() > deadline:
             break
         try:
-            described = await _described(http, job, poll)
+            page = await _described(http, job, poll)
         except (httpx.HTTPStatusError, RateLimited):
             # Workday asked us to slow down; the jobs left over are still new and come in later.
             log.info("board_poll.workday_rate_limited", company=company.name, inserted=inserted)
-            break
-        await upsert_job_from_source(session, posting_from_ats(described, company.name))
+            return inserted, True
+        await upsert_job_from_source(session, posting_from_ats(page, company.name))
         inserted += 1
-    return inserted
+    return inserted, False
+
+
+async def _redescribe(  # noqa: PLR0917
+    session: AsyncSession,
+    http: httpx.AsyncClient,
+    settings: Settings,
+    company: Company,
+    listed: dict[str, AtsJob],
+    poll: Poll | None,
+    *,
+    deadline: float,
+) -> int:
+    # A known job is never fetched again by the insert, so one whose page failed or was
+    # rate-limited would stay without a description for good.
+    jobs = await session.scalars(
+        select(Job)
+        .where(
+            Job.company_id == company.id,
+            Job.ats_provider == company.ats_provider,
+            Job.ats_job_id.in_(list(listed)),
+            Job.closed_at.is_(None),
+            # Only _reconcile sets this, so a page that just failed in _insert waits a poll.
+            Job.board_seen_at.is_not(None),
+            ~described(),
+            # The listing's own short text would only come back unchanged.
+            Job.description_source.is_distinct_from(DescriptionSource.ATS),
+            unapplied(),
+            # Rejected by the prefilter: set_description would never use the text.
+            Job.fit_score.is_distinct_from(0.0),
+        )
+        .order_by(Job.fit_score.desc().nulls_last(), Job.created_at)
+        .limit(settings.board_max_redescribe_per_poll)
+    )
+    done = 0
+    for job in list(jobs):
+        # The inserts may have used the time already, so the first fetch is checked too.
+        if monotonic() > deadline:
+            break
+        assert job.ats_job_id is not None
+        try:
+            page = await _described(http, listed[job.ats_job_id], poll, any_rate_limit=True)
+        except (httpx.HTTPStatusError, RateLimited):
+            log.info("board_poll.rate_limited", company=company.name, redescribed=done)
+            break
+        if not page.description_text:
+            continue
+        # set_description locks and refreshes the row, so pending changes go out first.
+        await session.flush()
+        try:
+            await set_description(
+                session,
+                job,
+                page.description_text,
+                DescriptionSource.ATS,
+                extra={"via": "board_poll"},
+                only_if_missing=True,
+            )
+        except (DescriptionRefused, DescriptionTooShort):
+            continue
+        done += 1
+    return done
 
 
 async def _reconcile(
@@ -419,13 +501,15 @@ async def _fetch_failed(
     return PollResult(company.id, 0, 0, 0, 0, error=error)
 
 
-async def _described(http: httpx.AsyncClient, job: AtsJob, poll: Poll | None) -> AtsJob:
+async def _described(
+    http: httpx.AsyncClient, job: AtsJob, poll: Poll | None, *, any_rate_limit: bool = False
+) -> AtsJob:
     try:
         if poll is not None and not job.description_text:
             return await poll.details(job)
         return await with_description(http, job)
     except _FETCH_ERRORS as exc:
-        if is_workday_rate_limit(exc):
+        if is_workday_rate_limit(exc) or (any_rate_limit and is_rate_limit(exc)):
             raise
         # The job is still worth keeping without it; scoring copes with a missing description.
         log.info("board_poll.description_failed", job_id=job.job_id, error=_describe(exc))

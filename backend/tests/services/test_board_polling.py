@@ -2,6 +2,7 @@ import json
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from itertools import chain, repeat
 from typing import Any
 
 import httpx
@@ -14,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from teky.config import Settings
 from teky.db.models import Company, Job, JobSourceRecord
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import AtsProvider, JobSource
+from teky.domain.enums import AtsProvider, DescriptionSource, JobSource
 from teky.http import create_http_client
 from teky.llm.base import LLMUnavailable
 from teky.llm.fake import FakeLLM, LLMCall
@@ -1318,3 +1319,162 @@ async def test_a_429_on_a_non_workday_job_page_still_keeps_the_job(
 
     assert (result.new, result.error) == (2, None)
     assert len(await jobs_of(db, company)) == 2
+
+
+DETAIL_PAGE = {"jobPostingInfo": {"jobDescription": "<p>" + "Work on the numbers. " * 15 + "</p>"}}
+
+
+def wd_board(
+    respx_mock: respx.MockRouter, count: int, reply: Callable[[httpx.Request], httpx.Response]
+) -> respx.Route:
+    """A Workday board listing `count` jobs; `reply` answers their detail pages."""
+    found = [wd_job(f"R{n:02}", "Business Analyst") for n in range(count)]
+    wd_search(respx_mock, {"Business Analyst": found})
+    # The same pattern as wd_search's detail route, so this replaces its answer.
+    return respx_mock.get(url__regex=rf"{WD_API}/job/.*").mock(side_effect=reply)
+
+
+def page_ok(_: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json=DETAIL_PAGE)
+
+
+async def seen_without_description(
+    db: AsyncSession, company: Company, count: int, *, fit: float | None = 0.8
+) -> list[Job]:
+    jobs = [await seen_job(db, company, f"acme:R{n:02}") for n in range(count)]
+    for job in jobs:
+        job.fit_score = fit
+    await db.flush()
+    return jobs
+
+
+async def test_a_listed_workday_job_with_no_description_gets_it_on_the_next_poll(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    failing = {"on": True}
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500) if failing["on"] else page_ok(request)
+
+    details = wd_board(respx_mock, 1, reply)
+    llm = FakeLLM({"TitleTriage": [pick("Analyst")]})
+    first = await poll_board(db, http, llm, settings, PREFS, company, now=NOW)
+    (job,) = await jobs_of(db, company)
+    assert (first.new, job.description, job.description_source) == (1, None, None)
+    # The page that just failed is tried again next poll, not straight away.
+    assert (details.call_count, first.redescribed) == (4, 0)
+    job.fit_score = 0.8
+    job.fit_provisional = False
+    await db.flush()
+
+    failing["on"] = False
+    again = await poll_board(db, http, llm, settings, PREFS, company, now=NOW + timedelta(hours=6))
+
+    (job,) = await jobs_of(db, company)
+    assert (again.new, again.redescribed, again.error) == (0, 1, None)
+    assert "Work on the numbers." in (job.description or "")
+    assert job.description_source is DescriptionSource.ATS
+    assert job.fit_provisional is True
+
+
+async def test_redescribe_stops_at_ten_per_poll(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    await seen_without_description(db, company, 12)
+    details = wd_board(respx_mock, 12, page_ok)
+
+    result = await poll_board(db, http, FakeLLM(), settings, PREFS, company, now=NOW)
+
+    assert details.call_count == 10
+    assert result.redescribed == 10
+    left = [job for job in await jobs_of(db, company) if not job.description]
+    assert len(left) == 2
+
+
+async def test_redescribe_stops_on_a_workday_429(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    await seen_without_description(db, company, 3)
+    details = wd_board(respx_mock, 3, lambda _: httpx.Response(429))
+
+    result = await poll_board(db, http, FakeLLM(), settings, PREFS, company, now=NOW)
+
+    assert details.call_count == 1
+    assert (result.error, result.redescribed) == (None, 0)
+    assert (await reload(db, company)).board_polled_at == NOW
+
+
+async def test_redescribe_stops_on_any_rate_limit(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, provider=AtsProvider.SMARTRECRUITERS)
+    for n in (1, 2, 3):
+        (await seen_job(db, company, str(n))).fit_score = 0.8
+    sr_board(respx_mock, [1, 2, 3])
+    details = respx_mock.get(url__regex=rf"{SR_API}/acmerobotics/postings/\d+").respond(429)
+
+    result = await poll_board(db, http, FakeLLM(), settings, PREFS, company, now=NOW)
+
+    # One job's tries (the transport retries a 429), then the rest wait for the next poll.
+    assert details.call_count == 4
+    assert (result.error, result.redescribed) == (None, 0)
+
+
+async def test_redescribe_stops_past_the_deadline(
+    db: AsyncSession,
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    await seen_without_description(db, company, 3)
+    details = wd_board(respx_mock, 3, page_ok)
+    clock = chain([10.0], repeat(100.0))
+    monkeypatch.setattr(board_polling, "monotonic", lambda: next(clock))
+
+    result = await poll_board(db, http, FakeLLM(), settings, PREFS, company, now=NOW, deadline=50.0)
+
+    assert details.call_count == 1
+    assert result.redescribed == 1
+
+
+async def test_redescribe_skips_jobs_with_an_application_or_an_ats_description(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    plain, applied, short, rejected = await seen_without_description(db, company, 4)
+    await make_application(db, applied, ApplicationStatus.PENDING_REVIEW)
+    short.description = "Short text from the listing."
+    short.description_source = DescriptionSource.ATS
+    # The prefilter turned it down, so its description would never be used.
+    rejected.fit_score = 0.0
+    await db.flush()
+    details = wd_board(respx_mock, 4, page_ok)
+
+    result = await poll_board(db, http, FakeLLM(), settings, PREFS, company, now=NOW)
+
+    assert details.call_count == 1
+    assert result.redescribed == 1
+    assert (await reload(db, company)).board_poll_error is None
+    await db.refresh(plain)
+    await db.refresh(applied)
+    assert plain.description
+    assert not applied.description
+
+
+async def test_redescribe_is_skipped_when_the_insert_hit_a_workday_429(
+    db: AsyncSession, http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    company = await watched(db, "Acme Robotics", WD_SLUG, provider=AtsProvider.WORKDAY)
+    await seen_without_description(db, company, 1)
+    details = wd_board(respx_mock, 2, lambda _: httpx.Response(429))
+    llm = FakeLLM({"TitleTriage": [pick("Analyst")]})
+
+    result = await poll_board(db, http, llm, settings, PREFS, company, now=NOW)
+
+    assert details.call_count == 1
+    assert (result.new, result.redescribed, result.error) == (0, 0, None)

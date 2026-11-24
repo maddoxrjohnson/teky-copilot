@@ -146,6 +146,8 @@ class Settings(BaseSettings):
     board_polls_per_run: int = Field(40, ge=0)
     # A huge board's backlog comes in over several polls instead of flooding scoring at once.
     board_max_new_per_poll: int = Field(50, ge=1)
+    # Still-listed jobs whose page failed at first get their description again, this many a poll.
+    board_max_redescribe_per_poll: int = Field(10, ge=0)
     # Polls in a row that fail before a board comes off the watchlist.
     board_max_failures: int = Field(5, ge=1)
     # Adzuna's job search API, read every two hours; without both keys it's skipped.

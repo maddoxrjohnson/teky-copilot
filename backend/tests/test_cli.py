@@ -229,6 +229,26 @@ async def test_sources_metric_prints_rows_and_one_metric_line(
 
 
 @pytest.mark.db
+async def test_descriptions_metric_prints_one_metric_line(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        await make_job(session, fit_score=0.9, description=DESCRIPTION)
+        await make_job(session, fit_score=0.9)
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "descriptions-metric"])
+
+    await asyncio.to_thread(main)
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("good-fit jobs: 2, with a real description: 1 (min_fit=")
+    assert out[-1] == "metric: 0.500"
+
+
+@pytest.mark.db
 async def test_sources_metric_prints_the_quinn_pool_line(
     monkeypatch: pytest.MonkeyPatch,
     settings: Settings,

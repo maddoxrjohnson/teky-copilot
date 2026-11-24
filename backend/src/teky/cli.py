@@ -54,6 +54,7 @@ from teky.services.source_report import (
     FILLABLE_ATS_NAMES,
     SourceWeek,
     alert_overlap,
+    description_metric,
     fillable_metric,
     source_report,
     window_start,
@@ -113,6 +114,10 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         type=datetime.fromisoformat,
         help="start date; a value with no offset is read as UTC (default: 7 days ago)",
     )
+    sub.add_parser(
+        "descriptions-metric",
+        help="count the share of open good-fit jobs that have a real description",
+    )
     reprefilter_cmd = sub.add_parser(
         "reprefilter",
         help="zero the scored jobs the prefilter now rejects (a dry run unless --apply)",
@@ -169,6 +174,8 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         asyncio.run(_sources_report(settings, args.weeks))
     elif args.command == "sources-metric":
         asyncio.run(_sources_metric(settings, args.since))
+    elif args.command == "descriptions-metric":
+        asyncio.run(_descriptions_metric(settings))
     elif args.command == "reprefilter":
         asyncio.run(_reprefilter(settings, args.apply))
     elif args.command == "ratings-eval":
@@ -462,6 +469,21 @@ async def _sources_metric(settings: Settings, since: datetime | None) -> None:
         f"window {since:%Y-%m-%d %H:%M}..{now:%Y-%m-%d %H:%M} UTC\n"
     )
     sys.stdout.write(f"metric: {result.per_week:.1f}\n")
+
+
+async def _descriptions_metric(settings: Settings) -> None:
+    min_fit = load_preferences(settings.preferences_path).min_fit_score
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session:
+            result = await description_metric(session, min_fit=min_fit)
+    finally:
+        await engine.dispose()
+    sys.stdout.write(
+        f"good-fit jobs: {result.good_fit}, with a real description: {result.described} "
+        f"(min_fit={min_fit:g})\n"
+    )
+    sys.stdout.write(f"metric: {result.share:.3f}\n")
 
 
 async def _reprefilter(settings: Settings, apply: bool) -> None:

@@ -12,6 +12,7 @@ from teky.apply.adapters.ibm import IbmAdapter
 from teky.apply.adapters.workday import WorkdayAdapter
 from teky.db.models import Job, JobSourceRecord
 from teky.domain.enums import JobSource
+from teky.services.descriptions import described
 from teky.services.practice import in_quinn_pool
 from teky.services.workflow import company_page
 
@@ -34,6 +35,13 @@ class FillableRow:
     jobs: int
     company_page: int
     fillable_ats: int
+
+
+@dataclass(frozen=True, slots=True)
+class DescriptionMetric:
+    good_fit: int
+    described: int
+    share: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,3 +198,23 @@ async def fillable_metric(
         sum(r.fillable_ats for r in quinn_rows) * scale,
     )
     return FillableMetric(result, since, now, user_fillable * scale, quinn_per_week)
+
+
+async def description_metric(session: AsyncSession, *, min_fit: float) -> DescriptionMetric:
+    """The share of open good-fit jobs that have a real description.
+
+    Provisional scores count (a job with no description is usually provisional), and the quinn
+    pool is left out because it is never scored.
+    """
+    row = (
+        await session.execute(
+            select(func.count(), func.count().filter(described())).where(
+                Job.closed_at.is_(None),
+                _passed_prefilter(),
+                Job.fit_score >= min_fit,
+                ~in_quinn_pool(),
+            )
+        )
+    ).one()
+    good_fit, with_text = row[0], row[1]
+    return DescriptionMetric(good_fit, with_text, with_text / good_fit if good_fit else 0.0)

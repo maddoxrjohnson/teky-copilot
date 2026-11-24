@@ -11,11 +11,12 @@ from teky.domain.enums import JobSource
 from teky.services.source_report import (
     SourceWeek,
     alert_overlap,
+    description_metric,
     fillable_metric,
     on_fillable_ats,
     source_report,
 )
-from tests.factories import make_job
+from tests.factories import DESCRIPTION, make_job
 
 pytestmark = pytest.mark.db
 
@@ -298,3 +299,24 @@ async def test_fillable_metric_short_window_gives_the_raw_count(db: AsyncSession
     metric = await fillable_metric(db, since=NOW - timedelta(days=1), now=NOW, min_fit=MIN_FIT)
 
     assert metric.per_week == 1
+
+
+async def test_description_metric_counts_good_fit_jobs_with_a_real_description(
+    db: AsyncSession,
+) -> None:
+    async def listing(fit: float, description: str | None, **kwargs: Any) -> Job:
+        job = await add_listing(db, "https://boards.greenhouse.io/acme/jobs/1", fit, **kwargs)
+        await db.execute(update(Job).where(Job.id == job.id).values(description=description))
+        return job
+
+    await listing(0.9, DESCRIPTION)
+    await listing(0.8, "x" * 50, provisional=True)
+    await listing(0.3, DESCRIPTION)
+    closed = await listing(0.9, DESCRIPTION)
+    await db.execute(update(Job).where(Job.id == closed.id).values(closed_at=NOW))
+    await listing(0.9, DESCRIPTION, raw={"practice_pool": "quinn"})
+
+    metric = await description_metric(db, min_fit=MIN_FIT)
+
+    assert (metric.good_fit, metric.described, metric.share) == (2, 1, 0.5)
+    assert (await description_metric(db, min_fit=0.99)).share == 0.0
