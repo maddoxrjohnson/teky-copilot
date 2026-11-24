@@ -27,15 +27,19 @@ from teky.observability.metrics import INGEST_ITEMS, INGEST_RUNS
 from teky.preferences import Preferences
 from teky.queue import JobQueue, enqueue_tailor
 from teky.resume.models import MasterResume
-from teky.services.ats_linking import JOB_WITH_SOURCES, AtsLinker, Linked
+from teky.services.ats_linking import JOB_WITH_SOURCES, AtsLinker, Linked, Lookup
 from teky.services.descriptions import described
 from teky.services.events import record_event
 from teky.services.listings import (
     APPLY_PAGE_CHECKED,
+    ATS_RATE_LIMITED,
+    ATS_RETRIED,
+    LINK_WINDOW,
     SENT,
     apply_requested,
     move_to_ats,
     pending_requests,
+    rate_limit_retry_due,
     relink_due,
 )
 from teky.services.scoring import (
@@ -242,17 +246,27 @@ async def rescore_described(
     return report
 
 
+def note_rate_limit(session: AsyncSession, job: Job, lookup: Lookup, *, retried: bool) -> None:
+    if retried:
+        record_event(session, EntityType.JOB, job.id, ATS_RETRIED)
+    # Only a job young enough to be retried is worth the event.
+    if lookup.rate_limited and (job.posted_at or job.created_at) >= datetime.now(UTC) - LINK_WINDOW:
+        record_event(session, EntityType.JOB, job.id, ATS_RATE_LIMITED)
+
+
 def _unfinished() -> ColumnElement[bool]:
-    # Unscored, scored without the description it has now, or sent an apply page to look up.
+    # Unscored, scored without the description it has now, sent an apply page to look up, or
+    # looked up while Workday was rate limiting.
     return and_(
         Job.closed_at.is_(None),
-        or_(
-            and_(
-                or_(Job.fit_score.is_(None), and_(Job.fit_provisional.is_(True), described())),
-                _score_failures() < MAX_SCORE_ATTEMPTS,
-            ),
-            relink_due(),
-        ),
+        or_(_score_due(), relink_due(), rate_limit_retry_due(datetime.now(UTC))),
+    )
+
+
+def _score_due() -> ColumnElement[bool]:
+    return and_(
+        or_(Job.fit_score.is_(None), and_(Job.fit_provisional.is_(True), described())),
+        _score_failures() < MAX_SCORE_ATTEMPTS,
     )
 
 
@@ -343,7 +357,8 @@ class _Run:
                 )
             ).all()
             # The same test _process makes before a lookup: a company planned for a web search
-            # that never gets a lookup would hold the search back from the others all run.
+            # that never gets a lookup would hold the search back from the others all run. A
+            # 429 retry is left out, as it never searches.
             looked_up = {
                 job.id: job.company_id
                 for job in await session.scalars(
@@ -396,6 +411,14 @@ class _Run:
         async with self.sessionmaker() as session:
             job = await session.get_one(Job, job_id, options=JOB_WITH_SOURCES)
             relink = await session.scalar(select(Job.id).where(Job.id == job_id, relink_due()))
+            retry = await session.scalar(
+                select(Job.id).where(Job.id == job_id, rate_limit_retry_due(datetime.now(UTC)))
+            )
+            # Due for more than the retry, so a retry that can't run or finds nothing doesn't end
+            # the job's turn.
+            due_anyway = await session.scalar(
+                select(Job.id).where(Job.id == job_id, or_(_score_due(), relink_due()))
+            )
         # A job scored before is back because a description came in, its lookup done, or because
         # the user sent the company's apply page for it, which is worth looking up again.
         previous = job.fit_score
@@ -405,19 +428,28 @@ class _Run:
         rejection = prefilter(self.prefs, job, internship=intern)
         # The lookup is rate-limited and retried, so it runs with no transaction open.
         lookup = (
-            await self.ats.lookup(job)
+            await self.ats.lookup(job, retry=retry is not None and relink is None)
             if rejection is None
             and job.ats_job_id is None
-            and (previous is None or relink is not None)
+            and (previous is None or relink is not None or retry is not None)
             else None
         )
+        # Nothing was asked: Workday isn't accepting requests yet, or this board had its retry.
+        skipped = lookup is not None and lookup.skipped
+        if skipped and due_anyway is None:
+            return
+        lookup = None if skipped else lookup
 
         async with self.sessionmaker() as session, session.begin():
             job = await session.get_one(Job, job_id, options=JOB_WITH_SOURCES, with_for_update=True)
             outcome = Linked.UNMATCHED
             if relink is not None:
                 record_event(session, EntityType.JOB, job.id, APPLY_PAGE_CHECKED)
+            if lookup is None and retry is not None and rejection is not None:
+                # Ruled out, so it has no use for a retry either.
+                record_event(session, EntityType.JOB, job.id, ATS_RETRIED)
             if lookup is not None:
+                note_rate_limit(session, job, lookup, retried=retry is not None)
                 outcome, match = await self.ats.link(session, job, lookup)
                 if outcome is Linked.MERGED:
                     self.counts.duplicates_merged += 1
@@ -432,6 +464,14 @@ class _Run:
             # The apply page led nowhere new, and the score already read the description.
             relinked_only = relink is not None and previous is not None and not job.fit_provisional
             if relinked_only and outcome is not Linked.LINKED:
+                return
+            # Due only for the retry, and it found nothing new: the score stands.
+            if (
+                retry is not None
+                and due_anyway is None
+                and rejection is None
+                and outcome is not Linked.LINKED
+            ):
                 return
             if rejection is not None:
                 reject_job(session, job, rejection)

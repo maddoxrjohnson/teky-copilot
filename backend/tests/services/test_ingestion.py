@@ -1,6 +1,7 @@
 import asyncio
 import uuid
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -30,7 +31,7 @@ from teky.domain.enums import (
     EntityType,
     JobSource,
 )
-from teky.http import PoliteTransport, is_blocked_host
+from teky.http import PoliteTransport, WorkdayPacer, create_http_client, is_blocked_host
 from teky.ingest.fallback import ExtractedJob, ExtractedJobs
 from teky.llm.base import LLMError
 from teky.llm.fake import FakeLLM, LLMCall
@@ -1381,3 +1382,317 @@ async def test_reprefilter_dry_run_leaves_the_session_clean(
         assert not session.new
     async with committed() as session:
         assert (await session.get_one(Job, london.id)).fit_score == 0.82
+
+
+class PacerClock:
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+WORKDAY_API = "https://initech.wd5.myworkdayjobs.com/wday/cxs/initech/External"
+WORKDAY_BOARD = "initech|wd5|External"
+WORKDAY_TITLES = ["Software Engineer, Platform", "Platform Engineer"]
+
+
+def workday_listing(titles: list[str]) -> dict[str, Any]:
+    return {
+        "total": len(titles),
+        "jobPostings": [
+            {
+                "title": title,
+                "externalPath": f"/job/Austin-TX/{title.replace(' ', '-').replace(',', '')}_R{n}",
+                "locationsText": "Austin, TX",
+                "postedOn": "Posted Today",
+            }
+            for n, title in enumerate(titles)
+        ],
+    }
+
+
+def workday_detail(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json={"jobPostingInfo": {"jobDescription": CONTOSO_DESCRIPTION}})
+
+
+class WorkdayTenant:
+    """A fake Workday tenant whose job searches answer 429 until told otherwise."""
+
+    def __init__(self, respx_mock: respx.MockRouter) -> None:
+        self.limited = True
+        self.titles = WORKDAY_TITLES
+        self.search = respx_mock.post(f"{WORKDAY_API}/jobs").mock(side_effect=self.answer)
+        respx_mock.get(url__startswith=f"{WORKDAY_API}/job/").mock(side_effect=workday_detail)
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        if self.limited:
+            self.limited = False
+            return httpx.Response(429)
+        return httpx.Response(200, json=workday_listing(self.titles))
+
+
+async def seed_workday_jobs(
+    committed: async_sessionmaker[AsyncSession], titles: list[str]
+) -> list[uuid.UUID]:
+    ids = []
+    async with committed() as session, session.begin():
+        for n, title in enumerate(titles):
+            job = await upsert_job_from_source(
+                session,
+                posting(
+                    company_name="Initech",
+                    title=title,
+                    location="Austin, TX",
+                    source=JobSource.LINKEDIN,
+                    external_id=f"40198700{n}",
+                    url=f"https://www.linkedin.com/jobs/view/40198700{n}/",
+                    apply_url=f"https://www.linkedin.com/jobs/view/40198700{n}/",
+                ),
+            )
+            ids.append(job.id)
+        company = await session.scalar(select(Company).where(Company.name == "Initech"))
+        assert company is not None
+        company.ats_provider, company.ats_slug = AtsProvider.WORKDAY, WORKDAY_BOARD
+    return ids
+
+
+async def workday_run(
+    committed: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    master: MasterResume,
+    pacer: WorkdayPacer,
+    llm: FakeLLM,
+) -> IngestionReport:
+    fast = settings.model_copy(update={"http_requests_per_second": 1000.0, "http_burst": 100})
+    async with create_http_client(fast, pacer=pacer, sleep=no_sleep) as client:
+        return await run(
+            committed,
+            client,
+            llm=llm,
+            queue=FakeQueue(),
+            settings=settings,
+            master=master,
+            mailbox=FakeMailbox(),
+        )
+
+
+async def job_events(committed: async_sessionmaker[AsyncSession], job_id: uuid.UUID) -> list[str]:
+    async with committed() as session:
+        return list(
+            await session.scalars(
+                select(Event.kind).where(Event.entity_id == job_id).order_by(Event.id)
+            )
+        )
+
+
+async def linked_ids(committed: async_sessionmaker[AsyncSession]) -> set[uuid.UUID]:
+    async with committed() as session:
+        return set(await session.scalars(select(Job.id).where(Job.ats_job_id.is_not(None))))
+
+
+async def test_a_workday_lookup_that_hit_a_429_is_retried_once_workday_accepts_again(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    clock = PacerClock()
+    pacer = WorkdayPacer(0, clock=clock)
+    tenant = WorkdayTenant(respx_mock)
+    tenant.titles = WORKDAY_TITLES[:1]
+    [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
+    llm = scoring_llm()
+
+    first = await workday_run(committed, settings, master, pacer, llm)
+
+    assert (first.counts.platform_only, tenant.search.call_count) == (1, 1)
+    assert await linked_ids(committed) == set()
+    assert await job_events(committed, job_id) == [
+        "discovered",
+        "ats_lookup_rate_limited",
+        "fit_scored",
+    ]
+
+    # Still cooling down, and then still holding the strike: Workday isn't asked.
+    await workday_run(committed, settings, master, pacer, llm)
+    clock.now += 61
+    await workday_run(committed, settings, master, pacer, llm)
+    assert tenant.search.call_count == 1
+
+    await pacer.succeeded()
+    third = await workday_run(committed, settings, master, pacer, llm)
+
+    assert (tenant.search.call_count, third.counts.rescored) == (2, 1)
+    assert await linked_ids(committed) == {job_id}
+    assert "ats_lookup_retried" in await job_events(committed, job_id)
+
+    await workday_run(committed, settings, master, pacer, llm)
+    assert tenant.search.call_count == 2
+
+
+async def test_a_429_retry_goes_to_one_job_per_workday_board_per_run(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    clock = PacerClock()
+    pacer = WorkdayPacer(0, clock=clock)
+    tenant = WorkdayTenant(respx_mock)
+    await seed_workday_jobs(committed, WORKDAY_TITLES)
+    llm = scoring_llm()
+    await workday_run(committed, settings, master, pacer, llm)
+    assert await linked_ids(committed) == set()
+    clock.now += 61
+    await pacer.succeeded()
+    searches = tenant.search.call_count
+
+    await workday_run(committed, settings, master, pacer, llm)
+    assert (tenant.search.call_count - searches, len(await linked_ids(committed))) == (1, 1)
+
+    await workday_run(committed, settings, master, pacer, llm)
+    assert (tenant.search.call_count - searches, len(await linked_ids(committed))) == (2, 2)
+
+
+async def test_a_job_over_a_week_old_is_not_retried_after_a_429(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    clock = PacerClock()
+    pacer = WorkdayPacer(0, clock=clock)
+    tenant = WorkdayTenant(respx_mock)
+    [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
+    llm = scoring_llm()
+    await workday_run(committed, settings, master, pacer, llm)
+    assert "ats_lookup_rate_limited" in await job_events(committed, job_id)
+    async with committed() as session, session.begin():
+        job = await session.get_one(Job, job_id)
+        job.posted_at = datetime.now(UTC) - timedelta(days=8)
+    clock.now += 61
+    await pacer.succeeded()
+
+    await workday_run(committed, settings, master, pacer, llm)
+
+    assert tenant.search.call_count == 1
+    assert await linked_ids(committed) == set()
+
+
+async def test_a_429_retry_that_finds_no_listing_costs_no_llm_call(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    clock = PacerClock()
+    pacer = WorkdayPacer(0, clock=clock)
+    tenant = WorkdayTenant(respx_mock)
+    tenant.titles = []
+    [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
+    llm = scoring_llm()
+    await workday_run(committed, settings, master, pacer, llm)
+    calls = len(llm.calls)
+    clock.now += 61
+    await pacer.succeeded()
+
+    retry = await workday_run(committed, settings, master, pacer, llm)
+
+    assert (retry.counts.rescored, len(llm.calls)) == (0, calls)
+    assert tenant.search.call_count == 2
+    assert "ats_lookup_retried" in await job_events(committed, job_id)
+    # Nothing left to retry.
+    await workday_run(committed, settings, master, pacer, llm)
+    assert tenant.search.call_count == 2
+
+
+async def test_a_description_for_a_job_waiting_on_a_429_retry_is_scored_without_asking_workday(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    pacer = WorkdayPacer(0, clock=PacerClock())
+    tenant = WorkdayTenant(respx_mock)
+    [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
+    await workday_run(committed, settings, master, pacer, scoring_llm())
+    async with committed() as session, session.begin():
+        job = await session.get_one(Job, job_id)
+        await set_description(session, job, LITWARE_DESCRIPTION, DescriptionSource.EXTENSION)
+
+    # Workday is still cooling down, so the retry can't run, but the description is no less new.
+    fast = settings.model_copy(update={"http_requests_per_second": 1000.0, "http_burst": 100})
+    async with create_http_client(fast, pacer=pacer, sleep=no_sleep) as client:
+        await rescore_described(
+            committed,
+            job_id,
+            client,
+            llm=FakeLLM({"FitScore": [reads_descriptions]}),
+            queue=FakeQueue(),
+            settings=settings,
+            prefs=PREFS,
+            master=master,
+        )
+
+    assert tenant.search.call_count == 1
+    assert "fit_rescored" in await job_events(committed, job_id)
+    async with committed() as session:
+        assert (await session.get_one(Job, job_id)).fit_provisional is False
+
+
+async def test_a_retry_that_hits_another_429_comes_due_again(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    clock = PacerClock()
+    pacer = WorkdayPacer(0, clock=clock)
+    tenant = WorkdayTenant(respx_mock)
+    tenant.titles = WORKDAY_TITLES[:1]
+    [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
+    llm = scoring_llm()
+    await workday_run(committed, settings, master, pacer, llm)
+    clock.now += 61
+    await pacer.succeeded()
+    tenant.limited = True
+
+    await workday_run(committed, settings, master, pacer, llm)
+
+    assert tenant.search.call_count == 2
+    assert (await job_events(committed, job_id))[-2:] == [
+        "ats_lookup_retried",
+        "ats_lookup_rate_limited",
+    ]
+    clock.now += 600
+    await pacer.succeeded()
+    await workday_run(committed, settings, master, pacer, llm)
+    assert tenant.search.call_count == 3
+    assert await linked_ids(committed) == {job_id}
+
+
+async def test_a_429_retry_ends_once_the_board_is_no_longer_workday(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    clock = PacerClock()
+    pacer = WorkdayPacer(0, clock=clock)
+    tenant = WorkdayTenant(respx_mock)
+    [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
+    llm = scoring_llm()
+    await workday_run(committed, settings, master, pacer, llm)
+    async with committed() as session, session.begin():
+        company = await session.scalar(select(Company).where(Company.name == "Initech"))
+        assert company is not None
+        company.ats_provider, company.ats_slug = AtsProvider.GREENHOUSE, "initech"
+
+    await workday_run(committed, settings, master, pacer, llm)
+
+    assert tenant.search.call_count == 1
+    assert (await job_events(committed, job_id))[-1] == "ats_lookup_retried"
+    # Over, so later runs don't consider it.
+    again = await workday_run(committed, settings, master, pacer, llm)
+    assert again.counts.jobs_considered == 0

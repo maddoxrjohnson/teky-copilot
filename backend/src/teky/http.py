@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from http import HTTPStatus
 from math import isfinite
 from pathlib import Path
 
@@ -116,6 +117,18 @@ def is_workday_host(host: str) -> bool:
     return any(host == domain or host.endswith(f".{domain}") for domain in WORKDAY_DOMAINS)
 
 
+def is_rate_limit(exc: BaseException) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code == HTTPStatus.TOO_MANY_REQUESTS
+    return isinstance(exc, RateLimited)
+
+
+def is_workday_rate_limit(exc: BaseException) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return is_rate_limit(exc) and is_workday_host(exc.request.url.host)
+    return isinstance(exc, RateLimited)
+
+
 class HostRateLimiter:
     def __init__(
         self,
@@ -204,6 +217,12 @@ class WorkdayPacer:
 
     async def succeeded(self) -> None:
         await asyncio.to_thread(self._clear_strikes)
+
+    def accepting(self) -> bool:
+        """Whether no 429 is outstanding: the cooldown is over and a request has got through since.
+        Reserves no slot."""
+        with self._locked() as state:
+            return state["cooldown_until"] <= self._clock() and state["strikes"] == 0
 
     def _reserve(self, host: str) -> float:
         with self._locked() as state:
@@ -522,3 +541,8 @@ def create_http_client(
         follow_redirects=True,
         max_redirects=5,
     )
+
+
+def pacer_of(client: httpx.AsyncClient) -> WorkdayPacer | None:
+    transport = getattr(client, "_transport", None)
+    return transport.pacer if isinstance(transport, PoliteTransport) else None

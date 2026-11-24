@@ -54,6 +54,8 @@ from teky.services.workflow import channel_for, create_application, transition_a
 SENT = "sent_from_extension"
 APPLY_PAGE_LINKED = "apply_page_linked"
 APPLY_PAGE_CHECKED = "apply_page_checked"
+ATS_RATE_LIMITED = "ats_lookup_rate_limited"
+ATS_RETRIED = "ats_lookup_retried"
 # An apply page sent without a hint is matched against jobs sent this recently.
 LINK_WINDOW = timedelta(days=7)
 # Moved to the ATS only while nothing has been tailored for the copilot yet.
@@ -424,6 +426,34 @@ def relink_due() -> ColumnElement[bool]:
             linked.entity_id == Job.id,
             linked.kind == APPLY_PAGE_LINKED,
             linked.id > last_check,
+        ),
+    )
+
+
+def rate_limit_retry_due(now: datetime) -> ColumnElement[bool]:
+    """A recent job's Workday lookup hit a 429 since it was last retried. Whether Workday is
+    accepting requests again is up to the lookup, which has the pacer."""
+    limited, retried = aliased(Event), aliased(Event)
+    # Correlated by hand: inside the exists it would otherwise pull in every job.
+    last_retry = (
+        select(func.coalesce(func.max(retried.id), 0))
+        .where(
+            retried.entity_type == EntityType.JOB,
+            retried.entity_id == Job.id,
+            retried.kind == ATS_RETRIED,
+        )
+        .correlate(Job)
+        .scalar_subquery()
+    )
+    return and_(
+        Job.ats_job_id.is_(None),
+        Job.closed_at.is_(None),
+        func.coalesce(Job.posted_at, Job.created_at) >= now - LINK_WINDOW,
+        exists().where(
+            limited.entity_type == EntityType.JOB,
+            limited.entity_id == Job.id,
+            limited.kind == ATS_RATE_LIMITED,
+            limited.id > last_retry,
         ),
     )
 

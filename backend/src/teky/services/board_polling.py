@@ -3,7 +3,6 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from http import HTTPStatus
 from time import monotonic
 
 import httpx
@@ -19,7 +18,7 @@ from teky.db.models import Application, Company, Event, Job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import AtsProvider, EntityType, JobSource
 from teky.domain.jobs import JobPosting
-from teky.http import RateLimited, RefusedHost, is_workday_host
+from teky.http import RateLimited, RefusedHost, is_rate_limit, is_workday_rate_limit
 from teky.ingest.message import GMAIL_HOST
 from teky.llm.base import LLM, LLMUnavailable
 from teky.preferences import Preferences
@@ -184,7 +183,7 @@ async def poll_board(  # noqa: PLR0917
         poll = start(http, slug) if start else None
         listing = await _fetch_listing(http, company, prefs, now, deadline, poll)
     except _FETCH_ERRORS as exc:
-        if provider == AtsProvider.WORKDAY and _is_rate_limit(exc):
+        if provider == AtsProvider.WORKDAY and is_rate_limit(exc):
             # Workday asked us to slow down; that says nothing about the board, so it stays due.
             return PollResult(company.id, 0, 0, 0, 0, error=RATE_LIMITED)
         return await _fetch_failed(session, settings, company, _describe(exc), now=now)
@@ -426,7 +425,7 @@ async def _described(http: httpx.AsyncClient, job: AtsJob, poll: Poll | None) ->
             return await poll.details(job)
         return await with_description(http, job)
     except _FETCH_ERRORS as exc:
-        if _is_workday_rate_limit(exc):
+        if is_workday_rate_limit(exc):
             raise
         # The job is still worth keeping without it; scoring copes with a missing description.
         log.info("board_poll.description_failed", job_id=job.job_id, error=_describe(exc))
@@ -449,18 +448,6 @@ async def _rejected(session: AsyncSession, company: Company, triage_key: str) ->
         )
     )
     return {job_id for batch in batches for job_id in batch}
-
-
-def _is_rate_limit(exc: BaseException) -> bool:
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code == HTTPStatus.TOO_MANY_REQUESTS
-    return isinstance(exc, RateLimited)
-
-
-def _is_workday_rate_limit(exc: BaseException) -> bool:
-    if isinstance(exc, httpx.HTTPStatusError):
-        return _is_rate_limit(exc) and is_workday_host(exc.request.url.host)
-    return isinstance(exc, RateLimited)
 
 
 def _describe(exc: BaseException) -> str:

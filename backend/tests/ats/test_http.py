@@ -516,3 +516,25 @@ async def test_an_unusable_pace_file_does_not_stop_requests(
         assert (await http.get("https://acme.wd5.myworkdayjobs.com/a")).status_code == 200
         await http.get("https://acme.wd5.myworkdayjobs.com/a")
     assert clock.sleeps == [3.0]
+
+
+async def test_the_workday_pacer_accepts_again_only_after_a_success_since_the_last_429(
+    settings: Settings, respx_mock: respx.MockRouter
+) -> None:
+    clock = Clock()
+    pacer = WorkdayPacer(3.0, clock=clock, sleep=clock.sleep)
+    assert pacer.accepting()
+    url = "https://acme.wd5.myworkdayjobs.com/jobs"
+    respx_mock.get(url).mock(side_effect=[httpx.Response(429), httpx.Response(200)])
+    limiter = HostRateLimiter(1000.0, 100, sleep=clock.sleep)
+
+    async with create_http_client(
+        settings, limiter=limiter, sleep=clock.sleep, pacer=pacer
+    ) as http:
+        await http.get(url)
+        assert not pacer.accepting()
+        # The cooldown is over, but nothing has got through since the 429.
+        clock.now += 61
+        assert not pacer.accepting()
+        await http.get(url)
+    assert pacer.accepting()

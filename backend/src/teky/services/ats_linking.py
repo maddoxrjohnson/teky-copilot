@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -26,7 +27,7 @@ from teky.config import Settings, secret_value
 from teky.db.models import Application, Company, Job, JobSourceRecord
 from teky.domain.enums import AtsProvider, DescriptionSource, EntityType, JobSource
 from teky.domain.jobs import JobPosting, alias_of, company_match_key
-from teky.http import RefusedHost
+from teky.http import RefusedHost, is_workday_rate_limit, pacer_of
 from teky.network.search import result_urls
 from teky.services.events import record_event
 from teky.services.listings import LINK_WINDOW, carry_request
@@ -46,6 +47,11 @@ class Lookup:
     # Set once a board was searched; match is the listing it resolved to, if any.
     payload: dict[str, Any] | None = None
     match: AtsJob | None = None
+    # The board search hit a Workday rate limit, so nothing is known about the job yet.
+    rate_limited: bool = False
+    # A retry that was not made yet: already retried this run, or Workday is not accepting
+    # requests.
+    skipped: bool = False
 
 
 class Linked(StrEnum):
@@ -75,6 +81,12 @@ class AtsLinker:
         # Kept apart from the boards, which discovery reads: there a failure would look like
         # an empty board.
         self.failed: set[BoardKey] = set()
+        # The failed boards among those that hit a Workday rate limit.
+        self.rate_limited: set[BoardKey] = set()
+        # Boards that had a retried lookup this run: each gets one, the rest wait for a later run.
+        self.retried_boards: set[Found] = set()
+        # A client with no pacer to read means no retry ever runs, which is worth saying once.
+        self.no_pacer_logged = False
         self.visits = Visits(http)
         # Board and detail-page fetches sent by lookups, for the practice cap on requests.
         self.requests = 0
@@ -199,12 +211,13 @@ class AtsLinker:
         match = self._resolve(job, candidates).job
         return match is None or not _fetches_details(match)
 
-    async def lookup(self, job: Job) -> Lookup:
+    async def lookup(self, job: Job, *, retry: bool = False) -> Lookup:
+        """With retry, only a known Workday board is searched again, after a rate limit."""
         lookup = Lookup()
         now = datetime.now(UTC)
         company = job.company
         found = known_ats(company)
-        if self.due(company, now):
+        if not retry and self.due(company, now):
             lookup.checked_at = now
             if company.id not in self.discovered:
                 self.discovered[company.id] = await discover_ats(
@@ -223,13 +236,21 @@ class AtsLinker:
         # A name variant's own discovery goes first: the alias is only a guess from the name.
         if found is None:
             found = await self.known(company)
+        # No Workday board to retry any more, so the retry is over with nothing found.
+        if retry and (found is None or found[0] != AtsProvider.WORKDAY):
+            return lookup
+        if retry and not await self._retryable(found):
+            lookup.skipped = True
+            return lookup
         if found is None or found[0] in UNSUPPORTED:
             return lookup
         provider, slug = found
         candidates = await self._board(provider, slug, job.title)
         if not candidates:
+            key = self._board_key(provider, slug, job.title)
+            lookup.rate_limited = key in self.rate_limited
             # A board that failed to load says nothing about this title, so it is tried again.
-            if self._board_key(provider, slug, job.title) not in self.failed:
+            if key not in self.failed:
                 lookup.payload = {
                     "provider": provider,
                     "slug": slug,
@@ -250,6 +271,21 @@ class AtsLinker:
         if resolution.job is not None:
             lookup.match = await self._described(resolution.job)
         return lookup
+
+    async def _retryable(self, found: Found | None) -> bool:
+        if found is None or found in self.retried_boards:
+            return False
+        # Per job rather than per run, so a 429 on this retry stops the rest.
+        pacer = pacer_of(self.http)
+        if pacer is None:
+            if not self.no_pacer_logged:
+                log.warning("ingest.retry_without_pacer")
+                self.no_pacer_logged = True
+            return False
+        if not await asyncio.to_thread(pacer.accepting):
+            return False
+        self.retried_boards.add(found)
+        return True
 
     def _resolve(self, job: Job, candidates: list[AtsJob]) -> Resolution:
         # A company or title the LLM read out of an alert may be made up, so only an exact
@@ -348,6 +384,8 @@ class AtsLinker:
                 # per run.
                 log.warning("ingest.board_failed", provider=provider, slug=slug, error=str(exc))
                 self.failed.add(key)
+                if is_workday_rate_limit(exc):
+                    self.rate_limited.add(key)
                 return []
         return self.boards[key]
 
