@@ -20,6 +20,7 @@ from teky.apply.adapters.workday_account import (
     SIGN_IN_FAILED,
     VERIFY_EMAIL,
     VERIFY_EMAIL_HELP,
+    VERIFY_EMAIL_SENT_HELP,
     reset_failed,
     reset_recent,
     reset_stopped,
@@ -100,8 +101,8 @@ ALREADY_THERE = (
 OWN_SIGN_IN = "Workday went back to its sign-in choices"
 # Signed in, on a page that's neither a sign-in nor the application.
 LEFT = "left"
-# Create Account sent on to a plain sign-in form, saying nothing more: the address had an
-# account already, so Workday mailed nothing.
+# Create Account sent on to a plain sign-in form, saying nothing more. Seen on several
+# employers for an address that already had an account: Workday mailed nothing.
 SIGN_IN_FORM = "sign in"
 # Asked Workday to email a password reset link.
 RESET_SENT = "reset"
@@ -179,6 +180,8 @@ class WorkdaySignIn(GenericAdapter):
     _entry: str
     _waiting: EmailCheck | None
     _create_clicked: datetime | None
+    # What to say if the mail Teky waits for never turns up.
+    _no_mail_help: str
     _problem: str | None
     # The password was just reset, so this sign-in is the one that shows whether it worked.
     _just_reset: bool
@@ -210,12 +213,11 @@ class WorkdaySignIn(GenericAdapter):
         async with untraced(page, login.password):
             state = await (self._with_password(page, login) if known else self._create(page, login))
             # Workday mails a link only for an account it took as new; for one it already had,
-            # it sends nothing, so any mail in the inbox is from long before.
-            mailed = (
-                self._create_clicked
-                if not known and state not in ("exists", SIGN_IN_FORM)
-                else None
-            )
+            # it sends nothing, so any mail in the inbox is from long before. OWN_SIGN_IN can
+            # mean either: CVS sends a new account there, an address Workday had lands there too.
+            mailed = None if state in ("exists", SIGN_IN_FORM) else self._create_clicked
+            # Only "verify" straight after Create says the mail was sent.
+            sent = mailed is not None and state == "verify"
             asked = False
             if state in ("exists", SIGN_IN_FORM):
                 # Made on an earlier run that never got as far as signing in, or (quietly) by
@@ -235,18 +237,19 @@ class WorkdaySignIn(GenericAdapter):
         if state == "in":
             await self.accounts.used(login.tenant)
         elif state == "verify":
-            self._wait_for_link(login, mailed)
+            self._wait_for_link(login, mailed, sent=sent)
         elif state not in ("captcha", RESET_SENT):
             self._problem = f"{SIGN_IN_FAILED}: {state}"
         log.info("apply.workday_sign_in", tenant=login.tenant, state=state.split(":")[0])
 
-    def _wait_for_link(self, login: Login, mailed: datetime | None) -> None:
+    def _wait_for_link(self, login: Login, mailed: datetime | None, *, sent: bool) -> None:
         if mailed is None:
             # Nothing Teky clicked this run made Workday send a link, and the one from when
             # the account was made has expired by now: the person asks for a new one.
             self._problem = f"{VERIFY_EMAIL}: {VERIFY_EMAIL_HELP}"
             return
         self._waiting = EmailCheck(tenant=login.tenant, since=mailed)
+        self._no_mail_help = VERIFY_EMAIL_SENT_HELP if sent else VERIFY_EMAIL_HELP
 
     async def _refused(
         self, page: Page, login: Login, refused: str, *, just_reset: bool, signed_in: bool
@@ -335,12 +338,18 @@ class WorkdaySignIn(GenericAdapter):
             await self._step_ready(page)
         return await self._on_step(page)
 
-    async def _note(self, page: Page, name: str) -> None:
+    async def _note(self, page: Page, name: str, *, hide: str = "") -> None:
         # The trace is off while a password is on the page; this is what's left to go on.
         await masked_screenshot(page, f"sign-in-{name}")
         with contextlib.suppress(PlaywrightError, TimeoutError):
             async with asyncio.timeout(5):
                 text = await page.evaluate(_AUTH_TEXT_JS)
+                if text is None:
+                    # No sign-in box, like the page an emailed link opens.
+                    text = await page.evaluate("() => document.body.innerText")
+            if hide:
+                # The emailed link's page can echo the token in its URL.
+                text = (text or "").replace(hide, "")
             log.info("apply.workday_auth_view", step=name, text=clean(text or "")[:400])
 
     async def _type(self, page: Page, selector: str, text: str) -> None:
@@ -502,7 +511,7 @@ class WorkdaySignIn(GenericAdapter):
             # loses it.
             with contextlib.suppress(PlaywrightError):
                 await page.wait_for_load_state("networkidle", timeout=self.page_timeout_ms)
-            await self._note(page, "link")
+            await self._note(page, "link", hide=proof)
             # Signing in again also moves off the link's page, which has its token in the URL.
             await self.open(page, self._entry)
 

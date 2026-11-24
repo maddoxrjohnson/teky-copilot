@@ -308,6 +308,7 @@ class WorkdayAdapter(WorkdaySignIn):
     _entry: str = field(default="", init=False, repr=False)
     _waiting: EmailCheck | None = field(default=None, init=False, repr=False)
     _create_clicked: datetime | None = field(default=None, init=False, repr=False)
+    _no_mail_help: str = field(default=VERIFY_EMAIL_SENT_HELP, init=False, repr=False)
     _problem: str | None = field(default=None, init=False, repr=False)
     _just_reset: bool = field(default=False, init=False, repr=False)
     _kept: set[str] = field(default_factory=set, init=False, repr=False)
@@ -321,7 +322,7 @@ class WorkdayAdapter(WorkdaySignIn):
     async def open(self, page: Page, url: str) -> None:
         self._entry, self._waiting, self._problem = url, None, None
         self._refreshed = False
-        self._create_clicked = None
+        self._create_clicked, self._no_mail_help = None, VERIFY_EMAIL_SENT_HELP
         if await self._enter(page):
             await self._sign_in(page)
 
@@ -473,7 +474,7 @@ class WorkdayAdapter(WorkdaySignIn):
             elif self._waiting is not None and self._waiting.reset:
                 blockers.append(f"{SIGN_IN_FAILED}: {reset_waiting(self._waiting.tenant)}")
             elif self._waiting is not None:
-                blockers.append(f"{VERIFY_EMAIL}: {VERIFY_EMAIL_SENT_HELP}")
+                blockers.append(f"{VERIFY_EMAIL}: {self._no_mail_help}")
             elif not signals.captcha:
                 blockers.append(self._problem or SIGN_IN_FAILED)
         elif not blockers and not await self._on_step(page):

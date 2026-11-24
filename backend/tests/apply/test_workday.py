@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog
 from playwright.async_api import Browser, Page
 from playwright.async_api import Error as PlaywrightError
 from pydantic import SecretStr
@@ -993,6 +994,31 @@ async def test_a_new_account_reads_only_mail_from_after_its_create_click(tenant:
     assert tenant.checked[0][1] >= before
 
 
+async def test_a_new_accounts_mail_check_starts_at_its_create_click(tenant: Tenant) -> None:
+    paced: list[datetime] = []
+
+    async def pace() -> None:
+        paced.append(datetime.now(UTC))
+
+    tenant.pace = pace
+    workday = tenant.ats.workday
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    # The last pause before Create Account is the latest the click can have been.
+    assert tenant.checked[0][1] >= max(t for t in paced if t <= workday.mail_sent[0])
+
+
+async def test_the_emailed_links_page_text_is_logged(tenant: Tenant) -> None:
+    with structlog.testing.capture_logs() as logs:
+        await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    [link] = [e for e in logs if e["event"] == "apply.workday_auth_view" and e["step"] == "link"]
+    assert "has been verified" in link["text"]
+    assert "/activate/" not in repr(logs)
+
+
 async def test_a_later_run_after_an_opened_link_signs_in_without_creating_again(
     tenant: Tenant,
 ) -> None:
@@ -1038,6 +1064,41 @@ async def test_an_old_unverified_account_never_opens_its_old_email(
     assert "Resend Account Verification" in reason
     assert workday.verify_calls == 0
     assert tenant.checked == []
+    account = await _account(tenant)
+    assert account.link_opened_at is None
+    assert account.verified_at is None
+
+
+async def test_an_old_unverified_account_on_workdays_own_sign_in_page_says_to_resend(
+    tenant: Tenant,
+) -> None:
+    """Making the account again leads to Workday's own sign-in page, where it's no telling if a
+    mail was sent: Teky waits for one from after its click, and when none comes, says to
+    ask for a new link, not that one was just sent."""
+    workday = tenant.ats.workday
+    workday.quiet_exists, workday.own_sign_in_page = True, True
+    workday.link_ttl = timedelta(days=1)
+    async with tenant.sessions() as session, session.begin():
+        row = await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+        row.created_at = datetime.now(UTC) - timedelta(days=8)
+        password = tenant.store.cipher.decrypt(row.encrypted_password)
+    workday.accounts[EMAIL] = {"password": password, "verified": False}
+    workday._tokens["old"] = EMAIL
+    workday._token_sent["old"] = datetime.now(UTC) - timedelta(days=8)
+    workday.mail.append((EMAIL, "/workday/acme/activate/old"))
+    workday.mail_sent.append(workday._token_sent["old"])
+    before = datetime.now(UTC)
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    reason = tenant.app.failure_reason or ""
+    assert reason.startswith(VERIFY_EMAIL), reason
+    assert "Resend Account Verification" in reason
+    assert VERIFY_EMAIL_SENT_HELP not in reason
+    assert workday.verify_calls == 0
+    assert tenant.checked
+    assert all(since >= before for _, since in tenant.checked)
     account = await _account(tenant)
     assert account.link_opened_at is None
     assert account.verified_at is None

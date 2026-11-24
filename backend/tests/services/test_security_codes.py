@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+import structlog
+
 from teky.ingest.message import MailMessage
 from teky.services.security_codes import (
     code_in,
@@ -148,6 +150,25 @@ async def test_verification_mail_from_before_the_click_is_skipped() -> None:
         )
         is None
     )
+
+
+async def test_the_verification_mail_age_is_logged() -> None:
+    now = datetime.now(UTC)
+    since = now - timedelta(seconds=120)
+    found = FakeMailbox(
+        mail("Verify your candidate account", WORKDAY_MAIL, at=now - timedelta(seconds=90))
+    )
+    with structlog.testing.capture_logs() as logs:
+        await wait_for_verification(found, "cvshealth.wd1.myworkdayjobs.com", since, timeout_s=0)
+        await wait_for_verification(
+            FakeMailbox(), "cvshealth.wd1.myworkdayjobs.com", since, timeout_s=0
+        )
+
+    [hit, miss] = [e for e in logs if e["event"] == "apply.email_verification"]
+    assert hit["found"] is True
+    assert 85 <= hit["age_s"] <= 120
+    assert miss["found"] is False
+    assert miss["age_s"] is None
 
 
 async def test_workdays_account_mail_from_its_otp_domain_is_searched_too() -> None:
