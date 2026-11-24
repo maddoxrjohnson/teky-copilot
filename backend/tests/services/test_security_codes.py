@@ -134,6 +134,22 @@ async def test_the_newest_verification_mail_is_used() -> None:
     assert "from:(myworkday.com OR myworkdayjobs.com OR" in mailbox.queries[0]
 
 
+async def test_verification_mail_from_before_the_click_is_skipped() -> None:
+    mailbox = FakeMailbox(
+        mail(
+            "Verify your candidate account",
+            WORKDAY_MAIL,
+            at=CLICKED - timedelta(days=8),
+        ),
+    )
+    assert (
+        await wait_for_verification(
+            mailbox, "cvshealth.wd1.myworkdayjobs.com", CLICKED, timeout_s=0
+        )
+        is None
+    )
+
+
 async def test_workdays_account_mail_from_its_otp_domain_is_searched_too() -> None:
     # "Verify your candidate account" comes from <tenant>@otp.workday.com.
     mailbox = FakeMailbox(mail("Verify your candidate account", WORKDAY_MAIL))

@@ -5,7 +5,7 @@ import threading
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.parser import BytesParser
 from email.policy import HTTP
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -104,6 +104,8 @@ class WorkdayTenant:
     slow_verify: float = 0
     # The emailed links are already spent when opened, so the account stays unverified.
     expire_links: bool = False
+    # Emailed links older than this are expired when opened; None never expires them by age.
+    link_ttl: timedelta | None = None
     # How many times an emailed link's page asked whether it is good.
     verify_calls: int = 0
     # The emails "Forgot your password?" was asked for, in order.
@@ -146,6 +148,7 @@ class WorkdayTenant:
     # Clicks on the account Settings menu in the header, outside the application.
     settings_clicks: int = 0
     _tokens: dict[str, str] = field(default_factory=dict)
+    _token_sent: dict[str, datetime] = field(default_factory=dict)
     _reset_tokens: dict[str, str] = field(default_factory=dict)
 
     def reset(self) -> None:
@@ -218,8 +221,15 @@ class WorkdayTenant:
     def _verify(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         self.verify_calls += 1
         time.sleep(self.slow_verify)
-        email = self._tokens.pop(body.get("token", ""), None)
-        if email is None or self.expire_links:
+        token = body.get("token", "")
+        email = self._tokens.pop(token, None)
+        sent = self._token_sent.get(token)
+        too_old = (
+            self.link_ttl is not None
+            and sent is not None
+            and (datetime.now(UTC) - sent > self.link_ttl)
+        )
+        if email is None or self.expire_links or too_old:
             return 400, {"error": "This link has expired."}
         self.accounts[email]["verified"] = True
         return 200, {"ok": True}
@@ -263,6 +273,7 @@ class WorkdayTenant:
             self._tokens[token] = email
             self.mail.append((email, f"/workday/acme/activate/{token}"))
             self.mail_sent.append(datetime.now(UTC))
+            self._token_sent[token] = self.mail_sent[-1]
             return 200, {"verify": True}
         return 200, {"ok": True}
 

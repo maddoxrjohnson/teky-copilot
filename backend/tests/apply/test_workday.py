@@ -30,7 +30,7 @@ from teky.apply.adapters.workday_account import (
     reset_stopped,
     reset_waiting,
 )
-from teky.apply.adapters.workday_sign_in import _INBOX_READ_BACK, ALREADY_THERE, WorkdaySignIn
+from teky.apply.adapters.workday_sign_in import ALREADY_THERE, WorkdaySignIn
 from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers
 from teky.apply.browser import application_session, artifacts_for
 from teky.apply.form import FormField
@@ -954,6 +954,45 @@ async def test_a_new_account_whose_email_isnt_found_yet_says_to_confirm_it_not_r
     assert tenant.ats.workday.created == [EMAIL]
 
 
+async def test_a_new_account_email_missed_by_the_wait_is_never_read_on_a_later_run(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A re-prepare finds the account there already, so Workday mails nothing new and the
+    first email is left to the person: the first stop says so rather than to wait."""
+
+    async def nothing_yet(tenant_name: str, since: datetime, *, reset: bool = False) -> None:
+        return None
+
+    monkeypatch.setattr(tenant, "inbox", nothing_yet)
+    await tenant.prepare()
+    first = tenant.app.failure_reason or ""
+    assert VERIFY_EMAIL_SENT_HELP in first
+    assert "wait" not in VERIFY_EMAIL_SENT_HELP
+
+    monkeypatch.undo()
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    reason = tenant.app.failure_reason or ""
+    assert reason.startswith(VERIFY_EMAIL), reason
+    assert "Resend Account Verification" in reason
+    assert tenant.ats.workday.verify_calls == 0
+    assert len(tenant.ats.workday.mail) == 1
+
+
+async def test_a_new_account_reads_only_mail_from_after_its_create_click(tenant: Tenant) -> None:
+    async with tenant.sessions() as session, session.begin():
+        row = await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+        row.created_at = datetime.now(UTC) - timedelta(hours=1)
+    before = datetime.now(UTC)
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert tenant.ats.workday.created == [EMAIL]
+    assert tenant.checked[0][1] >= before
+
+
 async def test_a_later_run_after_an_opened_link_signs_in_without_creating_again(
     tenant: Tenant,
 ) -> None:
@@ -967,9 +1006,41 @@ async def test_a_later_run_after_an_opened_link_signs_in_without_creating_again(
 
     assert tenant.ats.workday.created == [EMAIL]
     assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
-    # Only an email newer than the spent link is looked for.
-    [(_, since)] = tenant.checked
-    assert since > opened
+    assert "Resend Account Verification" in (tenant.app.failure_reason or "")
+    # Nothing was clicked this run that makes Workday send mail, so none is read.
+    assert tenant.checked == []
+
+
+@pytest.mark.parametrize("quiet_exists", [False, True])
+async def test_an_old_unverified_account_never_opens_its_old_email(
+    tenant: Tenant, quiet_exists: bool
+) -> None:
+    """Workday sends nothing on sign-in, nor for a Create Account on an address it already has,
+    so the only mail is the one from when the account was made: too old to still work."""
+    workday = tenant.ats.workday
+    workday.quiet_exists = quiet_exists
+    workday.link_ttl = timedelta(days=1)
+    async with tenant.sessions() as session, session.begin():
+        row = await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+        row.created_at = datetime.now(UTC) - timedelta(days=8)
+        password = tenant.store.cipher.decrypt(row.encrypted_password)
+    workday.accounts[EMAIL] = {"password": password, "verified": False}
+    workday._tokens["old"] = EMAIL
+    workday._token_sent["old"] = datetime.now(UTC) - timedelta(days=8)
+    workday.mail.append((EMAIL, "/workday/acme/activate/old"))
+    workday.mail_sent.append(workday._token_sent["old"])
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    reason = tenant.app.failure_reason or ""
+    assert reason.startswith(VERIFY_EMAIL), reason
+    assert "Resend Account Verification" in reason
+    assert workday.verify_calls == 0
+    assert tenant.checked == []
+    account = await _account(tenant)
+    assert account.link_opened_at is None
+    assert account.verified_at is None
 
 
 async def test_a_spent_emailed_link_is_not_opened_twice(tenant: Tenant) -> None:
@@ -1024,10 +1095,6 @@ async def test_an_emailed_link_counts_as_opened_before_its_page_is_asked_for(
     assert all(opened is not None for opened in seen)
 
 
-def test_the_spent_link_window_reads_past_the_inbox_slack() -> None:
-    assert _INBOX_READ_BACK > SLACK
-
-
 async def test_the_password_and_emailed_link_stay_out_of_the_trace(tenant: Tenant) -> None:
     tenant.trace = True
     await tenant.prepare()
@@ -1052,6 +1119,7 @@ async def test_the_password_and_emailed_link_stay_out_of_the_trace(tenant: Tenan
     assert [s.name.split("-sign-in-")[1] for s in shots] == [
         "creating.png",
         "answer.png",
+        "link.png",
         "with-password.png",
         "answer.png",
     ]

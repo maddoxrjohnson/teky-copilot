@@ -13,11 +13,13 @@ import structlog
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
 
-from teky.apply.adapters.base import INBOX_SLACK, EmailCheck, FillError, StepError
+from teky.apply.adapters.base import EmailCheck, FillError, StepError
 from teky.apply.adapters.generic import GenericAdapter
 from teky.apply.adapters.waiting import appears, until
 from teky.apply.adapters.workday_account import (
     SIGN_IN_FAILED,
+    VERIFY_EMAIL,
+    VERIFY_EMAIL_HELP,
     reset_failed,
     reset_recent,
     reset_stopped,
@@ -98,7 +100,8 @@ ALREADY_THERE = (
 OWN_SIGN_IN = "Workday went back to its sign-in choices"
 # Signed in, on a page that's neither a sign-in nor the application.
 LEFT = "left"
-# A new account sent on to a plain sign-in form, saying nothing more.
+# Create Account sent on to a plain sign-in form, saying nothing more: the address had an
+# account already, so Workday mailed nothing.
 SIGN_IN_FORM = "sign in"
 # Asked Workday to email a password reset link.
 RESET_SENT = "reset"
@@ -107,8 +110,6 @@ RESET_EVERY = timedelta(days=1)
 # Long enough for a page between two others, which can show a spinner for seconds.
 _GONE_S = 8.0
 _FORM_S = 2.0
-# One second past what the inbox reads back before the time it is given.
-_INBOX_READ_BACK = INBOX_SLACK + timedelta(seconds=1)
 _SPINNER = (
     '[data-automation-id*="oading" i]:visible, [role="progressbar"]:visible, '
     '[aria-busy="true"]:visible'
@@ -177,7 +178,7 @@ class WorkdaySignIn(GenericAdapter):
     page_timeout_ms: float
     _entry: str
     _waiting: EmailCheck | None
-    _link_spent: bool
+    _create_clicked: datetime | None
     _problem: str | None
     # The password was just reset, so this sign-in is the one that shows whether it worked.
     _just_reset: bool
@@ -208,6 +209,13 @@ class WorkdaySignIn(GenericAdapter):
             await page.locator(_EMAIL).first.wait_for(timeout=self.page_timeout_ms)
         async with untraced(page, login.password):
             state = await (self._with_password(page, login) if known else self._create(page, login))
+            # Workday mails a link only for an account it took as new; for one it already had,
+            # it sends nothing, so any mail in the inbox is from long before.
+            mailed = (
+                self._create_clicked
+                if not known and state not in ("exists", SIGN_IN_FORM)
+                else None
+            )
             asked = False
             if state in ("exists", SIGN_IN_FORM):
                 # Made on an earlier run that never got as far as signing in, or (quietly) by
@@ -227,17 +235,18 @@ class WorkdaySignIn(GenericAdapter):
         if state == "in":
             await self.accounts.used(login.tenant)
         elif state == "verify":
-            # A link opened before is spent whatever Workday said, so only newer mail counts.
-            # The inbox reads back a little before `since`; start past that, or the spent
-            # link's own mail is found again.
-            since = login.created_at
-            self._link_spent = login.link_opened_at is not None
-            if login.link_opened_at is not None:
-                since = max(since, login.link_opened_at + _INBOX_READ_BACK)
-            self._waiting = EmailCheck(tenant=login.tenant, since=since)
+            self._wait_for_link(login, mailed)
         elif state not in ("captcha", RESET_SENT):
             self._problem = f"{SIGN_IN_FAILED}: {state}"
         log.info("apply.workday_sign_in", tenant=login.tenant, state=state.split(":")[0])
+
+    def _wait_for_link(self, login: Login, mailed: datetime | None) -> None:
+        if mailed is None:
+            # Nothing Teky clicked this run made Workday send a link, and the one from when
+            # the account was made has expired by now: the person asks for a new one.
+            self._problem = f"{VERIFY_EMAIL}: {VERIFY_EMAIL_HELP}"
+            return
+        self._waiting = EmailCheck(tenant=login.tenant, since=mailed)
 
     async def _refused(
         self, page: Page, login: Login, refused: str, *, just_reset: bool, signed_in: bool
@@ -359,6 +368,7 @@ class WorkdaySignIn(GenericAdapter):
                 await page.locator(f'label[for="{box_id}"]').first.click()
             await self.pace()
         await self._note(page, "creating")
+        self._create_clicked = datetime.now(UTC)
         await self._press(page, _CREATE_BUTTON)
         return await self._auth_outcome(page, creating=True)
 
@@ -492,6 +502,7 @@ class WorkdaySignIn(GenericAdapter):
             # loses it.
             with contextlib.suppress(PlaywrightError):
                 await page.wait_for_load_state("networkidle", timeout=self.page_timeout_ms)
+            await self._note(page, "link")
             # Signing in again also moves off the link's page, which has its token in the URL.
             await self.open(page, self._entry)
 

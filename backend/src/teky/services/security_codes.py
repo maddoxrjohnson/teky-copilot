@@ -10,7 +10,7 @@ import asyncio
 import html
 import re
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 import structlog
@@ -56,7 +56,7 @@ async def wait_for_code(
     def find(subject: str, text: str, _: str) -> str | None:
         return code_in(subject, text, company)
 
-    code = await _wait(
+    code, _ = await _wait(
         mailbox, code_query(company, since), since, find, timeout_s=timeout_s, poll_s=poll_s
     )
     log.info(
@@ -132,10 +132,17 @@ async def wait_for_verification(
     def find(_: str, text: str, markup: str) -> str | None:
         return verification_in(text, markup, tenant, reset=reset)
 
-    found = await _wait(
+    found, sent = await _wait(
         mailbox, verification_query(since, tenant), since, find, timeout_s=timeout_s, poll_s=poll_s
     )
-    log.info("apply.email_verification", tenant=tenant, found=found is not None, reset=reset)
+    age_s = round((datetime.now(UTC) - sent).total_seconds()) if sent else None
+    log.info(
+        "apply.email_verification",
+        tenant=tenant,
+        found=found is not None,
+        reset=reset,
+        age_s=age_s,
+    )
     return found
 
 
@@ -147,7 +154,7 @@ async def _wait(
     *,
     timeout_s: float,
     poll_s: float,
-) -> str | None:
+) -> tuple[str | None, datetime | None]:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_s
     while True:
@@ -158,7 +165,7 @@ async def _wait(
                 continue
             text = message.plain_text
             if found := find(message.subject, text, message.html or ""):
-                return found
+                return found, message.date
         if loop.time() >= deadline:
-            return None
+            return None, None
         await asyncio.sleep(poll_s)

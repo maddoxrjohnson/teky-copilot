@@ -6,10 +6,11 @@ VERIFY_EMAIL_HELP = (
     "Accounts Teky created, Show password), click 'Resend Account Verification', "
     "confirm the new email, then re-prepare"
 )
-# No link opened yet, so Resend isn't the advice: the first email may still be on its way.
+# No link opened yet, so Resend isn't the advice. A re-prepare doesn't read that email (it
+# only reads mail newer than its own Create Account click), so the person opens it.
 VERIFY_EMAIL_SENT_HELP = (
     "Workday emailed the account's address a link to confirm it, which Teky didn't find "
-    "yet; open that email's link (check spam), or wait a few minutes, then re-prepare"
+    "yet; open that email's link yourself (check spam), then re-prepare"
 )
 SIGN_IN_FAILED = "workday wouldn't sign in with the account Teky made for it"
 # Where a person finds the password Teky keeps for a site, the one a reset sets included.
