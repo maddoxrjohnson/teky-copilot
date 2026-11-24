@@ -1010,7 +1010,11 @@ _TAKE_LONE_MATCH_JS = """name => {
 
 
 async def _fill_school_the_search_takes_on_enter(
-    page: Page, ats: MockATS, taken: str, school: str = "Northfield State University"
+    page: Page,
+    ats: MockATS,
+    taken: str,
+    school: str = "Northfield State University",
+    exact_name: bool = False,
 ) -> FieldFill:
     await page.goto(ats.capture_pages("workday-school-lone-match")[0])
     adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=2_000)
@@ -1019,7 +1023,15 @@ async def _fill_school_the_search_takes_on_enter(
     await page.evaluate(_TAKE_LONE_MATCH_JS, taken)
     report = await adapter.fill(
         page,
-        [Answer(field_key=field.key, value=school, source="profile", confidence=0.95)],
+        [
+            Answer(
+                field_key=field.key,
+                value=school,
+                source="profile",
+                confidence=0.95,
+                exact_name=exact_name,
+            )
+        ],
         Documents(),
         fields=fields,
     )
@@ -1041,6 +1053,89 @@ async def test_workday_school_search_taking_a_different_school_is_not_accepted(
 ) -> None:
     filled = await _fill_school_the_search_takes_on_enter(page, ats, "Ohio State University")
     _not_kept(filled)
+
+
+@pytest.mark.browser
+async def test_workday_school_search_taking_a_near_name_is_not_accepted(
+    page: Page, ats: MockATS
+) -> None:
+    filled = await _fill_school_the_search_takes_on_enter(
+        page, ats, "The Northfield State University", exact_name=True
+    )
+    _not_kept(filled)
+
+
+@pytest.mark.browser
+async def test_workday_school_with_a_comma_the_search_takes_on_enter_counts_as_filled(
+    page: Page, ats: MockATS
+) -> None:
+    school = "Northfield State University, Lakeside"
+    filled = await _fill_school_the_search_takes_on_enter(
+        page, ats, school, school=school, exact_name=True
+    )
+    assert filled.ok, filled.error
+    assert filled.actual == [school]
+
+
+_SCHOOL_SEARCH_JS = """rows => {
+  const input = document.querySelector("#school");
+  input.addEventListener("input", () => {
+    document.querySelector("[role=listbox]")?.remove();
+    if (!input.value) return;
+    const list = document.createElement("div");
+    list.setAttribute("role", "listbox");
+    list.innerHTML = rows.map(r => `<div role=option>${r}</div>`).join("");
+    for (const row of list.children) row.addEventListener("click", () => {
+      input.value = row.textContent;
+      list.remove();
+    });
+    document.body.appendChild(list);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") document.querySelector("[role=listbox]")?.remove();
+  });
+}"""
+
+
+async def _fill_school_search_box(
+    page: Page, rows: list[str], school: Answer
+) -> tuple[FieldFill, str, int]:
+    await page.set_content("<label for=school>School</label><input id=school role=combobox>")
+    await page.evaluate(_SCHOOL_SEARCH_JS, rows)
+    field = FormField(key="#school", label="School", kind="combobox", options=[])
+    adapter = GenericAdapter(pace=no_pause, settle_ms=300)
+    report = await adapter.fill(page, [school], Documents(), fields=[field])
+    (filled,) = report.fields
+    return (
+        filled,
+        await page.locator("#school").input_value(),
+        await page.locator("[role=listbox]").count(),
+    )
+
+
+@pytest.mark.browser
+async def test_a_search_box_takes_a_school_only_by_its_exact_name(page: Page) -> None:
+    rows = ["The Northfield State University", "Northfield Community College"]
+    school = Answer(
+        field_key="#school",
+        value="Northfield State University",
+        source="profile",
+        confidence=0.95,
+        exact_name=True,
+    )
+    filled, shown, menus = await _fill_school_search_box(page, rows, school)
+    assert not filled.ok
+    assert shown not in rows
+    assert menus == 0
+
+    named = school.model_copy(update={"aliases": ["Northfield State"]})
+    filled, shown, menus = await _fill_school_search_box(
+        page, ["Northfield State", "Northfield Community College"], named
+    )
+    assert filled.ok, filled.error
+    assert filled.actual == "Northfield State"
+    assert shown == "Northfield State"
+    assert menus == 0
 
 
 @pytest.mark.browser

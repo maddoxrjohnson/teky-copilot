@@ -61,7 +61,7 @@ from teky.apply.answers.source import FALLBACK_SOURCES, asks_source
 from teky.apply.entries import major_aliases
 from teky.apply.escalation import CONFIRMATION, read_signals
 from teky.apply.form import FormField, clean, close_menus, extract_fields
-from teky.apply.sheet import PATH, Answer, Documents, norm, pick_option
+from teky.apply.sheet import PATH, Answer, Documents, equal_option, norm, pick_option
 
 __all__ = [
     "LEFT",
@@ -576,7 +576,14 @@ class WorkdayAdapter(WorkdaySignIn):
             # A pick already made stays: picking it again in a multi-select takes it back off.
             if not isinstance(answer.value, str | list):
                 raise FillError(f"a {field.kind} field can't take a document")
-            option = option_for(field, first_choice(answer.value), exact=exact, partial=True)
+            option = option_for(
+                field,
+                first_choice(answer.value),
+                exact=exact,
+                partial=True,
+                names=[] if exact else answer.aliases,
+                equal=answer.exact_name,
+            )
             if [clean(c) for c in current] == [option]:
                 return option
         if (
@@ -620,10 +627,15 @@ class WorkdayAdapter(WorkdaySignIn):
         return await super()._fill_one(page, field, answer, files, current, exact=exact)
 
     async def _search_and_pick(
-        self, page: Page, field: FormField, value: str, current: str | list[str] | None
+        self,
+        page: Page,
+        field: FormField,
+        value: str,
+        current: str | list[str] | None,
+        names: Sequence[str] = (),
     ) -> str:
         try:
-            return await super()._search_and_pick(page, field, value, current)
+            return await super()._search_and_pick(page, field, value, current, names)
         except FillError:
             # A search with one match takes it as a pill on Enter and opens no list.
             value = value.rsplit(PATH, 1)[-1]
@@ -631,7 +643,11 @@ class WorkdayAdapter(WorkdaySignIn):
             if (
                 isinstance(picks, list)
                 and len(picks) == 1
-                and _pick_place(picks, value, value.split(",", maxsplit=1)[0].strip())
+                and (
+                    equal_option(picks, names)
+                    if names
+                    else _pick_place(picks, value, value.split(",", maxsplit=1)[0].strip())
+                )
             ):
                 return clean(picks[0])
             raise

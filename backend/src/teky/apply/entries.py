@@ -211,12 +211,12 @@ def _answer(
 ) -> Answer | Unanswered:
     if value is None or value == "":
         return Unanswered(field_key=field.key, reason=missing or f"nothing on record for {why}")
-    other_names: list[str] = []
+    # A search box has no list to look them up in, so they're typed there too.
+    other_names = [a for a in aliases if a != value] if exact else []
     if isinstance(value, str) and field.is_choice:
         # A name must be the list's word for word: a near one is another school.
         if exact:
             option = equal_option(field.options, [value, *aliases])
-            other_names = [a for a in aliases if a != value]
         else:
             option = pick_option(field.options, [value, *aliases])
         if option is None and field.kind != "combobox":

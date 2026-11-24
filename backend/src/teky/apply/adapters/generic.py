@@ -572,7 +572,13 @@ class GenericAdapter:
             return await self._check(page, field, value, current, exact=exact)
         several = isinstance(value, list) and len(value) > 1
         if field.kind == "combobox" and (not field.options or several):
-            return await self._type_ahead(page, field, value, current)
+            # A school is taken only by a name it is known by, never a near spelling.
+            names = (
+                [first_choice(value), *([] if exact else answer.aliases)]
+                if answer.exact_name
+                else []
+            )
+            return await self._type_ahead(page, field, value, current, names=names)
 
         return await self._fill_choice(page, field, answer, current, exact=exact)
 
@@ -795,48 +801,87 @@ class GenericAdapter:
         return choices
 
     async def _search_and_pick(
-        self, page: Page, field: FormField, value: str, current: str | list[str] | None
+        self,
+        page: Page,
+        field: FormField,
+        value: str,
+        current: str | list[str] | None,
+        names: Sequence[str] = (),
     ) -> str:
         """A search-as-you-type dropdown, like a city lookup: type the start of the answer and
-        take the suggestion that matches it."""
+        take the suggestion that matches it. With names, only a row that is one of them."""
         # A menu whose choices couldn't be read for the one already chosen over it: what shows
         # there is the path's last step.
         value = value.rsplit(PATH, 1)[-1]
         search = value.split(",", maxsplit=1)[0].strip()
-        if isinstance(current, str) and _pick_place([current], value, search):
+
+        def pick(texts: list[str]) -> str | None:
+            return equal_option(texts, names) if names else _pick_place(texts, value, search)
+
+        if isinstance(current, str) and pick([current]):
             return current
         # Already chosen, as Workday sets a phone's country code to the address's country.
         chosen = current if isinstance(current, list) and len(current) == 1 else []
-        if chosen and _pick_place(chosen, value, search):
+        if chosen and pick(chosen):
             return chosen[0]
         control = page.locator(field.key)
+        missed: FillError | None = None
+        texts: list[str] = []
+        choice = None
+        # A name is searched whole: its part before a comma can be another school's start.
+        terms = list(dict.fromkeys([value, *names])) if names else [search]
+        for turn, term in enumerate(terms):
+            if turn:
+                await self.pace()
+            try:
+                options = await self._suggestions(page, control, term)
+            except FillError as exc:
+                missed = missed or exc
+                # Enter may have taken a lone match as it is: typing another name would add to
+                # it or take it back off, so the pick is left to be judged.
+                if self.search_on_enter:
+                    break
+                continue
+            texts = [clean(t) for t in await options.all_inner_texts()]
+            choice = pick(texts)
+            # Nor after "No Items.", when Enter may have taken the name all the same.
+            if choice is not None or (
+                self.search_on_enter and all(_NOTHING_FOUND.search(t) for t in texts)
+            ):
+                break
+        if choice is None and missed is not None and not texts:
+            raise missed
+        if choice is None:
+            await close_menus(page, self.settle_ms)
+            if names and any(not _NOTHING_FOUND.search(t) for t in texts):
+                await control.fill("")
+                raise FillError(f"no row is named {value!r}")
+            # CVS's school search can say "No Items." and take the school on Enter all the same;
+            # what the box shows afterwards is what decides.
+            return value
+        await options.nth(texts.index(choice)).click()
+        # Workday's search lists stay open after a pick, over the questions below.
         await close_menus(page, self.settle_ms)
-        await control.fill(search)
+        return choice
+
+    async def _suggestions(self, page: Page, control: Locator, term: str) -> Locator:
+        await close_menus(page, self.settle_ms)
+        await control.fill(term)
         if self.search_on_enter:
             await control.press("Enter")
         options = (await menu_for(page, control)).get_by_role("option")
         try:
             await options.first.wait_for(timeout=self.settle_ms)
         except PlaywrightError:
-            # Typing alone doesn't always open react-select's menu; the arrow key does. Its list
-            # is only pointed at once it's open, so the menu is looked up again.
+            # Typing alone doesn't always open react-select's menu; the arrow key does. Its
+            # list is only pointed at once it's open, so the menu is looked up again.
             await control.press("ArrowDown")
             options = (await menu_for(page, control)).get_by_role("option")
             try:
                 await options.first.wait_for(timeout=self.settle_ms)
             except PlaywrightError as exc:
-                raise FillError(f"no suggestions for {search!r}") from exc
-        texts = [clean(t) for t in await options.all_inner_texts()]
-        choice = _pick_place(texts, value, search)
-        if choice is None:
-            # CVS's school search can say "No Items." and take the school on Enter all the same;
-            # what the box shows afterwards is what decides.
-            await close_menus(page, self.settle_ms)
-            return value
-        await options.nth(texts.index(choice)).click()
-        # Workday's search lists stay open after a pick, over the questions below.
-        await close_menus(page, self.settle_ms)
-        return choice
+                raise FillError(f"no suggestions for {term!r}") from exc
+        return options
 
     async def _typed_pick(
         self,
@@ -907,11 +952,16 @@ class GenericAdapter:
             count = now
 
     async def _type_ahead(
-        self, page: Page, field: FormField, value: str | list[str], current: str | list[str] | None
+        self,
+        page: Page,
+        field: FormField,
+        value: str | list[str],
+        current: str | list[str] | None,
+        names: Sequence[str] = (),
     ) -> str | list[str]:
         if isinstance(value, list) and len(value) > 1:
             return await self._pick_each(page, field, value, current)
-        return await self._search_and_pick(page, field, first_choice(value), current)
+        return await self._search_and_pick(page, field, first_choice(value), current, names)
 
     async def _pick_each(
         self, page: Page, field: FormField, values: list[str], current: str | list[str] | None

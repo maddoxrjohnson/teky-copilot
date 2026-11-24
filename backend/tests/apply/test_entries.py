@@ -208,6 +208,11 @@ def test_school_other_names_come_from_the_profile(profile: Profile, master: Mast
     )
     assert isinstance(searched, Answer)
     assert searched.aliases == ["Lakemont Institute of Technology", "Lakemont Tech"]
+    # A search box, a combobox with no list, carries them too: it's where they're typed.
+    box = entry_answer(school.model_copy(update={"options": []}), named, master)
+    assert isinstance(box, Answer)
+    assert box.exact_name
+    assert box.aliases == ["Lakemont Institute of Technology", "Lakemont Tech"]
 
 
 def test_workdays_year_attended_stays_year_and_month(
