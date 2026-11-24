@@ -58,8 +58,12 @@ async def save_rating(
 
 
 async def manual_count(session: AsyncSession) -> int:
+    """Hand ratings the eval still reads, so one the prefilter later rejects gets replaced."""
     count = await session.scalar(
-        select(func.count()).select_from(JobRating).where(JobRating.source == RatingSource.MANUAL)
+        select(func.count())
+        .select_from(JobRating)
+        .join(Job, Job.id == JobRating.job_id)
+        .where(JobRating.source == RatingSource.MANUAL, *_eval_filter())
     )
     return count or 0
 

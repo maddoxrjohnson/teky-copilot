@@ -217,3 +217,20 @@ async def test_next_to_rate_stops_at_the_seed_size(
     await _rate(client, jobs[1].id)
     done = await _next(client)
     assert (done["job"], done["rated"]) == (None, 2)
+
+
+async def test_a_rating_the_prefilter_later_rejects_stops_counting(
+    client: httpx.AsyncClient, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("teky.services.ratings.SEED_SIZE", 2)
+    jobs: list[Job] = [await make_job(db, f"Role {n}", fit_score=0.9) for n in range(3)]
+    await _rate(client, jobs[0].id, "no")
+    await _rate(client, jobs[1].id)
+    # A new exclusion rule re-prefilters a rated job to 0.0: the eval no longer reads it.
+    await db.execute(update(Job).where(Job.id == jobs[0].id).values(fit_score=0.0))
+    record_event(db, EntityType.JOB, jobs[0].id, "fit_scored", {"score": 0.0, "rejected": "title"})
+    await db.flush()
+
+    body = await _next(client)
+    assert body["rated"] == 1
+    assert body["job"]["id"] == str(jobs[2].id)
