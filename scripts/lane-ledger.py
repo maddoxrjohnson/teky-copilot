@@ -37,6 +37,7 @@ ACTIONS = (
 KEYS = {
     "ts", "action", "item", "land", "land_pid", "main_run_id", "recheck_ids", "metric_before",
     "metric_after", "tokens", "agents", "sha", "tier", "outcome", "why", "land_log", "land_exit",
+    "pick", "targets",
 }  # fmt: skip
 # Seconds a just-started land.sh gets to fail on its own checks (dirty tree, not on a branch).
 GRACE_S = float(os.environ.get("TEKY_LANE_GRACE_S") or 3)

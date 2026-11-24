@@ -464,7 +464,7 @@ json.dump(out, open(sys.argv[1], "w"))
 routes() {
   python3 -c 'import json, sys; b = json.loads(sys.argv[1]); b.update(json.loads(sys.argv[2])); print(json.dumps(b))' \
     "$status_base" "$1" >"$tmp/status.json"
-  "$src/scripts/lane-next.py" --status "$tmp/status.json" --lanes "$lanes" ${prs_file:+--prs "$prs_file"} \
+  "$src/scripts/lane-next.py" --status "$tmp/status.json" --lanes "$lanes" ${prs_file:+--prs "$prs_file"} --now "$now" \
     >"$tmp/out" 2>"$tmp/route.err" || fail "lane-next exited $?: $(cat "$tmp/route.err")"
   python3 -c '
 import json, sys
@@ -474,12 +474,27 @@ assert (d["lane"], d["action"]) == want, (d["lane"], d["action"], d["why"])
 exec(sys.argv[4])
 ' "$tmp/out" "$2" "$3" "${4:-pass}" || fail "lane-next: expected $2 $3"
 }
-ledger() {
+# S and C self-pick whenever they have no queue item, so unless a test says otherwise their last
+# self-pick found nothing a moment ago and they wait out the backoff.
+now=2026-11-21T12:00:00Z
+quiet='{"ts": "2026-11-21T00:30:00Z", "action": "new", "item": null, "pick": true, "outcome": "no_item", "land": null}'
+raw_ledger() {
   local lane=$1
   shift
   printf '%s\n' "$@" >"$lanes/$lane.jsonl"
 }
-reset_lanes() { rm -f "$lanes"/*; }
+ledger() {
+  case $1 in
+    sources | scoring) raw_ledger "$1" "$quiet" "${@:2}" ;;
+    *) raw_ledger "$@" ;;
+  esac
+}
+reset_lanes() {
+  rm -f "$lanes"/*
+  ledger sources
+  ledger scoring
+}
+reset_lanes
 fail_on() { # fail_on <branch> <reason> <test> <label> [extra json]: one land failure
   python3 -c '
 import json, sys
@@ -494,9 +509,9 @@ print(json.dumps({"failures": [f]}))
 printf 'line %s\n' $(seq 1 60) >"$tmp/land.log"
 
 echo "lane-next: nothing anywhere: lane A gets new work"
-routes '{}' access new 'assert i["item"] is None'
+routes '{}' access new 'assert i["item"] is None and "pick" not in i and "direct" not in i, i'
 
-echo "lane-next: round-robin goes to the lane that waited longest, S and C only with queue items"
+echo "lane-next: round-robin goes to the lane that waited longest, S and C's queue items even in a self-pick backoff"
 ledger access '{"ts": "2026-11-21T01:00:00Z", "action": "new", "land": null}'
 printf -- '- [x] done already\n- Adzuna for Quinn\n' >"$lanes/sources-queue.md"
 routes '{}' sources new 'assert i["item"] == "Adzuna for Quinn", i'
@@ -507,6 +522,48 @@ ledger access '{"ts": "2026-11-21T03:00:00Z", "action": "new", "land": null}'
 routes '{}' access new
 printf -- '- Adzuna for Quinn\n- Greenhouse boards\n' >"$lanes/sources-queue.md"
 routes '{}' sources new 'assert i["item"] == "Greenhouse boards", i'
+reset_lanes
+
+echo "lane-next: S and C self-pick when their queue is empty, round-robin with lane A"
+rm "$lanes/sources.jsonl" "$lanes/scoring.jsonl"
+ledger access '{"ts": "2026-11-21T01:00:00Z", "action": "new", "land": null}'
+routes '{}' sources new 'assert i == {"item": None, "pick": True, "picked_before": []} and "self-pick" in d["why"], d'
+raw_ledger sources '{"ts": "2026-11-21T02:00:00Z", "action": "new", "item": "adzuna linking", "pick": true, "land": null}'
+routes '{}' scoring new 'assert i["pick"] is True and i["item"] is None, i'
+echo "lane-next: a queue item goes before the self-pick"
+printf -- '- Greenhouse boards\n' >"$lanes/sources-queue.md"
+raw_ledger scoring '{"ts": "2026-11-21T03:00:00Z", "action": "new", "item": "remote band", "pick": true, "land": null}'
+routes '{}' access new
+ledger access '{"ts": "2026-11-21T04:00:00Z", "action": "new", "land": null}'
+routes '{}' sources new 'assert i == {"item": "Greenhouse boards"}, i'
+rm "$lanes/sources-queue.md"
+echo "lane-next: a self-pick names the lane's earlier self-picks since its resume"
+raw_ledger sources '{"ts": "2026-11-21T00:10:00Z", "action": "new", "item": "old pick", "pick": true, "land": null}' \
+  '{"ts": "2026-11-21T00:20:00Z", "action": "resume"}' \
+  '{"ts": "2026-11-21T00:30:00Z", "action": "new", "item": "adzuna linking", "pick": true, "land": null}' \
+  '{"ts": "2026-11-21T00:40:00Z", "action": "new", "item": "a queue item", "land": null}' \
+  '{"ts": "2026-11-21T00:50:00Z", "action": "new", "item": null, "pick": true, "outcome": "fix_failed", "land": null}' \
+  '{"ts": "2026-11-21T01:00:00Z", "action": "new", "item": "jooble polling", "pick": true, "land": null}'
+routes '{}' sources new 'assert i["picked_before"] == ["adzuna linking", "jooble polling"], i'
+echo "lane-next: a self-pick that found nothing backs off for 12 hours; queue items still run"
+raw_ledger sources '{"ts": "2026-11-21T00:01:00Z", "action": "new", "item": null, "pick": true, "outcome": "fix_failed", "land": null}'
+routes '{}' sources new 'assert i["pick"] is True, i'
+for outcome in needs_ratings nothing_fixable no_item decision; do
+  raw_ledger sources '{"ts": "2026-11-21T00:01:00Z", "action": "new", "item": null, "pick": true, "outcome": "'$outcome'", "land": null}'
+  routes '{}' scoring new
+done
+raw_ledger scoring '{"ts": "2026-11-21T00:05:00Z", "action": "new", "item": null, "pick": true, "outcome": "needs_ratings", "land": null}'
+routes '{}' access new
+now=2026-11-21T12:01:00Z routes '{}' sources new 'assert i["pick"] is True, i'
+printf -- '- Rank Columbus first\n' >"$lanes/scoring-queue.md"
+routes '{}' scoring new 'assert i == {"item": "Rank Columbus first"}, i'
+reset_lanes
+
+echo "lane-next: lane A's [direct] queue item is built as asked, not as a cluster focus"
+printf -- '- [x] [direct] done already\n- [direct] Show the stop reason on the card\n- workday | x | y\n' >"$lanes/access-queue.md"
+routes '{}' access new 'assert i == {"item": "[direct] Show the stop reason on the card", "direct": True}, i'
+ledger access '{"ts": "1", "action": "new", "item": "[direct] Show the stop reason on the card", "land": null}'
+routes '{}' access new 'assert i == {"item": "workday | x | y"}, i'
 reset_lanes
 
 echo "lane-next: only the three lanes and lanes with a ledger are the loop's"
@@ -623,6 +680,55 @@ ledger access '{"ts": "1", "action": "new", "item": "workday | a | b", "land": "
   '{"ts": "2", "action": "new", "item": "workday | c | d", "land": null, "recheck_ids": ["a3"]}' \
   '{"ts": "3", "action": "fix-failure", "item": "tests:x", "land": "started", "recheck_ids": ["a2"]}'
 routes '{}' access recheck 'assert i["targets"] == [{"item": "workday | a | b", "recheck_ids": ["a1"]}], i'
+echo "lane-next: lane A's recheck ignores a not_before"
+ledger access '{"ts": "1", "action": "new", "item": "workday | a | b", "land": "started", "recheck_ids": ["a1"], "targets": [{"metric": "m", "before": 1, "not_before": "2026-12-01T00:00:00Z"}]}'
+routes '{}' access recheck 'assert i["targets"] == [{"item": "workday | a | b", "recheck_ids": ["a1"]}] and i["command"], i'
+reset_lanes
+echo "lane-next: S and C rechecks read their targets again, an S one once its week is up"
+s_target='{"metric": "sources-report", "before": 41, "source": "adzuna", "pool": "user", "not_before": "2026-11-28T03:00:00Z", "sha": "s1"}'
+ledger access '{"ts": "2026-11-21T03:00:00Z", "action": "new", "land": null}'
+ledger sources '{"ts": "2026-11-21T02:00:00Z", "action": "new", "item": "adzuna", "pick": true, "land": "started", "sha": "s1", "targets": ['"$s_target"']}'
+printf -- '- Greenhouse boards\n' >"$lanes/sources-queue.md"
+routes '{}' sources new 'assert i == {"item": "Greenhouse boards"}, i'
+# A week on, C's backoff from the quiet line is long over; this one lasts the rest of the block.
+late_quiet='{"ts": "2026-11-29T20:00:00Z", "action": "new", "item": null, "pick": true, "outcome": "no_item", "land": null}'
+raw_ledger scoring "$late_quiet"
+now=2026-11-28T02:59:00Z routes '{}' sources new
+now=2026-11-28T03:00:00Z routes '{}' sources recheck 'assert i["targets"] == ['"$s_target"'] and i["command"] is None, i'
+ledger scoring '{"ts": "2026-11-21T02:30:00Z", "action": "new", "item": null, "pick": true, "land": "started", "sha": "c1", "targets": [{"metric": "ratings-eval", "before": 0.867, "sha": "c1"}]}'
+routes '{}' scoring recheck 'assert i["targets"] == [{"metric": "ratings-eval", "before": 0.867, "sha": "c1"}] and i["command"] is None, i'
+echo "lane-next: an S recheck reads the targets that are due, each once"
+j_target='{"metric": "sources-report", "before": 3, "source": "jooble", "pool": "user", "not_before": "2026-11-29T02:00:00Z", "sha": "s2"}'
+s_line='{"ts": "2026-11-21T02:00:00Z", "action": "new", "item": "adzuna", "pick": true, "land": "started", "sha": "s1", "targets": ['"$s_target"']}'
+j_line='{"ts": "2026-11-22T02:00:00Z", "action": "new", "item": "jooble", "pick": true, "land": "started", "sha": "s2", "targets": ['"$j_target"']}'
+raw_ledger scoring "$late_quiet"
+ledger access '{"ts": "2026-12-01T00:00:00Z", "action": "new", "land": null}'
+ledger sources "$s_line" "$j_line"
+now=2026-11-28T02:00:00Z routes '{}' sources new
+now=2026-11-28T12:00:00Z routes '{}' sources recheck 'assert i["targets"] == ['"$s_target"'], i'
+s_read=$(python3 -c 'import json, sys; t = json.loads(sys.argv[1]); t["after"] = 44; print(json.dumps(t))' "$s_target")
+ledger sources "$s_line" "$j_line" '{"ts": "2026-11-28T12:05:00Z", "action": "recheck", "land": null, "targets": ['"$s_read"']}'
+now=2026-11-28T13:00:00Z routes '{}' sources new
+now=2026-11-29T02:00:00Z routes '{}' sources recheck 'assert i["targets"] == ['"$j_target"'], i'
+ledger sources "$s_line" "$j_line" '{"ts": "2026-11-28T12:05:00Z", "action": "recheck", "land": null, "targets": ['"$s_read"']}' \
+  '{"ts": "2026-11-29T02:05:00Z", "action": "recheck", "land": null, "targets": ['"$j_target"']}'
+now=2026-11-30T00:00:00Z routes '{}' sources new
+echo "lane-next: a target with no readable not_before is due at once"
+ledger sources '{"ts": "2026-11-21T02:00:00Z", "action": "new", "item": "adzuna", "land": "started", "sha": "s4", "targets": [{"metric": "sources-report", "before": 1, "not_before": "next week", "sha": "s4"}, {"metric": "sources-report", "before": 2, "source": "x", "sha": "s4"}]}'
+routes '{}' sources recheck 'assert [t["before"] for t in i["targets"]] == [1, 2], i'
+echo "lane-next: the targets of a change that never started landing are never read"
+ledger sources '{"ts": "2026-11-21T02:00:00Z", "action": "new", "item": "adzuna", "land": null, "outcome": "land_refused", "sha": "s5", "targets": [{"metric": "sources-report", "before": 1, "sha": "s5"}]}'
+routes '{}' sources new
+ledger sources '{"ts": "2026-11-21T01:00:00Z", "action": "new", "item": "adzuna", "land": null, "outcome": "land_refused", "sha": "s5", "targets": [{"metric": "sources-report", "before": 1, "sha": "s5"}]}' \
+  '{"ts": "2026-11-21T02:00:00Z", "action": "new", "item": "jooble", "land": "started", "sha": "s6", "targets": [{"metric": "sources-report", "before": 2, "sha": "s6"}]}'
+routes '{}' sources recheck 'assert [t["sha"] for t in i["targets"]] == ["s6"], i'
+reset_lanes
+echo "lane-next: a self-pick that changed nothing needs no recheck when a fix lands after it"
+ledger scoring '{"ts": "2026-11-21T02:00:00Z", "action": "fix-main", "item": "main:x", "land": "started", "main_run_id": "7"}'
+routes '{}' access new
+echo "lane-next: new work committed but landed by a reland is rechecked"
+ledger access '{"ts": "1", "action": "new", "item": "workday | a | b", "land": null, "sha": "a1"}' '{"ts": "2", "action": "reland", "item": "k", "land": "started"}'
+routes '{}' access recheck
 reset_lanes
 echo "lane-next: a landed flake fix alone needs no recheck"
 ledger access '{"ts": "1", "action": "flake", "item": "t", "count": 2, "land": "started"}'
@@ -760,6 +866,12 @@ assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", d["ts"]), d
 assert d["item"] == "workday | x | y" and d["tokens"] == 120, d' || fail "append line"
 ll append access '{"action": "pause", "why": "two fixes failed"}'
 routes '{}' - idle
+reset_lanes
+ll append scoring '{"action": "new", "item": "[pick] scoring band high", "pick": true, "targets": [{"metric": "ratings-eval", "before": 0.867, "sha": "abc1234"}]}' || fail "self-pick line"
+last_line scoring | python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+assert d["pick"] is True and d["targets"][0]["before"] == 0.867, d' || fail "self-pick line keys"
 reset_lanes
 echo "lane-ledger: bad lines are refused, nothing written"
 ll append access '{"action": "new", "itme": "typo"}' 2>"$tmp/err" && fail "unknown key taken"

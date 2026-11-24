@@ -7,21 +7,25 @@ Stdlib only, like land-status.py. Prints one JSON object {lane, action, why, inp
   reland        rerun scripts/land.sh from the lane's worktree (interrupted, refused, CI trouble)
   wait          a land is in flight and no other lane has anything to do
   recheck       the lane's change landed: harness rechecks and the metric, before new work;
-                targets are the items its landed new work went after, with their apps
+                targets are the items its landed new work went after, with their apps (lane A),
+                or the numbers to read again (S and C), once every not_before has passed
   flake         a tests-only cycle for a test land-status calls flaky
   pause         two failed fixes for one failure, or the metric flat for two cycles: write it to
                 .notes/refine/decisions.md, tell Maddox, append a "pause" line to the lane's ledger
-  new           new work; round-robin over the lanes that have some
+  new           new work; round-robin over the lanes that have some. A queue item goes first;
+                lane A's "[direct] ..." items come with direct=true; with no queue item S and C
+                self-pick (item null, pick true, picked_before: their earlier picks)
   dependabot    lane deps' new work: land one open Dependabot PR through land-dependabot.sh
   close-pr      a deps land went in: confirm it is on main, then close its PR
   ask           Dependabot PRs that need Maddox's OK: ask him once, in decisions.md
   idle          nothing to do
 
-usage: scripts/lane-next.py [--status FILE] [--lanes DIR] [--prs FILE]
+usage: scripts/lane-next.py [--status FILE] [--lanes DIR] [--prs FILE] [--now ISO]
   --status FILE   scripts/land-status.sh --json output (default: run it)
   --lanes DIR     the lane ledgers (default: .notes/lanes)
   --prs FILE      the open Dependabot PRs as gh pr list --json prints them, - for stdin (default:
                   ask gh; when that fails there are none)
+  --now ISO       the time to decide at (default: now), for tests
 
 A lane's ledger is DIR/<lane>.jsonl, one JSON object per cycle that ran, oldest first (wait and
 idle run nothing and get no line):
@@ -36,12 +40,17 @@ idle run nothing and get no line):
   main_run_id    for fix-main: the inputs' run_id, so its land isn't taken for a failed fix
                  while main's next full run is still to come
   recheck_ids    applications to recheck once that land is in
+  targets        S and C: the numbers a recheck reads, [{"metric", "before", "sha", ...}], an S
+                 one with "not_before" (ISO UTC), the earliest its recheck may run
+  pick           true on a self-picked new cycle's line
+  outcome        how the cycle ended ("needs_ratings", "nothing_fixable", "no_item", "decision"
+                 after a self-pick back the lane's next self-pick off for BACKOFF)
   metric_before, metric_after   the lane metric around the change (a recheck fills them)
   tokens, agents output tokens and agents the cycle used
 Only the lanes in LANES and lanes with a ledger file are the loop's; other lane/* branches are
-people's. Lanes S and C only get new work from the items ("- ...") in DIR/<lane>-queue.md; lane A
-always has some (the cycle picks from the practice report). An item a new cycle already took
-isn't handed out again; the cycle ticks it ("- [x]") when it is done.
+people's. The items ("- ...") in DIR/<lane>-queue.md go first; with none, lane A picks from the
+practice report and S and C self-pick from their reports. An item a new cycle already took isn't
+handed out again; the cycle ticks it ("- [x]") when it is done.
 
 Lane deps works the open Dependabot PRs, oldest first, one per cycle. It lands grouped minor and
 patch PRs (a minor-and-patch-* branch, not under dependabot/docker/) by itself; any other PR waits
@@ -55,14 +64,21 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
 DEPS = "deps"
 LANES = ("access", "sources", "scoring", DEPS)
-ALWAYS_WORK = {"access"}
+ALWAYS_WORK = {"access", "sources", "scoring"}
+SELF_PICK = {"sources", "scoring"}
+DIRECT = "[direct]"
+# A self-pick that found nothing to do (too few ratings, nothing fixable, a question for Maddox)
+# would find the same thing again on the next tick.
+BACKOFF = timedelta(hours=12)
+BACKOFF_OUTCOMES = ("needs_ratings", "nothing_fixable", "no_item", "decision")
 MAX_ATTEMPTS = 2
 FLAT_CYCLES = 2
 LOG_TAIL = 40
@@ -214,6 +230,26 @@ def last_land(ledger: list[Entry]) -> Entry | None:
     return next((line for line in reversed(ledger) if line.get("land") == "started"), None)
 
 
+def parse_ts(value: Any) -> datetime | None:
+    try:
+        ts = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
+
+
+def self_picks(ledger: list[Entry]) -> list[Entry]:
+    return [line for line in since_resume(ledger) if line.get("pick") is True]
+
+
+def backed_off(ledger: list[Entry], now: datetime) -> bool:
+    picks = self_picks(ledger)
+    if not picks or picks[-1].get("outcome") not in BACKOFF_OUTCOMES:
+        return False
+    ts = parse_ts(picks[-1].get("ts"))
+    return ts is not None and now - ts < BACKOFF
+
+
 def last_cycle_ts(ledger: list[Entry]) -> str:
     return max((str(line.get("ts") or "") for line in ledger), default="")
 
@@ -227,10 +263,37 @@ def pending_recheck(ledger: list[Entry]) -> list[Entry] | None:
     if rechecked and rechecked[-1] > started[-1]:
         return None
     since = lines[rechecked[-1] + 1 if rechecked else 0 :]
-    # Fixes to main, relands and flake fixes alone change nothing a recheck would measure.
-    if not any(line.get("action") == "new" or line.get("recheck_ids") for line in since):
+    # Fixes to main, relands and flake fixes alone change nothing a recheck would measure, nor
+    # does new work that committed nothing.
+    changed = (
+        line.get("action") == "new" and (line.get("sha") or line.get("land") == "started")
+        for line in since
+    )
+    if not any(changed) and not any(line.get("recheck_ids") for line in since):
         return None
     return since
+
+
+def target_key(target: Entry) -> tuple[Any, ...]:
+    return tuple(target.get(k) for k in ("sha", "metric", "source", "pool"))
+
+
+# S and C: the numbers landed work set out to move that no recheck line has read yet.
+def pending_targets(ledger: list[Entry]) -> list[Entry]:
+    pending: dict[tuple[Any, ...], Entry] = {}
+    for line in since_resume(ledger):
+        targets = [t for t in line.get("targets") or [] if isinstance(t, dict)]
+        if line.get("action") == "recheck":
+            for t in targets:
+                pending.pop(target_key(t), None)
+        elif line.get("land") == "started":
+            pending.update((target_key(t), t) for t in targets)
+    return list(pending.values())
+
+
+def due(target: Entry, now: datetime) -> bool:
+    ts = parse_ts(target.get("not_before")) if target.get("not_before") else None
+    return ts is None or now >= ts
 
 
 def metric_flat(ledger: list[Entry]) -> bool:
@@ -273,6 +336,7 @@ class Lanes:
     running: dict[str, Entry]
     not_landed: dict[str, Entry]
     prs: list[Entry]
+    now: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     @property
     def open(self) -> list[str]:
@@ -446,7 +510,17 @@ def unlanded(c: Lanes) -> Entry | None:
 
 def recheck(c: Lanes) -> Entry | None:
     for lane in c.open:
-        lines = None if lane in c.running else pending_recheck(c.ledger[lane])
+        if lane in c.running:
+            continue
+        numbers = pending_targets(c.ledger[lane]) if lane in SELF_PICK else []
+        if numbers:
+            # An S number counts a week of jobs: until then the lane goes on with new work.
+            ready = [t for t in numbers if due(t, c.now)]
+            if not ready:
+                continue
+            why = "its change landed; read its numbers again"
+            return out(lane, "recheck", why, recheck_ids=[], command=None, targets=ready)
+        lines = pending_recheck(c.ledger[lane])
         if lines is None:
             continue
         ids: list[str] = []
@@ -578,10 +652,19 @@ def new_work(c: Lanes) -> Entry | None:
         items = [i for i in c.queues.get(lane) or [] if i not in taken]
         if lane not in ALWAYS_WORK and not items:
             continue
+        if lane in SELF_PICK and not items and backed_off(c.ledger[lane], c.now):
+            continue
         if metric_flat(c.ledger[lane]):
             why = f"its metric didn't rise in the last {FLAT_CYCLES} cycles, so it goes to Maddox"
             return out(lane, "pause", why)
-        decision = out(lane, "new", "round-robin: its turn", item=items[0] if items else None)
+        if items and lane == "access" and items[0].startswith(DIRECT):
+            decision = out(lane, "new", "round-robin: its turn", item=items[0], direct=True)
+        elif items or lane not in SELF_PICK:
+            decision = out(lane, "new", "round-robin: its turn", item=items[0] if items else None)
+        else:
+            before = [line["item"] for line in self_picks(c.ledger[lane]) if line.get("item")]
+            why = "round-robin: its turn, self-pick"
+            decision = out(lane, "new", why, item=None, pick=True, picked_before=before)
         candidates.append((last_cycle_ts(c.ledger[lane]), c.lanes.index(lane), decision))
     if not candidates:
         return None
@@ -637,6 +720,7 @@ def decide(
     ledgers: dict[str, list[Entry]],
     queues: dict[str, list[str]],
     prs: Any = None,
+    now: datetime | None = None,
 ) -> Entry:
     def by_lane(section: str) -> dict[str, Entry]:
         found: dict[str, Entry] = {}
@@ -661,6 +745,8 @@ def decide(
             del sections[name][lane]
     held = {lane for lane in lanes if paused(ledger[lane])}
     c = Lanes(status, lanes, ledger, queues, held, **sections, prs=dependabot_prs(prs))
+    if now is not None:
+        c.now = now
     for rule in RULES:
         if (decision := rule(c)) is not None:
             return decision
@@ -708,7 +794,7 @@ def load_prs(path: str | None) -> Any:
 
 
 def main(argv: list[str]) -> int:
-    status_path, lanes_dir, prs_path = None, HERE.parent / ".notes" / "lanes", None
+    status_path, lanes_dir, prs_path, now = None, HERE.parent / ".notes" / "lanes", None, None
     args = iter(argv)
     for arg in args:
         if arg == "--status":
@@ -717,9 +803,12 @@ def main(argv: list[str]) -> int:
             lanes_dir = Path(next(args, ""))
         elif arg == "--prs":
             prs_path = next(args, None)
+        elif arg == "--now" and (now := parse_ts(next(args, ""))):
+            continue
         else:
             print(
-                "usage: scripts/lane-next.py [--status FILE] [--lanes DIR] [--prs FILE]",
+                "usage: scripts/lane-next.py [--status FILE] [--lanes DIR] [--prs FILE] "
+                "[--now ISO]",
                 file=sys.stderr,
             )
             return 2
@@ -733,7 +822,7 @@ def main(argv: list[str]) -> int:
         p.name.removesuffix("-queue.md"): queue_items(p)
         for p in sorted(lanes_dir.glob("*-queue.md"))
     }
-    print(json.dumps(decide(status, ledgers, queues, load_prs(prs_path)), indent=1))
+    print(json.dumps(decide(status, ledgers, queues, load_prs(prs_path), now), indent=1))
     return 0
 
 
