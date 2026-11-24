@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 import structlog
-from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
@@ -106,6 +106,8 @@ class AtsLinker:
                         Job.ats_job_id.is_(None),
                         Job.closed_at.is_(None),
                         Job.created_at >= now - LINK_WINDOW,
+                        # The prefilter marks a rejected job 0.0; it has nothing to link.
+                        or_(Job.fit_score.is_(None), Job.fit_score != 0.0),
                     )
                     .group_by(Company.id)
                 )

@@ -369,6 +369,30 @@ async def test_web_searches_go_to_the_company_with_the_most_unlinked_jobs_first(
     assert "Busy Co" in brave.calls.last.request.url.params["q"]
 
 
+async def test_jobs_the_prefilter_ruled_out_do_not_count_toward_the_search_order(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    respx_mock.route().respond(404)
+    busy = unlinked_jobs("Busy Co", 4)
+    for job in busy[1:]:
+        job.fit_score = 0.0
+    async with committed() as session, session.begin():
+        session.add_all([*busy, *unlinked_jobs("Small Co", 2)])
+    keyed = settings.model_copy(
+        update={"brave_api_key": SecretStr("brave"), "ats_web_searches_per_run": 1}
+    )
+    linker = AtsLinker(committed, http=http, settings=keyed)
+    busy_id = (await loaded(committed, "Busy Co"))[0].company_id
+    small_id = (await loaded(committed, "Small Co"))[0].company_id
+
+    await linker.plan_searches({busy_id, small_id}, datetime.now(UTC))
+
+    assert linker.search_first == [small_id]
+
+
 async def test_a_search_kept_for_others_goes_to_the_next_company_once_they_have_had_theirs(
     committed: async_sessionmaker[AsyncSession],
     http: httpx.AsyncClient,
