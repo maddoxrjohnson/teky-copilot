@@ -24,7 +24,7 @@ from teky.ats.clients import SEARCHED, UNSUPPORTED, Visits
 from teky.config import Settings, secret_value
 from teky.db.models import Application, Company, Job, JobSourceRecord
 from teky.domain.enums import AtsProvider, DescriptionSource, EntityType, JobSource
-from teky.domain.jobs import JobPosting, alias_of
+from teky.domain.jobs import JobPosting, alias_of, company_match_key
 from teky.http import RefusedHost
 from teky.network.search import result_urls
 from teky.services.events import record_event
@@ -95,7 +95,7 @@ class AtsLinker:
 
     async def known(self, company: Company) -> Found | None:
         """The company's own board, or else that of the one company whose name is the same firm
-        ('Acme Careers' for 'Acme'). The variant row itself stays as it is."""
+        ('Acme Labs Careers' for 'Acme Labs'). The variant row itself stays as it is."""
         found = known_ats(company)
         # A board of its own that Teky can't read still says where the company hires.
         if found is not None or company.ats_provider is not None:
@@ -109,13 +109,14 @@ class AtsLinker:
                         )
                     )
                     self._boards_by_company = [
-                        (c.id, c.name, board) for c in rows if (board := known_ats(c))
+                        (c.id, company_match_key(c.name), board)
+                        for c in rows
+                        if (board := known_ats(c))
                     ]
-            others = [
-                (name, board) for cid, name, board in self._boards_by_company if cid != company.id
-            ]
-            name = alias_of(company.name, (n for n, _ in others))
-            self._known[company.id] = next((b for n, b in others if n == name), None)
+            self._known[company.id] = alias_of(
+                company.name,
+                ((key, board) for cid, key, board in self._boards_by_company if cid != company.id),
+            )
         return self._known[company.id]
 
     async def lookup(self, job: Job) -> Lookup:

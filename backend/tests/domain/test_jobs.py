@@ -8,6 +8,7 @@ from teky.domain.enums import JobSource
 from teky.domain.jobs import (
     JobPosting,
     alias_of,
+    company_match_key,
     dedupe_key,
     normalize_company_name,
     normalize_text,
@@ -101,31 +102,40 @@ def test_company_suffixes_are_dropped_only_at_the_end(name: str, expected: str) 
     ("name", "candidates", "expected"),
     [
         ("Booz Allen Hamilton", ["Booz Allen"], "Booz Allen"),
-        ("Booz Allen", ["Booz Allen Hamilton"], "Booz Allen Hamilton"),
-        ("CACI International Inc", ["CACI"], "CACI"),
-        ("Capital One Careers", ["Capital One", "Capital Group"], "Capital One"),
-        ("Intermountain Health", ["Intermountain Healthcare"], None),
-        ("Adventist Health", ["Adventist HealthCare"], None),
-        ("Capital One", ["Capital"], None),
-        ("Delta", ["Delta Dental"], None),
-        ("University of California San Diego", ["University of California"], None),
-        ("Booz Allen Hamilton", ["Booz Allen", "Booz Allen Hamilton Inc"], None),
-        ("Booz Allen Hamilton", [], None),
-        ("Booz Allen Hamilton Inc", ["Booz Allen"], "Booz Allen"),
-        ("American Express Global Business Travel", ["American Express"], None),
-        ("Allen Institute for AI", ["Allen Institute"], None),
-        ("General Dynamics", ["General Dynamics Mission Systems"], None),
-        ("General Dynamics Information Technology", ["General Dynamics"], None),
-        ("Hewlett Packard", ["Hewlett Packard Enterprise"], None),
-        ("Penn State Health", ["Penn State"], None),
-        ("Baptist Health South Florida", ["Baptist Health"], None),
-        ("First National Bank", ["First National Bank of Omaha"], None),
+        ("Orchard Lane Careers", ["Orchard Lane", "Orchard Group"], "Orchard Lane"),
+        ("Northwind Traders International Inc", ["Northwind Traders"], "Northwind Traders"),
+        (
+            "Northwind Traders Careers",
+            ["Northwind Traders", "Northwind Group"],
+            "Northwind Traders",
+        ),
+        ("Northwind International", ["Northwind"], None),
+        ("Northwind", ["Northwind International"], None),
+        ("Northwind Intl", ["Northwind"], None),
+        ("Northwind Careers", ["Northwind"], None),
+        ("Zephyr International Inc", ["Zephyr"], None),
+        ("Harborview Health", ["Harborview Healthcare"], None),
+        ("Larkspur Health", ["Larkspur HealthCare"], None),
+        ("Orchard Lane", ["Orchard"], None),
+        ("Zenith", ["Zenith Dental"], None),
+        ("University of Elmwood Springs", ["University of Elmwood"], None),
+        ("Contoso Labs", ["Contoso Labs Inc", "Contoso Labs Ltd"], None),
+        ("Contoso Labs Inc", ["Contoso Labs Ltd"], "Contoso Labs Ltd"),
+        ("Tailspin Global Business Travel", ["Tailspin"], None),
+        ("Birch Institute for AI", ["Birch Institute"], None),
+        ("Summit Dynamics", ["Summit Dynamics Mission Systems"], None),
+        ("Summit Dynamics Information Technology", ["Summit Dynamics"], None),
+        ("Quartz Packard", ["Quartz Packard Enterprise"], None),
+        ("Granite State Health", ["Granite State"], None),
+        ("Cedar Health South Coast", ["Cedar Health"], None),
+        ("Lakeside National Bank", ["Lakeside National Bank of Dover"], None),
     ],
 )
 def test_alias_of_matches_only_unambiguous_variants(
     name: str, candidates: list[str], expected: str | None
 ) -> None:
-    assert alias_of(name, candidates) == expected
+    keyed = [(company_match_key(c), c) for c in candidates]
+    assert alias_of(name, keyed) == expected
 
 
 @given(st.data(), words, words, words)

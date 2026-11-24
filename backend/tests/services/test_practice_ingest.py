@@ -267,9 +267,13 @@ async def test_a_job_at_a_name_variant_of_a_known_board_is_looked_up(
     respx_mock.get(API).respond(200, json=adzuna_page())
     quiet = respx_mock.get(f"{GREENHOUSE}/quiet/jobs").respond(200, json={"jobs": []})
     async with committed() as session, session.begin():
-        session.add(on_greenhouse("quiet"))
+        board = on_greenhouse("quiet")
+        board.name = "Quiet Labs"
+        session.add(board)
         variant = Company(
-            name="Quiet Careers", normalized_name="quiet careers", ats_checked_at=datetime.now(UTC)
+            name="Quiet Labs Careers",
+            normalized_name="quiet labs careers",
+            ats_checked_at=datetime.now(UTC),
         )
         session.add(unfillable_job(variant, "Planner"))
 
