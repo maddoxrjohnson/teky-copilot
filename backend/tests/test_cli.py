@@ -8,12 +8,12 @@ from typing import Any
 import pytest
 from google.oauth2.credentials import Credentials
 from pydantic import SecretStr
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.cli import demo_database_url, main, running_job_ids
 from teky.config import REPO_ROOT, Settings
-from teky.db.models import Application, Job
+from teky.db.models import Application, Job, JobSourceRecord
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, RatingSource, RatingVerdict
 from teky.ingest.gmail import SCOPES, load_credentials
@@ -222,9 +222,34 @@ async def test_sources_metric_prints_rows_and_one_metric_line(
     await asyncio.to_thread(main)
 
     out = capsys.readouterr().out.splitlines()
-    assert out[0].split() == ["pool", "source", "via", "good_fit", "company_page", "fillable_ats"]
+    assert out[0].split() == ["pool", "source", "via", "jobs", "company_page", "fillable_ats"]
     assert "stored score" in out[-2]
     assert out[-1] == "metric: 1.0"
+
+
+@pytest.mark.db
+async def test_sources_metric_prints_the_quinn_pool_line(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        job = await make_job(session, fit_score=0.0)
+        await session.execute(
+            update(JobSourceRecord)
+            .where(JobSourceRecord.job_id == job.id)
+            .values(raw={"practice_pool": "quinn"})
+        )
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "sources-metric"])
+
+    await asyncio.to_thread(main)
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].split()[3] == "jobs"
+    assert "quinn pool per 7 days: new 1.0, company_page 1.0, fillable_ats 1.0" in out
+    assert out[-1] == "metric: 0.0"
 
 
 @pytest.mark.db

@@ -2,7 +2,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import ColumnElement, Date, Select, String, case, cast, exists, func, or_, select
+from sqlalchemy import ColumnElement, Date, Select, String, case, cast, exists, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,7 +31,7 @@ class FillableRow:
     pool: str
     source: JobSource
     via: str
-    good_fit: int
+    jobs: int
     company_page: int
     fillable_ats: int
 
@@ -154,22 +154,26 @@ async def fillable_metric(
     The quinn pool counts every new job: practice jobs are never scored.
     """
     first = _first_sources().subquery()
-    pool = case((in_quinn_pool(), "quinn"), else_="user")
+    # Both flags are selected so the quinn-pool EXISTS runs once per job; the filter on them
+    # happens below, since a subquery would be flattened and copy the EXISTS back.
     rows = await session.execute(
-        select(pool, first.c.source, first.c.via, Job.apply_url)
-        .join(first, first.c.job_id == Job.id)
-        .where(
-            Job.created_at >= since,
-            Job.created_at <= now,
-            or_(
-                in_quinn_pool(),
-                _passed_prefilter() & (Job.fit_score >= min_fit) & Job.fit_provisional.is_(False),
-            ),
+        select(
+            in_quinn_pool().label("quinn"),
+            (
+                _passed_prefilter() & (Job.fit_score >= min_fit) & Job.fit_provisional.is_(False)
+            ).label("good"),
+            first.c.source,
+            first.c.via,
+            Job.apply_url,
         )
+        .join(first, first.c.job_id == Job.id)
+        .where(Job.created_at >= since, Job.created_at <= now)
     )
     counts: dict[tuple[str, JobSource, str], list[int]] = {}
-    for key_pool, source, via, apply_url in rows.all():
-        count = counts.setdefault((key_pool, source, via), [0, 0, 0])
+    for quinn, good, source, via, apply_url in rows.all():
+        if not (quinn or good):
+            continue
+        count = counts.setdefault(("quinn" if quinn else "user", source, via), [0, 0, 0])
         count[0] += 1
         count[1] += company_page(apply_url)
         count[2] += on_fillable_ats(apply_url)
@@ -180,7 +184,7 @@ async def fillable_metric(
     user_fillable = sum(r.fillable_ats for r in result if r.pool == "user")
     quinn_rows = [r for r in result if r.pool == "quinn"]
     quinn_per_week = (
-        sum(r.good_fit for r in quinn_rows) * scale,
+        sum(r.jobs for r in quinn_rows) * scale,
         sum(r.company_page for r in quinn_rows) * scale,
         sum(r.fillable_ats for r in quinn_rows) * scale,
     )

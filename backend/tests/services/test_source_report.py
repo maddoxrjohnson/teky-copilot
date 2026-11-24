@@ -213,7 +213,7 @@ async def test_fillable_metric_counts_good_fit_jobs_on_known_ats_hosts(db: Async
 
     week = await fillable_metric(db, since=NOW - timedelta(days=7), now=NOW, min_fit=MIN_FIT)
     assert week.per_week == 2
-    assert sum(r.good_fit for r in week.rows) == 4
+    assert sum(r.jobs for r in week.rows) == 4
     assert sum(r.company_page for r in week.rows) == 4
     assert sum(r.fillable_ats for r in week.rows) == 2
 
@@ -240,6 +240,20 @@ async def test_fillable_metric_counts_unscored_quinn_pool_jobs(db: AsyncSession)
     assert {(r.pool, r.fillable_ats) for r in metric.rows} == {("quinn", 1)}
     assert metric.per_week == 0
     assert metric.quinn_per_week == (1, 1, 1)
+
+
+async def test_fillable_metric_counts_quinn_jobs_whatever_their_score(db: AsyncSession) -> None:
+    quinn = {"practice_pool": "quinn"}
+    await add_listing(db, "https://jobs.lever.co/acme/a", 0.0, raw=quinn)
+    await add_listing(db, "https://jobs.lever.co/acme/b", 0.3, raw=quinn)
+    await add_listing(db, "https://jobs.lever.co/acme/c", 0.9, provisional=True, raw=quinn)
+    await add_listing(db, "https://jobs.lever.co/acme/d", None, raw=quinn)
+
+    metric = await fillable_metric(db, since=NOW - timedelta(days=7), now=NOW, min_fit=MIN_FIT)
+
+    assert {r.pool for r in metric.rows} == {"quinn"}
+    assert metric.per_week == 0
+    assert metric.quinn_per_week == (4, 4, 4)
 
 
 async def test_fillable_metric_quinn_pool_keeps_the_window(db: AsyncSession) -> None:

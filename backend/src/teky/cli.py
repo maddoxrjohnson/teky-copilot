@@ -429,9 +429,9 @@ async def _sources_metric(settings: Settings, since: datetime | None) -> None:
             result = await fillable_metric(session, since=since, now=now, min_fit=min_fit)
     finally:
         await engine.dispose()
-    header = ("pool", "source", "via", "good_fit", "company_page", "fillable_ats")
+    header = ("pool", "source", "via", "jobs", "company_page", "fillable_ats")
     lines = [header] + [
-        (r.pool, r.source.value, r.via, str(r.good_fit), str(r.company_page), str(r.fillable_ats))
+        (r.pool, r.source.value, r.via, str(r.jobs), str(r.company_page), str(r.fillable_ats))
         for r in result.rows
     ]
     widths = [max(len(line[i]) for line in lines) for i in range(len(header))]
@@ -441,9 +441,9 @@ async def _sources_metric(settings: Settings, since: datetime | None) -> None:
     sys.stdout.write(
         "\nColumns are counts in the window. fillable_ats counts good-fit jobs whose apply link "
         f"is on a {', '.join(FILLABLE_ATS_NAMES)} host; company_page counts any company page. "
-        "Quinn rows are unscored: good_fit counts every new practice-pool job, with no prefilter "
-        "or fit check. The metric line is the user pool's fillable_ats per 7 days (a window "
-        "under 7 days gives the raw count).\n"
+        "jobs counts good-fit jobs in user rows and every new practice-pool job in quinn rows "
+        "(unscored: no prefilter or fit check). The metric line is the user pool's fillable_ats "
+        "per 7 days (a window under 7 days gives the raw count).\n"
     )
     new, page, fillable = result.quinn_per_week
     sys.stdout.write(
