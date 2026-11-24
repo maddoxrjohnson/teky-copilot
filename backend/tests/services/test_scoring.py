@@ -495,6 +495,37 @@ def test_preferences_say_where_most_and_whether_travel_suits() -> None:
     assert "Travel" not in describe_preferences(PREFS)
 
 
+def test_preferences_with_no_locations_accept_any_us_place_on_site_or_remote() -> None:
+    described = describe_preferences(PREFS.model_copy(update={"locations": [], "remote_ok": True}))
+
+    assert "any US location" in described
+    assert "on-site" in described
+    assert "anywhere" not in described
+    assert "most wanted first" not in described
+
+    no_remote = describe_preferences(PREFS.model_copy(update={"locations": [], "remote_ok": False}))
+
+    assert "on-site" in no_remote
+    assert "remote not wanted" in no_remote
+
+
+def test_listed_locations_say_remote_is_acceptable_not_preferred() -> None:
+    prefs = PREFS.model_copy(update={"locations": ["Columbus, OH"], "remote_ok": True})
+
+    assert "remote also fine" in describe_preferences(prefs)
+    assert "welcome" not in describe_preferences(prefs)
+
+
+async def test_the_scorer_is_told_on_site_in_an_accepted_place_is_no_red_flag() -> None:
+    llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
+    await score_fit(
+        llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="Initech"
+    )
+    (call,) = llm.calls
+    assert "On-site or hybrid work in a place they accept is never a red flag" in call.system
+    assert "Locations are in order of preference" in call.system
+
+
 async def test_the_scorer_is_told_how_to_weigh_skills_clearances_and_places() -> None:
     llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
     await score_fit(

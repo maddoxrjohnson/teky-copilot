@@ -38,6 +38,9 @@ one meets "able to obtain a clearance"; a clearance the role needs them to hold 
 they don't, is a gap.
 - Locations are in order of preference. The first is where they most want to be; the others \
 are acceptable and cost a little, never a red flag.
+- On-site or hybrid work in a place they accept is never a red flag and costs nothing; neither \
+does a posting that asks them to work from or move to such a place. Only a place outside their \
+locations (when they list any) or remote work when remote is not wanted is a location problem.
 
 PREFERENCES
 {preferences}
@@ -140,12 +143,15 @@ def rejection_kind(reason: str) -> str:
 
 
 def describe_preferences(prefs: Preferences) -> str:
-    places = ", ".join(prefs.locations) or "anywhere"
-    lines = [
-        f"Target titles: {', '.join(prefs.titles)}",
-        f"Locations, most wanted first: {places}; remote "
-        + ("welcome" if prefs.remote_ok else "not wanted"),
-    ]
+    if prefs.locations:
+        where = f"Locations, most wanted first: {', '.join(prefs.locations)}; remote " + (
+            "also fine" if prefs.remote_ok else "not wanted"
+        )
+    elif prefs.remote_ok:
+        where = "Locations: any US location, on-site, hybrid or remote"
+    else:
+        where = "Locations: any US location, on-site or hybrid; remote not wanted"
+    lines = [f"Target titles: {', '.join(prefs.titles)}", where]
     if prefs.travel_ok is not None:
         lines.append("Travel: " + ("fine" if prefs.travel_ok else "not wanted"))
     if prefs.keywords:
