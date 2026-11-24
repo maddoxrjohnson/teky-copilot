@@ -101,9 +101,22 @@ class FramedAdapter(GenericAdapter):
         if await page.locator("#grnhse_app").count():
             with contextlib.suppress(PlaywrightError):
                 await page.locator(_EMBED_FRAME).first.wait_for(state="attached", timeout=2000)
-        if await page.locator(_EMBED_FRAME).count():
+        if await page.locator(_EMBED_FRAME).count() and await self._embed_is_shown(page):
             return
         await super()._follow_apply(page)
+
+    async def _embed_is_shown(self, page: Page) -> bool:
+        # A frame inside a hidden tab or accordion is attached but unreadable until the page's
+        # own Apply button reveals it. checkVisibility, not is_visible: a displayed frame that
+        # is still 0 high is not hidden.
+        try:
+            return bool(
+                await page.locator(_EMBED_FRAME).first.evaluate(
+                    "el => el.checkVisibility({visibilityProperty: true})"
+                )
+            )
+        except PlaywrightError:
+            return True
 
     async def _may_follow(self, control: Locator) -> bool:
         # A link to the posting on Greenhouse's own board is followed; only the embed is not.

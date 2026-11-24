@@ -150,6 +150,41 @@ async def test_a_form_drawn_only_after_apply_is_filled_inside_its_frame(
     assert top == [COMPANY]
 
 
+async def test_a_form_in_a_hidden_tab_is_revealed_and_filled_inside_its_frame(
+    page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def no_menus(*_: object) -> list[str]:
+        return []
+
+    monkeypatch.setattr(form, "_probe_options", no_menus)
+    outer, inner = capture("greenhouse-embedded-behind-tab")
+    top = await serve(page, outer, inner)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    monkeypatch.setattr(adapter, "form_timeout_ms", 3000)
+    await adapter.open(page, COMPANY)
+
+    fields = await adapter.fields(page)
+    assert {"First Name", "Email"} <= {f.label for f in fields}
+    first = labelled(fields, r"^first name")
+    report = await adapter.fill(page, [answer(first.key, "Jordan")], Documents(), fields=fields)
+    assert report.ok, report.fields
+
+    [child] = [f for f in page.frames if f.url == EMBED]
+    assert await child.locator(first.key).input_value() == "Jordan"
+    assert page.main_frame.url == COMPANY
+    assert top == [COMPANY]
+
+
+async def test_a_shown_embed_still_skips_the_page_apply_button(page: Page) -> None:
+    outer = SHELL.format(src=EMBED) + '<button onclick="window.pressed = true">Apply Now</button>'
+    await serve(page, outer, EMAIL_CODE_FORM)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    await adapter.open(page, COMPANY)
+
+    assert await page.evaluate("window.pressed") is None
+    assert await adapter.fields(page)
+
+
 async def test_an_apply_link_to_the_embed_is_not_followed_before_the_frame_is_drawn(
     page: Page, monkeypatch: pytest.MonkeyPatch
 ) -> None:

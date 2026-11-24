@@ -1,0 +1,483 @@
+<!DOCTYPE html><html lang="en-US"><head><style>:export{fadeTransitionTime:.7s;slideTransitionTime:.4s}.osano-cm-window{font-family:Helvetica,Arial,Hiragino Sans GB,STXihei,Microsoft YaHei,WenQuanYi Micro Hei,Hind,MS Gothic,Apple SD Gothic Neo,NanumBarunGothic,sans-serif;font-size:16px;font-smooth:always;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothingz:auto;display:block;left:0;line-height:1;position:absolute;top:0;width:100%;z-index:2147483638}.osano-cm-window--context_amp{height:100%}.osano-cm-window{--fade-transition-time:700ms;--slide-transition-time:400ms;--osano-focus-outline:3px solid var(--osano-focus-outline-color);--osano-focus-outline-offset:2px}.osano-visually-hidden{height:1px;left:-10000px;margin:-1px;opacity:0;overflow:hidden;position:absolute;width:1px}.osano-cm-button{background-color:var(--osano-button-background-color);border-color:var(--osano-button-border-color);border-radius:.25em;border-style:solid;border-width:thin;color:var(--osano-button-foreground-color);cursor:pointer;flex:1 1 auto;font-size:1em;font-weight:700;line-height:1;margin:.125em;min-width:6em;padding:.5em .75em;transition-duration:.2s;transition-property:background-color;transition-timing-function:ease-out}.osano-cm-button:hover{--osano-button-background-color:var(--osano-button-background-color-hover)}.osano-cm-button:focus-visible{--osano-button-background-color:var(--osano-button-background-color-hover);outline:var(--osano-focus-outline);outline-offset:var(--osano-focus-outline-offset)}.osano-cm-button--type_icon{border-radius:50%;height:1em;line-height:0;min-width:1em;width:1em}.osano-cm-button--type_accept,.osano-cm-button--type_accept-all{--osano-button-background-color:var(--osano-button-accept-background-color);--osano-button-border-color:var(--osano-button-accept-border-color);--osano-button-foreground-color:var(--osano-button-accept-foreground-color)}.osano-cm-button--type_accept-all:focus-visible,.osano-cm-button--type_accept-all:hover,.osano-cm-button--type_accept:focus-visible,.osano-cm-button--type_accept:hover{--osano-button-background-color:var(--osano-button-accept-background-color-hover)}.osano-cm-button--type_deny{--osano-button-background-color:var(--osano-button-deny-background-color);--osano-button-border-color:var(--osano-button-deny-border-color);--osano-button-foreground-color:var(--osano-button-deny-foreground-color)}.osano-cm-button--type_deny:focus-visible,.osano-cm-button--type_deny:hover{--osano-button-background-color:var(--osano-button-deny-background-color-hover)}.osano-cm-button--type_denyAll{--osano-button-background-color:var(--osano-button-reject-all-background-color);--osano-button-border-color:var(--osano-button-reject-all-border-color);--osano-button-foreground-color:var(--osano-button-reject-all-foreground-color)}.osano-cm-button--type_denyAll:focus-visible,.osano-cm-button--type_denyAll:hover{--osano-button-background-color:var(
+      --osano-button-reject-all-background-color-hover
+  )}.osano-cm-button--type_manage{--osano-button-background-color:var(--osano-button-manage-background-color);--osano-button-border-color:var(--osano-button-manage-border-color);--osano-button-foreground-color:var(--osano-button-manage-foreground-color)}.osano-cm-button--type_manage:focus-visible,.osano-cm-button--type_manage:hover{--osano-button-background-color:var(--osano-button-manage-background-color-hover)}.osano-cm-close{--osano-button-close-background-color:transparent;--osano-button-close-stroke-color:var(--osano-button-close-color);background-color:var(--osano-button-close-background-color);border-color:var(--osano-button-close-background-color);border-radius:50%;border-style:solid;border-width:2px;box-sizing:content-box;color:var(--osano-button-close-stroke-color);cursor:pointer;display:flex;height:20px;justify-content:center;line-height:normal;margin:.5em;min-height:20px;min-width:20px;order:0;overflow:hidden;padding:0;stroke:var(--osano-button-close-stroke-color);stroke-width:1px;text-decoration:none;transform:rotate(0deg);transition-duration:.2s;transition-property:transform,color,background-color,stroke,stroke-width;transition-timing-function:ease-out;width:20px;z-index:2}.osano-cm-close:focus-visible{--osano-button-close-background-color:var(--osano-button-close-color);--osano-button-close-stroke-color:var(--osano-dialog-background-color);outline:var(--osano-focus-outline);outline-offset:var(--osano-focus-outline-offset);stroke-width:2px;transform:rotate(90deg)}.osano-cm-close:hover{stroke-width:2px;transform:rotate(90deg)}.ccpa-opt-out-icon{display:flex;flex:1 1 auto}.ccpa-opt-out-icon svg{max-width:40px}.osano-cm-powered-by__logo{display:block;height:auto;max-width:100%;width:14em}.osano-cm-powered-by{align-items:center;display:flex;flex-direction:column;font-weight:700;justify-content:center;margin:1em 0}.osano-cm-powered-by__link{font-size:.625em;text-decoration:none}.osano-cm-powered-by__link:hover{text-decoration:underline}.osano-cm-powered-by__link:focus-visible{outline:var(--osano-focus-outline);outline-offset:var(--osano-focus-outline-offset);text-decoration:underline}.osano-cm-link{color:var(--osano-link-color);cursor:pointer;text-decoration:underline;transition-duration:.2s;transition-property:color;transition-timing-function:ease-out}.osano-cm-link:active,.osano-cm-link:hover,.osano-cm-link:visited{color:var(--osano-link-color-contrast);outline:none}.osano-cm-link:focus-visible{color:var(--osano-link-color-contrast);font-weight:700;outline:var(--osano-focus-outline);outline-offset:var(--osano-focus-outline-offset)}.osano-cm-link--type_feature,.osano-cm-link--type_purpose,.osano-cm-link--type_specialFeature,.osano-cm-link--type_specialPurpose{cursor:help;display:block;font-weight:400;-webkit-text-decoration:dashed;text-decoration:dashed}.osano-cm-link--type_feature:active,.osano-cm-link--type_feature:hover,.osano-cm-link--type_purpose:active,.osano-cm-link--type_purpose:hover,.osano-cm-link--type_specialFeature:active,.osano-cm-link--type_specialFeature:hover,.osano-cm-link--type_specialPurpose:active,.osano-cm-link--type_specialPurpose:hover{font-weight:400;text-decoration:underline}.osano-cm-link--type_feature:focus-visible,.osano-cm-link--type_purpose:focus-visible,.osano-cm-link--type_specialFeature:focus-visible,.osano-cm-link--type_specialPurpose:focus-visible{font-weight:400;outline:var(--osano-focus-outline);outline-offset:var(--osano-focus-outline-offset);text-decoration:underline}.osano-cm-link--type_denyAll{display:block;text-align:right}[dir=rtl] .osano-cm-link--type_denyAll{text-align:left}.osano-cm-link--type_link,.osano-cm-link--type_vendor{display:block}.osano-cm-link-separator:before{content:"|";padding:0 .5em}.osano-cm-vendor-link{font-size:.75em}.osano-cm-list-item{margin:0}.osano-cm-list-item--type_term{border-top-style:solid;border-top-width:1px;font-size:.875rem;font-weight:400;margin-bottom:.25em;margin-top:.5em;padding:.5em .75rem 0;position:relative;top:-1px}.osano-cm-list-item--type_description{font-size:.75rem;font-weight:lighter;padding:0 .75rem}.osano-cm-list{list-style-position:outside;list-style-type:none;margin:0;padding:0}.osano-cm-list__list-item{text-indent:0}.osano-cm-list--type_description{margin:0 -1em}.osano-cm-list:first-of-type .osano-cm-list__list-item:first-of-type{border-top-width:0;margin-top:0;padding-top:0}.osano-cm-toggle{align-items:center;display:flex;flex-direction:row-reverse;justify-content:flex-start;margin:.25em 0;pointer-events:auto;position:relative;--osano-toggle-track-color:var(--osano-toggle-off-track-color);--osano-toggle-thumb-color:var(--osano-toggle-off-thumb-color);--osano-toggle-border-color:transparent}.osano-cm-toggle:hover{cursor:pointer}.osano-cm-toggle__label{margin:0 .5em 0 0}[dir=rtl] .osano-cm-toggle__label{margin:0 0 0 .5em}.osano-cm-toggle__switch{background-color:var(--osano-toggle-track-color);border-color:var(--osano-toggle-track-color);border-radius:14px;border-style:solid;border-width:2px;box-sizing:content-box;color:transparent;display:block;flex-shrink:0;height:18px;line-height:0;margin:0;position:relative;text-indent:-9999px;transition-duration:.2s;transition-property:background-color,filter,border-color;transition-timing-function:ease-out;width:40px}.osano-cm-toggle__switch:hover{cursor:pointer}.osano-cm-toggle__switch:after{background-color:var(--osano-toggle-thumb-color);border-color:var(--osano-toggle-thumb-color);border-radius:9px;border-width:0;height:18px;left:0;top:0;width:18px}.osano-cm-toggle__switch:before{border-color:var(--osano-toggle-border-color);border-radius:16px;border-width:2px;bottom:-6px;box-sizing:border-box;left:-6px;right:-6px;top:-6px}.osano-cm-toggle__switch:after,.osano-cm-toggle__switch:before{border-style:solid;content:"";margin:0;position:absolute;transform:translateX(0);transition-duration:.3s;transition-property:transform,left,border-color;transition-timing-function:ease-out}.osano-cm-toggle__switch:after:active,.osano-cm-toggle__switch:before:active{transition-duration:.1s}.osano-cm-toggle__switch:after:active{width:26px}.osano-cm-toggle__switch:before:active{width:34px}[dir=rtl] .osano-cm-toggle__switch:after{left:100%;transform:translateX(-100%)}.osano-cm-toggle__input{height:1px;left:-10000px;margin:-1px;opacity:0;overflow:hidden;position:absolute;width:1px}[dir=rtl] .osano-cm-toggle__input{left:0;right:-10000px}.osano-cm-toggle__input:disabled{cursor:default}.osano-cm-toggle--type_checkbox .osano-cm-toggle__switch{border-radius:4px;border-style:solid;border-width:1px;height:22px;width:22px}.osano-cm-toggle--type_checkbox .osano-cm-toggle__switch:after{background-color:transparent!important;border-bottom-width:2px;border-left-width:2px;border-radius:0;content:none;height:6px;left:3px;top:3px;transform:rotate(-45deg);transition-property:color;transition-timing-function:ease-out;width:12px}.osano-cm-toggle--type_opt-out .osano-cm-toggle__switch{border-radius:4px;border-style:solid;border-width:1px;height:22px;width:22px}.osano-cm-toggle--type_opt-out .osano-cm-toggle__switch:after,.osano-cm-toggle--type_opt-out .osano-cm-toggle__switch:before{background-color:transparent!important;border-bottom-width:1px;border-radius:0;border-top-width:1px;content:none;height:0;left:-3px;top:7px;transition-property:color;transition-timing-function:ease-out;width:12px}.osano-cm-toggle--type_opt-out .osano-cm-toggle__switch:after{transform:translate(50%,50%) rotate(-45deg)}.osano-cm-toggle--type_opt-out .osano-cm-toggle__switch:before{transform:translate(50%,50%) rotate(45deg)}.osano-cm-toggle__input:checked+.osano-cm-toggle__switch{--osano-toggle-track-color:var(--osano-toggle-on-track-color);--osano-toggle-thumb-color:var(--osano-toggle-on-thumb-color)}.osano-cm-toggle__input:checked+.osano-cm-toggle__switch:after{left:100%;transform:translateX(-100%)}[dir=rtl] .osano-cm-toggle__input:checked+.osano-cm-toggle__switch:after{left:0;transform:translateX(0)}.osano-cm-toggle__input:focus-visible+.osano-cm-toggle__switch,.osano-cm-toggle__input:hover+.osano-cm-toggle__switch{--osano-toggle-track-color:var(--osano-toggle-off-track-color-hover);--osano-toggle-thumb-color:var(--osano-toggle-off-thumb-color-hover)}.osano-cm-toggle__input:focus-visible+.osano-cm-toggle__switch:before{--osano-toggle-border-color:var(--osano-toggle-off-track-color-hover)}.osano-cm-toggle__input:disabled+.osano-cm-toggle__switch{cursor:default}.osano-cm-toggle--type_checkbox .osano-cm-toggle__input:checked+.osano-cm-toggle__switch:after{content:"";left:3px;top:3px;transform:rotate(-45deg)}.osano-cm-toggle--type_opt-out .osano-cm-toggle__input:checked+.osano-cm-toggle__switch:after,.osano-cm-toggle--type_opt-out .osano-cm-toggle__input:checked+.osano-cm-toggle__switch:before{content:"";left:-1px;top:9px}.osano-cm-toggle--type_opt-out .osano-cm-toggle__input:checked+.osano-cm-toggle__switch:after{transform:translate(50%,50%) rotate(-45deg)}.osano-cm-toggle--type_opt-out .osano-cm-toggle__input:checked+.osano-cm-toggle__switch:before{transform:translate(50%,50%) rotate(45deg)}.osano-cm-toggle--type_checkbox .osano-cm-toggle__input:disabled+.osano-cm-toggle__switch,.osano-cm-toggle--type_opt-out .osano-cm-toggle__input:disabled+.osano-cm-toggle__switch{opacity:.3}.osano-cm-toggle__input:checked:focus-visible+.osano-cm-toggle__switch,.osano-cm-toggle__input:checked:hover+.osano-cm-toggle__switch{--osano-toggle-track-color:var(--osano-toggle-on-track-color-hover);--osano-toggle-thumb-color:var(--osano-toggle-on-thumb-color-hover)}.osano-cm-toggle__input:checked:focus-visible+.osano-cm-toggle__switch:before{--osano-toggle-border-color:var(--osano-toggle-on-track-color-hover)}.osano-cm-toggle__input:disabled+.osano-cm-toggle__switch,.osano-cm-toggle__input:disabled:focus-visible+.osano-cm-toggle__switch,.osano-cm-toggle__input:disabled:hover+.osano-cm-toggle__switch{--osano-toggle-track-color:var(--osano-toggle-off-track-color-disabled)}.osano-cm-toggle__input:disabled+.osano-cm-toggle__switch:after,.osano-cm-toggle__input:disabled:focus-visible+.osano-cm-toggle__switch:after,.osano-cm-toggle__input:disabled:hover+.osano-cm-toggle__switch:after{--osano-toggle-thumb-color:var(--osano-toggle-off-thumb-color-disabled)}.osano-cm-toggle__input:disabled+.osano-cm-toggle__switch:before,.osano-cm-toggle__input:disabled:focus-visible+.osano-cm-toggle__switch:before,.osano-cm-toggle__input:disabled:hover+.osano-cm-toggle__switch:before{--osano-toggle-border-color:transparent}.osano-cm-toggle__input:disabled:checked+.osano-cm-toggle__switch,.osano-cm-toggle__input:disabled:checked:focus-visible+.osano-cm-toggle__switch,.osano-cm-toggle__input:disabled:checked:hover+.osano-cm-toggle__switch{--osano-toggle-track-color:var(--osano-toggle-on-track-color-disabled)}.osano-cm-toggle__input:disabled:checked+.osano-cm-toggle__switch:after,.osano-cm-toggle__input:disabled:checked:focus-visible+.osano-cm-toggle__switch:after,.osano-cm-toggle__input:disabled:checked:hover+.osano-cm-toggle__switch:after{--osano-toggle-thumb-color:var(--osano-toggle-on-thumb-color-disabled)}.osano-cm-toggle__input:disabled:checked+.osano-cm-toggle__switch:before,.osano-cm-toggle__input:disabled:checked:focus-visible+.osano-cm-toggle__switch:before,.osano-cm-toggle__input:disabled:checked:hover+.osano-cm-toggle__switch:before{--osano-toggle-border-color:transparent}.osano-cm-widget{background:none;border:none;bottom:12px;cursor:pointer;height:40px;opacity:.9;outline:none;padding:0;position:fixed;transition:transform .1s linear 0s,opacity .2s linear 0s,visibility 0s linear 0s;visibility:visible;width:40px;z-index:2147483636}.osano-cm-widget--position_right{right:12px}.osano-cm-widget--position_left{left:12px}.osano-cm-widget:focus-visible{opacity:1;outline:var(--osano-focus-outline);outline-offset:var(--osano-focus-outline-offset);transform:scale(1.1)}.osano-cm-widget:hover{opacity:1;transform:scale(1.1)}.osano-cm-widget--hidden{opacity:0;visibility:hidden}.osano-cm-widget--hidden:focus-visible,.osano-cm-widget--hidden:hover{opacity:0;transform:scale(1)}.osano-cm-widget__outline{fill:var(--osano-widget-fill-color);stroke:var(--osano-widget-outline-color)}.osano-cm-widget__dot{fill:var(--osano-widget-color)}.osano-cm-dialog{--osano-gpc-color:var(--osano-dialog-gpc-color);--osano-gpc-border-color:var(--osano-dialog-gpc-border-color);--osano-gpc-background-color:var(--osano-dialog-gpc-background-color);--osano-gpc-foreground-color:var(--osano-dialog-gpc-foreground-color);align-items:center;background:var(--osano-dialog-background-color);box-sizing:border-box;color:var(--osano-dialog-foreground-color);font-size:1em;line-height:1.25;max-height:100vh;overflow:auto;padding:1.5em;position:fixed;transition-delay:0s,0s;transition-duration:.7s,0s;transition-property:opacity,visibility;visibility:visible;z-index:2147483637}.osano-cm-dialog--hidden{opacity:0;transition-delay:0s,.7s;visibility:hidden}.osano-cm-dialog--type_bar{box-sizing:border-box;display:flex;flex-direction:column;left:0;right:0}.osano-cm-dialog--type_bar .osano-cm-button{flex:none;margin:.125em auto;width:80%}@media screen and (min-width:768px){.osano-cm-dialog--type_bar{flex-direction:row}.osano-cm-dialog--type_bar .osano-cm-button{flex:1 1 100%;margin:.25em .5em;width:auto}}.osano-cm-dialog--type_box{flex-direction:column;max-height:calc(100vh - 2em);max-width:20em;width:calc(100vw - 2em)}.osano-cm-dialog__close{position:absolute;right:0;top:0}.osano-cm-dialog__list{margin:.5em 0 0;padding:0}.osano-cm-dialog__list .osano-cm-item{display:flex;margin-top:0}.osano-cm-dialog__list .osano-cm-item:last-child{margin-bottom:0}.osano-cm-dialog__list .osano-cm-toggle{flex-direction:row}[dir=rtl] .osano-cm-dialog__list .osano-cm-toggle{flex-direction:row-reverse}.osano-cm-dialog__list .osano-cm-label{white-space:nowrap}[dir=ltr] .osano-cm-dialog__list .osano-cm-label{margin-left:.375em}[dir=rtl] .osano-cm-dialog__list .osano-cm-label{margin-right:.375em}.osano-cm-dialog__buttons{display:flex;flex-wrap:wrap}.osano-cm-dialog--type_bar .osano-cm-dialog__content{flex:5;margin-bottom:.25em;width:100%}.osano-cm-dialog--type_bar .osano-cm-powered-by{align-items:flex-start;margin:1em 0 0}.osano-cm-dialog--type_box .osano-cm-dialog__content{display:flex;flex-direction:column;flex-grow:0.0001;transition:flex-grow 1s linear}.osano-cm-dialog--type_box .osano-cm-link-separator:before{content:"";padding:0}.osano-cm-dialog--type_box .osano-cm-content__link{margin-bottom:.5em}.osano-cm-dialog--type_bar .osano-cm-dialog__list{display:flex;flex-direction:column;flex-wrap:wrap;justify-content:flex-start;margin:.75em auto}@media screen and (min-width:376px){.osano-cm-dialog--type_bar .osano-cm-dialog__list{flex-direction:row}}@media screen and (min-width:768px){.osano-cm-dialog--type_bar .osano-cm-dialog__list{margin:.5em 0 0 auto}[dir=rtl] .osano-cm-dialog--type_bar .osano-cm-dialog__list{margin:.5em auto 0 0}}[dir=ltr] .osano-cm-dialog--type_bar .osano-cm-dialog__list .osano-cm-item{margin-right:.5em}[dir=rtl] .osano-cm-dialog--type_bar .osano-cm-dialog__list .osano-cm-item{margin-left:.5em}.osano-cm-dialog--type_bar .osano-cm-dialog__list .osano-cm-label{padding-top:0}.osano-cm-dialog--type_bar .osano-cm-dialog__buttons{flex:1;justify-content:flex-end;margin:0;width:100%}@media screen and (min-width:768px){.osano-cm-dialog--type_bar .osano-cm-dialog__buttons{margin:0 0 0 .5em;max-width:30vw;min-width:16em;position:sticky;top:0;width:auto}[dir=rtl] .osano-cm-dialog--type_bar .osano-cm-dialog__buttons{margin:0 .5em 0 0}}.osano-cm-dialog--type_box .osano-cm-dialog__buttons{margin:.5em 0 0}.osano-cm-dialog--type_bar.osano-cm-dialog--position_top{top:0}.osano-cm-dialog--type_bar.osano-cm-dialog--position_bottom{bottom:0}.osano-cm-dialog--type_box.osano-cm-dialog--position_top-left{left:1em;top:1em}.osano-cm-dialog--type_box.osano-cm-dialog--position_top-right{right:1em;top:1em}.osano-cm-dialog--type_box.osano-cm-dialog--position_bottom-left{bottom:1em;left:1em}.osano-cm-dialog--type_box.osano-cm-dialog--position_bottom-right{bottom:1em;right:1em}.osano-cm-dialog--type_box.osano-cm-dialog--position_center{left:50%;top:50%;transform:translate(-50%,-50%)}.osano-cm-dialog--type_box.osano-cm-dialog--wide{max-width:50em}@media screen and (max-height:800px) and (max-width:1200px){.osano-cm-dialog--type_box.osano-cm-dialog--wide{max-width:calc(100vw - 4em)}}.osano-cm-dialog--type_box.osano-cm-dialog--wide .osano-cm-dialog__list{display:flex;flex-wrap:wrap}.osano-cm-dialog--context_amp{height:100%;position:relative}.osano-cm-content__message{margin-bottom:1em;white-space:pre-line;word-break:break-word}.osano-cm-drawer-links{margin:.5em 0 0}.osano-cm-drawer-links__link{display:block}.osano-cm-storage-policy{display:inline-block}.osano-cm-usage-list{margin:0 0 .5em}.osano-cm-usage-list__list{list-style-position:inside;list-style-type:disc}.osano-cm-info-dialog{--osano-dialog-background-color:var(--osano-info-dialog-background-color);--osano-dialog-foreground-color:var(--osano-info-dialog-foreground-color);--osano-toggle-off-track-color:var(--osano-info-dialog-toggle-off-track-color);--osano-toggle-off-thumb-color:var(--osano-info-dialog-toggle-off-thumb-color);--osano-toggle-on-track-color:var(--osano-info-dialog-toggle-on-track-color);--osano-toggle-on-thumb-color:var(--osano-info-dialog-toggle-on-thumb-color);--osano-toggle-off-track-color-hover:var(--osano-info-dialog-toggle-off-track-color-hover);--osano-toggle-off-track-color-focus:var(--osano-info-dialog-toggle-off-track-color-focus);--osano-toggle-off-thumb-color-hover:var(--osano-info-dialog-toggle-off-thumb-color-hover);--osano-toggle-off-thumb-color-focus:var(--osano-info-dialog-toggle-off-thumb-color-focus);--osano-toggle-on-track-color-hover:var(--osano-info-dialog-toggle-on-track-color-hover);--osano-toggle-on-track-color-focus:var(--osano-info-dialog-toggle-on-track-color-focus);--osano-toggle-on-thumb-color-hover:var(--osano-info-dialog-toggle-on-thumb-color-hover);--osano-toggle-on-thumb-color-focus:var(--osano-info-dialog-toggle-on-thumb-color-focus);--osano-toggle-off-track-color-contrast:var(
+      --osano-info-dialog-toggle-off-track-color-contrast
+  );--osano-toggle-off-thumb-color-contrast:var(
+      --osano-info-dialog-toggle-off-thumb-color-contrast
+  );--osano-toggle-on-track-color-contrast:var(--osano-info-dialog-toggle-on-track-color-contrast);--osano-toggle-on-thumb-color-contrast:var(--osano-info-dialog-toggle-on-thumb-color-contrast);--osano-toggle-on-track-color-disabled:var(--osano-info-dialog-toggle-on-track-color-disabled);--osano-toggle-on-thumb-color-disabled:var(--osano-info-dialog-toggle-on-thumb-color-disabled);--osano-toggle-off-track-color-disabled:var(
+      --osano-info-dialog-toggle-off-track-color-disabled
+  );--osano-toggle-off-thumb-color-disabled:var(
+      --osano-info-dialog-toggle-off-thumb-color-disabled
+  );--osano-button-background-color:var(--osano-info-dialog-button-background-color);--osano-button-border-color:var(--osano-info-dialog-button-border-color);--osano-button-foreground-color:var(--osano-info-dialog-button-foreground-color);--osano-button-foreground-color-focus:var(--osano-info-dialog-button-foreground-color-focus);--osano-button-background-color-focus:var(--osano-info-dialog-button-background-color-focus);--osano-button-foreground-color-hover:var(--osano-info-dialog-button-foreground-color-hover);--osano-button-background-color-hover:var(--osano-info-dialog-button-background-color-hover);--osano-button-accept-background-color:var(--osano-info-dialog-button-background-color);--osano-button-accept-border-color:var(--osano-info-dialog-button-border-color);--osano-button-accept-foreground-color:var(--osano-info-dialog-button-foreground-color);--osano-button-accept-foreground-color-focus:var(
+      --osano-info-dialog-button-foreground-color-focus
+  );--osano-button-accept-background-color-focus:var(
+      --osano-info-dialog-button-background-color-focus
+  );--osano-button-accept-foreground-color-hover:var(
+      --osano-info-dialog-button-foreground-color-hover
+  );--osano-button-accept-background-color-hover:var(
+      --osano-info-dialog-button-background-color-hover
+  );--osano-button-deny-background-color:var(--osano-info-dialog-button-background-color);--osano-button-deny-border-color:var(--osano-info-dialog-button-border-color);--osano-button-deny-foreground-color:var(--osano-info-dialog-button-foreground-color);--osano-button-deny-foreground-color-focus:var(
+      --osano-info-dialog-button-foreground-color-focus
+  );--osano-button-deny-background-color-focus:var(
+      --osano-info-dialog-button-background-color-focus
+  );--osano-button-deny-foreground-color-hover:var(
+      --osano-info-dialog-button-foreground-color-hover
+  );--osano-button-deny-background-color-hover:var(
+      --osano-info-dialog-button-background-color-hover
+  );--osano-link-color:var(--osano-info-dialog-link-color);--osano-link-color-contrast:var(--osano-info-dialog-link-color-contrast);--osano-link-color-hover:var(--osano-info-dialog-link-color-hover);--osano-link-color-focus:var(--osano-info-dialog-link-color-focus);--osano-button-close-color:var(--osano-info-dialog-button-close-color);--osano-gpc-color:var(--osano-info-dialog-gpc-color);--osano-gpc-border-color:var(--osano-info-dialog-gpc-border-color);--osano-gpc-background-color:var(--osano-info-dialog-gpc-background-color);--osano-gpc-foreground-color:var(--osano-info-dialog-gpc-foreground-color);background:var(--osano-info-dialog-overlay-color);height:100vh;left:0;position:fixed;top:0;transition-delay:0s,0s;transition-duration:.2s,0s;transition-property:opacity,visibility;visibility:visible;width:100vw;z-index:2147483638}.osano-cm-info-dialog--hidden{opacity:0;transition-delay:0s,.2s;visibility:hidden}.osano-cm-header{background:var(--osano-dialog-background-color);background:linear-gradient(180deg,var(--osano-dialog-background-color) 2.5em,var(--osano-clear-dialog-background) 100%);margin:0 0 -1em;padding:1em 0;position:sticky;top:0;z-index:1}.osano-cm-info{animation:delay-overflow .4s;background:var(--osano-dialog-background-color);bottom:0;box-shadow:0 0 2px 2px #ccc;box-sizing:border-box;color:var(--osano-dialog-foreground-color);max-width:20em;overflow:visible visible;position:fixed;top:0;transition-duration:.4s;transition-property:transform;width:100%}.osano-cm-info--position_left{left:0;transform:translate(-100%)}.osano-cm-info--position_right{right:0;transform:translate(100%)}.osano-cm-info--open{animation:none;overflow:hidden auto;transform:translate(0)}.osano-cm-info--do_not_sell{animation:none;height:-moz-fit-content;height:fit-content;left:50%;max-height:100vh;position:fixed;right:auto;top:50%;transform:translate(-50%,-50%);transition:none}.osano-cm-info--do_not_sell .osano-cm-close{order:-1}.osano-cm-info--do_not_sell .osano-cm-header{box-sizing:content-box;display:block;flex:none}.osano-cm-info-views{align-items:flex-start;display:flex;flex-direction:row;flex-wrap:nowrap;height:100%;transition-duration:.4s;transition-property:transform;width:100%}[dir=rtl] .osano-cm-info-views{flex-direction:row-reverse}.osano-cm-info-views__view{box-sizing:border-box;flex-shrink:0;width:100%}.osano-cm-info-views--position_0>:not(:first-of-type),.osano-cm-info-views--position_1>:not(:nth-of-type(2)){max-height:100%;overflow:hidden}.osano-cm-info-views--position_1{transform:translateX(-100%)}.osano-cm-info-views--position_2>:not(:nth-of-type(3)){max-height:100%;overflow:hidden}.osano-cm-info-views--position_2{transform:translateX(-200%)}.osano-cm-info--do_not_sell .osano-cm-info-views{height:-moz-fit-content;height:fit-content}.osano-cm-view{height:0;padding:0 .75em 1em;transition-delay:.4s;transition-duration:0s;transition-property:height,visibility;visibility:hidden;width:100%}.osano-cm-view__button{font-size:.875em;margin:1em 0 0;width:100%}.osano-cm-view--active{height:auto;transition-delay:0s;visibility:visible}.osano-cm-description{font-size:.75em;font-weight:300;line-height:1.375;margin:1em 0 0;white-space:pre-line}.osano-cm-description:first-child{margin:0}.osano-cm-description:last-of-type{margin-bottom:1em}.osano-cm-drawer-toggle .osano-cm-label{font-size:.875em;line-height:1.375em;margin:0 auto 0 0}[dir=rtl] .osano-cm-drawer-toggle .osano-cm-label{margin:0 0 0 auto}.osano-cm-info-dialog-header{align-items:center;background:var(--osano-dialog-background-color);background:linear-gradient(180deg,var(--osano-dialog-background-color) 2.5em,var(--osano-clear-dialog-background) 100%);display:flex;flex-direction:row-reverse;left:auto;min-height:3.25em;position:sticky;top:0;width:100%;z-index:1}[dir=rtl] .osano-cm-info-dialog-header{flex-direction:row}.osano-cm-info-dialog-header__header{align-items:center;display:flex;flex:1 1 auto;font-size:1em;justify-content:flex-start;margin:0;order:1;padding:1em .75em}.osano-cm-info-dialog-header__description{font-size:.75em;line-height:1.375}.osano-cm-back,.osano-cm-info-dialog-header__close{position:relative}.osano-cm-back{flex:0 1 auto;margin:0 0 0 .5em;min-width:0;order:2;width:auto;z-index:2}[dir=rtl] .osano-cm-back{margin:0 .5em 0 0}@keyframes delay-overflow{0%{overflow:hidden auto}}.osano-cm-drawer-iab-button-container{display:flex;gap:.5em;justify-content:center;margin-bottom:2em}.osano-cm-illustrations__list>.osano-cm-list-item--type_description{padding:.2rem 1rem}.osano-cm-drawer-item.osano-cm-description__list li{padding-top:.75em}.osano-cm-consent-id-box{align-items:center;background:rgba(0,0,0,.02);border-color:var(--osano-button-border-color);border-radius:.25em;border-style:solid;border-width:thin;cursor:pointer;display:flex;gap:.5em;margin:1em 0;padding:.5em;transition:background-color .2s ease-out}.osano-cm-consent-id-box:hover{background-color:var(--osano-button-background-color-hover)}.osano-cm-consent-id-box:focus-visible{background-color:var(--osano-button-background-color-hover);outline:var(--osano-focus-outline);outline-offset:var(--osano-focus-outline-offset)}.osano-cm-consent-id-box__content{display:flex;flex:5;flex-direction:column;min-width:0}.osano-cm-consent-id-box__label{font-size:.625em;font-weight:700;margin-bottom:.25em}.osano-cm-consent-id-box__uuid{font-family:monospace;font-size:.75em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.osano-cm-consent-id-box__button{flex-shrink:0;font-size:.75em;margin:0;min-width:0;padding:.25em .3em;width:auto}.osano-cm-consent-id-box__button--copied{--osano-button-background-color:var(--osano-button-accept-background-color-hover);--osano-button-border-color:var(--osano-button-accept-background-color-hover);--osano-button-foreground-color:var(--osano-button-accept-foreground-color-hover)}.osano-cm-tcf-purpose__label{border-bottom:1px solid rgba(0,0,0,.1);display:block;margin-bottom:.5em;padding:.25em 0 .5em}.osano-cm-tcf-purpose__toggle{accent-color:var(--osano-toggle-on-track-color);float:right;margin-right:.5em}.osano-cm-opt-out-honored-wrapper{align-items:center;background:none;border:1px solid;border-radius:1em;display:flex;gap:.5em;margin:0 0 1em;max-width:-moz-max-content;max-width:max-content;outline:none;padding:.5em;position:relative}.osano-cm-opt-out-honored-wrapper__label{font-size:.75em;font-style:normal;font-weight:400;letter-spacing:.0625em;line-height:1.25;margin-right:.25em}.osano-cm-opt-out-honored-wrapper__additional-label{color:inherit;font-size:.75em;font-weight:400;line-height:1.5;margin:.5em 0 0}.osano-cm-opt-out-honored-wrapper__tooltip{background:#fff;border-radius:.25em;bottom:calc(100% + 12px);box-shadow:0 1px 10px rgba(0,0,0,.12),0 4px 5px rgba(0,0,0,.14),0 2px 4px rgba(0,0,0,.2);color:#333;max-width:calc(100vw - 4em);opacity:0;padding:1rem;position:absolute;transition:opacity .2s linear 0s,visibility .2s linear .2s;visibility:hidden;white-space:normal;width:14rem;z-index:2147483636}.osano-cm-opt-out-honored-wrapper__tooltip:before{background:#fff;bottom:-6px;box-shadow:2px 2px 4px rgba(0,0,0,.1);content:"";height:12px;left:15%;position:absolute;transform:translateX(-50%) rotate(45deg);width:12px}.osano-cm-opt-out-honored-wrapper__tooltip{align-items:flex-start;display:flex;gap:.5rem}.osano-cm-opt-out-honored-wrapper__tooltip-icon{flex-shrink:0}.osano-cm-opt-out-honored-wrapper__tooltip-icon svg{display:block}.osano-cm-opt-out-honored-wrapper__tooltip-content{display:flex;flex:1;flex-direction:column;gap:.25rem}.osano-cm-opt-out-honored-wrapper__tooltip-title{color:#333;font-size:.875em;font-weight:600;line-height:1.25;margin:.125em 0}.osano-cm-opt-out-honored-wrapper__tooltip-subtitle{color:#666;font-size:.75em;font-weight:400;line-height:1.25;margin:0}.osano-cm-opt-out-honored-wrapper--position_right{bottom:1em;right:.75em}.osano-cm-opt-out-honored-wrapper--position_left{bottom:1em;left:.75em}.osano-cm-opt-out-honored-wrapper--position_left,.osano-cm-opt-out-honored-wrapper--position_right{background:var(--osano-gpc-background-color, );border-color:var(--osano-gpc-border-color);color:var(--osano-gpc-foreground-color);margin:0;max-width:calc(100vw - 2.5em);opacity:.9;position:fixed;transition:opacity .2s linear 0s,visibility 0s linear 0s;visibility:visible;z-index:2147483636}.osano-cm-opt-out-honored-wrapper--position_left:hover,.osano-cm-opt-out-honored-wrapper--position_right:hover{background:var(--osano-gpc-background-color-hover);opacity:1}.osano-cm-opt-out-honored-wrapper--position_right.osano-cm-opt-out-honored-wrapper--has-main-widget{bottom:1em;right:4em}.osano-cm-opt-out-honored-wrapper--position_left.osano-cm-opt-out-honored-wrapper--has-main-widget{bottom:1em;left:4em}.osano-cm-opt-out-honored-wrapper--clickable{cursor:pointer}.osano-cm-opt-out-honored-wrapper--hidden{opacity:0;transition-delay:0s,.2s;visibility:hidden}.osano-cm-opt-out-honored-wrapper--context_description,.osano-cm-opt-out-honored-wrapper--context_dialog,.osano-cm-opt-out-honored-wrapper--context_list-item{background:var(--osano-gpc-background-color);border-color:var(--osano-gpc-border-color);color:var(--osano-gpc-foreground-color)}.osano-cm-opt-out-honored-wrapper--context_description,.osano-cm-opt-out-honored-wrapper--context_dialog{cursor:default;margin:0 0 .5em;opacity:1;position:static;z-index:auto}.osano-cm-opt-out-honored-wrapper--context_description .osano-cm-opt-out-honored-wrapper__label,.osano-cm-opt-out-honored-wrapper--context_dialog .osano-cm-opt-out-honored-wrapper__label{color:inherit}.osano-cm-opt-out-honored-wrapper--context_description .osano-cm-opt-out-honored-wrapper__tooltip,.osano-cm-opt-out-honored-wrapper--context_dialog .osano-cm-opt-out-honored-wrapper__tooltip{display:none}.osano-cm-opt-out-honored-wrapper--tooltip-active:focus-within .osano-cm-opt-out-honored-wrapper__tooltip,.osano-cm-opt-out-honored-wrapper--tooltip-active:hover .osano-cm-opt-out-honored-wrapper__tooltip{opacity:1;transition-delay:0s,0s;visibility:visible}.osano-cm-opt-out-honored-wrapper--clickable:focus-visible{outline:2px solid var(--osano-gpc-border-color,#06c);outline-offset:2px}.osano-cm-dialog .osano-cm-opt-out-honored-wrapper{margin:0 0 .5em}.osano-cm-opt-out-honored-wrapper__dot{fill:var(--osano-gpc-color)}.osano-cm-expansion-panel{border-bottom:1px solid rgba(0,0,0,.1);display:block;font-size:.75em;margin:0 -1.5em 1em;padding:1.5em 1.5em 0}.osano-cm-expansion-panel--expanded{border-bottom:none}.osano-cm-expansion-panel--empty,.osano-cm-expansion-panel--empty:not([open]){border-bottom:1px solid rgba(0,0,0,.1);padding-bottom:0}.osano-cm-expansion-panel__body{background-color:rgba(0,0,0,.1);line-height:1.25;list-style:none;margin:0 -1.5em;max-height:0;overflow:hidden;padding:0 1.5em;transition-delay:0s,0s,0s,.3s;transition-duration:.3s,.3s,.3s,0s;transition-property:max-height,padding-top,padding-bottom,visibility;transition-timing-function:ease-out;visibility:hidden}.osano-cm-expansion-panel__toggle{color:var(--osano-link-color);cursor:pointer;display:block;line-height:1.25;margin:0 auto 1em 0;position:relative}.osano-cm-expansion-panel__toggle:active,.osano-cm-expansion-panel__toggle:hover{color:var(--osano-link-color-hover);outline:none}.osano-cm-expansion-panel__toggle:focus-visible{color:var(--osano-link-color-focus);outline:var(--osano-focus-outline);outline-offset:var(--osano-focus-outline-offset)}[dir=rtl] .osano-cm-expansion-panel__toggle{margin:0 0 1em auto}.osano-cm-expansion-panel--expanded .osano-cm-expansion-panel__body{max-height:none;padding:1.25em 1.5em 1em;transition-delay:0s,0s,0s,0s;visibility:visible}.osano-cm-disclosure-item__title{border:0;clear:both;display:block;flex:0 1 30%;font-size:1em;font-weight:700;line-height:1.375;margin:0 0 .5em;padding:0}.osano-cm-disclosure-item__description{flex:0 1 70%;font-size:1em;line-height:1.375;margin:0 0 .5em;overflow:hidden;padding:0;text-overflow:ellipsis;white-space:pre-line}.osano-cm-disclosure{border-bottom:none;display:block;font-size:.75em;margin:0 -1.5em 1em;padding:1.5em 1.5em 0}.osano-cm-disclosure--collapse{border-bottom:1px solid rgba(0,0,0,.1);padding-bottom:1em}.osano-cm-disclosure--empty,.osano-cm-disclosure--empty:not([open]){border-bottom:1px solid rgba(0,0,0,.1);padding-bottom:0}.osano-cm-disclosure__list{background-color:rgba(0,0,0,.1);line-height:1.25;list-style:none;margin:0 -1.5em;padding:1.25em 1.5em 1em}.osano-cm-disclosure__list:empty{border:none;padding:0 1.5em}.osano-cm-disclosure__list:first-of-type{margin-top:1em;padding:1.25em 1.5em 1em}.osano-cm-disclosure__list:first-of-type:after{background-color:var(--osano-link-color)}.osano-cm-disclosure__list:first-of-type:empty{padding:1.75em 1.5em .75em}.osano-cm-disclosure__list:not(:first-of-type):not(:empty){border-top:1px solid rgba(0,0,0,.1)}.osano-cm-disclosure__list:empty+.osano-cm-disclosure__list:not(:empty){border:none;padding:0 1.5em}.osano-cm-disclosure__list:not(:empty)~.osano-cm-disclosure__list:empty+.osano-cm-disclosure__list:not(:empty){border-top:1px solid rgba(0,0,0,.1)}.osano-cm-disclosure__list>.osano-cm-list-item{line-height:1.25}.osano-cm-disclosure__list>.osano-cm-list-item:not(:first-of-type){border-top:1px solid rgba(0,0,0,.1);margin:1em -1.25em 0;padding:1em 1.25em 0}.osano-cm-disclosure__toggle{-webkit-appearance:none;-moz-appearance:none;appearance:none;background:transparent;border:0;color:var(--osano-link-color);cursor:pointer;display:block;font:inherit;font-weight:700;line-height:1.25;margin:0 auto 0 0;padding:0;position:relative}.osano-cm-disclosure__toggle:hover{text-decoration:underline}.osano-cm-disclosure__toggle:active,.osano-cm-disclosure__toggle:hover{color:var(--osano-link-color)}.osano-cm-disclosure__toggle:focus-visible{color:var(--osano-link-color-contrast);outline:var(--osano-focus-outline);outline-offset:var(--osano-focus-outline-offset);text-decoration:underline}[dir=rtl] .osano-cm-disclosure__toggle{margin:0 0 0 auto}.osano-cm-disclosure--loading .osano-cm-disclosure__list{height:0;line-height:0;max-height:0}.osano-cm-disclosure--loading .osano-cm-disclosure__list>*{display:none}.osano-cm-disclosure--loading .osano-cm-disclosure__list:after{animation-duration:1s;animation-iteration-count:infinite;animation-name:osano-load-scale;animation-timing-function:ease-in-out;border-radius:100%;content:"";display:block;height:1em;position:relative;top:-.125em;transform:translateY(-50%);width:1em}.osano-cm-disclosure--collapse .osano-cm-disclosure__list{display:none}.osano-cm-disclosure--collapse .osano-cm-disclosure__list:after{content:none}.osano-cm-disclosure-item{display:flex;flex-wrap:wrap;margin:0}.osano-cm-disclosure-item__title:last-of-type{margin-bottom:0}.osano-cm-disclosure-item__description:hover{word-break:break-word}.osano-cm-disclosure-item__description:last-of-type{margin-bottom:0}@keyframes osano-load-scale{0%{transform:translateY(-50%) scale(0)}to{opacity:0;transform:translateY(-50%) scale(1)}}
+:root {
+    --osano-clear-dialog-background: rgba(0,0,0,0);
+    --osano-button-border-color: #fff;
+    --osano-dialog-type: bar;
+    --osano-display-position: bottom;
+    --osano-info-dialog-position: right;
+    --osano-widget-position: right;
+    --osano-opt-out-widget-position: left;
+    --osano-button-background-color: #000000;
+    --osano-button-foreground-color: #FFFFFF;
+    --osano-dialog-background-color: #ffffff;
+    --osano-dialog-foreground-color: #050000;
+    --osano-info-dialog-overlay-color: rgba(0,0,0,0.45);
+    --osano-link-color: #050000;
+    --osano-toggle-off-track-color: #8a8a8a;
+    --osano-toggle-off-thumb-color: #FFFFFF;
+    --osano-toggle-on-track-color: #000000;
+    --osano-toggle-on-thumb-color: #FFFFFF;
+    --osano-widget-color: #37cd8f;
+    --osano-widget-outline-color: #29246a;
+    --osano-widget-fill-color: #fff;
+    --osano-focus-outline-color: Highlight;
+    --osano-button-close-color: var(--osano-dialog-foreground-color);
+    --osano-button-accept-background-color: var(--osano-button-background-color);
+    --osano-button-accept-border-color: var(--osano-button-border-color, var(--osano-button-foreground-color));
+    --osano-button-accept-foreground-color: var(--osano-button-foreground-color);
+    --osano-button-deny-background-color: var(--osano-button-background-color);
+    --osano-button-deny-border-color: var(--osano-button-border-color, var(--osano-button-foreground-color));
+    --osano-button-deny-foreground-color: var(--osano-button-foreground-color);
+    --osano-button-reject-all-background-color: var(--osano-button-background-color);
+    --osano-button-reject-all-background-color-hover: var(--osano-button-background-color-hover, var(--osano-button-background-color-contrast));
+    --osano-button-reject-all-border-color: var(--osano-button-border-color, var(--osano-button-foreground-color));
+    --osano-button-reject-all-foreground-color: var(--osano-button-foreground-color);
+    --osano-button-manage-background-color: var(--osano-button-background-color);
+    --osano-button-manage-border-color: var(--osano-button-border-color, var(--osano-button-foreground-color));
+    --osano-button-manage-foreground-color: var(--osano-button-foreground-color);
+    --osano-info-dialog-link-color: var(--osano-link-color);
+    --osano-info-dialog-button-close-color: var(--osano-info-dialog-foreground-color, var(--osano-dialog-foreground-color));
+    --osano-info-dialog-toggle-off-track-color: var(--osano-toggle-off-track-color);
+    --osano-info-dialog-toggle-off-thumb-color: var(--osano-toggle-off-thumb-color);
+    --osano-info-dialog-toggle-on-track-color: var(--osano-toggle-on-track-color);
+    --osano-info-dialog-toggle-on-thumb-color: var(--osano-toggle-on-thumb-color);
+    --osano-info-dialog-button-background-color: var(--osano-button-background-color);
+    --osano-info-dialog-button-border-color: var(--osano-info-dialog-button-foreground-color, var(--osano-button-foreground-color));
+    --osano-info-dialog-button-foreground-color: var(--osano-button-foreground-color);
+    --osano-dialog-gpc-background-color: var(--osano-dialog-background-color);
+    --osano-dialog-gpc-border-color: var(--osano-dialog-foreground-color);
+    --osano-dialog-gpc-foreground-color: var(--osano-dialog-foreground-color);
+    --osano-dialog-gpc-color: #37cd84;
+    --osano-info-dialog-gpc-background-color: var(--osano-info-dialog-background-color, var(--osano-dialog-background-color));
+    --osano-info-dialog-gpc-border-color: var(--osano-info-dialog-foreground-color, var(--osano-dialog-foreground-color));
+    --osano-info-dialog-gpc-foreground-color: var(--osano-info-dialog-foreground-color, var(--osano-dialog-foreground-color));
+    --osano-info-dialog-gpc-color: var(--osano-dialog-gpc-color);
+    --osano-gpc-background-color: #ffffff;
+    --osano-gpc-border-color: #058a5e;
+    --osano-gpc-foreground-color: #058a5e;
+    --osano-gpc-color: #37cd84;
+    --osano-gpc-background-color-hover: #ffffff;
+    --osano-toggle-off-background-color: #d2cfff;
+    --osano-toggle-button-off-color: #ffffff;
+    --osano-toggle-on-background-color: #37cd8f;
+    --osano-toggle-button-on-color: #f4f4f4;
+    --osano-button-background-color-contrast: #141414;
+    --osano-button-foreground-color-contrast: #ebebeb;
+    --osano-dialog-background-color-contrast: #ebebeb;
+    --osano-dialog-foreground-color-contrast: #191414;
+    --osano-link-color-contrast: #191414;
+    --osano-toggle-off-track-color-contrast: #767676;
+    --osano-toggle-off-track-color-disabled: #4a4a4a;
+    --osano-toggle-off-thumb-color-contrast: #ebebeb;
+    --osano-toggle-off-thumb-color-disabled: #bfbfbf;
+    --osano-toggle-on-track-color-contrast: #141414;
+    --osano-toggle-on-track-color-disabled: #404040;
+    --osano-toggle-on-thumb-color-contrast: #ebebeb;
+    --osano-toggle-on-thumb-color-disabled: #bfbfbf;
+    --osano-gpc-background-color-contrast: #ebebeb;
+    --osano-button-background-color-hover: var(--osano-button-background-color-contrast, #141414);
+    --osano-button-foreground-color-hover: var(--osano-button-foreground-color-contrast, #ebebeb);
+    --osano-button-background-color-focus: var(--osano-button-foreground-color-hover, var(--osano-button-foreground-color-contrast));
+    --osano-button-foreground-color-focus: var(--osano-button-background-color-hover, var(--osano-button-background-color-contrast));
+    --osano-toggle-off-track-color-hover: var(--osano-toggle-off-track-color-contrast, #767676);
+    --osano-toggle-off-thumb-color-hover: var(--osano-toggle-off-thumb-color-contrast, #ebebeb);
+    --osano-toggle-off-track-color-focus: var(--osano-toggle-off-thumb-color-hover, var(--osano-toggle-off-thumb-color-contrast));
+    --osano-toggle-off-thumb-color-focus: var(--osano-toggle-off-track-color-hover, var(--osano-toggle-off-track-color-contrast));
+    --osano-toggle-on-track-color-hover: var(--osano-toggle-on-track-color-contrast, #141414);
+    --osano-toggle-on-thumb-color-hover: var(--osano-toggle-on-thumb-color-contrast, #ebebeb);
+    --osano-toggle-on-track-color-focus: var(--osano-toggle-on-thumb-color-hover, var(--osano-toggle-on-thumb-color-contrast));
+    --osano-toggle-on-thumb-color-focus: var(--osano-toggle-on-track-color-hover, var(--osano-toggle-on-track-color-contrast));
+    --osano-button-accept-background-color-contrast: var(--osano-button-background-color-contrast, #141414);
+    --osano-button-accept-foreground-color-contrast: var(--osano-button-foreground-color-contrast, #ebebeb);
+    --osano-button-accept-background-color-hover: var(--osano-button-background-color-hover, var(--osano-button-background-color-contrast));
+    --osano-button-accept-foreground-color-hover: var(--osano-button-accept-foreground-color-contrast, var(--osano-button-foreground-color-contrast));
+    --osano-button-accept-background-color-focus: var(--osano-button-accept-foreground-color-hover, var(--osano-button-accept-foreground-color-contrast));
+    --osano-button-accept-foreground-color-focus: var(--osano-button-accept-background-color-hover, var(--osano-button-background-color-hover));
+    --osano-button-deny-background-color-contrast: var(--osano-button-background-color-contrast, #141414);
+    --osano-button-deny-foreground-color-contrast: var(--osano-button-foreground-color-contrast, #ebebeb);
+    --osano-button-deny-background-color-hover: var(--osano-button-background-color-hover, var(--osano-button-background-color-contrast));
+    --osano-button-deny-foreground-color-hover: var(--osano-button-deny-foreground-color-contrast, var(--osano-button-foreground-color-contrast));
+    --osano-button-deny-background-color-focus: var(--osano-button-deny-foreground-color-hover, var(--osano-button-deny-foreground-color-contrast));
+    --osano-button-deny-foreground-color-focus: var(--osano-button-deny-background-color-hover, var(--osano-button-background-color-hover));
+    --osano-button-reject-all-background-color-contrast: var(--osano-button-background-color-contrast, #141414);
+    --osano-button-reject-all-foreground-color-contrast: var(--osano-button-foreground-color-contrast, #ebebeb);
+    --osano-button-reject-all-foreground-color-hover: var(--osano-button-reject-all-foreground-color-contrast, var(--osano-button-foreground-color-contrast));
+    --osano-button-reject-all-background-color-focus: var(--osano-button-reject-all-foreground-color-hover, var(--osano-button-reject-all-foreground-color-contrast));
+    --osano-button-reject-all-foreground-color-focus: var(--osano-button-reject-all-background-color-hover, var(--osano-button-background-color-hover));
+    --osano-button-manage-background-color-contrast: var(--osano-button-background-color-contrast, #141414);
+    --osano-button-manage-foreground-color-contrast: var(--osano-button-foreground-color-contrast, #ebebeb);
+    --osano-button-manage-background-color-hover: var(--osano-button-background-color-hover, var(--osano-button-background-color-contrast));
+    --osano-button-manage-foreground-color-hover: var(--osano-button-manage-foreground-color-contrast, var(--osano-button-foreground-color-contrast));
+    --osano-button-manage-background-color-focus: var(--osano-button-manage-foreground-color-hover, var(--osano-button-manage-foreground-color-contrast));
+    --osano-button-manage-foreground-color-focus: var(--osano-button-manage-background-color-hover, var(--osano-button-background-color-hover));
+    --osano-info-dialog-foreground-color: var(--osano-dialog-foreground-color);
+    --osano-info-dialog-background-color: var(--osano-dialog-background-color);
+    --osano-info-dialog-button-background-color-contrast: var(--osano-button-background-color-contrast, #141414);
+    --osano-info-dialog-button-foreground-color-contrast: var(--osano-button-foreground-color-contrast, #ebebeb);
+    --osano-info-dialog-button-background-color-hover: var(--osano-button-background-color-hover, var(--osano-button-background-color-contrast));
+    --osano-info-dialog-button-foreground-color-hover: var(--osano-info-dialog-button-foreground-color-contrast, var(--osano-button-foreground-color-contrast));
+    --osano-info-dialog-button-background-color-focus: var(--osano-info-dialog-button-foreground-color-hover, var(--osano-info-dialog-button-foreground-color-contrast));
+    --osano-info-dialog-button-foreground-color-focus: var(--osano-info-dialog-button-background-color-hover, var(--osano-button-background-color-hover));
+    --osano-info-dialog-toggle-off-track-color-contrast: var(--osano-toggle-off-track-color-contrast, #767676);
+    --osano-info-dialog-toggle-off-thumb-color-contrast: var(--osano-toggle-off-thumb-color-contrast, #ebebeb);
+    --osano-info-dialog-toggle-off-track-color-hover: var(--osano-info-dialog-toggle-off-track-color-contrast, var(--osano-toggle-off-track-color-contrast));
+    --osano-info-dialog-toggle-off-thumb-color-hover: var(--osano-info-dialog-toggle-off-thumb-color-contrast, var(--osano-toggle-off-thumb-color-contrast));
+    --osano-info-dialog-toggle-off-track-color-focus: var(--osano-info-dialog-toggle-off-thumb-color-hover, var(--osano-info-dialog-toggle-off-thumb-color-contrast));
+    --osano-info-dialog-toggle-off-thumb-color-focus: var(--osano-info-dialog-toggle-off-track-color-hover, var(--osano-info-dialog-toggle-off-track-color-contrast));
+    --osano-info-dialog-toggle-off-track-color-disabled: var(--osano-toggle-off-track-color-disabled, #4a4a4a);
+    --osano-info-dialog-toggle-off-thumb-color-disabled: var(--osano-toggle-off-thumb-color-disabled, #bfbfbf);
+    --osano-info-dialog-toggle-on-track-color-contrast: var(--osano-toggle-on-track-color-contrast, #141414);
+    --osano-info-dialog-toggle-on-thumb-color-contrast: var(--osano-toggle-on-thumb-color-contrast, #ebebeb);
+    --osano-info-dialog-toggle-on-track-color-hover: var(--osano-info-dialog-toggle-on-track-color-contrast, var(--osano-toggle-on-track-color-contrast));
+    --osano-info-dialog-toggle-on-thumb-color-hover: var(--osano-info-dialog-toggle-on-thumb-color-contrast, var(--osano-toggle-on-thumb-color-contrast));
+    --osano-info-dialog-toggle-on-track-color-focus: var(--osano-info-dialog-toggle-on-thumb-color-hover, var(--osano-info-dialog-toggle-on-thumb-color-contrast));
+    --osano-info-dialog-toggle-on-thumb-color-focus: var(--osano-info-dialog-toggle-on-track-color-hover, var(--osano-info-dialog-toggle-on-track-color-contrast));
+    --osano-info-dialog-toggle-on-track-color-disabled: var(--osano-toggle-on-track-color-disabled, #404040);
+    --osano-info-dialog-toggle-on-thumb-color-disabled: var(--osano-toggle-on-thumb-color-disabled, #bfbfbf);
+    --osano-info-dialog-link-color-contrast: var(--osano-link-color-contrast, #191414);
+}
+.osano-cm-window[dir="rtl"] {
+    direction: rtl;
+    text-align: right;
+}
+.osano-cm-window[dir="ltr"] {
+    direction: ltr;
+    text-align: left;
+}</style>
+
+
+
+
+
+
+
+
+
+
+
+	<title>Systems Engineer, Tech Foundations (Jira cloud) - Careers at Airbnb</title>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<style>
+img:is([sizes=auto i],[sizes^="auto," i]){contain-intrinsic-size:3000px 1500px}
+/*# sourceURL=wp-img-auto-sizes-contain-inline-css */
+</style>
+<style>
+
+	img.wp-smiley, img.emoji {
+		display: inline !important;
+		border: none !important;
+		box-shadow: none !important;
+		height: 1em !important;
+		width: 1em !important;
+		margin: 0 0.07em !important;
+		vertical-align: -0.1em !important;
+		background: none !important;
+		padding: 0 !important;
+	}
+/*# sourceURL=wp-emoji-styles-inline-css */
+</style>
+<style>
+:root{--wp-block-synced-color:#7a00df;--wp-block-synced-color--rgb:122,0,223;--wp-bound-block-color:var(--wp-block-synced-color);--wp-editor-canvas-background:#ddd;--wp-admin-theme-color:#007cba;--wp-admin-theme-color--rgb:0,124,186;--wp-admin-theme-color-darker-10:#006ba1;--wp-admin-theme-color-darker-10--rgb:0,107,160.5;--wp-admin-theme-color-darker-20:#005a87;--wp-admin-theme-color-darker-20--rgb:0,90,135;--wp-admin-border-width-focus:2px}@media (min-resolution:192dpi){:root{--wp-admin-border-width-focus:1.5px}}.wp-element-button{cursor:pointer}:root .has-very-light-gray-background-color{background-color:#eee}:root .has-very-dark-gray-background-color{background-color:#313131}:root .has-very-light-gray-color{color:#eee}:root .has-very-dark-gray-color{color:#313131}:root .has-vivid-green-cyan-to-vivid-cyan-blue-gradient-background{background:linear-gradient(135deg,#00d084,#0693e3)}:root .has-purple-crush-gradient-background{background:linear-gradient(135deg,#34e2e4,#4721fb 50%,#ab1dfe)}:root .has-hazy-dawn-gradient-background{background:linear-gradient(135deg,#faaca8,#dad0ec)}:root .has-subdued-olive-gradient-background{background:linear-gradient(135deg,#fafae1,#67a671)}:root .has-atomic-cream-gradient-background{background:linear-gradient(135deg,#fdd79a,#004a59)}:root .has-nightshade-gradient-background{background:linear-gradient(135deg,#330968,#31cdcf)}:root .has-midnight-gradient-background{background:linear-gradient(135deg,#020381,#2874fc)}:root{--wp--preset--font-size--normal:16px;--wp--preset--font-size--huge:42px}.has-regular-font-size{font-size:1em}.has-larger-font-size{font-size:2.625em}.has-normal-font-size{font-size:var(--wp--preset--font-size--normal)}.has-huge-font-size{font-size:var(--wp--preset--font-size--huge)}:root .has-text-align-center{text-align:center}:root .has-text-align-left{text-align:left}:root .has-text-align-right{text-align:right}.has-fit-text{white-space:nowrap!important}#end-resizable-editor-section{display:none}.aligncenter{clear:both}.items-justified-left{justify-content:flex-start}.items-justified-center{justify-content:center}.items-justified-right{justify-content:flex-end}.items-justified-space-between{justify-content:space-between}.screen-reader-text{word-wrap:normal!important;border:0;clip-path:inset(50%);height:1px;margin:-1px;overflow:hidden;padding:0;position:absolute;width:1px;word-break:normal!important}.screen-reader-text:focus{background-color:#ddd;clip-path:none;color:#444;display:block;font-size:1em;height:auto;left:5px;line-height:normal;padding:15px 23px 14px;text-decoration:none;top:5px;width:auto;z-index:100000}html :where(.has-border-color){border-style:solid}html :where([style^=border-color],[style*=";border-color"],[style*="; border-color"]){border-style:solid}html :where([style^=border-top-color],[style*=";border-top-color"],[style*="; border-top-color"]){border-top-style:solid}html :where([style^=border-right-color],[style*=";border-right-color"],[style*="; border-right-color"]){border-right-style:solid}html :where([style^=border-bottom-color],[style*=";border-bottom-color"],[style*="; border-bottom-color"]){border-bottom-style:solid}html :where([style^=border-left-color],[style*=";border-left-color"],[style*="; border-left-color"]){border-left-style:solid}html :where([style^=border-width],[style*=";border-width"],[style*="; border-width"]){border-style:solid}html :where([style^=border-top-width],[style*=";border-top-width"],[style*="; border-top-width"]){border-top-style:solid}html :where([style^=border-right-width],[style*=";border-right-width"],[style*="; border-right-width"]){border-right-style:solid}html :where([style^=border-bottom-width],[style*=";border-bottom-width"],[style*="; border-bottom-width"]){border-bottom-style:solid}html :where([style^=border-left-width],[style*=";border-left-width"],[style*="; border-left-width"]){border-left-style:solid}html :where(img[class*=wp-image-]){height:auto;max-width:100%}:where(figure){margin:0 0 1em}html :where(.is-position-sticky){--wp-admin--admin-bar--position-offset:var(--wp-admin--admin-bar--height,0px)}@media screen and (max-width:600px){html :where(.is-position-sticky){--wp-admin--admin-bar--position-offset:0px}}
+
+/*# sourceURL=/wp-includes/css/dist/block-library/common.min.css */
+</style>
+<style>
+/*! This file is auto-generated */
+.wp-block-button__link{color:#fff;background-color:#32373c;border-radius:9999px;box-shadow:none;text-decoration:none;padding:calc(.667em + 2px) calc(1.333em + 2px);font-size:1.125em}.wp-block-file__button{background:#32373c;color:#fff;text-decoration:none}
+/*# sourceURL=/wp-includes/css/classic-themes.min.css */
+</style>
+
+<style>
+:root{--wp--preset--aspect-ratio--square: 1;--wp--preset--aspect-ratio--4-3: 4/3;--wp--preset--aspect-ratio--3-4: 3/4;--wp--preset--aspect-ratio--3-2: 3/2;--wp--preset--aspect-ratio--2-3: 2/3;--wp--preset--aspect-ratio--16-9: 16/9;--wp--preset--aspect-ratio--9-16: 9/16;--wp--preset--color--black: #000000;--wp--preset--color--cyan-bluish-gray: #abb8c3;--wp--preset--color--white: #ffffff;--wp--preset--color--pale-pink: #f78da7;--wp--preset--color--vivid-red: #cf2e2e;--wp--preset--color--luminous-vivid-orange: #ff6900;--wp--preset--color--luminous-vivid-amber: #fcb900;--wp--preset--color--light-green-cyan: #7bdcb5;--wp--preset--color--vivid-green-cyan: #00d084;--wp--preset--color--pale-cyan-blue: #8ed1fc;--wp--preset--color--vivid-cyan-blue: #0693e3;--wp--preset--color--vivid-purple: #9b51e0;--wp--preset--gradient--vivid-cyan-blue-to-vivid-purple: linear-gradient(135deg,rgb(6,147,227) 0%,rgb(155,81,224) 100%);--wp--preset--gradient--light-green-cyan-to-vivid-green-cyan: linear-gradient(135deg,rgb(122,220,180) 0%,rgb(0,208,130) 100%);--wp--preset--gradient--luminous-vivid-amber-to-luminous-vivid-orange: linear-gradient(135deg,rgb(252,185,0) 0%,rgb(255,105,0) 100%);--wp--preset--gradient--luminous-vivid-orange-to-vivid-red: linear-gradient(135deg,rgb(255,105,0) 0%,rgb(207,46,46) 100%);--wp--preset--gradient--very-light-gray-to-cyan-bluish-gray: linear-gradient(135deg,rgb(238,238,238) 0%,rgb(169,184,195) 100%);--wp--preset--gradient--cool-to-warm-spectrum: linear-gradient(135deg,rgb(74,234,220) 0%,rgb(151,120,209) 20%,rgb(207,42,186) 40%,rgb(238,44,130) 60%,rgb(251,105,98) 80%,rgb(254,248,76) 100%);--wp--preset--gradient--blush-light-purple: linear-gradient(135deg,rgb(255,206,236) 0%,rgb(152,150,240) 100%);--wp--preset--gradient--blush-bordeaux: linear-gradient(135deg,rgb(254,205,165) 0%,rgb(254,45,45) 50%,rgb(107,0,62) 100%);--wp--preset--gradient--luminous-dusk: linear-gradient(135deg,rgb(255,203,112) 0%,rgb(199,81,192) 50%,rgb(65,88,208) 100%);--wp--preset--gradient--pale-ocean: linear-gradient(135deg,rgb(255,245,203) 0%,rgb(182,227,212) 50%,rgb(51,167,181) 100%);--wp--preset--gradient--electric-grass: linear-gradient(135deg,rgb(202,248,128) 0%,rgb(113,206,126) 100%);--wp--preset--gradient--midnight: linear-gradient(135deg,rgb(2,3,129) 0%,rgb(40,116,252) 100%);--wp--preset--font-size--small: 13px;--wp--preset--font-size--medium: 20px;--wp--preset--font-size--large: 36px;--wp--preset--font-size--x-large: 42px;--wp--preset--spacing--20: 0.44rem;--wp--preset--spacing--30: 0.67rem;--wp--preset--spacing--40: 1rem;--wp--preset--spacing--50: 1.5rem;--wp--preset--spacing--60: 2.25rem;--wp--preset--spacing--70: 3.38rem;--wp--preset--spacing--80: 5.06rem;--wp--preset--shadow--natural: 6px 6px 9px rgba(0, 0, 0, 0.2);--wp--preset--shadow--deep: 12px 12px 50px rgba(0, 0, 0, 0.4);--wp--preset--shadow--sharp: 6px 6px 0px rgba(0, 0, 0, 0.2);--wp--preset--shadow--outlined: 6px 6px 0px -3px rgb(255, 255, 255), 6px 6px rgb(0, 0, 0);--wp--preset--shadow--crisp: 6px 6px 0px rgb(0, 0, 0);}.wp-block-button{--wp--preset--dimension--25: 25%;--wp--preset--dimension--50: 50%;--wp--preset--dimension--75: 75%;--wp--preset--dimension--100: 100%;}:where(body) { margin: 0; }:where(.is-layout-flex){gap: 0.5em;}:where(.is-layout-grid){gap: 0.5em;}body .is-layout-flex{display: flex;}.is-layout-flex{flex-wrap: wrap;align-items: center;}.is-layout-flex > :is(*, div){margin: 0;}body .is-layout-grid{display: grid;}.is-layout-grid > :is(*, div){margin: 0;}body{padding-top: 0px;padding-right: 0px;padding-bottom: 0px;padding-left: 0px;}:root :where(.wp-element-button, .wp-block-button__link){background-color: #32373c;border-width: 0;color: #fff;font-family: inherit;font-size: inherit;font-style: inherit;font-weight: inherit;letter-spacing: inherit;line-height: inherit;padding-top: calc(0.667em + 2px);padding-right: calc(1.333em + 2px);padding-bottom: calc(0.667em + 2px);padding-left: calc(1.333em + 2px);text-decoration: none;text-transform: inherit;}.has-black-color{color: var(--wp--preset--color--black) !important;}.has-cyan-bluish-gray-color{color: var(--wp--preset--color--cyan-bluish-gray) !important;}.has-white-color{color: var(--wp--preset--color--white) !important;}.has-pale-pink-color{color: var(--wp--preset--color--pale-pink) !important;}.has-vivid-red-color{color: var(--wp--preset--color--vivid-red) !important;}.has-luminous-vivid-orange-color{color: var(--wp--preset--color--luminous-vivid-orange) !important;}.has-luminous-vivid-amber-color{color: var(--wp--preset--color--luminous-vivid-amber) !important;}.has-light-green-cyan-color{color: var(--wp--preset--color--light-green-cyan) !important;}.has-vivid-green-cyan-color{color: var(--wp--preset--color--vivid-green-cyan) !important;}.has-pale-cyan-blue-color{color: var(--wp--preset--color--pale-cyan-blue) !important;}.has-vivid-cyan-blue-color{color: var(--wp--preset--color--vivid-cyan-blue) !important;}.has-vivid-purple-color{color: var(--wp--preset--color--vivid-purple) !important;}.has-black-background-color{background-color: var(--wp--preset--color--black) !important;}.has-cyan-bluish-gray-background-color{background-color: var(--wp--preset--color--cyan-bluish-gray) !important;}.has-white-background-color{background-color: var(--wp--preset--color--white) !important;}.has-pale-pink-background-color{background-color: var(--wp--preset--color--pale-pink) !important;}.has-vivid-red-background-color{background-color: var(--wp--preset--color--vivid-red) !important;}.has-luminous-vivid-orange-background-color{background-color: var(--wp--preset--color--luminous-vivid-orange) !important;}.has-luminous-vivid-amber-background-color{background-color: var(--wp--preset--color--luminous-vivid-amber) !important;}.has-light-green-cyan-background-color{background-color: var(--wp--preset--color--light-green-cyan) !important;}.has-vivid-green-cyan-background-color{background-color: var(--wp--preset--color--vivid-green-cyan) !important;}.has-pale-cyan-blue-background-color{background-color: var(--wp--preset--color--pale-cyan-blue) !important;}.has-vivid-cyan-blue-background-color{background-color: var(--wp--preset--color--vivid-cyan-blue) !important;}.has-vivid-purple-background-color{background-color: var(--wp--preset--color--vivid-purple) !important;}.has-black-border-color{border-color: var(--wp--preset--color--black) !important;}.has-cyan-bluish-gray-border-color{border-color: var(--wp--preset--color--cyan-bluish-gray) !important;}.has-white-border-color{border-color: var(--wp--preset--color--white) !important;}.has-pale-pink-border-color{border-color: var(--wp--preset--color--pale-pink) !important;}.has-vivid-red-border-color{border-color: var(--wp--preset--color--vivid-red) !important;}.has-luminous-vivid-orange-border-color{border-color: var(--wp--preset--color--luminous-vivid-orange) !important;}.has-luminous-vivid-amber-border-color{border-color: var(--wp--preset--color--luminous-vivid-amber) !important;}.has-light-green-cyan-border-color{border-color: var(--wp--preset--color--light-green-cyan) !important;}.has-vivid-green-cyan-border-color{border-color: var(--wp--preset--color--vivid-green-cyan) !important;}.has-pale-cyan-blue-border-color{border-color: var(--wp--preset--color--pale-cyan-blue) !important;}.has-vivid-cyan-blue-border-color{border-color: var(--wp--preset--color--vivid-cyan-blue) !important;}.has-vivid-purple-border-color{border-color: var(--wp--preset--color--vivid-purple) !important;}.has-vivid-cyan-blue-to-vivid-purple-gradient-background{background: var(--wp--preset--gradient--vivid-cyan-blue-to-vivid-purple) !important;}.has-light-green-cyan-to-vivid-green-cyan-gradient-background{background: var(--wp--preset--gradient--light-green-cyan-to-vivid-green-cyan) !important;}.has-luminous-vivid-amber-to-luminous-vivid-orange-gradient-background{background: var(--wp--preset--gradient--luminous-vivid-amber-to-luminous-vivid-orange) !important;}.has-luminous-vivid-orange-to-vivid-red-gradient-background{background: var(--wp--preset--gradient--luminous-vivid-orange-to-vivid-red) !important;}.has-very-light-gray-to-cyan-bluish-gray-gradient-background{background: var(--wp--preset--gradient--very-light-gray-to-cyan-bluish-gray) !important;}.has-cool-to-warm-spectrum-gradient-background{background: var(--wp--preset--gradient--cool-to-warm-spectrum) !important;}.has-blush-light-purple-gradient-background{background: var(--wp--preset--gradient--blush-light-purple) !important;}.has-blush-bordeaux-gradient-background{background: var(--wp--preset--gradient--blush-bordeaux) !important;}.has-luminous-dusk-gradient-background{background: var(--wp--preset--gradient--luminous-dusk) !important;}.has-pale-ocean-gradient-background{background: var(--wp--preset--gradient--pale-ocean) !important;}.has-electric-grass-gradient-background{background: var(--wp--preset--gradient--electric-grass) !important;}.has-midnight-gradient-background{background: var(--wp--preset--gradient--midnight) !important;}.has-small-font-size{font-size: var(--wp--preset--font-size--small) !important;}.has-medium-font-size{font-size: var(--wp--preset--font-size--medium) !important;}.has-large-font-size{font-size: var(--wp--preset--font-size--large) !important;}.has-x-large-font-size{font-size: var(--wp--preset--font-size--x-large) !important;}
+/*# sourceURL=global-styles-inline-css */
+</style>
+
+
+<style>.osano-cm-dialog--type_bar { display: none !important; }</style><style>.cookie-preferences { display: none !important; }</style>
+</head>
+
+<body class="wp-singular positions-template-default single single-positions postid-8312713 wp-theme-airbnb-careers chrome systems-engineer-tech-foundations-jira-cloud"><div data-nosnippet="" class="osano-cm-window" dir="ltr"> <div hidden="" class="osano-visually-hidden"> <span id="osano-cm-aria.newWindow">Opens in a new window</span> <span id="osano-cm-aria.external">Opens an external website</span> <span id="osano-cm-aria.externalNewWindow">Opens an external website in a new window</span> </div>  <div role="dialog" aria-modal="false" id="dda9fdc4-1c4f-4f3d-bcc3-2483e23251bf" aria-label="Cookie Consent Banner" aria-describedby="dda9fdc4-1c4f-4f3d-bcc3-2483e23251bf__label" class="osano-cm-window__dialog osano-cm-dialog osano-cm-dialog--position_bottom osano-cm-dialog--type_bar">  <div class=" osano-cm-dialog__content osano-cm-content ">   <span id="dda9fdc4-1c4f-4f3d-bcc3-2483e23251bf__label" class=" osano-cm-content__message osano-cm-message "> We use cookies and other technologies to personalize content, measure ads and provide an optimized experience. Some cookies are required for the site to function and cannot be turned off.   </span>   <a rel="noopener" tabindex="0" href="/help/article/2866" target="_blank" class=" osano-cm-storage-policy osano-cm-content__link osano-cm-link " aria-describedby="osano-cm-aria.newWindow">Cookie Policy</a>    </div>  <div class="osano-cm-dialog__buttons osano-cm-buttons"> <button class=" osano-cm-accept osano-cm-buttons__button osano-cm-button osano-cm-button--type_accept " tabindex="0"> Accept </button> <button class=" osano-cm-deny osano-cm-buttons__button osano-cm-button osano-cm-button--type_deny " tabindex="0"> Deny Non-Essential </button>   </div>  </div>    <div role="dialog" aria-modal="true" id="ff80848c-d522-4bfe-9079-18c219b19f52" aria-labelledby="ff80848c-d522-4bfe-9079-18c219b19f52__label" inert="" class=" osano-cm-window__info-dialog osano-cm-info-dialog osano-cm-info-dialog--hidden "> <span tabindex="0" aria-hidden="true" data-focus="first"></span> <div role="presentation" class=" osano-cm-info-dialog__info osano-cm-info osano-cm-info--position_right "> <div role="presentation" class=" osano-cm-info__info-dialog-header osano-cm-info-dialog-header "> <p role="heading" aria-level="1" aria-hidden="true" id="ff80848c-d522-4bfe-9079-18c219b19f52__label" class=" osano-cm-info-dialog-header__header osano-cm-header "> Storage Preferences </p>  <button class=" osano-cm-info-dialog-header__close osano-cm-close " aria-label="Close Cookie Preferences"> <svg width="20px" height="20px" viewBox="0 0 20 20" aria-hidden="true" focusable="false"> <title></title> <line role="presentation" x1="2" y1="2" x2="18" y2="18"></line> <line role="presentation" x1="2" y1="18" x2="18" y2="2"></line> </svg> </button> </div> <div role="presentation" class=" osano-cm-info__info-views osano-cm-info-views osano-cm-info-views--hidden osano-cm-info-views--position_0 ">  </div> </div> <span tabindex="0" aria-hidden="true" data-focus="last"></span> </div> </div>
+		<div class="wrapper">
+		<header class="relative flex pt-5 pb-4 px-6 md:px-10">
+			<div class="header-innner-wrapper flex w-full items-center justify-between mx-auto relative">
+				<a href="" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:left-0 focus:top-full focus:mt-2 focus:py-2 focus:px-4 focus:bg-gray-Hof focus:text-white focus:border focus:rounded-lg focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-pink">Skip to main content</a>
+				<a class="flex text-size-4 leading-[120%] text-pink capitalize items-center" href="/">
+					<img class="h-8 w-auto mr-2" alt="Careers at Airbnb">
+					Careers				</a>
+								<nav class="nav-primary">
+					<ul id="menu-header-menu" class="nav"><li id="menu-item-5831717" class="menu-item menu-item-type-post_type menu-item-object-page"><a href="/life-at-airbnb/">Life at Airbnb</a></li>
+<li id="menu-item-5831719" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-has-children parent-item"><a href="/positions" aria-haspopup="true" aria-expanded="false">Job Search</a>
+<ul class="sub-menu">
+	<li id="menu-item-5831720" class="menu-item menu-item-type-post_type menu-item-object-page"><a href="/connect-engineering-apprenticeship/">Connect Engineering Apprenticeship</a></li>
+	<li id="menu-item-5831722" class="menu-item menu-item-type-post_type menu-item-object-page"><a href="/internship-programs/">Internship Programs</a></li>
+	<li id="menu-item-5831723" class="menu-item menu-item-type-custom menu-item-object-custom"><a href="/positions/">Contractor Roles</a></li>
+	<li id="menu-item-9284581" class="menu-item menu-item-type-post_type menu-item-object-page"><a href="/customer-supporting-roles/">Airbnb Customer-Supporting Roles</a></li>
+</ul>
+</li>
+</ul>				</nav>
+				<button type="button" class="navbar-toggle">
+					<span></span>
+					<span></span>
+					<span></span>
+				</button>
+				<nav class="nav-primary-mobile">
+					<button type="button" class="mobileMenu__close">
+						<img alt="Close">
+					</button>
+
+<div class="search-search_input">
+	<form action="/positions/" method="get">
+		<span class="search-input-wrap">
+			<button type="submit" class="search-icon cursor-pointer js-header-search-btn" aria-label="Search">
+				<span class="sr-only">Search</span>
+			</button>
+			<input type="text" class="search-search" placeholder="Start your search" autocomplete="off" aria-label="Start your search" name="_search_input" style="">
+		</span>
+	</form>
+</div>					<div class="menu-header-menu-container"><ul id="menu-header-menu-1" class="nav-mobile"><li class="menu-item menu-item-type-post_type menu-item-object-page menu-item-5831717"><a href="/life-at-airbnb/">Life at Airbnb</a></li>
+<li class="menu-item menu-item-type-custom menu-item-object-custom menu-item-has-children parent-item menu-item-5831719"><a href="/positions">Job Search</a>
+<ul class="sub-menu">
+	<li class="menu-item menu-item-type-post_type menu-item-object-page menu-item-5831720"><a href="/connect-engineering-apprenticeship/">Connect Engineering Apprenticeship</a></li>
+	<li class="menu-item menu-item-type-post_type menu-item-object-page menu-item-5831722"><a href="/internship-programs/">Internship Programs</a></li>
+	<li class="menu-item menu-item-type-custom menu-item-object-custom menu-item-5831723"><a href="/positions/">Contractor Roles</a></li>
+	<li class="menu-item menu-item-type-post_type menu-item-object-page menu-item-9284581"><a href="/customer-supporting-roles/">Airbnb Customer-Supporting Roles</a></li>
+</ul>
+</li>
+</ul></div>				</nav>
+			</div>
+		</header>
+	<section class="section-container">
+		<div class="inner-flex">
+			<div class="job-page-banner">
+									<h1 class="text-size-12  text-left">Systems Engineer, Tech Foundations (Jira cloud)</h1>
+								<div class="flex gap-6">
+											<div class="offices">
+							<span class="text-size-4 font-normal">Remote - Bangalore, India</span>
+						</div>
+									</div>
+			</div>
+			<div class="function-tabs" id="main-content" role="tablist" aria-label="Job information">
+				<button role="tab" aria-selected="true" aria-controls="job-detail-panel" id="tab-overview" tabindex="0" class="js-job-overview active cursor-pointer">Role overview</button>
+				<button role="tab" aria-selected="false" aria-controls="job-application-panel" id="tab-application" tabindex="0" class="js-job-app cursor-pointer">Application</button>
+			</div>
+			<div class="job-detail active" role="tabpanel" id="job-detail-panel" aria-labelledby="tab-overview" tabindex="0">
+				<div class="content-intro">
+<p><span style="font-family: helvetica, arial, sans-serif; font-size: 12pt;">Airbnb was born in 2007 when two hosts welcomed three guests to their San Francisco home, and has since grown to over 5 million hosts who have welcomed over 2 billion guest arrivals in almost every country across the globe. Every day, hosts offer unique stays and experiences that make it possible for guests to connect with communities in a more authentic way.</span></p>
+</div>
+<p><span style="font-family: arial, helvetica, sans-serif; color: #000000;"><strong>The Community You Will Join:</strong></span></p>
+<p><span style="color: #000000; font-family: arial, helvetica, sans-serif;">The world is changing how it works; not just in where we do it, but in how fast and how well we can do it. Airbnb has already shown that we can move with speed and intention. We navigated a pandemic, rebuilt our company from the ground up, had a successful IPO, and shipped product upgrades – all while working remotely. That experience didn't just change where we work. It changed what we believe is possible.<br>Now, a new shift is underway. AI is fundamentally changing the leverage available to every team – compressing timelines, breaking down traditional job description silos, raising the ceiling on quality, and enabling small, focused groups to accomplish what once required much larger ones. At Airbnb, we are not treating AI as a future consideration. We are moving fast to embed it into how we operate today – using it to multiply the impact of every employee, every system, and decisions we make every day. The companies and teams that embrace this shift with urgency and discipline will define what's possible in the years ahead. We intend to be one of them.</span></p>
+<p><span style="font-family: arial, helvetica, sans-serif; color: #000000;"><strong>The Difference You Will Make:</strong></span></p>
+<p><span style="color: #000000; font-family: arial, helvetica, sans-serif;">The Systems Engineer is a hands-on builder who moves fast, delivers with quality, and uses AI as a force multiplier in day-to-day work. In this role, you will configure, maintain, and continuously improve Airbnb's Atlassian platforms, and you will own end-to-end delivery of defined projects within the Jira Data Center deprecation and transition to Jira Cloud. You will work autonomously on projects that span several components and may not be fully defined, partnering with senior engineers and your manager to shape the details. You will spot where AI and automation can reduce toil and improve reliability for the teams we serve, then build those improvements. You bring solid platform knowledge, sound technical judgment within your domain, and the curiosity to grow toward senior-level scope.</span></p>
+<p><span style="font-family: arial, helvetica, sans-serif; color: #000000;"><strong>A Typical Day: </strong></span></p>
+<ul>
+<li>Administer Jira Cloud Software (JSW), Jira Cloud Service Management (JSM), and associated Atlassian tooling; take ownership of assigned parts of the environment to improve reliability and quality, following established configuration standards and governance</li>
+<li>Design and implement Jira configurations including custom workflows, issue type hierarchies, permission schemes, notification schemes, screens, and field configurations aligned with Atlassian best practices, contributing independently to designs and seeking senior review where needed</li>
+<li>Deliver end-to-end migration workstreams within the Jira Data Center to Cloud program, such as migrating a set of projects or a configuration domain, coordinating with stakeholders on cutover readiness</li>
+<li>Configure Jira Service Management projects including SLAs, custom queues, JSM Forms, approval workflows, and security schemes to support internal service delivery teams</li>
+<li>Build and maintain dashboards and reporting using native Jira Cloud tooling; Airbnb has elected to avoid Atlassian Marketplace products for information security, privacy, and legal reasons. Support and maintain Airbnb's custom Forge applications in partnership with supporting systems engineering teams</li>
+<li>Support Atlassian access management, user lifecycle management, and license hygiene, and contribute to security posture improvements</li>
+<li>Partner with business stakeholders in requirements-gathering sessions, translate needs into configuration and automation solutions, and proactively highlight issues or risks in the work</li>
+<li>Configure Atlassian Rovo AI agents and automation rules; evaluate trade-offs between delivery speed and long-term sustainability, and apply AI responsibly and in context</li>
+<li>Write and maintain automation rules using Jira's native Automation engine and JavaScript; use the Jira REST API for integrations, data imports, and custom reporting</li>
+<li>Support testing cycles for platform changes and migrations; write and run test scripts, track defects, and ensure a rollback plan is in place before changes ship</li>
+<li>Participate in Agile ceremonies (sprint planning, retrospectives, standups) for platform-focused workstreams</li>
+<li>Keep system configurations, runbooks, and knowledge base articles up to date to support operational continuity and self-service</li>
+<li>Participate in the on-call rotation, respond to Atlassian platform incidents, and contribute to post-incident reviews</li>
+<li>Identify and reduce technical debt over time; provide constructive input in design and configuration reviews, and help teammates learn through specific examples and timely feedback</li>
+<li>Participate in hiring and onboarding, delivering clear and timely feedback on candidates</li>
+</ul>
+<p><span style="font-family: arial, helvetica, sans-serif; color: #000000;"><strong>Your Expertise:</strong></span></p>
+<ul>
+<li>BE/B.Tech or relevant technical degree</li>
+<li>3+ years of hands-on Atlassian administration experience, including Jira Software and Jira Service Management (Jira Cloud) in enterprise environments</li>
+<li>Solid working knowledge of Jira workflow design, including post functions, validators, and conditions; strong command of JQL for filters, subscriptions, dashboards, and board configuration</li>
+<li>Hands-on experience contributing to Jira migrations (Data Center to Cloud), including project configuration migration and data integrity validation</li>
+<li>Experience configuring Jira Cloud native tooling for reporting and planning</li>
+<li>Flexible to work in USA PST morning overlapping work hours as per requirement </li>
+<li>Hands-on experience with the Jira REST API using tools like Postman (GET/PUT/POST) for data extraction, integration, and reporting; maintaining integration touchpoints with AtlassianCloud through service account creation &amp; management</li>
+<li>Familiarity with integrating Atlassian tools with identity providers such as Okta and LDAP, and with user lifecycle and license management practices</li>
+<li>Exposure to Atlassian Rovo or other AI/ML capabilities in the Atlassian ecosystem, with an interest in applying AI thoughtfully and ethically</li>
+<li>Experience building Jira Automation rules; working knowledge of JavaScript and JSON for custom automation</li>
+<li>Working experience with Jira Service Management, including SLA configuration, JSM Forms, custom queues, and approval workflows</li>
+<li>Experience writing and executing test scripts and documenting defects for platform changes or migrations</li>
+<li>Familiarity with Agile practices; SAFe or Scrum certification is a plus</li>
+<li>Clear written and verbal communication, with the ability to explain technical work to technical and non-technical stakeholders</li>
+<li>Ability to deliver autonomously in a remote-first, fast-moving environment and keep stakeholders informed of progress and blockers</li>
+<li>Familiarity with complementary enterprise tools such as Slack, Asana, Figma, Airtable, and Miro is an advantage</li>
+</ul>
+<p><span style="font-family: arial, helvetica, sans-serif; color: #000000;"><strong>Our Commitment To Inclusion &amp; Belonging:</strong></span></p>
+<p><span style="color: #000000; font-family: arial, helvetica, sans-serif;">Airbnb is committed to working with the broadest talent pool possible. We believe diverse ideas foster innovation and engagement, and allow us to attract creatively-led people, and to develop the best products, services and solutions. All qualified individuals are encouraged to apply.</span></p>
+<p><span style="color: #000000; font-family: arial, helvetica, sans-serif;"> </span></p>
+<div class="content-conclusion">
+<p> </p>
+<p><span style="font-family: helvetica, arial, sans-serif; font-size: 12pt;"><strong>Reasonable Accommodations:</strong> We are committed to providing reasonable accommodations throughout the recruitment process for applicants with disabilities. If you need assistance, or an accommodation, please let your recruiter know once you are contacted about a role.</span></p>
+<p><span style="font-family: helvetica, arial, sans-serif; font-size: 12pt;"><strong>A Note on Recruiting Scams:</strong> Scammers sometimes pose as Airbnb recruiters to get money or personal information from candidates. A few things that will always be true for Airbnb’s hiring process: our open roles are posted on Airbnb’s Career’s Page at careers.airbnb.com, and our recruiters correspond only from @<a href="">airbnb.com</a> or @<a href="">ext.airbnb.com</a> email addresses. Our recruiters will never ask for your Social Security number, bank account details, passport, or payment app information while you are interviewing.  We’ll also never ask you to pay a fee, send money, deposit or cash a check, or purchase work-related equipment (such as a company laptop) during the interview process. We encourage candidates to remain vigilant of these recruiting scams and not share sensitive information if you do not believe an individual is actually affiliated with Airbnb.</span></p>
+<p> </p>
+</div>
+<p><span class="hidden">Offices: Bangalore, India</span></p>
+			</div>
+			<div class="job-application" data-job-id="8312713" role="tabpanel" id="job-application-panel" aria-labelledby="tab-application" aria-label="Job Application Form" tabindex="0" hidden="">
+				<div id="grnhse_app"><iframe src="page-1.frame-1.html" id="grnhse_iframe" width="100%" frameborder="0" scrolling="no" allow="geolocation" title="Greenhouse Job Board"></iframe></div>
+			</div>
+			<div>
+				<button class="apply-btn active" tabindex="0" aria-label="Switch to application form">Apply Now</button>
+			</div>
+		</div>
+	</section>
+<footer class="px-6 md:px-10 bg-gray-Faint py-14">
+			<div class="max-w-site-inner mx-auto text-size-3 items-center mt-4 mb-10 [&amp;&gt;p]:max-w-[1052px] [&amp;&gt;p]:mb-4">
+			<p>Airbnb, Inc. can hire employees in states where we have registered entities. Currently, employees cannot be located/live in: Alaska, Mississippi, and North Dakota. This list is continuously evolving, so please check back with us if the state you live in is on the exclusion list.</p>
+<p>Reasonable Accommodation — Airbnb values diversity &amp; belonging and is proud to be an Equal Employment Opportunity employer. All individuals seeking employment at Airbnb are considered without regard to race, color, religion, national origin, age, sex, marital status, ancestry, physical or mental disability, veteran status, gender identity, sexual orientation, or any other legally protected characteristic. We are committed to providing reasonable accommodations throughout the recruitment process for applicants with disabilities. If you need assistance, or an accommodation, please let your recruiter know once you are contacted about a role.</p>
+		</div>
+		<div class="menu-footer-menu-container"><ul id="menu-footer-menu" class="footer-menu"><li id="menu-item-5831678" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-has-children parent-item menu-item-5831678"><a href="/"><span tabindex="0">Airbnb</span></a>
+<ul class="sub-menu">
+	<li id="menu-item-5831680" class="menu-item menu-item-type-post_type menu-item-object-page menu-item-5831680"><a href="/life-at-airbnb/"><span tabindex="0">Life at Airbnb</span></a></li>
+	<li id="menu-item-5831888" class="menu-item menu-item-type-post_type menu-item-object-page menu-item-5831888"><a href="/faq/"><span tabindex="0">FAQ</span></a></li>
+	<li id="menu-item-5831893" class="menu-item menu-item-type-post_type menu-item-object-page menu-item-5831893"><a href="/candidate-privacy/"><span tabindex="0">Candidate Privacy</span></a></li>
+</ul>
+</li>
+<li id="menu-item-5831681" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-has-children parent-item menu-item-5831681"><a><span tabindex="0">Careers</span></a>
+<ul class="sub-menu">
+	<li id="menu-item-5831682" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-5831682"><a href="/positions"><span tabindex="0">Job Search</span></a></li>
+	<li id="menu-item-5831683" class="menu-item menu-item-type-post_type menu-item-object-page menu-item-5831683"><a href="/connect-engineering-apprenticeship/"><span tabindex="0">Connect Engineering Apprenticeship</span></a></li>
+	<li id="menu-item-5831685" class="menu-item menu-item-type-post_type menu-item-object-page menu-item-5831685"><a href="/internship-programs/"><span tabindex="0">Internship Programs</span></a></li>
+</ul>
+</li>
+<li id="menu-item-5831686" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-has-children parent-item menu-item-5831686"><a><span tabindex="0">Machine Readable Files</span></a>
+<ul class="sub-menu">
+	<li id="menu-item-5831689" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-5831689"><a href="/help-center/transparency-in-coverage-machine-readable-files/"><span tabindex="0">HMSA</span></a></li>
+	<li id="menu-item-5831690" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-5831690"><a href="/northern-california/pages/technical-information"><span tabindex="0">Kaiser Permanente</span></a></li>
+	<li id="menu-item-5831691" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-5831691"><a href="/ca/machine-readable-file/search/"><span tabindex="0">Anthem</span></a></li>
+</ul>
+</li>
+</ul></div>	<div class="flex flex-col md:flex-row w-full max-w-site-inner mx-auto justify-between mt-12  mb-8 mb:mb-10 md:items-center">
+		<div class="flex flex-col md:flex-row text-size-3 md:items-center">
+							© Airbnb, Inc						<div class="menu-legal-menu-container"><ul id="menu-legal-menu" class="legal-menu"><li id="menu-item-5831709" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-5831709"><a href="/terms"><span tabindex="0">Terms</span></a></li>
+<li id="menu-item-5831710" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-5831710"><a href="/terms/privacy_policy"><span tabindex="0">Privacy</span></a></li>
+<li id="menu-item-5831712" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-5831712"><a href="/sitemaps/v2"><span tabindex="0">Sitemap</span></a></li>
+</ul></div>			<a class="cookie-preferences" href="">
+				<span class="cookie-preferences__text">Cookie Preferences</span>
+			</a>
+			<a href="" class="do-not-sell-link">
+				<span class="do-not-sell-link__text">Your Privacy Choices</span>
+				<span class="ccpa-opt-out-icon" aria-hidden="true">
+					<svg role="img" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 30 14" style="enable-background:new 0 0 30 14" xml:space="preserve" aria-labelledby="ccpa-opt-out-icon-title">
+						<title id="ccpa-opt-out-icon-title">California Consumer Privacy Act (CCPA) Opt-Out Icon</title>
+						<g transform="translate(-1275.000000, -200.000000)">
+							<g transform="translate(1275.000000, 200.000000)">
+								<path style="fill-rule:evenodd;clip-rule:evenodd;fill:#fff" d="M7.4,12.8h6.8l3.1-11.6H7.4C4.2,1.2,1.6,3.8,1.6,7S4.2,12.8,7.4,12.8z"></path>
+							</g>
+						</g>
+						<g transform="translate(-1275.000000, -200.000000)">
+							<g transform="translate(1275.000000, 200.000000)">
+								<path style="fill-rule:evenodd;clip-rule:evenodd;fill:#06f" d="M22.6,0H7.4c-3.9,0-7,3.1-7,7s3.1,7,7,7h15.2c3.9,0,7-3.1,7-7S26.4,0,22.6,0z M1.6,7c0-3.2,2.6-5.8,5.8-5.8h9.9l-3.1,11.6H7.4C4.2,12.8,1.6,10.2,1.6,7z"></path>
+								<path style="fill:#fff" d="M24.6,4c0.2,0.2,0.2,0.6,0,0.8l0,0L22.5,7l2.2,2.2c0.2,0.2,0.2,0.6,0,0.8c-0.2,0.2-0.6,0.2-0.8,0l0,0l-2.2-2.2L19.5,10c-0.2,0.2-0.6,0.2-0.8,0c-0.2-0.2-0.2-0.6,0-0.8l0,0L20.8,7l-2.2-2.2c-0.2-0.2-0.2-0.6,0-0.8 c0.2-0.2,0.6-0.2,0.8,0l0,0l2.2,2.2L23.8,4C24,3.8,24.4,3.8,24.6,4z"></path>
+								<path style="fill:#06f" d="M12.7,4.1c0.2,0.2,0.3,0.6,0.1,0.8l0,0L8.6,9.8C8.5,9.9,8.4,10,8.3,10c-0.2,0.1-0.5,0.1-0.7-0.1l0,0 L5.4,7.7c-0.2-0.2-0.2-0.6,0-0.8c0.2-0.2,0.6-0.2,0.8,0l0,0L8,8.6l3.8-4.5C12,3.9,12.4,3.9,12.7,4.1z"></path>
+							</g>
+						</g>
+					</svg>
+				</span>
+			</a>
+		</div>
+		<div class="flex gap-16 items-center">
+			<div class="relative">
+				<button class="language_picker_button" tabindex="0">
+					English				</button>
+				<div class="language_modal hidden">
+					<div class="modal-content">
+							<li class="lang-item lang-item-10 lang-item-en current-lang lang-item-first"><a lang="en-US" hreflang="en-US" href="/positions/8312713/" aria-current="true">English</a></li>
+	<li class="lang-item lang-item-42 lang-item-fr"><a lang="fr-FR" hreflang="fr-FR" href="/fr/positions/10411370/">Français</a></li>
+					</div>
+				</div>
+			</div>
+							<div class="flex gap-4 items-center my-2 md:my-0">
+											<a tabindex="0" href="/company/airbnb" alt="linkedin">
+							<img class="h-[18px] w-auto" alt="linkedin">
+						</a>
+											<a tabindex="0" href="/airbnb" alt="twitter">
+							<img class="h-[18px] w-auto" alt="twitter">
+						</a>
+											<a tabindex="0" href="/airbnb" alt="instagram">
+							<img class="h-[18px] w-auto" alt="instagram">
+						</a>
+									</div>
+					</div>
+</div></footer>
+</div>
+
+<iframe name="__uspapiLocator" style="display: none;"></iframe>
+
+
+
+
+
+
+<div id="accordion-live-region" role="status" aria-live="polite" aria-atomic="true" style="position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden;"></div><div id="pagination-live-region" role="status" aria-live="assertive" aria-atomic="true" style="position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden;"></div><style>
+/* From the site's app.css at desktop width, which the capture doesn't carry: the mobile menu
+   and its search box are not shown. */
+.nav-primary-mobile { display: none; }
+</style>
+<script>
+// Stands in for the site's own script: "Apply Now" and the "Application" tab show the panel
+// the Greenhouse frame sits in, which starts out hidden.
+document.querySelectorAll(".apply-btn, #tab-application").forEach((b) =>
+  b.addEventListener("click", () => {
+    document.getElementById("job-detail-panel").hidden = true;
+    document.getElementById("job-application-panel").hidden = false;
+    document.getElementById("tab-application").setAttribute("aria-selected", "true");
+    document.getElementById("tab-overview").setAttribute("aria-selected", "false");
+  }),
+);
+</script>
+</body></html>
