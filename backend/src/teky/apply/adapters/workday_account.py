@@ -6,6 +6,11 @@ VERIFY_EMAIL_HELP = (
     "Accounts Teky created, Show password), click 'Resend Account Verification', "
     "confirm the new email, then re-prepare"
 )
+# No link opened yet, so Resend isn't the advice: the first email may still be on its way.
+VERIFY_EMAIL_SENT_HELP = (
+    "Workday emailed the account's address a link to confirm it, which Teky didn't find "
+    "yet; open that email's link (check spam), or wait a few minutes, then re-prepare"
+)
 SIGN_IN_FAILED = "workday wouldn't sign in with the account Teky made for it"
 ALREADY_APPLIED = "workday says this job was already applied for"
 

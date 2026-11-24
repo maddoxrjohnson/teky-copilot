@@ -20,7 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.apply.adapters import workday as workday_module
 from teky.apply.adapters.base import Pace
 from teky.apply.adapters.workday import WorkdayAdapter
-from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
+from teky.apply.adapters.workday_account import (
+    ALREADY_APPLIED,
+    SIGN_IN_FAILED,
+    VERIFY_EMAIL,
+    VERIFY_EMAIL_SENT_HELP,
+)
 from teky.apply.adapters.workday_sign_in import ALREADY_THERE, WorkdaySignIn
 from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers
 from teky.apply.browser import application_session, artifacts_for
@@ -920,6 +925,26 @@ async def test_an_expired_emailed_link_is_not_taken_as_verified(tenant: Tenant) 
     account = await _account(tenant)
     assert account.verified_at is None
     assert account.link_opened_at is not None
+
+
+async def test_a_new_account_whose_email_isnt_found_yet_says_to_confirm_it_not_resend(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def nothing_yet(tenant_name: str, since: datetime) -> str | None:
+        return None
+
+    monkeypatch.setattr(tenant, "inbox", nothing_yet)
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    reason = tenant.app.failure_reason or ""
+    assert reason.startswith(VERIFY_EMAIL), reason
+    assert VERIFY_EMAIL_SENT_HELP in reason
+    assert "Resend Account Verification" not in reason
+    account = await _account(tenant)
+    assert account.link_opened_at is None
+    assert account.verified_at is None
+    assert tenant.ats.workday.created == [EMAIL]
 
 
 async def test_a_later_run_after_an_opened_link_signs_in_without_creating_again(

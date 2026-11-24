@@ -41,6 +41,7 @@ from teky.apply.adapters.workday_account import (
     SIGN_IN_FAILED,
     VERIFY_EMAIL,
     VERIFY_EMAIL_HELP,
+    VERIFY_EMAIL_SENT_HELP,
     WORKDAY_ACCOUNT,
 )
 from teky.apply.adapters.workday_sign_in import (
@@ -306,6 +307,7 @@ class WorkdayAdapter(WorkdaySignIn):
     page_timeout_ms: float = 30_000
     _entry: str = field(default="", init=False, repr=False)
     _waiting: EmailCheck | None = field(default=None, init=False, repr=False)
+    _link_spent: bool = field(default=False, init=False, repr=False)
     _problem: str | None = field(default=None, init=False, repr=False)
     _kept: set[str] = field(default_factory=set, init=False, repr=False)
     _refreshed: bool = field(default=False, init=False, repr=False)
@@ -318,6 +320,7 @@ class WorkdayAdapter(WorkdaySignIn):
     async def open(self, page: Page, url: str) -> None:
         self._entry, self._waiting, self._problem = url, None, None
         self._refreshed = False
+        self._link_spent = False
         if await self._enter(page):
             await self._sign_in(page)
 
@@ -467,7 +470,8 @@ class WorkdayAdapter(WorkdaySignIn):
             if self.accounts is None:
                 blockers.append(WORKDAY_ACCOUNT)
             elif self._waiting is not None:
-                blockers.append(f"{VERIFY_EMAIL}: {VERIFY_EMAIL_HELP}")
+                help_text = VERIFY_EMAIL_HELP if self._link_spent else VERIFY_EMAIL_SENT_HELP
+                blockers.append(f"{VERIFY_EMAIL}: {help_text}")
             elif not signals.captcha:
                 blockers.append(self._problem or SIGN_IN_FAILED)
         elif not blockers and not await self._on_step(page):

@@ -1242,6 +1242,19 @@ async def test_a_workday_sign_in_asking_for_verification_reads_as_verify(
 
 
 @pytest.mark.browser
+async def test_a_workday_sign_in_saying_an_email_was_sent_reads_as_verify(page: Page) -> None:
+    body = (CAPTURES / "workday-sign-in-email-sent" / "page-1.html").read_text()
+
+    async def shell(route: Route) -> None:
+        await route.fulfill(status=200, content_type="text/html", body=body)
+
+    await page.route("https://acme.wd5.myworkdayjobs.com/**", shell)
+    await page.goto("https://acme.wd5.myworkdayjobs.com/External/job/Remote/Engineer_R123")
+    adapter = WorkdayAdapter(page_timeout_ms=5_000)
+    assert await adapter._auth_answer(page) == "verify"
+
+
+@pytest.mark.browser
 @pytest.mark.parametrize("status", [404, 500])
 async def test_a_form_on_a_page_that_answers_an_error_is_not_blocked(
     page: Page, status: int

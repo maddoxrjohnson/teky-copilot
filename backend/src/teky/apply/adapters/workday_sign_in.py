@@ -137,6 +137,7 @@ class WorkdaySignIn(GenericAdapter):
     page_timeout_ms: float
     _entry: str
     _waiting: EmailCheck | None
+    _link_spent: bool
     _problem: str | None
 
     async def _enter(self, page: Page) -> bool:
@@ -181,6 +182,7 @@ class WorkdaySignIn(GenericAdapter):
             # The inbox reads back a little before `since`; start past that, or the spent
             # link's own mail is found again.
             since = login.created_at
+            self._link_spent = login.link_opened_at is not None
             if login.link_opened_at is not None:
                 since = max(since, login.link_opened_at + _INBOX_READ_BACK)
             self._waiting = EmailCheck(tenant=login.tenant, since=since)
