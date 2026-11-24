@@ -99,6 +99,23 @@ def test_company_suffixes_are_dropped_only_at_the_end(name: str, expected: str) 
 
 
 @pytest.mark.parametrize(
+    "name", ["Zephyr Corp International", "Acme Co Intl", "Zephyr Inc Careers"]
+)
+def test_match_key_floor_ignores_company_suffixes(name: str) -> None:
+    assert company_match_key(name) != company_match_key(name.split(maxsplit=1)[0])
+
+
+def test_match_key_still_drops_a_match_word_after_two_real_words() -> None:
+    assert company_match_key("Northwind Traders International Inc") == "northwind traders"
+    assert company_match_key("Contoso Labs Corp Careers") == "contoso labs"
+
+
+@pytest.mark.parametrize("name", ["", "   "])
+def test_match_key_of_a_blank_name_is_empty(name: str) -> None:
+    assert company_match_key(name) == ""
+
+
+@pytest.mark.parametrize(
     ("name", "candidates", "expected"),
     [
         ("Booz Allen Hamilton", ["Booz Allen"], "Booz Allen"),
@@ -114,6 +131,12 @@ def test_company_suffixes_are_dropped_only_at_the_end(name: str, expected: str) 
         ("Northwind Intl", ["Northwind"], None),
         ("Northwind Careers", ["Northwind"], None),
         ("Zephyr International Inc", ["Zephyr"], None),
+        ("Zephyr Corp International", ["Zephyr"], None),
+        ("Acme Co Intl", ["Acme"], None),
+        ("Booz Allen", ["Booz Allen Hamilton"], "Booz Allen Hamilton"),
+        ("Booz Allen Hamilton Inc", ["Booz Allen"], "Booz Allen"),
+        ("Booz Allen Hamilton", ["Booz Allen", "Booz Allen Hamilton Inc"], None),
+        ("Booz Allen Hamilton", [], None),
         ("Harborview Health", ["Harborview Healthcare"], None),
         ("Larkspur Health", ["Larkspur HealthCare"], None),
         ("Orchard Lane", ["Orchard"], None),

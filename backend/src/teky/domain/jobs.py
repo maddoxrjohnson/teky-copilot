@@ -13,7 +13,8 @@ _NON_WORD = re.compile(r"[\W_]+")
 _ACCENTS = re.compile("[\u0300-\u036f]")
 _COMPANY_SUFFIXES = frozenset({"inc", "llc", "ltd", "corp", "corporation", "co", "plc", "gmbh"})
 # Extra trailing words that name the same firm when matching a company to a known board. They are
-# dropped only while 2+ words remain: "Acme International" is not "Acme".
+# dropped only while 2+ non-suffix words remain: "Acme International" and "Acme Corp International"
+# are not "Acme".
 _MATCH_WORDS = frozenset({"careers", "jobs", "international", "intl", "company"})
 # Names that are the same firm but differ by more than a suffix. Two names match only when their
 # keys are equal after trailing words are dropped: "General Dynamics" and "General Dynamics
@@ -103,7 +104,9 @@ def normalize_company_name(name: str) -> str:
 def company_match_key(name: str) -> str:
     words = normalize_company_name(name).split()
     while (len(words) > 1 and words[-1] in _COMPANY_SUFFIXES) or (
-        len(words) > 2 and words[-1] in _MATCH_WORDS
+        len(words) > 2
+        and words[-1] in _MATCH_WORDS
+        and len([w for w in words[:-1] if w not in _COMPANY_SUFFIXES]) >= 2
     ):
         words.pop()
     key = " ".join(words)
