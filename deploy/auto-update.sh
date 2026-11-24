@@ -22,6 +22,7 @@ UPDATE_MIN_FREE_GIB=${UPDATE_MIN_FREE_GIB:-5}
 UPDATE_BUILD_CACHE_GIB=${UPDATE_BUILD_CACHE_GIB:-5}
 UPDATE_FETCH_TRIES=${UPDATE_FETCH_TRIES:-6}
 UPDATE_BUSY_ALERT_HOURS=${UPDATE_BUSY_ALERT_HOURS:-6}
+log_save_timeout=${TEKY_UPDATE_LOG_SAVE_TIMEOUT:-30}
 env_file=${TEKY_COMPOSE_ENV_FILE:-deploy/.env}
 project=${TEKY_COMPOSE_PROJECT:-$(stack_project "$env_file")}
 state_root=${XDG_STATE_HOME:-$HOME/.local/state}/teky-update
@@ -126,6 +127,27 @@ wait_while_busy() {
     die "$from: waiting: $busy_why, for $(((now - since) / 3600)) hours now; it still won't be restarted until that's done"
   fi
   say "$from: waiting: $busy_why"
+}
+
+# The api's and worker's logs go with their containers when up replaces them, so their error lines
+# (and tracebacks and arq job failures, which aren't JSON) are kept first, for
+# scripts/soak-check.py. Best effort: nothing here may fail or hold up a deploy. Reading from 96 h
+# back, not from the start, keeps a read cut off by the timeout to recent lines.
+save_errors() {
+  local dir=$state_dir/errors service id file
+  mkdir -p "$dir" 2>/dev/null || return 0
+  find "$dir" -name '*.jsonl' -mtime +14 -delete 2>/dev/null || true
+  for service in api worker; do
+    id=$(timeout 10 docker compose -p "$project" --env-file "$env_file" -f compose.prod.yaml ps -a -q "$service" 2>/dev/null) || continue
+    id=${id%%$'\n'*}
+    [[ -n $id ]] || continue
+    file=$dir/$1-$(date -u +%Y%m%dT%H%M%SZ)-$service.jsonl
+    { timeout "$log_save_timeout" docker logs --timestamps --since 96h "$id" 2>&1 |
+      grep -E '"level": "error"|Traceback \(most recent call last\)|Exception in ASGI application|[0-9]{2}:[0-9]{2}:[0-9]{2}: +[0-9.]+s ! ' |
+      tail -n 2000 >"$file"; } 2>/dev/null || true
+    [[ -s $file ]] || rm -f "$file"
+  done
+  return 0
 }
 
 prune() {
@@ -237,6 +259,7 @@ main() {
     fi
   fi
 
+  save_errors "$deployed"
   # Checked again last, since the build and the waits for the lock can take half an hour, and a
   # tailor or a handoff outlasts the worker's wait at shutdown. A backup made above runs again on
   # the next try; it's only a copy, so that costs time, not data.

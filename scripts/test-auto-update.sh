@@ -2,8 +2,9 @@
 # Runs deploy/auto-update.sh against a throwaway origin and a shallow clone of it, with a stub
 # docker that fails the build, the start or the migration of any commit holding a fail-build,
 # fail-up or fail-migrate file, and answers `teky busy` from STUB_BUSY (only while STUB_BUSY_ON,
-# if set, is checked out) or STUB_BUSY_EXIT, with the services in STUB_DOWN stopped. Needs no
-# Docker.
+# if set, is checked out) or STUB_BUSY_EXIT, with the services in STUB_DOWN stopped, and gives
+# container cid-<service> the log in STUB_LOGS_DIR/cid-<service> (or hangs, with STUB_LOGS_HANG).
+# Needs no Docker.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -45,6 +46,11 @@ case " $* " in
       exit 3
     fi
     ;;
+  " logs "*)
+    [[ -z ${STUB_LOGS_HANG:-} ]] || exec sleep 30
+    cat "${STUB_LOGS_DIR:-/nonexistent}/${*: -1}" 2>/dev/null
+    ;;
+  *" ps -a -q "*) echo "cid-${*: -1}" ;;
   *" ps --status running -q "*) [[ " ${STUB_DOWN:-} " == *" ${*: -1} "* ]] || echo 0123abcd ;;
   *" prune "*) ! unlocked "$@" ;;
   *" build "*) ! unlocked "$@" && [[ ! -f fail-build ]] ;;
@@ -214,14 +220,59 @@ expect 0 "updated"
 head_is "$c3"
 deployed_is "$c3"
 
+echo "the replaced api's and worker's error lines are kept, the newest 2000, and old files pruned"
+logs=$tmp/logs
+mkdir -p "$logs" "$state/errors"
+{
+  echo '{"event": "worker.started", "level": "info"}'
+  for i in $(seq 2005); do echo "{\"event\": \"jobs.failed\", \"n\": $i, \"level\": \"error\"}"; done
+} >"$logs/cid-api"
+{
+  echo "2026-11-24T10:00:00.1Z INFO:     Application startup complete."
+  echo "2026-11-24T10:00:01.1Z Traceback (most recent call last):"
+  echo '2026-11-24T10:00:01.2Z   File "x.py", line 1'
+  echo "2026-11-24T10:00:02.1Z 10:00:02:   1.23s ! 4f2a9c:prepare_application failed, ValueError: bad"
+  echo "2026-11-24T10:00:03.1Z ERROR:    Exception in ASGI application"
+} >"$logs/cid-worker"
+touch -d "20 days ago" "$state/errors/old-api.jsonl"
+touch "$state/errors/recent-api.jsonl"
+l1=$(commit logs-one)
+run env STUB_LOGS_DIR="$logs"
+expect 0 "updated"
+deployed_is "$l1"
+saved=$(find "$state/errors" -name "$c3-*-api.jsonl")
+[[ $(basename "$saved") =~ ^$c3-[0-9]{8}T[0-9]{6}Z-api\.jsonl$ ]] || fail "expected one file for the api, named by the old sha and time: '$saved'"
+[[ $(wc -l <"$saved") == 2000 && $(head -n 1 "$saved") == *'"n": 6,'* ]] || fail "expected the last 2000 error lines"
+worker=$(find "$state/errors" -name "$c3-*-worker.jsonl")
+[[ $(cut -d' ' -f2- "$worker") == "Traceback (most recent call last):
+10:00:02:   1.23s ! 4f2a9c:prepare_application failed, ValueError: bad
+ERROR:    Exception in ASGI application" ]] || fail "the worker's crash lines weren't kept: $(cat "$worker")"
+grep -q " logs --timestamps --since 96h cid-api$" "$STUB_LOG" || fail "the logs should be read with timestamps, from 96 h back"
+[[ ! -e "$state/errors/old-api.jsonl" && -e "$state/errors/recent-api.jsonl" ]] || fail "files over 14 days old should go, newer ones stay"
+[[ $(grep -n -m 1 " logs .*cid-api$" "$STUB_LOG" | cut -d: -f1) -lt $(grep -n " teky busy$" "$STUB_LOG" | tail -n 1 | cut -d: -f1) ]] ||
+  fail "the logs should be saved before the last busy check, so nothing starts in between"
+
+echo "logs that hang or can't be read don't hold up the deploy"
+l2=$(commit logs-two)
+SECONDS=0
+run env STUB_LOGS_HANG=1 TEKY_UPDATE_LOG_SAVE_TIMEOUT=1
+expect 0 "updated"
+deployed_is "$l2"
+((SECONDS < 15)) || fail "a hanging docker logs held the deploy up for ${SECONDS}s"
+l3=$(commit logs-three)
+run
+expect 0 "updated"
+deployed_is "$l3"
+[[ -z $(find "$state/errors" -name "$l1-*" -o -name "$l2-*") ]] || fail "no error lines should mean no file"
+
 echo "build failure goes back, and the commit is given up on after three"
 c4=$(commit four fail-build)
 for i in 1 2; do
   run
   expect 1 "attempt $i of 3"
-  head_is "$c3"
+  head_is "$l3"
   [[ $(steps) == "$c4 build
-$c3 build" ]] || fail "expected the new build, then the old one rebuilt, and no up"
+$l3 build" ]] || fail "expected the new build, then the old one rebuilt, and no up"
   pinged /fail
 done
 run
