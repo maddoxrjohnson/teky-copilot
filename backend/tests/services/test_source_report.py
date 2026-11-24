@@ -231,6 +231,32 @@ async def test_fillable_metric_splits_the_quinn_pool(db: AsyncSession) -> None:
     assert {(r.pool, r.fillable_ats) for r in metric.rows} == {("quinn", 1), ("user", 1)}
 
 
+async def test_fillable_metric_counts_unscored_quinn_pool_jobs(db: AsyncSession) -> None:
+    await add_listing(db, "https://jobs.lever.co/acme/a", None, raw={"practice_pool": "quinn"})
+    await add_listing(db, "https://jobs.lever.co/acme/b", None)
+
+    metric = await fillable_metric(db, since=NOW - timedelta(days=7), now=NOW, min_fit=MIN_FIT)
+
+    assert {(r.pool, r.fillable_ats) for r in metric.rows} == {("quinn", 1)}
+    assert metric.per_week == 0
+    assert metric.quinn_per_week == (1, 1, 1)
+
+
+async def test_fillable_metric_quinn_pool_keeps_the_window(db: AsyncSession) -> None:
+    await add_listing(
+        db,
+        "https://jobs.lever.co/acme/a",
+        None,
+        created=NOW - timedelta(days=10),
+        raw={"practice_pool": "quinn"},
+    )
+
+    metric = await fillable_metric(db, since=NOW - timedelta(days=7), now=NOW, min_fit=MIN_FIT)
+
+    assert metric.rows == []
+    assert metric.quinn_per_week == (0, 0, 0)
+
+
 async def test_fillable_metric_headline_counts_only_the_user_pool(db: AsyncSession) -> None:
     await add_listing(db, "https://jobs.lever.co/acme/a", 0.9, raw={"practice_pool": "quinn"})
     await add_listing(db, "https://jobs.lever.co/acme/b", 0.9)

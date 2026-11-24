@@ -2,7 +2,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import ColumnElement, Date, Select, String, case, cast, exists, func, select
+from sqlalchemy import ColumnElement, Date, Select, String, case, cast, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,6 +42,8 @@ class FillableMetric:
     since: datetime
     now: datetime
     per_week: float
+    # (new, company_page, fillable_ats) per 7 days for the quinn pool, which is never scored.
+    quinn_per_week: tuple[float, float, float]
 
 
 # iCIMS and Oracle also have adapters, but practice.UNFILLABLE says they never reach a form.
@@ -147,7 +149,10 @@ def on_fillable_ats(url: str) -> bool:
 async def fillable_metric(
     session: AsyncSession, *, since: datetime, now: datetime, min_fit: float
 ) -> FillableMetric:
-    """Good-fit jobs that came in during the window and link to an ATS Teky can fill."""
+    """Good-fit jobs that came in during the window and link to an ATS Teky can fill.
+
+    The quinn pool counts every new job: practice jobs are never scored.
+    """
     first = _first_sources().subquery()
     pool = case((in_quinn_pool(), "quinn"), else_="user")
     rows = await session.execute(
@@ -156,9 +161,10 @@ async def fillable_metric(
         .where(
             Job.created_at >= since,
             Job.created_at <= now,
-            _passed_prefilter(),
-            Job.fit_score >= min_fit,
-            Job.fit_provisional.is_(False),
+            or_(
+                in_quinn_pool(),
+                _passed_prefilter() & (Job.fit_score >= min_fit) & Job.fit_provisional.is_(False),
+            ),
         )
     )
     counts: dict[tuple[str, JobSource, str], list[int]] = {}
@@ -170,5 +176,12 @@ async def fillable_metric(
     result = [FillableRow(*key, *count) for key, count in sorted(counts.items())]
     # A window under a week gives the raw count; scaling a day up by 7 only magnifies noise.
     days = max((now - since).total_seconds() / 86400, 7)
+    scale = 7 / days
     user_fillable = sum(r.fillable_ats for r in result if r.pool == "user")
-    return FillableMetric(result, since, now, user_fillable * 7 / days)
+    quinn_rows = [r for r in result if r.pool == "quinn"]
+    quinn_per_week = (
+        sum(r.good_fit for r in quinn_rows) * scale,
+        sum(r.company_page for r in quinn_rows) * scale,
+        sum(r.fillable_ats for r in quinn_rows) * scale,
+    )
+    return FillableMetric(result, since, now, user_fillable * scale, quinn_per_week)

@@ -441,8 +441,14 @@ async def _sources_metric(settings: Settings, since: datetime | None) -> None:
     sys.stdout.write(
         "\nColumns are counts in the window. fillable_ats counts good-fit jobs whose apply link "
         f"is on a {', '.join(FILLABLE_ATS_NAMES)} host; company_page counts any company page. "
-        "The metric line is the user pool's fillable_ats per 7 days (a window under 7 days "
-        "gives the raw count).\n"
+        "Quinn rows are unscored: good_fit counts every new practice-pool job, with no prefilter "
+        "or fit check. The metric line is the user pool's fillable_ats per 7 days (a window "
+        "under 7 days gives the raw count).\n"
+    )
+    new, page, fillable = result.quinn_per_week
+    sys.stdout.write(
+        f"quinn pool per 7 days: new {new:.1f}, company_page {page:.1f}, "
+        f"fillable_ats {fillable:.1f}\n"
     )
     sys.stdout.write(
         f"note: fit_score is the stored score (provisional scores left out); min_fit={min_fit:g}; "
