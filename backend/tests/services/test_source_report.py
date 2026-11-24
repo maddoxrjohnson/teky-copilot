@@ -243,6 +243,15 @@ async def test_fillable_metric_counts_unscored_quinn_pool_jobs(db: AsyncSession)
     assert metric.quinn_per_week == (1, 1, 1)
 
 
+async def test_fillable_metric_shows_a_quinn_board_poll_row(db: AsyncSession) -> None:
+    raw = {"practice_pool": "quinn", "via": "board_poll"}
+    await add_listing(db, "https://boards.greenhouse.io/acme/jobs/1", None, raw=raw)
+
+    metric = await fillable_metric(db, since=NOW - timedelta(days=7), now=NOW, min_fit=MIN_FIT)
+
+    assert [(r.pool, r.via, r.fillable_ats) for r in metric.rows] == [("quinn", "board_poll", 1)]
+
+
 async def test_fillable_metric_counts_quinn_jobs_whatever_their_score(db: AsyncSession) -> None:
     quinn = {"practice_pool": "quinn"}
     await add_listing(db, "https://jobs.lever.co/acme/a", 0.0, raw=quinn)

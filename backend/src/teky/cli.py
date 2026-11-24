@@ -753,6 +753,12 @@ async def _practice_ingest(settings: Settings) -> None:
                 f"{name}: {counts['postings']} postings from {counts['queries']} queries, "
                 f"{counts['failed']} failed\n"
             )
+    if got.boards["boards"] or got.boards["workday_skipped"]:
+        skipped = ", Workday firms left out" if got.boards["workday_skipped"] else ""
+        sys.stdout.write(
+            f"partner boards: {got.boards['new']} new Quinn-type jobs from "
+            f"{got.boards['boards']} boards{skipped}\n"
+        )
     sys.stdout.write(
         f"Linked {got.linked} of {got.candidates} recent jobs still needing an ATS lookup.\n"
     )

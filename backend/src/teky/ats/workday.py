@@ -78,7 +78,12 @@ async def fetch_jobs(
 
 
 async def search_jobs(
-    http: httpx.AsyncClient, slug: str, *, search: str | None = None, now: datetime | None = None
+    http: httpx.AsyncClient,
+    slug: str,
+    *,
+    search: str | None = None,
+    now: datetime | None = None,
+    pages: int = MAX_PAGES,
 ) -> Search:
     tenant = Tenant.parse(slug)
     now = now or datetime.now(UTC)
@@ -86,7 +91,7 @@ async def search_jobs(
     seen = 0
     total: int | None = None
     search = search_text(search)
-    for _ in range(MAX_PAGES):
+    for _ in range(pages):
         response = await _search(http, tenant, limit=PAGE_SIZE, offset=seen, search=search)
         response.raise_for_status()
         page = response.json()

@@ -2,7 +2,11 @@
 no worker. Its jobs are only practised on, so they are linked to their ATS but never scored or
 applied to."""
 
+import asyncio
+import dataclasses
+import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import chain, zip_longest
@@ -13,19 +17,27 @@ import structlog
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from teky.ats import workday
+from teky.ats.base import AtsJob
+from teky.ats.clients import fetch_board, with_description
 from teky.config import Settings, secret_value
 from teky.db.models import Event, Job
-from teky.domain.enums import EntityType
+from teky.domain.enums import AtsProvider, EntityType
+from teky.http import is_workday_rate_limit, pacer_of
 from teky.ingest import adzuna
 from teky.llm.base import LLM
 from teky.preferences import Preferences
-from teky.services import feed_ingest
+from teky.services import company_lists, feed_ingest
 from teky.services.ats_linking import JOB_WITH_SOURCES, AtsLinker, Linked
+from teky.services.board_polling import _FETCH_ERRORS, posting_from_ats
+from teky.services.company_lists import ListedFirm
+from teky.services.jobs import upsert_job_from_source
 from teky.services.practice import QUINN_POOL, fillable
 
 log = structlog.get_logger()
 
 FEEDS_SECONDS = 480
+BOARDS_SECONDS = 240
 # How far back a job still gets its ATS lookup, so one the cap left out is tried on a later run.
 LINK_WINDOW = timedelta(days=7)
 # Generic titles of experienced roles at enterprises unlike Maddox's own,
@@ -39,6 +51,9 @@ QUINN_TYPE_TITLES = (
     "ERP Business Analyst",
     "Workday Analyst",
 )
+# Workday boards are searched, not listed whole, so only these two titles are tried on each.
+WORKDAY_QUERIES = ("Business Analyst", "Implementation Consultant")
+WORKDAY_DETAILS_PER_BOARD = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +61,8 @@ class PracticeIngest:
     feeds: list[feed_ingest.FeedResult]
     adzuna: dict[str, int]
     quinn: dict[str, int]
+    # Partner boards read, the Quinn-type jobs they gave, and 1 when Workday firms were left out.
+    boards: dict[str, int]
     # Recent jobs with no form to fill that still needed an ATS lookup, how many of those it
     # linked, and how many were left unlooked-up by the per-run cap.
     candidates: int
@@ -61,6 +78,7 @@ async def ingest(
     prefs: Preferences,
     *,
     now: datetime,
+    partners: Sequence[ListedFirm] = company_lists.COMPANY_LISTS["implementation_partners"],
 ) -> PracticeIngest:
     async with sessionmaker() as session:
         feeds = await feed_ingest.run_feeds(
@@ -80,8 +98,134 @@ async def ingest(
         )
     else:
         log.info("practice.ingest_no_adzuna_key")
+    boards = await _quinn_boards(
+        sessionmaker, http, settings, partners, now=now, deadline=monotonic() + BOARDS_SECONDS
+    )
     candidates, linked, skipped = await _link(sessionmaker, http, settings, now=now)
-    return PracticeIngest(feeds, adzuna_counts, quinn, candidates, linked, skipped)
+    return PracticeIngest(feeds, adzuna_counts, quinn, boards, candidates, linked, skipped)
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", text.casefold()))
+
+
+def _quinn_title(title: str) -> bool:
+    # A plain word match, so a partner board costs no model call.
+    words = _words(title)
+    return any(_words(wanted) <= words for wanted in QUINN_TYPE_TITLES)
+
+
+async def _quinn_boards(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    firms: Sequence[ListedFirm],
+    *,
+    now: datetime,
+    deadline: float,
+) -> dict[str, int]:
+    """Read each partner board once and keep its Quinn-type jobs, tagged for the quinn pool. Unlike
+    a board poll it never closes jobs, watches companies or touches a company's board state."""
+    counts = {"boards": 0, "new": 0, "workday_skipped": 0}
+    pacer = pacer_of(http)
+    # Without a pace file shared with every other caller, Workday's limit can't be kept.
+    can_pace = pacer is not None and pacer.path is not None
+    accepting = pacer.accepting if pacer is not None else (lambda: False)
+    limited = False
+    for firm in firms:
+        if monotonic() > deadline:
+            break
+        workday_firm = firm.provider == AtsProvider.WORKDAY
+        if workday_firm and (limited or not can_pace or not await asyncio.to_thread(accepting)):
+            if not counts["workday_skipped"]:
+                log.info("practice.quinn_boards_workday_skipped", paced=can_pace, limited=limited)
+            counts["workday_skipped"] = 1
+            continue
+        try:
+            listed = await _partner_jobs(http, firm, now=now)
+        except _FETCH_ERRORS as exc:
+            # A Workday 429 is the cooldown's doing, not this board's; no Workday board goes on.
+            limited = limited or (workday_firm and is_workday_rate_limit(exc))
+            log.warning("practice.quinn_board_failed", company=firm.name, error=str(exc))
+            continue
+        counts["boards"] += 1
+        try:
+            new, rate_limited = await _insert_quinn_jobs(
+                sessionmaker, http, settings, firm, listed, deadline=deadline
+            )
+        except Exception:
+            # One board's bad row shouldn't cost the other boards or the linking.
+            log.exception("practice.quinn_board_insert_failed", company=firm.name)
+            continue
+        counts["new"] += new
+        limited = limited or rate_limited
+    return counts
+
+
+async def _partner_jobs(
+    http: httpx.AsyncClient, firm: ListedFirm, *, now: datetime
+) -> list[AtsJob]:
+    if firm.provider != AtsProvider.WORKDAY:
+        jobs = (await fetch_board(http, firm.provider, firm.slug)).jobs
+        return [job for job in jobs if _quinn_title(job.title)]
+    found: dict[str, AtsJob] = {}
+    for query in WORKDAY_QUERIES:
+        # One page each: the shared pace file is what keeps Workday's limit, and a search that
+        # reads five pages spends five of its slots.
+        search = await workday.search_jobs(http, firm.slug, search=query, now=now, pages=1)
+        found.update((job.job_id, job) for job in search.jobs if _quinn_title(job.title))
+    return list(found.values())
+
+
+async def _insert_quinn_jobs(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    firm: ListedFirm,
+    listed: list[AtsJob],
+    *,
+    deadline: float,
+) -> tuple[int, bool]:
+    # Returns how many came in, and whether Workday's rate limit cut the loop short.
+    if not listed:
+        return 0, False
+    async with sessionmaker() as session:
+        known = set(
+            await session.scalars(
+                select(Job.ats_job_id).where(
+                    Job.ats_provider == firm.provider,
+                    Job.ats_job_id.in_([job.job_id for job in listed]),
+                )
+            )
+        )
+    oldest = datetime.min.replace(tzinfo=UTC)
+    fresh = sorted(
+        (job for job in listed if job.job_id not in known),
+        key=lambda job: job.posted_at or oldest,
+        reverse=True,
+    )
+    cap = settings.board_max_new_per_poll
+    if firm.provider == AtsProvider.WORKDAY:
+        cap = min(cap, WORKDAY_DETAILS_PER_BOARD)
+    inserted = 0
+    for n, listing in enumerate(fresh[:cap]):
+        if n and monotonic() > deadline:
+            break
+        job = listing
+        try:
+            job = await with_description(http, listing)
+        except _FETCH_ERRORS as exc:
+            if is_workday_rate_limit(exc):
+                log.info("practice.quinn_board_rate_limited", company=firm.name, inserted=inserted)
+                return inserted, True
+            # Still worth keeping; the form is filled from the ATS page, not from this text.
+            log.info("practice.quinn_board_description_failed", job_id=job.job_id, error=str(exc))
+        posting = posting_from_ats(job, firm.name)
+        raw = {**posting.raw, "via": "board_poll", "practice_pool": QUINN_POOL}
+        async with sessionmaker() as session, session.begin():
+            await upsert_job_from_source(session, dataclasses.replace(posting, raw=raw))
+        inserted += 1
+    return inserted, False
 
 
 async def _link(

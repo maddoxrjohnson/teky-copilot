@@ -1,4 +1,7 @@
+import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -10,9 +13,12 @@ from sqlalchemy.orm import selectinload
 from teky.config import Settings
 from teky.db.models import Application, Company, Job
 from teky.domain.enums import AtsProvider
+from teky.http import WorkdayPacer, create_http_client
 from teky.llm.fake import FakeLLM
 from teky.services import practice_ingest
+from teky.services.company_lists import ListedFirm
 from teky.services.practice import QUINN_POOL
+from tests.conftest import no_sleep
 from tests.ingest.test_adzuna import (
     ACME_LISTING,
     API,
@@ -36,12 +42,28 @@ MANAGER_LISTING = ACME_LISTING | {
     "title": "Warehouse Manager",
     "absolute_url": "https://boards.greenhouse.io/acme/jobs/9103",
 }
+ACME_GREENHOUSE = ListedFirm("Acme", AtsProvider.GREENHOUSE, "acme")
+WD_ACME = ListedFirm("Acme", AtsProvider.WORKDAY, "acme|wd5|External")
+WD_BETA = ListedFirm("Beta", AtsProvider.WORKDAY, "beta|wd5|External")
+WD_API = "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External"
+WD_BETA_API = "https://beta.wd5.myworkdayjobs.com/wday/cxs/beta/External"
 SMARTRECRUITERS = "https://api.smartrecruiters.com/v1/companies"
 BA_JOB = adzuna_job(
     id="4851235502",
     title="Business Analyst",
     redirect_url="https://www.adzuna.com/land/ad/4851235502?se=abc&v=1",
 )
+
+
+@pytest.fixture(autouse=True)
+def no_partner_boards(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The real partner boards would be fetched otherwise; the board pass has its own tests.
+    ingest = practice_ingest.ingest
+
+    async def quiet(*args: Any, partners: Any = (), **kwargs: Any) -> Any:
+        return await ingest(*args, partners=partners, **kwargs)
+
+    monkeypatch.setattr(practice_ingest, "ingest", quiet)
 
 
 def adzuna(request: httpx.Request) -> httpx.Response:
@@ -470,3 +492,164 @@ async def test_a_job_at_a_name_variant_of_a_known_board_is_looked_up(
 
     assert quiet.call_count == 1
     assert got.candidates == 1
+
+
+def wd_titles(titles: list[str]) -> list[dict[str, Any]]:
+    return [
+        {"title": title, "externalPath": f"/job/Remote/R{n}", "postedOn": "Posted Today"}
+        for n, title in enumerate(titles)
+    ]
+
+
+def wd_search(
+    respx_mock: respx.MockRouter, api: str, found: list[dict[str, Any]], *, total: int
+) -> respx.Route:
+    respx_mock.get(url__regex=rf"{api}/job/.*").respond(
+        200, json={"jobPostingInfo": {"jobDescription": "<p>Work on the numbers.</p>"}}
+    )
+    return respx_mock.post(f"{api}/jobs").respond(200, json={"total": total, "jobPostings": found})
+
+
+def paced_http(settings: Settings, tmp_path: Path) -> httpx.AsyncClient:
+    fast = settings.model_copy(update={"http_requests_per_second": 1000.0, "http_burst": 100})
+    pacer = WorkdayPacer(0, path=tmp_path / "workday.json", sleep=no_sleep)
+    return create_http_client(fast, pacer=pacer, sleep=no_sleep)
+
+
+async def test_quinn_board_pass_tags_matching_titles_from_a_partner_board(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    mock_acme_board(respx_mock, [BA_LISTING, MANAGER_LISTING])
+
+    got = await practice_ingest.ingest(
+        committed,
+        http,
+        FakeLLM(),
+        settings,
+        PREFS,
+        now=datetime.now(UTC),
+        partners=[ACME_GREENHOUSE],
+    )
+
+    assert got.boards == {"boards": 1, "new": 1, "workday_skipped": 0}
+    async with committed() as session:
+        jobs = list(await session.scalars(select(Job).options(selectinload(Job.sources))))
+    assert [j.title for j in jobs] == ["Business Analyst"]
+    (source,) = jobs[0].sources
+    assert (source.raw["via"], source.raw["practice_pool"]) == ("board_poll", QUINN_POOL)
+    assert (jobs[0].ats_job_id, jobs[0].fit_score) == ("9102", None)
+
+
+async def test_quinn_board_pass_skips_jobs_already_stored_and_caps_new_ones(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    second = BA_LISTING | {
+        "id": 9104,
+        "absolute_url": "https://boards.greenhouse.io/acme/jobs/9104",
+    }
+    mock_acme_board(respx_mock, [BA_LISTING, second])
+    capped = settings.model_copy(update={"board_max_new_per_poll": 1})
+    run = {"now": datetime.now(UTC), "partners": [ACME_GREENHOUSE]}
+
+    first = await practice_ingest.ingest(committed, http, FakeLLM(), capped, PREFS, **run)
+    again = await practice_ingest.ingest(committed, http, FakeLLM(), capped, PREFS, **run)
+
+    assert (first.boards["new"], again.boards["new"]) == (1, 1)
+    async with committed() as session:
+        ids = set(await session.scalars(select(Job.ats_job_id)))
+    assert ids == {"9102", "9104"}
+
+
+async def test_quinn_board_pass_skips_workday_without_a_shared_pace_file(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    search = wd_search(respx_mock, WD_API, wd_titles(["Business Analyst"]), total=1)
+
+    got = await practice_ingest.ingest(
+        committed, http, FakeLLM(), settings, PREFS, now=datetime.now(UTC), partners=[WD_ACME]
+    )
+
+    assert not search.called
+    assert got.boards == {"boards": 0, "new": 0, "workday_skipped": 1}
+
+
+async def test_quinn_board_pass_caps_workday_at_two_one_page_searches_and_five_details(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    titles = [f"Business Analyst {n}" for n in range(8)] + ["Forklift Operator"]
+    search = wd_search(respx_mock, WD_API, wd_titles(titles), total=100)
+
+    async with paced_http(settings, tmp_path) as http:
+        got = await practice_ingest.ingest(
+            committed, http, FakeLLM(), settings, PREFS, now=datetime.now(UTC), partners=[WD_ACME]
+        )
+
+    searched = [json.loads(c.request.content) for c in search.calls]
+    assert [(q["searchText"], q["offset"]) for q in searched] == [
+        ("Business Analyst", 0),
+        ("Implementation Consultant", 0),
+    ]
+    details = [c for c in respx_mock.calls if c.request.method == "GET"]
+    assert len(details) == 5
+    assert got.boards == {"boards": 1, "new": 5, "workday_skipped": 0}
+
+
+async def test_a_workday_429_stops_the_other_workday_boards_this_run(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    limited = respx_mock.post(f"{WD_API}/jobs").respond(429)
+    beta = wd_search(respx_mock, WD_BETA_API, wd_titles(["Business Analyst"]), total=1)
+
+    async with paced_http(settings, tmp_path) as http:
+        got = await practice_ingest.ingest(
+            committed,
+            http,
+            FakeLLM(),
+            settings,
+            PREFS,
+            now=datetime.now(UTC),
+            partners=[WD_ACME, WD_BETA],
+        )
+
+    assert limited.call_count == 1
+    assert not beta.called
+    assert got.boards["new"] == 0
+    assert got.boards["workday_skipped"] == 1
+
+
+async def test_a_failing_partner_board_does_not_stop_the_next_one(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    mock_acme_board(respx_mock, [BA_LISTING])
+    broken = ListedFirm("Broken", AtsProvider.GREENHOUSE, "broken")
+    respx_mock.get(f"{GREENHOUSE}/broken/jobs").respond(500)
+
+    got = await practice_ingest.ingest(
+        committed,
+        http,
+        FakeLLM(),
+        settings,
+        PREFS,
+        now=datetime.now(UTC),
+        partners=[broken, ACME_GREENHOUSE],
+    )
+
+    assert got.boards["new"] == 1
