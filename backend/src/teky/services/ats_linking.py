@@ -117,6 +117,15 @@ class AtsLinker:
         provider, slug = found
         candidates = await self._board(provider, slug, job.title)
         if not candidates:
+            # A board that failed to load says nothing about this title, so it is tried again.
+            if self._board_key(provider, slug, job.title) not in self.failed:
+                lookup.payload = {
+                    "provider": provider,
+                    "slug": slug,
+                    "ats_job_id": None,
+                    "confidence": 0.0,
+                    "reasons": ["no listing with this title"],
+                }
             return lookup
 
         # A company or title the LLM read out of an alert may be made up, so only an exact
@@ -198,11 +207,20 @@ class AtsLinker:
         record_event(session, EntityType.JOB, owner, "ats_resolved", payload | {"outcome": outcome})
         return outcome, match
 
-    async def _board(self, provider: AtsProvider, slug: str, title: str) -> list[AtsJob]:
+    def board_failed(self, found: Found) -> bool:
+        """Whether a board at this company failed to load this run, for any title: a searched
+        board that failed for one title (often a rate limit or robots.txt) fails for the rest."""
+        return any(key[:2] == found and key not in self.boards for key in self.failed)
+
+    @staticmethod
+    def _board_key(provider: AtsProvider, slug: str, title: str) -> BoardKey:
         # Workday, iCIMS, SuccessFactors, Taleo and Oracle boards are searched per title instead
         # of being listed in full.
-        search = title if provider in SEARCHED else None
-        key = (provider, slug, search)
+        return provider, slug, title if provider in SEARCHED else None
+
+    async def _board(self, provider: AtsProvider, slug: str, title: str) -> list[AtsJob]:
+        key = self._board_key(provider, slug, title)
+        search = key[2]
         # Discovery may have read it since.
         if key in self.failed and key not in self.boards:
             return []

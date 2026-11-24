@@ -248,6 +248,9 @@ async def test_sources_metric_prints_the_quinn_pool_line(
 
     out = capsys.readouterr().out.splitlines()
     assert out[0].split()[3] == "jobs"
+    footer = " ".join(out)
+    assert "Among the jobs in a row, fillable_ats counts those whose apply link is on a" in footer
+    assert "company_page those on any company page" in footer
     assert "quinn pool per 7 days: new 1.0, company_page 1.0, fillable_ats 1.0" in out
     assert out[-1] == "metric: 0.0"
 

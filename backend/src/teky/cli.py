@@ -439,8 +439,9 @@ async def _sources_metric(settings: Settings, since: datetime | None) -> None:
         sys.stdout.write("  ".join(c.ljust(w) for c, w in zip(line, widths, strict=True)).rstrip())
         sys.stdout.write("\n")
     sys.stdout.write(
-        "\nColumns are counts in the window. fillable_ats counts good-fit jobs whose apply link "
-        f"is on a {', '.join(FILLABLE_ATS_NAMES)} host; company_page counts any company page. "
+        "\nColumns are counts in the window. Among the jobs in a row, fillable_ats counts those "
+        f"whose apply link is on a {', '.join(FILLABLE_ATS_NAMES)} host and company_page those "
+        "on any company page. "
         "jobs counts good-fit jobs in user rows and every new practice-pool job in quinn rows "
         "(unscored: no prefilter or fit check). The metric line is the user pool's fillable_ats "
         "per 7 days (a window under 7 days gives the raw count).\n"
@@ -675,7 +676,9 @@ async def _practice_ingest(settings: Settings) -> None:
                 f"{name}: {counts['postings']} postings from {counts['queries']} queries, "
                 f"{counts['failed']} failed\n"
             )
-    sys.stdout.write(f"Linked {got.linked} of {got.unlinked} new jobs with no form to fill.\n")
+    sys.stdout.write(
+        f"Linked {got.linked} of {got.candidates} recent jobs still needing an ATS lookup.\n"
+    )
     if got.skipped:
         sys.stdout.write(f"{got.skipped} left unlooked-up (practice_link_lookups_per_run).\n")
 

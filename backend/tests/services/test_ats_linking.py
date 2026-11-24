@@ -1,10 +1,11 @@
 import httpx
 import pytest
 import respx
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
-from teky.db.models import Company, Job
+from teky.db.models import Company, Event, Job
 from teky.domain.enums import AtsProvider
 from teky.services.ats_linking import AtsLinker
 from tests.ats.conftest import fixture, taleo_page
@@ -108,4 +109,45 @@ async def test_a_board_that_failed_for_one_company_is_read_again_for_the_next(
     assert lookup.found == (AtsProvider.GREENHOUSE, "acme")
     assert lookup.match is not None
     assert lookup.match.job_id == "1000"
+    assert jobs.call_count == 2
+
+
+async def test_a_board_with_no_listing_for_the_title_records_unmatched(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    greenhouse = "https://boards-api.greenhouse.io/v1/boards"
+    respx_mock.get(f"{greenhouse}/acme").respond(200, json={"name": "Acme"})
+    jobs = respx_mock.get(f"{greenhouse}/acme/jobs").mock(
+        side_effect=[httpx.Response(200, json={"jobs": []}), httpx.Response(500)]
+    )
+    respx_mock.route().respond(404)
+
+    async def outcomes(name: str) -> list[str]:
+        linker = AtsLinker(committed, http=http, settings=settings)
+        async with committed() as session, session.begin():
+            company = Company(
+                name=name,
+                normalized_name=name.lower(),
+                ats_provider=AtsProvider.GREENHOUSE,
+                ats_slug="acme",
+            )
+            job = Job(
+                company=company,
+                title="Planner",
+                apply_url="https://www.adzuna.com/land/ad/1",
+                dedupe_key=f"{name}-planner",
+                sources=[],
+            )
+            session.add(job)
+            await session.flush()
+            await linker.link(session, job, await linker.lookup(job))
+            events = await session.scalars(select(Event).where(Event.entity_id == job.id))
+            return [e.payload["outcome"] for e in events if e.kind == "ats_resolved"]
+
+    assert await outcomes("Acme One") == ["unmatched"]
+    # A board that failed to load says nothing about the title, so the job is tried again.
+    assert await outcomes("Acme Two") == []
     assert jobs.call_count == 2

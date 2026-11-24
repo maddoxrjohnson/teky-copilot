@@ -2,18 +2,21 @@
 no worker. Its jobs are only practised on, so they are linked to their ATS but never scored or
 applied to."""
 
+import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from itertools import chain, zip_longest
 from time import monotonic
 
 import httpx
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from teky.ats import discovery_due, known_ats
 from teky.config import Settings, secret_value
-from teky.db.models import Job
+from teky.db.models import Event, Job
+from teky.domain.enums import EntityType
 from teky.ingest import adzuna
 from teky.llm.base import LLM
 from teky.preferences import Preferences
@@ -24,6 +27,8 @@ from teky.services.practice import QUINN_POOL, fillable
 log = structlog.get_logger()
 
 FEEDS_SECONDS = 480
+# How far back a job still gets its ATS lookup, so one the cap left out is tried on a later run.
+LINK_WINDOW = timedelta(days=7)
 # Generic titles of experienced roles at enterprises unlike Maddox's own,
 # the forms Quinn meets. Searched with no place, so anywhere in the country.
 QUINN_TYPE_TITLES = (
@@ -42,9 +47,9 @@ class PracticeIngest:
     feeds: list[feed_ingest.FeedResult]
     adzuna: dict[str, int]
     quinn: dict[str, int]
-    # New jobs that had no form to fill, how many of those the ATS lookup linked, and how
-    # many were left unlooked-up by the per-run cap.
-    unlinked: int
+    # Recent jobs with no form to fill that still needed an ATS lookup, how many of those it
+    # linked, and how many were left unlooked-up by the per-run cap.
+    candidates: int
     linked: int
     skipped: int
 
@@ -59,8 +64,6 @@ async def ingest(
     now: datetime,
 ) -> PracticeIngest:
     async with sessionmaker() as session:
-        # The database's clock, which stamps the new jobs.
-        started = (await session.execute(select(func.clock_timestamp()))).scalar_one()
         feeds = await feed_ingest.run_feeds(
             session, http, llm, settings, prefs, now=now, deadline=monotonic() + FEEDS_SECONDS
         )
@@ -78,8 +81,8 @@ async def ingest(
         )
     else:
         log.info("practice.ingest_no_adzuna_key")
-    unlinked, linked, skipped = await _link(sessionmaker, http, settings, since=started)
-    return PracticeIngest(feeds, adzuna_counts, quinn, unlinked, linked, skipped)
+    candidates, linked, skipped = await _link(sessionmaker, http, settings, now=now)
+    return PracticeIngest(feeds, adzuna_counts, quinn, candidates, linked, skipped)
 
 
 async def _link(
@@ -87,31 +90,55 @@ async def _link(
     http: httpx.AsyncClient,
     settings: Settings,
     *,
-    since: datetime,
+    now: datetime,
 ) -> tuple[int, int, int]:
-    """Look up the company ATS for each new job with no form to fill, as an ingest run would,
-    without the prefilter: a Quinn-type title is what Maddox's preferences rule out."""
+    """Look up the company ATS for each recent job with no form to fill, as an ingest run would,
+    without the prefilter: a Quinn-type title is what Maddox's preferences rule out. A job the
+    cap left out stays a candidate for the next run."""
     async with sessionmaker() as session:
         jobs = list(
             await session.scalars(
                 select(Job)
                 .options(*JOB_WITH_SOURCES)
-                .where(Job.created_at >= since, Job.closed_at.is_(None))
+                .where(
+                    Job.created_at >= now - LINK_WINDOW,
+                    Job.closed_at.is_(None),
+                    Job.ats_job_id.is_(None),
+                    ~exists().where(
+                        Event.entity_type == EntityType.JOB,
+                        Event.entity_id == Job.id,
+                        Event.kind == "ats_resolved",
+                    ),
+                )
                 .order_by(Job.created_at, Job.id)
             )
         )
-    unfillable = [j for j in jobs if not fillable(j)]
+    unfillable = [j for j in jobs if not fillable(j) and _needs_lookup(j, settings, now)]
+    # Jobs at a company with a known board go first: one cached search per company and title.
     # Quinn-type jobs arrive last, so they take turns from the front or the cap starves them.
-    quinn = [j.id for j in unfillable if _quinn_type(j)]
-    rest = [j.id for j in unfillable if not _quinn_type(j)]
-    turns = [i for i in chain.from_iterable(zip_longest(quinn, rest)) if i is not None]
-    pending = turns[: settings.practice_link_lookups_per_run]
+    turns: list[uuid.UUID] = []
+    for known in (True, False):
+        group = [j for j in unfillable if (known_ats(j.company) is not None) is known]
+        quinn = [j.id for j in group if _quinn_type(j)]
+        rest = [j.id for j in group if not _quinn_type(j)]
+        turns += [i for i in chain.from_iterable(zip_longest(quinn, rest)) if i is not None]
     linker = AtsLinker(sessionmaker, http=http, settings=settings)
-    linked = 0
-    for job_id in pending:
+    linked = looked_up = moot = 0
+    for job_id in turns:
+        if looked_up >= settings.practice_link_lookups_per_run:
+            break
         try:
             async with sessionmaker() as session:
                 job = await session.get_one(Job, job_id, options=JOB_WITH_SOURCES)
+            # Discovery for an earlier job may have just ruled this company out, or its board
+            # failed earlier this run and would only be skipped again, sending nothing.
+            found = known_ats(job.company)
+            if not _needs_lookup(job, settings, datetime.now(UTC)) or (
+                found is not None and linker.board_failed(found)
+            ):
+                moot += 1
+                continue
+            looked_up += 1
             # Rate-limited and retried, so it runs with no transaction open.
             lookup = await linker.lookup(job)
             async with sessionmaker() as session, session.begin():
@@ -123,7 +150,14 @@ async def _link(
             log.exception("practice.link_failed", job_id=str(job_id))
             continue
         linked += outcome is Linked.LINKED
-    return len(unfillable), linked, len(unfillable) - len(pending)
+    return len(unfillable), linked, len(unfillable) - looked_up - moot
+
+
+def _needs_lookup(job: Job, settings: Settings, now: datetime) -> bool:
+    # Otherwise the lookup returns at once, having nothing to search.
+    return known_ats(job.company) is not None or discovery_due(
+        job.company, settings=settings, now=now
+    )
 
 
 def _quinn_type(job: Job) -> bool:

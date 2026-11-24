@@ -154,9 +154,9 @@ async def fillable_metric(
     The quinn pool counts every new job: practice jobs are never scored.
     """
     first = _first_sources().subquery()
-    # Both flags are selected so the quinn-pool EXISTS runs once per job; the filter on them
-    # happens below, since a subquery would be flattened and copy the EXISTS back.
-    rows = await session.execute(
+    # MATERIALIZED stops the planner flattening the CTE, which would copy the quinn-pool EXISTS
+    # into the outer filter and run it twice per job.
+    flagged = (
         select(
             in_quinn_pool().label("quinn"),
             (
@@ -168,11 +168,12 @@ async def fillable_metric(
         )
         .join(first, first.c.job_id == Job.id)
         .where(Job.created_at >= since, Job.created_at <= now)
+        .cte("flagged")
+        .prefix_with("MATERIALIZED", dialect="postgresql")
     )
+    rows = await session.execute(select(flagged).where(flagged.c.quinn | flagged.c.good))
     counts: dict[tuple[str, JobSource, str], list[int]] = {}
-    for quinn, good, source, via, apply_url in rows.all():
-        if not (quinn or good):
-            continue
+    for quinn, _good, source, via, apply_url in rows.all():
         count = counts.setdefault(("quinn" if quinn else "user", source, via), [0, 0, 0])
         count[0] += 1
         count[1] += company_page(apply_url)
