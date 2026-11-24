@@ -127,10 +127,8 @@ async def _link(
         quinn = [j.id for j in group if _quinn_type(j)]
         rest = [j.id for j in group if not _quinn_type(j)]
         turns += [i for i in chain.from_iterable(zip_longest(quinn, rest)) if i is not None]
-    linked = looked_up = moot = 0
+    linked = looked_up = moot = skipped = 0
     for job_id in turns:
-        if looked_up >= settings.practice_link_lookups_per_run:
-            break
         try:
             async with sessionmaker() as session:
                 job = await session.get_one(Job, job_id, options=JOB_WITH_SOURCES)
@@ -142,9 +140,22 @@ async def _link(
             ):
                 moot += 1
                 continue
-            looked_up += 1
-            # Rate-limited and retried, so it runs with no transaction open.
-            lookup = await linker.lookup(job)
+            # The cap bounds requests and time, so past it only a lookup that the board fetched
+            # earlier this run answers with no request still goes ahead, and takes no turn.
+            if looked_up >= settings.practice_link_lookups_per_run and not (
+                await linker.answerable_unsent(job)
+            ):
+                skipped += 1
+                continue
+            before = linker.requests
+            # Discovery, or a lookup that failed, always takes a turn.
+            charged = True
+            try:
+                # Rate-limited and retried, so it runs with no transaction open.
+                lookup = await linker.lookup(job)
+                charged = lookup.checked_at is not None or linker.requests != before
+            finally:
+                looked_up += charged
             async with sessionmaker() as session, session.begin():
                 job = await session.get_one(
                     Job, job_id, options=JOB_WITH_SOURCES, with_for_update=True
@@ -154,7 +165,7 @@ async def _link(
             log.exception("practice.link_failed", job_id=str(job_id))
             continue
         linked += outcome is Linked.LINKED
-    return len(unfillable), linked, len(unfillable) - looked_up - moot
+    return len(unfillable), linked, skipped
 
 
 async def _needs_lookup(job: Job, linker: AtsLinker, now: datetime) -> bool:

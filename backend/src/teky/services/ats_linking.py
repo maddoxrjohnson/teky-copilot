@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 from teky.ats import (
     AtsJob,
     Found,
+    Resolution,
     WebSearch,
     discover_ats,
     discovery_due,
@@ -20,7 +21,7 @@ from teky.ats import (
     record_discovery,
     resolve,
 )
-from teky.ats.clients import SEARCHED, UNSUPPORTED, Visits
+from teky.ats.clients import CLIENTS, SEARCHED, UNSUPPORTED, Visits
 from teky.config import Settings, secret_value
 from teky.db.models import Application, Company, Job, JobSourceRecord
 from teky.domain.enums import AtsProvider, DescriptionSource, EntityType, JobSource
@@ -75,6 +76,8 @@ class AtsLinker:
         # an empty board.
         self.failed: set[BoardKey] = set()
         self.visits = Visits(http)
+        # Board and detail-page fetches sent by lookups, for the practice cap on requests.
+        self.requests = 0
         # Per company, so its other jobs this run don't each search the web for its board.
         self.discovered: dict[uuid.UUID, Found | None] = {}
         self.web_searches_left = settings.ats_web_searches_per_run
@@ -182,6 +185,20 @@ class AtsLinker:
             )
         return self._known[company.id]
 
+    async def answerable_unsent(self, job: Job) -> bool:
+        """Whether looking this job up would send nothing: its board was already listed this run
+        and the listing it matches, if any, carries its description."""
+        if self.due(job.company, datetime.now(UTC)):
+            return False
+        found = await self.known(job.company)
+        if found is None or found[0] in UNSUPPORTED:
+            return False
+        candidates = self.boards.get(self._board_key(*found, job.title))
+        if candidates is None:
+            return False
+        match = self._resolve(job, candidates).job
+        return match is None or not _fetches_details(match)
+
     async def lookup(self, job: Job) -> Lookup:
         lookup = Lookup()
         now = datetime.now(UTC)
@@ -222,10 +239,7 @@ class AtsLinker:
                 }
             return lookup
 
-        # A company or title the LLM read out of an alert may be made up, so only an exact
-        # id or URL may tie it to a listing.
-        threshold = 1.0 if _guessed(job) else self.settings.ats_match_threshold
-        resolution = resolve(_as_posting(job), candidates, threshold=threshold)
+        resolution = self._resolve(job, candidates)
         lookup.payload = {
             "provider": provider,
             "slug": slug,
@@ -236,6 +250,12 @@ class AtsLinker:
         if resolution.job is not None:
             lookup.match = await self._described(resolution.job)
         return lookup
+
+    def _resolve(self, job: Job, candidates: list[AtsJob]) -> Resolution:
+        # A company or title the LLM read out of an alert may be made up, so only an exact
+        # id or URL may tie it to a listing.
+        threshold = 1.0 if _guessed(job) else self.settings.ats_match_threshold
+        return resolve(_as_posting(job), candidates, threshold=threshold)
 
     async def _postings(self, job: Job) -> list[JobPosting]:
         # What a board has to list to show it's this company's: its jobs not yet tied to one,
@@ -319,6 +339,7 @@ class AtsLinker:
         if key in self.failed and key not in self.boards:
             return []
         if key not in self.boards:
+            self.requests += 1
             try:
                 self.boards[key] = await self.visits.jobs(provider, slug, search=search)
             except Exception as exc:
@@ -331,11 +352,17 @@ class AtsLinker:
         return self.boards[key]
 
     async def _described(self, match: AtsJob) -> AtsJob:
+        if _fetches_details(match):
+            self.requests += 1
         try:
             return await self.visits.described(match)
         except (httpx.HTTPError, RefusedHost) as exc:
             log.warning("ingest.description_failed", ats_job_id=match.job_id, error=str(exc))
             return match
+
+
+def _fetches_details(match: AtsJob) -> bool:
+    return not match.description_text and CLIENTS[match.provider].details is not None
 
 
 # The watch_source a board found through each aggregator's jobs gets.

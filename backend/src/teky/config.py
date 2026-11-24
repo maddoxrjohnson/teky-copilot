@@ -134,7 +134,8 @@ class Settings(BaseSettings):
     # Searches for a job's own title on the ATS sites, with the Brave key, when nothing else finds
     # its board. Capped per ingest run to stay inside the key's monthly quota.
     ats_web_searches_per_run: int = Field(10, ge=0)
-    # A practice harness's ATS lookups per ingest run; a dead host can hold one for minutes.
+    # A practice harness's ATS lookups per ingest run that send a request or run discovery; a dead
+    # host can hold one for minutes. Past it, a lookup a board listed this run answers still runs.
     practice_link_lookups_per_run: int = Field(40, ge=0)
     # Weekly searches for the preferred titles on the ATS sites, to find new companies to watch.
     board_search_queries_per_week: int = Field(60, ge=0)
