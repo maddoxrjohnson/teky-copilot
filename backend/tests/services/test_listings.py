@@ -1,7 +1,9 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Job
@@ -9,12 +11,18 @@ from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType
 from teky.services.events import record_event
 from teky.services.listings import (
+    APPLY_PAGE_CHECKED,
+    APPLY_PAGE_LINKED,
+    ATS_RATE_LIMITED,
+    LINK_WINDOW,
     SENT,
     ApplyKind,
     apply_requested,
     carry_request,
     move_to_ats,
     pending_requests,
+    rate_limit_retry_due,
+    relink_due,
 )
 from teky.services.workflow import transition_application
 from tests.factories import DESCRIPTION, make_application, make_job
@@ -134,3 +142,26 @@ async def test_a_merged_job_keeps_the_send(db: AsyncSession) -> None:
     await carry_request(db, duplicate.id, keeper.id)
 
     assert keeper.id in await pending(db)
+
+
+async def test_an_apply_page_checked_for_one_job_leaves_another_jobs_relink_due(
+    db: AsyncSession,
+) -> None:
+    waiting, checked = await scored(db), await scored(db)
+    record_event(db, EntityType.JOB, waiting.id, APPLY_PAGE_LINKED)
+    record_event(db, EntityType.JOB, checked.id, APPLY_PAGE_LINKED)
+    record_event(db, EntityType.JOB, checked.id, APPLY_PAGE_CHECKED)
+    await db.flush()
+
+    assert set(await db.scalars(select(Job.id).where(relink_due()))) == {waiting.id}
+
+
+async def test_rate_limit_retry_due_ends_a_week_after_posting(db: AsyncSession) -> None:
+    job = await scored(db)
+    record_event(db, EntityType.JOB, job.id, ATS_RATE_LIMITED)
+    await db.flush()
+    now = datetime.now(UTC)
+
+    assert set(await db.scalars(select(Job.id).where(rate_limit_retry_due(now)))) == {job.id}
+    later = now + LINK_WINDOW + timedelta(days=1)
+    assert set(await db.scalars(select(Job.id).where(rate_limit_retry_due(later)))) == set()

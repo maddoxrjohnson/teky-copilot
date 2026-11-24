@@ -7,6 +7,7 @@ import random
 import socket
 import threading
 import time
+import weakref
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
@@ -533,15 +534,20 @@ def create_http_client(
         pacer=pacer,
         sleep=sleep,
     )
-    return httpx.AsyncClient(
+    client = httpx.AsyncClient(
         transport=polite,
         timeout=httpx.Timeout(settings.http_timeout, connect=10.0),
         headers={"User-Agent": settings.http_user_agent},
         follow_redirects=True,
         max_redirects=5,
     )
+    _pacers[client] = pacer
+    return client
+
+
+# httpx has no public way back from a client to its transport.
+_pacers: weakref.WeakKeyDictionary[httpx.AsyncClient, WorkdayPacer] = weakref.WeakKeyDictionary()
 
 
 def pacer_of(client: httpx.AsyncClient) -> WorkdayPacer | None:
-    transport = getattr(client, "_transport", None)
-    return transport.pacer if isinstance(transport, PoliteTransport) else None
+    return _pacers.get(client)

@@ -410,6 +410,7 @@ def _request(
 def relink_due() -> ColumnElement[bool]:
     """An apply page came in for the job since its ATS was last looked for with one."""
     linked, checked = aliased(Event), aliased(Event)
+    # Correlated by hand: inside the exists it would otherwise pull in every job.
     last_check = (
         select(func.coalesce(func.max(checked.id), 0))
         .where(
@@ -417,6 +418,7 @@ def relink_due() -> ColumnElement[bool]:
             checked.entity_id == Job.id,
             checked.kind == APPLY_PAGE_CHECKED,
         )
+        .correlate(Job)
         .scalar_subquery()
     )
     return and_(

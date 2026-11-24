@@ -356,8 +356,9 @@ class _Run:
                 )
             ).all()
             # The same test _process makes before a lookup: a company planned for a web search
-            # that never gets a lookup would hold the search back from the others all run. A
-            # 429 retry is left out, as it never searches.
+            # that never gets a lookup would hold the search back from the others all run. Jobs
+            # due only for a 429 retry are left out: their rediscovery may only use a search
+            # left over after the planned companies.
             looked_up = {
                 job.id: job.company_id
                 for job in await session.scalars(
@@ -366,7 +367,7 @@ class _Run:
                     .where(
                         _unfinished(),
                         Job.ats_job_id.is_(None),
-                        or_(Job.fit_score.is_(None), relink_due()),
+                        or_(and_(Job.fit_score.is_(None), _score_due()), relink_due()),
                     )
                 )
                 if prefilter(self.prefs, job, internship=internship(job)) is None

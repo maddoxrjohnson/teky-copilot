@@ -18,6 +18,7 @@ from teky.http import (
     create_http_client,
     is_blocked_host,
     is_workday_host,
+    pacer_of,
 )
 
 
@@ -206,6 +207,16 @@ def workday_client(
     pacer = WorkdayPacer(interval, path=path, clock=clock, sleep=clock.sleep)
     limiter = HostRateLimiter(1000.0, 100, sleep=clock.sleep)
     return create_http_client(settings, limiter=limiter, sleep=clock.sleep, pacer=pacer)
+
+
+async def test_pacer_of_finds_the_pacer_create_http_client_was_given(
+    settings: Settings,
+) -> None:
+    pacer = WorkdayPacer(3.0, path=None)
+    async with create_http_client(settings, pacer=pacer) as http:
+        assert pacer_of(http) is pacer
+    async with httpx.AsyncClient() as bare:
+        assert pacer_of(bare) is None
 
 
 async def test_workday_tenants_share_one_pace(

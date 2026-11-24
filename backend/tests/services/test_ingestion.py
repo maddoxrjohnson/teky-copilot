@@ -40,8 +40,10 @@ from teky.llm.fake import FakeLLM, LLMCall
 from teky.network.search import BRAVE_URL
 from teky.preferences import DailyCaps, Discovery, ExcludedKeywords, Preferences
 from teky.resume.models import MasterResume, load_master
+from teky.services.ats_linking import AtsLinker
 from teky.services.copilot import create_pairing
 from teky.services.descriptions import set_description, shelve
+from teky.services.events import record_event
 from teky.services.ingestion import (
     MAX_SCORE_ATTEMPTS,
     IngestionReport,
@@ -51,7 +53,7 @@ from teky.services.ingestion import (
     run_ingestion,
 )
 from teky.services.jobs import upsert_job_from_source
-from teky.services.listings import ApplyKind, Listing, send_listing
+from teky.services.listings import ATS_RATE_LIMITED, ApplyKind, Listing, send_listing
 from teky.services.scoring import FitScore
 from teky.services.workflow import create_application, transition_application
 from tests.factories import make_application, make_job, posting
@@ -1463,11 +1465,11 @@ def workday_detail(request: httpx.Request) -> httpx.Response:
 class WorkdayTenant:
     """A fake Workday tenant whose job searches answer 429 until told otherwise."""
 
-    def __init__(self, respx_mock: respx.MockRouter) -> None:
+    def __init__(self, respx_mock: respx.MockRouter, api: str = WORKDAY_API) -> None:
         self.limited = True
         self.titles = WORKDAY_TITLES
-        self.search = respx_mock.post(f"{WORKDAY_API}/jobs").mock(side_effect=self.answer)
-        respx_mock.get(url__startswith=f"{WORKDAY_API}/job/").mock(side_effect=workday_detail)
+        self.search = respx_mock.post(f"{api}/jobs").mock(side_effect=self.answer)
+        respx_mock.get(url__startswith=f"{api}/job/").mock(side_effect=workday_detail)
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         if self.limited:
@@ -1477,7 +1479,12 @@ class WorkdayTenant:
 
 
 async def seed_workday_jobs(
-    committed: async_sessionmaker[AsyncSession], titles: list[str]
+    committed: async_sessionmaker[AsyncSession],
+    titles: list[str],
+    *,
+    board: str = WORKDAY_BOARD,
+    company: str = "Initech",
+    first_id: int = 401987000,
 ) -> list[uuid.UUID]:
     ids = []
     async with committed() as session, session.begin():
@@ -1485,19 +1492,19 @@ async def seed_workday_jobs(
             job = await upsert_job_from_source(
                 session,
                 posting(
-                    company_name="Initech",
+                    company_name=company,
                     title=title,
                     location="Austin, TX",
                     source=JobSource.LINKEDIN,
-                    external_id=f"40198700{n}",
-                    url=f"https://www.linkedin.com/jobs/view/40198700{n}/",
-                    apply_url=f"https://www.linkedin.com/jobs/view/40198700{n}/",
+                    external_id=f"{first_id + n}",
+                    url=f"https://www.linkedin.com/jobs/view/{first_id + n}/",
+                    apply_url=f"https://www.linkedin.com/jobs/view/{first_id + n}/",
                 ),
             )
             ids.append(job.id)
-        company = await session.scalar(select(Company).where(Company.name == "Initech"))
-        assert company is not None
-        company.ats_provider, company.ats_slug = AtsProvider.WORKDAY, WORKDAY_BOARD
+        row = await session.scalar(select(Company).where(Company.name == company))
+        assert row is not None
+        row.ats_provider, row.ats_slug = AtsProvider.WORKDAY, board
     return ids
 
 
@@ -1629,7 +1636,7 @@ async def test_a_429_on_the_retry_stops_the_run_and_lengthens_the_cooldown(
     assert (tenant.search.call_count - searches, len(await linked_ids(committed))) == (2, 1)
 
 
-async def test_a_job_over_a_week_old_is_not_retried_after_a_429(
+async def test_a_job_over_a_week_old_records_no_rate_limit(
     committed: async_sessionmaker[AsyncSession],
     respx_mock: respx.MockRouter,
     settings: Settings,
@@ -1639,19 +1646,120 @@ async def test_a_job_over_a_week_old_is_not_retried_after_a_429(
     pacer = WorkdayPacer(0, clock=clock)
     tenant = WorkdayTenant(respx_mock)
     [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
-    llm = scoring_llm()
-    await workday_run(committed, settings, master, pacer, llm)
-    assert "ats_lookup_rate_limited" in await job_events(committed, job_id)
     async with committed() as session, session.begin():
         job = await session.get_one(Job, job_id)
         job.posted_at = datetime.now(UTC) - timedelta(days=8)
-    clock.now += 61
-    await pacer.succeeded()
+    llm = scoring_llm()
 
+    await workday_run(committed, settings, master, pacer, llm)
+    assert tenant.search.call_count == 1
+    assert "ats_lookup_rate_limited" not in await job_events(committed, job_id)
+
+    clock.now += 61
     await workday_run(committed, settings, master, pacer, llm)
 
     assert tenant.search.call_count == 1
     assert await linked_ids(committed) == set()
+
+
+async def test_a_429_on_one_boards_retry_holds_back_the_other_boards_retry(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    clock = PacerClock()
+    pacer = WorkdayPacer(0, clock=clock)
+    other_api = "https://globex.wd1.myworkdayjobs.com/wday/cxs/globex/External"
+    first, second = WorkdayTenant(respx_mock), WorkdayTenant(respx_mock, other_api)
+    [first_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
+    [second_id] = await seed_workday_jobs(
+        committed,
+        WORKDAY_TITLES[:1],
+        board="globex|wd1|External",
+        company="Globex",
+        first_id=401987100,
+    )
+    llm = scoring_llm()
+    await workday_run(committed, settings, master, pacer, llm)
+    for job_id in (first_id, second_id):
+        assert "ats_lookup_rate_limited" in await job_events(committed, job_id)
+    # Both boards are rate limited as far as Teky knows, and only the first was asked.
+    first.limited, second.limited = False, False
+    searches = first.search.call_count, second.search.call_count
+
+    clock.now += 61
+    first.limited = True
+    await workday_run(committed, settings, master, pacer, llm)
+    assert (first.search.call_count - searches[0], second.search.call_count - searches[1]) == (1, 0)
+    assert await linked_ids(committed) == set()
+
+    # The second strike waits 120 s.
+    clock.now += 121
+    await workday_run(committed, settings, master, pacer, llm)
+    await workday_run(committed, settings, master, pacer, llm)
+    assert (first.search.call_count - searches[0], second.search.call_count - searches[1]) == (2, 1)
+    assert await linked_ids(committed) == {first_id, second_id}
+
+
+async def test_a_429_retry_without_a_pacer_ends_instead_of_waiting(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    master: MasterResume,
+    settings: Settings,
+) -> None:
+    tenant = WorkdayTenant(respx_mock)
+    [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
+
+    async def again() -> None:
+        async with httpx.AsyncClient() as client:
+            await run(
+                committed,
+                client,
+                llm=scoring_llm(),
+                queue=FakeQueue(),
+                settings=settings,
+                master=master,
+                mailbox=FakeMailbox(),
+            )
+
+    await again()
+    assert "ats_lookup_rate_limited" in await job_events(committed, job_id)
+
+    await again()
+    assert "ats_lookup_retried" in await job_events(committed, job_id)
+    await again()
+    assert tenant.search.call_count == 1
+
+
+async def test_a_job_due_only_for_a_429_retry_is_not_planned_for_a_web_search(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    WorkdayTenant(respx_mock)
+    [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
+    async with committed() as session, session.begin():
+        for _ in range(MAX_SCORE_ATTEMPTS):
+            record_event(session, EntityType.JOB, job_id, "fit_score_failed", {"described": False})
+        record_event(session, EntityType.JOB, job_id, ATS_RATE_LIMITED)
+    planned: list[set[uuid.UUID]] = []
+    original = AtsLinker.plan_searches
+
+    async def recording(self: AtsLinker, company_ids: set[uuid.UUID], now: datetime) -> None:
+        planned.append(set(company_ids))
+        await original(self, company_ids, now)
+
+    monkeypatch.setattr(AtsLinker, "plan_searches", recording)
+
+    report = await workday_run(
+        committed, settings, master, WorkdayPacer(0, clock=PacerClock()), scoring_llm()
+    )
+
+    assert report.counts.jobs_considered == 1
+    assert planned == [set()]
 
 
 async def test_a_429_retry_that_finds_no_listing_costs_no_llm_call(
@@ -1669,7 +1777,6 @@ async def test_a_429_retry_that_finds_no_listing_costs_no_llm_call(
     await workday_run(committed, settings, master, pacer, llm)
     calls = len(llm.calls)
     clock.now += 61
-    await pacer.succeeded()
 
     retry = await workday_run(committed, settings, master, pacer, llm)
 
@@ -1729,7 +1836,6 @@ async def test_a_retry_that_hits_another_429_comes_due_again(
     llm = scoring_llm()
     await workday_run(committed, settings, master, pacer, llm)
     clock.now += 61
-    await pacer.succeeded()
     tenant.limited = True
 
     await workday_run(committed, settings, master, pacer, llm)
@@ -1740,7 +1846,6 @@ async def test_a_retry_that_hits_another_429_comes_due_again(
         "ats_lookup_rate_limited",
     ]
     clock.now += 600
-    await pacer.succeeded()
     await workday_run(committed, settings, master, pacer, llm)
     assert tenant.search.call_count == 3
     assert await linked_ids(committed) == {job_id}

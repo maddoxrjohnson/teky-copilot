@@ -528,7 +528,6 @@ async def test_a_rate_limit_retry_rediscovers_a_company_without_a_board(
         assert not respx_mock.calls
 
         clock[0] += 3600
-        await pacer.succeeded()
         rediscovered = await linker.lookup(job, retry=True)
         assert not rediscovered.skipped
         assert rediscovered.checked_at is not None

@@ -50,8 +50,7 @@ class Lookup:
     match: AtsJob | None = None
     # The board search hit a Workday rate limit, so nothing is known about the job yet.
     rate_limited: bool = False
-    # A retry that was not made yet: already retried this run, or Workday is not accepting
-    # requests.
+    # A retry that was not made yet: already retried this run, or the pacer is cooling down.
     skipped: bool = False
 
 
@@ -217,6 +216,12 @@ class AtsLinker:
     async def lookup(self, job: Job, *, retry: bool = False) -> Lookup:
         """With retry, only a known Workday board is searched again after a rate limit, and a
         company with no board known is discovered again."""
+        # Without a pacer there is no telling when Workday accepts again, so the retry is over.
+        if retry and not self._paced():
+            return Lookup()
+        return await self._lookup(job, retry=retry)
+
+    async def _lookup(self, job: Job, *, retry: bool) -> Lookup:
         lookup = Lookup()
         now = datetime.now(UTC)
         company = job.company
@@ -314,14 +319,17 @@ class AtsLinker:
         self.retried_boards.add(found)
         return True
 
+    def _paced(self) -> bool:
+        if pacer_of(self.http) is not None:
+            return True
+        if not self.no_pacer_logged:
+            log.warning("ingest.retry_without_pacer")
+            self.no_pacer_logged = True
+        return False
+
     async def _pacer_accepting(self) -> bool:
         pacer = pacer_of(self.http)
-        if pacer is None:
-            if not self.no_pacer_logged:
-                log.warning("ingest.retry_without_pacer")
-                self.no_pacer_logged = True
-            return False
-        return await asyncio.to_thread(pacer.accepting)
+        return pacer is not None and await asyncio.to_thread(pacer.accepting)
 
     def _resolve(self, job: Job, candidates: list[AtsJob]) -> Resolution:
         # A company or title the LLM read out of an alert may be made up, so only an exact
