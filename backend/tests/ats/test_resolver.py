@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from teky.ats import AtsJob, resolve
-from teky.ats.resolver import countries, location_agreement, title_similarity
+from teky.ats.resolver import countries, location_agreement, same_city, title_similarity
 from teky.domain.enums import AtsProvider, JobSource, Workplace
 from tests.factories import posting
 
@@ -436,12 +436,21 @@ def test_countries_us_or_unsure_forms_are_kept(location: str, expected: set[str 
         ("Seattle, ON-Remote", {None}),
         ("Seattle, ON", {None}),
         ("Austin, ON Hybrid", {None}),
-        ("London, ON", {"canada"}),
         ("Kingston, ON", {"canada"}),
     ],
 )
 def test_countries_us_city_beats_bare_province(location: str, expected: set[str | None]) -> None:
     assert countries(location, Workplace.ONSITE) == expected
+
+
+def test_a_us_city_with_a_bare_province_agrees_with_its_us_listing() -> None:
+    seattle_on = ("Seattle, ON Hybrid", Workplace.ONSITE)
+    assert location_agreement("Seattle, WA", Workplace.UNKNOWN, *seattle_on)[0] == 1.0
+    assert same_city("Seattle, WA", Workplace.UNKNOWN, *seattle_on)
+    assert (
+        location_agreement("Seattle, WA", Workplace.UNKNOWN, "London, ON", Workplace.ONSITE)[0]
+        == 0.0
+    )
 
 
 def test_countries_city_is_the_one_beside_the_us_state() -> None:

@@ -137,8 +137,8 @@ _CITY_ALIASES = {
     "washington d c": "washington",
     "washington dc": "washington",
 }
-# Big US cities no foreign town shares; London, Kingston, Waterloo and the like are left out
-# because a Canadian town has the same name.
+# Big US cities whose Canadian namesakes are too small to post jobs; London, Kingston, Waterloo
+# and the like are left out because their Canadian towns do.
 _US_CITIES = frozenset(
     {
         "seattle",
