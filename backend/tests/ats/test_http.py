@@ -518,14 +518,14 @@ async def test_an_unusable_pace_file_does_not_stop_requests(
     assert clock.sleeps == [3.0]
 
 
-async def test_the_workday_pacer_accepts_again_only_after_a_success_since_the_last_429(
+async def test_the_workday_pacer_accepts_again_once_the_cooldown_is_over(
     settings: Settings, respx_mock: respx.MockRouter
 ) -> None:
     clock = Clock()
     pacer = WorkdayPacer(3.0, clock=clock, sleep=clock.sleep)
     assert pacer.accepting()
     url = "https://acme.wd5.myworkdayjobs.com/jobs"
-    respx_mock.get(url).mock(side_effect=[httpx.Response(429), httpx.Response(200)])
+    respx_mock.get(url).mock(side_effect=[httpx.Response(429), httpx.Response(429)])
     limiter = HostRateLimiter(1000.0, 100, sleep=clock.sleep)
 
     async with create_http_client(
@@ -533,8 +533,13 @@ async def test_the_workday_pacer_accepts_again_only_after_a_success_since_the_la
     ) as http:
         await http.get(url)
         assert not pacer.accepting()
-        # The cooldown is over, but nothing has got through since the 429.
+        # No request has got through since, and none has to.
+        clock.now += 61
+        assert pacer.accepting()
+        await http.get(url)
+        assert not pacer.accepting()
+        # The second strike doubles the cooldown.
         clock.now += 61
         assert not pacer.accepting()
-        await http.get(url)
-    assert pacer.accepting()
+        clock.now += 60
+        assert pacer.accepting()

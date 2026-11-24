@@ -1,7 +1,9 @@
 import asyncio
+import json
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -1556,13 +1558,11 @@ async def test_a_workday_lookup_that_hit_a_429_is_retried_once_workday_accepts_a
         "fit_scored",
     ]
 
-    # Still cooling down, and then still holding the strike: Workday isn't asked.
-    await workday_run(committed, settings, master, pacer, llm)
-    clock.now += 61
+    # Still cooling down: Workday isn't asked.
     await workday_run(committed, settings, master, pacer, llm)
     assert tenant.search.call_count == 1
 
-    await pacer.succeeded()
+    clock.now += 61
     third = await workday_run(committed, settings, master, pacer, llm)
 
     assert (tenant.search.call_count, third.counts.rescored) == (2, 1)
@@ -1587,7 +1587,6 @@ async def test_a_429_retry_goes_to_one_job_per_workday_board_per_run(
     await workday_run(committed, settings, master, pacer, llm)
     assert await linked_ids(committed) == set()
     clock.now += 61
-    await pacer.succeeded()
     searches = tenant.search.call_count
 
     await workday_run(committed, settings, master, pacer, llm)
@@ -1595,6 +1594,39 @@ async def test_a_429_retry_goes_to_one_job_per_workday_board_per_run(
 
     await workday_run(committed, settings, master, pacer, llm)
     assert (tenant.search.call_count - searches, len(await linked_ids(committed))) == (2, 2)
+
+
+async def test_a_429_on_the_retry_stops_the_run_and_lengthens_the_cooldown(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+    tmp_path: Path,
+) -> None:
+    clock = PacerClock()
+    path = tmp_path / "workday.json"
+    pacer = WorkdayPacer(0, path=path, clock=clock)
+    tenant = WorkdayTenant(respx_mock)
+    await seed_workday_jobs(committed, WORKDAY_TITLES)
+    llm = scoring_llm()
+    await workday_run(committed, settings, master, pacer, llm)
+    assert json.loads(path.read_text())["strikes"] == 1
+    searches = tenant.search.call_count
+
+    clock.now += 61
+    tenant.limited = True
+    await workday_run(committed, settings, master, pacer, llm)
+    assert (tenant.search.call_count - searches, await linked_ids(committed)) == (1, set())
+    assert json.loads(path.read_text())["strikes"] == 2
+
+    # The second strike waits 120 s.
+    clock.now += 61
+    await workday_run(committed, settings, master, pacer, llm)
+    assert tenant.search.call_count - searches == 1
+
+    clock.now += 60
+    await workday_run(committed, settings, master, pacer, llm)
+    assert (tenant.search.call_count - searches, len(await linked_ids(committed))) == (2, 1)
 
 
 async def test_a_job_over_a_week_old_is_not_retried_after_a_429(

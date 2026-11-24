@@ -219,10 +219,9 @@ class WorkdayPacer:
         await asyncio.to_thread(self._clear_strikes)
 
     def accepting(self) -> bool:
-        """Whether no 429 is outstanding: the cooldown is over and a request has got through since.
-        Reserves no slot."""
+        """Whether the shared cooldown from the last 429 is over. Reserves no slot."""
         with self._locked() as state:
-            return state["cooldown_until"] <= self._clock() and state["strikes"] == 0
+            return state["cooldown_until"] <= self._clock()
 
     def _reserve(self, host: str) -> float:
         with self._locked() as state:
