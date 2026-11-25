@@ -243,6 +243,18 @@ def test_framed_greenhouse(
     assert framed_greenhouse(url, provider, job_id) is expected
 
 
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://stripe.com/jobs/search?gh_jid=1", False),
+        ("https://www.stripe.com/jobs/search?gh_jid=1", False),
+        ("https://notstripe.com/jobs?gh_jid=1", True),
+    ],
+)
+def test_framed_greenhouse_skips_hosts_that_do_not_frame_the_form(url: str, expected: bool) -> None:
+    assert framed_greenhouse(url, AtsProvider.GREENHOUSE, "1") is expected
+
+
 async def test_fillable_metric_counts_greenhouse_jobs_framed_on_company_pages(
     db: AsyncSession,
 ) -> None:
@@ -252,6 +264,7 @@ async def test_fillable_metric_counts_greenhouse_jobs_framed_on_company_pages(
         ("https://careers.example.com/jobs/4323", AtsProvider.GREENHOUSE, "4323"),
         ("https://careers.example.com/jobs?gh_jid=4324", AtsProvider.LEVER, "4324"),
         ("https://www.linkedin.com/jobs/view/1?gh_jid=4325", AtsProvider.GREENHOUSE, "4325"),
+        ("https://stripe.com/jobs/search?gh_jid=4326", AtsProvider.GREENHOUSE, "4326"),
     ]
     for url, provider, job_id in cases:
         job = await add_listing(db, url, 0.9)
@@ -263,7 +276,7 @@ async def test_fillable_metric_counts_greenhouse_jobs_framed_on_company_pages(
 
     assert sum(r.fillable_ats for r in week.rows) == 1
     assert week.per_week == 1
-    assert sum(r.company_page for r in week.rows) == 4
+    assert sum(r.company_page for r in week.rows) == 5
 
 
 async def test_fillable_metric_splits_the_quinn_pool(db: AsyncSession) -> None:

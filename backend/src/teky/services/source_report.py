@@ -155,11 +155,19 @@ def on_fillable_ats(url: str) -> bool:
     return any(adapter.matches(url) for adapter in _FILLABLE_ADAPTERS)
 
 
+# Their gh_jid link redirects to their own listing and apply pages, with no Greenhouse iframe.
+_UNFRAMED_HOSTS = frozenset({"stripe.com"})
+
+
 def framed_greenhouse(url: str, provider: AtsProvider | None, job_id: str | None) -> bool:
     """A Greenhouse board job whose company page embeds the form, which FramedAdapter fills."""
     if provider != AtsProvider.GREENHOUSE or not job_id or not company_page(url):
         return False
-    return job_id in parse_qs(urlsplit(url).query).get("gh_jid", [])
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if any(host == h or host.endswith("." + h) for h in _UNFRAMED_HOSTS):
+        return False
+    return job_id in parse_qs(parts.query).get("gh_jid", [])
 
 
 async def fillable_metric(
