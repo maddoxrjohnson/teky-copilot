@@ -970,6 +970,33 @@ def test_a_phones_other_boxes_never_get_the_number(profile: Profile, master: Mas
     assert answer(genpact, profile, master).value != profile.phone
 
 
+def test_a_county_is_never_inferred_from_the_address(
+    profile: Profile, master: MasterResume
+) -> None:
+    # The profile holds a city and ZIP, not a county, and a guess would be a claim about him.
+    for county in (field("County"), field("County", "combobox", ["A County", "B County"])):
+        result = deterministic_answer(county, profile, master=master)
+        assert isinstance(result, Unanswered), result
+        assert "county" in result.reason
+    country = field("Country", "combobox", ["United States of America"])
+    assert answer(country, profile, master).value == "United States of America"
+
+
+def test_questions_that_only_mention_a_county_are_not_the_county_field(
+    profile: Profile, master: MasterResume
+) -> None:
+    onsite = ["Yes, I am local", "Yes, I would relocate", "No"]
+    for asks in (
+        field("Can you work onsite in Fairview County?", "select", onsite),
+        field("Can you work onsite in Fairview County?", "select", ["Yes", "No"]),
+        field("State/County"),
+    ):
+        result = deterministic_answer(asks, profile, master=master)
+        assert not (isinstance(result, Unanswered) and "county" in result.reason), result
+    both = field("Country/County", "combobox", ["United States of America"])
+    assert answer(both, profile, master).value == "United States of America"
+
+
 @pytest.mark.parametrize(
     "label",
     [

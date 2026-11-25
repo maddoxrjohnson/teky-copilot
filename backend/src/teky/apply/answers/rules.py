@@ -157,6 +157,12 @@ RULES: tuple[_Rule, ...] = (
         _profile(lambda p: p.address.zip, "zip code"),
         short=True,
     ),
+    _Rule(
+        ("county", "county of residence", "home county", "county name"),
+        _none("county"),
+        choices=True,
+        exact=True,
+    ),
     _Rule(("country", "country of residence"), _country, choices=True),
     _Rule(
         ("graduation", "grad date", "graduation date", "expected graduation"),
