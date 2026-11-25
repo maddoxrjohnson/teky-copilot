@@ -645,3 +645,20 @@ async def test_the_scorer_is_told_about_hours_and_graduation_dates() -> None:
     assert "part_time" in strict.system
     assert "date_clash" in strict.system
     assert '"Graduates" in CANDIDATE is when they finish school' in strict.system
+
+
+async def test_work_after_graduation_is_never_a_date_clash() -> None:
+    llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
+    await score_fit(
+        llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="X"
+    )
+
+    system = llm.calls[0].system
+    assert "start after they graduate are never a clash" in system
+    assert "a window that starts after they graduate" not in system
+    # a missed graduation window or class year, or school-term work before graduation, still counts
+    assert (
+        "never a clash by themselves: an internship or co-op held after graduation is fine unless "
+        "the posting's graduation window or class year misses theirs" in system
+    )
+    assert "a term or start date outside summer that falls before they finish school" in system

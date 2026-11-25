@@ -33,11 +33,14 @@ reasons: the few facts that decided the score. red_flags: anything that would ma
 waste of time, such as required years of experience, an unpaid role or a location they can't \
 work from. Judge only from what the posting says; leave red_flags empty if none.
 
-part_time: true only if the posting says the role is part-time. date_clash: when the posting \
-names a graduation window, a class year or work dates that the candidate's graduation date can't \
-meet, say which in a few words (for example a window that starts after they graduate, or a term \
-outside summer that falls before they finish school); otherwise leave it empty. Judge both only \
-from the posting. "Graduates" in CANDIDATE is when they finish school.
+part_time: true only if the posting says the role is part-time. date_clash: only when the \
+posting rules out the candidate's graduation date, say which in a few words: a graduation window \
+or class year it misses (for example "graduating December 2027 to June 2028" for someone who \
+graduates earlier), or a term or start date outside summer that falls before they finish school. \
+Work dates that start after they graduate are never a clash by themselves: an internship or co-op \
+held after graduation is fine unless the posting's graduation window or class year misses theirs. \
+Otherwise leave it empty. Judge both only from the posting. "Graduates" in CANDIDATE is \
+when they finish school.
 
 How to read the candidate:
 - A skill they list is one they know well. One they used in a job counts for more, but never treat \

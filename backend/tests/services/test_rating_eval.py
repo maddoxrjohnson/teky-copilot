@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -6,8 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Job
 from teky.domain.enums import EntityType, RatingSource, RatingVerdict
-from teky.llm.fake import FakeLLM
+from teky.llm.fake import FakeLLM, LLMCall, Reply
 from teky.preferences import Preferences
+from teky.services import scoring
 from teky.services.events import record_event
 from teky.services.ratings import band_of, concordance, rating_eval, save_rating
 from teky.services.scoring import FitScore, score_fit
@@ -196,6 +198,77 @@ async def test_hours_and_date_caps_improve_rating_eval_in_every_band(db: AsyncSe
 
     before = await evaluate(raw)
     after = await evaluate(capped)
+
+    def summary(result) -> str:
+        bands = ", ".join(f"{row.band} n={row.n} agree={row.agree}" for row in result.bands)
+        return f"metric={result.metric:.3f}; {bands}"
+
+    print(f"ratings-eval before: {summary(before)}")
+    print(f"ratings-eval after:  {summary(after)}")
+    assert before.metric is not None
+    assert after.metric is not None
+    assert after.metric > before.metric
+    before_agree = {row.band: row.agree for row in before.bands}
+    for row in after.bands:
+        assert row.agree is not None
+        assert before_agree[row.band] is None or row.agree >= before_agree[row.band]
+
+
+# the date_clash rule as worded before post-graduation work stopped counting as a clash
+_OLD_DATE_RULE = (
+    "date_clash: when the posting names a graduation window, a class year or work dates that the "
+    "candidate's graduation date can't meet, say which in a few words (for example a window that "
+    "starts after they graduate, or a term outside summer that falls before they finish school); "
+    "otherwise leave it empty."
+)
+
+
+@pytest.mark.db
+async def test_no_clash_after_graduation_improves_rating_eval_in_every_band(
+    db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefs = Preferences(titles=["Software Engineer"], min_fit_score=0.6)
+
+    def reads_the_rule(call: LLMCall) -> FitScore:
+        if "never a clash" in call.system:
+            return FitScore(score=0.7)
+        return FitScore(score=0.7, date_clash="term starts after they graduate")
+
+    real_clash = FitScore(score=0.7, date_clash="fall term before they graduate")
+    # title, the scorer's reply, the verdict
+    rated: list[tuple[str, Reply, RatingVerdict]] = [
+        ("Summer Software Intern (after graduation)", reads_the_rule, YES),
+        ("Summer Platform Intern (after graduation)", reads_the_rule, YES),
+        ("Fall Co-op (before graduation)", real_clash, NO),
+        ("Platform Engineer", FitScore(score=0.9), YES),
+        ("Data Engineer", FitScore(score=0.45), MAYBE),
+        ("Sales Engineer", FitScore(score=0.4), NO),
+        ("Field Engineer", FitScore(score=0.2), YES),
+    ]
+    jobs: dict[str, Job] = {}
+    for title, _, verdict in rated:
+        jobs[title] = await make_job(db, title)
+        await _rate(db, jobs[title].id, verdict)
+
+    async def evaluate(system: str):
+        monkeypatch.setattr(scoring, "SYSTEM", system)
+        for title, reply, _ in rated:
+            fit = await score_fit(
+                FakeLLM({"FitScore": [reply]}),
+                "fast",
+                prefs=prefs,
+                candidate="",
+                job=jobs[title],
+                company="Initech",
+            )
+            jobs[title].fit_score = fit.score
+        await db.flush()
+        return await rating_eval(db, min_fit=prefs.min_fit_score)
+
+    current = scoring.SYSTEM
+    old = re.sub(r"date_clash:.*?leave it empty\.", _OLD_DATE_RULE, current, flags=re.DOTALL)
+    before = await evaluate(old)
+    after = await evaluate(current)
 
     def summary(result) -> str:
         bands = ", ".join(f"{row.band} n={row.n} agree={row.agree}" for row in result.bands)
