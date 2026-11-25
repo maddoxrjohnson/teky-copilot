@@ -8,7 +8,7 @@ makes the whole wizard one form to review.
 import asyncio
 import contextlib
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -113,10 +113,11 @@ _UPLOADED_NAME = '[data-automation-id="file-upload-item-name"]'
 _DATE_WRAPPER = "[data-automation-id=dateInputWrapper]"
 _DATE_PARTS = "input[data-automation-id^=dateSection][data-automation-id$=-input]"
 
-# On Review the same footer button submits, so Next is only clicked when it says it goes on.
 # The text extract_fields.js reads for a chosen pill.
 _CHIP_LABEL_JS = "c => c.getAttribute('data-automation-label') || c.textContent"
 _AND_SPLIT = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
+
+# On Review the same footer button submits, so Next is only clicked when it says it goes on.
 _CONTINUE_TEXT = re.compile(r"next|continue|save (?:and|&) continue", re.IGNORECASE)
 _SUBMIT_TEXT = re.compile(r"\bsubmit\b", re.IGNORECASE)
 _REVIEW_TITLE = re.compile(r"\breview\b", re.IGNORECASE)
@@ -660,11 +661,7 @@ class WorkdayAdapter(WorkdaySignIn):
             if (
                 isinstance(picks, list)
                 and len(picks) == 1
-                and (
-                    equal_option(picks, names)
-                    if names
-                    else _pick_place(picks, value, value.split(",", maxsplit=1)[0].strip())
-                )
+                and _pick_place(picks, value, value.split(",", maxsplit=1)[0].strip())
             ):
                 return clean(picks[0])
             raise
@@ -687,6 +684,8 @@ class WorkdayAdapter(WorkdaySignIn):
             if len(pills) == 1 and (kept := equal_option(pills, names)):
                 return kept
             await self._drop_pills(page, field, names)
+            if pills and (kept := equal_option(await self._pills(page, field), names)):
+                return kept
             names_all = list(dict.fromkeys([value, *names]))
             terms = list(dict.fromkeys([*names_all, *_search_starts(names_all)]))
             for turn, term in enumerate(terms):
@@ -695,8 +694,9 @@ class WorkdayAdapter(WorkdaySignIn):
                 try:
                     options = await self._suggestions(page, control, term)
                 except FillError:
-                    # No list opened: Enter may have taken a lone match as a pill.
-                    pass
+                    # No list opened: Enter may have taken a lone match as a pill. A popup that
+                    # opened late would cover the pill's x.
+                    await close_menus(page, self.settle_ms)
                 else:
                     texts = [clean(t) for t in await options.all_inner_texts()]
                     if not all(_NOTHING_FOUND.search(t) for t in texts):
@@ -717,10 +717,16 @@ class WorkdayAdapter(WorkdaySignIn):
                 await control.fill("")
             raise FillError(f"no row is named {value!r}")
         except Exception:
-            with contextlib.suppress(PlaywrightError, FillError):
-                await self._drop_pills(page, field, names)
-                await control.fill("")
-                await close_menus(page, self.settle_ms)
+            # Each step on its own, so one that fails doesn't leave a wrong school on the form.
+            steps: list[Callable[[], Awaitable[object]]] = [
+                lambda: close_menus(page, self.settle_ms),
+                lambda: self._drop_pills(page, field, names),
+                lambda: control.fill(""),
+                lambda: close_menus(page, self.settle_ms),
+            ]
+            for step in steps:
+                with contextlib.suppress(PlaywrightError, FillError):
+                    await step()
             raise
 
     async def _pills(self, page: Page, field: FormField) -> list[str]:
@@ -746,6 +752,8 @@ class WorkdayAdapter(WorkdaySignIn):
                 await charm.click()
             else:
                 await chip.focus()
+                if not await chip.evaluate("c => c.contains(document.activeElement)"):
+                    break
                 await page.keyboard.press("Delete")
             await asyncio.sleep(0.3)
             await self.pace()

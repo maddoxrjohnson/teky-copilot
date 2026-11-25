@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import re
 import time
@@ -1108,7 +1109,9 @@ async def test_workday_school_with_a_comma_the_search_takes_on_enter_counts_as_f
 # Workday's school search as one tenant's shows it: Enter opens a popup of the rows that contain the
 # typed text, or one "No Items." row; the popup ignores Escape and closes on a click outside it.
 # A pill's x removes it. With takeLone, a lone match becomes a pill on Enter and no popup opens.
-_SCHOOL_POPUP_JS = """({schools, takeLone, preloaded}) => {
+# With cover, an empty popup (still loading) then opens over the pill list. With bare, the preloaded
+# pills have no x and can't take focus.
+_SCHOOL_POPUP_JS = """({schools, takeLone, preloaded, cover, bare}) => {
   const input = document.querySelector("#education-30--school");
   const field = document.querySelector("[data-automation-id=formField-school]");
   const close = () => document.querySelector("[data-automation-id=activeListContainer]")
@@ -1122,20 +1125,25 @@ _SCHOOL_POPUP_JS = """({schools, takeLone, preloaded}) => {
     <div role="option" aria-label="${name}" data-automation-id="menuItem">
       <div data-automation-id="promptOption" data-automation-label="${name}">${name}</div>
     </div>`;
-  const take = (name) => {
+  window.__deletes = 0;
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Delete") window.__deletes += 1;
+  });
+  const take = (name, plain = false) => {
     const pill = document.createElement("div");
     pill.innerHTML = `
       <ul role="listbox" data-automation-id="selectedItemList" aria-label="items selected">
         <li role="presentation" data-automation-id="menuItem" data-automation-selected="true">
-          <div role="option" data-automation-id="selectedItem"
+          <div role="option" data-automation-id="selectedItem" ${plain ? "" : 'tabindex="-1"'}
                aria-label="${name}, press delete to clear value.">
-            <div data-automation-id="DELETE_charm" role="presentation" aria-hidden="true"
-                 style="display:inline-block;width:20px;height:20px;background:#999"></div>
+            ${plain ? "" : `<div data-automation-id="DELETE_charm" role="presentation"
+                 aria-hidden="true"
+                 style="display:inline-block;width:20px;height:20px;background:#999"></div>`}
             <p data-automation-id="promptOption" data-automation-label="${name}">${name}</p>
           </div>
         </li>
       </ul>`;
-    pill.querySelector("[data-automation-id=DELETE_charm]").addEventListener("click", () => {
+    pill.querySelector("[data-automation-id=DELETE_charm]")?.addEventListener("click", () => {
       pill.remove();
       count();
     });
@@ -1144,14 +1152,30 @@ _SCHOOL_POPUP_JS = """({schools, takeLone, preloaded}) => {
     close();
     count();
   };
-  if (preloaded) take(preloaded);
+  const covering = () => {
+    const list = field.querySelector("[data-automation-id=selectedItemList]");
+    if (!cover || !list) return;
+    const r = list.getBoundingClientRect();
+    const popup = document.createElement("div");
+    popup.setAttribute("data-behavior-click-outside-close", "topmost");
+    popup.setAttribute("data-popper-placement", "bottom");
+    popup.style.cssText = `position:absolute;z-index:10;background:#fff;left:${r.left + scrollX}px;
+      top:${r.top + scrollY}px;width:${r.width}px;height:${r.height}px`;
+    popup.innerHTML = `<div role="listbox" data-automation-id="activeListContainer"
+      aria-label="Options Expanded"></div>`;
+    document.body.append(popup);
+  };
+  for (const name of [preloaded].flat()) if (name) take(name, bare);
   input.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || !input.value) return;
     close();
     const typed = input.value.toLowerCase();
     const found = schools.filter((s) => s.toLowerCase().includes(typed));
     if (takeLone && found.length === 1) {
-      setTimeout(() => take(found[0]), 100);
+      setTimeout(() => {
+        take(found[0]);
+        covering();
+      }, 100);
       return;
     }
     const popup = document.createElement("div");
@@ -1180,13 +1204,38 @@ async def _fill_school_from_popup(
     answer: Answer,
     *,
     take_lone: bool = False,
-    preloaded: str | None = None,
+    preloaded: str | list[str] | None = None,
+    cover: bool = False,
+    bare: bool = False,
+    fail_search: pytest.MonkeyPatch | None = None,
 ) -> tuple[FieldFill, str, int]:
     await page.goto(ats.capture_pages("workday-school-lone-match")[0])
     adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=2_000)
     await page.evaluate(
-        _SCHOOL_POPUP_JS, {"schools": schools, "takeLone": take_lone, "preloaded": preloaded}
+        _SCHOOL_POPUP_JS,
+        {
+            "schools": schools,
+            "takeLone": take_lone,
+            "preloaded": preloaded,
+            "cover": cover,
+            "bare": bare,
+        },
     )
+    if fail_search is not None:
+        search = adapter._suggestions
+        calls = 0
+
+        # The second search is the one whose lone match Enter takes as a wrong pill.
+        async def broken(*args: object, **kwargs: object) -> object:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return await search(*args, **kwargs)  # type: ignore[arg-type]
+            with contextlib.suppress(FillError):
+                await search(*args, **kwargs)  # type: ignore[arg-type]
+            raise PlaywrightError("boom")
+
+        fail_search.setattr(adapter, "_suggestions", broken)
     fields = await adapter.fields(page)
     field = next(f for f in fields if f.key.endswith("#education-30--school"))
     report = await adapter.fill(
@@ -1287,6 +1336,71 @@ async def test_workday_school_with_the_exact_pill_already_there_keeps_it(
     )
     assert filled.ok, filled.error
     assert (filled.actual, await _pill_count(page)) == ([_FULL_NAME], 1)
+
+
+@pytest.mark.browser
+async def test_workday_school_two_pills_one_exact_keeps_it_without_searching(
+    page: Page, ats: MockATS
+) -> None:
+    filled, _, _ = await _fill_school_from_popup(
+        page,
+        ats,
+        [_FULL_NAME],
+        _school_answer(_FULL_NAME),
+        take_lone=True,
+        preloaded=["Ohio State University", _FULL_NAME],
+    )
+    assert filled.ok, filled.error
+    assert (filled.actual, await _pill_count(page)) == ([_FULL_NAME], 1)
+
+
+@pytest.mark.browser
+async def test_workday_school_popup_over_a_wrong_pill_is_closed_before_it_is_taken_off(
+    page: Page, ats: MockATS
+) -> None:
+    filled, shown, menus = await _fill_school_from_popup(
+        page,
+        ats,
+        ["Northfield College of Art"],
+        _school_answer(_FULL_NAME),
+        take_lone=True,
+        cover=True,
+    )
+    _school_refused(filled)
+    assert (shown, menus, await _pill_count(page)) == ("", 0, 0)
+
+
+@pytest.mark.browser
+async def test_workday_school_pill_that_cannot_take_focus_gets_no_delete_key(
+    page: Page, ats: MockATS
+) -> None:
+    filled, _, _ = await _fill_school_from_popup(
+        page,
+        ats,
+        [_FULL_NAME],
+        _school_answer(_FULL_NAME),
+        preloaded="Ohio State University",
+        bare=True,
+    )
+    assert not filled.ok
+    assert "could not be taken off" in (filled.error or "")
+    assert await page.evaluate("window.__deletes") == 0
+
+
+@pytest.mark.browser
+async def test_workday_school_error_mid_search_takes_the_wrong_pill_off(
+    page: Page, ats: MockATS, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    filled, shown, menus = await _fill_school_from_popup(
+        page,
+        ats,
+        ["Northfield College of Art"],
+        _school_answer(_FULL_NAME),
+        take_lone=True,
+        fail_search=monkeypatch,
+    )
+    assert not filled.ok
+    assert (shown, menus, await _pill_count(page)) == ("", 0, 0)
 
 
 _SCHOOL_SEARCH_JS = """rows => {
