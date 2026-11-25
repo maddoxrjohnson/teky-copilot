@@ -1213,6 +1213,30 @@ def test_taken_alias_is_saved_as_shown() -> None:
     assert _taken(answer, "Lakemont Institute of Technology") is answer
 
 
+def test_taken_alias_with_an_ampersand_is_saved_as_shown() -> None:
+    answer = Answer(
+        field_key="k",
+        value="Northfield A M University",
+        aliases=["Northfield A and M University"],
+        exact_name=True,
+        source="profile",
+        confidence=0.9,
+    )
+    taken = _taken(answer, "Northfield A&M University")
+    assert taken.value == "Northfield A&M University"
+    assert "the list names" in taken.rationale
+
+    joined = answer.model_copy(
+        update={"value": "Northfield A&M University", "aliases": ["Northfield A M University"]}
+    )
+    assert _taken(joined, "Northfield A and M University") is joined
+
+    worded = joined.model_copy(update={"aliases": ["Northfield A and M University"]})
+    renamed = _taken(worded, "Northfield A and M University")
+    assert renamed.value == "Northfield A and M University"
+    assert "the list names" in renamed.rationale
+
+
 @pytest.mark.parametrize(
     ("saved", "went", "value"),
     [

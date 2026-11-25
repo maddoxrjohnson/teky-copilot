@@ -383,7 +383,8 @@ def _as_taken(answers: Sequence[Answer], report: FillReport) -> list[Answer]:
 
 def _renamed(value: str, went: str, aliases: Sequence[str]) -> str:
     """Why the list's own spelling stands for the saved value, or nothing where it doesn't."""
-    if norm(went) == norm(value):
+    # equal_option takes '&' for 'and'; a search box may not, so keep the page's spelling.
+    if norm(went) == norm(value) and equal_option([went], [value]) is not None:
         return ""
     if equal_option([went], aliases) is not None:
         return f"the list names {value!r} as {went!r}"

@@ -1351,6 +1351,25 @@ async def test_a_search_box_takes_a_school_only_by_its_exact_name(page: Page) ->
 
 
 @pytest.mark.browser
+async def test_a_search_box_saying_no_results_leaves_a_school_unfilled(page: Page) -> None:
+    school = Answer(
+        field_key="#school",
+        value="Northfield State University",
+        source="profile",
+        confidence=0.95,
+        exact_name=True,
+    )
+    filled, shown, menus = await _fill_school_search_box(page, ["No results"], school)
+    assert not filled.ok
+    assert (shown, menus) == ("", 0)
+
+    named = school.model_copy(update={"aliases": ["Northfield State"]})
+    filled, shown, menus = await _fill_school_search_box(page, ["No results"], named)
+    assert not filled.ok
+    assert (shown, menus) == ("", 0)
+
+
+@pytest.mark.browser
 @pytest.mark.parametrize(
     ("status", "blockers"),
     [

@@ -853,7 +853,7 @@ class GenericAdapter:
             raise missed
         if choice is None:
             await close_menus(page, self.settle_ms)
-            if names and any(not _NOTHING_FOUND.search(t) for t in texts):
+            if names:
                 await control.fill("")
                 raise FillError(f"no row is named {value!r}")
             # CVS's school search can say "No Items." and take the school on Enter all the same;
