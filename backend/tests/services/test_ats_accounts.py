@@ -237,6 +237,61 @@ async def test_only_one_reset_a_day_is_claimed_however_many_runs_ask(
 
 
 @pytest.mark.db
+async def test_claim_resend_once_a_day(db: AsyncSession, cipher: TokenCipher) -> None:
+    sessions = async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+    store = AccountStore(sessions, cipher, "jordan@example.com")
+    tenant = "initech.wd5.myworkdayjobs.com"
+    await store.login(tenant)
+    assert (await store.login(tenant)).verify_resent_at is None
+    assert await store.resend_asked(tenant)
+    assert not await store.resend_asked(tenant)
+    assert (await store.login(tenant)).verify_resent_at is not None
+    account = await db.scalar(select(AtsAccount))
+    assert account is not None
+    account.verify_resent_at = datetime.now(UTC) - timedelta(hours=25)
+    await db.flush()
+    assert await store.resend_asked(tenant)
+    # A reset's day is its own.
+    assert (await store.login(tenant)).password_reset_at is None
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("same_password", [True, False])
+async def test_sync_keeps_the_later_verify_resent_at(
+    db: AsyncSession, cipher: TokenCipher, same_password: bool
+) -> None:
+    tenant = "initech.wd5.myworkdayjobs.com"
+    held = await get_or_create(db, cipher, tenant, email="jordan@example.com")
+    mine = datetime.now(UTC) - timedelta(hours=5)
+    held.verify_resent_at = mine
+    await db.flush()
+    password = cipher.decrypt(held.encrypted_password) if same_password else "Other-install-1"
+
+    async def sync(resent: datetime | None) -> AtsAccount:
+        _, account = await sync_account(
+            db,
+            cipher,
+            tenant=tenant,
+            provider=AtsProvider.WORKDAY,
+            email="jordan@example.com",
+            password=password,
+            verified_at=None,
+            last_used_at=None,
+            verify_resent_at=resent,
+        )
+        return account
+
+    # Older, or nothing: the held one stands. Newer: it counts toward the day's one click,
+    # whether or not the other install's password is the one kept.
+    assert (await sync(mine - timedelta(hours=3))).verify_resent_at == mine
+    assert (await sync(None)).verify_resent_at == mine
+    later = mine + timedelta(hours=2)
+    assert (await sync(later)).verify_resent_at == later
+
+
+@pytest.mark.db
 async def test_a_rejected_new_password_puts_the_old_one_back(
     db: AsyncSession, cipher: TokenCipher
 ) -> None:

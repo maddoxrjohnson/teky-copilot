@@ -215,6 +215,27 @@ async def test_push_sends_an_account_whose_link_was_opened_since(
     assert sent["verified_at"] is None
 
 
+async def test_push_carries_verify_resent_at(
+    committed: async_sessionmaker[AsyncSession], harness: Settings, hosted: Hosted
+) -> None:
+    old = NOW - timedelta(days=5)
+    await local(committed, harness, "resent-later", "pw1", created=old)
+    await local(committed, harness, "untouched", "pw2", created=old)
+    await sync(committed, harness, hosted, pulling=False)
+    hosted.posted.clear()
+
+    resent = datetime.now(UTC)
+    async with committed() as session, session.begin():
+        row = await session.scalar(select(AtsAccount).where(AtsAccount.tenant == "resent-later"))
+        assert row is not None
+        row.verify_resent_at = resent
+    await sync(committed, harness, hosted, pulling=False)
+
+    [sent] = hosted.posted
+    assert sent["tenant"] == "resent-later"
+    assert datetime.fromisoformat(sent["verify_resent_at"]) == resent
+
+
 async def test_a_push_conflict_is_kept_until_the_next_push(
     committed: async_sessionmaker[AsyncSession], harness: Settings, hosted: Hosted
 ) -> None:

@@ -1,6 +1,6 @@
 WORKDAY_ACCOUNT = "workday requires an account"
 VERIFY_EMAIL = "workday wants the account's email address confirmed first"
-# Teky never presses Resend itself; the stop says where the person does.
+# Where Teky can't or may not press Resend itself, the stop says where the person does.
 VERIFY_EMAIL_HELP = (
     "sign in on the company's Workday site with Teky's password for it (Settings, "
     "Accounts Teky created, Show password), click 'Resend Account Verification', "
@@ -12,6 +12,8 @@ VERIFY_EMAIL_SENT_HELP = (
     "Workday emailed the account's address a link to confirm it, which Teky didn't find "
     "yet; open that email's link yourself (check spam), then re-prepare"
 )
+
+
 SIGN_IN_FAILED = "workday wouldn't sign in with the account Teky made for it"
 # Where a person finds the password Teky keeps for a site, the one a reset sets included.
 _SAVED = "Settings, Accounts Teky created"
@@ -28,6 +30,21 @@ def reset_recent(site: str) -> str:
     return (
         f"(Teky asked {site} for a password reset in the last day already, and asks once a day "
         "at most; re-prepare tomorrow, or sign in there yourself)"
+    )
+
+
+def resend_waiting(site: str) -> str:
+    return (
+        f"Teky asked {site} for a new confirmation link and it hasn't come yet; it asks once a "
+        f"day at most, so re-prepare tomorrow, or sign in there yourself ({_SAVED}, Show "
+        "password), click 'Resend Account Verification', confirm the new email, then re-prepare"
+    )
+
+
+def resend_recent(site: str) -> str:
+    return (
+        f"(Teky asked {site} for a new confirmation link in the last day already, and asks "
+        "once a day at most; re-prepare tomorrow, or do it yourself as above)"
     )
 
 

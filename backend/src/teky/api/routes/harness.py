@@ -48,6 +48,7 @@ async def get_accounts(
                 last_used_at=a.last_used_at,
                 created_at=a.created_at,
                 password_reset_at=a.password_reset_at,
+                verify_resent_at=a.verify_resent_at,
             )
             for a in await list_accounts(session)
         ]

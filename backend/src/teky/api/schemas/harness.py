@@ -18,6 +18,7 @@ class HarnessAccountIn(BaseModel):
     # When the harness made it: the cutoff for its confirmation email.
     created_at: AwareDatetime | None = None
     password_reset_at: AwareDatetime | None = None
+    verify_resent_at: AwareDatetime | None = None
 
 
 class HarnessAccountState(ORMModel):
@@ -29,6 +30,7 @@ class HarnessAccountState(ORMModel):
     last_used_at: datetime | None
     created_at: datetime
     password_reset_at: datetime | None = None
+    verify_resent_at: datetime | None = None
 
 
 class HarnessAccountOut(HarnessAccountState):

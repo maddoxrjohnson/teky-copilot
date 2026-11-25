@@ -108,6 +108,12 @@ class WorkdayTenant:
     link_ttl: timedelta | None = None
     # How many times an emailed link's page asked whether it is good.
     verify_calls: int = 0
+    # Clicks on Resend Account Verification that reached the tenant, one per call.
+    resend_calls: int = 0
+    # Resend Account Verification shows a CAPTCHA instead of sending anything.
+    resend_captcha: bool = False
+    # What Resend Account Verification answers instead of sending, as an error.
+    resend_error: str | None = None
     # The emails "Forgot your password?" was asked for, in order.
     resets: list[str] = field(default_factory=list)
     # The forgot-password form wants a CAPTCHA solved.
@@ -166,6 +172,7 @@ class WorkdayTenant:
                 "own_sign_in_page": self.own_sign_in_page,
                 "forgot_captcha": self.forgot_captcha,
                 "forgot_silent": self.forgot_silent,
+                "resend_captcha": self.resend_captcha,
                 "quiet_exists": self.quiet_exists,
                 "slow_step": self.slow_step,
                 "late_questions": self.late_questions,
@@ -193,6 +200,7 @@ class WorkdayTenant:
             "signin": self._sign_in,
             "verify": self._verify,
             "forgot": self._forgot,
+            "resend": self._resend,
             "newpassword": self._new_password,
         }
         if route in open_routes:
@@ -234,6 +242,24 @@ class WorkdayTenant:
         self.accounts[email]["verified"] = True
         return 200, {"ok": True}
 
+    def _resend(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        self.resend_calls += 1
+        if self.resend_error:
+            return 400, {"error": self.resend_error}
+        email = body.get("email", "")
+        account = self.accounts.get(email)
+        if account is not None and not account["verified"]:
+            self._mint_activation(email)
+        # Like Workday, the same answer whether or not the email has an account.
+        return 200, {"sent": True}
+
+    def _mint_activation(self, email: str) -> None:
+        token = secrets.token_urlsafe(12)
+        self._tokens[token] = email
+        self.mail.append((email, f"/workday/acme/activate/{token}"))
+        self.mail_sent.append(datetime.now(UTC))
+        self._token_sent[token] = self.mail_sent[-1]
+
     def _forgot(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         email = body.get("email", "")
         self.resets.append(email)
@@ -269,11 +295,7 @@ class WorkdayTenant:
         }
         self.created.append(email)
         if self.verify:
-            token = secrets.token_urlsafe(12)
-            self._tokens[token] = email
-            self.mail.append((email, f"/workday/acme/activate/{token}"))
-            self.mail_sent.append(datetime.now(UTC))
-            self._token_sent[token] = self.mail_sent[-1]
+            self._mint_activation(email)
             return 200, {"verify": True}
         return 200, {"ok": True}
 

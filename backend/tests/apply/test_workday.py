@@ -26,6 +26,8 @@ from teky.apply.adapters.workday_account import (
     SIGN_IN_FAILED,
     VERIFY_EMAIL,
     VERIFY_EMAIL_SENT_HELP,
+    resend_recent,
+    resend_waiting,
     reset_failed,
     reset_recent,
     reset_stopped,
@@ -58,6 +60,8 @@ pytestmark = [pytest.mark.browser, pytest.mark.db]
 
 POSTING = "workday/acme/job/Columbus-OH/Software-Engineer_R123"
 EMAIL = "jordan.rivera@example.com"
+# The mock tenant's host, which is what accounts are kept under.
+SITE = "127.0.0.1"
 # What the stand-in model says to the questions the profile and answer bank leave open.
 DRAFTS = {
     "Phone Device Type": "Mobile",
@@ -922,6 +926,34 @@ async def _account(tenant: Tenant) -> AtsAccount:
     return account
 
 
+async def _resent_recently(tenant: Tenant) -> None:
+    """Teky asked Workday for a new link an hour ago, so it leaves the next one to the person."""
+    async with tenant.sessions() as session, session.begin():
+        account = await get_or_create(session, tenant.store.cipher, SITE, email=EMAIL)
+        account.verify_resent_at = datetime.now(UTC) - timedelta(hours=1)
+
+
+async def _old_unverified_account(
+    tenant: Tenant, *, resent_at: datetime | None = None, reset_at: datetime | None = None
+) -> None:
+    """An account Teky made 8 days ago that Workday still has unverified, its one mail long
+    expired."""
+    workday = tenant.ats.workday
+    workday.quiet_exists = True
+    workday.link_ttl = timedelta(days=1)
+    async with tenant.sessions() as session, session.begin():
+        row = await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
+        row.created_at = datetime.now(UTC) - timedelta(days=8)
+        row.verify_resent_at = resent_at
+        row.password_reset_at = reset_at
+        password = tenant.store.cipher.decrypt(row.encrypted_password)
+    workday.accounts[EMAIL] = {"password": password, "verified": False}
+    workday._tokens["old"] = EMAIL
+    workday._token_sent["old"] = datetime.now(UTC) - timedelta(days=8)
+    workday.mail.append((EMAIL, "/workday/acme/activate/old"))
+    workday.mail_sent.append(workday._token_sent["old"])
+
+
 async def test_an_expired_emailed_link_is_not_taken_as_verified(tenant: Tenant) -> None:
     tenant.ats.workday.expire_links = True
     await tenant.prepare()
@@ -971,6 +1003,7 @@ async def test_a_new_account_email_missed_by_the_wait_is_never_read_on_a_later_r
     assert "wait" not in VERIFY_EMAIL_SENT_HELP
 
     monkeypatch.undo()
+    await _resent_recently(tenant)
     await tenant.prepare()
 
     assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
@@ -1023,6 +1056,7 @@ async def test_a_later_run_after_an_opened_link_signs_in_without_creating_again(
     tenant: Tenant,
 ) -> None:
     tenant.ats.workday.expire_links = True
+    await _resent_recently(tenant)
     await tenant.prepare()
     opened = (await _account(tenant)).link_opened_at
     assert opened is not None
@@ -1049,6 +1083,8 @@ async def test_an_old_unverified_account_never_opens_its_old_email(
     async with tenant.sessions() as session, session.begin():
         row = await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
         row.created_at = datetime.now(UTC) - timedelta(days=8)
+        # Asked an hour ago, so Teky leaves it to the person this time.
+        row.verify_resent_at = datetime.now(UTC) - timedelta(hours=1)
         password = tenant.store.cipher.decrypt(row.encrypted_password)
     workday.accounts[EMAIL] = {"password": password, "verified": False}
     workday._tokens["old"] = EMAIL
@@ -1063,10 +1099,117 @@ async def test_an_old_unverified_account_never_opens_its_old_email(
     assert reason.startswith(VERIFY_EMAIL), reason
     assert "Resend Account Verification" in reason
     assert workday.verify_calls == 0
+    assert workday.resend_calls == 0
     assert tenant.checked == []
     account = await _account(tenant)
     assert account.link_opened_at is None
     assert account.verified_at is None
+
+
+async def test_an_old_unverified_account_asks_workday_to_resend_and_opens_only_the_new_link(
+    tenant: Tenant,
+) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    before = datetime.now(UTC)
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert workday.resend_calls == 1
+    # The mail from 8 days ago is never opened; the one the click sent is.
+    assert "old" in workday._tokens
+    assert workday.verify_calls == 1
+    assert tenant.checked
+    assert all(since >= before for _, since in tenant.checked)
+    account = await _account(tenant)
+    assert account.verify_resent_at is not None
+    assert account.verify_resent_at >= before
+    assert account.verified_at is not None
+    assert account.last_used_at is not None
+
+
+async def test_a_resend_in_the_last_day_is_not_asked_again(tenant: Tenant) -> None:
+    await _old_unverified_account(tenant, resent_at=datetime.now(UTC) - timedelta(hours=2))
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    reason = tenant.app.failure_reason or ""
+    assert reason.startswith(VERIFY_EMAIL), reason
+    assert resend_recent(SITE) in reason
+    assert tenant.ats.workday.resend_calls == 0
+    assert tenant.checked == []
+
+
+async def test_a_resend_from_over_a_day_ago_is_asked_again(tenant: Tenant) -> None:
+    await _old_unverified_account(tenant, resent_at=datetime.now(UTC) - timedelta(hours=25))
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert tenant.ats.workday.resend_calls == 1
+
+
+async def test_resend_stops_on_a_captcha(tenant: Tenant) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    workday.resend_captcha = True
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert workday.verify_calls == 0
+    assert "old" in workday._tokens
+    assert workday.resend_calls == 0
+    assert tenant.checked == []
+    # The click that showed it was Teky's day's one.
+    assert (await _account(tenant)).verify_resent_at is not None
+
+
+async def test_resend_is_never_asked_where_teky_reset_the_password(tenant: Tenant) -> None:
+    await _old_unverified_account(tenant, reset_at=datetime.now(UTC) - timedelta(days=3))
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert (tenant.app.failure_reason or "").startswith(VERIFY_EMAIL)
+    assert tenant.ats.workday.resend_calls == 0
+    assert (await _account(tenant)).verify_resent_at is None
+
+
+async def test_a_resend_whose_mail_never_comes_says_teky_asked_for_one(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def nothing_yet(tenant_name: str, since: datetime, *, reset: bool = False) -> None:
+        return None
+
+    await _old_unverified_account(tenant)
+    monkeypatch.setattr(tenant, "inbox", nothing_yet)
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    reason = tenant.app.failure_reason or ""
+    assert reason.startswith(VERIFY_EMAIL), reason
+    assert resend_waiting(SITE) in reason
+    assert tenant.ats.workday.resend_calls == 1
+    assert tenant.ats.workday.verify_calls == 0
+
+
+async def test_a_resend_workday_answers_with_an_error_is_said_so(tenant: Tenant) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    workday.resend_error = "Too many requests. Try again later."
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    reason = tenant.app.failure_reason or ""
+    assert reason.startswith(VERIFY_EMAIL), reason
+    assert "Workday answered: Too many requests" in reason
+    assert workday.verify_calls == 0
+    assert tenant.checked == []
 
 
 async def test_an_old_unverified_account_on_workdays_own_sign_in_page_says_to_resend(
@@ -1081,6 +1224,7 @@ async def test_an_old_unverified_account_on_workdays_own_sign_in_page_says_to_re
     async with tenant.sessions() as session, session.begin():
         row = await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
         row.created_at = datetime.now(UTC) - timedelta(days=8)
+        row.verify_resent_at = datetime.now(UTC) - timedelta(hours=1)
         password = tenant.store.cipher.decrypt(row.encrypted_password)
     workday.accounts[EMAIL] = {"password": password, "verified": False}
     workday._tokens["old"] = EMAIL
@@ -1106,6 +1250,7 @@ async def test_an_old_unverified_account_on_workdays_own_sign_in_page_says_to_re
 
 async def test_a_spent_emailed_link_is_not_opened_twice(tenant: Tenant) -> None:
     tenant.ats.workday.expire_links = True
+    await _resent_recently(tenant)
     await tenant.prepare()
     [first] = tenant.ats.workday.mail
     verifies = tenant.ats.workday.verify_calls

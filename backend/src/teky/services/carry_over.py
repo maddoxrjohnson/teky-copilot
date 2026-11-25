@@ -106,6 +106,7 @@ ACCOUNT_COLUMNS = (
     "last_used_at",
     "created_at",
     "password_reset_at",
+    "verify_resent_at",
     "reset_failed_at",
 )
 
@@ -343,6 +344,7 @@ class Account:
     label: str
     link_opened_at: datetime | None = None
     password_reset_at: datetime | None = None
+    verify_resent_at: datetime | None = None
     reset_failed_at: datetime | None = None
 
 
@@ -876,10 +878,13 @@ def _merge_accounts(accounts: Sequence[list[Account]], report: Report) -> list[A
                 ),
                 created_at=_earliest(a.created_at for a in same),
                 label=kept.label,
-                # Any install's ask counts toward the day's one reset; a failed one only
-                # stops the password it was about.
+                # Any install's ask counts toward the day's one reset (or Resend); a failed
+                # one only stops the password it was about.
                 password_reset_at=max(
                     (a.password_reset_at for a in held if a.password_reset_at), default=None
+                ),
+                verify_resent_at=max(
+                    (a.verify_resent_at for a in held if a.verify_resent_at), default=None
                 ),
                 reset_failed_at=max(
                     (a.reset_failed_at for a in same if a.reset_failed_at), default=None
@@ -1022,6 +1027,7 @@ async def apply_plan(
                 last_used_at=account.last_used_at,
                 created_at=account.created_at,
                 password_reset_at=account.password_reset_at,
+                verify_resent_at=account.verify_resent_at,
                 reset_failed_at=account.reset_failed_at,
             )
         )

@@ -170,8 +170,10 @@
       const app = document.getElementById("app");
       const job = location.pathname.replace(/\/apply(\/.*)?$/, "");
       const state = { config: {}, email: null, step: 0, auth: "chooser", notice: null, errors: [],
-        values: {}, entries: {}, fetched: {} };
+        // The sign-in's "verify your account" answer, with Resend Account Verification under it.
+        resend: false, resendCaptcha: false, sent: null, values: {}, entries: {}, fetched: {} };
       let counter = 0;
+      const VERIFY_FIRST = "Verify your account before you sign in or request a verification email.";
       const nextId = () => `input-${++counter}`;
       const randomId = () =>
         [...Array(3)].map(() => "abcdefghijklmnopqrstuvwxyz"[Math.floor(Math.random() * 26)]).join("") +
@@ -410,6 +412,41 @@
         return `<div role="alert"><h3>Errors Found</h3><div data-automation-id="errorHeading"><ol>${items}</ol></div></div>${alerts}`;
       }
 
+      // Drawn from the real sign-in capture: the error, a line about spam, then the Resend button
+      // above the form. Where the real page goes after a click has not been captured.
+      function resendBlock() {
+        if (!state.resend) return "";
+        return `${errorList()}
+            <div>Still can't sign in? Be sure to check your spam folder, your account may need verification</div>
+            <button type="button" data-automation-id="resendAccountVerificationLink">Resend Account Verification</button>
+            ${state.resendCaptcha ? `<div class="h-captcha" data-sitekey="test">hCaptcha: I am human</div>` : ""}`;
+      }
+
+      function sentAlert() {
+        return state.sent ? `<p data-automation-id="alertMessage" role="alert">${esc(state.sent)}</p>` : "";
+      }
+
+      function wireResend(root, redraw) {
+        const button = root.querySelector("[data-automation-id=resendAccountVerificationLink]");
+        if (!button) return;
+        button.addEventListener("click", async () => {
+          if (state.config.resend_captcha) {
+            state.resendCaptcha = true;
+            return redraw();
+          }
+          const email = root.querySelector("[data-automation-id=email]").value;
+          const answer = await api("resend", { email });
+          if (answer.error) {
+            state.errors = [answer.error];
+          } else {
+            state.errors = [];
+            state.resend = false;
+            state.sent = "An email has been sent to you. Please verify your account.";
+          }
+          redraw();
+        });
+      }
+
       function renderAuth(step) {
         const creating = state.auth === "create";
         if (state.auth === "chooser") {
@@ -440,6 +477,8 @@
           <div data-automation-id="signInContent">
             <h3 id="authViewTitle">${creating ? "Create Account" : "Sign In"}</h3>
             ${state.notice ? `<div data-automation-id="verifyNotice"><p>${esc(state.notice)}</p></div>` : ""}
+            ${sentAlert()}
+            ${resendBlock()}
             ${creating ? `<div data-automation-id="passwordRulesList"><p>Password Requirements:</p><ul><li>An uppercase character</li><li>A minimum of 8 characters</li><li>A numeric character</li><li>A lowercase character</li><li>A special character</li></ul></div>` : ""}
             <form data-automation-id="signInFormo">
               ${field("email", emailId, "Email Address", "text", "email")}
@@ -450,7 +489,7 @@
                 <div data-automation-id="formField-"><input id="${termsId}" type="checkbox" data-automation-id="createAccountCheckbox"><label for="${termsId}">I Agree</label></div>
                 <div data-automation-id="formField-jobAlerts"><input id="${alertsId}" type="checkbox" data-automation-id="jobAlertsCheckbox"><label for="${alertsId}">Email me about new jobs</label></div>
                 ${state.config.captcha ? `<div class="h-captcha" data-sitekey="test">hCaptcha: I am human</div>` : ""}` : ""}
-              ${errorList()}
+              ${state.resend ? "" : errorList()}
               <div data-automation-id="noCaptchaWrapper">
                 <div aria-label="${creating ? "Create Account" : "Submit"}" role="button" tabindex="0" data-automation-id="click_filter"></div>
                 <button type="submit" data-automation-id="${creating ? "createAccountSubmitButton" : "signInSubmitButton"}" tabindex="-2" aria-hidden="true">${creating ? "Create Account" : "Sign In"}</button>
@@ -463,10 +502,13 @@
           </div>
           <div><label for="${honeypotId}">Enter website. This input is for robots only, do not enter if you're human.</label>
             <input data-automation-id="beecatcher" id="${honeypotId}" name="website" type="text"></div>`;
+        wireResend(step, renderFlow);
         step.querySelector("[data-automation-id=forgotPasswordLink]").addEventListener("click", () => {
           state.auth = "forgot";
           state.errors = [];
           state.notice = null;
+          state.resend = false;
+          state.sent = null;
           renderFlow();
         });
         const switcher = step.querySelector("[data-automation-id=signInLink], [data-automation-id=createAccountLink]");
@@ -551,23 +593,32 @@
           <div data-automation-id="signInContent">
             <h3>Sign In</h3>
             ${state.notice ? `<div data-automation-id="verifyNotice"><p>${esc(state.notice)}</p></div>` : ""}
+            ${sentAlert()}
+            ${resendBlock()}
             <form>
               <label for="own-email">Email Address</label><input id="own-email" type="text" data-automation-id="email">
               <label for="own-password">Password</label><input id="own-password" type="password" data-automation-id="password">
-              ${errorList()}
+              ${state.resend ? "" : errorList()}
               <div data-automation-id="noCaptchaWrapper">
                 <div aria-label="Submit" role="button" tabindex="0" data-automation-id="click_filter"></div>
                 <button type="submit" data-automation-id="signInSubmitButton" tabindex="-2" aria-hidden="true">Sign In</button>
               </div>
             </form>
           </div>`;
+        wireResend(box, () => renderOwnSignIn(true, true));
         const send = async (event) => {
           event.preventDefault();
           const read = (aid) => box.querySelector(`[data-automation-id=${aid}]`).value;
           const email = read("email");
           const answer = await api("signin", { email, password: read("password") });
           state.errors = answer.error ? [answer.error] : [];
-          if (answer.verify) state.notice = "Verify your account before you sign in.";
+          state.resend = !!answer.verify;
+          state.resendCaptcha = false;
+          state.sent = null;
+          if (answer.verify) {
+            state.errors = [VERIFY_FIRST];
+            state.notice = null;
+          }
           if (answer.error || answer.verify) return renderOwnSignIn(true, true);
           sessionStorage.setItem("signedIn", email);
           app.innerHTML = `<div data-automation-id="candidateHome"><h2>Welcome back</h2><p>Find your next job.</p></div>`;
@@ -584,6 +635,17 @@
       async function signIn(route, body) {
         const answer = await api(route, body);
         state.errors = [];
+        state.resend = false;
+        state.resendCaptcha = false;
+        state.sent = null;
+        if (route === "signin" && answer.verify) {
+          // A sign-in on an account still to be confirmed: the real page's error and Resend.
+          state.auth = "signin";
+          state.notice = null;
+          state.errors = [VERIFY_FIRST];
+          state.resend = true;
+          return renderFlow();
+        }
         if (route === "create" && state.config.own_sign_in_page && !answer.error) {
           // CVS sends a new account to its own sign-in page, out of the application.
           if (answer.verify) state.notice = "Verify your account. We sent a verification email. Click the link in it to verify your account, then sign in.";

@@ -21,6 +21,8 @@ from teky.apply.adapters.workday_account import (
     VERIFY_EMAIL,
     VERIFY_EMAIL_HELP,
     VERIFY_EMAIL_SENT_HELP,
+    resend_recent,
+    resend_waiting,
     reset_failed,
     reset_recent,
     reset_stopped,
@@ -48,6 +50,8 @@ _AUTH_SUBMIT = (
 _CREATE_BUTTON = f'{_AUTH} [data-automation-id="createAccountSubmitButton"]'
 _SIGN_IN_BUTTON = f'{_AUTH} [data-automation-id="signInSubmitButton"]'
 _FORGOT_LINK = '[data-automation-id="forgotPasswordLink"]:visible'
+# Under the "Verify your account" error on the sign-in page.
+_RESEND = f'{_AUTH} [data-automation-id="resendAccountVerificationLink"]:visible'
 # The page an emailed reset link opens: a new password, typed twice.
 _NEW_PASSWORDS = 'input[type="password"]:visible'
 _CODE_BOX = (
@@ -108,6 +112,10 @@ SIGN_IN_FORM = "sign in"
 RESET_SENT = "reset"
 # Teky asks a tenant to reset the password at most this often, however many runs refuse.
 RESET_EVERY = timedelta(days=1)
+# Likewise for clicking Resend Account Verification.
+RESEND_EVERY = timedelta(days=1)
+# Clicked Resend Account Verification; the mail it sends is waited for.
+RESEND_SENT = "resent"
 # Long enough for a page between two others, which can show a spinner for seconds.
 _GONE_S = 8.0
 _FORM_S = 2.0
@@ -127,6 +135,7 @@ class Login:
     created_at: datetime
     link_opened_at: datetime | None = None
     password_reset_at: datetime | None = None
+    verify_resent_at: datetime | None = None
     # Set when a reset didn't get Teky signed in; nothing is tried on the tenant until cleared.
     reset_failed_at: datetime | None = None
 
@@ -144,6 +153,10 @@ class Accounts(Protocol):
         """Claims the tenant's one reset of the day; False when it's already taken."""
         ...
 
+    async def resend_asked(self, tenant: str) -> bool:
+        """Claims the tenant's one Resend click of the day; False when it's already taken."""
+        ...
+
     async def new_password(self, tenant: str) -> str:
         """Makes, keeps and returns the password a reset sets, before Workday is sent it."""
         ...
@@ -156,6 +169,11 @@ class Accounts(Protocol):
 def _may_reset(login: Login) -> bool:
     asked = login.password_reset_at
     return asked is None or datetime.now(UTC) - asked >= RESET_EVERY
+
+
+def _may_resend(login: Login) -> bool:
+    asked = login.verify_resent_at
+    return asked is None or datetime.now(UTC) - asked >= RESEND_EVERY
 
 
 def tenant_key(url: str) -> str:
@@ -237,19 +255,76 @@ class WorkdaySignIn(GenericAdapter):
         if state == "in":
             await self.accounts.used(login.tenant)
         elif state == "verify":
-            self._wait_for_link(login, mailed, sent=sent)
+            if mailed is None:
+                state = await self._resend(page, login)
+            else:
+                self._wait_for_link(login, mailed, sent=sent)
         elif state not in ("captcha", RESET_SENT):
             self._problem = f"{SIGN_IN_FAILED}: {state}"
         log.info("apply.workday_sign_in", tenant=login.tenant, state=state.split(":")[0])
 
-    def _wait_for_link(self, login: Login, mailed: datetime | None, *, sent: bool) -> None:
-        if mailed is None:
-            # Nothing Teky clicked this run made Workday send a link, and the one from when
-            # the account was made has expired by now: the person asks for a new one.
-            self._problem = f"{VERIFY_EMAIL}: {VERIFY_EMAIL_HELP}"
-            return
+    def _wait_for_link(self, login: Login, mailed: datetime, *, sent: bool) -> None:
         self._waiting = EmailCheck(tenant=login.tenant, since=mailed)
         self._no_mail_help = VERIFY_EMAIL_SENT_HELP if sent else VERIFY_EMAIL_HELP
+
+    async def _resend(self, page: Page, login: Login) -> str:
+        """Workday's "Resend Account Verification" for an account Teky made, asked once a day.
+        Nothing Teky clicked this run made Workday send a link, and the one from when the
+        account was made has expired by now. Only mail from after the click is read."""
+        assert self.accounts is not None
+        if (stop := await self._resend_stop(page, login)) is not None:
+            self._problem = f"{VERIFY_EMAIL}: {VERIFY_EMAIL_HELP}{stop}"
+            return "verify"
+        if (await read_signals(page)).captcha:
+            return "captcha"
+        box = page.locator(_EMAIL).first
+        if not await box.input_value():
+            await self._type(page, _EMAIL, login.email)
+        await self.pace()
+        # Claimed before the click, so a run that dies after it still counts as the day's.
+        if not await self.accounts.resend_asked(login.tenant):
+            self._problem = f"{VERIFY_EMAIL}: {VERIFY_EMAIL_HELP} {resend_recent(login.tenant)}"
+            return "verify"
+        before = {clean(t) for t in await page.locator(_ERRORS).all_inner_texts()}
+        clicked_at = datetime.now(UTC)
+        await page.locator(_RESEND).first.click()
+        answer = NO_ANSWER
+        async for _ in until(self.page_timeout_ms / 1000):
+            with contextlib.suppress(PlaywrightError):
+                if (await read_signals(page)).captcha:
+                    return "captcha"
+                # The error that sent Teky here may stay on the page.
+                if errors := [
+                    e
+                    for t in await page.locator(_ERRORS).all_inner_texts()
+                    if (e := clean(t)) not in before
+                ]:
+                    answer = "; ".join(errors)
+                    break
+                if _SENT_WORDS.search(await page.evaluate(_AUTH_TEXT_JS) or ""):
+                    answer = RESEND_SENT
+                    break
+        await self._note(page, "resend-asked")
+        log.info("apply.workday_resend_asked", tenant=login.tenant, sent=answer == RESEND_SENT)
+        # Only an error says no email is coming; a page that says nothing may still send one.
+        if answer not in (RESEND_SENT, NO_ANSWER):
+            asked = f"(Teky asked for a new link, and Workday answered: {answer})"
+            self._problem = f"{VERIFY_EMAIL}: {VERIFY_EMAIL_HELP} {asked}"
+            return "verify"
+        self._waiting = EmailCheck(tenant=login.tenant, since=clicked_at)
+        self._no_mail_help = resend_waiting(login.tenant)
+        return RESEND_SENT
+
+    async def _resend_stop(self, page: Page, login: Login) -> str | None:
+        """Why Teky leaves the Resend click to the person: None when it may go ahead, else
+        what to add to the stop (nothing, or the once-a-day note)."""
+        # Teky's own password got this answer, so the account is its own; where a reset was
+        # needed, the account was someone's by hand.
+        if login.password_reset_at is not None or login.reset_failed_at is not None:
+            return ""
+        if not _may_resend(login):
+            return f" {resend_recent(login.tenant)}"
+        return "" if not await page.locator(_RESEND).count() else None
 
     async def _refused(
         self, page: Page, login: Login, refused: str, *, just_reset: bool, signed_in: bool
@@ -472,9 +547,10 @@ class WorkdaySignIn(GenericAdapter):
         text = await page.evaluate(_AUTH_TEXT_JS)
         if text is None:
             return None
-        if _VERIFY_WORDS.search(text):
-            return "verify"
         errors = [clean(t) for t in await page.locator(_ERRORS).all_inner_texts()]
+        # The verify error can be drawn between the two reads, so it counts from either.
+        if _VERIFY_WORDS.search(text) or any(_VERIFY_WORDS.search(e) for e in errors):
+            return "verify"
         if any(_EXISTS_WORDS.search(e) for e in errors):
             return "exists"
         return "; ".join(errors) or None

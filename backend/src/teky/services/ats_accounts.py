@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.adapters.workday import Login
-from teky.apply.adapters.workday_sign_in import RESET_EVERY
+from teky.apply.adapters.workday_sign_in import RESEND_EVERY, RESET_EVERY
 from teky.db.models import AtsAccount
 from teky.domain.enums import AtsProvider, NotificationKind
 from teky.ingest.tokens import TokenCipher
@@ -112,6 +112,25 @@ async def claim_reset(session: AsyncSession, tenant: str, now: datetime | None =
     return claimed is not None
 
 
+async def claim_resend(session: AsyncSession, tenant: str, now: datetime | None = None) -> bool:
+    """Takes the tenant's one Resend Account Verification click of the day; False when another
+    run already took it."""
+    moment = now or datetime.now(UTC)
+    claimed = await session.scalar(
+        update(AtsAccount)
+        .where(
+            AtsAccount.tenant == tenant,
+            or_(
+                AtsAccount.verify_resent_at.is_(None),
+                AtsAccount.verify_resent_at <= moment - RESEND_EVERY,
+            ),
+        )
+        .values(verify_resent_at=moment)
+        .returning(AtsAccount.id)
+    )
+    return claimed is not None
+
+
 async def replace_password(session: AsyncSession, cipher: TokenCipher, tenant: str) -> str:
     """A new password for the tenant's account, kept in place of the old one before the ATS
     is sent it: once sent, it may be the only one that works."""
@@ -184,6 +203,7 @@ async def sync_account(
     link_opened_at: datetime | None = None,
     created_at: datetime | None = None,
     password_reset_at: datetime | None = None,
+    verify_resent_at: datetime | None = None,
 ) -> tuple[SyncResult, AtsAccount]:
     """Merges an account another Teky install holds for the tenant. Rows are never deleted."""
     # The confirmation email is looked for from created_at on, so it keeps the harness's
@@ -201,6 +221,7 @@ async def sync_account(
             last_used_at=last_used_at,
             link_opened_at=link_opened_at,
             password_reset_at=password_reset_at,
+            verify_resent_at=verify_resent_at,
             created_at=made,
         )
         .on_conflict_do_nothing(index_elements=[AtsAccount.tenant])
@@ -222,15 +243,18 @@ async def sync_account(
         used = _later(account.last_used_at, last_used_at)
         opened = _later(account.link_opened_at, link_opened_at)
         reset = _later(account.password_reset_at, password_reset_at)
-        if (verified, used, opened, reset) == (
+        resent = _later(account.verify_resent_at, verify_resent_at)
+        if (verified, used, opened, reset, resent) == (
             account.verified_at,
             account.last_used_at,
             account.link_opened_at,
             account.password_reset_at,
+            account.verify_resent_at,
         ):
             return "kept", account
         account.verified_at, account.last_used_at = verified, used
         account.link_opened_at, account.password_reset_at = opened, reset
+        account.verify_resent_at = resent
         await session.flush()
         return "updated", account
     # get_or_create writes a row before the ATS account exists, so an unverified row may be an
@@ -257,14 +281,16 @@ async def sync_account(
         # empty or not.
         account.link_opened_at = link_opened_at
         account.password_reset_at = _later(account.password_reset_at, password_reset_at)
+        account.verify_resent_at = _later(account.verify_resent_at, verify_resent_at)
         account.created_at = made
         await session.flush()
         log.info("harness.account_replaced", tenant=tenant)
         return "updated", account
     # Either side's ask counts toward the once-a-day limit, whichever password is kept.
     reset = _later(account.password_reset_at, password_reset_at)
-    if reset != account.password_reset_at:
-        account.password_reset_at = reset
+    resent = _later(account.verify_resent_at, verify_resent_at)
+    if (reset, resent) != (account.password_reset_at, account.verify_resent_at):
+        account.password_reset_at, account.verify_resent_at = reset, resent
         await session.flush()
     return "conflict", account
 
@@ -294,6 +320,7 @@ class AccountStore:
                 created_at=account.created_at,
                 link_opened_at=account.link_opened_at,
                 password_reset_at=account.password_reset_at,
+                verify_resent_at=account.verify_resent_at,
                 reset_failed_at=account.reset_failed_at,
             )
 
@@ -308,6 +335,10 @@ class AccountStore:
     async def reset_asked(self, tenant: str) -> bool:
         async with self.sessionmaker() as session, session.begin():
             return await claim_reset(session, tenant)
+
+    async def resend_asked(self, tenant: str) -> bool:
+        async with self.sessionmaker() as session, session.begin():
+            return await claim_resend(session, tenant)
 
     async def new_password(self, tenant: str) -> str:
         async with self.sessionmaker() as session, session.begin():

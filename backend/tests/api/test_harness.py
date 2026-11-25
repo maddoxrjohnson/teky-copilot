@@ -72,6 +72,7 @@ async def test_accounts_come_with_their_passwords(
         "last_used_at": "2026-11-01T09:00:00Z",
         "created_at": rows[TENANT]["created_at"],
         "password_reset_at": None,
+        "verify_resent_at": None,
     }
     globex = rows["globex.wd1.myworkdayjobs.com"]
     assert globex["password"] == cipher.decrypt(other.encrypted_password)

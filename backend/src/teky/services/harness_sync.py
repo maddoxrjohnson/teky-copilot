@@ -44,6 +44,7 @@ class _Account(BaseModel):
     link_opened_at: AwareDatetime | None = None
     created_at: AwareDatetime | None = None
     password_reset_at: AwareDatetime | None = None
+    verify_resent_at: AwareDatetime | None = None
 
 
 class _Kept(BaseModel):
@@ -193,6 +194,7 @@ async def push(
                     AtsAccount.verified_at >= since - OVERLAP,
                     AtsAccount.link_opened_at >= since - OVERLAP,
                     AtsAccount.password_reset_at >= since - OVERLAP,
+                    AtsAccount.verify_resent_at >= since - OVERLAP,
                 )
             )
         accounts = list(await session.scalars(query))
@@ -207,6 +209,7 @@ async def push(
             last_used_at=account.last_used_at,
             created_at=account.created_at,
             password_reset_at=account.password_reset_at,
+            verify_resent_at=account.verify_resent_at,
         )
         response = await http.post("/accounts", json=body.model_dump(mode="json"))
         _check(response)

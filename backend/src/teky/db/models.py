@@ -507,5 +507,7 @@ class AtsAccount(UUIDPrimaryKey, TimestampMixin, Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # When Teky last asked the ATS to email a password reset; it asks once a day at most.
     password_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When Teky last clicked Resend Account Verification; it does so once a day at most.
+    verify_resent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # A reset that still didn't get Teky signed in: no more tries there until it's cleared.
     reset_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

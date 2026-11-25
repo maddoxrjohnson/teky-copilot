@@ -37,6 +37,7 @@ from teky.apply.adapters.boards import redirected_to_closed_board
 from teky.apply.adapters.choices import same_value, scrolled_to
 from teky.apply.adapters.generic import CLOSED_POSTING, _pick_place
 from teky.apply.adapters.workday import NOT_AT_REVIEW
+from teky.apply.adapters.workday_sign_in import _RESEND
 from teky.apply.answers import deterministic_answer, map_answers
 from teky.apply.answers.questionnaire import BY_ID
 from teky.apply.answers.source import FALLBACK_SOURCES, source_answer
@@ -1545,6 +1546,21 @@ async def test_a_workday_sign_in_asking_for_verification_reads_as_verify(
     adapter = WorkdayAdapter(page_timeout_ms=5_000)
 
     assert await adapter._auth_answer(page) == "verify"
+
+
+@pytest.mark.browser
+async def test_the_resend_button_matches_the_real_capture(page: Page) -> None:
+    body = (CAPTURES / "workday-sign-in-verify-pending" / "page-1.html").read_text()
+
+    async def shell(route: Route) -> None:
+        await route.fulfill(status=200, content_type="text/html", body=body)
+
+    await page.route("https://acme.wd5.myworkdayjobs.com/**", shell)
+    await page.goto("https://acme.wd5.myworkdayjobs.com/External/job/Remote/Engineer_R123")
+
+    button = page.locator(_RESEND)
+    assert await button.count() == 1
+    assert (await button.inner_text()).strip() == "Resend Account Verification"
 
 
 @pytest.mark.browser
