@@ -1127,7 +1127,8 @@ _SCHOOL_POPUP_JS = """({schools, takeLone, preloaded, cover, bare}) => {
     </div>`;
   window.__deletes = 0;
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Delete") window.__deletes += 1;
+    // Playwright's fill("") presses Delete in the box itself; only a press elsewhere hit a pill.
+    if (e.key === "Delete" && e.target !== input) window.__deletes += 1;
   });
   const take = (name, plain = false) => {
     const pill = document.createElement("div");
