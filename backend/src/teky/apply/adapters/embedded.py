@@ -18,6 +18,8 @@ from teky.apply.sheet import Answer, Documents
 # What a company page that embeds a Greenhouse board carries before the iframe is drawn.
 _EMBED_FRAME = 'iframe[src*="greenhouse.io"]'
 _EMBED_MARKERS = f"#grnhse_app, {_EMBED_FRAME}"
+# What a site builder's Embed block makes of a pasted snippet: an iframe with no src.
+_WRAPPER_URL = "about:srcdoc"
 
 
 class _FrameMouse:
@@ -83,7 +85,7 @@ class FramedAdapter(GenericAdapter):
         await super().open(page, url)
         self._frame = None
         # Without a sign of an embed, a plain page doesn't wait for a frame it won't get.
-        if not await page.locator(_EMBED_MARKERS).count():
+        if not await self._embed_hosts(page):
             return
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.form_timeout_ms / 1000
@@ -93,28 +95,59 @@ class FramedAdapter(GenericAdapter):
                 return
             await asyncio.sleep(0.25)
 
+    def _hosts(self, page: Page) -> list[Frame]:
+        """Frames that may hold the embed: the page itself and the srcdoc wrappers directly
+        under it. Any other frame, a third-party widget's say, is never a host."""
+        main = page.main_frame
+        return [main] + [f for f in page.frames if f.parent_frame == main and f.url == _WRAPPER_URL]
+
+    async def _embed_hosts(self, page: Page) -> list[Frame]:
+        found = []
+        for host in self._hosts(page):
+            with contextlib.suppress(PlaywrightError):
+                if await host.locator(_EMBED_MARKERS).count():
+                    found.append(host)
+        return found
+
+    async def _drawn(self, page: Page) -> None:
+        # The top document's signs miss an embed inside a wrapper, which would wait out the
+        # whole timeout.
+        waiting = asyncio.ensure_future(super()._drawn(page))
+        try:
+            while not waiting.done() and not await self._embed_hosts(page):
+                await asyncio.wait({waiting}, timeout=0.25)
+        finally:
+            if not waiting.done():
+                waiting.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await waiting
+
     async def _follow_apply(self, page: Page) -> None:
         # The form is already on this page in its frame; an Apply link here would open the
         # embed as a page of its own. An empty #grnhse_app is the page waiting for its own
         # Apply button to draw the frame.
         # Some pages mount the embed a moment after load, so give the frame a little time first.
-        if await page.locator("#grnhse_app").count():
+        for host in self._hosts(page):
             with contextlib.suppress(PlaywrightError):
-                await page.locator(_EMBED_FRAME).first.wait_for(state="attached", timeout=2000)
-        if await page.locator(_EMBED_FRAME).count() and await self._embed_is_shown(page):
-            return
+                if await host.locator("#grnhse_app").count():
+                    await host.locator(_EMBED_FRAME).first.wait_for(state="attached", timeout=2000)
+        for host in self._hosts(page):
+            with contextlib.suppress(PlaywrightError):
+                if await host.locator(_EMBED_FRAME).count() and await self._embed_is_shown(host):
+                    return
         await super()._follow_apply(page)
 
-    async def _embed_is_shown(self, page: Page) -> bool:
+    async def _embed_is_shown(self, host: Frame) -> bool:
         # A frame inside a hidden tab or accordion is attached but unreadable until the page's
         # own Apply button reveals it. checkVisibility, not is_visible: a displayed frame that
-        # is still 0 high is not hidden.
+        # is still 0 high is not hidden. A wrapper can be the hidden one.
+        check = "el => el.checkVisibility({visibilityProperty: true})"
         try:
-            return bool(
-                await page.locator(_EMBED_FRAME).first.evaluate(
-                    "el => el.checkVisibility({visibilityProperty: true})"
-                )
-            )
+            if host.parent_frame is not None and not await (await host.frame_element()).evaluate(
+                check
+            ):
+                return False
+            return bool(await host.locator(_EMBED_FRAME).first.evaluate(check))
         except PlaywrightError:
             return True
 
@@ -131,8 +164,9 @@ class FramedAdapter(GenericAdapter):
     async def _find(self, page: Page) -> Frame | None:
         """A frame of the page that Greenhouse serves and that holds its form, or says the
         posting is closed. The host is the frame's own, not what the page's markup claims."""
+        hosts = self._hosts(page)
         for frame in page.frames:
-            if frame.parent_frame != page.main_frame or not GreenhouseAdapter.matches(frame.url):
+            if frame.parent_frame not in hosts or not GreenhouseAdapter.matches(frame.url):
                 continue
             try:
                 if await frame.locator(GreenhouseAdapter.form_selector or "form").count():

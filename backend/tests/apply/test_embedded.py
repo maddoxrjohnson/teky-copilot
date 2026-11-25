@@ -1,5 +1,6 @@
 """A Greenhouse form embedded in a company's careers page: it is filled inside its iframe."""
 
+import html
 import re
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from playwright.async_api import Browser, Locator, Page, Route
 from teky.apply import form
 from teky.apply.adapters import POSTING_CLOSED, adapter_for
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED
+from teky.apply.adapters.boards import GreenhouseAdapter
 from teky.apply.adapters.choices import scrolled_to, set_checked
 from teky.apply.browser import _TRACES, application_session, masked_screenshot
 from teky.apply.form import FormField
@@ -110,6 +112,54 @@ async def test_an_embedded_greenhouse_form_is_filled_inside_its_frame(
     assert top == [COMPANY]
 
 
+def wrapped(src: str) -> str:
+    """The company page the way a site builder's Embed block draws it: the whole snippet
+    sits in an iframe with a srcdoc, one frame above the Greenhouse one."""
+    return (
+        '<h1>Careers</h1><iframe srcdoc="'
+        + html.escape(SHELL.format(src=src), quote=True)
+        + '" style="width:100%;height:4000px;border:none"></iframe>'
+    )
+
+
+async def test_an_embed_inside_a_srcdoc_wrapper_is_filled_inside_its_frame(
+    page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def no_menus(*_: object) -> list[str]:
+        return []
+
+    monkeypatch.setattr(form, "_probe_options", no_menus)
+    inner = capture("greenhouse-embedded")[1]
+    top = await serve(page, wrapped(EMBED), inner)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    await adapter.open(page, COMPANY)
+
+    fields = await adapter.fields(page)
+    assert {"First Name", "Email"} <= {f.label for f in fields}
+    first = labelled(fields, r"^first name")
+    report = await adapter.fill(page, [answer(first.key, "Jordan")], Documents(), fields=[first])
+    assert report.ok, report.fields
+
+    [child] = [f for f in page.frames if GreenhouseAdapter.matches(f.url)]
+    assert await child.locator(first.key).input_value() == "Jordan"
+    assert page.main_frame.url == COMPANY
+    assert top == [COMPANY]
+
+
+async def test_a_chat_widget_inside_a_srcdoc_wrapper_is_not_filled(
+    page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inner = capture("greenhouse-embedded")[1]
+    await serve(page, wrapped(CHAT), inner, inner_host="chat")
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    monkeypatch.setattr(adapter, "form_timeout_ms", 500)
+    await adapter.open(page, COMPANY)
+
+    assert "First Name" not in {f.label for f in await adapter.fields(page)}
+    [child] = [f for f in page.frames if f.url == CHAT]
+    assert await child.locator("#first_name").input_value() == ""
+
+
 async def test_an_apply_link_to_the_embed_is_not_followed(page: Page) -> None:
     outer = f'<a href="{EMBED}">Apply</a>' + SHELL.format(src=EMBED)
     top = await serve(page, outer, EMAIL_CODE_FORM)
@@ -177,6 +227,16 @@ async def test_a_form_in_a_hidden_tab_is_revealed_and_filled_inside_its_frame(
 
 async def test_a_shown_embed_still_skips_the_page_apply_button(page: Page) -> None:
     outer = SHELL.format(src=EMBED) + '<button onclick="window.pressed = true">Apply Now</button>'
+    await serve(page, outer, EMAIL_CODE_FORM)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    await adapter.open(page, COMPANY)
+
+    assert await page.evaluate("window.pressed") is None
+    assert await adapter.fields(page)
+
+
+async def test_a_wrapped_embed_still_skips_the_page_apply_button(page: Page) -> None:
+    outer = wrapped(EMBED) + '<button onclick="window.pressed = true">Apply Now</button>'
     await serve(page, outer, EMAIL_CODE_FORM)
     adapter = adapter_for(COMPANY, pace=no_pause)
     await adapter.open(page, COMPANY)
