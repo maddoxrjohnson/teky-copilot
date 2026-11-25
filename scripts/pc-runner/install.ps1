@@ -55,7 +55,8 @@ function Run-Bootstrap([string]$phase, [string]$prefix = '') {
 
 Step 'Checking WSL'
 $version = (& wsl.exe --version | Out-String) -replace "`0", ''
-if ($LASTEXITCODE -ne 0 -or $version -notmatch '\b2\.\d+\.\d+') {
+# The Store WSL prints "WSL version: 2.x" or later; the old inbox one has no --version.
+if ($LASTEXITCODE -ne 0 -or $version -notmatch '(?m)^\s*WSL[^:\r\n]*:\s*(\d+)\.' -or [int]$Matches[1] -lt 2) {
   Fail "this needs WSL 2 from the Microsoft Store. Run 'wsl --update', then run this script again."
 }
 
