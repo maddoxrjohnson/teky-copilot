@@ -162,7 +162,7 @@ async def test_hours_and_date_caps_improve_rating_eval_in_every_band(db: AsyncSe
         ("Evening Developer", FitScore(score=0.68, part_time=True), NO),
         (
             "Winter Term Intern",
-            FitScore(score=0.6, date_clash="term ends before they graduate"),
+            FitScore(score=0.6, date_clash=True, date_clash_note="term ends before they graduate"),
             NO,
         ),
         ("Platform Engineer", FitScore(score=0.9), YES),
@@ -219,21 +219,26 @@ async def test_post_graduation_replies_improve_rating_eval_in_every_band(
     prefs = Preferences(titles=["Software Engineer"], min_fit_score=0.6)
 
     old_clash = "term starts after they graduate"
-    fall = FitScore(score=0.7, date_clash="fall term before they graduate")
-    early = FitScore(score=0.7, date_clash="full-time start before they finish school")
+    fall = FitScore(score=0.7, date_clash=True, date_clash_note="fall term before they graduate")
+    early = FitScore(
+        score=0.7, date_clash=True, date_clash_note="full-time start before they finish school"
+    )
     # title, the verdict, the reply to the old prompt, the reply to the new one
     rated: list[tuple[str, RatingVerdict, FitScore, FitScore]] = [
         (
             "Summer Software Intern (after graduation)",
             YES,
-            FitScore(score=0.7, date_clash=old_clash),
+            FitScore(score=0.7, date_clash=True, date_clash_note=old_clash),
             FitScore(score=0.7),
         ),
         (
             "Summer Platform Intern (after graduation)",
             YES,
-            FitScore(score=0.7, date_clash=old_clash),
-            FitScore(score=0.7, date_clash="None - starts after graduation, which is fine"),
+            FitScore(score=0.7, date_clash=True, date_clash_note=old_clash),
+            FitScore(
+                score=0.7,
+                date_clash_note="None - starts after graduation, which is fine",
+            ),
         ),
         ("Fall Co-op (before graduation)", NO, fall, fall),
         ("Full-time Engineer (starts before graduation)", NO, early, early),
