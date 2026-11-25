@@ -9028,6 +9028,18 @@
               }
             ],
             "title": "Password Reset At"
+          },
+          "verify_resent_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verify Resent At"
           }
         },
         "type": "object",
@@ -9100,6 +9112,18 @@
             ],
             "title": "Password Reset At"
           },
+          "verify_resent_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verify Resent At"
+          },
           "password": {
             "type": "string",
             "title": "Password"
@@ -9115,6 +9139,7 @@
           "last_used_at",
           "created_at",
           "password_reset_at",
+          "verify_resent_at",
           "password"
         ],
         "title": "HarnessAccountOut"
@@ -9184,6 +9209,18 @@
               }
             ],
             "title": "Password Reset At"
+          },
+          "verify_resent_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verify Resent At"
           }
         },
         "type": "object",
@@ -9195,7 +9232,8 @@
           "link_opened_at",
           "last_used_at",
           "created_at",
-          "password_reset_at"
+          "password_reset_at",
+          "verify_resent_at"
         ],
         "title": "HarnessAccountState"
       },
