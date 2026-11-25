@@ -1163,7 +1163,8 @@ async def test_resend_stops_on_a_captcha(tenant: Tenant) -> None:
     workday.resend_captcha = True
     tenant.trace = True
 
-    await tenant.prepare()
+    with structlog.testing.capture_logs() as logs:
+        await tenant.prepare()
 
     assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
     assert workday.verify_calls == 0
@@ -1173,9 +1174,46 @@ async def test_resend_stops_on_a_captcha(tenant: Tenant) -> None:
     # The click that showed it was Teky's day's one.
     assert (await _account(tenant)).verify_resent_at is not None
     assert _shots(tenant, "resend-captcha")
+    [asked] = [e for e in logs if e["event"] == "apply.workday_resend_asked"]
+    assert asked["clicked"] is True
 
 
-async def test_resend_stops_on_a_captcha_before_the_click(tenant: Tenant) -> None:
+async def test_resend_stops_on_a_captcha_before_the_click(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    tenant.trace = True
+    real_stop = WorkdaySignIn._resend_stop
+
+    async def then_a_captcha_appears(self: WorkdaySignIn, page: Page, login: Any) -> Any:
+        stop = await real_stop(self, page, login)
+        await page.evaluate(
+            """() => {
+              const box = document.querySelector("[data-automation-id=signInContent]");
+              box.insertAdjacentHTML("beforeend", '<div class="h-captcha" data-sitekey="t"></div>');
+            }"""
+        )
+        return stop
+
+    monkeypatch.setattr(WorkdaySignIn, "_resend_stop", then_a_captcha_appears)
+
+    with structlog.testing.capture_logs() as logs:
+        await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert workday.resend_calls == 0
+    assert workday.verify_calls == 0
+    assert tenant.checked == []
+    # Nothing was clicked, so no day's claim was spent.
+    assert (await _account(tenant)).verify_resent_at is None
+    assert _shots(tenant, "resend-captcha")
+    assert not [e for e in logs if e["event"] == "apply.workday_resend_asked"]
+    [seen] = [e for e in logs if e["event"] == "apply.workday_resend_captcha"]
+    assert seen["clicked"] is False
+
+
+async def test_a_captcha_on_the_verify_answer_stops_before_resend(tenant: Tenant) -> None:
     workday = tenant.ats.workday
     await _old_unverified_account(tenant)
     workday.resend_captcha_first = True
@@ -1250,12 +1288,31 @@ async def test_a_resend_confirmation_drawn_as_an_error_is_taken_as_sent(tenant: 
     assert workday.verify_calls == 1
 
 
+async def test_sent_words_already_on_the_verify_page_are_not_taken_as_the_resend_answer(
+    tenant: Tenant,
+) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    workday.resend_hint = "Didn't get it? Check your inbox and spam folder."
+    workday.resend_error = "Failed to resend verification email"
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    reason = tenant.app.failure_reason or ""
+    assert "Workday answered: Failed to resend" in reason
+    assert workday.resend_calls == 1
+    assert tenant.checked == []
+
+
 async def test_resend_is_not_asked_after_another_runs_reset_signs_in_to_verify(
     tenant: Tenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     workday = tenant.ats.workday
     await _old_unverified_account(tenant)
     new_password = "Another-runs-reset-1!"
+    # Workday already has the new password, so Teky's old one is refused.
+    workday.accounts[EMAIL]["password"] = new_password
     real_login = AccountStore.login
     calls = 0
 
@@ -1268,7 +1325,6 @@ async def test_resend_is_not_asked_after_another_runs_reset_signs_in_to_verify(
                 row = await get_or_create(session, tenant.store.cipher, SITE, email=EMAIL)
                 row.encrypted_password = tenant.store.cipher.encrypt(new_password)
                 row.password_reset_at = datetime.now(UTC) - timedelta(minutes=5)
-            workday.accounts[EMAIL]["password"] = new_password
         return await real_login(store, site)
 
     monkeypatch.setattr(AccountStore, "login", login)
@@ -1278,6 +1334,9 @@ async def test_resend_is_not_asked_after_another_runs_reset_signs_in_to_verify(
     assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
     assert (tenant.app.failure_reason or "").startswith(VERIFY_EMAIL)
     assert workday.resend_calls == 0
+    # The old password was refused, then the new one reached the verify page.
+    assert workday.sign_in_tries == 2
+    assert calls == 3
     assert (await _account(tenant)).verify_resent_at is None
 
 
@@ -1313,6 +1372,26 @@ async def test_resend_is_not_clicked_where_workday_shows_no_resend_button(
     assert "Resend Account Verification" in reason
     assert workday.resend_calls == 0
     assert (await _account(tenant)).verify_resent_at is None
+
+
+async def test_a_resend_skipped_for_a_missing_button_says_why(tenant: Tenant) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    workday.resend_no_button = True
+
+    with structlog.testing.capture_logs() as logs:
+        await tenant.prepare()
+
+    [skipped] = [e for e in logs if e["event"] == "apply.workday_resend_skipped"]
+    assert skipped["why"] == "no_button"
+    assert skipped["tenant"] == SITE
+    assert workday.resend_calls == 0
+    answer = next(
+        e for e in logs if e["event"] == "apply.workday_auth_controls" and e["step"] == "answer"
+    )
+    assert "email" in answer["inputs"]
+    assert not any("resendAccountVerificationLink" in c for c in answer["clickables"])
+    assert EMAIL not in repr(answer)
 
 
 async def test_an_old_unverified_account_on_workdays_own_sign_in_page_says_to_resend(

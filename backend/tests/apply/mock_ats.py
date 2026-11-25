@@ -121,6 +121,8 @@ class WorkdayTenant:
     resend_no_email_box: bool = False
     # What Resend Account Verification answers instead of sending, as an error.
     resend_error: str | None = None
+    # Replaces the "Still can't sign in?" line above the Resend button.
+    resend_hint: str | None = None
     # The emails "Forgot your password?" was asked for, in order.
     resets: list[str] = field(default_factory=list)
     # The forgot-password form wants a CAPTCHA solved.
@@ -184,6 +186,7 @@ class WorkdayTenant:
                 "resend_sent_as_error": self.resend_sent_as_error,
                 "resend_no_button": self.resend_no_button,
                 "resend_no_email_box": self.resend_no_email_box,
+                "resend_hint": self.resend_hint,
                 "quiet_exists": self.quiet_exists,
                 "slow_step": self.slow_step,
                 "late_questions": self.late_questions,

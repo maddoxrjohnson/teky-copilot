@@ -76,6 +76,8 @@ _REFUSED_WORDS = re.compile(
 _SENT_WORDS = re.compile(
     r"email has been sent|sent (?:you )?an email|check your (?:email|inbox)", re.IGNORECASE
 )
+# Workday's "Failed to resend verification email".
+_FAILED_WORDS = re.compile(r"failed to resend", re.IGNORECASE)
 _RESET_WORDS = re.compile(
     r"password (?:has been|was) (?:reset|changed|updated)|you can now sign in", re.IGNORECASE
 )
@@ -92,6 +94,17 @@ _AUTH_TEXT_JS = """() => {
     .filter((el) => !box.contains(el) && el.checkVisibility())
     .map((el) => el.innerText);
   return [box.innerText, ...alerts].join("\\n");
+}"""
+_AUTH_CONTROLS_JS = """() => {
+  const box = [...document.querySelectorAll("[data-automation-id=signInContent]")].find((el) =>
+    el.checkVisibility());
+  if (!box) return null;
+  const id = (el) => el.getAttribute("data-automation-id") || "";
+  return {
+    clickables: [...box.querySelectorAll("button, a, [role=button], [role=link]")].map(
+      (el) => `${el.tagName.toLowerCase()}#${id(el)}:${el.checkVisibility() ? "shown" : "hidden"}`),
+    inputs: [...box.querySelectorAll("input")].map((el) => id(el)),
+  };
 }"""
 NO_ANSWER = "Workday gave no answer"
 # Workday never says an email already has an account: making it again just leads to a sign-in
@@ -169,6 +182,10 @@ class Accounts(Protocol):
 def _may_reset(login: Login) -> bool:
     asked = login.password_reset_at
     return asked is None or datetime.now(UTC) - asked >= RESET_EVERY
+
+
+def _lines(text: str | None) -> set[str]:
+    return {line for t in (text or "").splitlines() if (line := clean(t))}
 
 
 def _may_resend(login: Login) -> bool:
@@ -278,7 +295,7 @@ class WorkdaySignIn(GenericAdapter):
             self._problem = f"{VERIFY_EMAIL}: {VERIFY_EMAIL_HELP}{stop}"
             return "verify"
         if (await read_signals(page)).captcha:
-            return await self._resend_captcha(page, login)
+            return await self._resend_captcha(page, login, clicked=False)
         box = page.locator(_EMAIL).first
         if not await box.input_value(timeout=self.settle_ms):
             await self._type(page, _EMAIL, login.email)
@@ -288,13 +305,15 @@ class WorkdaySignIn(GenericAdapter):
             self._problem = f"{VERIFY_EMAIL}: {VERIFY_EMAIL_HELP} {resend_recent(login.tenant)}"
             return "verify"
         before = {clean(t) for t in await page.locator(_ERRORS).all_inner_texts()}
+        # The hint above the button may already say "check your inbox".
+        before_lines = _lines(await page.evaluate(_AUTH_TEXT_JS))
         clicked_at = datetime.now(UTC)
         await page.locator(_RESEND).first.click()
         answer = NO_ANSWER
         async for _ in until(self.page_timeout_ms / 1000):
             with contextlib.suppress(PlaywrightError):
                 if (await read_signals(page)).captcha:
-                    return await self._resend_captcha(page, login)
+                    return await self._resend_captcha(page, login, clicked=True)
                 # The error that sent Teky here may stay on the page.
                 errors = [
                     e
@@ -302,8 +321,9 @@ class WorkdaySignIn(GenericAdapter):
                     if (e := clean(t)) not in before
                 ]
                 # Some tenants draw the confirmation as an error, so the words come first.
-                shown = [await page.evaluate(_AUTH_TEXT_JS) or "", *errors]
-                if any(_SENT_WORDS.search(t) for t in shown):
+                new_lines = _lines(await page.evaluate(_AUTH_TEXT_JS)) - before_lines
+                shown = [*new_lines, *errors]
+                if any(_SENT_WORDS.search(t) and not _FAILED_WORDS.search(t) for t in shown):
                     answer = RESEND_SENT
                     break
                 if errors:
@@ -320,9 +340,11 @@ class WorkdaySignIn(GenericAdapter):
         self._no_mail_help = resend_waiting(login.tenant)
         return RESEND_SENT
 
-    async def _resend_captcha(self, page: Page, login: Login) -> str:
+    async def _resend_captcha(self, page: Page, login: Login, *, clicked: bool) -> str:
         await self._note(page, "resend-captcha")
-        log.info("apply.workday_resend_asked", tenant=login.tenant, captcha=True)
+        # "asked" is the day's claim, which only a click spends.
+        event = "apply.workday_resend_asked" if clicked else "apply.workday_resend_captcha"
+        log.info(event, tenant=login.tenant, captcha=True, clicked=clicked)
         return "captcha"
 
     async def _resend_stop(self, page: Page, login: Login) -> str | None:
@@ -330,13 +352,18 @@ class WorkdaySignIn(GenericAdapter):
         what to add to the stop (nothing, or the once-a-day note)."""
         # Teky's own password got this answer, so the account is its own; where a reset was
         # needed, the account was someone's by hand.
+        why, stop = "", None
         if login.password_reset_at is not None or login.reset_failed_at is not None:
-            return ""
-        if not _may_resend(login):
-            return f" {resend_recent(login.tenant)}"
-        if not await page.locator(_RESEND).count() or not await page.locator(_EMAIL).count():
-            return ""
-        return None
+            why, stop = "reset", ""
+        elif not _may_resend(login):
+            why, stop = "recent", f" {resend_recent(login.tenant)}"
+        elif not await page.locator(_RESEND).count():
+            why, stop = "no_button", ""
+        elif not await page.locator(_EMAIL).count():
+            why, stop = "no_email_box", ""
+        if stop is not None:
+            log.info("apply.workday_resend_skipped", tenant=login.tenant, why=why)
+        return stop
 
     async def _refused(
         self, page: Page, login: Login, refused: str, *, just_reset: bool, signed_in: bool
@@ -438,6 +465,11 @@ class WorkdaySignIn(GenericAdapter):
                 # The emailed link's page can echo the token in its URL.
                 text = (text or "").replace(hide, "")
             log.info("apply.workday_auth_view", step=name, text=clean(text or "")[:400])
+            # Ids, tags and visibility only, no text or values: what the locators above have
+            # to match, for when they miss.
+            controls = await page.evaluate(_AUTH_CONTROLS_JS)
+            if controls is not None:
+                log.info("apply.workday_auth_controls", step=name, **controls)
 
     async def _type(self, page: Page, selector: str, text: str) -> None:
         box = page.locator(selector).first

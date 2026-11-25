@@ -417,7 +417,7 @@
       function resendBlock() {
         if (!state.resend) return "";
         return `${errorList()}
-            <div>Still can't sign in? Be sure to check your spam folder, your account may need verification</div>
+            <div>${esc(state.config.resend_hint || "Still can't sign in? Be sure to check your spam folder, your account may need verification")}</div>
             ${state.config.resend_no_button ? "" : `<button type="button" data-automation-id="resendAccountVerificationLink">Resend Account Verification</button>`}
             ${state.resendCaptcha || state.config.resend_captcha_first ? `<div class="h-captcha" data-sitekey="test">hCaptcha: I am human</div>` : ""}`;
       }
@@ -439,7 +439,7 @@
           if (answer.error) {
             state.errors = [answer.error];
           } else {
-            const sent = "An email has been sent to you. Please verify your account.";
+            const sent = "An email has been sent to you.";
             state.errors = state.config.resend_sent_as_error ? [sent] : [];
             state.resend = false;
             state.sent = state.config.resend_sent_as_error ? null : sent;
