@@ -27,7 +27,7 @@ from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, EntityType
 from teky.domain.state import InvalidTransition
-from teky.services.applying.filling import _mismatch, _open
+from teky.services.applying.filling import _mismatch, _open_target
 from teky.services.applying.prepared_forms import form_fields, form_sheet, get_prepared
 from teky.services.applying.refilling import _refill_page
 from teky.services.applying.submitting import _finish
@@ -83,12 +83,11 @@ async def hand_off(
         sheet = form_sheet(form)
         reviewed = form_fields(form)
 
-    adapter = adapter_for(target.url)
     async with _handoff_window(sessionmaker, application_id, open_window) as window:
         if window is None:
             return HandoffOutcome.NO_WINDOW
         page = window.page
-        await _open(adapter, page, target.url, verify_source)
+        adapter, _ = await _open_target(adapter_for, page, target, verify_source, application_id)
         unfilled = await _fill_for_user(adapter, page, reviewed, sheet, target.documents)
         if unfilled:
             await _left_unfilled(sessionmaker, application_id, page, reviewed, unfilled)

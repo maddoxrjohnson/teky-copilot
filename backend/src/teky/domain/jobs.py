@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from teky.domain.enums import AtsProvider, JobSource, Workplace
 
@@ -39,6 +39,31 @@ def aggregator_link(url: str | None) -> bool:
     if any(host == domain or host.endswith(f".{domain}") for domain in AGGREGATOR_DOMAINS):
         return True
     return any(label in AGGREGATORS for label in host.split("."))
+
+
+def greenhouse_hosted_form(
+    apply_url: str,
+    job_provider: AtsProvider | None,
+    job_id: str | None,
+    company_provider: AtsProvider | None,
+    slug: str | None,
+) -> str | None:
+    """Greenhouse's own form for a job whose careers-page link (gh_jid) is already known to be
+    on a Greenhouse board; the page's own iframe loads this URL. Not /<board>/jobs/<id>, which
+    redirects back to the company page for boards set up that way."""
+    if job_provider != AtsProvider.GREENHOUSE or company_provider != AtsProvider.GREENHOUSE:
+        return None
+    if not (job_id and slug):
+        return None
+    host = (urlsplit(apply_url).hostname or "").lower()
+    if host == "greenhouse.io" or host.endswith(".greenhouse.io"):
+        return None
+    if job_id not in parse_qs(urlsplit(apply_url).query).get("gh_jid", []):
+        return None
+    return (
+        "https://job-boards.greenhouse.io/embed/job_app"
+        f"?for={quote(slug, safe='')}&token={quote(job_id, safe='')}"
+    )
 
 
 # Query parameters that name the job on boards serving every job from one path.

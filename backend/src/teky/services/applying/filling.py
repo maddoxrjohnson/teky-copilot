@@ -1,3 +1,4 @@
+import contextlib
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -6,6 +7,7 @@ from pathlib import Path
 import structlog
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply.adapters.base import (
@@ -36,10 +38,12 @@ from teky.db.models import Application, PreparedForm
 from teky.domain.applications import ApplicationStatus
 from teky.services.applying.prepared_forms import form_fields, form_sheet, get_prepared
 from teky.services.applying.target import _Target
-from teky.services.applying.types import Blocker, MailUnavailable, VerifySource, _Run
+from teky.services.applying.types import AdapterFor, Blocker, MailUnavailable, VerifySource, _Run
 from teky.services.workflow import transition_application
 
 log = structlog.get_logger()
+
+SITE_REFUSED = "the site refused the automated browser; apply in your own browser"
 
 
 async def _settle(
@@ -125,6 +129,45 @@ async def _open(
     return None
 
 
+class SiteRefused(FillError):
+    pass
+
+
+async def _open_target(
+    adapter_for: AdapterFor,
+    page: Page,
+    target: _Target,
+    verify_source: VerifySource | None,
+    application_id: uuid.UUID,
+) -> tuple[Adapter, str | None]:
+    """Open the job's form with its adapter; returns the adapter used and what `_open` says.
+
+    A refused load of the company page falls back, once, to the Greenhouse form it embeds. This
+    load-failure case alone opens the embed as its own page (FramedAdapter never does otherwise).
+    """
+    adapter = adapter_for(target.url)
+    try:
+        return adapter, await _open(adapter, page, target.url, verify_source)
+    except PlaywrightError as exc:
+        if (
+            isinstance(exc, PlaywrightTimeoutError)
+            or "net::ERR_" not in str(exc)
+            or target.hosted_form is None
+        ):
+            raise
+        log.warning(
+            "apply.hosted_fallback", application_id=str(application_id), error=type(exc).__name__
+        )
+    adapter = adapter_for(target.hosted_form)
+    # The refused load leaves Chrome's error page committing, which would cancel the next goto.
+    with contextlib.suppress(PlaywrightTimeoutError):
+        await page.wait_for_url("chrome-error://chromewebdata/", wait_until="commit", timeout=5_000)
+    try:
+        return adapter, await _open(adapter, page, target.hosted_form, verify_source)
+    except PlaywrightError as exc:
+        raise SiteRefused(SITE_REFUSED) from exc
+
+
 @dataclass(frozen=True, slots=True)
 class _Step:
     fields: list[FormField]
@@ -142,10 +185,11 @@ async def _fill_form(
     made: dict[str, tuple[FormField, Answer]],
 ) -> _Prepared:
     profile = load_profile(run.settings.profile_path)
-    adapter = run.adapter_for(target.url)
     async with run.open_workspace(application_id) as workspace:
         page = workspace.page
-        unread = await _open(adapter, page, target.url, run.verify_source)
+        adapter, unread = await _open_target(
+            run.adapter_for, page, target, run.verify_source, application_id
+        )
         blockers = await _detected(adapter, page)
         # Only when the page is stuck behind the check, which is what it explains.
         if unread and blockers:

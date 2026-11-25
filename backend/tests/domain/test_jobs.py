@@ -4,12 +4,13 @@ import pytest
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
-from teky.domain.enums import JobSource
+from teky.domain.enums import AtsProvider, JobSource
 from teky.domain.jobs import (
     JobPosting,
     alias_of,
     company_match_key,
     dedupe_key,
+    greenhouse_hosted_form,
     normalize_company_name,
     normalize_text,
 )
@@ -229,3 +230,24 @@ def test_posting_key_matches_the_function() -> None:
         url="https://example.com/1",
     )
     assert posting.dedupe_key == dedupe_key("acme", "backend engineer", "remote")
+
+
+GH = AtsProvider.GREENHOUSE
+PAGE = "https://careers.acme-robotics.example/jobs/1?gh_jid=1"
+
+
+def test_greenhouse_hosted_form_only_for_a_gh_jid_page_on_a_known_board() -> None:
+    assert greenhouse_hosted_form(PAGE, GH, "1", GH, "acme") == (
+        "https://job-boards.greenhouse.io/embed/job_app?for=acme&token=1"
+    )
+    assert greenhouse_hosted_form(PAGE.replace("gh_jid=1", "gh_jid=2"), GH, "1", GH, "acme") is None
+    assert greenhouse_hosted_form(PAGE, GH, "1", GH, None) is None
+    assert greenhouse_hosted_form(PAGE, GH, None, GH, "acme") is None
+    assert greenhouse_hosted_form(PAGE, AtsProvider.LEVER, "1", GH, "acme") is None
+    assert greenhouse_hosted_form(PAGE, GH, "1", AtsProvider.LEVER, "acme") is None
+    assert greenhouse_hosted_form(PAGE, GH, "1", None, "acme") is None
+    board = "https://job-boards.greenhouse.io/acme/jobs/1?gh_jid=1"
+    assert greenhouse_hosted_form(board, GH, "1", GH, "acme") is None
+    assert greenhouse_hosted_form(PAGE, GH, "1", GH, "a b&c") == (
+        "https://job-boards.greenhouse.io/embed/job_app?for=a%20b%26c&token=1"
+    )

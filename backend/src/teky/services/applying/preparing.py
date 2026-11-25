@@ -20,6 +20,7 @@ from teky.llm.base import LLM
 from teky.preferences import PreferencesError, load_preferences
 from teky.resume.models import MasterResume
 from teky.services.applying.filling import (
+    SiteRefused,
     _fill_form,
     _human_answers,
     _Prepared,
@@ -85,11 +86,12 @@ async def prepare_application(
             prepared = await _fill_form(application_id, target, run, earlier=earlier, made=made)
     except Exception as exc:
         log.exception("apply.prepare_crashed", application_id=str(application_id))
-        reason = (
-            f"preparing the form took longer than {settings.apply_deadline:g}s"
-            if isinstance(exc, TimeoutError)
-            else f"preparing the form failed: {type(exc).__name__}: {exc}"
-        )
+        if isinstance(exc, SiteRefused):
+            reason = str(exc)
+        elif isinstance(exc, TimeoutError):
+            reason = f"preparing the form took longer than {settings.apply_deadline:g}s"
+        else:
+            reason = f"preparing the form failed: {type(exc).__name__}: {exc}"
         await _prepare_failed(sessionmaker, application_id, target, earlier, reason)
         return None
 

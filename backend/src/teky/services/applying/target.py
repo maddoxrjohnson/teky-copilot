@@ -23,7 +23,9 @@ from teky.db.models import (
 )
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import EntityType, JobSource
+from teky.domain.jobs import greenhouse_hosted_form
 from teky.services.events import record_event
+from teky.services.workflow import company_page
 
 log = structlog.get_logger()
 
@@ -38,6 +40,8 @@ class _Target:
     live: bool = False
     ats_job_id: str | None = None
     feed_links: frozenset[str] = frozenset()
+    # Greenhouse's own form for this job, tried only if the company page won't load.
+    hosted_form: str | None = None
 
 
 async def _target(session: AsyncSession, app: Application, settings: Settings) -> _Target:
@@ -69,6 +73,17 @@ async def _target(session: AsyncSession, app: Application, settings: Settings) -
         live=app.submit_live,
         ats_job_id=job.ats_job_id,
         feed_links=frozenset(url for source, url in sources if source is JobSource.AGGREGATOR),
+        hosted_form=(
+            greenhouse_hosted_form(
+                job.apply_url,
+                job.ats_provider,
+                job.ats_job_id,
+                company.ats_provider,
+                company.ats_slug,
+            )
+            if company_page(job.apply_url)
+            else None
+        ),
     )
 
 

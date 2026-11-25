@@ -27,7 +27,7 @@ from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
 from teky.domain.enums import ApplicationChannel, EntityType, ReviewKind, ReviewStatus
 from teky.preferences import Preferences
-from teky.services.applying.filling import _open
+from teky.services.applying.filling import SiteRefused, _open_target
 from teky.services.applying.prepared_forms import form_fields, form_sheet, get_prepared
 from teky.services.applying.refilling import _refill
 from teky.services.applying.target import _Target, _target
@@ -179,11 +179,12 @@ async def submit_application(
         raise
     except Exception as exc:
         log.exception("apply.submit_crashed", application_id=str(application_id))
-        error = (
-            f"took longer than {settings.apply_deadline:g}s"
-            if isinstance(exc, TimeoutError)
-            else f"{type(exc).__name__}: {exc}"
-        )
+        if isinstance(exc, SiteRefused):
+            error = str(exc)
+        elif isinstance(exc, TimeoutError):
+            error = f"took longer than {settings.apply_deadline:g}s"
+        else:
+            error = f"{type(exc).__name__}: {exc}"
         moved = await _interrupted(sessionmaker, application_id, error)
         return SubmitOutcome.NEEDS_HUMAN if moved else SubmitOutcome.SKIPPED
 
@@ -236,10 +237,11 @@ async def _refill_and_submit(
     *,
     run: _Run,
 ) -> SubmitOutcome:
-    adapter = run.adapter_for(target.url)
     async with run.open_workspace(application_id) as workspace:
         page = workspace.page
-        unverified = await _open(adapter, page, target.url, run.verify_source)
+        adapter, unverified = await _open_target(
+            run.adapter_for, page, target, run.verify_source, application_id
+        )
         problems = await adapter.detect_blockers(page)
         if unverified and problems:
             problems.insert(0, unverified)
