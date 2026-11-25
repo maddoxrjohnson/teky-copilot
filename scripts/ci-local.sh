@@ -199,7 +199,15 @@ pytest_marks=()
 
 # Paired extensions learn of an update only from a new manifest version.
 extension_shipped() {
-  grep -qE '^extension/(src/|public/|build\.mjs$|package\.json$|pnpm-lock\.yaml$)' <<<"$files"
+  grep -qE '^extension/(src/|public/|build\.mjs$)' <<<"$files" && return 0
+  grep -qE '^extension/(package\.json|pnpm-lock\.yaml)$' <<<"$files" || return 1
+  # The bundle holds only src/ and runtime dependencies; dev tools (eslint, vitest) never ship.
+  has_runtime_deps "$old_ref" || has_runtime_deps "$new_ref"
+}
+has_runtime_deps() {
+  local package=extension/package.json json
+  json=$(if [[ -n "$1" ]]; then git show "$1:$package" 2>/dev/null; else cat "$package"; fi | tr -d ' \t\r\n')
+  [[ $json == *'"dependencies":{"'* ]]
 }
 manifest_version() {
   local manifest=extension/public/manifest.json

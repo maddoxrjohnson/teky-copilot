@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks that ci-local.sh's two CI shards split a full plan between them: every step in exactly
-# one shard, except the backend tests, which both run half of.
+# one shard, except the backend tests, which both run half of; and when it asks for an extension
+# manifest bump.
 set -euo pipefail
 
 unset $(git rev-parse --local-env-vars)
@@ -58,6 +59,32 @@ plan_of --shard 1/2 | grep -q '^  nothing ' && fail "shard 1 says it has nothing
 plan_of | grep -q '^  nothing ' && fail "an unsharded plan says it has nothing"
 steps --shard 2/2 | grep -q '^  nothing ' && fail "a full shard 2 says it has nothing"
 
+echo "only an extension change that ships asks for a manifest bump"
+# A commit replacing one file, in the same throwaway object store.
+commit_with() {
+  export GIT_ALTERNATE_OBJECT_DIRECTORIES=$repo_objects GIT_OBJECT_DIRECTORY=$objects GIT_INDEX_FILE=$objects/index
+  export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+  git read-tree HEAD
+  blob=$(git hash-object -w --stdin)
+  git update-index --add --cacheinfo "100644,$blob,$1"
+  echo test | git commit-tree "$(git write-tree)" -p HEAD
+}
+bumps() {
+  local plan
+  # Captured first: grep -q stops reading early, and under pipefail that fails the pipe.
+  plan=$(GIT_ALTERNATE_OBJECT_DIRECTORIES=$repo_objects GIT_OBJECT_DIRECTORY=$objects scripts/ci-local.sh --plan "HEAD..$1")
+  grep -q 'extension version bumped' <<<"$plan"
+}
+dev_only=$(sed 's/"eslint": "[^"]*"/"eslint": "^99.0.0"/' extension/package.json | commit_with extension/package.json)
+bumps "$dev_only" && fail "a devDependencies-only bump asks for a manifest bump"
+lock_only=$( (cat extension/pnpm-lock.yaml; echo "# test") | commit_with extension/pnpm-lock.yaml)
+bumps "$lock_only" && fail "a lockfile-only change with no runtime dependencies asks for a manifest bump"
+runtime=$(sed 's/"devDependencies": {/"dependencies": {"left-pad": "^1.3.0"}, "devDependencies": {/' extension/package.json |
+  commit_with extension/package.json)
+bumps "$runtime" || fail "adding a runtime dependency doesn't ask for a manifest bump"
+src=$( (cat extension/src/page/listing.ts; echo "// test") | commit_with extension/src/page/listing.ts)
+bumps "$src" || fail "a source change doesn't ask for a manifest bump"
+
 echo "bad shards are usage errors"
 for bad in 0/2 3/2 1 x/2 1/0 ""; do
   status=0
@@ -68,4 +95,4 @@ status=0
 scripts/ci-local.sh --plan --shard >/dev/null 2>&1 || status=$?
 [[ $status == 2 ]] || fail "--shard without a value exited $status"
 
-echo "ci-local shards: all passed"
+echo "ci-local plans: all passed"
