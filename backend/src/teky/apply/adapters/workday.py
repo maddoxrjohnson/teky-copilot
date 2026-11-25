@@ -729,18 +729,24 @@ class WorkdayAdapter(WorkdaySignIn):
                     await step()
             raise
 
-    async def _pills(self, page: Page, field: FormField) -> list[str]:
-        picks = (await self._current(page)).get(field.key)
-        return picks if isinstance(picks, list) else []
-
-    async def _drop_pills(self, page: Page, field: FormField, names: Sequence[str]) -> None:
-        """Take off every chosen school that isn't one of the names, as a person would with its
-        x. Workday keeps a wrong school on the form otherwise."""
-        chips = (
+    @staticmethod
+    def _chips(page: Page, field: FormField) -> Locator:
+        return (
             page.locator(field.key)
             .locator("xpath=ancestor::*[starts-with(@data-automation-id, 'formField-')][1]")
             .locator("[data-automation-id=selectedItem]")
         )
+
+    async def _pills(self, page: Page, field: FormField) -> list[str]:
+        """This field's chosen schools, read from its own chips so a search doesn't re-read the
+        whole form."""
+        labels = await self._chips(page, field).evaluate_all(f"cs => cs.map({_CHIP_LABEL_JS})")
+        return [t for label in labels if (t := clean(label))]
+
+    async def _drop_pills(self, page: Page, field: FormField, names: Sequence[str]) -> None:
+        """Take off every chosen school that isn't one of the names, as a person would with its
+        x. Workday keeps a wrong school on the form otherwise."""
+        chips = self._chips(page, field)
         for _ in range(await chips.count() + 1):
             labels = [clean(await chip.evaluate(_CHIP_LABEL_JS)) for chip in await chips.all()]
             wrong = next((i for i, t in enumerate(labels) if not equal_option([t], names)), None)

@@ -1386,6 +1386,53 @@ async def test_workday_school_pill_that_cannot_take_focus_gets_no_delete_key(
     assert not filled.ok
     assert "could not be taken off" in (filled.error or "")
     assert await page.evaluate("window.__deletes") == 0
+    assert await _pill_count(page) == 1
+    assert filled.actual == ["Ohio State University"]
+
+
+@pytest.mark.browser
+async def test_workday_school_reads_the_whole_form_only_before_and_after_filling(
+    page: Page, ats: MockATS, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = 0
+    read_form = WorkdayAdapter._current
+
+    async def counting(self: WorkdayAdapter, page: Page) -> object:
+        nonlocal reads
+        reads += 1
+        return await read_form(self, page)
+
+    monkeypatch.setattr(WorkdayAdapter, "_current", counting)
+    filled, _, _ = await _fill_school_from_popup(
+        page,
+        ats,
+        ["Northfield College & State University", "Northfield College of Art"],
+        _school_answer(_FULL_NAME),
+        preloaded="Ohio State University",
+    )
+    assert filled.ok
+    assert filled.actual == ["Northfield College & State University"]
+    assert await _pill_count(page) == 1
+    assert reads == 2
+
+
+@pytest.mark.browser
+async def test_workday_school_cleanup_takes_the_pill_off_when_closing_menus_fails(
+    page: Page, ats: MockATS, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*args: object, **kwargs: object) -> None:
+        raise PlaywrightError("boom")
+
+    monkeypatch.setattr("teky.apply.adapters.workday.close_menus", broken)
+    filled, _, _ = await _fill_school_from_popup(
+        page,
+        ats,
+        ["Northfield College of Art"],
+        _school_answer(_FULL_NAME),
+        take_lone=True,
+    )
+    assert not filled.ok
+    assert await _pill_count(page) == 0
 
 
 @pytest.mark.browser
