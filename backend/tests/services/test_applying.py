@@ -45,7 +45,7 @@ from teky.services.applying import (
     get_prepared,
     submit_application,
 )
-from teky.services.applying.filling import _taken
+from teky.services.applying.filling import SITE_REFUSED, SiteRefused, _taken
 from teky.services.copilot import send_to_chrome, take_back_from_chrome
 from teky.services.workflow import resolve_review
 from tests.factories import events_for, reviews_for
@@ -1019,6 +1019,19 @@ async def test_a_crash_while_submitting_goes_to_a_human(harness: Harness) -> Non
 
     assert app.status is ApplicationStatus.NEEDS_HUMAN
     assert app.failure_reason == "submitting failed: took longer than 300s"
+
+
+async def test_a_site_refused_while_submitting_goes_to_a_human_with_the_plain_reason(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    harness.adapter.fail_open = SiteRefused(SITE_REFUSED)
+
+    assert await harness.submit(app) is SubmitOutcome.NEEDS_HUMAN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == f"submitting failed: {SITE_REFUSED}"
+    assert "SiteRefused:" not in (app.failure_reason or "")
 
 
 async def test_needs_human_writes_a_notification_with_the_move(harness: Harness) -> None:

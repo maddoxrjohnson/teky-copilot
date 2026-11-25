@@ -19,6 +19,7 @@ from teky.apply.adapters.base import (
 )
 from teky.apply.answers import map_answers
 from teky.apply.answers.source import asks_source, read_menu
+from teky.apply.browser import GUARD_ABORTS
 from teky.apply.entries import major_aliases, wanted
 from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
@@ -133,6 +134,16 @@ class SiteRefused(FillError):
     pass
 
 
+def _refused_load(exc: PlaywrightError) -> bool:
+    """True when the network or the site refused the load, not a timeout or our own route guard."""
+    text = str(exc)
+    return (
+        not isinstance(exc, PlaywrightTimeoutError)
+        and "net::ERR_" in text
+        and not any(code in text for code in GUARD_ABORTS)
+    )
+
+
 async def _open_target(
     adapter_for: AdapterFor,
     page: Page,
@@ -149,11 +160,7 @@ async def _open_target(
     try:
         return adapter, await _open(adapter, page, target.url, verify_source)
     except PlaywrightError as exc:
-        if (
-            isinstance(exc, PlaywrightTimeoutError)
-            or "net::ERR_" not in str(exc)
-            or target.hosted_form is None
-        ):
+        if not _refused_load(exc) or target.hosted_form is None:
             raise
         log.warning(
             "apply.hosted_fallback", application_id=str(application_id), error=type(exc).__name__
@@ -165,6 +172,8 @@ async def _open_target(
     try:
         return adapter, await _open(adapter, page, target.hosted_form, verify_source)
     except PlaywrightError as exc:
+        if not _refused_load(exc):
+            raise
         raise SiteRefused(SITE_REFUSED) from exc
 
 

@@ -32,6 +32,10 @@ log = structlog.get_logger()
 
 ACTION_TIMEOUT_MS = 15_000
 NAVIGATION_TIMEOUT_MS = 45_000
+# The errors Chromium reports for the two ways _Guard aborts a request.
+_BLOCKED_ABORT = ("blockedbyclient", "net::ERR_BLOCKED_BY_CLIENT")
+_PRIVATE_ABORT = ("addressunreachable", "net::ERR_ADDRESS_UNREACHABLE")
+GUARD_ABORTS = frozenset({_BLOCKED_ABORT[1], _PRIVATE_ABORT[1]})
 
 
 def resolver_rules() -> str:
@@ -168,10 +172,10 @@ class _Guard:
         if is_blocked_host(host):
             BLOCKED_HOSTS.labels("browser").inc()
             log.warning("apply.blocked_request", host=host, url=_without_query(url))
-            await route.abort("blockedbyclient")
+            await route.abort(_BLOCKED_ABORT[0])
         elif host and not await self._is_public(host, urlsplit(url).port or 443):
             log.warning("apply.private_request", host=host, url=_without_query(url))
-            await route.abort("addressunreachable")
+            await route.abort(_PRIVATE_ABORT[0])
         else:
             await route.fallback()
 
