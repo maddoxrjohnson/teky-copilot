@@ -1,13 +1,15 @@
 # One-time setup of Teky's second CI runner on this PC: a WSL distro "teky-ci" with Docker and the
 # GitHub Actions runner, plus a desktop shortcut that turns it on and off. Run it in a normal
-# PowerShell window: powershell -ExecutionPolicy Bypass -File install.ps1
+# PowerShell window: powershell -ExecutionPolicy Bypass -File install.ps1 [-Path E:\teky-ci]
+# -Path is where the distro's disk goes (Docker images and caches grow it to ~15-25 GB).
 # Safe to run again; it skips what is already done.
+param([string]$Path = (Join-Path $env:LOCALAPPDATA 'teky-ci'))
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 may still default to TLS 1.0, which GitHub and Ubuntu's servers refuse.
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $distro = 'teky-ci'
-$home_dir = Join-Path $env:LOCALAPPDATA $distro
+$home_dir = [IO.Path]::GetFullPath($Path)
 $image_base = 'https://cloud-images.ubuntu.com/wsl/releases/24.04/20240423'
 $image_file = 'ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz'
 # Plain text from wsl.exe instead of UTF-16.
@@ -75,7 +77,8 @@ if (-not $registered) {
 if (Distro-Exists) {
   Step "Distro $distro already exists"
 } else {
-  $tmp = Join-Path ([IO.Path]::GetTempPath()) "teky-ci-$PID"
+  # Next to the distro rather than in TEMP, so a full C: doesn't stop the download.
+  $tmp = Join-Path $home_dir "download-$PID"
   New-Item -ItemType Directory -Force -Path $tmp | Out-Null
   $image = Join-Path $tmp $image_file
   Step "Downloading Ubuntu 24.04 for WSL (about 350 MB)"

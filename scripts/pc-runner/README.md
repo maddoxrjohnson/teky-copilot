@@ -16,7 +16,8 @@ The distro is walled off from Windows: CI jobs can't start Windows programs or r
 3. Get a registration token (it's valid for an hour):
    `gh api -X POST repos/maddoxrjohnson/teky/actions/runners/registration-token --jq .token`
 4. In a normal (not admin) PowerShell window, in this folder:
-   `powershell -ExecutionPolicy Bypass -File install.ps1`, and paste the token when asked.
+   `powershell -ExecutionPolicy Bypass -File install.ps1`, and paste the token when asked. To keep
+   the distro off C: (it grows to ~15-25 GB), add `-Path E:\teky-ci`.
    It downloads Ubuntu 24.04 (checksum checked), installs Docker and the runner `gaming-pc` with
    the label `teky-setup`, and leaves it on. If WSL made `teky-ci` your default distro, it puts
    your other distro back as the default; if `teky-ci` is your only one, it says so, and a plain
