@@ -65,7 +65,8 @@ runner() {
       "https://github.com/actions/runner/releases/download/v$runner_version/$file"
     echo "$runner_sha256  $tmp/$file" | sha256sum -c --quiet -
     install -d -o ci -g ci "$dir"
-    runuser -u ci -- tar -xzf "$tmp/$file" -C "$dir"
+    # mktemp -d is root-only, so ci reads the tarball on stdin.
+    runuser -u ci -- tar -xzf - -C "$dir" <"$tmp/$file"
     rm -rf "$tmp"
   fi
   "$dir/bin/installdependencies.sh" >/dev/null
