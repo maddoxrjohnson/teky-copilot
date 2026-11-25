@@ -4,10 +4,18 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-from teky.apply.entries import degree_aliases
+from teky.apply.entries import degree_aliases, first_school_names
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, ProfileEducation
-from teky.apply.sheet import Documents, FileRef, JobContext, Source, is_placeholder, norm
+from teky.apply.sheet import (
+    Documents,
+    FileRef,
+    JobContext,
+    Source,
+    is_placeholder,
+    name_key,
+    norm,
+)
 from teky.apply.sheet import has as _has
 from teky.resume.models import MasterResume
 
@@ -28,6 +36,8 @@ class _Fact:
     missing: str = ""
     # Extra spellings tried against a dropdown's options, after the value itself.
     aliases: tuple[str, ...] = ()
+    # The value must match an option word for word, never by a near spelling.
+    exact: bool = False
 
 
 _US = ("United States", "United States of America", "USA", "US")
@@ -285,6 +295,12 @@ def _education(attr: str) -> Callable[[_Context, FormField], _Fact]:
         # "B.S. in Computer Science" is "Bachelor's Degree" in a list of degree levels.
         if attr == "degree" and isinstance(value, str):
             return _Fact(value, source, aliases=degree_aliases(value))
+        # The value stays the profile's spelling; entry 1's names are tried after it.
+        names = first_school_names(ctx.profile, ctx.master) if attr == "school" else None
+        if names and isinstance(value, str):
+            first, others = names
+            aliases = tuple(n for n in (first, *others) if name_key(n) != name_key(value))
+            return _Fact(value, source, aliases=aliases, exact=True)
         return _Fact(value, source)
 
     return resolve

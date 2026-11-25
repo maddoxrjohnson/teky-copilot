@@ -1165,6 +1165,83 @@ def test_education_questions_ibm_asks(profile: Profile, master: MasterResume) ->
     ).value == ("Computer Science")
 
 
+def test_a_standalone_school_question_takes_his_other_names(
+    profile: Profile, master: MasterResume
+) -> None:
+    named = profile.model_copy(
+        update={"school_other_names": {"Northfield State University": ["NSU"]}}
+    )
+    assert (
+        answer(field("School", "select", ["Abbott College", "NSU"]), named, master).value == "NSU"
+    )
+    typed = answer(field("University", "combobox"), named, master)
+    assert typed.value == "Northfield State University"
+    assert typed.aliases == ["NSU"]
+    assert typed.exact_name is True
+    ibm = field(
+        "Please select the university or higher-education institution where you obtained or "
+        "are pursuing your degree",
+        "combobox",
+        ["Abbott College", "NSU"],
+    )
+    assert answer(ibm, named, master).value == "NSU"
+
+
+@pytest.mark.parametrize(
+    "near", ["Northfield State Universty", "Northfield State University Online"]
+)
+def test_a_standalone_school_question_never_takes_a_near_name(
+    profile: Profile, master: MasterResume, near: str
+) -> None:
+    result = deterministic_answer(
+        field("School", "select", [near, "Abbott College"]), profile, master=master
+    )
+    assert isinstance(result, Unanswered)
+    combobox = field("School", "combobox", [near, "Abbott College"])
+    assert isinstance(deterministic_answer(combobox, profile, master=master), Unanswered)
+
+
+@pytest.mark.parametrize(
+    ("label", "options"),
+    [
+        ("What is your current year in school?", ["Freshman", "Junior", "Senior", "Graduate"]),
+        ("Which university recruiting event did you attend?", ["Fall Career Fair", "None"]),
+        ("Highest level of school completed", ["High School", "Bachelor's", "Master's"]),
+    ],
+)
+def test_a_combobox_that_names_no_school_is_not_given_one(
+    profile: Profile, master: MasterResume, label: str, options: list[str]
+) -> None:
+    result = deterministic_answer(field(label, "combobox", options), profile, master=master)
+    assert not (isinstance(result, Answer) and result.value == "Northfield State University")
+
+
+def test_a_school_question_without_a_resume_takes_the_profiles_other_names(
+    profile: Profile,
+) -> None:
+    named = profile.model_copy(
+        update={"school_other_names": {"northfield state university": ["NSU", "nsu"]}}
+    )
+    picked = deterministic_answer(field("School", "select", ["Abbott College", "NSU"]), named)
+    assert isinstance(picked, Answer)
+    assert picked.value == "NSU"
+    typed = deterministic_answer(field("University", "combobox"), named)
+    assert isinstance(typed, Answer)
+    assert typed.value == "Northfield State University"
+    assert typed.aliases == ["NSU"]
+
+
+def test_a_school_text_box_keeps_the_profiles_spelling_over_the_resumes(
+    profile: Profile, master: MasterResume
+) -> None:
+    resumed = master.model_copy(
+        update={"education": [master.education[0].model_copy(update={"school": "NSU"})]}
+    )
+    typed = answer(field("School"), profile, resumed)
+    assert typed.value == "Northfield State University"
+    assert typed.aliases == ["NSU"]
+
+
 LM_PRIMARY = ["Other", "Job Board/Job Search Site", "Company Website", "Referral", "Social Media"]
 LM_DETAILS = ["X", "Other", "Threads", "Instagram", "Facebook", "LinkedIn"]
 

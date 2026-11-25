@@ -133,14 +133,27 @@ def keyed_other_names(profile: Profile, school: str) -> list[str]:
 def _other_names(
     resume_school: str, mine: ProfileEducation | None, keyed: Sequence[str]
 ) -> tuple[str, ...]:
-    names: dict[str, None] = {}
-    if mine is not None:
-        if mine.school != resume_school:
-            names[mine.school] = None
-        names.update(dict.fromkeys(mine.other_names))
-    names.update(dict.fromkeys(keyed))
-    names.pop(resume_school, None)
-    return tuple(names)
+    candidates = [*([mine.school, *mine.other_names] if mine else []), *keyed]
+    # Keyed by spelling, so "NSU" and "nsu" are searched for once.
+    names = {name_key(resume_school): resume_school}
+    for n in candidates:
+        names.setdefault(name_key(n), n)
+    return tuple(names.values())[1:]
+
+
+def first_school_names(
+    profile: Profile, master: MasterResume | None
+) -> tuple[str, tuple[str, ...]] | None:
+    """The first school's own name and its other names: what a standalone School question
+    is answered from, the same as entry 1's."""
+    if master and master.education:
+        first = schools(profile, master)[0]
+        return first.name, first.other_names
+    own = resolve_education(profile, master)
+    if own is None:
+        return None
+    keyed = keyed_other_names(profile, own.school)
+    return own.school, _other_names(own.school, own, keyed)
 
 
 def schools(profile: Profile, master: MasterResume | None) -> list[School]:

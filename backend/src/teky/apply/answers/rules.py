@@ -34,6 +34,7 @@ from teky.apply.sheet import (
     FileRef,
     JobContext,
     Unanswered,
+    equal_option,
     norm,
     pick_option,
 )
@@ -318,11 +319,12 @@ def _fact_answer(
     if field.is_choice:
         # A yes/no fact only answers a plain Yes or No. "No, but I will need sponsorship later"
         # says something else, and which one fits is the person's call.
-        option = (
-            next((o for o in field.options if norm(o) == norm(text)), None)
-            if isinstance(value, bool)
-            else pick_option(field.options, [text, *fact.aliases])
-        )
+        if isinstance(value, bool):
+            option = next((o for o in field.options if norm(o) == norm(text)), None)
+        elif fact.exact:
+            option = equal_option(field.options, [text, *fact.aliases])
+        else:
+            option = pick_option(field.options, [text, *fact.aliases])
         if option is None:
             return Unanswered(field_key=field.key, reason=f"{text!r} is not one of the options")
         chosen = [option] if field.kind == "checkbox" else option
@@ -332,4 +334,6 @@ def _fact_answer(
         source=fact.source,
         confidence=DETERMINISTIC_CONFIDENCE,
         rationale=f"matched {rule.phrases[0]!r}",
+        aliases=[a for a in fact.aliases if a != text] if fact.exact else [],
+        exact_name=fact.exact,
     )

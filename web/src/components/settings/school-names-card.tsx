@@ -71,8 +71,8 @@ function Editor({ school, saved }: { school: string | null; saved: string[] }) {
             {school ?? "Not set. Add your school to your resume first."}
           </p>
           <p className="text-muted-foreground text-sm">
-            Education sections that list your school under another name pick it only when the name
-            matches exactly.
+            Forms that list your school under another name pick it only when the name matches
+            exactly.
           </p>
           {rows.length > 0 ? (
             <ul className="space-y-2">
