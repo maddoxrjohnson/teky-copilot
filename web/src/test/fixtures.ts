@@ -732,6 +732,7 @@ export function makeProfile(overrides: Partial<Profile> = {}): Profile {
     willing_to_relocate: false,
     salary_expectation: null,
     education: null,
+    school_other_names: {},
     work_history: [],
     languages: [],
     eeo: {

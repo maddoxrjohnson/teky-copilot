@@ -850,6 +850,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/profile/school-names": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get School Names */
+    get: operations["get_school_names_api_profile_school_names_get"];
+    /** Put School Names */
+    put: operations["put_school_names_api_profile_school_names_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/settings": {
     parameters: {
       query?: never;
@@ -3723,6 +3741,13 @@ export interface components {
       salary_expectation?: components["schemas"]["SalaryRange-Input"] | null;
       education?: components["schemas"]["ProfileEducation-Input"] | null;
       /**
+       * School Other Names
+       * @default {}
+       */
+      school_other_names: {
+        [key: string]: string[];
+      };
+      /**
        * Work History
        * @default []
        */
@@ -3775,6 +3800,13 @@ export interface components {
       willing_to_relocate: boolean;
       salary_expectation: components["schemas"]["SalaryRange-Output"] | null;
       education: components["schemas"]["ProfileEducation-Output"] | null;
+      /**
+       * School Other Names
+       * @default {}
+       */
+      school_other_names: {
+        [key: string]: string[];
+      };
       /**
        * Work History
        * @default []
@@ -4404,6 +4436,20 @@ export interface components {
        * @default USD
        */
       currency: string;
+    };
+    /** SchoolNamesIn */
+    SchoolNamesIn: {
+      /** School */
+      school: string;
+      /** Other Names */
+      other_names: string[];
+    };
+    /** SchoolNamesOut */
+    SchoolNamesOut: {
+      /** School */
+      school: string | null;
+      /** Other Names */
+      other_names: string[];
     };
     /**
      * SendOutcome
@@ -7388,6 +7434,122 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Profile-Output"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_school_names_api_profile_school_names_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SchoolNamesOut"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  put_school_names_api_profile_school_names_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SchoolNamesIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SchoolNamesOut"];
         };
       };
       /** @description Not Found */

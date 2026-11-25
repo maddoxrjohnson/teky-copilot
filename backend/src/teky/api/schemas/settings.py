@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from teky.api.schemas.common import ORMModel
 from teky.domain.enums import AtsProvider
@@ -18,6 +19,18 @@ class GmailStatusOut(BaseModel):
     expires_soon: bool
     # Where the browser goes to connect or reconnect Gmail, on the API's public address.
     connect_url: str
+
+
+class SchoolNamesOut(BaseModel):
+    # The master resume's first school, the one other names are kept for.
+    school: str | None
+    other_names: list[str]
+
+
+class SchoolNamesIn(BaseModel):
+    # The school the names were typed for; a resume edit since then makes the save a conflict.
+    school: str
+    other_names: list[Annotated[str, Field(max_length=120)]] = Field(max_length=10)
 
 
 class SettingsOut(BaseModel):

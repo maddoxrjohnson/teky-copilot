@@ -58,6 +58,7 @@ export type RoleBulletsOut = Schemas["RoleBulletsOut"];
 export type Preferences = Schemas["Preferences"];
 export type Profile = Schemas["Profile-Output"];
 export type ProfileInput = Schemas["Profile-Input"];
+export type SchoolNames = Schemas["SchoolNamesIn"];
 export type ProfileDraft = Schemas["ProfileDraft"];
 export type BankAnswer = Schemas["BankAnswer-Input"];
 export type SavedQuestion = Schemas["QuestionOut"];

@@ -2,7 +2,7 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/r
 import { toast } from "sonner";
 
 import { api, unwrap } from "@/lib/api/client";
-import type { Preferences } from "@/lib/api/types";
+import type { Preferences, SchoolNames } from "@/lib/api/types";
 
 import { queryKeys } from "./keys";
 
@@ -70,5 +70,22 @@ export function useSavePreferences() {
     },
     // The settings page derives its caps, time zone and alert-email flag from the preferences.
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.settings }),
+  });
+}
+
+export function useSchoolNames() {
+  return useQuery({
+    queryKey: queryKeys.schoolNames,
+    queryFn: ({ signal }) => unwrap(api.GET("/api/profile/school-names", { signal })),
+  });
+}
+
+/** The card shows the error inline, so no error toast here. */
+export function useSaveSchoolNames() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SchoolNames) => unwrap(api.PUT("/api/profile/school-names", { body })),
+    // The profile key is a prefix of the school names', so this refreshes both.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.profile }),
   });
 }

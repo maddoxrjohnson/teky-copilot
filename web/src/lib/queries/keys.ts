@@ -66,6 +66,7 @@ export const queryKeys = {
   },
   preferences: ["preferences"] as const,
   profile: ["profile"] as const,
+  schoolNames: ["profile", "school-names"] as const,
   answers: ["answers"] as const,
   onboarding: ["onboarding"] as const,
   settings: ["settings"] as const,

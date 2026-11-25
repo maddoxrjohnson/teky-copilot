@@ -218,6 +218,7 @@ describe("the profile questions", () => {
         earliest_start: null,
         willing_to_relocate: false,
         salary_expectation: null,
+        school_other_names: {},
         work_history: [],
         languages: [],
         ask_each_time: [],

@@ -7,17 +7,27 @@ from pydantic import SecretStr
 from teky.api.deps import SessionDep, SettingsDep
 from teky.api.errors import Conflict, NotFound
 from teky.api.schemas.common import ErrorBody
-from teky.api.schemas.settings import AtsAccountOut, AtsPasswordOut, GmailStatusOut, SettingsOut
+from teky.api.schemas.settings import (
+    AtsAccountOut,
+    AtsPasswordOut,
+    GmailStatusOut,
+    SchoolNamesIn,
+    SchoolNamesOut,
+    SettingsOut,
+)
 from teky.apply import windows_chrome
+from teky.apply.entries import keyed_other_names
 from teky.apply.profile import Profile, load_profile
+from teky.apply.sheet import name_key
 from teky.config import Settings, secret_value
 from teky.ingest.tokens import TokenCipher, TokenStoreError
 from teky.preferences import Preferences, PreferencesError, load_preferences
+from teky.resume.models import MasterResumeError, read_master
 from teky.services.ats_accounts import list_accounts, mark_fixed, reveal_password
 from teky.services.gmail_access import gmail_status
 from teky.services.notifications import gmail_connect_link
 from teky.services.outreach import send_blocker
-from teky.storage.yaml_files import write_yaml
+from teky.storage.yaml_files import locked, write_yaml
 
 router = APIRouter(tags=["settings"])
 
@@ -71,6 +81,65 @@ def put_profile(settings: SettingsDep, profile: Profile, response: Response) -> 
     write_yaml(settings.profile_path, profile)
     response.headers["Cache-Control"] = "no-store"
     return profile
+
+
+@router.get(
+    "/profile/school-names",
+    responses={
+        status.HTTP_404_NOT_FOUND: {"model": ErrorBody},
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorBody},
+    },
+)
+def get_school_names(settings: SettingsDep, response: Response) -> SchoolNamesOut:
+    response.headers["Cache-Control"] = "no-store"
+    profile = load_profile(settings.profile_path)
+    school = _resume_school(settings)
+    return SchoolNamesOut(
+        school=school, other_names=keyed_other_names(profile, school) if school else []
+    )
+
+
+@router.put(
+    "/profile/school-names",
+    responses={
+        status.HTTP_404_NOT_FOUND: {"model": ErrorBody},
+        status.HTTP_409_CONFLICT: {"model": ErrorBody},
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorBody},
+    },
+)
+def put_school_names(
+    settings: SettingsDep, body: SchoolNamesIn, response: Response
+) -> SchoolNamesOut:
+    _refuse_in_demo(settings)
+    response.headers["Cache-Control"] = "no-store"
+    with locked(settings.profile_path):
+        profile = load_profile(settings.profile_path)
+        school = _resume_school(settings)
+        if school is None:
+            raise Conflict("add your school to your resume first")
+        found = name_key(school)
+        if name_key(body.school) != found:
+            raise Conflict("your resume's school changed; reload the page and try again")
+        # Only what he typed; the school's own name adds nothing.
+        seen = {found}
+        names: list[str] = []
+        for name in (n.strip() for n in body.other_names):
+            if name and name_key(name) not in seen:
+                seen.add(name_key(name))
+                names.append(name)
+        kept = {k: v for k, v in profile.school_other_names.items() if name_key(k) != found}
+        if names:
+            kept[school] = names
+        write_yaml(settings.profile_path, profile.model_copy(update={"school_other_names": kept}))
+    return SchoolNamesOut(school=school, other_names=names)
+
+
+def _resume_school(settings: Settings) -> str | None:
+    try:
+        master = read_master(settings.resume_path)
+    except MasterResumeError:
+        return None
+    return master.education[0].school if master.education else None
 
 
 def _refuse_in_demo(settings: Settings) -> None:

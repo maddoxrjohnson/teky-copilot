@@ -251,6 +251,7 @@ export function buildProfile(
     existing !== null && shown !== null && keys.every((key) => values[key] === shown[key]);
 
   return {
+    school_other_names: {},
     work_history: [],
     languages: [],
     ask_each_time: [],

@@ -67,9 +67,17 @@ would say. 1 means the profile or resume states it outright.
 
 def _profile_prompt(profile: Profile, education: ProfileEducation | None) -> str:
     # The salary range is for scoring jobs; the rules work out what an application asks for.
+    # Other names may be kept for a school the resume no longer lists.
     facts = profile.model_dump(
         mode="json",
-        exclude={"eeo", "answer_bank", "ask_each_time", "education", "salary_expectation"},
+        exclude={
+            "eeo",
+            "answer_bank",
+            "ask_each_time",
+            "education",
+            "salary_expectation",
+            "school_other_names",
+        },
     )
     if education:
         facts["education"] = education.model_dump(mode="json")

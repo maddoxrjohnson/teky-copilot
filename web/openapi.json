@@ -3739,6 +3739,132 @@
         }
       }
     },
+    "/api/profile/school-names": {
+      "get": {
+        "tags": ["settings"],
+        "summary": "Get School Names",
+        "operationId": "get_school_names_api_profile_school_names_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolNamesOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["settings"],
+        "summary": "Put School Names",
+        "operationId": "put_school_names_api_profile_school_names_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchoolNamesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolNamesOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings": {
       "get": {
         "tags": ["settings"],
@@ -11876,6 +12002,17 @@
               }
             ]
           },
+          "school_other_names": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "School Other Names",
+            "default": {}
+          },
           "work_history": {
             "items": {
               "$ref": "#/components/schemas/WorkPeriod-Input"
@@ -11995,6 +12132,17 @@
               }
             ]
           },
+          "school_other_names": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "School Other Names",
+            "default": {}
+          },
           "work_history": {
             "items": {
               "$ref": "#/components/schemas/WorkPeriod-Output"
@@ -12052,6 +12200,7 @@
           "willing_to_relocate",
           "salary_expectation",
           "education",
+          "school_other_names",
           "work_history",
           "languages",
           "eeo",
@@ -13705,6 +13854,51 @@
         "type": "object",
         "required": ["min", "max", "currency"],
         "title": "SalaryRange"
+      },
+      "SchoolNamesIn": {
+        "properties": {
+          "school": {
+            "type": "string",
+            "title": "School"
+          },
+          "other_names": {
+            "items": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Other Names"
+          }
+        },
+        "type": "object",
+        "required": ["school", "other_names"],
+        "title": "SchoolNamesIn"
+      },
+      "SchoolNamesOut": {
+        "properties": {
+          "school": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "School"
+          },
+          "other_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Other Names"
+          }
+        },
+        "type": "object",
+        "required": ["school", "other_names"],
+        "title": "SchoolNamesOut"
       },
       "SendOutcome": {
         "type": "string",

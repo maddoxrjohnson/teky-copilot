@@ -71,6 +71,8 @@ export function useSaveMasterResume({ onSaved }: { onSaved?: (saved: MasterResum
       void queryClient.invalidateQueries({ queryKey: queryKeys.onboarding });
       // Saving marks the read upload as checked.
       void queryClient.invalidateQueries({ queryKey: queryKeys.resume.upload });
+      // Other names are kept for the resume's first school.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.schoolNames });
       onSaved?.(saved);
     },
   });

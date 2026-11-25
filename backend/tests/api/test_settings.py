@@ -6,12 +6,14 @@ from typing import Any
 
 import httpx
 import pytest
+import yaml
 from pydantic import SecretStr
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.api.schemas.settings import SettingsOut
 from teky.apply import windows_chrome
+from teky.apply.entries import schools
 from teky.apply.profile import load_profile
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import OAuthCredential
@@ -19,7 +21,10 @@ from teky.ingest.gmail import LAPSED, PROVIDER
 from teky.ingest.tokens import TokenCipher, mark_expired, save_token
 from teky.preferences import load_preferences
 from teky.redaction import is_secret_key
+from teky.resume.models import load_master
+from teky.storage.yaml_files import write_yaml
 from tests.clients import client_with
+from tests.resume.canned import FIXTURES, MASTER
 
 EXAMPLE = REPO_ROOT / "preferences.example.yaml"
 EXAMPLE_PROFILE = REPO_ROOT / "profile.example.yaml"
@@ -310,6 +315,196 @@ async def test_the_demo_saves_nothing(settings: Settings, tmp_path: Path) -> Non
     assert saved_prefs.status_code == 409
     assert profile.read_bytes() == EXAMPLE_PROFILE.read_bytes()
     assert prefs.read_bytes() == EXAMPLE.read_bytes()
+
+
+SCHOOL = "Northfield State University"
+
+
+def school_settings(
+    settings: Settings, tmp_path: Path, *, education: bool, resume: bool
+) -> Settings:
+    profile = load_profile(FIXTURES / "profile.yaml")
+    if not education:
+        profile = profile.model_copy(update={"education": None})
+    path = tmp_path / "profile.yaml"
+    write_yaml(path, profile)
+    return settings.model_copy(
+        update={
+            "profile_path": path,
+            "resume_path": MASTER if resume else tmp_path / "missing-master.yaml",
+        }
+    )
+
+
+async def test_school_other_names_never_copy_the_resume_into_the_profile(
+    settings: Settings, tmp_path: Path
+) -> None:
+    cfg = school_settings(settings, tmp_path, education=False, resume=True)
+    school = load_master(MASTER).education[0].school
+    names = [" NSU ", "", "nsu", "northfield state university", "Northfield State University."]
+    async with client_with(cfg) as c:
+        resp = await c.put(
+            "/api/profile/school-names", json={"school": SCHOOL, "other_names": names}
+        )
+        again = await c.get("/api/profile/school-names")
+    assert resp.status_code == 200
+    assert resp.json() == {"school": school, "other_names": ["NSU"]}
+    assert again.json() == resp.json()
+    assert again.headers["Cache-Control"] == "no-store"
+    saved = load_profile(cfg.profile_path)
+    assert saved.education is None
+    assert saved.school_other_names == {school: ["NSU"]}
+
+
+async def test_school_other_names_keep_the_profile_education(
+    settings: Settings, tmp_path: Path
+) -> None:
+    cfg = school_settings(settings, tmp_path, education=True, resume=True)
+    before = load_profile(cfg.profile_path)
+    async with client_with(cfg) as c:
+        resp = await c.put(
+            "/api/profile/school-names",
+            json={"school": SCHOOL, "other_names": ["NSU", "Northfield State"]},
+        )
+    assert resp.status_code == 200
+    after = load_profile(cfg.profile_path)
+    assert after.education == before.education
+    assert after == before.model_copy(
+        update={"school_other_names": {"Northfield State University": ["NSU", "Northfield State"]}}
+    )
+
+
+async def test_school_other_names_follow_a_resume_edit(settings: Settings, tmp_path: Path) -> None:
+    cfg = school_settings(settings, tmp_path, education=False, resume=True)
+    async with client_with(cfg) as c:
+        await c.put("/api/profile/school-names", json={"school": SCHOOL, "other_names": ["NSU"]})
+        data = yaml.safe_load(MASTER.read_text(encoding="utf-8"))
+        data["education"][0].update(
+            school="Lakemont Institute of Technology", degree="B.A. in History", gpa="3.10/4.00"
+        )
+        edited = tmp_path / "edited-master.yaml"
+        edited.write_text(yaml.safe_dump(data), encoding="utf-8")
+        cfg.resume_path = edited
+        got = await c.get("/api/profile/school-names")
+    assert got.json() == {"school": "Lakemont Institute of Technology", "other_names": []}
+    profile, master = load_profile(cfg.profile_path), load_master(edited)
+    first = schools(profile, master)[0]
+    assert first.other_names == ()
+    assert (first.degree, first.gpa) == ("B.A. in History", "3.10/4.00")
+
+
+async def test_school_other_names_refuse_a_school_the_resume_no_longer_lists(
+    settings: Settings, tmp_path: Path
+) -> None:
+    cfg = school_settings(settings, tmp_path, education=False, resume=True)
+    before = cfg.profile_path.read_bytes()
+    body = {"school": "Lakemont Institute of Technology", "other_names": ["NSU"]}
+    async with client_with(cfg) as c:
+        resp = await c.put("/api/profile/school-names", json=body)
+    assert resp.status_code == 409
+    assert cfg.profile_path.read_bytes() == before
+
+
+async def test_school_other_names_empty_save_removes_them(
+    settings: Settings, tmp_path: Path
+) -> None:
+    cfg = school_settings(settings, tmp_path, education=True, resume=True)
+    untouched = load_profile(cfg.profile_path)
+    other = {"Lakemont Institute of Technology": ["Lakemont Tech"]}
+    write_yaml(cfg.profile_path, untouched.model_copy(update={"school_other_names": other}))
+    async with client_with(cfg) as c:
+        await c.put("/api/profile/school-names", json={"school": SCHOOL, "other_names": ["NSU"]})
+        assert load_profile(cfg.profile_path).school_other_names == {
+            **other,
+            "Northfield State University": ["NSU"],
+        }
+        for names in ([], ["  ", ""]):
+            await c.put(
+                "/api/profile/school-names", json={"school": SCHOOL, "other_names": ["NSU"]}
+            )
+            resp = await c.put(
+                "/api/profile/school-names", json={"school": SCHOOL, "other_names": names}
+            )
+            assert resp.json()["other_names"] == []
+            assert load_profile(cfg.profile_path) == untouched.model_copy(
+                update={"school_other_names": other}
+            )
+
+
+async def test_school_other_names_without_a_profile(settings: Settings, tmp_path: Path) -> None:
+    cfg = school_settings(settings, tmp_path, education=True, resume=True)
+    cfg.profile_path.unlink()
+    async with client_with(cfg) as c:
+        got = await c.get("/api/profile/school-names")
+        resp = await c.put(
+            "/api/profile/school-names", json={"school": SCHOOL, "other_names": ["NSU"]}
+        )
+    assert got.status_code == 404
+    assert got.json()["code"] == "profile_missing"
+    assert resp.status_code == 404
+    assert not cfg.profile_path.exists()
+
+
+@pytest.mark.parametrize(
+    "text", ["education: [unclosed", "education: nope"], ids=["yaml", "schema"]
+)
+async def test_school_other_names_with_a_malformed_resume(
+    settings: Settings, tmp_path: Path, text: str
+) -> None:
+    cfg = school_settings(settings, tmp_path, education=False, resume=False)
+    cfg.resume_path.write_text(text, encoding="utf-8")
+    before = cfg.profile_path.read_bytes()
+    async with client_with(cfg) as c:
+        got = await c.get("/api/profile/school-names")
+        resp = await c.put(
+            "/api/profile/school-names", json={"school": SCHOOL, "other_names": ["NSU"]}
+        )
+    assert got.status_code == 200
+    assert got.json() == {"school": None, "other_names": []}
+    assert resp.status_code == 409
+    assert cfg.profile_path.read_bytes() == before
+
+
+async def test_school_other_names_need_a_school(settings: Settings, tmp_path: Path) -> None:
+    cfg = school_settings(settings, tmp_path, education=False, resume=False)
+    before = cfg.profile_path.read_bytes()
+    async with client_with(cfg) as c:
+        got = await c.get("/api/profile/school-names")
+        resp = await c.put(
+            "/api/profile/school-names", json={"school": SCHOOL, "other_names": ["NSU"]}
+        )
+    assert got.json() == {"school": None, "other_names": []}
+    assert resp.status_code == 409
+    assert cfg.profile_path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "names", [[f"name {n}" for n in range(11)], ["a" * 121]], ids=["many", "long"]
+)
+async def test_school_other_names_past_the_limits_are_refused(
+    settings: Settings, tmp_path: Path, names: list[str]
+) -> None:
+    cfg = school_settings(settings, tmp_path, education=True, resume=True)
+    before = cfg.profile_path.read_bytes()
+    async with client_with(cfg) as c:
+        resp = await c.put(
+            "/api/profile/school-names", json={"school": SCHOOL, "other_names": names}
+        )
+    assert resp.status_code == 422
+    assert cfg.profile_path.read_bytes() == before
+
+
+async def test_school_other_names_refused_in_demo(settings: Settings, tmp_path: Path) -> None:
+    cfg = school_settings(settings, tmp_path, education=True, resume=True).model_copy(
+        update={"demo": True}
+    )
+    before = cfg.profile_path.read_bytes()
+    async with client_with(cfg) as c:
+        resp = await c.put(
+            "/api/profile/school-names", json={"school": SCHOOL, "other_names": ["NSU"]}
+        )
+    assert resp.status_code == 409
+    assert cfg.profile_path.read_bytes() == before
 
 
 @pytest.mark.parametrize("title", ["a\ud800b", "a\x85b"])

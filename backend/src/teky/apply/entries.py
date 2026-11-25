@@ -19,6 +19,7 @@ from teky.apply.sheet import (
     Unanswered,
     equal_option,
     has,
+    name_key,
     norm,
     pick_option,
 )
@@ -118,11 +119,26 @@ def jobs(profile: Profile, master: MasterResume | None) -> list[Job]:
     ]
 
 
-def _other_names(resume_school: str, mine: ProfileEducation | None) -> tuple[str, ...]:
-    if mine is None:
-        return ()
-    names = {} if mine.school == resume_school else {mine.school: None}
-    names.update(dict.fromkeys(mine.other_names))
+def keyed_other_names(profile: Profile, school: str) -> list[str]:
+    """The names saved for this school, whichever way its key is spelled."""
+    found = name_key(school)
+    return [
+        n
+        for key, names in profile.school_other_names.items()
+        if name_key(key) == found
+        for n in names
+    ]
+
+
+def _other_names(
+    resume_school: str, mine: ProfileEducation | None, keyed: Sequence[str]
+) -> tuple[str, ...]:
+    names: dict[str, None] = {}
+    if mine is not None:
+        if mine.school != resume_school:
+            names[mine.school] = None
+        names.update(dict.fromkeys(mine.other_names))
+    names.update(dict.fromkeys(keyed))
     names.pop(resume_school, None)
     return tuple(names)
 
@@ -138,7 +154,9 @@ def schools(profile: Profile, master: MasterResume | None) -> list[School]:
         found.append(
             School(
                 name=e.school,
-                other_names=_other_names(e.school, mine),
+                other_names=_other_names(
+                    e.school, mine, keyed_other_names(profile, e.school) if i == 0 else ()
+                ),
                 degree=e.degree,
                 major=major,
                 gpa=(mine.gpa if mine else None) or e.gpa,

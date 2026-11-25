@@ -149,6 +149,9 @@ class Profile(Schema):
     salary_expectation: SalaryRange | None = None
     # Left out, it comes from the first school in the master resume.
     education: ProfileEducation | None = None
+    # Keyed by the school's name as the resume spells it; used only while that is the resume's
+    # current school, so a resume edit never leaves stale facts behind.
+    school_other_names: dict[str, list[str]] = {}
     # Left out, each job on the master resume is one entry, its dates read off the resume.
     work_history: list[WorkPeriod] = []
     languages: list[Language] = []

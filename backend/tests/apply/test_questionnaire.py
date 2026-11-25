@@ -305,6 +305,12 @@ def test_the_model_is_not_told_which_questions_are_asked_each_time(profile: Prof
     assert "former_employee" not in answer_system(asked, None)
 
 
+def test_the_model_is_not_told_other_names_of_a_school_off_the_resume(profile: Profile) -> None:
+    stale = profile.model_copy(update={"school_other_names": {"Old Stale College": ["OSC"]}})
+    assert "Old Stale College" not in answer_system(stale, None)
+    assert "school_other_names" not in answer_system(stale, None)
+
+
 def test_the_model_is_not_told_the_profile_salary_range(profile: Profile) -> None:
     paid = profile.model_copy(update={"salary_expectation": SalaryRange(min=91_000, max=97_000)})
     assert "97000" not in answer_system(paid, None)

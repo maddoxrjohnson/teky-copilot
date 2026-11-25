@@ -215,6 +215,41 @@ def test_school_other_names_come_from_the_profile(profile: Profile, master: Mast
     assert box.aliases == ["Lakemont Institute of Technology", "Lakemont Tech"]
 
 
+def test_school_other_names_apply_only_to_the_matching_current_school(
+    profile: Profile, master: MasterResume
+) -> None:
+    # The key only has to be the same school's name as the resume spells it, but for case and
+    # punctuation.
+    keyed = profile.model_copy(
+        update={
+            "school_other_names": {
+                "northfield state university.": ["NSU", "Northfield State University", "NSU"]
+            }
+        }
+    )
+    assert schools(keyed, master)[0].other_names == ("NSU",)
+    assert schools(keyed, master)[1:] == schools(profile, master)[1:]
+    elsewhere = profile.model_copy(
+        update={"school_other_names": {"Lakemont Institute of Technology": ["Lakemont Tech"]}}
+    )
+    assert schools(elsewhere, master)[0].other_names == ()
+    # Never the second school, even keyed by its name.
+    other = master.education[0].model_copy(update={"school": "Lakemont Institute of Technology"})
+    two = master.model_copy(update={"education": [master.education[0], other]})
+    later = profile.model_copy(
+        update={"school_other_names": {"Lakemont Institute of Technology": ["Lakemont Tech"]}}
+    )
+    assert [s.other_names for s in schools(later, two)] == [(), ()]
+    school = field("School", "Education 1", "combobox", ["Abbott College", "NSU"])
+    found = entry_answer(school, keyed, master)
+    assert isinstance(found, Answer)
+    assert found.value == "NSU"
+    similar = school.model_copy(update={"options": ["Abbott College", "NSU Online"]})
+    typed = entry_answer(similar, keyed, master)
+    assert isinstance(typed, Answer)
+    assert typed.value == "Northfield State University"
+
+
 def test_workdays_year_attended_stays_year_and_month(
     profile: Profile, master: MasterResume
 ) -> None:
