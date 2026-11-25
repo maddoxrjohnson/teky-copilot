@@ -1,0 +1,21 @@
+{
+  "application_id": "00000000-0000-0000-0000-000000000000",
+  "status": "needs_human",
+  "apply_host": "stripe.com",
+  "adapter": "generic",
+  "stops": [
+    "fill_mismatch: couldn't be filled in"
+  ],
+  "blockers": [],
+  "fields": [
+    {"key": "#__next > div:nth-of-type(1) > main > section:nth-of-type(2) > div > section > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(1) > div > button", "label": "", "kind": "combobox", "current_value": "Company"},
+    {"key": "#__next > div:nth-of-type(1) > main > section:nth-of-type(2) > div > section > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > button", "label": "", "kind": "combobox", "current_value": "Teams"},
+    {"key": "#__next > div:nth-of-type(1) > main > section:nth-of-type(2) > div > section > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(3) > div > button", "label": "", "kind": "combobox", "current_value": "Office location"},
+    {"key": "#__next > div:nth-of-type(1) > main > section:nth-of-type(2) > div > section > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(4) > div > button", "label": "", "kind": "combobox", "current_value": "Role type"},
+    {"key": "#__next > div:nth-of-type(1) > footer > div > div:nth-of-type(3) > div:nth-of-type(1) > button", "label": "United States. Choose your country", "kind": "combobox", "current_value": "United States(English)"}
+  ],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": []
+}

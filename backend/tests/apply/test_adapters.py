@@ -1630,6 +1630,36 @@ async def test_a_footer_sign_in_on_a_careers_search_capture_is_no_login_wall(
 
 
 @pytest.mark.browser
+async def test_filter_menus_on_a_careers_search_capture_are_no_questions(
+    page: Page, ats: MockATS
+) -> None:
+    # Stripe: the role search page's filter chips and footer country picker are listbox buttons.
+    await page.goto(ats.capture_pages("stripe-careers-search-filter-menus")[0])
+    assert await GenericAdapter(pace=no_pause).fields(page) == []
+    assert await GenericAdapter().detect_blockers(page) == []
+
+
+@pytest.mark.browser
+async def test_a_listbox_button_in_the_site_footer_is_no_question(page: Page) -> None:
+    await page.set_content(
+        "<main><input name=first></main>"
+        "<footer><button type=button aria-haspopup=listbox>Country</button></footer>"
+    )
+    fields = await GenericAdapter(pace=no_pause).fields(page)
+    assert [f.kind for f in fields] == ["text"]
+
+
+@pytest.mark.browser
+async def test_listbox_menus_beside_a_form_search_box_are_still_read(page: Page) -> None:
+    await page.set_content(
+        "<form><input type=search aria-label=Search><button type=button aria-haspopup=listbox>"
+        "Country</button><input type=tel name=phone></form>"
+    )
+    fields = await GenericAdapter(pace=no_pause).fields(page)
+    assert any(f.kind == "combobox" for f in fields)
+
+
+@pytest.mark.browser
 async def test_a_sign_in_in_the_page_header_is_still_a_login_wall(page: Page) -> None:
     await page.set_content(
         "<header><a href=/login>Sign in</a></header><main><input type=email name=e></main>"

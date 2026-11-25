@@ -1,11 +1,25 @@
 // True for a control that belongs to the site itself, not to an application: its search box, its
-// page footer (a newsletter box), or a job-alert sign-up. The alert test looks for the nearest
+// page footer (a newsletter box), the filter menus beside a search box, or a job-alert sign-up. The alert test looks for the nearest
 // ancestor holding any button, and calls it an alert widget only when every button there
 // (besides a close or cancel) reads like one, so an opt-in checkbox inside a real form (which has
 // a Submit button) is still read.
 (el) => {
   if (el.matches("[type=search]") || el.closest("[role=search]")) return true;
   if ((__PAGE_CHROME__)(el)) return true;
+  // A role search page's filter chips sit outside any form, in a block whose only other control is
+  // the search box. A text, email, tel, file or checkbox control there means it is an application,
+  // and an application's phone country picker has its search box inside the form.
+  if (!el.closest("form")) {
+    let bar = el.parentElement;
+    while (bar && !bar.querySelector("input[type=search], [role=search]")) bar = bar.parentElement;
+    if (bar) {
+      const others = [...bar.querySelectorAll("input, textarea")].filter(
+        (c) =>
+          !c.matches("[type=hidden], [type=search], [role=combobox]") && c.getClientRects().length
+      );
+      if (!others.length) return true;
+    }
+  }
   const alertButton =
     /^\s*((create|set( up)?|get|save|sign up( for)?)( (a|an|my|new|job|email))* alerts?|subscribe|get notified)\s*$/i;
   const dismiss = /^\s*(close|cancel|dismiss|no thanks|[x×✕])?\s*$/i;
