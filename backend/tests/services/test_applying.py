@@ -21,7 +21,7 @@ from teky.apply.adapters.base import (
     SubmitResult,
 )
 from teky.apply.answers import DraftAnswer, DraftAnswers
-from teky.apply.browser import artifacts_for
+from teky.apply.browser import PRIVATE_REDIRECT, PrivateRedirect, artifacts_for
 from teky.apply.form import FormField
 from teky.apply.profile import load_profile
 from teky.apply.sheet import Answer, Documents, FileRef
@@ -1032,6 +1032,32 @@ async def test_a_site_refused_while_submitting_goes_to_a_human_with_the_plain_re
     assert app.status is ApplicationStatus.NEEDS_HUMAN
     assert app.failure_reason == f"submitting failed: {SITE_REFUSED}"
     assert "SiteRefused:" not in (app.failure_reason or "")
+
+
+async def test_a_private_redirect_while_preparing_goes_to_a_human_with_the_plain_reason(
+    harness: Harness,
+) -> None:
+    app = await harness.application()
+    harness.adapter.fail_open = PrivateRedirect()
+
+    assert await harness.prepare(app) is None
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == PRIVATE_REDIRECT
+    assert "PrivateRedirect:" not in (app.failure_reason or "")
+
+
+async def test_a_private_redirect_while_submitting_goes_to_a_human_with_the_plain_reason(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    harness.adapter.fail_open = PrivateRedirect()
+
+    assert await harness.submit(app) is SubmitOutcome.NEEDS_HUMAN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == f"submitting failed: {PRIVATE_REDIRECT}"
+    assert "PrivateRedirect:" not in (app.failure_reason or "")
 
 
 async def test_needs_human_writes_a_notification_with_the_move(harness: Harness) -> None:

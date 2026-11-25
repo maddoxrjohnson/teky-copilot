@@ -6,6 +6,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from teky.apply.browser import PrivateRedirect
 from teky.apply.form import FormField
 from teky.apply.sheet import Answer, AnswerSheet
 from teky.config import Settings
@@ -86,7 +87,7 @@ async def prepare_application(
             prepared = await _fill_form(application_id, target, run, earlier=earlier, made=made)
     except Exception as exc:
         log.exception("apply.prepare_crashed", application_id=str(application_id))
-        if isinstance(exc, SiteRefused):
+        if isinstance(exc, (SiteRefused, PrivateRedirect)):
             reason = str(exc)
         elif isinstance(exc, TimeoutError):
             reason = f"preparing the form took longer than {settings.apply_deadline:g}s"

@@ -14,6 +14,7 @@ from teky.apply.adapters.base import (
     CODE_REQUESTED,
     SubmitResult,
 )
+from teky.apply.browser import PrivateRedirect
 from teky.apply.form import FormField
 from teky.apply.sheet import AnswerSheet
 from teky.config import Settings
@@ -179,7 +180,7 @@ async def submit_application(
         raise
     except Exception as exc:
         log.exception("apply.submit_crashed", application_id=str(application_id))
-        if isinstance(exc, SiteRefused):
+        if isinstance(exc, (SiteRefused, PrivateRedirect)):
             error = str(exc)
         elif isinstance(exc, TimeoutError):
             error = f"took longer than {settings.apply_deadline:g}s"

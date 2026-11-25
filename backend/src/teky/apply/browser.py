@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import ipaddress
 import os
 import random
@@ -36,6 +37,12 @@ NAVIGATION_TIMEOUT_MS = 45_000
 _BLOCKED_ABORT = ("blockedbyclient", "net::ERR_BLOCKED_BY_CLIENT")
 _PRIVATE_ABORT = ("addressunreachable", "net::ERR_ADDRESS_UNREACHABLE")
 GUARD_ABORTS = frozenset({_BLOCKED_ABORT[1], _PRIVATE_ABORT[1]})
+PRIVATE_REDIRECT = "the site redirected to a private network address"
+
+
+class PrivateRedirect(Exception):
+    def __init__(self) -> None:
+        super().__init__(PRIVATE_REDIRECT)
 
 
 def resolver_rules() -> str:
@@ -179,9 +186,33 @@ class _Guard:
         else:
             await route.fallback()
 
+    async def redirect(self, context: BrowserContext, request: Request, hosts: list[str]) -> None:
+        """Close every page in the context once a redirect hop goes to a private address.
+
+        Routes never see a hop, so this runs from the request event, after Chromium has already
+        sent that first request. Blocked platforms are left to the resolver rules.
+        """
+        url = request.url
+        host = (urlsplit(url).hostname or "").lower().rstrip(".")
+        if (
+            not host
+            or is_blocked_host(host)
+            or await self._is_public(host, urlsplit(url).port or 443)
+        ):
+            return
+        log.warning("apply.private_request", host=host, url=_without_query(url), redirect=True)
+        hosts.append(host)
+        # All of them, since the hop may be in a popup and the frame may not be readable.
+        for page in context.pages:
+            with contextlib.suppress(PlaywrightError):
+                await page.close()
+
     async def _is_public(self, host: str, port: int) -> bool:
         if host in self.allowed_hosts:
             return True
+        if host == "localhost" or host.endswith(".localhost"):
+            # Chromium sends these to loopback itself, whatever the system resolver says.
+            return False
         if host not in self._public:
             try:
                 addresses = [str(ipaddress.ip_address(host.strip("[]")))]
@@ -195,10 +226,33 @@ class _Guard:
         return self._public[host]
 
 
+class PrivateRedirects:
+    """Redirect hops to private addresses seen in one context, and the checks still running."""
+
+    def __init__(self) -> None:
+        self.hosts: list[str] = []
+        self._pending: set[asyncio.Task[None]] = set()
+
+    def watch(self, guard: _Guard, context: BrowserContext, request: Request) -> None:
+        if request.redirected_from is None:
+            return
+        task = asyncio.create_task(guard.redirect(context, request, self.hosts))
+        # Held until done, or the loop could drop the task before it closes the page.
+        self._pending.add(task)
+        task.add_done_callback(self._pending.discard)
+
+    async def settle(self) -> bool:
+        """Wait for the checks in flight; whether any hop went private."""
+        if self._pending:
+            await asyncio.gather(*self._pending, return_exceptions=True)
+        return bool(self.hosts)
+
+
 async def new_context(
     browser: Browser,
     *,
     blocked: list[str] | None = None,
+    private: PrivateRedirects | None = None,
     allowed_hosts: frozenset[str] = frozenset(),
     shown: bool = False,
 ) -> BrowserContext:
@@ -221,7 +275,10 @@ async def new_context(
     )
     context.set_default_timeout(ACTION_TIMEOUT_MS)
     context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
-    await context.route("**/*", _Guard(allowed_hosts))
+    guard = _Guard(allowed_hosts)
+    await context.route("**/*", guard)
+    if private is not None:
+        context.on("request", lambda request: private.watch(guard, context, request))
     if blocked is not None:
 
         def record(request: Request) -> None:
@@ -434,8 +491,11 @@ async def application_session(
     artifacts = artifacts_for(artifacts_dir, application_id)
     artifacts.mkdir(parents=True, exist_ok=True)
     blocked: list[str] = []
+    private = PrivateRedirects()
     known = await _context_ids(browser) if shown else set()
-    context = await new_context(browser, blocked=blocked, allowed_hosts=allowed_hosts, shown=shown)
+    context = await new_context(
+        browser, blocked=blocked, private=private, allowed_hosts=allowed_hosts, shown=shown
+    )
     recorder: _Trace | None = None
     try:
         if trace:
@@ -451,7 +511,15 @@ async def application_session(
             traces=recorder.parts if recorder else [],
         )
         try:
-            yield session
+            try:
+                yield session
+            except Exception as exc:
+                # The page closing under a fill surfaces as one plain cause, not a closed target.
+                if await private.settle():
+                    raise PrivateRedirect() from exc
+                raise
+            if await private.settle():
+                raise PrivateRedirect()
         finally:
             if recorder is not None:
                 _TRACES.pop(id(context), None)

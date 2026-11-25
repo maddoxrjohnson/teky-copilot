@@ -1,16 +1,21 @@
 import asyncio
+import contextlib
 import struct
+import uuid
 from pathlib import Path
 from typing import cast
 
 import pytest
 from playwright.async_api import Browser, BrowserContext, FilePayload, Page
 from playwright.async_api import Error as PlaywrightError
+from structlog.testing import capture_logs
 
 from teky.apply import browser
 from teky.apply.answers import DraftAnswer, DraftAnswers, map_answers
 from teky.apply.browser import (
+    PRIVATE_REDIRECT,
     ApplySession,
+    PrivateRedirect,
     application_session,
     hide_window,
     new_context,
@@ -65,6 +70,79 @@ async def test_redirects_to_blocked_platforms_dead_end(
             await page.goto(ats.url(f"redirect?to={target}"))
     finally:
         await ruled.close()
+
+
+async def test_a_redirect_to_a_private_address_stops_the_session(
+    browser: Browser, ats: MockATS, tmp_path: Path
+) -> None:
+    # Routes never see a redirect hop, so the request event is what catches it. The port is
+    # closed so this doesn't depend on 127.0.0.2 being reachable on the machine.
+    pages: list[Page] = []
+
+    async def run() -> None:
+        async with application_session(
+            browser, tmp_path, uuid.uuid4(), trace=False, allowed_hosts=LOCAL
+        ) as session:
+            pages.append(session.page)
+            with contextlib.suppress(PlaywrightError):
+                await session.page.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
+            await session.page.wait_for_event("close", timeout=5000)
+
+    with capture_logs() as logs, pytest.raises(PrivateRedirect, match=PRIVATE_REDIRECT):
+        await run()
+    assert pages[0].is_closed()
+    hits = [entry for entry in logs if entry["event"] == "apply.private_request"]
+    assert [entry["host"] for entry in hits] == ["127.0.0.2"]
+
+
+async def test_a_redirect_to_a_localhost_name_stops_the_session(
+    browser: Browser, ats: MockATS, tmp_path: Path
+) -> None:
+    # The system resolver may not know *.localhost, but Chromium sends it to loopback itself.
+    async def run() -> None:
+        async with application_session(
+            browser, tmp_path, uuid.uuid4(), trace=False, allowed_hosts=LOCAL
+        ) as session:
+            with contextlib.suppress(PlaywrightError):
+                await session.page.goto(ats.url("redirect?to=http://teky.localhost:65534/"))
+            await session.page.wait_for_event("close", timeout=5000)
+
+    with pytest.raises(PrivateRedirect, match=PRIVATE_REDIRECT):
+        await run()
+
+
+async def test_a_private_redirect_from_an_iframe_closes_every_page(
+    browser: Browser, ats: MockATS, tmp_path: Path
+) -> None:
+    # Every page, not just the iframe's, so a run in another window stops too.
+    closed: list[bool] = []
+
+    async def run() -> None:
+        async with application_session(
+            browser, tmp_path, uuid.uuid4(), trace=False, allowed_hosts=LOCAL
+        ) as session:
+            other = await session.page.context.new_page()
+            hop = ats.url("redirect?to=http://127.0.0.2:65534/")
+            with contextlib.suppress(PlaywrightError):
+                await session.page.set_content(f'<iframe src="{hop}"></iframe>')
+            with contextlib.suppress(PlaywrightError):
+                await other.wait_for_event("close", timeout=5000)
+            closed.append(other.is_closed())
+
+    with pytest.raises(PrivateRedirect, match=PRIVATE_REDIRECT):
+        await run()
+    assert closed == [True]
+
+
+async def test_a_redirect_to_an_allowed_host_keeps_the_session(
+    browser: Browser, ats: MockATS, tmp_path: Path
+) -> None:
+    async with application_session(
+        browser, tmp_path, uuid.uuid4(), trace=False, allowed_hosts=LOCAL
+    ) as session:
+        await session.page.goto(ats.url(f"redirect?to={ats.url('confirmation')}"))
+        assert session.page.url == ats.url("confirmation")
+        assert not session.page.is_closed()
 
 
 async def test_subresources_on_blocked_platforms_are_dropped(page: Page, ats: MockATS) -> None:
