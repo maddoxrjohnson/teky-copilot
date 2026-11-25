@@ -272,13 +272,15 @@ class WorkdaySignIn(GenericAdapter):
         Nothing Teky clicked this run made Workday send a link, and the one from when the
         account was made has expired by now. Only mail from after the click is read."""
         assert self.accounts is not None
+        # _refused may have signed in with another run's password since `login` was read.
+        login = await self.accounts.login(login.tenant)
         if (stop := await self._resend_stop(page, login)) is not None:
             self._problem = f"{VERIFY_EMAIL}: {VERIFY_EMAIL_HELP}{stop}"
             return "verify"
         if (await read_signals(page)).captcha:
-            return "captcha"
+            return await self._resend_captcha(page, login)
         box = page.locator(_EMAIL).first
-        if not await box.input_value():
+        if not await box.input_value(timeout=self.settle_ms):
             await self._type(page, _EMAIL, login.email)
         await self.pace()
         # Claimed before the click, so a run that dies after it still counts as the day's.
@@ -292,17 +294,20 @@ class WorkdaySignIn(GenericAdapter):
         async for _ in until(self.page_timeout_ms / 1000):
             with contextlib.suppress(PlaywrightError):
                 if (await read_signals(page)).captcha:
-                    return "captcha"
+                    return await self._resend_captcha(page, login)
                 # The error that sent Teky here may stay on the page.
-                if errors := [
+                errors = [
                     e
                     for t in await page.locator(_ERRORS).all_inner_texts()
                     if (e := clean(t)) not in before
-                ]:
-                    answer = "; ".join(errors)
-                    break
-                if _SENT_WORDS.search(await page.evaluate(_AUTH_TEXT_JS) or ""):
+                ]
+                # Some tenants draw the confirmation as an error, so the words come first.
+                shown = [await page.evaluate(_AUTH_TEXT_JS) or "", *errors]
+                if any(_SENT_WORDS.search(t) for t in shown):
                     answer = RESEND_SENT
+                    break
+                if errors:
+                    answer = "; ".join(errors)
                     break
         await self._note(page, "resend-asked")
         log.info("apply.workday_resend_asked", tenant=login.tenant, sent=answer == RESEND_SENT)
@@ -315,6 +320,11 @@ class WorkdaySignIn(GenericAdapter):
         self._no_mail_help = resend_waiting(login.tenant)
         return RESEND_SENT
 
+    async def _resend_captcha(self, page: Page, login: Login) -> str:
+        await self._note(page, "resend-captcha")
+        log.info("apply.workday_resend_asked", tenant=login.tenant, captcha=True)
+        return "captcha"
+
     async def _resend_stop(self, page: Page, login: Login) -> str | None:
         """Why Teky leaves the Resend click to the person: None when it may go ahead, else
         what to add to the stop (nothing, or the once-a-day note)."""
@@ -324,7 +334,9 @@ class WorkdaySignIn(GenericAdapter):
             return ""
         if not _may_resend(login):
             return f" {resend_recent(login.tenant)}"
-        return "" if not await page.locator(_RESEND).count() else None
+        if not await page.locator(_RESEND).count() or not await page.locator(_EMAIL).count():
+            return ""
+        return None
 
     async def _refused(
         self, page: Page, login: Login, refused: str, *, just_reset: bool, signed_in: bool

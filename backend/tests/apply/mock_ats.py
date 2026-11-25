@@ -112,6 +112,13 @@ class WorkdayTenant:
     resend_calls: int = 0
     # Resend Account Verification shows a CAPTCHA instead of sending anything.
     resend_captcha: bool = False
+    # The verify page already shows a CAPTCHA before anything is clicked.
+    resend_captcha_first: bool = False
+    # A successful resend says so in an error box, not in the alert.
+    resend_sent_as_error: bool = False
+    # The verify page has the Resend text but no button, or no email box beside it.
+    resend_no_button: bool = False
+    resend_no_email_box: bool = False
     # What Resend Account Verification answers instead of sending, as an error.
     resend_error: str | None = None
     # The emails "Forgot your password?" was asked for, in order.
@@ -173,6 +180,10 @@ class WorkdayTenant:
                 "forgot_captcha": self.forgot_captcha,
                 "forgot_silent": self.forgot_silent,
                 "resend_captcha": self.resend_captcha,
+                "resend_captcha_first": self.resend_captcha_first,
+                "resend_sent_as_error": self.resend_sent_as_error,
+                "resend_no_button": self.resend_no_button,
+                "resend_no_email_box": self.resend_no_email_box,
                 "quiet_exists": self.quiet_exists,
                 "slow_step": self.slow_step,
                 "late_questions": self.late_questions,

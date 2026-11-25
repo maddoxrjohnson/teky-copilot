@@ -418,8 +418,8 @@
         if (!state.resend) return "";
         return `${errorList()}
             <div>Still can't sign in? Be sure to check your spam folder, your account may need verification</div>
-            <button type="button" data-automation-id="resendAccountVerificationLink">Resend Account Verification</button>
-            ${state.resendCaptcha ? `<div class="h-captcha" data-sitekey="test">hCaptcha: I am human</div>` : ""}`;
+            ${state.config.resend_no_button ? "" : `<button type="button" data-automation-id="resendAccountVerificationLink">Resend Account Verification</button>`}
+            ${state.resendCaptcha || state.config.resend_captcha_first ? `<div class="h-captcha" data-sitekey="test">hCaptcha: I am human</div>` : ""}`;
       }
 
       function sentAlert() {
@@ -439,9 +439,10 @@
           if (answer.error) {
             state.errors = [answer.error];
           } else {
-            state.errors = [];
+            const sent = "An email has been sent to you. Please verify your account.";
+            state.errors = state.config.resend_sent_as_error ? [sent] : [];
             state.resend = false;
-            state.sent = "An email has been sent to you. Please verify your account.";
+            state.sent = state.config.resend_sent_as_error ? null : sent;
           }
           redraw();
         });
@@ -481,7 +482,7 @@
             ${resendBlock()}
             ${creating ? `<div data-automation-id="passwordRulesList"><p>Password Requirements:</p><ul><li>An uppercase character</li><li>A minimum of 8 characters</li><li>A numeric character</li><li>A lowercase character</li><li>A special character</li></ul></div>` : ""}
             <form data-automation-id="signInFormo">
-              ${field("email", emailId, "Email Address", "text", "email")}
+              ${state.resend && state.config.resend_no_email_box ? "" : field("email", emailId, "Email Address", "text", "email")}
               ${field("password", passwordId, "Password", "password", creating ? "new-password" : "current-password")}
               ${creating ? field("verifyPassword", verifyId, "Verify New Password", "password", "new-password") : ""}
               ${creating ? `

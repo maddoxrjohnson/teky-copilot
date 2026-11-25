@@ -933,6 +933,12 @@ async def _resent_recently(tenant: Tenant) -> None:
         account.verify_resent_at = datetime.now(UTC) - timedelta(hours=1)
 
 
+def _shots(tenant: Tenant, name: str) -> list[Path]:
+    # Only a traced run keeps them.
+    folder = artifacts_for(tenant.settings.artifacts_dir, tenant.app.id)
+    return list(folder.glob(f"masked-*-sign-in-{name}.png"))
+
+
 async def _old_unverified_account(
     tenant: Tenant, *, resent_at: datetime | None = None, reset_at: datetime | None = None
 ) -> None:
@@ -1155,6 +1161,7 @@ async def test_resend_stops_on_a_captcha(tenant: Tenant) -> None:
     workday = tenant.ats.workday
     await _old_unverified_account(tenant)
     workday.resend_captcha = True
+    tenant.trace = True
 
     await tenant.prepare()
 
@@ -1165,6 +1172,25 @@ async def test_resend_stops_on_a_captcha(tenant: Tenant) -> None:
     assert tenant.checked == []
     # The click that showed it was Teky's day's one.
     assert (await _account(tenant)).verify_resent_at is not None
+    assert _shots(tenant, "resend-captcha")
+
+
+async def test_resend_stops_on_a_captcha_before_the_click(tenant: Tenant) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    workday.resend_captcha_first = True
+    tenant.trace = True
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert workday.resend_calls == 0
+    assert workday.verify_calls == 0
+    assert tenant.checked == []
+    # Nothing was clicked, so no day's claim was spent.
+    assert (await _account(tenant)).verify_resent_at is None
+    # The sign-in reads the CAPTCHA before it reads the verify error, so Resend isn't reached.
+    assert _shots(tenant, "answer")
 
 
 async def test_resend_is_never_asked_where_teky_reset_the_password(tenant: Tenant) -> None:
@@ -1212,6 +1238,83 @@ async def test_a_resend_workday_answers_with_an_error_is_said_so(tenant: Tenant)
     assert tenant.checked == []
 
 
+async def test_a_resend_confirmation_drawn_as_an_error_is_taken_as_sent(tenant: Tenant) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    workday.resend_sent_as_error = True
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert workday.resend_calls == 1
+    assert workday.verify_calls == 1
+
+
+async def test_resend_is_not_asked_after_another_runs_reset_signs_in_to_verify(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    new_password = "Another-runs-reset-1!"
+    real_login = AccountStore.login
+    calls = 0
+
+    async def login(store: AccountStore, site: str) -> Any:
+        # The first read is the run's own; another run's reset lands before the refusal.
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            async with tenant.sessions() as session, session.begin():
+                row = await get_or_create(session, tenant.store.cipher, SITE, email=EMAIL)
+                row.encrypted_password = tenant.store.cipher.encrypt(new_password)
+                row.password_reset_at = datetime.now(UTC) - timedelta(minutes=5)
+            workday.accounts[EMAIL]["password"] = new_password
+        return await real_login(store, site)
+
+    monkeypatch.setattr(AccountStore, "login", login)
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert (tenant.app.failure_reason or "").startswith(VERIFY_EMAIL)
+    assert workday.resend_calls == 0
+    assert (await _account(tenant)).verify_resent_at is None
+
+
+async def test_resend_is_not_clicked_where_the_verify_page_has_no_email_box(
+    tenant: Tenant,
+) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    workday.resend_no_email_box = True
+    tenant.page_timeout_ms = 3000
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    reason = tenant.app.failure_reason or ""
+    assert reason.startswith(VERIFY_EMAIL), reason
+    assert workday.resend_calls == 0
+    assert (await _account(tenant)).verify_resent_at is None
+
+
+async def test_resend_is_not_clicked_where_workday_shows_no_resend_button(
+    tenant: Tenant,
+) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    workday.resend_no_button = True
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    reason = tenant.app.failure_reason or ""
+    assert reason.startswith(VERIFY_EMAIL), reason
+    assert "Resend Account Verification" in reason
+    assert workday.resend_calls == 0
+    assert (await _account(tenant)).verify_resent_at is None
+
+
 async def test_an_old_unverified_account_on_workdays_own_sign_in_page_says_to_resend(
     tenant: Tenant,
 ) -> None:
@@ -1224,7 +1327,6 @@ async def test_an_old_unverified_account_on_workdays_own_sign_in_page_says_to_re
     async with tenant.sessions() as session, session.begin():
         row = await get_or_create(session, tenant.store.cipher, "127.0.0.1", email=EMAIL)
         row.created_at = datetime.now(UTC) - timedelta(days=8)
-        row.verify_resent_at = datetime.now(UTC) - timedelta(hours=1)
         password = tenant.store.cipher.decrypt(row.encrypted_password)
     workday.accounts[EMAIL] = {"password": password, "verified": False}
     workday._tokens["old"] = EMAIL
@@ -1241,6 +1343,8 @@ async def test_an_old_unverified_account_on_workdays_own_sign_in_page_says_to_re
     assert "Resend Account Verification" in reason
     assert VERIFY_EMAIL_SENT_HELP not in reason
     assert workday.verify_calls == 0
+    # Resend can't be reached from here; a mail may be on its way from Create.
+    assert workday.resend_calls == 0
     assert tenant.checked
     assert all(since >= before for _, since in tenant.checked)
     account = await _account(tenant)
