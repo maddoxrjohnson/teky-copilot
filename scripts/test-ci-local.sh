@@ -41,6 +41,8 @@ trap 'rm -rf "$objects"' EXIT
 repo_objects=$(git rev-parse --path-format=absolute --git-path objects)
 web_only=$(
   export GIT_ALTERNATE_OBJECT_DIRECTORIES=$repo_objects GIT_OBJECT_DIRECTORY=$objects GIT_INDEX_FILE=$objects/index
+  # CI runners have no git identity.
+  export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
   git read-tree HEAD
   blob=$(echo "export {};" | git hash-object -w --stdin)
   git update-index --add --cacheinfo "100644,$blob,web/src/test-ci-local.ts"
