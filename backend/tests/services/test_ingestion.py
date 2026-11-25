@@ -319,6 +319,7 @@ async def test_run_without_gmail_scores_pending_jobs(
 async def test_an_adzuna_snippet_is_scored_provisionally(
     committed: async_sessionmaker[AsyncSession],
     http: httpx.AsyncClient,
+    ats: respx.MockRouter,
     settings: Settings,
     master: MasterResume,
 ) -> None:

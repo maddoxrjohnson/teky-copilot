@@ -19,7 +19,8 @@ def upgrade() -> None:
     # Postgres won't use a new enum value in the transaction that adds it.
     with op.get_context().autocommit_block():
         op.execute("alter type description_source add value if not exists 'snippet'")
-    # Text kept; the next pass scores these provisionally and they wait for a real description.
+    # Text kept. Rows already scored keep that score, now marked provisional, and are rescored
+    # once a real description arrives; only unscored rows get a provisional score on the next pass.
     op.execute(
         """
         update jobs j set description_source = 'snippet', fit_provisional = true
@@ -40,5 +41,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Postgres can't drop an enum value, so 'snippet' stays on description_source; nothing older
-    # writes it.
+    # writes it. fit_provisional stays true: older code rescores provisional rows it sees as
+    # described, which clears the flag.
     op.execute("update jobs set description_source = 'alert' where description_source = 'snippet'")

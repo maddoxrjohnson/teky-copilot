@@ -109,11 +109,26 @@ function JobDetailContent({ job }: { job: JobDetail }) {
           </h2>
           {waiting ? (
             <div className="max-w-prose space-y-3">
-              <p className="text-muted-foreground text-sm">
-                The alert only named this job, so it’s scored from the title and Teky won’t apply
-                until it has a description. Paste it from the listing, or open the listing and use
-                the extension’s “Send this job to Teky”.
-              </p>
+              {job.description ? (
+                <>
+                  <p className="text-muted-foreground text-xs font-medium">Preview</p>
+                  <div className="text-sm leading-relaxed whitespace-pre-wrap">
+                    {job.description}
+                  </div>
+                  <p className="text-muted-foreground text-sm">
+                    This is only the cut-short preview from the job list, so the job is scored
+                    provisionally and Teky won’t apply until it has the full description. Paste it
+                    from the listing, or open the listing and use the extension’s “Send this job to
+                    Teky”.
+                  </p>
+                </>
+              ) : (
+                <p className="text-muted-foreground text-sm">
+                  The alert only named this job, so it’s scored from the title and Teky won’t apply
+                  until it has a description. Paste it from the listing, or open the listing and use
+                  the extension’s “Send this job to Teky”.
+                </p>
+              )}
               <AddDescriptionForm job={job} />
             </div>
           ) : job.description ? (

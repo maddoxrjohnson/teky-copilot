@@ -17,8 +17,8 @@ from teky.apply.adapters.workday_sign_in import tenant_key
 from teky.db.models import Application, Company, Event, Job, JobSourceRecord, in_flight
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType
-from teky.domain.jobs import usable_description
 from teky.http import is_blocked_host
+from teky.services.descriptions import described
 from teky.services.events import record_event
 from teky.services.workflow import channel_for, create_application, transition_application
 
@@ -330,7 +330,7 @@ async def _waiting(
             Company.name,
             Job.ats_provider,
             Job.apply_url,
-            Job.description,
+            described(),
             picked_quinn(),
         )
         .join(Job, Job.id == Application.job_id)
@@ -339,11 +339,11 @@ async def _waiting(
         .order_by(Application.created_at, Application.id)
     )
     picks: list[Pick] = []
-    for app_id, company_id, company, provider, url, description, quinn in rows:
+    for app_id, company_id, company, provider, url, has_description, quinn in rows:
         if len(picks) >= n:
             break
         # It would wait for an upload again, taking every pick of the run.
-        if not uploaded_pdf and not usable_description(description):
+        if not uploaded_pdf and not has_description:
             continue
         host = _host(url)
         if not limits.allows(company_id, host, own=app_id):

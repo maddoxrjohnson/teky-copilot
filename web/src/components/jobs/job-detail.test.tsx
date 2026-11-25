@@ -259,6 +259,25 @@ describe("JobDetailView", () => {
     expect(screen.getByRole("button", { name: "Save description" })).toBeDisabled();
   });
 
+  it("shows a cut-short preview while the job waits for its full description", async () => {
+    const teaser = "Build and run backend services in Python, with tests and small releases…";
+    const job = makeJobDetail({
+      description: teaser,
+      description_source: "snippet",
+      has_description: false,
+      fit_provisional: true,
+      fit_score: 0.64,
+    });
+    server.use(mockApi.get("/api/jobs/{job_id}", () => job));
+    renderWithProviders(<JobDetailView id={job.id} />);
+
+    expect(await screen.findByText(teaser)).toBeInTheDocument();
+    expect(screen.getByText("Preview")).toBeInTheDocument();
+    expect(screen.getByLabelText("Job description")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create application" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/The alert only named this job/)).not.toBeInTheDocument();
+  });
+
   it("offers no paste box for a job without a provisional score", async () => {
     // Ruled out by its title, or already held by an application made before.
     const job = makeJobDetail({

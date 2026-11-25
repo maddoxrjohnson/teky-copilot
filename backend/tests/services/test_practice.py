@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.db.models import Application, Event, Job, JobSourceRecord
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import AtsProvider, EntityType
+from teky.domain.enums import AtsProvider, DescriptionSource, EntityType
 from teky.services import practice
 from teky.services.applying import due_for_prepare
 from teky.services.practice import NotPractice
@@ -380,6 +380,30 @@ async def test_resuming_leaves_an_undescribed_run_when_no_resume_pdf_was_uploade
 ) -> None:
     bare = await job_at(db, "https://jobs.lever.co/a/1", company="A", ats=AtsProvider.LEVER)
     left = await make_application(db, bare, S.MATCHED, practice=True)
+    await job_at(
+        db,
+        "https://jobs.ashbyhq.com/b/1",
+        company="B",
+        ats=AtsProvider.ASHBY,
+        description=DESCRIPTION,
+    )
+
+    picked = await practice.pick(db, 1, now=NOW, resume=True, uploaded_pdf=False)
+
+    assert [(p.company, p.resumed) for p in picked.picks] == [("B", False)]
+    assert left.id not in [p.application_id for p in picked.picks]
+
+
+async def test_resuming_leaves_a_snippet_run_when_no_resume_pdf_was_uploaded(
+    db: AsyncSession,
+) -> None:
+    teaser = "A neutral teaser sentence about the role. " * 12 + "…"
+    cut = await job_at(
+        db, "https://jobs.lever.co/a/1", company="A", ats=AtsProvider.LEVER, description=teaser
+    )
+    cut.description_source = DescriptionSource.SNIPPET
+    await db.flush()
+    left = await make_application(db, cut, S.MATCHED, practice=True)
     await job_at(
         db,
         "https://jobs.ashbyhq.com/b/1",
