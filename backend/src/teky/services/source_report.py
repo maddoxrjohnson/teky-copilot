@@ -1,6 +1,7 @@
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
 
 from sqlalchemy import ColumnElement, Date, Select, String, case, cast, exists, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
@@ -11,7 +12,7 @@ from teky.apply.adapters.eightfold import EightfoldAdapter
 from teky.apply.adapters.ibm import IbmAdapter
 from teky.apply.adapters.workday import WorkdayAdapter
 from teky.db.models import Job, JobSourceRecord
-from teky.domain.enums import JobSource
+from teky.domain.enums import AtsProvider, JobSource
 from teky.services.descriptions import described
 from teky.services.practice import in_quinn_pool
 from teky.services.workflow import company_page
@@ -154,11 +155,19 @@ def on_fillable_ats(url: str) -> bool:
     return any(adapter.matches(url) for adapter in _FILLABLE_ADAPTERS)
 
 
+def framed_greenhouse(url: str, provider: AtsProvider | None, job_id: str | None) -> bool:
+    """A Greenhouse board job whose company page embeds the form, which FramedAdapter fills."""
+    if provider != AtsProvider.GREENHOUSE or not job_id or not company_page(url):
+        return False
+    return job_id in parse_qs(urlsplit(url).query).get("gh_jid", [])
+
+
 async def fillable_metric(
     session: AsyncSession, *, since: datetime, now: datetime, min_fit: float
 ) -> FillableMetric:
     """Good-fit jobs that came in during the window and link to an ATS Teky can fill.
 
+    Greenhouse jobs embedded on a company page (gh_jid matching the Greenhouse id) count too.
     The quinn pool counts every new job: practice jobs are never scored.
     """
     first = _first_sources().subquery()
@@ -173,6 +182,8 @@ async def fillable_metric(
             first.c.source,
             first.c.via,
             Job.apply_url,
+            Job.ats_provider,
+            Job.ats_job_id,
         )
         .join(first, first.c.job_id == Job.id)
         .where(Job.created_at >= since, Job.created_at <= now)
@@ -181,11 +192,11 @@ async def fillable_metric(
     )
     rows = await session.execute(select(flagged).where(flagged.c.quinn | flagged.c.good))
     counts: dict[tuple[str, JobSource, str], list[int]] = {}
-    for quinn, _good, source, via, apply_url in rows.all():
+    for quinn, _good, source, via, apply_url, provider, job_id in rows.all():
         count = counts.setdefault(("quinn" if quinn else "user", source, via), [0, 0, 0])
         count[0] += 1
         count[1] += company_page(apply_url)
-        count[2] += on_fillable_ats(apply_url)
+        count[2] += on_fillable_ats(apply_url) or framed_greenhouse(apply_url, provider, job_id)
     result = [FillableRow(*key, *count) for key, count in sorted(counts.items())]
     # A window under a week gives the raw count; scaling a day up by 7 only magnifies noise.
     days = max((now - since).total_seconds() / 86400, 7)

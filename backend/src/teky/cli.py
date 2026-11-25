@@ -464,7 +464,8 @@ async def _sources_metric(settings: Settings, since: datetime | None) -> None:
         sys.stdout.write("\n")
     sys.stdout.write(
         "\nColumns are counts in the window. Among the jobs in a row, fillable_ats counts those "
-        f"whose apply link is on a {', '.join(FILLABLE_ATS_NAMES)} host and company_page those "
+        f"whose apply link is on a {', '.join(FILLABLE_ATS_NAMES)} host (or is a Greenhouse job "
+        "embedded on a company page, gh_jid matching the Greenhouse id) and company_page those "
         "on any company page. "
         "jobs counts good-fit jobs in user rows and every new practice-pool job in quinn rows "
         "(unscored: no prefilter or fit check). The metric line is the user pool's fillable_ats "

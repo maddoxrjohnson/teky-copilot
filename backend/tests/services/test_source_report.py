@@ -7,12 +7,13 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Job, JobSourceRecord
-from teky.domain.enums import JobSource
+from teky.domain.enums import AtsProvider, JobSource
 from teky.services.source_report import (
     SourceWeek,
     alert_overlap,
     description_metric,
     fillable_metric,
+    framed_greenhouse,
     on_fillable_ats,
     source_report,
 )
@@ -221,6 +222,48 @@ async def test_fillable_metric_counts_good_fit_jobs_on_known_ats_hosts(db: Async
     fortnight = await fillable_metric(db, since=NOW - timedelta(days=14), now=NOW, min_fit=MIN_FIT)
     assert sum(r.fillable_ats for r in fortnight.rows) == 3
     assert fortnight.per_week == 1.5
+
+
+@pytest.mark.parametrize(
+    ("url", "provider", "job_id", "expected"),
+    [
+        ("https://careers.example.com/jobs?gh_jid=1", AtsProvider.GREENHOUSE, "1", True),
+        ("https://careers.example.com/jobs?x=2&gh_jid=1", AtsProvider.GREENHOUSE, "1", True),
+        ("https://careers.example.com/jobs?gh_jid=2", AtsProvider.GREENHOUSE, "1", False),
+        ("https://careers.example.com/jobs/1", AtsProvider.GREENHOUSE, "1", False),
+        ("https://careers.example.com/jobs?gh_jid=1", AtsProvider.LEVER, "1", False),
+        ("https://careers.example.com/jobs?gh_jid=1", None, "1", False),
+        ("https://careers.example.com/jobs?gh_jid=1", AtsProvider.GREENHOUSE, None, False),
+        ("https://www.linkedin.com/jobs/view/1?gh_jid=1", AtsProvider.GREENHOUSE, "1", False),
+    ],
+)
+def test_framed_greenhouse(
+    url: str, provider: AtsProvider | None, job_id: str | None, expected: bool
+) -> None:
+    assert framed_greenhouse(url, provider, job_id) is expected
+
+
+async def test_fillable_metric_counts_greenhouse_jobs_framed_on_company_pages(
+    db: AsyncSession,
+) -> None:
+    cases = [
+        ("https://careers.example.com/jobs?gh_jid=4321", AtsProvider.GREENHOUSE, "4321"),
+        ("https://careers.example.com/jobs?gh_jid=9999", AtsProvider.GREENHOUSE, "4322"),
+        ("https://careers.example.com/jobs/4323", AtsProvider.GREENHOUSE, "4323"),
+        ("https://careers.example.com/jobs?gh_jid=4324", AtsProvider.LEVER, "4324"),
+        ("https://www.linkedin.com/jobs/view/1?gh_jid=4325", AtsProvider.GREENHOUSE, "4325"),
+    ]
+    for url, provider, job_id in cases:
+        job = await add_listing(db, url, 0.9)
+        await db.execute(
+            update(Job).where(Job.id == job.id).values(ats_provider=provider, ats_job_id=job_id)
+        )
+
+    week = await fillable_metric(db, since=NOW - timedelta(days=7), now=NOW, min_fit=MIN_FIT)
+
+    assert sum(r.fillable_ats for r in week.rows) == 1
+    assert week.per_week == 1
+    assert sum(r.company_page for r in week.rows) == 4
 
 
 async def test_fillable_metric_splits_the_quinn_pool(db: AsyncSession) -> None:
