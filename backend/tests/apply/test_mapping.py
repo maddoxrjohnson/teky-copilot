@@ -1,5 +1,6 @@
 import json
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from teky.apply.answers import (
     relocation_option_answer,
     source_answer,
 )
+from teky.apply.answers.experience import experience_months
 from teky.apply.answers.source import own_site_choice
 from teky.apply.entries import major_aliases
 from teky.apply.form import FieldKind, FormField
@@ -26,7 +28,8 @@ from teky.apply.sheet import (
     Unanswered,
     pick_option,
 )
-from teky.resume.models import MasterResume
+from teky.llm.fake import FakeLLM
+from teky.resume.models import Experience, Fact, MasterResume
 
 CAPTURES = Path(__file__).parents[1] / "fixtures" / "captures"
 RESUME = Path("/tmp/resume.pdf")
@@ -995,6 +998,167 @@ def test_questions_that_only_mention_a_county_are_not_the_county_field(
         assert not (isinstance(result, Unanswered) and "county" in result.reason), result
     both = field("Country/County", "combobox", ["United States of America"])
     assert answer(both, profile, master).value == "United States of America"
+
+
+YEARS_LABEL = "How many years of relevant work experience related to this position do you have?*"
+YEARS_OPTIONS = ["0-1 year", "2-3 years", "4+ years"]
+
+
+def worked(*spans: tuple[str, str]) -> list[Experience]:
+    return [
+        Experience(
+            id=f"job{i}",
+            org=f"Org {i}",
+            role="Intern",
+            start=start,
+            end=end,
+            bullets=[Fact(id=f"job{i}.1", text="Did a thing")],
+        )
+        for i, (start, end) in enumerate(spans)
+    ]
+
+
+def years_field(options: list[str] | None = None, kind: FieldKind = "combobox") -> FormField:
+    return field(YEARS_LABEL, kind, YEARS_OPTIONS if options is None else options)
+
+
+def test_years_of_experience_under_a_year_picks_the_range_from_zero(
+    profile: Profile, master: MasterResume
+) -> None:
+    internships = master.model_copy(
+        update={"experience": worked(("May 2024", "Aug 2024"), ("May 2025", "Aug 2025"))}
+    )
+    result = answer(years_field(), profile, internships)
+    assert result.value == "0-1 year"
+    assert result.source == "resume"
+    assert result.exact_name
+
+
+def test_years_of_experience_counts_overlaps_once(master: MasterResume) -> None:
+    overlapping = master.model_copy(
+        update={"experience": worked(("May 2024", "Aug 2024"), ("Jul 2024", "Oct 2024"))}
+    )
+    assert experience_months(overlapping, date(2026, 11, 25)) == 6
+
+
+def test_years_of_experience_counts_a_current_job_up_to_today(master: MasterResume) -> None:
+    current = master.model_copy(update={"experience": worked(("Jun 2026", "Present"))})
+    assert experience_months(current, date(2026, 11, 25)) == 6
+
+
+def test_years_of_experience_stops_at_a_year_or_more(
+    profile: Profile, master: MasterResume
+) -> None:
+    result = deterministic_answer(years_field(), profile, master=master)
+    assert isinstance(result, Unanswered), result
+    assert "months" in result.reason
+
+
+def test_years_of_experience_stops_on_an_unreadable_date(
+    profile: Profile, master: MasterResume
+) -> None:
+    vague = master.model_copy(update={"experience": worked(("Summer 2025", "Aug 2025"))})
+    result = deterministic_answer(years_field(), profile, master=vague)
+    assert isinstance(result, Unanswered), result
+    assert "Summer 2025" in result.reason
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        field(YEARS_LABEL),
+        years_field(["0-6 months", "6-12 months"]),
+        years_field(["Less than 1 year", "0-2 years"]),
+        years_field(["2-3 years", "4+ years"]),
+    ],
+)
+def test_years_of_experience_stops_on_free_text_or_no_clear_option(
+    profile: Profile, master: MasterResume, asked: FormField
+) -> None:
+    nine = master.model_copy(update={"experience": worked(("Jan 2025", "Sep 2025"))})
+    result = deterministic_answer(asked, profile, master=nine)
+    assert isinstance(result, Unanswered), result
+
+
+@pytest.mark.parametrize("option", ["Less than 1 year", "Fewer than 12 months", "0-12 months"])
+def test_years_of_experience_picks_less_than_a_year_and_months_ranges(
+    profile: Profile, master: MasterResume, option: str
+) -> None:
+    short = master.model_copy(update={"experience": worked(("May 2025", "Aug 2025"))})
+    asked = years_field(["Select One", option, "1-3 years", "3+ years"])
+    assert answer(asked, profile, short).value == option
+
+
+def test_years_of_experience_cuts_a_future_end_date_at_today(master: MasterResume) -> None:
+    ahead = master.model_copy(update={"experience": worked(("Sep 2026", "May 2027"))})
+    assert experience_months(ahead, date(2026, 11, 25)) == 3
+
+
+@pytest.mark.parametrize(
+    ("spans", "reason"),
+    [((), "no experience"), ((("Aug 2025", "May 2025"),), "ends before it starts")],
+)
+def test_years_of_experience_stops_without_a_usable_history(
+    master: MasterResume, spans: tuple[tuple[str, str], ...], reason: str
+) -> None:
+    odd = master.model_copy(update={"experience": worked(*spans)})
+    result = experience_months(odd, date(2026, 11, 25))
+    assert isinstance(result, str)
+    assert reason in result
+
+
+def test_years_of_experience_ticks_one_checkbox(profile: Profile, master: MasterResume) -> None:
+    short = master.model_copy(update={"experience": worked(("May 2025", "Aug 2025"))})
+    assert answer(years_field(kind="checkbox"), profile, short).value == ["0-1 year"]
+
+
+async def test_years_of_experience_is_answered_without_the_model(
+    profile: Profile, master: MasterResume
+) -> None:
+    short = master.model_copy(update={"experience": worked(("May 2025", "Aug 2025"))})
+    llm = FakeLLM()
+    sheet = await map_answers([years_field()], profile, master=short, llm=llm)
+    assert [(a.value, a.source) for a in sheet.answers] == [("0-1 year", "resume")]
+    assert llm.calls == []
+
+
+@pytest.mark.parametrize(
+    ("asked", "spans", "saved"),
+    [
+        (field(YEARS_LABEL), (("May 2025", "Aug 2025"),), "Less than 1 year"),
+        (years_field(["Less than 1 year", "0-2 years"]), (("May 2025", "Aug 2025"),), "0-2 years"),
+        (years_field(), (("Summer 2025", "Aug 2025"),), "0-1 year"),
+        (years_field(), (("Jan 2020", "Present"),), "4+ years"),
+    ],
+)
+async def test_a_remembered_answer_fills_a_years_question_the_resume_cant(
+    profile: Profile,
+    master: MasterResume,
+    asked: FormField,
+    spans: tuple[tuple[str, str], ...],
+    saved: str,
+) -> None:
+    resume = master.model_copy(update={"experience": worked(*spans)})
+    kept = BankAnswer(patterns=[YEARS_LABEL.rstrip("*")], answer=saved, strict=True)
+    banked = profile.model_copy(update={"answer_bank": [*profile.answer_bank, kept]})
+    llm = FakeLLM()
+    sheet = await map_answers([asked], banked, master=resume, llm=llm)
+    assert [(a.value, a.source) for a in sheet.answers] == [(saved, "answer_bank")]
+    assert llm.calls == []
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        field("How many years of experience do you have with Python?", "text"),
+        field("Do you have at least 2 years of experience?", "radio", YES_NO),
+        field("Years of experience in software engineering", "combobox", YEARS_OPTIONS),
+    ],
+)
+def test_years_of_experience_naming_a_skill_is_not_this_question(
+    profile: Profile, master: MasterResume, asked: FormField
+) -> None:
+    assert deterministic_answer(asked, profile, master=master) is None
 
 
 @pytest.mark.parametrize(

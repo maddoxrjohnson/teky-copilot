@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from teky.apply.answers.eeo import _eeo_answer
+from teky.apply.answers.experience import years_answer
 from teky.apply.answers.facts import (
     _clearance_held,
     _Context,
@@ -232,8 +233,11 @@ def deterministic_answer(
     """None when no rule knows the question; Unanswered when one does but has nothing to say."""
     if (entry := entry_answer(field, profile, master)) is not None:
         return entry
-    if eeo := _eeo_answer(field, profile):
-        return eeo
+    company = job.company if job else None
+    if known := _eeo_answer(field, profile) or years_answer(
+        field, master, profile.answer_bank, company
+    ):
+        return known
     ctx = _Context(
         profile, resolve_education(profile, master), master, documents or Documents(), job
     )
