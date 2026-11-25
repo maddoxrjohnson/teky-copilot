@@ -609,6 +609,42 @@ async def test_a_no_clash_reply_is_not_a_clash(reply: str) -> None:
     assert (fit.score, fit.red_flags, fit.uncapped) == (0.78, [], None)
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "None - the internship starts after graduation, which is fine",
+        "No clash: the role starts after they graduate",
+        "Not a clash; starts June 2027, after graduation",
+        "Starts after graduation, which is fine",
+        "No date clash",
+        "Starts after graduation, so no clash",
+        "Internship starts after graduation; no clash.",
+    ],
+)
+async def test_an_explained_no_clash_reply_is_not_a_clash(reply: str) -> None:
+    fit = await _fit(FitScore(score=0.78, date_clash=reply))
+
+    assert (fit.score, fit.red_flags, fit.uncapped) == (0.78, [], None)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Fall 2026 co-op term, before they graduate",
+        "No 2026 graduates",
+        "Graduation window Dec 2027-Jun 2028 misses theirs; summer dates are fine",
+        "Class of 2026 only; start date is ok for 2026 grads",
+        "Class of 2026 only, but the summer dates are fine",
+    ],
+)
+async def test_an_explained_clash_still_caps(reply: str) -> None:
+    fit = await _fit(FitScore(score=0.78, date_clash=reply))
+
+    assert fit.score < PREFS.min_fit_score / 2
+    assert reply in fit.red_flags
+    assert fit.uncapped == 0.78
+
+
 async def test_a_null_date_clash_is_no_clash() -> None:
     llm = FakeLLM({"FitScore": [{"score": 0.78, "date_clash": None}]})
 
@@ -644,7 +680,9 @@ async def test_the_scorer_is_told_about_hours_and_graduation_dates() -> None:
     assert "Hours: full-time or part-time" in lenient.system
     assert "part_time" in strict.system
     assert "date_clash" in strict.system
-    assert '"Graduates" in CANDIDATE is when they finish school' in strict.system
+    assert "The date in brackets after each school in CANDIDATE is when they finish" in (
+        strict.system
+    )
 
 
 async def test_work_after_graduation_is_never_a_date_clash() -> None:
@@ -662,3 +700,33 @@ async def test_work_after_graduation_is_never_a_date_clash() -> None:
         "the posting's graduation window or class year misses theirs" in system
     )
     assert "a term or start date outside summer that falls before they finish school" in system
+
+
+async def test_a_full_time_role_starting_before_graduation_is_a_date_clash() -> None:
+    llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
+    await score_fit(
+        llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="X"
+    )
+
+    system = llm.calls[0].system
+    # "full-time" here would also catch an ordinary 40-hour summer internship before graduation
+    assert (
+        "a regular job (not an internship or co-op) that must start before they finish school, "
+        "even in summer" in system
+    )
+    assert "a full-time role that must start" not in system
+    assert "never write why there is no clash" in system
+
+
+async def test_the_graduation_wording_matches_the_candidate_text() -> None:
+    llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
+    candidate = describe_candidate(load_master(MASTER))
+    await score_fit(
+        llm, "fast", prefs=PREFS, candidate=candidate, job=job(description="Java."), company="X"
+    )
+
+    system = llm.calls[0].system
+    assert "The date in brackets after each school in CANDIDATE is when they finish" in system
+    assert '"Graduates" in CANDIDATE' not in system
+    school = load_master(MASTER).education[0]
+    assert f"{school.school} ({school.end})" in candidate

@@ -36,11 +36,13 @@ work from. Judge only from what the posting says; leave red_flags empty if none.
 part_time: true only if the posting says the role is part-time. date_clash: only when the \
 posting rules out the candidate's graduation date, say which in a few words: a graduation window \
 or class year it misses (for example "graduating December 2027 to June 2028" for someone who \
-graduates earlier), or a term or start date outside summer that falls before they finish school. \
-Work dates that start after they graduate are never a clash by themselves: an internship or co-op \
-held after graduation is fine unless the posting's graduation window or class year misses theirs. \
-Otherwise leave it empty. Judge both only from the posting. "Graduates" in CANDIDATE is \
-when they finish school.
+graduates earlier), or a term or start date outside summer that falls before they finish school, \
+or a regular job (not an internship or co-op) that must start before they finish school, even in \
+summer. Work dates that start after they graduate are never a clash by themselves: an internship \
+or co-op held after graduation is fine unless the posting's graduation window or class year \
+misses theirs. Otherwise leave it empty, and never write why there is no clash. Judge both only \
+from the posting. The date in brackets after each school in CANDIDATE is when they finish (or \
+finished) it.
 
 How to read the candidate:
 - A skill they list is one they know well. One they used in a job counts for more, but never treat \
@@ -75,6 +77,18 @@ INTERNSHIP_NOTE = (
 
 
 _NO_CLASH = {"", "none", "n/a", "na", "no", "no clash", "null", "false", "not applicable", "-"}
+# An explained "no": "None - starts after graduation", or one that says the dates are fine. Kept
+# narrow: bare "no" stays a clash so "No 2026 graduates" caps.
+_NO_CLASH_LEAD = re.compile(
+    r"^(?:none|n/?a|no (?:date )?clash|not a clash|not applicable)(?:\s*[-\u2013\u2014:;,.(]|\s*$)",
+    re.IGNORECASE,
+)
+# Only when the reply ends on it, and never with a word that names a clash before it.
+_NO_CLASH_ENDS = re.compile(
+    r"\b(?:(?:is|are) (?:fine|ok(?:ay)?)|(?:not|never) a (?:date )?clash|no (?:date )?clash)\W*$",
+    re.IGNORECASE,
+)
+_CLASH_WORDS = re.compile(r"\b(?:but|only|miss(?:es|ed)?|overlaps?|before they)\b", re.IGNORECASE)
 
 
 class FitScore(BaseModel):
@@ -95,7 +109,11 @@ class FitScore(BaseModel):
         if not isinstance(value, str):
             return value
         text = value.strip()
-        return "" if text.rstrip(".").strip().casefold() in _NO_CLASH else text
+        if text.rstrip(".").strip().casefold() in _NO_CLASH:
+            return ""
+        if _NO_CLASH_LEAD.match(text):
+            return ""
+        return "" if _NO_CLASH_ENDS.search(text) and not _CLASH_WORDS.search(text) else text
 
 
 def _mentions(text: str, keyword: str) -> bool:
