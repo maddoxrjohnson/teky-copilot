@@ -102,6 +102,9 @@ class WorkdayTenant:
     # Seconds the emailed link's page takes to hear back that the account is verified; the
     # page loads first and asks after, as Workday's own app does.
     slow_verify: float = 0
+    # Seconds a sign-in waits for its answer; the last error stays on the page meanwhile, as on
+    # Workday.
+    slow_sign_in_answer: float = 0
     # The emailed links are already spent when opened, so the account stays unverified.
     expire_links: bool = False
     # Emailed links older than this are expired when opened; None never expires them by age.
@@ -315,6 +318,7 @@ class WorkdayTenant:
 
     def _sign_in(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         self.sign_in_tries += 1
+        time.sleep(self.slow_sign_in_answer)
         account = self.accounts.get(body["email"])
         if account is None or account["password"] != body["password"] or self.locked:
             if self.quiet_exists:

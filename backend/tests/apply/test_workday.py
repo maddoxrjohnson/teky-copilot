@@ -1310,6 +1310,7 @@ async def test_resend_is_not_asked_after_another_runs_reset_signs_in_to_verify(
 ) -> None:
     workday = tenant.ats.workday
     await _old_unverified_account(tenant)
+    workday.slow_sign_in_answer = 1.0
     new_password = "Another-runs-reset-1!"
     # Workday already has the new password, so Teky's old one is refused.
     workday.accounts[EMAIL]["password"] = new_password
