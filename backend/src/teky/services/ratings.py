@@ -182,6 +182,7 @@ class BandEval:
 class RatingExample:
     job: Job
     rating: JobRating
+    band: Band
     score_reasons: list[str]
     red_flags: list[str]
     uncapped: float | None
@@ -198,6 +199,8 @@ class RatingEval:
     metric: float | None
     rated_yes_low: list[RatingExample] = field(default_factory=list)
     rated_no_high: list[RatingExample] = field(default_factory=list)
+    rated_yes_middle: list[RatingExample] = field(default_factory=list)
+    rated_no_middle: list[RatingExample] = field(default_factory=list)
 
 
 def concordance(rows: Sequence[tuple[RatingVerdict, float]]) -> float | None:
@@ -226,9 +229,9 @@ def _eval_filter() -> tuple[ColumnElement[bool], ...]:
 
 
 async def _disagreements(
-    session: AsyncSession, verdict: RatingVerdict, *, min_fit: float, limit: int
+    session: AsyncSession, verdict: RatingVerdict, band: Band, *, min_fit: float, limit: int
 ) -> list[RatingExample]:
-    """Rated jobs the scorer got most wrong: a yes in the low band, a no in the high band."""
+    """Rated jobs the scorer got most wrong in a band: lowest-scored yeses, highest-scored noes."""
     yes = verdict == RatingVerdict.YES
     order = Job.fit_score.asc() if yes else Job.fit_score.desc()
     result = await session.execute(
@@ -236,7 +239,7 @@ async def _disagreements(
         .join(Job, Job.id == JobRating.job_id)
         .where(
             JobRating.verdict == verdict,
-            _in_band("low" if yes else "high", min_fit),
+            _in_band(band, min_fit),
             *_eval_filter(),
         )
         .options(selectinload(Job.company))
@@ -250,6 +253,7 @@ async def _disagreements(
             RatingExample(
                 job,
                 rating,
+                band,
                 list(payload.get("reasons") or []),
                 list(payload.get("red_flags") or []),
                 payload.get("uncapped"),
@@ -289,6 +293,8 @@ async def rating_eval(session: AsyncSession, *, min_fit: float, examples: int = 
         bands,
         sources,
         metric,
-        await _disagreements(session, RatingVerdict.YES, min_fit=min_fit, limit=examples),
-        await _disagreements(session, RatingVerdict.NO, min_fit=min_fit, limit=examples),
+        await _disagreements(session, RatingVerdict.YES, "low", min_fit=min_fit, limit=examples),
+        await _disagreements(session, RatingVerdict.NO, "high", min_fit=min_fit, limit=examples),
+        await _disagreements(session, RatingVerdict.YES, "middle", min_fit=min_fit, limit=examples),
+        await _disagreements(session, RatingVerdict.NO, "middle", min_fit=min_fit, limit=examples),
     )

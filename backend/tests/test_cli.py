@@ -698,6 +698,48 @@ async def test_ratings_eval_examples_print_red_flags_uncapped_and_none(
 
     out = capsys.readouterr().out
     yes_part, no_part = out.split("rated no, scored high")
+    no_part = no_part.split("rated yes, scored middle")[0]
     assert "uncapped 0.80" in yes_part
     assert "flags: part-time role" in yes_part
+    assert "(none)" in no_part
+
+
+@pytest.mark.db
+async def test_ratings_eval_examples_print_middle_band_and_one_line_flags(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        middle = await make_job(session, "Middle Yes Role", fit_score=0.45)
+        record_event(
+            session,
+            EntityType.JOB,
+            middle.id,
+            "fit_scored",
+            {"score": 0.45, "reasons": ["Right\nstack"], "red_flags": ["part-time\nrole"]},
+        )
+        await save_rating(
+            session,
+            middle.id,
+            verdict=RatingVerdict.YES,
+            reason=None,
+            source=RatingSource.MANUAL,
+            now=datetime.now(UTC),
+        )
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "ratings-eval", "--examples", "3"])
+
+    await asyncio.to_thread(main)
+
+    out = capsys.readouterr().out
+    yes_title, no_title = "rated yes, scored middle", "rated no, scored middle"
+    assert out.index("rated no, scored high") < out.index(yes_title) < out.index(no_title)
+    yes_part, no_part = out.split(no_title)
+    head = next(line for line in yes_part.splitlines() if "Middle Yes Role" in line)
+    assert "(middle)" in head
+    assert "flags: part-time role" in yes_part
+    assert "scored: Right stack" in yes_part
+    assert not any(line.startswith("role") for line in out.splitlines())
     assert "(none)" in no_part

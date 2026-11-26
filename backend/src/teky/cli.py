@@ -572,6 +572,8 @@ async def _ratings_eval(settings: Settings, examples: int) -> None:
     for title, found in (
         ("rated yes, scored low", result.rated_yes_low),
         ("rated no, scored high", result.rated_no_high),
+        ("rated yes, scored middle", result.rated_yes_middle),
+        ("rated no, scored middle", result.rated_no_middle),
     ):
         if examples > 0:
             sys.stdout.write(f"\n{title}\n")
@@ -580,9 +582,16 @@ async def _ratings_eval(settings: Settings, examples: int) -> None:
                 sys.stdout.write("  (none)\n")
 
 
+def _one_line(items: list[str]) -> str:
+    return "; ".join(" ".join(item.split()) for item in items)[:160]
+
+
 def _rating_example_lines(example: RatingExample) -> str:
     job = example.job
-    flags = [f"fit {job.fit_score or 0:.2f}", "provisional" if job.fit_provisional else "final"]
+    flags = [
+        f"fit {job.fit_score or 0:.2f} ({example.band})",
+        "provisional" if job.fit_provisional else "final",
+    ]
     if example.uncapped is not None:
         flags.insert(1, f"uncapped {example.uncapped:.2f}")
     head = f"{job.id}  {'  '.join(flags)}  {job.title} | {job.company.name} | {job.location or '-'}"
@@ -590,9 +599,9 @@ def _rating_example_lines(example: RatingExample) -> str:
     if example.reason:
         notes.append(f"reason: {' '.join(example.reason.split())}")
     if example.score_reasons:
-        notes.append(f"scored: {'; '.join(example.score_reasons)[:160]}")
+        notes.append(f"scored: {_one_line(example.score_reasons)}")
     if example.red_flags:
-        notes.append(f"flags: {'; '.join(example.red_flags)[:160]}")
+        notes.append(f"flags: {_one_line(example.red_flags)}")
     return head + "".join(f"\n    {note}" for note in notes) + "\n"
 
 

@@ -166,6 +166,33 @@ async def test_rating_eval_examples_stay_inside_their_band(db: AsyncSession) -> 
 
 
 @pytest.mark.db
+async def test_rating_eval_middle_band_disagreements_and_edges(db: AsyncSession) -> None:
+    for title, score, verdict in [
+        ("No At Edge", 0.6, NO),
+        ("Yes At Low Edge", 0.3, YES),
+        ("Yes Middle", 0.45, YES),
+        ("No Middle", 0.45, NO),
+        ("No Middle Higher", 0.5, NO),
+        ("Yes Below Edge", 0.29, YES),
+    ]:
+        job = await make_job(db, title, fit_score=score)
+        await _rate(db, job.id, verdict)
+
+    result = await rating_eval(db, min_fit=0.6, examples=5)
+
+    assert [(e.job.title, e.band) for e in result.rated_no_high] == [("No At Edge", "high")]
+    assert [(e.job.title, e.band) for e in result.rated_yes_low] == [("Yes Below Edge", "low")]
+    assert [(e.job.title, e.band) for e in result.rated_yes_middle] == [
+        ("Yes At Low Edge", "middle"),
+        ("Yes Middle", "middle"),
+    ]
+    assert [(e.job.title, e.band) for e in result.rated_no_middle] == [
+        ("No Middle Higher", "middle"),
+        ("No Middle", "middle"),
+    ]
+
+
+@pytest.mark.db
 async def test_rating_eval_examples_carry_red_flags_and_uncapped(db: AsyncSession) -> None:
     capped = await make_job(db, "Capped Role", fit_score=0.1)
     record_event(
