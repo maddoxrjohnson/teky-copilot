@@ -8,6 +8,7 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 usage: scripts/harness.sh run [--n N] [--recheck APP_ID]...
+       scripts/harness.sh ingest
 
 Fast-forwards this checkout to origin/main, migrates teky_practice, pulls ATS accounts and
 answers from the hosted Teky, reads new jobs once (skipped with --n 0), then fills N practice
@@ -15,22 +16,27 @@ applications (default 8) one at a time, and re-prepares each --recheck applicati
 commit (after a fix). Ends with the scoreboard (var/practice) and a push of new accounts. Exits 4
 if the sync found an account conflict.
 
+`ingest` only reads new jobs into teky_practice (what the VM's daily timer runs): it waits for a
+running harness run instead of refusing, then fast-forwards, migrates and ingests under the VM lock.
+
+  TEKY_HARNESS_INGEST_WAIT_S  longest an ingest waits for a harness run (default 7200)
   TEKY_VM_LOCK            lock shared with CI (default ~/.cache/teky/vm.lock)
   TEKY_HARNESS_POLL_S     seconds between checks while CI runs (default 30)
   TEKY_HARNESS_APP_TIMEOUT  longest one application may hold the lock (default 30m)
 EOF
 }
 
-[[ ${1:-} == run ]] || { usage >&2; exit 2; }
+cmd=${1:-}
+[[ $cmd == run || $cmd == ingest ]] || { usage >&2; exit 2; }
 shift
 args=("$@")
 n=8
 rechecks=()
 while (($#)); do
-  case "$1" in
-    --n) [[ ${2:-} =~ ^[0-9]+$ ]] || { usage >&2; exit 2; }; n=$2; shift 2 ;;
-    --recheck) [[ ${2:-} =~ ^[0-9a-fA-F-]{36}$ ]] || { usage >&2; exit 2; }; rechecks+=("$2"); shift 2 ;;
-    -h | --help) usage; exit 0 ;;
+  case "$cmd:$1" in
+    run:--n) [[ ${2:-} =~ ^[0-9]+$ ]] || { usage >&2; exit 2; }; n=$2; shift 2 ;;
+    run:--recheck) [[ ${2:-} =~ ^[0-9a-fA-F-]{36}$ ]] || { usage >&2; exit 2; }; rechecks+=("$2"); shift 2 ;;
+    *:-h | *:--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
 done
@@ -51,7 +57,13 @@ mkdir -p "${lock%/*}"
 # A rerun after the fast-forward below already holds the harness lock on fd 7.
 if [[ -z ${TEKY_HARNESS_REEXEC:-} ]]; then
   exec 7<>"${lock%/*}/harness.lock"
-  flock -n 7 || { echo "harness: another harness run is going" >&2; exit 1; }
+  # An ingest waits its turn so a --n 0 recheck run doesn't cost that day's ingest.
+  if [[ $cmd == ingest ]]; then
+    flock -w "${TEKY_HARNESS_INGEST_WAIT_S:-7200}" 7 ||
+      { echo "harness: another harness run is going" >&2; exit 1; }
+  else
+    flock -n 7 || { echo "harness: another harness run is going" >&2; exit 1; }
+  fi
 fi
 exec 9<>"$lock"
 
@@ -91,11 +103,18 @@ if [[ -z ${TEKY_HARNESS_REEXEC:-} ]]; then
   say "checkout at $(git rev-parse --short HEAD)"
   # Bash goes on reading the file it started with, so a new harness.sh would only count next run.
   if ! git diff --quiet "$before" HEAD -- scripts/harness.sh; then
-    TEKY_HARNESS_REEXEC=1 exec scripts/harness.sh run "${args[@]}"
+    TEKY_HARNESS_REEXEC=1 exec scripts/harness.sh "$cmd" "${args[@]}"
   fi
 fi
-(cd backend && uv sync --frozen --quiet && uv run --frozen playwright install chromium >/dev/null &&
+(cd backend && uv sync --frozen --quiet &&
+  { [[ $cmd == ingest ]] || uv run --frozen playwright install chromium >/dev/null; } &&
   uv run --frozen alembic upgrade head)
+
+# Touches neither accounts nor answers, so no sync and no report.
+if [[ $cmd == ingest ]]; then
+  with_vm practice ingest || { say "ingest failed"; exit 1; }
+  exit 0
+fi
 
 conflict=0
 # Without the hosted Teky's accounts the harness could make a second account on some tenant.

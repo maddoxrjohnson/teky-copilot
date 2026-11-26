@@ -182,6 +182,40 @@ check_secret() {
   fi
 }
 
+# A daily read of new jobs into teky_practice, so the Quinn-type pool doesn't go stale between
+# practice runs. Adzuna's max_days_old=3 means a daily run misses nothing. 10:00 UTC is about
+# 05:00 ET, before the morning digest. System units (passwordless sudo, like the runner's service).
+install_ingest_timer() {
+  local unit=teky-harness-ingest
+  sudo tee /etc/systemd/system/$unit.service >/dev/null <<EOF
+[Unit]
+Description=Read new jobs into teky_practice
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=$(id -un)
+WorkingDirectory=$HOME/$checkout
+ExecStart=$HOME/$checkout/scripts/harness.sh ingest
+EOF
+  sudo tee /etc/systemd/system/$unit.timer >/dev/null <<EOF
+[Unit]
+Description=Daily read of new jobs into teky_practice
+
+[Timer]
+OnCalendar=*-*-* 10:00:00 UTC
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now $unit.timer
+  systemctl list-timers $unit.timer --no-pager
+}
+
 in_vm() {
   local dir=$1 repo="" replace=0 env_only=0
   # Global: the trap runs after this function returns. The folder holds the secrets and the dump.
@@ -284,6 +318,8 @@ SQL
     echo "created an empty $db (no dump given)"
   fi
   (cd backend && uv run --frozen alembic upgrade head)
+
+  install_ingest_timer
 
   echo "harness at ~/$checkout $(git rev-parse --short HEAD), $db $(psql_in -d "$db" -c 'select count(*) from jobs') jobs"
   local missing

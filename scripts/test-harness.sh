@@ -31,6 +31,7 @@ flock -n "${TEKY_VM_LOCK%/*}/harness.lock" true || run_lock=held
 echo "teky $* [$held run_lock=$run_lock dry_run=$TEKY_APPLY_DRY_RUN readonly=$TEKY_GMAIL_READONLY]" >>"$STUB_LOG"
 case "$*" in
   "harness sync --pull") exit "${STUB_PULL_EXIT:-0}" ;;
+  "practice ingest") exit "${STUB_INGEST_EXIT:-0}" ;;
   "practice run --n 1")
     n=$(($(cat "$STUB_LOG.runs" 2>/dev/null || echo 0) + 1))
     echo "$n" >"$STUB_LOG.runs"
@@ -76,6 +77,11 @@ run() {
   rm -f "$STUB_LOG" "$STUB_LOG.runs"
   status=0
   "$h/scripts/harness.sh" run "$@" >"$tmp/out" 2>&1 || status=$?
+}
+ingest_run() {
+  rm -f "$STUB_LOG" "$STUB_LOG.runs"
+  status=0
+  "$h/scripts/harness.sh" ingest "$@" >"$tmp/out" 2>&1 || status=$?
 }
 calls() { grep -v '^uv \|^playwright\|^alembic' "$STUB_LOG" | sed 's/ \[.*//'; }
 
@@ -196,6 +202,75 @@ echo "a second run at the same time is refused"
   ((status == 1)) || fail "exit $status, expected 1"
   grep -q "another harness run" "$tmp/out" || fail "no refusal note"
 ) 5>"$tmp/locks/harness.lock"
+
+echo "an ingest run fast-forwards, migrates and only ingests, holding the VM lock"
+echo newest >>"$work/backend/a.txt"
+git -C "$work" commit -qam newest
+git -C "$work" push -q origin main
+ingest_run
+((status == 0)) || fail "exit $status"
+[[ $(git -C "$h" rev-parse HEAD) == $(git -C "$work" rev-parse HEAD) ]] || fail "checkout not fast-forwarded"
+grep -q '^alembic upgrade head$' "$STUB_LOG" || fail "no migration"
+[[ $(calls) == "teky practice ingest" ]] || fail "steps: $(calls)"
+grep -q '^playwright' "$STUB_LOG" && fail "installed a browser for an ingest"
+grep -q 'harness sync' "$STUB_LOG" && fail "synced accounts for an ingest"
+grep -qF '[locked run_lock=held dry_run=true readonly=true]' "$STUB_LOG" || fail "ingest ran without the VM lock or outside dry run"
+
+echo "an ingest waits for a CI job already running"
+touch "$STUB_CI_BUSY"
+rm -f "$STUB_LOG" "$STUB_LOG.runs"
+"$h/scripts/harness.sh" ingest >"$tmp/out" 2>&1 &
+harness=$!
+sleep 0.5
+grep -q '^teky practice ingest' "$STUB_LOG" && fail "ingested while CI ran"
+rm "$STUB_CI_BUSY"
+wait "$harness" || fail "harness exit $?"
+grep -q '^teky practice ingest' "$STUB_LOG" || fail "ingest never ran after CI"
+
+echo "a failed ingest exits 1"
+STUB_INGEST_EXIT=1 ingest_run
+((status == 1)) || fail "exit $status, expected 1"
+grep -q "ingest failed" "$tmp/out" || fail "no failure note"
+
+echo "an ingest waits for a harness run instead of refusing"
+rm -f "$STUB_LOG"
+(flock -n 5 && sleep 0.6) 5>"$tmp/locks/harness.lock" &
+holder=$!
+sleep 0.2
+TEKY_HARNESS_INGEST_WAIT_S=5 "$h/scripts/harness.sh" ingest >"$tmp/out" 2>&1 &
+harness=$!
+sleep 0.2
+grep -q '^teky practice ingest' "$STUB_LOG" 2>/dev/null && fail "ingested while a run held the harness lock"
+wait "$harness" || fail "harness exit $?"
+wait "$holder"
+grep -q '^teky practice ingest' "$STUB_LOG" || fail "ingest never ran after the run ended"
+(
+  flock -n 5
+  TEKY_HARNESS_INGEST_WAIT_S=0.2 ingest_run
+  ((status == 1)) || fail "exit $status, expected 1"
+  grep -q "another harness run" "$tmp/out" || fail "no refusal note"
+  [[ ! -e $STUB_LOG ]] || fail "ingested without the harness lock"
+) 5>"$tmp/locks/harness.lock"
+
+echo "an ingest that fast-forwards harness.sh re-execs as ingest"
+git -C "$work" pull -q origin main
+sed -i 's/^  with_vm practice ingest ||/  say "newer harness"\n&/' "$work/scripts/harness.sh"
+grep -q 'say "newer harness"' "$work/scripts/harness.sh" || fail "test setup: marker not added"
+git -C "$work" commit -qam "newer harness"
+git -C "$work" push -q origin main
+rm -f "$STUB_LOG"
+status=0
+"$sh/scripts/harness.sh" ingest >"$tmp/out" 2>&1 || status=$?
+((status == 0)) || fail "exit $status"
+grep -q "newer harness" "$tmp/out" || fail "ran the old harness.sh after fast-forwarding it"
+[[ $(grep -c '^teky ' "$STUB_LOG") == 1 ]] || fail "more than one teky step"
+grep -q '^teky practice ingest' "$STUB_LOG" || fail "no ingest"
+grep '^teky ' "$STUB_LOG" | grep -qv 'run_lock=held' && fail "the rerun let go of the harness lock"
+
+echo "ingest refuses extra arguments"
+ingest_run --n 1
+((status == 2)) || fail "exit $status, expected 2"
+[[ ! -e $STUB_LOG ]] || fail "ran something with extra arguments"
 
 echo "a checkout that isn't on teky_practice is refused"
 echo 'TEKY_DATABASE_URL=postgresql+asyncpg://teky:teky@localhost:5432/teky_real' >"$h/.env"
