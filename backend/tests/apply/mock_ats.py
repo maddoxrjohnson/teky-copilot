@@ -105,6 +105,8 @@ class WorkdayTenant:
     # Seconds a sign-in waits for its answer; the last error stays on the page meanwhile, as on
     # Workday.
     slow_sign_in_answer: float = 0
+    # The sign-in box is drawn again, errors as new nodes, while the answer is pending.
+    redraw_while_signing_in: bool = False
     # The emailed links are already spent when opened, so the account stays unverified.
     expire_links: bool = False
     # Emailed links older than this are expired when opened; None never expires them by age.
@@ -181,6 +183,7 @@ class WorkdayTenant:
                 "captcha": self.captcha,
                 "extra_question": self.extra_question,
                 "slow_sign_in": self.slow_sign_in,
+                "redraw_while_signing_in": self.redraw_while_signing_in,
                 "own_sign_in_page": self.own_sign_in_page,
                 "forgot_captcha": self.forgot_captcha,
                 "forgot_silent": self.forgot_silent,

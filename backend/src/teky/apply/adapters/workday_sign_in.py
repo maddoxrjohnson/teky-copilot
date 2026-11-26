@@ -4,15 +4,14 @@ the link or code it emails. The pages of the application itself are the adapter'
 import asyncio
 import contextlib
 import re
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 from urllib.parse import urlsplit
 
 import structlog
-from playwright.async_api import ElementHandle, Locator, Page
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Locator, Page
 
 from teky.apply.adapters.base import EmailCheck, FillError, StepError
 from teky.apply.adapters.generic import GenericAdapter
@@ -513,8 +512,9 @@ class WorkdaySignIn(GenericAdapter):
         await self._type(page, _EMAIL, login.email)
         await self._type(page, _PASSWORD, login.password)
         await self._note(page, "with-password")
-        # Workday keeps the last refusal on screen until the new answer arrives.
-        stale = await page.locator(_ERRORS).element_handles()
+        # Workday keeps the last refusal on screen until the new answer arrives, and may redraw
+        # it or reload the page meanwhile, so it is known by its words, not its element.
+        stale = frozenset(map(clean, await page.locator(_ERRORS).all_inner_texts()))
         await self._press(page, _SIGN_IN_BUTTON)
         return await self._auth_outcome(page, stale=stale)
 
@@ -523,7 +523,7 @@ class WorkdaySignIn(GenericAdapter):
         await (overlay if await overlay.count() else page.locator(button)).first.click()
 
     async def _auth_outcome(
-        self, page: Page, *, creating: bool = False, stale: Sequence[ElementHandle] = ()
+        self, page: Page, *, creating: bool = False, stale: frozenset[str] = frozenset()
     ) -> str:
         # A page stuck mid-navigation never answers a check, so the wait as a whole is bounded.
         try:
@@ -543,11 +543,10 @@ class WorkdaySignIn(GenericAdapter):
             return False
 
     async def _await_auth(
-        self, page: Page, *, creating: bool, stale: Sequence[ElementHandle] = ()
+        self, page: Page, *, creating: bool, stale: frozenset[str] = frozenset()
     ) -> str:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.page_timeout_ms / 1000
-        stale_until = loop.time() + self.settle_ms / 1000
         gone_since: float | None = None
         form_since: float | None = None
         while True:
@@ -563,9 +562,7 @@ class WorkdaySignIn(GenericAdapter):
                     gone_since = loop.time()
                 elif loop.time() - gone_since >= _GONE_S:
                     return LEFT
-                if answer := await self._auth_answer(
-                    page, stale if loop.time() < stale_until else ()
-                ):
+                if answer := await self._auth_answer(page, stale):
                     return answer
                 # Held a moment, in case the form only passes by on the way in.
                 if not creating or not await self._plain_sign_in(page):
@@ -575,13 +572,21 @@ class WorkdaySignIn(GenericAdapter):
                 elif loop.time() - form_since >= _FORM_S:
                     return SIGN_IN_FORM
             if loop.time() >= deadline:
-                return NO_ANSWER
+                return await self._last_word(page, stale)
             await asyncio.sleep(0.25)
         # Signed in either way; if the first page never finishes drawing, fields() says so.
         with contextlib.suppress(StepError, PlaywrightError):
             if await self._on_step(page):
                 await self._step_ready(page)
         return "in"
+
+    async def _last_word(self, page: Page, stale: frozenset[str]) -> str:
+        # Only the old refusals can be left: a second identical one is still the answer.
+        if stale:
+            with contextlib.suppress(PlaywrightError):
+                if answer := await self._auth_answer(page):
+                    return answer
+        return NO_ANSWER
 
     async def _plain_sign_in(self, page: Page) -> bool:
         return bool(
@@ -591,7 +596,7 @@ class WorkdaySignIn(GenericAdapter):
             and not await page.locator(_SPINNER).count()
         )
 
-    async def _auth_answer(self, page: Page, stale: Sequence[ElementHandle] = ()) -> str | None:
+    async def _auth_answer(self, page: Page, stale: frozenset[str] = frozenset()) -> str | None:
         """What the sign-in box says back, if it has said anything yet."""
         if (await read_signals(page)).captcha:
             return "captcha"
@@ -601,14 +606,8 @@ class WorkdaySignIn(GenericAdapter):
         text = await page.evaluate(_AUTH_TEXT_JS)
         if text is None:
             return None
-        if stale:
-            texts = await page.locator(_ERRORS).evaluate_all(
-                "(els, stale) => els.filter((el) => !stale.includes(el)).map((el) => el.innerText)",
-                list(stale),
-            )
-        else:
-            texts = await page.locator(_ERRORS).all_inner_texts()
-        errors = [clean(t) for t in texts]
+        texts = await page.locator(_ERRORS).all_inner_texts()
+        errors = [e for e in map(clean, texts) if e not in stale]
         # The verify error can be drawn between the two reads, so it counts from either.
         if _VERIFY_WORDS.search(text) or any(_VERIFY_WORDS.search(e) for e in errors):
             return "verify"

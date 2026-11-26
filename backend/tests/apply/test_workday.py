@@ -110,6 +110,7 @@ class Tenant:
     # The wizard page each window was on when it closed.
     last_steps: list[str] = field(default_factory=list)
     page_timeout_ms: float = 10_000
+    settle_ms: float | None = None
     submit_timeout_s: float = 20
     trace: bool = False
 
@@ -141,11 +142,13 @@ class Tenant:
     pace: Pace = no_pause
 
     def adapter_for(self, url: str) -> WorkdayAdapter:
+        extra = {} if self.settle_ms is None else {"settle_ms": self.settle_ms}
         return self.adapter_class(
             pace=self.pace,
             accounts=self.store,
             page_timeout_ms=self.page_timeout_ms,
             submit_timeout_s=self.submit_timeout_s,
+            **extra,
         )
 
     async def inbox(self, tenant: str, since: datetime, *, reset: bool = False) -> str | None:
@@ -1339,6 +1342,85 @@ async def test_resend_is_not_asked_after_another_runs_reset_signs_in_to_verify(
     assert workday.sign_in_tries == 2
     assert calls == 3
     assert (await _account(tenant)).verify_resent_at is None
+
+
+def _another_run_resets_at_second_read(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch, new_password: str
+) -> list[int]:
+    """The first login read is the run's own; another run's reset lands before the next."""
+    real_login = AccountStore.login
+    calls = [0]
+
+    async def login(store: AccountStore, site: str) -> Any:
+        calls[0] += 1
+        if calls[0] == 2:
+            async with tenant.sessions() as session, session.begin():
+                row = await get_or_create(session, tenant.store.cipher, SITE, email=EMAIL)
+                row.encrypted_password = tenant.store.cipher.encrypt(new_password)
+                row.password_reset_at = datetime.now(UTC) - timedelta(minutes=5)
+        return await real_login(store, site)
+
+    monkeypatch.setattr(AccountStore, "login", login)
+    return calls
+
+
+async def test_a_redrawn_old_refusal_is_not_read_as_the_answer(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    workday.slow_sign_in_answer = 1.0
+    workday.redraw_while_signing_in = True
+    new_password = "Another-runs-reset-1!"
+    workday.accounts[EMAIL]["password"] = new_password
+    calls = _another_run_resets_at_second_read(tenant, monkeypatch, new_password)
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert (tenant.app.failure_reason or "").startswith(VERIFY_EMAIL)
+    assert workday.resend_calls == 0
+    assert workday.sign_in_tries == 2
+    assert calls[0] == 3
+
+
+async def test_a_slow_answer_after_another_runs_reset_is_not_read_from_the_old_refusal(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    tenant.settle_ms = 500
+    workday.slow_sign_in_answer = 1.5
+    new_password = "Another-runs-reset-1!"
+    workday.accounts[EMAIL]["password"] = new_password
+    calls = _another_run_resets_at_second_read(tenant, monkeypatch, new_password)
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert (tenant.app.failure_reason or "").startswith(VERIFY_EMAIL)
+    assert workday.resend_calls == 0
+    assert workday.sign_in_tries == 2
+    assert calls[0] == 3
+
+
+async def test_the_same_refusal_twice_is_still_a_refusal(
+    tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workday = tenant.ats.workday
+    await _old_unverified_account(tenant)
+    tenant.page_timeout_ms = 3000
+    # The other run's fresh password is wrong too, so both tries get the same words back.
+    workday.accounts[EMAIL]["password"] = "Neither-of-these-1!"
+    _another_run_resets_at_second_read(tenant, monkeypatch, "Another-runs-reset-1!")
+
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert workday.sign_in_tries == 2
+    reason = tenant.app.failure_reason or ""
+    assert "wouldn't sign in with the account Teky made for it" in reason
+    assert "wrong email address or password" in reason
 
 
 async def test_resend_is_not_clicked_where_the_verify_page_has_no_email_box(

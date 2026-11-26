@@ -634,6 +634,7 @@
       }
 
       async function signIn(route, body) {
+        if (state.config.redraw_while_signing_in) renderFlow();
         const answer = await api(route, body);
         state.errors = [];
         state.resend = false;
