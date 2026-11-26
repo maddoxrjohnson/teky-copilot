@@ -272,6 +272,7 @@ class FramedAdapter(GenericAdapter):
         framed = await self._framed(page)
         if framed is None:
             return await super().submit(page, after_code=after_code)
+        outer_before = page.url
         result = await framed.inner.submit(framed.page, after_code=after_code)
         if result.confirmed or not result.clicked:
             return result
@@ -287,5 +288,12 @@ class FramedAdapter(GenericAdapter):
             # A CAPTCHA can come up on the company's page rather than in the form.
             with contextlib.suppress(PlaywrightError):
                 if (await read_signals(page)).captcha:
-                    return result.model_copy(update={"blocker": CAPTCHA_AFTER_SUBMIT})
+                    held = (
+                        result.form_held
+                        and page.url == outer_before
+                        and await self._framed(page) is not None
+                    )
+                    return result.model_copy(
+                        update={"blocker": CAPTCHA_AFTER_SUBMIT, "form_held": held}
+                    )
         return result

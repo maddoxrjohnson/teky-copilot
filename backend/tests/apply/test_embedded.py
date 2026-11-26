@@ -466,6 +466,20 @@ async def test_a_captcha_on_the_company_page_after_submit_is_reported(page: Page
     assert (result.confirmed, result.blocker) == (False, CAPTCHA_AFTER_SUBMIT)
 
 
+async def test_a_captcha_around_a_held_frame_reports_it_held(page: Page) -> None:
+    outer = SHELL.format(src=EMBED) + (
+        '<div class="g-recaptcha" style="height:80px">pick the buses</div>'
+    )
+    await serve(page, outer, STILL_FORM)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    adapter.submit_timeout_s = 1
+    await adapter.open(page, COMPANY)
+
+    result = await adapter.submit(page)
+    assert result.blocker == CAPTCHA_AFTER_SUBMIT
+    assert result.form_held
+
+
 async def test_thanks_on_the_company_page_around_a_form_still_there_is_not_confirmed(
     page: Page,
 ) -> None:

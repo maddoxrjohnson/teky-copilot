@@ -1968,6 +1968,51 @@ async def test_a_captcha_after_the_click_is_reported(page: Page, ats: MockATS) -
     assert result.blocker == CAPTCHA_AFTER_SUBMIT
 
 
+_RECAPTCHA = "<div class=g-recaptcha style=height:80px>pick the buses</div>"
+
+
+async def _serve_form(page: Page, onsubmit: str) -> None:
+    async def form_page(route: Route) -> None:
+        await route.fulfill(
+            content_type="text/html",
+            body=(f'<form onsubmit="{onsubmit}"><input name=q><button>Submit</button></form>'),
+        )
+
+    await page.route("https://jobs.acme-robotics.example/**", form_page)
+    await page.goto("https://jobs.acme-robotics.example/apply")
+
+
+@pytest.mark.browser
+async def test_a_captcha_that_keeps_the_form_reports_it_held(page: Page, ats: MockATS) -> None:
+    await _serve_form(
+        page,
+        "document.body.insertAdjacentHTML('beforeend', '" + _RECAPTCHA + "'); return false",
+    )
+    result = await GenericAdapter(pace=no_pause, submit_timeout_s=0.5).submit(page)
+    assert result.blocker == CAPTCHA_AFTER_SUBMIT
+    assert result.form_held
+
+
+@pytest.mark.browser
+async def test_a_captcha_after_the_form_is_gone_is_not_held(page: Page, ats: MockATS) -> None:
+    await _serve_form(page, "document.body.innerHTML = '" + _RECAPTCHA + "'; return false")
+    result = await GenericAdapter(pace=no_pause, submit_timeout_s=0.5).submit(page)
+    assert result.blocker == CAPTCHA_AFTER_SUBMIT
+    assert not result.form_held
+
+
+@pytest.mark.browser
+async def test_a_captcha_after_the_url_changes_is_not_held(page: Page, ats: MockATS) -> None:
+    await _serve_form(
+        page,
+        "history.pushState({}, '', '/next');"
+        " document.body.insertAdjacentHTML('beforeend', '" + _RECAPTCHA + "'); return false",
+    )
+    result = await GenericAdapter(pace=no_pause, submit_timeout_s=0.5).submit(page)
+    assert result.blocker == CAPTCHA_AFTER_SUBMIT
+    assert not result.form_held
+
+
 @pytest.mark.browser
 async def test_generic_open_follows_a_lone_apply_link(page: Page, ats: MockATS) -> None:
     async def careers(route: Route) -> None:

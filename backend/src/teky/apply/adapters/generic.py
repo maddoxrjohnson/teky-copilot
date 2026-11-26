@@ -431,8 +431,9 @@ class GenericAdapter:
         button = await self._submit_button(page)
         if isinstance(button, str):
             return SubmitResult(confirmed=False, url=page.url, clicked=False, blocker=button)
+        before = page.url
         await button.click()
-        return await self._outcome(page, after_code=after_code)
+        return await self._outcome(page, after_code=after_code, before=before)
 
     async def confirmed(self, page: Page) -> bool:
         return (await read_signals(page)).confirmation
@@ -488,7 +489,9 @@ class GenericAdapter:
             return f"no single clear submit button (found {names})"
         return page.locator(f"[{_SUBMIT_MARK}]")
 
-    async def _outcome(self, page: Page, *, after_code: bool = False) -> SubmitResult:
+    async def _outcome(
+        self, page: Page, *, after_code: bool = False, before: str | None = None
+    ) -> SubmitResult:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.submit_timeout_s
         challenged = False
@@ -512,8 +515,25 @@ class GenericAdapter:
                 blocker = CAPTCHA_AFTER_SUBMIT if challenged else None
                 if after_code and await self.code_requested(page):
                     blocker = CODE_REQUESTED
-                return SubmitResult(confirmed=False, url=page.url, blocker=blocker)
+                return SubmitResult(
+                    confirmed=False,
+                    url=page.url,
+                    blocker=blocker,
+                    form_held=await self._form_held(page, before),
+                )
             await asyncio.sleep(0.25)
+
+    async def _form_held(self, page: Page, before: str | None) -> bool:
+        if before is None:
+            return False
+        try:
+            return (
+                page.url == before
+                and await self._form_shown(page)
+                and isinstance(await self._submit_button(page), Locator)
+            )
+        except PlaywrightError:
+            return False
 
     async def _confirmation_text(self, page: Page) -> str | None:
         return await _confirmation(page)

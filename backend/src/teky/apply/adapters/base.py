@@ -91,6 +91,9 @@ class SubmitResult(Schema):
     # False when nothing was clicked, and `blocker` says why.
     clicked: bool = True
     blocker: str | None = None
+    # The form was still on the same page, unconfirmed, when the result was read: the click
+    # probably went nowhere. False when unsure.
+    form_held: bool = False
 
 
 class Adapter(Protocol):

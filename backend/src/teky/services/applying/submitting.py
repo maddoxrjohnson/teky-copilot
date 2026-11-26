@@ -299,8 +299,13 @@ async def _refill_and_submit(
         screenshot=shot,
         event=("submit_unconfirmed", payload),
         reason=_unconfirmed_reason(result, unread),
-        # Without its code the ATS holds the application, so it can be tried again.
-        clicked=result.clicked and result.blocker != CODE_REQUESTED,
+        # Without its code, or behind a CAPTCHA that kept the form on the page, the ATS holds
+        # the application, so it can be tried again.
+        clicked=result.clicked
+        and not (
+            result.blocker == CODE_REQUESTED
+            or (result.blocker == CAPTCHA_AFTER_SUBMIT and result.form_held)
+        ),
     )
     return SubmitOutcome.NEEDS_HUMAN
 
@@ -324,9 +329,13 @@ def _unconfirmed_reason(result: SubmitResult, unread: MailUnavailable | None = N
             "finish it yourself"
         )
     if result.blocker == CAPTCHA_AFTER_SUBMIT:
+        # A page that moved on may have taken the application, so don't call it unsent.
         return (
             f"{CAPTCHA_AFTER_SUBMIT}, so it didn't go through; "
             "finish it yourself: solve the CAPTCHA and submit it"
+            if result.form_held
+            else f"{CAPTCHA_AFTER_SUBMIT} and the page moved on, so it may have gone through; "
+            "check the company's portal, then finish it yourself if it didn't"
         )
     return "no confirmation after clicking submit; check whether it went through"
 
