@@ -20,6 +20,7 @@ from teky.services.applying.prepared_forms import (
 from teky.services.applying.preparing import due_for_prepare, prepare_application
 from teky.services.applying.refilling import with_reviewed_options
 from teky.services.applying.submitting import (
+    captcha_held,
     due_for_submit,
     recover_stuck_submits,
     submit_application,
@@ -71,6 +72,7 @@ __all__ = [
     "Workspace",
     "WrongChannel",
     "already_clicked",
+    "captcha_held",
     "company_name",
     "due_for_prepare",
     "due_for_submit",

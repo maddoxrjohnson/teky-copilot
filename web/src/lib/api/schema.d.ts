@@ -1736,6 +1736,11 @@ export interface components {
        * @default false
        */
       sent_to_chrome: boolean;
+      /**
+       * Captcha Held
+       * @default false
+       */
+      captcha_held: boolean;
       outcome: components["schemas"]["ApplicationOutcome"];
       /** Outcome At */
       outcome_at: string | null;

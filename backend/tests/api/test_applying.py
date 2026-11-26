@@ -6,11 +6,13 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply import windows_chrome
+from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT
 from teky.apply.sheet import Answer, FileRef, Unanswered
 from teky.db.models import Application, PreparedForm
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel
+from teky.domain.enums import ApplicationChannel, EntityType
 from teky.services.applying import get_prepared
+from teky.services.events import record_event
 from teky.services.workflow import transition_application
 from tests.factories import make_application
 from tests.fakes import FakeQueue
@@ -254,6 +256,35 @@ async def test_no_handoff_after_teky_clicked_submit(
     assert resp.status_code == 409
     assert "submit was already clicked" in resp.json()["detail"]
     assert queue.jobs == {}
+
+
+@pytest.mark.parametrize(("form_held", "status"), [(True, 202), (False, 409)])
+async def test_a_captcha_that_held_the_form_can_still_be_handed_over(
+    client: httpx.AsyncClient,
+    db: AsyncSession,
+    queue: FakeQueue,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    form_held: bool,
+    status: int,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":0")
+    app = await prepared(db, tmp_path, ApplicationStatus.NEEDS_HUMAN)
+    app.applied_at = datetime.now(UTC)
+    record_event(
+        db,
+        EntityType.APPLICATION,
+        app.id,
+        "submit_unconfirmed",
+        {"blocker": CAPTCHA_AFTER_SUBMIT, "form_held": form_held},
+    )
+    await db.flush()
+
+    resp = await client.post(f"/api/applications/{app.id}/handoff")
+
+    assert resp.status_code == status
+    assert (f"handoff:{app.id}" in queue.jobs) is form_held
 
 
 async def _approve(client: httpx.AsyncClient, app: Application) -> httpx.Response:

@@ -7108,6 +7108,11 @@
             "title": "Sent To Chrome",
             "default": false
           },
+          "captcha_held": {
+            "type": "boolean",
+            "title": "Captcha Held",
+            "default": false
+          },
           "outcome": {
             "$ref": "#/components/schemas/ApplicationOutcome"
           },
@@ -7155,6 +7160,7 @@
           "submit_live",
           "handed_off_at",
           "sent_to_chrome",
+          "captcha_held",
           "outcome",
           "outcome_at",
           "practice",

@@ -10,7 +10,7 @@ from playwright.async_api import Browser, Locator, Page, Route
 
 from teky.apply import form
 from teky.apply.adapters import POSTING_CLOSED, adapter_for
-from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED
+from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED, SubmitResult
 from teky.apply.adapters.boards import GreenhouseAdapter
 from teky.apply.adapters.choices import scrolled_to, set_checked
 from teky.apply.browser import _TRACES, application_session, masked_screenshot
@@ -478,6 +478,51 @@ async def test_a_captcha_around_a_held_frame_reports_it_held(page: Page) -> None
     result = await adapter.submit(page)
     assert result.blocker == CAPTCHA_AFTER_SUBMIT
     assert result.form_held
+
+
+async def test_a_captcha_after_the_company_page_moves_is_not_held(page: Page) -> None:
+    outer = SHELL.format(src=EMBED) + (
+        '<div class="g-recaptcha" style="height:80px">pick the buses</div>'
+    )
+    await serve(page, outer, STILL_FORM)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    adapter.submit_timeout_s = 1
+    await adapter.open(page, COMPANY)
+    await page.evaluate("setTimeout(() => history.pushState({}, '', '#moved'), 200)")
+
+    result = await adapter.submit(page)
+
+    assert result.blocker == CAPTCHA_AFTER_SUBMIT
+    assert not result.form_held
+
+
+async def test_a_captcha_after_the_frame_is_gone_is_not_held(
+    page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outer = SHELL.format(src=EMBED) + (
+        '<div class="g-recaptcha" style="height:80px">pick the buses</div>'
+    )
+    await serve(page, outer, STILL_FORM)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    adapter.submit_timeout_s = 1
+    await adapter.open(page, COMPANY)
+    inner_submit = GreenhouseAdapter.submit
+
+    async def then_the_frame_goes(
+        self: GreenhouseAdapter, framed: Page, *, after_code: bool = False
+    ) -> SubmitResult:
+        # The inner form read as held, and only then does the company's page drop the frame.
+        result = await inner_submit(self, framed, after_code=after_code)
+        assert result.form_held
+        await page.evaluate("document.querySelector('iframe').remove()")
+        return result
+
+    monkeypatch.setattr(GreenhouseAdapter, "submit", then_the_frame_goes)
+
+    result = await adapter.submit(page)
+
+    assert result.blocker == CAPTCHA_AFTER_SUBMIT
+    assert not result.form_held
 
 
 async def test_thanks_on_the_company_page_around_a_form_still_there_is_not_confirmed(

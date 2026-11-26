@@ -8,6 +8,7 @@ import {
   canHandOff,
   canPrepare,
   canTailor,
+  canTakeBackFromChrome,
   canWithdraw,
 } from "./application-actions";
 
@@ -49,5 +50,16 @@ describe("application actions", () => {
   it("doesn't hand off a form that already went in", () => {
     const sent = makeApplication({ status: "needs_human", submitted_at: "2026-10-20T12:00:00Z" });
     expect(canHandOff(sent)).toBe(false);
+  });
+
+  it("takes a form back from Chrome after Teky's click into a CAPTCHA that held it", () => {
+    const inChrome = {
+      status: "approved",
+      channel: "copilot",
+      sent_to_chrome: true,
+      applied_at: "2026-10-20T12:00:00Z",
+    } as const;
+    expect(canTakeBackFromChrome(makeApplication({ ...inChrome, captcha_held: true }))).toBe(true);
+    expect(canTakeBackFromChrome(makeApplication(inChrome))).toBe(false);
   });
 });

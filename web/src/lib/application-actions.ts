@@ -57,6 +57,7 @@ export function canTakeBackFromChrome(application: Application) {
     application.channel === "copilot" &&
     application.status === "approved" &&
     application.submitted_at === null &&
-    application.applied_at === null
+    // Teky's own click into a CAPTCHA that held the form isn't a sign Chrome sent it.
+    (application.applied_at === null || application.captcha_held)
   );
 }

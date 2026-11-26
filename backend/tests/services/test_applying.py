@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from playwright.async_api import Page
@@ -53,6 +54,7 @@ from tests.factories import events_for, reviews_for
 from tests.resume.canned import FIXTURES
 from tests.services.form_fakes import (
     FORM_URL,
+    ZONE,
     FakeAdapter,
     FakeBrowser,
     Harness,
@@ -836,22 +838,99 @@ async def test_a_captcha_after_the_click_says_so(harness: Harness) -> None:
     assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
     assert app.failure_reason is not None
     assert app.failure_reason.startswith("a CAPTCHA came up after clicking submit")
-    assert "finish it yourself" in app.failure_reason
+    assert "couldn't tell whether it went through" in app.failure_reason
+    assert "check your email or the company's portal first" in app.failure_reason
     assert app.applied_at is not None
 
 
-async def test_a_captcha_that_holds_the_form_clears_the_click(harness: Harness) -> None:
+async def held_captcha(harness: Harness) -> Application:
     harness.adapter.result = SubmitResult(
         confirmed=False, url=FORM_URL, blocker=CAPTCHA_AFTER_SUBMIT, form_held=True
     )
     app = await harness.ready()
-
     assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
+    return app
+
+
+async def test_a_captcha_that_holds_the_form_keeps_the_click(harness: Harness) -> None:
+    app = await held_captcha(harness)
+
     assert app.status is ApplicationStatus.NEEDS_HUMAN
-    assert app.applied_at is None
-    assert already_clicked(app) is None
+    assert app.applied_at is not None
+    assert await applying.captcha_held(harness.db, app)
     assert app.failure_reason is not None
     assert "didn't go through" in app.failure_reason
+
+
+async def test_a_captcha_that_let_the_page_move_on_is_not_held(harness: Harness) -> None:
+    harness.adapter.result = SubmitResult(
+        confirmed=False, url=FORM_URL, blocker=CAPTCHA_AFTER_SUBMIT, form_held=False
+    )
+    app = await harness.ready()
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
+    assert not await applying.captcha_held(harness.db, app)
+    assert already_clicked(app) is not None
+
+
+async def test_a_held_captcha_is_never_clicked_again(harness: Harness) -> None:
+    app = await held_captcha(harness)
+    clicked_at = app.applied_at
+    assert clicked_at is not None
+
+    await harness.approve(app, ReviewKind.NEEDS_HUMAN)
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
+
+    assert harness.adapter.submits == 1
+    assert app.applied_at == clicked_at
+    assert app.failure_reason is not None
+    assert "won't click it again" in app.failure_reason
+
+
+async def test_a_held_captcha_whose_click_was_cleared_is_not_clicked_again(
+    harness: Harness,
+) -> None:
+    # Teky used to clear applied_at when a CAPTCHA held the form; its event still shows the click.
+    app = await held_captcha(harness)
+    app.applied_at = None
+    await harness.db.flush()
+
+    await harness.approve(app, ReviewKind.NEEDS_HUMAN)
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
+
+    assert harness.adapter.submits == 1
+
+
+async def test_a_held_captcha_can_still_be_handed_over(harness: Harness) -> None:
+    app = await held_captcha(harness)
+    opened: list[uuid.UUID] = []
+
+    @asynccontextmanager
+    async def no_window(application_id: uuid.UUID) -> AsyncIterator[applying.Workspace]:
+        opened.append(application_id)
+        raise RuntimeError("no window in this test")
+        yield  # pragma: no cover
+
+    outcome = await applying.hand_off(
+        harness.sessions,
+        app.id,
+        settings=harness.settings,
+        open_window=no_window,
+        adapter_for=harness.browser.adapter_for,
+    )
+
+    assert outcome is applying.HandoffOutcome.NO_WINDOW
+    assert opened == [app.id]
+
+
+async def test_a_held_captcha_keeps_its_daily_cap_slot(harness: Harness) -> None:
+    now = datetime.now(UTC)
+    app = await held_captcha(harness)
+
+    assert await applying.submitted_today(harness.db, ZoneInfo(ZONE), now) == 1
+    other = await harness.ready()
+    assert await harness.submit(other, cap=1, now=now) is SubmitOutcome.CAPPED
+    assert app.applied_at is not None
 
 
 async def test_an_unconfirmed_submit_is_never_clicked_again(harness: Harness) -> None:

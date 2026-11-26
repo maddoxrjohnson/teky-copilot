@@ -37,6 +37,7 @@ class ApplicationOut(ORMModel):
     handed_off_at: datetime | None
     # Filled in from the application's events by the routes, not read off the row.
     sent_to_chrome: bool = False
+    captcha_held: bool = False
     outcome: ApplicationOutcome
     outcome_at: datetime | None
     practice: bool

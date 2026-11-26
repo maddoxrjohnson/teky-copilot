@@ -30,7 +30,7 @@ from teky.domain.state import InvalidTransition
 from teky.services.applying.filling import _mismatch, _open_target
 from teky.services.applying.prepared_forms import form_fields, form_sheet, get_prepared
 from teky.services.applying.refilling import _refill_page
-from teky.services.applying.submitting import _finish
+from teky.services.applying.submitting import _finish, captcha_held
 from teky.services.applying.target import _target
 from teky.services.applying.types import (
     AdapterFor,
@@ -74,7 +74,7 @@ async def hand_off(
             raise WrongChannel(app)
         if app.status is not ApplicationStatus.NEEDS_HUMAN or app.submitted_at is not None:
             raise InvalidTransition(app.status, ApplicationStatus.SUBMITTED)
-        if app.applied_at is not None:
+        if app.applied_at is not None and not await captcha_held(session, app):
             raise AlreadyClicked(app)
         form = await get_prepared(session, app.id)
         if form is None:

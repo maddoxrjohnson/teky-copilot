@@ -19,6 +19,7 @@ from sqlalchemy.orm import selectinload
 from teky.api.app import create_app
 from teky.api.routes import copilot as copilot_routes
 from teky.api.schemas.copilot import PageField
+from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT
 from teky.apply.answers import DraftAnswer, DraftAnswers
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import (
@@ -50,7 +51,13 @@ from teky.ingest.tokens import TokenCipher, mark_expired, save_token
 from teky.llm.base import LLMUnavailable, Message
 from teky.llm.fake import FakeLLM
 from teky.preferences import load_preferences
-from teky.services.applying import SubmitOutcome, due_for_submit, submit_application
+from teky.services.applying import (
+    SubmitOutcome,
+    due_for_submit,
+    get_prepared,
+    submit_application,
+    submitting,
+)
 from teky.services.copilot import connection_code, valid_version
 from teky.services.events import record_event
 from teky.services.jobs import upsert_company, upsert_job_from_source
@@ -1921,6 +1928,59 @@ class TestFinishingInChrome:
             ApplicationStatus.NEEDS_HUMAN,
             ApplicationChannel.ATS,
         )
+
+    @pytest.mark.parametrize(("form_held", "status"), [(True, 200), (False, 409)])
+    async def test_a_held_captcha_form_goes_to_chrome(
+        self,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        tmp_path: Path,
+        form_held: bool,
+        status: int,
+    ) -> None:
+        app = await self.stuck(db, tmp_path)
+        app.applied_at = datetime.now(UTC)
+        record_event(
+            db,
+            EntityType.APPLICATION,
+            app.id,
+            "submit_unconfirmed",
+            {"blocker": CAPTCHA_AFTER_SUBMIT, "form_held": form_held},
+        )
+        await db.flush()
+
+        resp = await client.post(f"/api/applications/{app.id}/chrome")
+
+        assert resp.status_code == status
+        if not form_held:
+            assert "submit was already clicked" in resp.json()["detail"]
+
+    async def test_a_held_captcha_form_comes_back_from_chrome_without_a_new_click(
+        self, client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+    ) -> None:
+        app = await self.stuck(db, tmp_path)
+        app.applied_at = datetime.now(UTC)
+        record_event(
+            db,
+            EntityType.APPLICATION,
+            app.id,
+            "submit_unconfirmed",
+            {"blocker": CAPTCHA_AFTER_SUBMIT, "form_held": True},
+        )
+        await db.flush()
+        sent = await client.post(f"/api/applications/{app.id}/chrome")
+        assert (sent.json()["sent_to_chrome"], sent.json()["captcha_held"]) == (True, True)
+
+        resp = await client.delete(f"/api/applications/{app.id}/chrome")
+
+        assert resp.status_code == 200
+        assert (resp.json()["status"], resp.json()["channel"]) == ("needs_human", "ats")
+        await db.refresh(app)
+        form = await get_prepared(db, app.id)
+        assert form is not None
+        refused = await submitting._not_ready(db, app, form)
+        assert refused is not None
+        assert "won't click it again" in refused
 
     async def test_a_form_sent_to_chrome_can_be_taken_back_for_teky_to_finish(
         self, client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path

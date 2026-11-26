@@ -39,6 +39,7 @@ from teky.services.applying import (
     PREPARABLE,
     Blocker,
     already_clicked,
+    captcha_held,
     company_name,
     edit_answers,
     form_fields,
@@ -86,6 +87,10 @@ async def list_applications(
     sent = await in_chrome(session, [item.id for item in page.items])
     for item in page.items:
         item.sent_to_chrome = item.id in sent
+        if item.applied_at is not None and item.submitted_at is None:
+            item.captcha_held = await captcha_held(
+                session, await session.get_one(Application, item.id)
+            )
     return page
 
 
@@ -237,7 +242,7 @@ async def post_handoff(
         raise Conflict(f"application {app.id} is a {app.channel} application, with no form here")
     if app.status is not ApplicationStatus.NEEDS_HUMAN or app.submitted_at is not None:
         raise Conflict(f"application {app.id} is {app.status}; only a stuck one is handed over")
-    if clicked := already_clicked(app):
+    if (clicked := already_clicked(app)) and not await captcha_held(session, app):
         raise Conflict(clicked)
     if await get_prepared(session, app.id) is None:
         raise Conflict(f"application {app.id} has no prepared form yet")
@@ -252,7 +257,7 @@ async def post_chrome(session: SessionDep, application_id: uuid.UUID) -> Applica
     """Hand a stuck form to the Chrome extension, for the user to finish in their own browser
     where a site's CAPTCHA doesn't turn them away."""
     app = await get_or_404(session, Application, application_id)
-    if clicked := already_clicked(app):
+    if (clicked := already_clicked(app)) and not await captcha_held(session, app):
         raise Conflict(clicked)
     try:
         await send_to_chrome(session, app)
@@ -367,4 +372,5 @@ async def _out(session: AsyncSession, application_id: uuid.UUID) -> ApplicationO
         raise NotFound("Application", application_id)
     out = ApplicationOut.model_validate(app)
     out.sent_to_chrome = app.id in await in_chrome(session, [app.id])
+    out.captcha_held = await captcha_held(session, app)
     return out

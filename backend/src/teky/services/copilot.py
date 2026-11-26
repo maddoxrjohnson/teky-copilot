@@ -52,7 +52,13 @@ from teky.domain.outreach import OutreachStatus
 from teky.ingest.parsers import hiringcafe
 from teky.llm.base import LLM, LLMError
 from teky.resume.models import load_master
-from teky.services.applying import dump_items, form_fields, form_sheet, get_prepared
+from teky.services.applying import (
+    captcha_held,
+    dump_items,
+    form_fields,
+    form_sheet,
+    get_prepared,
+)
 from teky.services.descriptions import waiting_for_description
 from teky.services.events import record_event
 from teky.services.workflow import transition_application, transition_outreach
@@ -524,7 +530,8 @@ async def take_back_from_chrome(session: AsyncSession, app: Application) -> Appl
         app.channel is ApplicationChannel.COPILOT
         and app.status is ApplicationStatus.APPROVED
         and app.submitted_at is None
-        and app.applied_at is None
+        # Teky's own click into a CAPTCHA that held the form doesn't mean Chrome sent it.
+        and (app.applied_at is None or await captcha_held(session, app))
     )
     if not waiting or app.id not in await in_chrome(session, [app.id]):
         raise NotQueued(

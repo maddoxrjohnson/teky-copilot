@@ -21,6 +21,7 @@ from teky.config import Settings
 from teky.db.locks import Lock
 from teky.db.models import (
     Application,
+    Event,
     PreparedForm,
     ReviewItem,
 )
@@ -85,7 +86,34 @@ async def _approved_in_review(session: AsyncSession, app: Application, form: Pre
     return item is not None
 
 
+async def captcha_held(session: AsyncSession, app: Application) -> bool:
+    """Whether the last submit click ended at a CAPTCHA with the form still on the page.
+
+    That click isn't a sign the ATS took the application, so a person may finish it by hand,
+    but Teky mustn't click again into the same CAPTCHA."""
+    payload = await session.scalar(
+        select(Event.payload)
+        .where(
+            Event.entity_type == EntityType.APPLICATION,
+            Event.entity_id == app.id,
+            Event.kind.in_(["submitted", "submit_unconfirmed"]),
+        )
+        .order_by(Event.id.desc())
+        .limit(1)
+    )
+    return bool(
+        payload
+        and payload.get("blocker") == CAPTCHA_AFTER_SUBMIT
+        and payload.get("form_held") is True
+    )
+
+
 async def _not_ready(session: AsyncSession, app: Application, form: PreparedForm) -> str | None:
+    if await captcha_held(session, app):
+        return (
+            "a CAPTCHA held the form after Teky clicked submit, so Teky won't click it again; "
+            "finish it yourself in a window or your Chrome"
+        )
     if clicked := already_clicked(app):
         return clicked
     if form.resume_version_id != app.resume_version_id:
@@ -299,13 +327,8 @@ async def _refill_and_submit(
         screenshot=shot,
         event=("submit_unconfirmed", payload),
         reason=_unconfirmed_reason(result, unread),
-        # Without its code, or behind a CAPTCHA that kept the form on the page, the ATS holds
-        # the application, so it can be tried again.
-        clicked=result.clicked
-        and not (
-            result.blocker == CODE_REQUESTED
-            or (result.blocker == CAPTCHA_AFTER_SUBMIT and result.form_held)
-        ),
+        # Without its code the ATS holds the application, so it can be tried again.
+        clicked=result.clicked and result.blocker != CODE_REQUESTED,
     )
     return SubmitOutcome.NEEDS_HUMAN
 
@@ -329,13 +352,12 @@ def _unconfirmed_reason(result: SubmitResult, unread: MailUnavailable | None = N
             "finish it yourself"
         )
     if result.blocker == CAPTCHA_AFTER_SUBMIT:
-        # A page that moved on may have taken the application, so don't call it unsent.
         return (
             f"{CAPTCHA_AFTER_SUBMIT}, so it didn't go through; "
             "finish it yourself: solve the CAPTCHA and submit it"
             if result.form_held
-            else f"{CAPTCHA_AFTER_SUBMIT} and the page moved on, so it may have gone through; "
-            "check the company's portal, then finish it yourself if it didn't"
+            else f"{CAPTCHA_AFTER_SUBMIT}, and Teky couldn't tell whether it went through; "
+            "check your email or the company's portal first, then finish it yourself if it didn't"
         )
     return "no confirmation after clicking submit; check whether it went through"
 

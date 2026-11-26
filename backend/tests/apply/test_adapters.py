@@ -2013,6 +2013,44 @@ async def test_a_captcha_after_the_url_changes_is_not_held(page: Page, ats: Mock
     assert not result.form_held
 
 
+# Ashby draws no <form>: under its invisible reCAPTCHA the submit button goes disabled with a
+# spinner, the inputs lock, the URL stays put, and the image challenge shows over the form.
+_ASHBY_CAPTCHA = """
+const button = document.querySelector('.ashby-application-form-submit-button');
+button.addEventListener('click', (event) => {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  document.querySelectorAll('#form input').forEach((input) => { input.disabled = true; });
+  button.disabled = true;
+  button.classList.add('_loading');
+  document.body.insertAdjacentHTML('beforeend',
+    '<iframe src="https://www.recaptcha.net/recaptcha/enterprise/bframe?k=test"'
+    + ' style="width:400px;height:580px"></iframe>');
+}, true);
+"""
+
+
+@pytest.mark.browser
+async def test_ashby_captcha_after_submit_holds_the_form(page: Page, ats: MockATS) -> None:
+    async def empty(route: Route) -> None:
+        await route.fulfill(content_type="text/html", body="")
+
+    await page.route("https://www.recaptcha.net/**", empty)
+    adapter = AshbyAdapter(pace=no_pause, submit_timeout_s=0.5)
+    await adapter.open(page, ats.url("ashby"))
+    await page.fill("#_systemfield_name", "Jordan Rivera")
+    await page.evaluate(_ASHBY_CAPTCHA)
+    before = page.url
+
+    result = await adapter.submit(page)
+
+    assert result.clicked
+    assert result.blocker == CAPTCHA_AFTER_SUBMIT
+    assert result.form_held
+    assert page.url == before
+    assert ats.submissions == []
+
+
 @pytest.mark.browser
 async def test_generic_open_follows_a_lone_apply_link(page: Page, ats: MockATS) -> None:
     async def careers(route: Route) -> None:
