@@ -337,6 +337,28 @@ async def test_fillable_metric_quinn_pool_keeps_the_window(db: AsyncSession) -> 
     assert metric.quinn_per_week == (0, 0, 0)
 
 
+async def test_fillable_metric_gives_each_pool_its_newest_seen_at(db: AsyncSession) -> None:
+    quinn = {"practice_pool": "quinn"}
+    user_job = await add_listing(db, "https://jobs.lever.co/acme/a", 0.9)
+    old_quinn = await add_listing(db, "https://jobs.lever.co/acme/b", None, raw=quinn)
+    newer_quinn = await add_listing(db, "https://jobs.lever.co/acme/c", None, raw=quinn)
+    future = await add_listing(db, "https://jobs.lever.co/acme/d", 0.9)
+    # add_job leaves seen_at at the real clock, which is after the fixed NOW.
+    for job, seen in (
+        (user_job, NOW - timedelta(days=1)),
+        (old_quinn, NOW - timedelta(days=10)),
+        (newer_quinn, NOW - timedelta(days=9)),
+        (future, NOW + timedelta(days=1)),
+    ):
+        await db.execute(
+            update(JobSourceRecord).where(JobSourceRecord.job_id == job.id).values(seen_at=seen)
+        )
+
+    metric = await fillable_metric(db, since=NOW - timedelta(days=7), now=NOW, min_fit=MIN_FIT)
+
+    assert metric.newest_seen == {"user": NOW - timedelta(days=1), "quinn": NOW - timedelta(days=9)}
+
+
 async def test_fillable_metric_headline_counts_only_the_user_pool(db: AsyncSession) -> None:
     await add_listing(db, "https://jobs.lever.co/acme/a", 0.9, raw={"practice_pool": "quinn"})
     await add_listing(db, "https://jobs.lever.co/acme/b", 0.9)

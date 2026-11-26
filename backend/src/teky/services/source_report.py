@@ -14,7 +14,7 @@ from teky.apply.adapters.workday import WorkdayAdapter
 from teky.db.models import Job, JobSourceRecord
 from teky.domain.enums import AtsProvider, JobSource
 from teky.services.descriptions import described
-from teky.services.practice import in_quinn_pool
+from teky.services.practice import QUINN_POOL, in_quinn_pool
 from teky.services.workflow import company_page
 
 
@@ -53,6 +53,8 @@ class FillableMetric:
     per_week: float
     # (new, company_page, fillable_ats) per 7 days for the quinn pool, which is never scored.
     quinn_per_week: tuple[float, float, float]
+    # Newest source-record sighting per pool ("user", "quinn"), None when the pool has no rows.
+    newest_seen: dict[str, datetime | None]
 
 
 # iCIMS and Oracle also have adapters, but practice.UNFILLABLE says they never reach a form.
@@ -216,7 +218,16 @@ async def fillable_metric(
         sum(r.company_page for r in quinn_rows) * scale,
         sum(r.fillable_ats for r in quinn_rows) * scale,
     )
-    return FillableMetric(result, since, now, user_fillable * scale, quinn_per_week)
+    # seen_at moves on every re-sight, so an ingest that found nothing new still counts.
+    is_quinn = func.coalesce(JobSourceRecord.raw["practice_pool"].astext == QUINN_POOL, False)
+    seen_rows = await session.execute(
+        select(is_quinn, func.max(JobSourceRecord.seen_at))
+        .where(JobSourceRecord.seen_at <= now)
+        .group_by(is_quinn)
+    )
+    newest: dict[bool, datetime] = {quinn: seen for quinn, seen in seen_rows.all()}
+    newest_seen = {"user": newest.get(False), "quinn": newest.get(True)}
+    return FillableMetric(result, since, now, user_fillable * scale, quinn_per_week, newest_seen)
 
 
 async def description_metric(session: AsyncSession, *, min_fit: float) -> DescriptionMetric:

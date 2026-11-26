@@ -476,6 +476,13 @@ async def _sources_metric(settings: Settings, since: datetime | None) -> None:
         f"quinn pool per 7 days: new {new:.1f}, company_page {page:.1f}, "
         f"fillable_ats {fillable:.1f}\n"
     )
+    seen = ", ".join(
+        f"{pool} {stamp:%Y-%m-%d %H:%M}" + (" (no ingest in window)" if stamp < since else "")
+        if (stamp := result.newest_seen[pool])
+        else f"{pool} none (no ingest in window)"
+        for pool in ("user", "quinn")
+    )
+    sys.stdout.write(f"newest seen_at: {seen} UTC\n")
     sys.stdout.write(
         f"note: fit_score is the stored score (provisional scores left out); min_fit={min_fit:g}; "
         f"window {since:%Y-%m-%d %H:%M}..{now:%Y-%m-%d %H:%M} UTC\n"

@@ -280,6 +280,36 @@ async def test_sources_metric_prints_the_quinn_pool_line(
 
 
 @pytest.mark.db
+async def test_sources_metric_flags_a_pool_with_no_ingest_in_the_window(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stale = datetime.now(UTC) - timedelta(days=10)
+    async with committed() as session, session.begin():
+        await make_job(session, fit_score=0.9)
+        quinn_job = await make_job(session, fit_score=0.0)
+        await session.execute(
+            update(JobSourceRecord)
+            .where(JobSourceRecord.job_id == quinn_job.id)
+            .values(raw={"practice_pool": "quinn"}, seen_at=stale)
+        )
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "sources-metric"])
+
+    await asyncio.to_thread(main)
+
+    out = capsys.readouterr().out.splitlines()
+    (line,) = [x for x in out if x.startswith("newest seen_at:")]
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    assert f"user {today}" in line
+    assert "no ingest in window" not in line.split("quinn")[0]
+    assert f"quinn {stale:%Y-%m-%d %H:%M} (no ingest in window)" in line
+    assert out[-1].startswith("metric:")
+
+
+@pytest.mark.db
 async def test_sources_metric_since_with_offset_is_shown_in_utc(
     monkeypatch: pytest.MonkeyPatch,
     settings: Settings,
