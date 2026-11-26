@@ -39,6 +39,40 @@ async def _rate(db: AsyncSession, job_id, verdict: RatingVerdict, source=RatingS
     )
 
 
+async def _eval_replies(
+    db: AsyncSession, prefs: Preferences, rated, jobs: dict[str, Job], column: int
+):
+    """Score each rated job with the chosen canned reply, then run the ratings eval."""
+    for row in rated:
+        fit = await score_fit(
+            FakeLLM({"FitScore": [row[column]]}),
+            "fast",
+            prefs=prefs,
+            candidate="",
+            job=jobs[row[0]],
+            company="Initech",
+        )
+        jobs[row[0]].fit_score = fit.score
+    await db.flush()
+    return await rating_eval(db, min_fit=prefs.min_fit_score)
+
+
+def _assert_better_in_every_band(before, after) -> None:
+    def summary(result) -> str:
+        bands = ", ".join(f"{row.band} n={row.n} agree={row.agree}" for row in result.bands)
+        return f"metric={result.metric:.3f}; {bands}"
+
+    print(f"ratings-eval before: {summary(before)}")
+    print(f"ratings-eval after:  {summary(after)}")
+    assert before.metric is not None
+    assert after.metric is not None
+    assert after.metric > before.metric
+    before_agree = {row.band: row.agree for row in before.bands}
+    for row in after.bands:
+        assert row.agree is not None
+        assert before_agree[row.band] is None or row.agree >= before_agree[row.band]
+
+
 @pytest.mark.db
 async def test_rating_eval_leaves_out_unscored_provisional_and_prefilter_rejected(
     db: AsyncSession,
@@ -273,19 +307,7 @@ async def test_hours_and_date_caps_improve_rating_eval_in_every_band(db: AsyncSe
     before = await evaluate(raw)
     after = await evaluate(capped)
 
-    def summary(result) -> str:
-        bands = ", ".join(f"{row.band} n={row.n} agree={row.agree}" for row in result.bands)
-        return f"metric={result.metric:.3f}; {bands}"
-
-    print(f"ratings-eval before: {summary(before)}")
-    print(f"ratings-eval after:  {summary(after)}")
-    assert before.metric is not None
-    assert after.metric is not None
-    assert after.metric > before.metric
-    before_agree = {row.band: row.agree for row in before.bands}
-    for row in after.bands:
-        assert row.agree is not None
-        assert before_agree[row.band] is None or row.agree >= before_agree[row.band]
+    _assert_better_in_every_band(before, after)
 
 
 @pytest.mark.db
@@ -328,36 +350,10 @@ async def test_post_graduation_replies_improve_rating_eval_in_every_band(
         jobs[title] = await make_job(db, title)
         await _rate(db, jobs[title].id, verdict)
 
-    async def evaluate(column: int):
-        for row in rated:
-            fit = await score_fit(
-                FakeLLM({"FitScore": [row[column]]}),
-                "fast",
-                prefs=prefs,
-                candidate="",
-                job=jobs[row[0]],
-                company="Initech",
-            )
-            jobs[row[0]].fit_score = fit.score
-        await db.flush()
-        return await rating_eval(db, min_fit=prefs.min_fit_score)
+    before = await _eval_replies(db, prefs, rated, jobs, 2)
+    after = await _eval_replies(db, prefs, rated, jobs, 3)
 
-    before = await evaluate(2)
-    after = await evaluate(3)
-
-    def summary(result) -> str:
-        bands = ", ".join(f"{row.band} n={row.n} agree={row.agree}" for row in result.bands)
-        return f"metric={result.metric:.3f}; {bands}"
-
-    print(f"ratings-eval before: {summary(before)}")
-    print(f"ratings-eval after:  {summary(after)}")
-    assert before.metric is not None
-    assert after.metric is not None
-    assert after.metric > before.metric
-    before_agree = {row.band: row.agree for row in before.bands}
-    for row in after.bands:
-        assert row.agree is not None
-        assert before_agree[row.band] is None or row.agree >= before_agree[row.band]
+    _assert_better_in_every_band(before, after)
 
 
 @pytest.mark.db
@@ -393,33 +389,43 @@ async def test_enrollment_and_adjacent_role_replies_improve_rating_eval_in_every
         jobs[title] = await make_job(db, title)
         await _rate(db, jobs[title].id, verdict)
 
-    async def evaluate(column: int):
-        for row in rated:
-            fit = await score_fit(
-                FakeLLM({"FitScore": [row[column]]}),
-                "fast",
-                prefs=prefs,
-                candidate="",
-                job=jobs[row[0]],
-                company="Initech",
-            )
-            jobs[row[0]].fit_score = fit.score
-        await db.flush()
-        return await rating_eval(db, min_fit=prefs.min_fit_score)
+    before = await _eval_replies(db, prefs, rated, jobs, 2)
+    after = await _eval_replies(db, prefs, rated, jobs, 3)
 
-    before = await evaluate(2)
-    after = await evaluate(3)
+    _assert_better_in_every_band(before, after)
 
-    def summary(result) -> str:
-        bands = ", ".join(f"{row.band} n={row.n} agree={row.agree}" for row in result.bands)
-        return f"metric={result.metric:.3f}; {bands}"
 
-    print(f"ratings-eval before: {summary(before)}")
-    print(f"ratings-eval after:  {summary(after)}")
-    assert before.metric is not None
-    assert after.metric is not None
-    assert after.metric > before.metric
-    before_agree = {row.band: row.agree for row in before.bands}
-    for row in after.bands:
-        assert row.agree is not None
-        assert before_agree[row.band] is None or row.agree >= before_agree[row.band]
+@pytest.mark.db
+async def test_enrollment_after_graduation_replies_improve_rating_eval_in_every_band(
+    db: AsyncSession,
+) -> None:
+    # The replies are picked by hand, so this documents the intended movement and is circular by
+    # construction; the real figure is the recheck on rated jobs.
+    prefs = Preferences(titles=["Software Engineer"], min_fit_score=0.6)
+
+    # title, the verdict, the reply to the old prompt, the reply to the new one
+    rated: list[tuple[str, RatingVerdict, FitScore, FitScore]] = [
+        (
+            "Software Intern (must be enrolled)",
+            NO,
+            FitScore(score=0.75),
+            FitScore(
+                score=0.75,
+                date_clash=True,
+                date_clash_note="requires current enrollment; graduated May 2016",
+            ),
+        ),
+        ("Platform Engineer", YES, FitScore(score=0.9), FitScore(score=0.9)),
+        ("Backend Engineer", YES, FitScore(score=0.8), FitScore(score=0.8)),
+        ("Data Engineer", MAYBE, FitScore(score=0.45), FitScore(score=0.45)),
+        ("Sales Engineer", NO, FitScore(score=0.4), FitScore(score=0.4)),
+    ]
+    jobs: dict[str, Job] = {}
+    for title, verdict, _, _ in rated:
+        jobs[title] = await make_job(db, title)
+        await _rate(db, jobs[title].id, verdict)
+
+    before = await _eval_replies(db, prefs, rated, jobs, 2)
+    after = await _eval_replies(db, prefs, rated, jobs, 3)
+
+    _assert_better_in_every_band(before, after)

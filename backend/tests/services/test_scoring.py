@@ -743,6 +743,41 @@ async def test_an_enrollment_requirement_is_not_a_date_clash() -> None:
     )
 
 
+async def test_an_enrollment_requirement_is_a_date_clash_once_they_have_graduated() -> None:
+    note = "requires current enrollment; graduated May 2016"
+    llm = FakeLLM({"FitScore": [FitScore(score=0.8, date_clash=True, date_clash_note=note)]})
+    candidate = describe_candidate(
+        load_master(EXPERIENCED / "master.yaml"),
+        load_profile(EXPERIENCED / "profile.yaml"),
+        today=TODAY,
+    )
+    fit = await score_fit(
+        llm,
+        "fast",
+        prefs=PREFS,
+        candidate=candidate,
+        job=job(description="Must be currently enrolled in a degree program."),
+        company="X",
+        today=TODAY,
+    )
+
+    system = llm.calls[0].system
+    assert "Today is November 13, 2026." in system
+    assert "while they are still in school" in system
+    assert "Once they have finished every school" in system
+    assert fit.score <= PREFS.min_fit_score / 4
+    assert note in fit.red_flags
+
+
+async def test_the_scoring_prompt_states_today_by_default() -> None:
+    llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
+    await score_fit(
+        llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="X"
+    )
+
+    assert "Today is " in llm.calls[0].system
+
+
 async def test_the_rubric_counts_closely_adjacent_roles_as_their_field() -> None:
     llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
     await score_fit(
@@ -754,6 +789,7 @@ async def test_the_rubric_counts_closely_adjacent_roles_as_their_field() -> None
     assert "is not a different field by itself" in system
     assert "Judge the work the posting describes, not the title alone" in system
     assert 'for "Business Analyst", a "Systems Analyst" or "Operations Analyst" too' in system
-    # the prompt also scores other candidates, so no persona's titles belong in it
+    # the prompt also scores other candidates, so no persona's titles belong in the rubric
+    rubric = system.split("PREFERENCES")[0].casefold()
     for title in PREFS.titles:
-        assert f'"{title}"' not in system
+        assert title.casefold() not in rubric

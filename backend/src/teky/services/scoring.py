@@ -43,9 +43,13 @@ date_clash_note: when date_clash is true, say which in a few words (for example 
 December 2027 to June 2028" for someone who graduates earlier). Work dates that start after they \
 graduate are never a clash by themselves: an internship or co-op held after graduation is fine \
 unless the posting's graduation window or class year misses theirs. A requirement to be enrolled \
-in school, or to return to school after the term, is not a clash by itself either. Otherwise set \
-date_clash false and leave date_clash_note empty. Judge both only from the posting. The date in \
-brackets after each school in CANDIDATE is when they finish (or finished) it.
+in school, or to return to school after the term, is not a clash by itself either, while they are \
+still in school (a school in CANDIDATE that they finish this month or later). Once they have \
+finished every school, a posting that requires current enrollment, or a return to school after \
+the term, rules them out: that is a clash (date_clash_note e.g. "requires current enrollment; \
+graduated May 2016"). Otherwise set date_clash false and leave date_clash_note empty. Judge both \
+only from the posting. The date in brackets after each school in CANDIDATE is when they finish \
+(or finished) it. Today is {today}.
 
 How to read the candidate:
 - Their field is their target titles plus closely adjacent roles: the same kind of work using \
@@ -326,7 +330,9 @@ async def score_fit(
     job: Job,
     company: str,
     internship: bool = False,
+    today: date | None = None,
 ) -> FitScore:
+    day = today or datetime.now(UTC).date()
     description = (job.description or "(the alert gave no description)")[:MAX_DESCRIPTION_CHARS]
     # The title and location come from the same stranger as the description.
     posting = untrusted(
@@ -340,6 +346,7 @@ async def score_fit(
         system=SYSTEM.format(
             preferences=describe_preferences(prefs),
             candidate=candidate,
+            today=f"{day:%B} {day.day}, {day.year}",
             untrusted_note=UNTRUSTED_NOTE,
         ),
         messages=[{"role": "user", "content": posting}],
