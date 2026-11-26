@@ -14,8 +14,11 @@ alias dc='docker compose --env-file deploy/.env -f compose.prod.yaml'
 The project is named `teky-prod` (a second stack sets its own name in its `deploy/.env`, and the
 alias then works in its checkout too). Its volumes are `teky-prod_pgdata` (the database),
 `teky-prod_teky-data` (profile, preferences, resume, Google client file, artifacts, saved
-sign-ins) and `teky-prod_redis-data` (the job queue). `dc down` keeps them; `dc down -v`
-deletes them, so never run that unless you mean to wipe the whole thing.
+sign-ins) and `teky-prod_redis-data` (the job queue). A fourth, `teky-workday-pace`, is named
+outright without the project prefix, so every stack on the server shares one Workday request pace
+on the server's single IP (the second stack to start warns that the volume already exists). `dc
+down` keeps them; `dc down -v` deletes them, so never run that unless you mean to wipe the whole
+thing.
 
 ## 1. Prepare the server
 
@@ -454,7 +457,25 @@ journalctl -u teky-update@teky -n 5                # "<sha> is current"
 After that, only `scripts/promote-live.sh <sha>` moves it, from your own clone with
 `deploy/.env.promote` filled in from `deploy/promote.env.example`. It refuses unless the commit
 is on `main`, is what the second stack runs now (it reads its `deployed` file over ssh) and comes
-after `live`, then pushes it to `live`; the first stack updates within 5 minutes.
+after `live`, then pushes it to `live`; the first stack updates within 5 minutes. With `--soaked`
+the commit may be behind what the second stack runs now, as long as it once ran exactly that
+commit.
+
+`scripts/soak-check.py` decides when a commit is ready and can run the promotion itself
+(`--promote`, which calls `promote-live.sh --soaked`). A commit has soaked when the second stack
+has run it, and what it runs now still contains it, for 48 hours (`--hours`). The check also wants
+no new error events in the API's and worker's logs since that deploy started (compared with the 48
+hours before it), every container of the second stack up and healthy, and the first stack not busy
+filling or sending anything. Some commits never promote on their own, because they touch what
+is risky to get wrong: migrations, submit and dry-run code, the blocked-host list, answer honesty,
+auth and Access, ATS account sync, and the backup, restore and fresh-start scripts. They wait for
+a manual `promote-live.sh <sha>`, and the check lists which commits held it back and why.
+
+Until the first stack's user has onboarded (it has no `/data/profile.yaml`,
+`/data/preferences.yaml` or file in `/data/resume/`), the check runs in a pre-onboarding mode with
+no soak: it promotes the commit the second stack runs now, risky ones included, once that stack has
+been up 10 minutes with healthy containers that haven't restarted and the first stack isn't busy.
+It reads its settings from `deploy/.env.promote`.
 
 ## 13. Start over with an empty Teky
 

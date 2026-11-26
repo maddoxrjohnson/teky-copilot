@@ -11,8 +11,8 @@ The distro is walled off from Windows: CI jobs can't start Windows programs or r
 ## Set it up (once)
 
 1. Copy this folder (`install.ps1`, `bootstrap.sh`, `toggle.ps1`) anywhere on the PC.
-2. In PowerShell run `wsl --version`. If it doesn't print a `WSL version: 2.x` line, run
-   `wsl --update` first.
+2. In PowerShell run `wsl --version`. If it doesn't print a `WSL version:` line with 2.x or later,
+   run `wsl --update` first.
 3. Get a registration token (it's valid for an hour):
    `gh api -X POST repos/maddoxrjohnson/teky/actions/runners/registration-token --jq .token`
 4. In a normal (not admin) PowerShell window, in this folder:

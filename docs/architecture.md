@@ -2,27 +2,28 @@
 
 Teky is one Python package (`backend/src/teky`) run as two processes, an API and an arq worker, plus
 a Next.js dashboard and a Chrome extension that both talk only to the API. Postgres holds all state.
-Redis is only the job queue, so anything in it can be lost and rebuilt from the database.
+Redis is only the job queue, so anything in it can be lost and rebuilt from the database. The same
+containers run on a server behind Cloudflare Access; see [deploy/README.md](../deploy/README.md).
 
 ## Modules
 
-| Package          | What it holds                                                                                                                                                                                                                                                        |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `domain/`        | Enums, the application and outreach state machines, job and contact normalization. No I/O.                                                                                                                                                                           |
-| `db/`            | SQLAlchemy 2 models. Relationships are `lazy="raise"`, since lazy loads can't run under asyncio, so every load is explicit.                                                                                                                                          |
-| `services/`      | The pipeline, one module per step: `ingestion`, `scoring`, `tailoring`, `applying`, `copilot`, `contacts`, `suggestions`, `outreach`, `notifications`, plus `workflow` (the only place statuses change) and `demo`.                                                  |
-| `ingest/`        | Gmail client and OAuth, the encrypted token store, per-platform alert parsers and the LLM fallback extractor.                                                                                                                                                        |
-| `ats/`           | Board clients for Greenhouse, Lever, Ashby, Workday and SmartRecruiters; discovery of a company's board from its careers page or slug guesses; the resolver that matches a listing to a posting.                                                                     |
-| `resume/`        | The master resume model, requirement extraction, tailoring, the truthfulness guard, LaTeX rendering, Tectonic compiling, the one-page fit loop and PDF text read-back.                                                                                               |
-| `apply/`         | The Playwright browser guard, form field extraction, answer mapping, escalation rules, and per-ATS adapters (Greenhouse, Lever, Ashby, generic, and Workday, which signs in with a stored account and fills its wizard page by page).                                |
-| `network/`       | Contact discovery from team pages, GitHub and Brave Search; role classification; email pattern inference with an MX check and optional Hunter verification; outreach drafting and its checks; send-slot scheduling.                                                  |
-| `llm/`           | A small `LLM` protocol with one method, `structured()`, which returns a validated Pydantic model. `AnthropicLLM` implements it with prompt caching on system prompts, `FakeLLM` serves tests and `DemoLLM` demo mode. `untrusted.py` fences outside text in prompts. |
-| `api/`           | FastAPI routes under `/api`, Pydantic response schemas, cursor pagination and error mapping.                                                                                                                                                                         |
-| `worker/`        | arq task functions and the cron schedule, plus enqueue helpers with deterministic job ids.                                                                                                                                                                           |
-| `http.py`        | The shared `httpx` client: per-host token-bucket rate limit, retries with backoff and `Retry-After`, and the platform denylist.                                                                                                                                      |
-| `observability/` | Prometheus counters and histograms, the request metrics middleware, and OpenTelemetry tracing setup.                                                                                                                                                                 |
-| `redaction.py`   | The structlog processor that blanks secret-looking keys and values in every log line.                                                                                                                                                                                |
-| `config.py`      | Every setting, read from `TEKY_*` environment variables or `.env`.                                                                                                                                                                                                   |
+| Package          | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `domain/`        | Enums, the application and outreach state machines, job and contact normalization. No I/O.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `db/`            | SQLAlchemy 2 models. Relationships are `lazy="raise"`, since lazy loads can't run under asyncio, so every load is explicit.                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `services/`      | The pipeline, one module per step: `ingestion`, `scoring`, `tailoring`, `applying`, `copilot`, `contacts`, `suggestions`, `outreach`, `notifications`, plus `workflow` (the only place statuses change) and `demo`. Also `board_polling`, `watchlist` and `company_lists` (company boards), `feed_ingest` (public job lists), `confirmations` and `outside_applications` (mail about applications), `ratings`, `ats_accounts` and `sign_ins` (stored logins), `practice` and `harness_sync` (the practice harness) and `carry_over`. |
+| `ingest/`        | Gmail client and OAuth, the encrypted token store, per-platform alert parsers and the LLM fallback extractor, the public job-list feeds in `feeds/` and the Adzuna client.                                                                                                                                                                                                                                                                                                                                                           |
+| `ats/`           | Board clients for Greenhouse, Lever, Ashby, Workday, SmartRecruiters, iCIMS, SuccessFactors, Taleo and Oracle; discovery of a company's board from its careers page or slug guesses; the Brave search for boards; the resolver that matches a listing to a posting.                                                                                                                                                                                                                                                                  |
+| `resume/`        | The master resume model, requirement extraction, tailoring, the truthfulness guard, LaTeX rendering, Tectonic compiling, the one-page fit loop and PDF text read-back.                                                                                                                                                                                                                                                                                                                                                               |
+| `apply/`         | The Playwright browser guard, form field extraction, answer mapping, escalation rules, and per-ATS adapters: Greenhouse, Lever, Ashby, Eightfold, iCIMS and Oracle (the last two stop for a person), IBM (reached with a saved Google login), Workday (signs in with a stored account and fills its wizard page by page), one that reads a Greenhouse form embedded in a company's page, and the generic adapter for everything else.                                                                                                |
+| `network/`       | Contact discovery from team pages, GitHub and Brave Search; role classification; email pattern inference with an MX check and optional Hunter verification; outreach drafting and its checks; send-slot scheduling.                                                                                                                                                                                                                                                                                                                  |
+| `llm/`           | A small `LLM` protocol with one method, `structured()`, which returns a validated Pydantic model. `AnthropicLLM` implements it with prompt caching on system prompts, `FakeLLM` serves tests and `DemoLLM` demo mode. `untrusted.py` fences outside text in prompts.                                                                                                                                                                                                                                                                 |
+| `api/`           | FastAPI routes under `/api`, Pydantic response schemas, cursor pagination and error mapping, and the middleware: host check, Cloudflare Access guard, origin check and security headers.                                                                                                                                                                                                                                                                                                                                             |
+| `worker/`        | arq task functions and the cron schedule, plus enqueue helpers with deterministic job ids.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `http.py`        | The shared `httpx` client: per-host token-bucket rate limit, retries with backoff and `Retry-After`, and the platform denylist.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `observability/` | Prometheus counters and histograms, the request metrics middleware, and OpenTelemetry tracing setup.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `redaction.py`   | The structlog processor that blanks secret-looking keys and values in every log line.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `config.py`      | Every setting, read from `TEKY_*` environment variables or `.env`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ## Data model
 
@@ -33,6 +34,7 @@ erDiagram
     jobs ||--|{ job_sources : "seen on"
     jobs ||--o| applications : "applied to by"
     jobs ||--o{ resume_versions : "tailored for"
+    jobs ||--o| job_ratings : "rated as"
     applications }o--o| resume_versions : uses
     applications ||--o| prepared_forms : "filled as"
     prepared_forms }o--o| resume_versions : attaches
@@ -47,6 +49,7 @@ erDiagram
         enum ats_provider
         string ats_slug
         timestamp ats_checked_at
+        bool watched "board polled on a schedule"
     }
     jobs {
         uuid id
@@ -59,6 +62,13 @@ erDiagram
         float fit_score
         string dedupe_key UK
         string role_key
+    }
+    job_ratings {
+        uuid id
+        enum verdict "yes, maybe or no"
+        text reason
+        enum source "manual, applied or dismissed"
+        timestamp rated_at
     }
     job_sources {
         uuid id
@@ -128,16 +138,35 @@ Tables that stand on their own:
 - `ingested_emails`: every Gmail message id seen, including unrecognized ones, so nothing is fetched
   twice.
 - `copilot_pairings`: SHA-256 hashes of extension pairing tokens.
+- `feed_cursors`: where each public job list was last read up to (an ETag or the newest posting
+  time), with a failure count and the last error.
+- `ats_accounts`: the accounts Teky made on companies' ATSs (Workday wants one per tenant), keyed by
+  the tenant's host. The password is Fernet-encrypted like the Gmail token, and timestamps record
+  verification, the last use and the once-a-day resend and reset attempts.
 
 ## Job pipeline
 
-`ingest` runs on a cron (every `TEKY_INGEST_INTERVAL_MINUTES`, plus up to
-`TEKY_INGEST_JITTER_SECONDS` of random delay) or on demand through `POST /api/ingest/run`. A
-Postgres advisory lock keeps two runs from overlapping.
+Jobs come in four ways, and all of them end in the same upsert and ATS lookup below:
+
+- `ingest` reads the Gmail alerts. It runs on a cron (every `TEKY_INGEST_INTERVAL_MINUTES`, plus up
+  to `TEKY_INGEST_JITTER_SECONDS` of random delay) or on demand through `POST /api/ingest/run`. A
+  Postgres advisory lock keeps two runs from overlapping.
+- `poll_boards` reads the boards of watched companies directly from their ATS APIs (companies named
+  in `preferences.yaml`, in a ready-made company list, added in Settings, or found by `search_boards`).
+  It runs hourly, but each board is only due every `TEKY_BOARD_POLL_INTERVAL_HOURS` (6). New titles
+  go through a fast-model title check against the preferences before anything is saved, and a job gone
+  from its board on two polls in a row is marked closed. `search_boards` runs weekly and uses Brave
+  Search to find more boards, adding a limited number of them to the watchlist.
+- `poll_feeds` reads the public job lists named under `discovery.feeds` (GitHub new-grad and
+  internship lists, Jobicy), each from a cursor kept in `feed_cursors`, with the same title check.
+  Teky reads the list itself and never a job's own link.
+- `poll_adzuna` searches Adzuna by the preferences' titles and places every two hours, within a
+  fixed number of queries per run.
 
 ```mermaid
 flowchart TD
     A[Gmail: label:teky-alerts newer_than:14d] --> B{Parser for the sender?}
+    A2[Watched boards, job lists, Adzuna] --> E
     B -- linkedin.com, joinhandshake.com,<br/>indeed.com, hiring.cafe --> C[Platform parser]
     B -- recognized but unparsed --> D[LLM fallback extractor]
     C --> E[JobPosting]
@@ -192,8 +221,12 @@ submitted, rejected, withdrawn or failed), and applying before never stops the u
 again by hand. A posting of the same company, title and location that turns up after the old one
 closed, or under a new ATS id, becomes a job of its own that shares the old one's `role_key`. Teky
 only applies to a role by itself again `TEKY_REAPPLY_AFTER_DAYS` (90) after the last submit, or
-`TEKY_REAPPLY_AFTER_REJECTION_DAYS` (30) after one the company turned down. Applications the user
-sent without Teky come in hourly from their confirmation emails: a regex prefilter, then one fast
+`TEKY_REAPPLY_AFTER_REJECTION_DAYS` (30) after one the company turned down. A submit Teky couldn't
+watch finish (a CAPTCHA after the click, a window the user finished, the extension filling it in
+their Chrome) waits as `needs_human` until `confirm_applications`, every ten minutes, finds the ATS's
+"thanks for applying" email from the last 7 days and moves it to `submitted`; with nothing waiting,
+Gmail isn't touched. Applications the user sent without Teky come in hourly from their confirmation
+emails, looking back 180 days: a regex prefilter, then one fast
 model call per email for the company and title, recorded as `submitted` on channel `outside`. The
 same pass reads the companies' answers and marks the application they name, Teky's or the
 user's: `rejected`, or `interview` for an interview, phone screen or post-review assessment. One
@@ -333,43 +366,51 @@ keeps the worker from starting a browser, and forces dry run on after every othe
 
 ## Worker schedule
 
-| Task                                                                                           | When                                 | Notes                                                                |
-| ---------------------------------------------------------------------------------------------- | ------------------------------------ | -------------------------------------------------------------------- |
-| `ingest`                                                                                       | every 30 min by default, with jitter | advisory lock; also on demand                                        |
-| `sweep_applications`                                                                           | every 10 min                         | re-queues lost prepare and submit jobs, recovers stuck submits       |
-| `dispatch_notifications`                                                                       | every minute                         | outbox, one try per run                                              |
-| `send_outreach`                                                                                | every 5 min                          | one try; never retried automatically                                 |
-| `track_outreach`                                                                               | every 15 min                         | schedules approved email, reads threads, drafts follow-ups           |
-| `daily_digest`                                                                                 | hourly                               | writes the digest once, at the digest hour                           |
-| `tailor`, `prepare_application`, `submit_application`, `discover_contacts`, `suggest_outreach` | queued                               | each with a deadline below its arq timeout, so failures are recorded |
+| Task                                                                                                                                                                | When                                 | Notes                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `ingest`                                                                                                                                                            | every 30 min by default, with jitter | advisory lock; also on demand                                                                 |
+| `sweep_applications`                                                                                                                                                | every 10 min                         | re-queues lost prepare and submit jobs, recovers stuck submits                                |
+| `dispatch_notifications`                                                                                                                                            | every minute                         | outbox, one try per run                                                                       |
+| `confirm_applications`                                                                                                                                              | every 10 min, at :04                 | confirms submits the page couldn't, from the ATS's email; one try                             |
+| `import_outside_applications`                                                                                                                                       | hourly, at :17                       | applications you sent yourself, and companies' replies to any; one try                        |
+| `poll_boards`                                                                                                                                                       | hourly, at :41                       | watched companies' boards that are due; one try, resumes with the oldest next hour            |
+| `poll_feeds`                                                                                                                                                        | hourly, at :53                       | public job lists, each from its own cursor; one try                                           |
+| `poll_adzuna`                                                                                                                                                       | every 2 hours, at :23                | needs the Adzuna key; one try, so a rerun never spends the key's allowance twice              |
+| `search_boards`                                                                                                                                                     | Mondays, 06:13                       | needs the Brave key; finds company boards to watch; one try                                   |
+| `daily_digest`                                                                                                                                                      | hourly                               | writes the digest once, at the digest hour                                                    |
+| `remind_gmail_expiry`                                                                                                                                               | hourly, at :30                       | one email per connection, about a day before Google stops the token                           |
+| `send_outreach`                                                                                                                                                     | every 5 min                          | only with `TEKY_OUTREACH_ENABLED`; one try; never retried automatically                       |
+| `track_outreach`                                                                                                                                                    | every 15 min                         | only with `TEKY_OUTREACH_ENABLED`; schedules approved email, reads threads, drafts follow-ups |
+| `tailor`, `prepare_application`, `submit_application`, `handoff_application`, `discover_contacts`, `suggest_outreach`, `rescore_job`, `import_resume`, `ingest_now` | queued                               | each with a deadline below its arq timeout, so failures are recorded                          |
 
 ## Safety controls
 
-| Control                    | Where                                                          | What it stops                                                                      |
-| -------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Public addresses only      | `http.py` `PublicOnlyBackend`, `apply/browser.py` `_Guard`     | SSRF: requests or redirects to loopback, private, link-local or metadata addresses |
-| HTTP host denylist         | `http.py` `PoliteTransport`                                    | any backend request (or redirect) to LinkedIn, Handshake, Indeed or Hiring Cafe    |
-| Browser DNS block          | `apply/browser.py` `--host-resolver-rules`                     | Chromium-internal redirects to those hosts, which skip Playwright routes           |
-| Browser route block        | `apply/browser.py` `_Guard`                                    | page requests to those hosts; service workers are disabled so they can't bypass it |
-| Discovery and fetch checks | `ats/discovery/`, `network/fetch.py`, `services/contacts.py` | following a denylisted link found on a careers or team page                        |
-| Copilot is user-driven     | `extension/src/popup`, `extension/src/page`                    | any action without a click; never clicks submit, next or send                      |
-| Review gate                | `domain/applications.py`, `services/workflow.py`               | reaching `approved` without a review                                               |
-| Refill check               | `services/applying/refilling.py` `_refill_problems`            | submitting a form that differs from the approved one                               |
-| Dry run                    | `TEKY_APPLY_DRY_RUN` (default on)                              | the final submit click                                                             |
-| Single click and send      | `applied_at`, `send_claimed_at`, `max_tries=1`                 | double submits or double sends after a crash                                       |
-| Daily caps                 | `preferences.yaml` `daily_caps`                                | runaway volume; enforced under an advisory lock                                    |
-| Send window and pacing     | `network/schedule.py`                                          | bursts of email outside working hours                                              |
-| Untrusted-text fencing     | `llm/untrusted.py`                                             | instructions inside postings, emails or pages steering the model                   |
-| Schema-only LLM output     | `llm/claude.py` `structured()`                                 | model output doing anything but returning data; no tools are offered               |
-| Truthfulness guard         | `resume/verify.py`, `network/drafting.py`                      | claims the master resume doesn't support                                           |
-| PDF read-back              | `resume/pdf.py`                                                | a resume whose text an ATS parser can't read                                       |
-| Frozen recipient           | `outreach_drafts.to_email`                                     | sending to an address the reviewer never saw                                       |
-| No mail server probing     | `network/email.py`                                             | SMTP verification; only DNS MX and optionally Hunter are used                      |
-| Localhost only             | `api/app.py` `TrustedHostMiddleware`, CORS, `127.0.0.1` binds  | DNS rebinding and other machines calling the API                                   |
-| Same-origin writes         | `api/security.py` `SameOrigin`                                 | cross-site form posts and other origins acting on the API                          |
-| Security headers           | `api/security.py`                                              | sniffing, referrer leaks and framing by anything but the dashboard                 |
-| Artifact path confinement  | `api/files.py`                                                 | serving a file outside `TEKY_ARTIFACTS_DIR` from a stored path                     |
-| Log redaction              | `redaction.py`                                                 | tokens and keys in logs and tracebacks                                             |
-| Demo mode                  | `config.py`, `http.py`, `llm/demo.py`                          | a demo touching Gmail, the LLM, the network or real personal files                 |
-| Token encryption           | `ingest/tokens.py`, `teky secrets rotate`                      | a readable Gmail refresh token in a database dump                                  |
-| Repo hygiene               | `scripts/check-forbidden-files.sh`, gitleaks, `.gitignore`     | notes, personal files (`.env`, `profile.yaml`, `master.yaml`) and secrets in git   |
+| Control                    | Where                                                         | What it stops                                                                                                                                         |
+| -------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public addresses only      | `http.py` `PublicOnlyBackend`, `apply/browser.py` `_Guard`    | SSRF: requests or redirects to loopback, private, link-local or metadata addresses                                                                    |
+| HTTP host denylist         | `http.py` `PoliteTransport`                                   | any backend request (or redirect) to LinkedIn, Handshake, Indeed or Hiring Cafe                                                                       |
+| Browser DNS block          | `apply/browser.py` `--host-resolver-rules`                    | Chromium-internal redirects to those hosts, which skip Playwright routes                                                                              |
+| Browser route block        | `apply/browser.py` `_Guard`                                   | page requests to those hosts; service workers are disabled so they can't bypass it                                                                    |
+| Discovery and fetch checks | `ats/discovery/`, `network/fetch.py`, `services/contacts.py`  | following a denylisted link found on a careers or team page                                                                                           |
+| Copilot is user-driven     | `extension/src/popup`, `extension/src/page`                   | any action without a click; never clicks submit, next or send                                                                                         |
+| Review gate                | `domain/applications.py`, `services/workflow.py`              | reaching `approved` without a review                                                                                                                  |
+| Refill check               | `services/applying/refilling.py` `_refill_problems`           | submitting a form that differs from the approved one                                                                                                  |
+| Dry run                    | `TEKY_APPLY_DRY_RUN` (default on)                             | the final submit click                                                                                                                                |
+| Single click and send      | `applied_at`, `send_claimed_at`, `max_tries=1`                | double submits or double sends after a crash                                                                                                          |
+| Daily caps                 | `preferences.yaml` `daily_caps`                               | runaway volume; enforced under an advisory lock                                                                                                       |
+| Send window and pacing     | `network/schedule.py`                                         | bursts of email outside working hours                                                                                                                 |
+| Untrusted-text fencing     | `llm/untrusted.py`                                            | instructions inside postings, emails or pages steering the model                                                                                      |
+| Schema-only LLM output     | `llm/claude.py` `structured()`                                | model output doing anything but returning data; no tools are offered                                                                                  |
+| Truthfulness guard         | `resume/verify.py`, `network/drafting.py`                     | claims the master resume doesn't support                                                                                                              |
+| PDF read-back              | `resume/pdf.py`                                               | a resume whose text an ATS parser can't read                                                                                                          |
+| Frozen recipient           | `outreach_drafts.to_email`                                    | sending to an address the reviewer never saw                                                                                                          |
+| No mail server probing     | `network/email.py`                                            | SMTP verification; only DNS MX and optionally Hunter are used                                                                                         |
+| Host check                 | `api/app.py` `TrustedHostMiddleware`, CORS, `127.0.0.1` binds | DNS rebinding and other machines calling the API; hosted, only `TEKY_ALLOWED_HOSTS` besides localhost                                                 |
+| Access guard               | `api/access.py` `AccessGuard`, `TEKY_ACCESS_*`                | any hosted request without a valid Cloudflare Access token; service tokens work only on the extension's routes (the harness's only on `/api/harness`) |
+| Same-origin writes         | `api/security.py` `SameOrigin`                                | cross-site form posts and other origins acting on the API                                                                                             |
+| Security headers           | `api/security.py`                                             | sniffing, referrer leaks and framing by anything but the dashboard                                                                                    |
+| Artifact path confinement  | `api/files.py`                                                | serving a file outside `TEKY_ARTIFACTS_DIR` from a stored path                                                                                        |
+| Log redaction              | `redaction.py`                                                | tokens and keys in logs and tracebacks                                                                                                                |
+| Demo mode                  | `config.py`, `http.py`, `llm/demo.py`                         | a demo touching Gmail, the LLM, the network or real personal files                                                                                    |
+| Token encryption           | `ingest/tokens.py`, `teky secrets rotate`                     | a readable Gmail refresh token in a database dump                                                                                                     |
+| Repo hygiene               | `scripts/check-forbidden-files.sh`, gitleaks, `.gitignore`    | local-only files, personal files (`.env`, `profile.yaml`, `master.yaml`) and secrets in git                                                           |

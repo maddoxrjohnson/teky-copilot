@@ -1,7 +1,7 @@
 # Security
 
-Teky is a single-user tool that runs on your own machine. It holds things worth protecting: a
-Gmail OAuth token that can read and send mail, API keys, your resume and application answers. It
+Teky is a single-user tool that runs on your own machine, or on one server behind Cloudflare Access.
+It holds things worth protecting: a Gmail OAuth token that can read and send mail, API keys, your resume and application answers. It
 also reads a lot of text written by strangers (job postings, alert emails, company web pages) and
 hands some of it to an LLM. This page covers what that means and what Teky does about it.
 
@@ -16,19 +16,37 @@ on this repository instead. I'll reply within a week.
 | --------------------------------------------------------- | ----------------------------------------------- |
 | You, at the dashboard and in the extension popup          | Job descriptions, from any ATS or alert email   |
 | `.env`, `profile.yaml`, `preferences.yaml`, `master.yaml` | Alert emails and everything in them             |
-| The local Postgres and Redis                              | Company web pages, GitHub profiles, search hits |
+| Postgres and Redis, on the same host or compose network   | Company web pages, GitHub profiles, search hits |
 | Claude's API, as a service                                | Anything Claude returns                         |
 | The pages you open yourself with the copilot extension    | Application forms, as Teky reads them           |
 
 ## Threats and what stops them
 
-**Someone else on the network talks to the API.** The API has no login: it is meant for one
-person on one machine. `teky serve` binds to `127.0.0.1`, and `compose.yaml` publishes every port
+**Someone else on the network talks to the API.** The API has no login of its own: it is meant for
+one person. Run locally, `teky serve` binds to `127.0.0.1`, and `compose.yaml` publishes every port
 (API, dashboard, Postgres, Redis) on `127.0.0.1` only. If you change that, put real
-authentication in front of it first.
+authentication in front of it first. Hosted, that authentication is Cloudflare Access (next
+paragraph).
+
+**Hosted: someone reaches the server without going through Access.** `compose.prod.yaml` publishes
+no port; `cloudflared` dials out to Cloudflare and forwards requests to the API and dashboard. Access
+signs every request it lets through, and `api/access.py` `AccessGuard` checks that signature
+(issuer, audience tags and Cloudflare's published keys) on every API request but `/health`, so an
+Access app that is missing or set up wrong still can't leave the API open. It is on when
+`TEKY_ACCESS_TEAM_DOMAIN` and `TEKY_ACCESS_AUDIENCES` are set, and `TEKY_ACCESS_REQUIRED=true` (set
+in the hosted compose file) makes the API refuse to start without them. The extension can't sign in
+through a browser, so it carries a service token (`TEKY_ACCESS_CLIENT_ID` and its secret in the
+connection code). The guard accepts that token only on the extension's own routes under
+`/api/copilot/`, not on the dashboard's pairing routes, so a leaked connection code can't mint new
+pairings or read settings. A practice harness has a token of its own
+(`TEKY_ACCESS_HARNESS_CLIENT_ID`) that works only under `/api/harness`. The guard covers the API
+only. The dashboard's pages are protected by the Access application in front of them, so after any
+change to Access, check from a signed-out machine that both answer with a redirect or a 403
+([deploy/README.md](deploy/README.md) section 4). Dry run is fixed on in the hosted compose file.
 
 **A web page in your browser talks to the API.** `TrustedHostMiddleware` rejects any `Host` other
-than `localhost`, `127.0.0.1` or `[::1]`, which defeats DNS rebinding. CORS only admits the
+than `localhost`, `127.0.0.1`, `[::1]` and the hostnames in `TEKY_ALLOWED_HOSTS` (the hosted public
+hostname; `*` is refused), which defeats DNS rebinding. CORS only admits the
 dashboard's origin (`TEKY_WEB_ORIGIN`), without credentials and with a short list of methods and
 headers. CORS only hides responses, though, so `api/security.py` `SameOrigin` refuses the requests
 themselves: any `/api` request whose `Origin` isn't the dashboard's gets a 403 (browsers always
@@ -91,8 +109,13 @@ re-encrypts every stored token, after which the old key can go.
 
 **A stored file path points somewhere else.** Resume PDFs and form screenshots are served from
 paths in the database. Each one is resolved, symlinks included, and only served if it is a file
-inside `TEKY_ARTIFACTS_DIR`. The API takes no uploads; the extension downloads the resume PDF from
-Teky, never the other way around.
+inside `TEKY_ARTIFACTS_DIR`. The one upload is the onboarding wizard's resume PDF
+(`POST /api/resume/upload`): the body is cut off at 5 MB while it arrives, Content-Length being
+only a hint, and exactly one file field is accepted. The file must start with `%PDF-`, open with a
+PDF reader, not be password protected, have at most 10 pages and contain real text, or it is
+refused. It is stored under a fixed name in Teky's data directory, never one the sender picks, and
+read for its text, which is fenced as untrusted when a model sees it. The extension downloads
+the resume PDF from Teky, never the other way around.
 
 **SQL injection.** All queries go through SQLAlchemy with bound parameters. The two places that
 build SQL text (creating the demo database, resetting the e2e database) use names from settings,
@@ -108,7 +131,8 @@ and resume in place of yours, and `teky demo` uses a database of its own.
 
 ## Dependencies
 
-CI runs `pip-audit` on the locked Python dependencies and `pnpm audit` (failing on high or
-critical) for the dashboard and the extension, on every push and weekly. CodeQL scans the Python
-and TypeScript code. Reviewed exceptions are listed with a reason in each package's
-`pnpm-workspace.yaml`.
+`scripts/ci-local.sh` runs `pip-audit` on the locked Python dependencies and `pnpm audit` (failing
+on high or critical) for the dashboard and the extension. It runs them when a lockfile changes and
+in the nightly `--full` run on the self-hosted runners. The standalone audit and CodeQL workflows
+start only by hand, and CodeQL scans the Python and TypeScript code when they do. Reviewed
+exceptions are listed with a reason in each package's `pnpm-workspace.yaml`.

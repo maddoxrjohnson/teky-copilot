@@ -1,21 +1,28 @@
 # Teky
 
-Teky is a self-hosted job search assistant. It reads the job alerts you already get by email, finds
-each posting on the company's own applicant tracking system, scores how well it fits, tailors a
-one-page LaTeX resume without inventing anything, fills out the application, and drafts outreach to
-people at the company. Nothing is submitted or sent until you approve it in a review dashboard, and
-Teky never automates LinkedIn, Handshake, Indeed or Hiring Cafe.
+Teky is a self-hosted job search assistant. It reads the job alerts you already get by email, polls
+company job boards and public job lists, finds each posting on the company's own applicant tracking
+system, scores how well it fits, tailors a one-page LaTeX resume without inventing anything, fills
+out the application, and drafts outreach to people at the company. Nothing is submitted or sent
+until you approve it in a review dashboard, and Teky never automates LinkedIn, Handshake, Indeed or
+Hiring Cafe.
 
 ![Review queue](docs/images/review-queue.png)
 
 ## What it does
 
-1. **Ingest.** Every 30 minutes the worker reads job-alert emails from one Gmail label
-   (`teky-alerts`). Per-platform parsers handle LinkedIn, Handshake, Indeed and Hiring Cafe alerts,
-   with an LLM fallback for layouts they don't recognize.
+1. **Ingest.** Jobs come in from several places:
+   - Every 30 minutes the worker reads job-alert emails from one Gmail label (`teky-alerts`).
+     Per-platform parsers handle LinkedIn, Handshake, Indeed and Hiring Cafe alerts, with an LLM
+     fallback for layouts they don't recognize.
+   - Hourly it polls the job boards of the companies on your watchlist (Settings) that are due,
+     each one every six hours by default, and once a week it searches the web (Brave) for more
+     company boards to add to it.
+   - Hourly it reads the public job lists you turn on in `preferences.yaml` (GitHub new-grad and
+     internship lists, Jobicy), and every two hours Adzuna's search API when its key is set.
 2. **Resolve.** Each listing is matched to the company's own posting through public ATS APIs
-   (Greenhouse, Lever, Ashby, Workday, SmartRecruiters) by fuzzy title, location and recency. A
-   listing seen on several platforms is merged into one job.
+   (Greenhouse, Lever, Ashby, Workday, SmartRecruiters, iCIMS, SuccessFactors, Taleo, Oracle) by
+   fuzzy title, location and recency. A listing seen on several platforms is merged into one job.
 3. **Score.** Keyword and location filters from `preferences.yaml` reject obvious misses before any
    LLM call. The rest get an LLM fit score against your preferences and resume, and only jobs at or
    above `min_fit_score` become applications. A job known only from an alert has no description,
@@ -32,7 +39,10 @@ Teky never automates LinkedIn, Handshake, Indeed or Hiring Cafe.
 5. **Apply (ATS jobs).** Playwright opens the form, fills it from `profile.yaml`, the resume and an
    answer bank, takes a screenshot, and stops. You review the resume diff and every answer. After
    approval a second job refills the form, checks it still matches what you approved, and submits
-   it. Dry run is on by default, so that last click is skipped until you turn it off.
+   it. Dry run is on by default, so that last click is skipped until you turn it off. Greenhouse,
+   Lever, Ashby, Workday, Eightfold and IBM have their own adapters, Greenhouse forms embedded in a
+   company's page are read inside their frame, and iCIMS and Oracle stop at their sign-in or PIN gate
+   for a person. Every other site gets the generic form reader.
 6. **Copilot (platform-only jobs).** When a job exists only on LinkedIn, Handshake or Indeed, a
    Chrome extension fills the form you have open in your own browser. You press submit. The same
    extension sends a listing's description to Teky when you click its button on that listing.
@@ -48,7 +58,14 @@ Teky never automates LinkedIn, Handshake, Indeed or Hiring Cafe.
 10. **Measure.** An analytics page shows the funnel from discovered to heard back, response rates by
     platform, and time to hear back. Interviews, offers and rejections are recorded by hand on each
     application. Applications you sent yourself are picked up hourly from their "thanks for
-    applying" emails and count too.
+    applying" emails and count too, and a company's rejection or interview email updates the
+    application it names.
+
+Smaller pieces: a **Rate jobs** page where you rate jobs by hand so the scorer can be checked
+against you, an onboarding wizard for the profile, preferences, resume and Gmail, a practice
+harness that fills real forms in dry-run mode to find where filling breaks, and
+`teky carry-over`, which exports what is worth keeping (applications you sent, ATS accounts, saved
+answers, the watchlist) from one or more installs and imports it into a fresh one.
 
 ## Platform safety
 
@@ -57,8 +74,9 @@ to never contact them:
 
 - **Job data comes from your inbox.** Alerts are emails the platforms send you. Teky reads them
   through the Gmail API and never logs in to or scrapes the platform.
-- **Applications go to the company.** Postings are resolved to Greenhouse, Lever, Ashby, Workday or
-  SmartRecruiters through their public job-board APIs, and forms are filled there.
+- **Applications go to the company.** Postings are resolved to Greenhouse, Lever, Ashby, Workday,
+  SmartRecruiters, iCIMS, SuccessFactors, Taleo or Oracle through their public job-board APIs, and
+  forms are filled on the company's own site.
 - **Platform-only jobs are yours to submit.** The copilot extension runs only when you click it,
   only on the page you already opened, and never presses submit, next or send. The one click it
   makes is on a radio or checkbox option, because React-controlled inputs only register a click.
@@ -126,7 +144,7 @@ flowchart TB
         web[Next.js dashboard]
         ext[Copilot extension]
     end
-    subgraph teky[Teky, on your machine]
+    subgraph teky[Teky]
         api[FastAPI]
         redis[(Redis queue)]
         worker[arq worker<br/>cron + jobs]
@@ -136,7 +154,8 @@ flowchart TB
     end
     subgraph outside[Outside services]
         gmail[Gmail<br/>alerts in, approved mail out]
-        ats[Public ATS APIs<br/>Greenhouse, Lever, Ashby,<br/>Workday, SmartRecruiters]
+        ats[Public ATS APIs<br/>Greenhouse, Lever, Ashby,<br/>Workday, SmartRecruiters,<br/>iCIMS, SuccessFactors,<br/>Taleo, Oracle]
+        lists[Public job lists,<br/>Adzuna]
         forms[Company ATS forms]
         claude[Anthropic Claude]
         sources[Team pages, GitHub,<br/>Brave Search, Hunter]
@@ -151,7 +170,8 @@ flowchart TB
     worker --> tex
     worker --> browser -- prepare, submit --> forms
     worker <-- read alerts, send --> gmail
-    worker -- resolve postings --> ats
+    worker -- "resolve postings, poll boards" --> ats
+    worker -- read new jobs --> lists
     worker -- score, tailor, draft --> claude
     worker -- find people --> sources
 ```
@@ -171,6 +191,7 @@ stateDiagram-v2
     matched --> tailored: resume verified and compiled
     matched --> needs_human
     matched --> rejected
+    matched --> withdrawn: job has no description
     tailored --> pending_review: form prepared, or copilot packet ready
     tailored --> needs_human
     tailored --> rejected
@@ -178,15 +199,19 @@ stateDiagram-v2
     pending_review --> rejected: you reject
     pending_review --> tailored: sent back for re-tailoring
     approved --> submitting
+    approved --> pending_review: answers not yet approved
+    approved --> needs_human: form taken back
     approved --> rejected
     submitting --> submitted: confirmation seen
     submitting --> needs_human: blocker, mismatch or dry run
     submitting --> failed
+    needs_human --> submitted: confirmed by the ATS email
     needs_human --> tailored
     needs_human --> pending_review
     needs_human --> approved
     needs_human --> rejected
     needs_human --> failed
+    needs_human --> withdrawn
     failed --> pending_review
     failed --> rejected
     submitted --> withdrawn
@@ -201,11 +226,13 @@ outreach sequences, the notification outbox and a table of every safety control.
 
 ## Security
 
-The API has no login, so it only listens on localhost, rejects other `Host` headers, and refuses
-browser requests from any origin but the dashboard (and the extension on its own routes), so a page
-you visit can't post a form to it. Outbound requests check the address they actually connect to
-and refuse private, loopback and link-local ones on every redirect hop, and the form-filling browser
-refuses private addresses too. Text from postings, emails and web pages is fenced as untrusted data in prompts, the
+The API has no login of its own. Run locally, it only listens on localhost and rejects other `Host`
+headers. Hosted, it sits behind Cloudflare Access and refuses any request that lacks a valid Access
+token, and `TEKY_ALLOWED_HOSTS` adds the public hostname. Either way it refuses browser requests from
+any origin but the dashboard (and the extension on its own routes), so a page you visit can't post a
+form to it. Outbound requests check the address they actually connect to and refuse private,
+loopback and link-local ones on every redirect hop, and the form-filling browser refuses private
+addresses too. Text from postings, emails and web pages is fenced as untrusted data in prompts, the
 model can only return schema-checked JSON (no tools), and everything it produces passes a check and
 your review before it leaves the machine. Logs redact secrets, and the Gmail token is encrypted at
 rest (`teky secrets rotate` re-encrypts it under a new key). The threat model is in
@@ -258,6 +285,17 @@ docker compose up -d postgres redis
 (cd web && pnpm install && pnpm dev)          # in a second terminal
 ```
 
+## Hosted
+
+Teky also runs on a server: `compose.prod.yaml` with a Cloudflare Tunnel and Cloudflare Access in
+front, so nothing listens on a public port and the API only answers requests Access has signed. Dry
+run is fixed on there. One instance follows `main` and updates itself on every push. A second
+instance follows a `live` branch that moves only through `scripts/promote-live.sh`, run by hand or by
+`scripts/soak-check.py` once a commit has run long enough on the first. The server setup, updates,
+backups and promotion are in [deploy/README.md](deploy/README.md).
+
+Running it on your own machine, as in Setup below, is for development and the demo.
+
 ## Setup
 
 Prerequisites: Docker, [uv](https://docs.astral.sh/uv/), Node 22 with pnpm, and Chrome for the
@@ -296,7 +334,10 @@ extension.
    ```
 
    Every step is in [docs/setup-gmail.md](docs/setup-gmail.md). The backend reads the `.env` at the
-   repo root from any directory.
+   repo root from any directory. A hosted install uses a Web application client instead, with the
+   redirect URI `<TEKY_PUBLIC_URL>/api/gmail/callback`, and connects from the dashboard's Settings
+   page ([deploy/README.md](deploy/README.md) section 5). `TEKY_GMAIL_READONLY=true` asks for read
+   access only.
 
 4. **Run it.** From the repo root:
 
@@ -306,18 +347,18 @@ extension.
    (cd web && pnpm install && pnpm dev)                         # dashboard on :3000
    ```
 
-5. **Copilot extension (optional).** A Docker-built dashboard serves the zip under Settings →
-   Copilot extension; unzip it to a folder you keep. With `pnpm dev` there is no zip, so run
-   `pnpm install && pnpm build` in `extension/` and use `extension/dist`. Open
-   `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick that folder.
-   Click **Pair the extension** under Settings and paste the connection code into the
-   extension's settings.
+5. **Copilot extension (optional).** Settings → Copilot extension links to the extension on the
+   Chrome Web Store (unlisted). Open it and click Add to Chrome, then click **Pair the extension**
+   under Settings and paste the connection code into the extension's settings. Chrome updates it on
+   its own.
 
-   To update, unzip the new zip over that same folder, replacing its files, and click the reload
-   arrow on Teky Copilot in `chrome://extensions`. Keep one folder, so Chrome never has two
-   copies. The extension and Settings both say when a newer version is out; bump `"version"` in
-   `extension/public/manifest.json` with every change under `extension/src` or
-   `extension/public` (the pre-push check insists).
+   To work on the extension, run `pnpm install && pnpm build` in `extension/`, open
+   `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick `extension/dist`.
+   Keep only one copy installed, so Chrome never has two. `pnpm package:store` writes the zip for the
+   Web Store to `extension/dist-store/`. Paired extensions and Settings learn of an update from a
+   higher `"version"` in `extension/public/manifest.json`, so bump it with every change that reaches
+   the bundle: anything under `extension/src` or `extension/public`, `build.mjs`, and `package.json`
+   or the lockfile when the extension has runtime dependencies (the pre-push check insists).
 
    Upgrading from a version that made applications for jobs with no description? Run
    `uv run teky repair platform-applications` in `backend/` once: it withdraws those (they never
@@ -327,8 +368,10 @@ extension.
    submit. `TEKY_APPLY_HEADLESS=false` shows the browser while it works.
 
 Optional keys each turn one source on, and Settings in the dashboard shows which are set:
-`TEKY_BRAVE_API_KEY` (web search for people), `TEKY_GITHUB_TOKEN` (higher GitHub rate limit) and
-`TEKY_HUNTER_API_KEY` (email patterns and verification; mail servers are never probed directly).
+`TEKY_BRAVE_API_KEY` (web search for people, and the weekly search for company job boards),
+`TEKY_ADZUNA_APP_ID` with `TEKY_ADZUNA_APP_KEY` (Adzuna job search), `TEKY_GITHUB_TOKEN` (higher
+GitHub rate limit) and `TEKY_HUNTER_API_KEY` (email patterns and verification; mail servers are
+never probed directly).
 `TEKY_NOTIFY_EMAIL` changes where notifications go (by default, the email in `profile.yaml`). Every
 setting is in [`backend/src/teky/config.py`](backend/src/teky/config.py) and takes the `TEKY_`
 prefix.
@@ -365,10 +408,14 @@ Tests use fakes for the LLM and Gmail, `respx` for HTTP, and fixture pages for A
 Browser tests drive a real Chromium and resume tests compile real LaTeX; both skip when the tool is
 missing, and `TEKY_REQUIRE_BROWSER=1` turns a missing browser into a failure, as in CI.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on a self-hosted runner, never on
-GitHub's paid machines. Every push to `main` or a `queue/` branch runs `scripts/ci-local.sh` on the
-pushed commits; a nightly run, or one started by hand, runs `--full`. CodeQL and the standalone
-`pip-audit`/`pnpm audit` workflows start only by hand.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on self-hosted runners, never on
+GitHub's paid machines: a Mac mini and a Windows PC under WSL
+([`scripts/pc-runner/README.md`](scripts/pc-runner/README.md)). Every push to `main` or a `queue/`
+branch runs `scripts/ci-local.sh` on the pushed commits as two shards (`--shard 1/2` and `--shard
+2/2`), one per runner; when the PC is off, the Mac mini runs both. A shard lost with its runner is
+rerun by [`ci-retry.yml`](.github/workflows/ci-retry.yml). A nightly run, or one started by hand,
+runs `--full`, which includes `pip-audit` and `pnpm audit`. CodeQL and the standalone audit
+workflows start only by hand.
 
 ### Local CI
 
@@ -376,9 +423,9 @@ pushed commits; a nightly run, or one started by hand, runs `--full`. CodeQL and
 default the working tree and commits since `origin/main` (or pass a range such as `HEAD~3`). It
 prints its plan first and exits nonzero if any check fails. Postgres has to be running, and the
 backend tests use `<name>_test`, derived from `TEKY_DATABASE_URL` in `.env` with the database
-renamed to `teky_fix` (set `TEKY_CI_DB` for another name). A worktree uses the main checkout's
-`.env`; one at `.claude/worktrees/<name>` adds the name to its test and e2e databases, so
-parallel checkouts never share one. Only one test run goes at a time on a machine: `ci-local.sh`
+renamed to `teky_fix` (set `TEKY_CI_DB` for another name). A git worktree uses the main
+checkout's `.env` and adds its own name to its test and e2e databases, so parallel checkouts never
+share one. Only one test run goes at a time on a machine: `ci-local.sh`
 and plain `pytest` both wait on `~/.cache/teky/test.lock` and say who holds it.
 
 ```sh
@@ -401,10 +448,16 @@ below.
 
 [`scripts/land.sh`](scripts/land.sh) is the merge queue. From a worktree branch (or `main` with
 local commits) it takes a machine-wide push lock, rebases on `origin/main`, pushes the result to
-`queue/<branch>` and waits for the self-hosted runner to pass CI on that exact sha. Only then does
+`queue/<branch>` and waits for the self-hosted runners to pass CI on that exact sha. Only then does
 it fast-forward `main` and delete the queue branch. A conflict, a failed run or `main` moving
 outside the queue leaves `main` alone. CI skips the push to `main` that follows, and so does the
 pre-push hook, because both see a successful run for that sha.
+
+A failed run gets its failed jobs rerun once; if the rerun passes, the commit lands and the failure
+is logged as a flake. A run lost only because a runner went away is rerun up to twice more first,
+without using up that one rerun. While `main`'s last full run is red, `land.sh` refuses everything;
+`--fix "<why>"` lets through a commit that fixes it and then starts a full run on `main`. Every
+outcome goes in a small ledger under `~/.cache/teky/land/`, which `scripts/land-status.sh` reads.
 
 ## Project layout
 
@@ -415,10 +468,11 @@ backend/
     worker/       arq tasks and the cron schedule
     domain/       enums and state machines, no I/O
     services/     pipeline steps: ingestion, scoring, tailoring, applying, outreach, ...
-    ingest/       Gmail client, per-platform alert parsers, LLM fallback
-    ats/          ATS board clients, company board discovery, posting resolver
+    ingest/       Gmail client, per-platform alert parsers, LLM fallback, public job-list feeds,
+                  Adzuna
+    ats/          ATS board clients (nine ATSs), company board discovery, posting resolver
     resume/       master resume model, tailoring, truthfulness guard, LaTeX, one-page fit
-    apply/        Playwright browser guard, form extraction, answers, per-ATS adapters
+    apply/        Playwright browser guard, form extraction, answers, per-ATS adapters, sign-ins
     network/      contact discovery, email inference, outreach drafting, send scheduling
     llm/          Anthropic client, untrusted-text fencing, the demo stand-in and a fake for tests
     db/           SQLAlchemy models, sessions and advisory lock keys
@@ -430,9 +484,10 @@ backend/
 web/              Next.js dashboard
 extension/        Chrome MV3 copilot
 resume/           example master resume and the LaTeX template
+deploy/           hosted setup: updates, backups, restore, promotion
 docs/             architecture and Gmail setup
-scripts/          Tectonic install, OpenAPI snapshot check, e2e API, a check that keeps notes and
-                  personal files out of git
+scripts/          Tectonic install, OpenAPI snapshot check, e2e API, CI and landing scripts, a check
+                  that keeps local-only and personal files out of git
 ```
 
 ## Design decisions
@@ -454,17 +509,21 @@ scripts/          Tectonic install, OpenAPI snapshot check, e2e API, a check tha
   cost is a stiffer authoring format than a Word document.
 - **Revert instead of trust.** A rewrite that fails either guard layer goes back to the fact's own
   wording. False positives cost some tailoring, and that's the intended trade.
-- **Single user, local only.** There are no accounts. The API refuses any Host header but localhost
-  (against DNS rebinding), and the extension authenticates with a pairing token whose hash is all
-  the database keeps.
+- **One user per instance.** There are no accounts. Locally the API refuses any Host header but
+  localhost (against DNS rebinding); hosted, Cloudflare Access is the login and the API checks its
+  signature, and `TEKY_ALLOWED_HOSTS` names the public hostname. The extension authenticates with a
+  pairing token whose hash is all the database keeps.
 
 ## Limitations and roadmap
 
 - Alert parsers are tuned against a handful of real emails per platform. When a template changes,
   messages fall back to the LLM extractor, which is slower and can miss fields.
-- Workday is supported through Apply Manually only. Its multi-level "How did you hear about us?"
-  lists, and verification emails that arrive through a click-tracking link, still go to a person.
-  iCIMS, Taleo and other ATSs get only the generic form adapter.
+- Workday goes in through Apply Manually only, never Autofill with Resume or Use My Last
+  Application. Its multi-level "How did you hear about us?" lists, and verification emails that
+  arrive through a click-tracking link, still go to a person.
+- iCIMS and Oracle are read and handed to a person: iCIMS's sign-in is off limits to automated
+  clients, and Oracle ends in a PIN mailed to the applicant. SuccessFactors, Taleo, SmartRecruiters
+  and other ATSs get only the generic form adapter. Their job boards are read for discovery.
 - One user per install. Run locally it has no auth beyond listening on localhost; on a server it
   sits behind Cloudflare Access ([`deploy/README.md`](deploy/README.md)).
 - `docker compose up` runs the whole stack once `profile.yaml` and `preferences.yaml` exist (it
