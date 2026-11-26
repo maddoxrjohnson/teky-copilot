@@ -2,7 +2,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -140,8 +140,7 @@ async def next_to_rate(
     return job, band
 
 
-async def score_notes(session: AsyncSession, job_id: uuid.UUID) -> tuple[list[str], list[str]]:
-    """The reasons and red flags the scorer gave the job last time."""
+async def _latest_score_payload(session: AsyncSession, job_id: uuid.UUID) -> dict[str, Any]:
     payload = await session.scalar(
         select(Event.payload)
         .where(
@@ -152,7 +151,12 @@ async def score_notes(session: AsyncSession, job_id: uuid.UUID) -> tuple[list[st
         .order_by(Event.id.desc())
         .limit(1)
     )
-    payload = payload or {}
+    return payload or {}
+
+
+async def score_notes(session: AsyncSession, job_id: uuid.UUID) -> tuple[list[str], list[str]]:
+    """The reasons and red flags the scorer gave the job last time."""
+    payload = await _latest_score_payload(session, job_id)
     return list(payload.get("reasons") or []), list(payload.get("red_flags") or [])
 
 
@@ -179,6 +183,8 @@ class RatingExample:
     job: Job
     rating: JobRating
     score_reasons: list[str]
+    red_flags: list[str]
+    uncapped: float | None
 
     @property
     def reason(self) -> str | None:
@@ -220,22 +226,36 @@ def _eval_filter() -> tuple[ColumnElement[bool], ...]:
 
 
 async def _disagreements(
-    session: AsyncSession, verdict: RatingVerdict, *, limit: int
+    session: AsyncSession, verdict: RatingVerdict, *, min_fit: float, limit: int
 ) -> list[RatingExample]:
-    """Rated jobs the scorer got most wrong: lowest scores for a yes, highest for a no."""
-    order = Job.fit_score.asc() if verdict == RatingVerdict.YES else Job.fit_score.desc()
+    """Rated jobs the scorer got most wrong: a yes in the low band, a no in the high band."""
+    yes = verdict == RatingVerdict.YES
+    order = Job.fit_score.asc() if yes else Job.fit_score.desc()
     result = await session.execute(
         select(JobRating, Job)
         .join(Job, Job.id == JobRating.job_id)
-        .where(JobRating.verdict == verdict, *_eval_filter())
+        .where(
+            JobRating.verdict == verdict,
+            _in_band("low" if yes else "high", min_fit),
+            *_eval_filter(),
+        )
         .options(selectinload(Job.company))
         .order_by(order, Job.id)
         .limit(limit)
     )
-    return [
-        RatingExample(job, rating, (await score_notes(session, job.id))[0])
-        for rating, job in result.all()
-    ]
+    examples = []
+    for rating, job in result.all():
+        payload = await _latest_score_payload(session, job.id)
+        examples.append(
+            RatingExample(
+                job,
+                rating,
+                list(payload.get("reasons") or []),
+                list(payload.get("red_flags") or []),
+                payload.get("uncapped"),
+            )
+        )
+    return examples
 
 
 async def rating_eval(session: AsyncSession, *, min_fit: float, examples: int = 0) -> RatingEval:
@@ -269,6 +289,6 @@ async def rating_eval(session: AsyncSession, *, min_fit: float, examples: int = 
         bands,
         sources,
         metric,
-        await _disagreements(session, RatingVerdict.YES, limit=examples),
-        await _disagreements(session, RatingVerdict.NO, limit=examples),
+        await _disagreements(session, RatingVerdict.YES, min_fit=min_fit, limit=examples),
+        await _disagreements(session, RatingVerdict.NO, min_fit=min_fit, limit=examples),
     )

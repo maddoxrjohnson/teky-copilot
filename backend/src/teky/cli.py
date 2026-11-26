@@ -569,17 +569,23 @@ async def _ratings_eval(settings: Settings, examples: int) -> None:
         if examples > 0:
             sys.stdout.write(f"\n{title}\n")
             sys.stdout.writelines(_rating_example_lines(example) for example in found)
+            if not found:
+                sys.stdout.write("  (none)\n")
 
 
 def _rating_example_lines(example: RatingExample) -> str:
     job = example.job
     flags = [f"fit {job.fit_score or 0:.2f}", "provisional" if job.fit_provisional else "final"]
+    if example.uncapped is not None:
+        flags.insert(1, f"uncapped {example.uncapped:.2f}")
     head = f"{job.id}  {'  '.join(flags)}  {job.title} | {job.company.name} | {job.location or '-'}"
     notes = []
     if example.reason:
         notes.append(f"reason: {' '.join(example.reason.split())}")
     if example.score_reasons:
         notes.append(f"scored: {'; '.join(example.score_reasons)[:160]}")
+    if example.red_flags:
+        notes.append(f"flags: {'; '.join(example.red_flags)[:160]}")
     return head + "".join(f"\n    {note}" for note in notes) + "\n"
 
 

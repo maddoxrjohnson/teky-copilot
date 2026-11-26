@@ -630,3 +630,44 @@ async def test_ratings_eval_examples_prints_the_disagreements(
         assert expected in yes_part
     assert "High No Role" in no_part
     assert "Low Yes Role" not in no_part
+
+
+@pytest.mark.db
+async def test_ratings_eval_examples_print_red_flags_uncapped_and_none(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        low = await make_job(session, "Low Yes Role", fit_score=0.1)
+        record_event(
+            session,
+            EntityType.JOB,
+            low.id,
+            "fit_scored",
+            {
+                "score": 0.1,
+                "reasons": ["Right stack"],
+                "red_flags": ["part-time role"],
+                "uncapped": 0.8,
+            },
+        )
+        await save_rating(
+            session,
+            low.id,
+            verdict=RatingVerdict.YES,
+            reason=None,
+            source=RatingSource.MANUAL,
+            now=datetime.now(UTC),
+        )
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "ratings-eval", "--examples", "3"])
+
+    await asyncio.to_thread(main)
+
+    out = capsys.readouterr().out
+    yes_part, no_part = out.split("rated no, scored high")
+    assert "uncapped 0.80" in yes_part
+    assert "flags: part-time role" in yes_part
+    assert "(none)" in no_part

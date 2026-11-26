@@ -144,6 +144,55 @@ async def test_rating_eval_examples_carry_the_rating_reason_and_score_reasons(
 
 
 @pytest.mark.db
+async def test_rating_eval_examples_stay_inside_their_band(db: AsyncSession) -> None:
+    for title, score, verdict in [
+        ("Middle No", 0.45, NO),
+        ("Low No", 0.15, NO),
+        ("Middle Yes", 0.45, YES),
+        ("Low Yes", 0.1, YES),
+        ("High No", 0.9, NO),
+    ]:
+        job = await make_job(db, title, fit_score=score)
+        await _rate(db, job.id, verdict)
+
+    result = await rating_eval(db, min_fit=0.6, examples=5)
+
+    assert [e.job.title for e in result.rated_no_high] == ["High No"]
+    assert [e.job.title for e in result.rated_yes_low] == ["Low Yes"]
+
+    no_high_band = await rating_eval(db, min_fit=0.95, examples=5)
+
+    assert no_high_band.rated_no_high == []
+
+
+@pytest.mark.db
+async def test_rating_eval_examples_carry_red_flags_and_uncapped(db: AsyncSession) -> None:
+    capped = await make_job(db, "Capped Role", fit_score=0.1)
+    record_event(
+        db,
+        EntityType.JOB,
+        capped.id,
+        "fit_scored",
+        {"score": 0.1, "reasons": ["Good stack"], "red_flags": ["part-time role"], "uncapped": 0.8},
+    )
+    older = await make_job(db, "Older Role", fit_score=0.2)
+    record_event(
+        db, EntityType.JOB, older.id, "fit_scored", {"score": 0.2, "reasons": ["Stack mismatch"]}
+    )
+    await db.flush()
+    await _rate(db, capped.id, YES)
+    await _rate(db, older.id, YES)
+
+    result = await rating_eval(db, min_fit=0.6, examples=5)
+
+    by_title = {e.job.title: e for e in result.rated_yes_low}
+    assert by_title["Capped Role"].red_flags == ["part-time role"]
+    assert by_title["Capped Role"].uncapped == 0.8
+    assert by_title["Older Role"].red_flags == []
+    assert by_title["Older Role"].uncapped is None
+
+
+@pytest.mark.db
 async def test_rating_eval_has_no_examples_by_default(db: AsyncSession) -> None:
     job = await make_job(db, "Backend Engineer", fit_score=0.2)
     await _rate(db, job.id, YES)
