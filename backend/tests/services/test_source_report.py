@@ -359,6 +359,27 @@ async def test_fillable_metric_gives_each_pool_its_newest_seen_at(db: AsyncSessi
     assert metric.newest_seen == {"user": NOW - timedelta(days=1), "quinn": NOW - timedelta(days=9)}
 
 
+async def test_fillable_metric_newest_seen_is_none_for_a_pool_with_no_rows(
+    db: AsyncSession,
+) -> None:
+    user_job = await add_listing(db, "https://jobs.lever.co/acme/a", 0.9)
+    future_quinn = await add_listing(
+        db, "https://jobs.lever.co/acme/b", None, raw={"practice_pool": "quinn"}
+    )
+    # The quinn row is only in the future, so `seen_at <= now` leaves the pool with no rows.
+    for job, seen in (
+        (user_job, NOW - timedelta(days=1)),
+        (future_quinn, NOW + timedelta(days=1)),
+    ):
+        await db.execute(
+            update(JobSourceRecord).where(JobSourceRecord.job_id == job.id).values(seen_at=seen)
+        )
+
+    metric = await fillable_metric(db, since=NOW - timedelta(days=7), now=NOW, min_fit=MIN_FIT)
+
+    assert metric.newest_seen == {"user": NOW - timedelta(days=1), "quinn": None}
+
+
 async def test_fillable_metric_headline_counts_only_the_user_pool(db: AsyncSession) -> None:
     await add_listing(db, "https://jobs.lever.co/acme/a", 0.9, raw={"practice_pool": "quinn"})
     await add_listing(db, "https://jobs.lever.co/acme/b", 0.9)

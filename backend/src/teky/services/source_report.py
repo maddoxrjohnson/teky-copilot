@@ -218,7 +218,9 @@ async def fillable_metric(
         sum(r.company_page for r in quinn_rows) * scale,
         sum(r.fillable_ats for r in quinn_rows) * scale,
     )
-    # seen_at moves on every re-sight, so an ingest that found nothing new still counts.
+    # seen_at moves only when an ingest upserts a posting, and feeds and board polls skip the
+    # ones they already know. So a pool whose newest seen_at is before `since` got nothing new in
+    # the window: an ingest that ran and found nothing looks the same as one that never ran.
     is_quinn = func.coalesce(JobSourceRecord.raw["practice_pool"].astext == QUINN_POOL, False)
     seen_rows = await session.execute(
         select(is_quinn, func.max(JobSourceRecord.seen_at))

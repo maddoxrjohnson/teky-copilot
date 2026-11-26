@@ -287,8 +287,14 @@ async def test_sources_metric_flags_a_pool_with_no_ingest_in_the_window(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     stale = datetime.now(UTC) - timedelta(days=10)
+    fresh = datetime.now(UTC) - timedelta(hours=1)
     async with committed() as session, session.begin():
-        await make_job(session, fit_score=0.9)
+        user_job = await make_job(session, fit_score=0.9)
+        await session.execute(
+            update(JobSourceRecord)
+            .where(JobSourceRecord.job_id == user_job.id)
+            .values(seen_at=fresh)
+        )
         quinn_job = await make_job(session, fit_score=0.0)
         await session.execute(
             update(JobSourceRecord)
@@ -302,11 +308,30 @@ async def test_sources_metric_flags_a_pool_with_no_ingest_in_the_window(
 
     out = capsys.readouterr().out.splitlines()
     (line,) = [x for x in out if x.startswith("newest seen_at:")]
-    today = datetime.now(UTC).strftime("%Y-%m-%d")
-    assert f"user {today}" in line
+    assert f"user {fresh:%Y-%m-%d %H:%M}," in line
     assert "no ingest in window" not in line.split("quinn")[0]
     assert f"quinn {stale:%Y-%m-%d %H:%M} (no ingest in window)" in line
     assert out[-1].startswith("metric:")
+
+
+@pytest.mark.db
+async def test_sources_metric_says_none_for_a_pool_with_no_rows(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        await make_job(session, fit_score=0.9)
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "sources-metric"])
+
+    await asyncio.to_thread(main)
+
+    out = capsys.readouterr().out.splitlines()
+    (line,) = [x for x in out if x.startswith("newest seen_at:")]
+    assert "quinn none (no ingest in window)" in line
+    assert "user none" not in line
 
 
 @pytest.mark.db
