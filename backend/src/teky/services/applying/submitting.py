@@ -252,33 +252,36 @@ async def _refill_and_submit(
         dry_run = run.settings.demo or (run.settings.apply_dry_run and not target.live)
         if problems or dry_run:
             shot = await workspace.screenshot("dry-run" if not problems else "refill")
-            reason = "; ".join(problems) if problems else DRY_RUN_REASON
-            await _finish(
-                sessionmaker,
-                application_id,
-                screenshot=shot,
-                event=("refill_mismatch", {"problems": problems}) if problems else ("dry_run", {}),
-                reason=reason,
-            )
-            return SubmitOutcome.NEEDS_HUMAN if problems else SubmitOutcome.DRY_RUN
+        else:
+            if not await _claim_click(sessionmaker, application_id):
+                return SubmitOutcome.SKIPPED
+            clicked_at = datetime.now(UTC)
+            result = await adapter.submit(page)
+            unread: MailUnavailable | None = None
+            if result.blocker == CODE_REQUESTED and run.code_source is not None:
+                # The applicant's own inbox, for an application they approved to go in.
+                try:
+                    code = await run.code_source(target.job.company, clicked_at)
+                except MailUnavailable as exc:
+                    code, unread = None, exc
+                if code is not None:
+                    # The resubmit's request carries the code too.
+                    async with workspace.untraced(code):
+                        await adapter.enter_code(page, code)
+                        result = await adapter.submit(page, after_code=True)
+            shot = await workspace.screenshot("submitted" if result.confirmed else "after-submit")
 
-        if not await _claim_click(sessionmaker, application_id):
-            return SubmitOutcome.SKIPPED
-        clicked_at = datetime.now(UTC)
-        result = await adapter.submit(page)
-        unread: MailUnavailable | None = None
-        if result.blocker == CODE_REQUESTED and run.code_source is not None:
-            # The applicant's own inbox, for an application they approved to go in.
-            try:
-                code = await run.code_source(target.job.company, clicked_at)
-            except MailUnavailable as exc:
-                code, unread = None, exc
-            if code is not None:
-                # The resubmit's request carries the code too.
-                async with workspace.untraced(code):
-                    await adapter.enter_code(page, code)
-                    result = await adapter.submit(page, after_code=True)
-        shot = await workspace.screenshot("submitted" if result.confirmed else "after-submit")
+    # Recorded only after the window has closed, so a redirect caught as it closes still
+    # reaches _interrupted while the application is SUBMITTING.
+    if problems or dry_run:
+        await _finish(
+            sessionmaker,
+            application_id,
+            screenshot=shot,
+            event=("refill_mismatch", {"problems": problems}) if problems else ("dry_run", {}),
+            reason="; ".join(problems) if problems else DRY_RUN_REASON,
+        )
+        return SubmitOutcome.NEEDS_HUMAN if problems else SubmitOutcome.DRY_RUN
 
     payload = result.model_dump(mode="json")
     if result.confirmed:

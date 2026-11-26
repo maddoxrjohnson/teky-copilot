@@ -1060,6 +1060,37 @@ async def test_a_private_redirect_while_submitting_goes_to_a_human_with_the_plai
     assert "PrivateRedirect:" not in (app.failure_reason or "")
 
 
+async def test_a_private_redirect_after_the_dry_run_goes_to_a_human_with_the_plain_reason(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    harness.browser.fail_close = PrivateRedirect()
+
+    assert await harness.submit(app) is SubmitOutcome.NEEDS_HUMAN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == f"submitting failed: {PRIVATE_REDIRECT}"
+    notes = (
+        await harness.db.scalars(
+            select(Notification).where(Notification.kind == NotificationKind.NEEDS_HUMAN)
+        )
+    ).all()
+    assert DRY_RUN_REASON not in [n.payload.get("reason") for n in notes]
+
+
+async def test_a_private_redirect_after_a_refill_problem_goes_to_a_human_with_the_plain_reason(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    harness.adapter.blockers = ["recaptcha challenge"]
+    harness.browser.fail_close = PrivateRedirect()
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == f"submitting failed: {PRIVATE_REDIRECT}"
+
+
 async def test_needs_human_writes_a_notification_with_the_move(harness: Harness) -> None:
     harness.adapter.blockers = ["recaptcha challenge"]
     app = await harness.application()

@@ -72,7 +72,7 @@ async def test_redirects_to_blocked_platforms_dead_end(
         await ruled.close()
 
 
-async def test_a_redirect_to_a_private_address_stops_the_session(
+async def test_a_private_redirect_stops_a_session_that_ends_normally(
     browser: Browser, ats: MockATS, tmp_path: Path
 ) -> None:
     # Routes never see a redirect hop, so the request event is what catches it. The port is
@@ -86,13 +86,55 @@ async def test_a_redirect_to_a_private_address_stops_the_session(
             pages.append(session.page)
             with contextlib.suppress(PlaywrightError):
                 await session.page.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
-            await session.page.wait_for_event("close", timeout=5000)
 
-    with capture_logs() as logs, pytest.raises(PrivateRedirect, match=PRIVATE_REDIRECT):
+    with capture_logs() as logs, pytest.raises(PrivateRedirect, match=PRIVATE_REDIRECT) as exc:
         await run()
+    assert exc.value.__cause__ is None
     assert pages[0].is_closed()
     hits = [entry for entry in logs if entry["event"] == "apply.private_request"]
     assert [entry["host"] for entry in hits] == ["127.0.0.2"]
+
+
+async def test_a_private_redirect_stops_a_session_whose_page_closed_under_it(
+    browser: Browser, ats: MockATS, tmp_path: Path
+) -> None:
+    async def run() -> None:
+        async with application_session(
+            browser, tmp_path, uuid.uuid4(), trace=False, allowed_hosts=LOCAL
+        ) as session:
+            with contextlib.suppress(PlaywrightError):
+                await session.page.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
+            await session.page.wait_for_event("close", timeout=5000)
+            await session.page.title()
+
+    with pytest.raises(PrivateRedirect, match=PRIVATE_REDIRECT) as exc:
+        await run()
+    assert isinstance(exc.value.__cause__, PlaywrightError)
+
+
+async def test_a_private_redirect_in_a_popup_closes_every_page_and_stops_the_session(
+    browser: Browser, ats: MockATS, tmp_path: Path
+) -> None:
+    pages: list[Page] = []
+
+    async def run() -> None:
+        async with application_session(
+            browser, tmp_path, uuid.uuid4(), trace=False, allowed_hosts=LOCAL
+        ) as session:
+            pages.append(session.page)
+            await session.page.goto(ats.url("greenhouse"))
+            async with session.page.expect_popup() as opened:
+                await session.page.evaluate("window.open('about:blank')")
+            popup = await opened.value
+            pages.append(popup)
+            with contextlib.suppress(PlaywrightError):
+                await popup.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
+            await session.page.wait_for_event("close", timeout=5000)
+
+    with pytest.raises(PrivateRedirect, match=PRIVATE_REDIRECT):
+        await run()
+    assert len(pages) == 2
+    assert all(page.is_closed() for page in pages)
 
 
 async def test_a_redirect_to_a_localhost_name_stops_the_session(

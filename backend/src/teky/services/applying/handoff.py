@@ -16,7 +16,7 @@ from teky.apply.adapters.base import (
     FillError,
     StepError,
 )
-from teky.apply.browser import mark_unfilled
+from teky.apply.browser import PRIVATE_REDIRECT, PrivateRedirect, mark_unfilled
 from teky.apply.form import FormField
 from teky.apply.sheet import (
     AnswerSheet,
@@ -83,27 +83,53 @@ async def hand_off(
         sheet = form_sheet(form)
         reviewed = form_fields(form)
 
-    async with _handoff_window(sessionmaker, application_id, open_window) as window:
-        if window is None:
-            return HandoffOutcome.NO_WINDOW
-        page = window.page
-        adapter, _ = await _open_target(adapter_for, page, target, verify_source, application_id)
-        unfilled = await _fill_for_user(adapter, page, reviewed, sheet, target.documents)
-        if unfilled:
-            await _left_unfilled(sessionmaker, application_id, page, reviewed, unfilled)
-        # Shown only now, filled in, if the window was kept out of sight while Teky worked.
-        await (reveal or Page.bring_to_front)(page)
-        return await _watch(
-            sessionmaker,
-            application_id,
-            adapter,
-            window,
-            target.job.company,
-            watch_s=watch_s,
-            poll_s=poll_s,
-            linger_s=linger_s,
-            code_source=code_source,
-        )
+    try:
+        async with _handoff_window(sessionmaker, application_id, open_window) as window:
+            if window is None:
+                return HandoffOutcome.NO_WINDOW
+            page = window.page
+            adapter, _ = await _open_target(
+                adapter_for, page, target, verify_source, application_id
+            )
+            unfilled = await _fill_for_user(adapter, page, reviewed, sheet, target.documents)
+            if unfilled:
+                await _left_unfilled(sessionmaker, application_id, page, reviewed, unfilled)
+            # Shown only now, filled in, if the window was kept out of sight while Teky worked.
+            await (reveal or Page.bring_to_front)(page)
+            return await _watch(
+                sessionmaker,
+                application_id,
+                adapter,
+                window,
+                target.job.company,
+                watch_s=watch_s,
+                poll_s=poll_s,
+                linger_s=linger_s,
+                code_source=code_source,
+            )
+    except PrivateRedirect:
+        await _stopped(sessionmaker, application_id)
+        return HandoffOutcome.STOPPED
+
+
+async def _stopped(
+    sessionmaker: async_sessionmaker[AsyncSession], application_id: uuid.UUID
+) -> None:
+    """The window was closed on a redirect to a private address; say so on the application
+    unless the user had already submitted in it."""
+    log.warning("apply.handoff_stopped", application_id=str(application_id))
+    async with sessionmaker() as session, session.begin():
+        app = await session.get_one(Application, application_id, with_for_update=True)
+        if app.status is ApplicationStatus.NEEDS_HUMAN and app.submitted_at is None:
+            # Already with a human, so only the reason changes.
+            app.failure_reason = PRIVATE_REDIRECT
+            record_event(
+                session,
+                EntityType.APPLICATION,
+                app.id,
+                "handoff_stopped",
+                {"reason": PRIVATE_REDIRECT},
+            )
 
 
 async def _watch(

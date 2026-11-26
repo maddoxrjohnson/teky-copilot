@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from teky.apply.browser import PRIVATE_REDIRECT, PrivateRedirect
 from teky.apply.form import FormField
 from teky.apply.sheet import Answer
 from teky.db.models import Application
@@ -421,6 +422,40 @@ async def dry_run(harness: Harness) -> Application:
     assert await harness.submit(app) is SubmitOutcome.DRY_RUN
     assert app.failure_reason == DRY_RUN_REASON
     return app
+
+
+async def test_a_private_redirect_during_a_hand_off_leaves_it_with_a_human_with_the_plain_reason(
+    harness: Harness, adapter: PagedAdapter
+) -> None:
+    app = await dry_run(harness)
+    window = StubWindow(harness.browser.artifacts)
+
+    @asynccontextmanager
+    async def open_window(application_id: uuid.UUID) -> AsyncIterator[applying.Workspace]:
+        yield window
+        raise PrivateRedirect()
+
+    async def reveal(_: object) -> None:
+        pass
+
+    outcome = await applying.hand_off(
+        harness.sessions,
+        app.id,
+        settings=harness.settings,
+        open_window=open_window,
+        adapter_for=harness.browser.adapter_for,
+        watch_s=0.05,
+        poll_s=0.01,
+        linger_s=0,
+        reveal=reveal,
+    )
+
+    await harness.db.refresh(app)
+    assert outcome is HandoffOutcome.STOPPED
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == PRIVATE_REDIRECT
+    assert "handoff_stopped" in [e.kind for e in await events_for(harness.db, app.id)]
+    assert adapter.submits == 0
 
 
 async def test_a_hand_off_fills_every_page_and_leaves_the_last_one_unsubmitted(

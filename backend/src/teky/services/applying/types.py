@@ -149,6 +149,8 @@ class HandoffOutcome(StrEnum):
     TIMED_OUT = "timed_out"
     # The window couldn't be opened, so nothing was handed over.
     NO_WINDOW = "no_window"
+    # The site redirected to a private address and the window was closed on it.
+    STOPPED = "stopped"
 
 
 class SubmitOutcome(StrEnum):

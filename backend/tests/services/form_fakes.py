@@ -311,12 +311,16 @@ class FakeBrowser:
     artifacts: Path
     adapter: FakeAdapter = field(default_factory=FakeAdapter)
     workspaces: list[FakeWorkspace] = field(default_factory=list)
+    # Raised as the session closes, the way application_session raises PrivateRedirect.
+    fail_close: Exception | None = None
 
     @asynccontextmanager
     async def open(self, application_id: uuid.UUID) -> AsyncIterator[Workspace]:
         workspace = FakeWorkspace(self.artifacts / str(application_id))
         self.workspaces.append(workspace)
         yield workspace
+        if self.fail_close is not None:
+            raise self.fail_close
 
     def adapter_for(self, url: str) -> FakeAdapter:
         return self.adapter
