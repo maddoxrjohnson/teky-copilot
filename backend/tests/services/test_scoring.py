@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -486,6 +486,37 @@ def test_the_profile_dates_the_degree_when_the_resume_lists_no_school(
     assert ("years of experience" in described) is experienced
 
 
+def test_the_profile_graduation_names_the_school_when_the_resume_lists_none() -> None:
+    master = load_master(MASTER).model_copy(update={"education": []})
+    profile = load_profile(FIXTURES / "profile.yaml")
+
+    described = describe_candidate(master, profile, today=TODAY)
+
+    assert "B.S. in Computer Science, Northfield State University (May 2026)" in described
+
+
+def test_a_profile_with_no_graduation_date_adds_no_school_line() -> None:
+    master = load_master(MASTER).model_copy(update={"education": []})
+    profile = load_profile(FIXTURES / "profile.yaml")
+    assert profile.education is not None
+    school = profile.education.model_copy(update={"graduation": None})
+    profile = profile.model_copy(update={"education": school})
+
+    described = describe_candidate(master, profile, today=TODAY)
+
+    assert "Northfield State University (" not in described
+
+
+def test_a_resume_with_its_own_school_gets_no_second_one_from_the_profile() -> None:
+    master = load_master(MASTER)
+    profile = load_profile(FIXTURES / "profile.yaml")
+
+    described = describe_candidate(master, profile, today=TODAY)
+
+    assert described.count("Northfield State University (") == 1
+    assert "B.S. in Computer Science, Northfield State University" not in described
+
+
 def test_preferences_say_where_most_and_whether_travel_suits() -> None:
     prefs = PREFS.model_copy(update={"locations": ["Columbus, OH", "Virginia"], "travel_ok": True})
     described = describe_preferences(prefs)
@@ -744,7 +775,7 @@ async def test_an_enrollment_requirement_is_not_a_date_clash() -> None:
 
 
 async def test_an_enrollment_requirement_is_a_date_clash_once_they_have_graduated() -> None:
-    note = "requires current enrollment; graduated May 2016"
+    note = "requires current enrollment; graduated June 2021"
     llm = FakeLLM({"FitScore": [FitScore(score=0.8, date_clash=True, date_clash_note=note)]})
     candidate = describe_candidate(
         load_master(EXPERIENCED / "master.yaml"),
@@ -765,17 +796,35 @@ async def test_an_enrollment_requirement_is_a_date_clash_once_they_have_graduate
     assert "Today is November 13, 2026." in system
     assert "while they are still in school" in system
     assert "Once they have finished every school" in system
+    # the school and its date reach the model, so it can tell they have graduated
+    assert "(May 2016)" in candidate
+    assert "(May 2016)" in system
+    opening = system.split("Work dates that start after they graduate")[0]
+    assert "once they have finished every school" in opening
     assert fit.score <= PREFS.min_fit_score / 4
     assert note in fit.red_flags
 
 
-async def test_the_scoring_prompt_states_today_by_default() -> None:
+async def test_a_candidate_with_no_school_is_never_an_enrollment_clash() -> None:
     llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
     await score_fit(
         llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="X"
     )
 
-    assert "Today is " in llm.calls[0].system
+    assert "If CANDIDATE lists no school" in llm.calls[0].system
+
+
+async def test_the_scoring_prompt_states_today_by_default() -> None:
+    llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
+    before = datetime.now(UTC).date()
+    await score_fit(
+        llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="X"
+    )
+    after = datetime.now(UTC).date()
+
+    # either side of the call, so a run across midnight UTC can't fail it
+    stated = {f"Today is {d:%B} {d.day}, {d.year}." for d in (before, after)}
+    assert any(line in llm.calls[0].system for line in stated)
 
 
 async def test_the_rubric_counts_closely_adjacent_roles_as_their_field() -> None:

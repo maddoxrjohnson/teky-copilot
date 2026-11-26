@@ -42,7 +42,6 @@ async def _rate(db: AsyncSession, job_id, verdict: RatingVerdict, source=RatingS
 async def _eval_replies(
     db: AsyncSession, prefs: Preferences, rated, jobs: dict[str, Job], column: int
 ):
-    """Score each rated job with the chosen canned reply, then run the ratings eval."""
     for row in rated:
         fit = await score_fit(
             FakeLLM({"FitScore": [row[column]]}),

@@ -36,20 +36,22 @@ waste of time, such as required years of experience, an unpaid role or a locatio
 work from. Judge only from what the posting says; leave red_flags empty if none.
 
 part_time: true only if the posting says the role is part-time. date_clash: true only when the \
-posting rules out the candidate's graduation date: a graduation window or class year it misses, \
-or a term or start date outside summer that falls before they finish school, or a regular job \
-(not an internship or co-op) that must start before they finish school, even in summer. \
-date_clash_note: when date_clash is true, say which in a few words (for example "graduating \
-December 2027 to June 2028" for someone who graduates earlier). Work dates that start after they \
-graduate are never a clash by themselves: an internship or co-op held after graduation is fine \
-unless the posting's graduation window or class year misses theirs. A requirement to be enrolled \
-in school, or to return to school after the term, is not a clash by itself either, while they are \
-still in school (a school in CANDIDATE that they finish this month or later). Once they have \
-finished every school, a posting that requires current enrollment, or a return to school after \
-the term, rules them out: that is a clash (date_clash_note e.g. "requires current enrollment; \
-graduated May 2016"). Otherwise set date_clash false and leave date_clash_note empty. Judge both \
-only from the posting. The date in brackets after each school in CANDIDATE is when they finish \
-(or finished) it. Today is {today}.
+posting rules out the candidate's graduation date: a graduation window or class year it misses, or \
+a term or start date outside summer that falls before they finish school, or a regular job (not an \
+internship or co-op) that must start before they finish school, even in summer, or a requirement \
+to be currently enrolled (or to return to school after the term) once they have finished every \
+school. date_clash_note: when date_clash is true, say which in a few words (for example \
+"graduating December 2027 to June 2028" for someone who graduates earlier). Work dates that start \
+after they graduate are never a clash by themselves: an internship or co-op held after graduation \
+is fine unless the posting's graduation window or class year misses theirs. A requirement to be \
+enrolled in school, or to return to school after the term, is not a clash by itself either, while \
+they are still in school (a school in CANDIDATE that they finish this month or later). Once they \
+have finished every school, a posting that requires current enrollment, or a return to school \
+after the term, rules them out: that is a clash (date_clash_note e.g. "requires current \
+enrollment; graduated June 2021"). If CANDIDATE lists no school, an enrollment requirement is \
+never a clash. Otherwise set date_clash false and leave date_clash_note empty. Judge both only \
+from the posting. The date in brackets after each school in CANDIDATE is when they finish (or \
+finished) it. Today is {today}.
 
 How to read the candidate:
 - Their field is their target titles plus closely adjacent roles: the same kind of work using \
@@ -300,6 +302,12 @@ def describe_candidate(
     master: MasterResume, profile: Profile | None = None, *, today: date | None = None
 ) -> str:
     schools = [f"{school.degree}, {school.school} ({school.end})" for school in master.education]
+    # Same fallback as _schools: a student whose resume lists no school would otherwise look
+    # graduated, and an enrollment-required internship would be ruled out.
+    if not schools and profile is not None and profile.education is not None:
+        edu = profile.education
+        if edu.graduation is not None:
+            schools = [f"{edu.degree}, {edu.school} ({edu.graduation:%B %Y})"]
     experience = _experience(master, profile, today or datetime.now(UTC).date())
     lines = [experience] if experience else schools
     if profile is not None:
