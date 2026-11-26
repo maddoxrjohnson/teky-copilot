@@ -722,3 +722,38 @@ async def test_the_graduation_wording_matches_the_candidate_text() -> None:
     assert '"Graduates" in CANDIDATE' not in system
     school = load_master(MASTER).education[0]
     assert f"{school.school} ({school.end})" in candidate
+
+
+async def test_an_enrollment_requirement_is_not_a_date_clash() -> None:
+    llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
+    await score_fit(
+        llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="X"
+    )
+
+    system = llm.calls[0].system
+    assert (
+        "to be enrolled in school, or to return to school after the term, is not a clash by itself"
+        in system
+    )
+    # the existing clash rules stay as they were
+    assert "a term or start date outside summer that falls before they finish school" in system
+    assert (
+        "a regular job (not an internship or co-op) that must start before they finish school"
+        in system
+    )
+
+
+async def test_the_rubric_counts_closely_adjacent_roles_as_their_field() -> None:
+    llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
+    await score_fit(
+        llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="X"
+    )
+
+    system = llm.calls[0].system
+    assert "one of their target titles or closely adjacent work" in system
+    assert "is not a different field by itself" in system
+    assert "Judge the work the posting describes, not the title alone" in system
+    assert 'for "Business Analyst", a "Systems Analyst" or "Operations Analyst" too' in system
+    # the prompt also scores other candidates, so no persona's titles belong in it
+    for title in PREFS.titles:
+        assert f'"{title}"' not in system

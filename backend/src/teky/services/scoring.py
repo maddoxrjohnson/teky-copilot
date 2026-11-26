@@ -25,10 +25,11 @@ SYSTEM = """\
 You judge how well a job posting fits one candidate's job search.
 
 Score from 0 to 1:
-- 0.8 and up: the role is one of their target titles, at their level, and asks for skills they \
-have.
+- 0.8 and up: the role is one of their target titles or closely adjacent work, at their level, \
+and asks for skills they have.
 - 0.5 to 0.8: a plausible fit with gaps a recruiter might overlook.
-- below 0.5: a different field, a level well above theirs, or requirements they clearly miss.
+- below 0.5: clearly different work (a title that differs from the target titles is not a \
+different field by itself), a level well above theirs, or requirements they clearly miss.
 
 reasons: the few facts that decided the score. red_flags: anything that would make applying a \
 waste of time, such as required years of experience, an unpaid role or a location they can't \
@@ -41,11 +42,15 @@ or a term or start date outside summer that falls before they finish school, or 
 date_clash_note: when date_clash is true, say which in a few words (for example "graduating \
 December 2027 to June 2028" for someone who graduates earlier). Work dates that start after they \
 graduate are never a clash by themselves: an internship or co-op held after graduation is fine \
-unless the posting's graduation window or class year misses theirs. Otherwise set date_clash \
-false and leave date_clash_note empty. Judge both only from the posting. The date in brackets \
-after each school in CANDIDATE is when they finish (or finished) it.
+unless the posting's graduation window or class year misses theirs. A requirement to be enrolled \
+in school, or to return to school after the term, is not a clash by itself either. Otherwise set \
+date_clash false and leave date_clash_note empty. Judge both only from the posting. The date in \
+brackets after each school in CANDIDATE is when they finish (or finished) it.
 
 How to read the candidate:
+- Their field is their target titles plus closely adjacent roles: the same kind of work using \
+skills they have (for "Business Analyst", a "Systems Analyst" or "Operations Analyst" too). Judge \
+the work the posting describes, not the title alone.
 - A skill they list is one they know well. One they used in a job counts for more, but never treat \
 a listed skill as missing.
 - A clearance requirement is only a problem if they can't meet it: a US citizen willing to get \

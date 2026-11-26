@@ -358,3 +358,68 @@ async def test_post_graduation_replies_improve_rating_eval_in_every_band(
     for row in after.bands:
         assert row.agree is not None
         assert before_agree[row.band] is None or row.agree >= before_agree[row.band]
+
+
+@pytest.mark.db
+async def test_enrollment_and_adjacent_role_replies_improve_rating_eval_in_every_band(
+    db: AsyncSession,
+) -> None:
+    # The replies are picked by hand, so this documents the intended movement and is circular by
+    # construction; the real figure is the recheck on rated jobs.
+    prefs = Preferences(titles=["Software Engineer"], min_fit_score=0.6)
+
+    clash = FitScore(score=0.7, date_clash=True, date_clash_note="fall term before they graduate")
+    # title, the verdict, the reply to the old prompt, the reply to the new one
+    rated: list[tuple[str, RatingVerdict, FitScore, FitScore]] = [
+        (
+            "Forward Deployed Engineer Intern",
+            YES,
+            FitScore(
+                score=0.7,
+                date_clash=True,
+                date_clash_note="must return to school after the internship",
+            ),
+            FitScore(score=0.7),
+        ),
+        ("Site Reliability Engineer", YES, FitScore(score=0.3), FitScore(score=0.7)),
+        ("Firmware Engineer", YES, FitScore(score=0.35), FitScore(score=0.65)),
+        ("Fall Co-op (before graduation)", NO, clash, clash),
+        ("Sales Engineer", NO, FitScore(score=0.4), FitScore(score=0.4)),
+        ("Platform Engineer", YES, FitScore(score=0.9), FitScore(score=0.9)),
+        ("Data Engineer", MAYBE, FitScore(score=0.45), FitScore(score=0.45)),
+    ]
+    jobs: dict[str, Job] = {}
+    for title, verdict, _, _ in rated:
+        jobs[title] = await make_job(db, title)
+        await _rate(db, jobs[title].id, verdict)
+
+    async def evaluate(column: int):
+        for row in rated:
+            fit = await score_fit(
+                FakeLLM({"FitScore": [row[column]]}),
+                "fast",
+                prefs=prefs,
+                candidate="",
+                job=jobs[row[0]],
+                company="Initech",
+            )
+            jobs[row[0]].fit_score = fit.score
+        await db.flush()
+        return await rating_eval(db, min_fit=prefs.min_fit_score)
+
+    before = await evaluate(2)
+    after = await evaluate(3)
+
+    def summary(result) -> str:
+        bands = ", ".join(f"{row.band} n={row.n} agree={row.agree}" for row in result.bands)
+        return f"metric={result.metric:.3f}; {bands}"
+
+    print(f"ratings-eval before: {summary(before)}")
+    print(f"ratings-eval after:  {summary(after)}")
+    assert before.metric is not None
+    assert after.metric is not None
+    assert after.metric > before.metric
+    before_agree = {row.band: row.agree for row in before.bands}
+    for row in after.bands:
+        assert row.agree is not None
+        assert before_agree[row.band] is None or row.agree >= before_agree[row.band]
