@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
@@ -46,7 +46,15 @@ async def test_an_account_is_made_once_per_tenant(db: AsyncSession, cipher: Toke
     password = await reveal_password(db, cipher, first.id)
     assert password is not None
     assert password.encode() not in first.encrypted_password
+    # rows made in one transaction share now(), so the test spaces them out
+    await db.execute(
+        update(AtsAccount)
+        .where(AtsAccount.id == first.id)
+        .values(created_at=func.now() - timedelta(minutes=1))
+    )
+    await db.refresh(first)
     other = await get_or_create(db, cipher, "initech.wd1.myworkdayjobs.com", email="a@example.com")
+    assert first.created_at < other.created_at
     assert await reveal_password(db, cipher, other.id) != password
     assert [a.tenant for a in await list_accounts(db)] == [
         "acme.wd5.myworkdayjobs.com",
