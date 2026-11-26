@@ -99,4 +99,30 @@ not_sent pdfs
 not_sent files/resume/original.pdf
 grep -q "as-is applications will stop at the resume upload" "$tmp/out" || fail "no warning"
 
+echo "the ingest timer's unit files are 0644"
+mkdir -p "$tmp/units"
+cat >"$tmp/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+args=()
+for a in "$@"; do
+  [[ $a == /etc/systemd/system/* ]] && a=$STUB_UNITS/${a##*/}
+  args+=("$a")
+done
+exec "${args[@]}"
+EOF
+printf '#!/usr/bin/env bash\n' >"$tmp/bin/systemctl"
+chmod +x "$tmp/bin/sudo" "$tmp/bin/systemctl"
+(
+  umask 077
+  export STUB_UNITS=$tmp/units HOME=$tmp/home
+  checkout=teky-practice
+  # shellcheck disable=SC1090
+  source <(sed -n '/^install_ingest_timer()/,/^}/p' "$src/scripts/harness-setup.sh")
+  install_ingest_timer >"$tmp/out" 2>&1
+) || fail "install_ingest_timer failed"
+for f in teky-harness-ingest.service teky-harness-ingest.timer; do
+  [[ $(stat -c %a "$tmp/units/$f") == 644 ]] || fail "$f is $(stat -c %a "$tmp/units/$f"), expected 644"
+done
+grep -q '^ExecStart=.*scripts/harness.sh ingest$' "$tmp/units/teky-harness-ingest.service" || fail "no ingest ExecStart"
+
 echo "harness-setup ok"

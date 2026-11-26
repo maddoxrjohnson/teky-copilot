@@ -31,7 +31,10 @@ flock -n "${TEKY_VM_LOCK%/*}/harness.lock" true || run_lock=held
 echo "teky $* [$held run_lock=$run_lock dry_run=$TEKY_APPLY_DRY_RUN readonly=$TEKY_GMAIL_READONLY]" >>"$STUB_LOG"
 case "$*" in
   "harness sync --pull") exit "${STUB_PULL_EXIT:-0}" ;;
-  "practice ingest") exit "${STUB_INGEST_EXIT:-0}" ;;
+  "practice ingest")
+    if [[ -n ${STUB_INGEST_HOLD:-} ]]; then until [[ -e $STUB_INGEST_HOLD ]]; do sleep 0.05; done; fi
+    exit "${STUB_INGEST_EXIT:-0}"
+    ;;
   "practice run --n 1")
     n=$(($(cat "$STUB_LOG.runs" 2>/dev/null || echo 0) + 1))
     echo "$n" >"$STUB_LOG.runs"
@@ -82,6 +85,18 @@ ingest_run() {
   rm -f "$STUB_LOG" "$STUB_LOG.runs"
   status=0
   "$h/scripts/harness.sh" ingest "$@" >"$tmp/out" 2>&1 || status=$?
+}
+# A holder of harness.lock that says what it is, then keeps it until $tmp/release exists.
+hold_lock() {
+  rm -f "$tmp/held" "$tmp/release"
+  (flock -n 5 && echo "$1 pid x" >&5 && touch "$tmp/held" && until [[ -e $tmp/release ]]; do sleep 0.05; done) 5>"$tmp/locks/harness.lock" &
+  holder=$!
+  for _ in $(seq 100); do [[ -e $tmp/held ]] && break; sleep 0.05; done
+  [[ -e $tmp/held ]] || fail "the fake holder never took the lock"
+}
+wait_for_out() {
+  for _ in $(seq 100); do grep -q "$1" "$tmp/out" 2>/dev/null && return 0; sleep 0.05; done
+  fail "never saw '$1'"
 }
 calls() { grep -v '^uv \|^playwright\|^alembic' "$STUB_LOG" | sed 's/ \[.*//'; }
 
@@ -203,6 +218,54 @@ echo "a second run at the same time is refused"
   grep -q "another harness run" "$tmp/out" || fail "no refusal note"
 ) 5>"$tmp/locks/harness.lock"
 
+echo "a second run at the same time is refused, when the holder is another run"
+hold_lock run
+run --n 1
+((status == 1)) || fail "exit $status, expected 1"
+grep -q "another harness run" "$tmp/out" || fail "no refusal note"
+grep -q "waiting for the daily ingest" "$tmp/out" && fail "waited for something that isn't an ingest"
+touch "$tmp/release"
+wait "$holder"
+
+echo "a run waits for the daily ingest instead of refusing"
+hold_lock ingest
+rm -f "$STUB_LOG" "$STUB_LOG.runs"
+TEKY_HARNESS_RUN_WAIT_S=5 "$h/scripts/harness.sh" run --n 1 >"$tmp/out" 2>&1 &
+harness=$!
+wait_for_out "waiting for the daily ingest"
+grep -q '^teky practice run' "$STUB_LOG" 2>/dev/null && fail "ran while the ingest held the harness lock"
+touch "$tmp/release"
+wait "$holder"
+wait "$harness" || fail "harness exit $?"
+grep -q '^app 1 end' "$STUB_LOG" || fail "the run never went after the ingest ended"
+
+echo "a run gives up on an ingest that takes too long"
+hold_lock ingest
+rm -f "$STUB_LOG" "$STUB_LOG.runs"
+status=0
+TEKY_HARNESS_RUN_WAIT_S=0.2 "$h/scripts/harness.sh" run --n 1 >"$tmp/out" 2>&1 || status=$?
+((status == 1)) || fail "exit $status, expected 1"
+grep -q "another harness run" "$tmp/out" || fail "no refusal note"
+[[ ! -e $STUB_LOG ]] || fail "ran after giving up"
+touch "$tmp/release"
+wait "$holder"
+
+echo "a run started during a real ingest waits for it"
+rm -f "$STUB_LOG" "$STUB_LOG.runs" "$tmp/release"
+# Left by yesterday's run: the ingest must say it holds the lock itself.
+echo "run pid 1 since 09:00:00" >"$tmp/locks/harness.lock"
+STUB_INGEST_HOLD=$tmp/release "$h/scripts/harness.sh" ingest >"$tmp/ingest-out" 2>&1 &
+ingester=$!
+for _ in $(seq 100); do grep -q '^teky practice ingest' "$STUB_LOG" 2>/dev/null && break; sleep 0.05; done
+grep -q '^teky practice ingest' "$STUB_LOG" || fail "the ingest never started"
+TEKY_HARNESS_RUN_WAIT_S=5 "$h/scripts/harness.sh" run --n 1 >"$tmp/out" 2>&1 &
+harness=$!
+wait_for_out "waiting for the daily ingest"
+touch "$tmp/release"
+wait "$ingester" || fail "ingest exit $?"
+wait "$harness" || fail "harness exit $?"
+grep -q '^app 1 end' "$STUB_LOG" || fail "the run never went after the ingest ended"
+
 echo "an ingest run fast-forwards, migrates and only ingests, holding the VM lock"
 echo newest >>"$work/backend/a.txt"
 git -C "$work" commit -qam newest
@@ -234,15 +297,14 @@ grep -q "ingest failed" "$tmp/out" || fail "no failure note"
 
 echo "an ingest waits for a harness run instead of refusing"
 rm -f "$STUB_LOG"
-(flock -n 5 && sleep 0.6) 5>"$tmp/locks/harness.lock" &
-holder=$!
-sleep 0.2
+hold_lock run
 TEKY_HARNESS_INGEST_WAIT_S=5 "$h/scripts/harness.sh" ingest >"$tmp/out" 2>&1 &
 harness=$!
-sleep 0.2
+wait_for_out "waiting for a harness run"
 grep -q '^teky practice ingest' "$STUB_LOG" 2>/dev/null && fail "ingested while a run held the harness lock"
-wait "$harness" || fail "harness exit $?"
+touch "$tmp/release"
 wait "$holder"
+wait "$harness" || fail "harness exit $?"
 grep -q '^teky practice ingest' "$STUB_LOG" || fail "ingest never ran after the run ended"
 (
   flock -n 5

@@ -18,8 +18,11 @@ if the sync found an account conflict.
 
 `ingest` only reads new jobs into teky_practice (what the VM's daily timer runs): it waits for a
 running harness run instead of refusing, then fast-forwards, migrates and ingests under the VM lock.
+A run started while an ingest is going waits for it, and if another run gets the lock first it
+queues behind that one too; a run started during another run is refused.
 
   TEKY_HARNESS_INGEST_WAIT_S  longest an ingest waits for a harness run (default 7200)
+  TEKY_HARNESS_RUN_WAIT_S     longest a run waits for the daily ingest (default 3600)
   TEKY_VM_LOCK            lock shared with CI (default ~/.cache/teky/vm.lock)
   TEKY_HARNESS_POLL_S     seconds between checks while CI runs (default 30)
   TEKY_HARNESS_APP_TIMEOUT  longest one application may hold the lock (default 30m)
@@ -57,13 +60,25 @@ mkdir -p "${lock%/*}"
 # A rerun after the fast-forward below already holds the harness lock on fd 7.
 if [[ -z ${TEKY_HARNESS_REEXEC:-} ]]; then
   exec 7<>"${lock%/*}/harness.lock"
+  hlock=${lock%/*}/harness.lock
   # An ingest waits its turn so a --n 0 recheck run doesn't cost that day's ingest.
   if [[ $cmd == ingest ]]; then
-    flock -w "${TEKY_HARNESS_INGEST_WAIT_S:-7200}" 7 ||
-      { echo "harness: another harness run is going" >&2; exit 1; }
+    flock -n 7 || {
+      echo "harness: waiting for a harness run to finish"
+      flock -w "${TEKY_HARNESS_INGEST_WAIT_S:-7200}" 7 ||
+        { echo "harness: another harness run is going" >&2; exit 1; }
+    }
   else
-    flock -n 7 || { echo "harness: another harness run is going" >&2; exit 1; }
+    # A run started while the daily ingest is going waits for that short job; another run is refused.
+    flock -n 7 || {
+      [[ $(cut -d' ' -f1 "$hlock") == ingest ]] &&
+        echo "harness: waiting for the daily ingest to finish" &&
+        flock -w "${TEKY_HARNESS_RUN_WAIT_S:-3600}" 7 ||
+        { echo "harness: another harness run is going" >&2; exit 1; }
+    }
   fi
+  # Truncating is safe: flock locks the inode, not what's in it.
+  echo "$cmd pid $$ since $(date +%H:%M:%S)" >"$hlock"
 fi
 exec 9<>"$lock"
 

@@ -184,10 +184,11 @@ check_secret() {
 
 # A daily read of new jobs into teky_practice, so the Quinn-type pool doesn't go stale between
 # practice runs. Adzuna's max_days_old=3 means a daily run misses nothing. 10:00 UTC is about
-# 05:00 ET, before the morning digest. System units (passwordless sudo, like the runner's service).
+# 05:00 ET, before the morning digest. System units (passwordless sudo, like the runner's service);
+# install -m because in_vm's umask 077 would leave them 0600.
 install_ingest_timer() {
   local unit=teky-harness-ingest
-  sudo tee /etc/systemd/system/$unit.service >/dev/null <<EOF
+  sudo install -m 0644 /dev/stdin /etc/systemd/system/$unit.service <<EOF
 [Unit]
 Description=Read new jobs into teky_practice
 After=network-online.target docker.service
@@ -199,7 +200,7 @@ User=$(id -un)
 WorkingDirectory=$HOME/$checkout
 ExecStart=$HOME/$checkout/scripts/harness.sh ingest
 EOF
-  sudo tee /etc/systemd/system/$unit.timer >/dev/null <<EOF
+  sudo install -m 0644 /dev/stdin /etc/systemd/system/$unit.timer <<EOF
 [Unit]
 Description=Daily read of new jobs into teky_practice
 
