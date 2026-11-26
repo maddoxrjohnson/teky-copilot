@@ -985,6 +985,123 @@ def test_a_county_is_never_inferred_from_the_address(
     assert answer(country, profile, master).value == "United States of America"
 
 
+def with_bank(profile: Profile, *entries: BankAnswer) -> Profile:
+    return profile.model_copy(update={"answer_bank": list(entries)})
+
+
+@pytest.mark.parametrize(
+    "county",
+    [
+        field("County"),
+        field("County of residence"),
+        field("In which county do you currently reside?"),
+        field("What county do you live in?"),
+        field("County of residence (as listed on your ID)"),
+        field("County (current home address)"),
+        field("County", "combobox", ["A County", "B County"]),
+        field("Select your county"),
+        field("County/Parish"),
+        field("Mailing address county"),
+    ],
+)
+async def test_a_saved_county_fills_a_residence_question(
+    profile: Profile, master: MasterResume, county: FormField
+) -> None:
+    saved = with_bank(profile, BankAnswer(patterns=["County"], answer="A County"))
+    sheet = await map_answers([county], saved, master=master, llm=FakeLLM())
+    assert [(a.value, a.source) for a in sheet.answers] == [("A County", "answer_bank")]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Which county would you prefer to work in?",
+        "Preferred County",
+        "Which county is the office located in?",
+        "County where you would like to work",
+        "City/County",
+        # Another time or another person's home.
+        "Previous county of residence",
+        "Prior county of residence",
+        "Spouse's county of residence",
+        "Emergency contact county of residence",
+        "County of residence of your reference",
+        "County of residence after relocation",
+        "If relocating, which county will you live in?",
+        "Which county do you plan to live in?",
+        "What county will you be residing in?",
+    ],
+)
+async def test_a_preferred_county_question_stops_even_with_his_saved_county(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    saved = with_bank(profile, BankAnswer(patterns=["County"], answer="A County"))
+    llm = FakeLLM()
+    sheet = await map_answers([field(label)], saved, master=master, llm=llm)
+    assert llm.calls == []
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert "county" in missing.reason
+    assert "where you live" not in missing.reason
+
+
+async def test_his_answer_to_one_exact_county_wording_fills_it_again(
+    profile: Profile, master: MasterResume
+) -> None:
+    asked = "Which county would you prefer to work in?"
+    saved = with_bank(profile, BankAnswer(patterns=[asked], answer="B County", strict=True))
+    sheet = await map_answers([field(asked)], saved, master=master, llm=FakeLLM())
+    assert [(a.value, a.source) for a in sheet.answers] == [("B County", "answer_bank")]
+    other = field("Which county would you prefer to live in?")
+    sheet = await map_answers([other], saved, master=master, llm=FakeLLM())
+    assert sheet.answers == []
+
+
+async def test_a_saved_preferred_county_never_fills_a_residence_question(
+    profile: Profile, master: MasterResume
+) -> None:
+    saved = with_bank(profile, BankAnswer(patterns=["Preferred county"], answer="B County"))
+    sheet = await map_answers([field("County")], saved, master=master, llm=FakeLLM())
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert "county" in missing.reason
+
+
+async def test_a_saved_country_answer_never_fills_county(
+    profile: Profile, master: MasterResume
+) -> None:
+    # "country" scores 92 against "county" in the fuzzy match.
+    for saved_label, asked in (
+        ("Country", "County"),
+        ("Country of residence", "County of residence"),
+    ):
+        saved = with_bank(profile, BankAnswer(patterns=[saved_label], answer="United States"))
+        sheet = await map_answers([field(asked)], saved, master=master)
+        assert sheet.answers == []
+        [missing] = sheet.unanswered
+        assert "county" in missing.reason
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "In which county do you currently reside?",
+        "What county do you live in?",
+        "County of residence (as listed on your ID)",
+        "Select your county",
+        "County/Parish",
+    ],
+)
+async def test_a_long_county_question_stops_before_the_model(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    llm = FakeLLM()
+    sheet = await map_answers([field(label)], profile, master=master, llm=llm)
+    assert llm.calls == []
+    [missing] = sheet.unanswered
+    assert "county" in missing.reason
+
+
 def test_questions_that_only_mention_a_county_are_not_the_county_field(
     profile: Profile, master: MasterResume
 ) -> None:
@@ -993,9 +1110,20 @@ def test_questions_that_only_mention_a_county_are_not_the_county_field(
         field("Can you work onsite in Fairview County?", "select", onsite),
         field("Can you work onsite in Fairview County?", "select", ["Yes", "No"]),
         field("State/County"),
+        field("Desired salary for this Fairview County role"),
+        field("Willing to relocate to Fairview County?"),
+        field("How did you hear about this Fairview County position?"),
+        field("Fairview County employee ID (if applicable)"),
     ):
         result = deterministic_answer(asks, profile, master=master)
         assert not (isinstance(result, Unanswered) and "county" in result.reason), result
+    salary = field("Desired salary for this Fairview County role")
+    assert (
+        answer(salary, profile, master).value
+        == answer(field("Desired salary"), profile, master).value
+    )
+    relocate = field("Willing to relocate to Fairview County?")
+    assert answer(relocate, profile, master).value == "Yes"
     both = field("Country/County", "combobox", ["United States of America"])
     assert answer(both, profile, master).value == "United States of America"
 
@@ -1941,3 +2069,30 @@ def test_an_own_site_row_that_opens_a_list_is_followed_to_the_row_naming_the_sam
     parent: str, choices: list[str], picked: str | None
 ) -> None:
     assert own_site_choice(parent, choices) == picked
+
+
+WHERE_YOU_LIVE = [
+    "Please provide the county you live in",
+    "The county in which you reside",
+    "Please list the county where you reside",
+]
+
+
+@pytest.mark.parametrize("label", WHERE_YOU_LIVE)
+async def test_a_where_you_live_county_wording_takes_the_county_rule(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    llm = FakeLLM()
+    sheet = await map_answers([field(label)], profile, master=master, llm=llm)
+    assert llm.calls == []
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.reason == "the profile has no county"
+    saved = with_bank(profile, BankAnswer(patterns=["County"], answer="A County"))
+    sheet = await map_answers([field(label)], saved, master=master, llm=llm)
+    assert llm.calls == []
+    assert [(a.value, a.source) for a in sheet.answers] == [("A County", "answer_bank")]
+    preferred = with_bank(profile, BankAnswer(patterns=["Preferred county"], answer="B County"))
+    sheet = await map_answers([field(label)], preferred, master=master, llm=llm)
+    assert llm.calls == []
+    assert sheet.answers == []

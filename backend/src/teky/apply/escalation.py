@@ -5,9 +5,10 @@ from enum import StrEnum
 from playwright.async_api import Page
 
 from teky.apply.answers.llm import is_essay
+from teky.apply.answers.rules import asks_county
 from teky.apply.form import PAGE_CHROME_JS, FormField
 from teky.apply.profile import Schema
-from teky.apply.sheet import Answer, AnswerSheet
+from teky.apply.sheet import Answer, AnswerSheet, is_placeholder
 
 
 class Reason(StrEnum):
@@ -131,7 +132,7 @@ def decide(
     for field in fields:
         answer = sheet.answer_for(field.key)
         if answer is None:
-            if field.required:
+            if field.required or _county_on_page(field):
                 reasons.append(
                     Escalation(
                         reason=Reason.REQUIRED_UNANSWERED,
@@ -152,6 +153,14 @@ def decide(
     for key, error in (failed_uploads or {}).items():
         reasons.append(Escalation(reason=Reason.UPLOAD_FAILED, detail=error, field_key=key))
     return Verdict(reasons=reasons)
+
+
+def _county_on_page(field: FormField) -> bool:
+    # Whatever a county box already holds (a site's or an earlier draft's guess) is not his
+    # answer. When his saved county applies, Teky fills it and this is never reached.
+    value = field.current_value
+    values = [value] if isinstance(value, str) else value or []
+    return asks_county(field) and any(not is_placeholder(v) for v in values)
 
 
 # Below this the model itself doubts its draft, so it stops even when drafts are filled.

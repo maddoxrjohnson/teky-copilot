@@ -1,7 +1,9 @@
+import pytest
+
 from teky.apply.answers import map_answers
 from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
-from teky.apply.profile import Profile
+from teky.apply.profile import BankAnswer, Profile
 from teky.apply.sheet import Answer, AnswerSheet, Unanswered
 from teky.llm.fake import FakeLLM
 from teky.resume.models import MasterResume
@@ -124,18 +126,56 @@ async def test_an_optional_county_does_not_stop_the_form(
     profile: Profile, master: MasterResume
 ) -> None:
     # Workday fills County itself; Teky must not guess one, and the empty answer must not stop it.
-    optional = FormField(
-        key="#county", label="County", kind="text", current_value="A County", section="Address"
-    )
+    optional = FormField(key="#county", label="County", kind="text", section="Address")
     llm = FakeLLM()
     sheet = await map_answers([optional], profile, master=master, llm=llm)
     assert llm.calls == []
     assert sheet.answer_for(optional.key) is None
     assert decide([optional], sheet, min_confidence=0.8).reasons == []
 
-    required = optional.model_copy(update={"required": True})
-    sheet = await map_answers([required], profile, master=master, llm=llm)
-    verdict = decide([required], sheet, min_confidence=0.8)
+
+@pytest.mark.parametrize("required", [True, False])
+async def test_a_county_already_on_the_page_stops_unless_it_is_his_saved_answer(
+    profile: Profile, master: MasterResume, required: bool
+) -> None:
+    base = FormField(
+        key="#county", label="County", kind="text", required=required, section="Address"
+    )
+    stop = [(Reason.REQUIRED_UNANSWERED, "County: the profile has no county")]
+    saved = profile.model_copy(
+        update={"answer_bank": [BankAnswer(patterns=["County"], answer="A County")]}
+    )
+    for on_page in ("A County", ["A County"]):
+        county = base.model_copy(update={"current_value": on_page})
+        sheet = await map_answers([county], profile, master=master)
+        verdict = decide([county], sheet, min_confidence=0.8)
+        assert [(r.reason, r.detail) for r in verdict.reasons] == stop
+        sheet = await map_answers([county], saved, master=master)
+        assert sheet.answer_for(county.key) is not None
+        assert decide([county], sheet, min_confidence=0.8).reasons == []
+    for empty in (None, "", "Select One"):
+        county = base.model_copy(update={"current_value": empty})
+        sheet = await map_answers([county], profile, master=master)
+        verdict = decide([county], sheet, min_confidence=0.8)
+        assert [(r.reason, r.detail) for r in verdict.reasons] == (stop if required else [])
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Please provide the county you live in",
+        "The county in which you reside",
+        "Please list the county where you reside",
+    ],
+)
+async def test_a_county_on_the_page_under_a_where_you_live_wording_stops(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    county = FormField(
+        key="#county", label=label, kind="text", current_value="A County", section="Address"
+    )
+    sheet = await map_answers([county], profile, master=master)
+    verdict = decide([county], sheet, min_confidence=0.8)
     assert [(r.reason, r.detail) for r in verdict.reasons] == [
-        (Reason.REQUIRED_UNANSWERED, "County: the profile has no county")
+        (Reason.REQUIRED_UNANSWERED, f"{label}: the profile has no county")
     ]

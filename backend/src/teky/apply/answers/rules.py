@@ -3,6 +3,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date
 
+from teky.apply.answers.bank import bank_answer
 from teky.apply.answers.eeo import _eeo_answer
 from teky.apply.answers.experience import years_answer
 from teky.apply.answers.facts import (
@@ -159,12 +160,6 @@ RULES: tuple[_Rule, ...] = (
         _profile(lambda p: p.address.zip, "zip code"),
         short=True,
     ),
-    _Rule(
-        ("county", "county of residence", "home county", "county name"),
-        _none("county"),
-        choices=True,
-        exact=True,
-    ),
     _Rule(("country", "country of residence"), _country, choices=True),
     _Rule(
         ("graduation", "grad date", "graduation date", "expected graduation"),
@@ -222,6 +217,148 @@ def _rules_for(field: FormField) -> Iterator[_Rule]:
             yield rule
 
 
+_AUXILIARIES = ("can", "do", "does", "are", "is", "will", "would", "have", "has", "did", "were")
+_COUNTY_PLAIN = (
+    "county",
+    "county name",
+    "county of residence",
+    "home county",
+    "residence county",
+    "your county",
+    "select your county",
+    "county parish",
+)
+_RESIDENCE_CUES = (
+    "live",
+    "lives",
+    "living",
+    "reside",
+    "resides",
+    "residing",
+    "residence",
+    "residential",
+    "home address",
+    "home county",
+    "current address",
+    "mailing address",
+)
+_JOB_WORDS = (
+    "job",
+    "position",
+    "role",
+    "office",
+    "work",
+    "working",
+    "prefer",
+    "preferred",
+    "preference",
+    "willing",
+    "relocate",
+    "assigned",
+    "location",
+    "located",
+)
+# Another time or another person's home: his saved county is where he lives now.
+_OTHER_RESIDENCE = (
+    "previous",
+    "prior",
+    "former",
+    "past",
+    "last",
+    "will",
+    "plan",
+    "planning",
+    "intend",
+    "after",
+    "future",
+    "relocating",
+    "relocation",
+    "moving",
+    "move",
+    "spouse",
+    "partner",
+    "parent",
+    "guardian",
+    "emergency",
+    "contact",
+    "reference",
+    "relative",
+)
+# The word right before "county" when the label asks for one: "which county", "your county".
+_COUNTY_ASKERS = (
+    "which",
+    "what",
+    "your",
+    "select",
+    "choose",
+    "enter",
+    "address",
+    "home",
+    "residence",
+    "current",
+)
+
+
+def asks_county(field: FormField) -> bool:
+    """A question that asks for a county, however long. Not one that only mentions a county
+    ("Desired salary for this Fairview County role") or a combined "State/County" box."""
+    label = norm(field.label)
+    words = label.split()
+    if "county" not in words or _yes_or_no(field) or words[0] in _AUXILIARIES:
+        return False
+    if len(words) <= 4 and _has(label, ("state", "country", "province")):
+        return False
+    at = words.index("county")
+    return (
+        lives_in_county(field)
+        or at == 0
+        or _has(label, ("county of", "county name"))
+        or words[at - 1] in _COUNTY_ASKERS
+        or (words[-1] == "county" and len(words) <= 4)
+    )
+
+
+def lives_in_county(field: FormField) -> bool:
+    """Asks for the county he lives in now, so his saved county can answer it. A county for the
+    job, the office, a preference, another time or another person is a different question."""
+    label = norm(field.label)
+    if "county" not in label.split():
+        return False
+    if label in _COUNTY_PLAIN:
+        return True
+    return (
+        _has(label, _RESIDENCE_CUES)
+        and not _has(label, _JOB_WORDS)
+        and not _has(label, _OTHER_RESIDENCE)
+    )
+
+
+def _county_answer(
+    field: FormField, profile: Profile, job: JobContext | None
+) -> Answer | Unanswered:
+    company = job.company if job else None
+    if not lives_in_county(field):
+        # His answer to this exact wording, remembered in review, still applies.
+        strict = [e for e in profile.answer_bank if e.strict]
+        return bank_answer(field, strict, company) or Unanswered(
+            field_key=field.key, reason="which county this asks for is yours to answer"
+        )
+    # Only entries saved for his own county: the fuzzy match would let a saved "Country" or
+    # "Preferred county" fill it.
+    saved = []
+    for entry in profile.answer_bank:
+        own = [p for p in entry.patterns if lives_in_county(field.model_copy(update={"label": p}))]
+        if own:
+            saved.append(entry.model_copy(update={"patterns": own}))
+    # A long wording is too far from a short saved "County" for the match, but is the same
+    # question. An entry remembered from one exact wording still answers only that.
+    plain = field.model_copy(update={"label": "County"})
+    found = bank_answer(field, saved, company) or bank_answer(
+        plain, [e for e in saved if not e.strict], company
+    )
+    return found or Unanswered(field_key=field.key, reason="the profile has no county")
+
+
 def deterministic_answer(
     field: FormField,
     profile: Profile,
@@ -234,8 +371,10 @@ def deterministic_answer(
     if (entry := entry_answer(field, profile, master)) is not None:
         return entry
     company = job.company if job else None
-    if known := _eeo_answer(field, profile) or years_answer(
-        field, master, profile.answer_bank, company
+    if known := (
+        _eeo_answer(field, profile)
+        or years_answer(field, master, profile.answer_bank, company)
+        or (_county_answer(field, profile, job) if asks_county(field) else None)
     ):
         return known
     ctx = _Context(
