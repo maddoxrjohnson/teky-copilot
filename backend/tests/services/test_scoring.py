@@ -484,6 +484,10 @@ def test_the_profile_dates_the_degree_when_the_resume_lists_no_school(
 
     assert described.startswith(NINE_YEARS) is experienced
     assert ("years of experience" in described) is experienced
+    if graduation is None:
+        assert f"{school.school} (" not in described
+    else:
+        assert f"{school.degree}, {school.school} ({graduation:%B %Y})" in described
 
 
 def test_the_profile_graduation_names_the_school_when_the_resume_lists_none() -> None:
@@ -805,13 +809,20 @@ async def test_an_enrollment_requirement_is_a_date_clash_once_they_have_graduate
     assert note in fit.red_flags
 
 
-async def test_a_candidate_with_no_school_is_never_an_enrollment_clash() -> None:
+async def test_no_school_spares_enrollment_only_without_years_of_experience() -> None:
+    candidate = describe_candidate(_morgan(education=[]), today=TODAY)
+    assert "years of experience" in candidate
     llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
     await score_fit(
-        llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="X"
+        llm, "fast", prefs=PREFS, candidate=candidate, job=job(description="Java."), company="X"
     )
 
-    assert "If CANDIDATE lists no school" in llm.calls[0].system
+    system = llm.calls[0].system
+    assert "If CANDIDATE lists no school and gives no years of experience" in system
+    sentence = system.split("If CANDIDATE lists no school")[1][:300]
+    assert "enrolled" in sentence
+    assert "return to school after the term" in sentence
+    assert "lists no school but gives years of experience, they have finished school" in system
 
 
 async def test_the_scoring_prompt_states_today_by_default() -> None:

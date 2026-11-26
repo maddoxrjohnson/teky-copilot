@@ -48,9 +48,11 @@ enrolled in school, or to return to school after the term, is not a clash by its
 they are still in school (a school in CANDIDATE that they finish this month or later). Once they \
 have finished every school, a posting that requires current enrollment, or a return to school \
 after the term, rules them out: that is a clash (date_clash_note e.g. "requires current \
-enrollment; graduated June 2021"). If CANDIDATE lists no school, an enrollment requirement is \
-never a clash. Otherwise set date_clash false and leave date_clash_note empty. Judge both only \
-from the posting. The date in brackets after each school in CANDIDATE is when they finish (or \
+enrollment; graduated June 2021"). If CANDIDATE lists no school and gives no years of \
+experience, a requirement to be enrolled, or to return to school after the term, is never a \
+clash; if it lists no school but gives years of experience, they have finished school. \
+Otherwise set date_clash false and leave date_clash_note empty. Judge both only from the \
+posting. The date in brackets after each school in CANDIDATE is when they finish (or \
 finished) it. Today is {today}.
 
 How to read the candidate:
