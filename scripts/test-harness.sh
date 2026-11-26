@@ -49,7 +49,13 @@ cat >"$tmp/bin/pgrep" <<'EOF'
 #!/usr/bin/env bash
 [[ -e $STUB_CI_BUSY ]]
 EOF
-chmod +x "$tmp/bin/uv" "$tmp/bin/pgrep"
+# Says when harness.sh has read the holder line, for the stale-line case below.
+cat >"$tmp/bin/cut" <<'EOF'
+#!/usr/bin/env bash
+/usr/bin/cut "$@"
+if [[ -n ${STUB_CUT_SIGNAL:-} ]]; then touch "$STUB_CUT_SIGNAL"; fi
+EOF
+chmod +x "$tmp/bin/uv" "$tmp/bin/pgrep" "$tmp/bin/cut"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -211,6 +217,7 @@ STUB_PULL_EXIT=4 run --n 1
 grep -q '^teky harness sync --push' "$STUB_LOG" || fail "no push after a conflict"
 
 echo "a second run at the same time is refused"
+# This holder never writes its line, so the refusal also covers the 2 s empty-line grace running out.
 (
   flock -n 5
   run --n 1
@@ -265,6 +272,65 @@ touch "$tmp/release"
 wait "$ingester" || fail "ingest exit $?"
 wait "$harness" || fail "harness exit $?"
 grep -q '^app 1 end' "$STUB_LOG" || fail "the run never went after the ingest ended"
+
+echo "a run waiting on the ingest is refused once another run takes the lock"
+rm -f "$STUB_LOG" "$STUB_LOG.runs" "$tmp/held" "$tmp/swap" "$tmp/release"
+(flock -n 5 && echo "ingest pid x" >&5 && touch "$tmp/held" && until [[ -e $tmp/swap ]]; do sleep 0.05; done &&
+  echo "run pid y" >"$tmp/locks/harness.lock" && until [[ -e $tmp/release ]]; do sleep 0.05; done) 5>"$tmp/locks/harness.lock" &
+holder=$!
+for _ in $(seq 100); do [[ -e $tmp/held ]] && break; sleep 0.05; done
+[[ -e $tmp/held ]] || fail "the fake holder never took the lock"
+TEKY_HARNESS_RUN_WAIT_S=30 "$h/scripts/harness.sh" run --n 1 >"$tmp/out" 2>&1 &
+harness=$!
+wait_for_out "waiting for the daily ingest"
+touch "$tmp/swap"
+for _ in $(seq 100); do kill -0 "$harness" 2>/dev/null || break; sleep 0.05; done
+if kill -0 "$harness" 2>/dev/null; then
+  kill "$harness"
+  touch "$tmp/release"
+  wait "$holder"
+  fail "kept waiting after another run took the lock"
+fi
+status=0
+wait "$harness" || status=$?
+((status == 1)) || fail "exit $status, expected 1"
+grep -q "another harness run" "$tmp/out" || fail "no refusal note"
+grep -q '^teky practice run' "$STUB_LOG" 2>/dev/null && fail "ran while another run held the lock"
+touch "$tmp/release"
+wait "$holder"
+rm -f "$tmp/swap" "$tmp/release"
+
+echo "a run checking in before the holder writes its line waits instead of refusing"
+rm -f "$STUB_LOG" "$STUB_LOG.runs" "$tmp/held" "$tmp/release"
+(flock -n 5 && touch "$tmp/held" && sleep 0.5 && echo "ingest pid x" >&5 && until [[ -e $tmp/release ]]; do sleep 0.05; done) 5>"$tmp/locks/harness.lock" &
+holder=$!
+for _ in $(seq 100); do [[ -e $tmp/held ]] && break; sleep 0.05; done
+[[ -e $tmp/held ]] || fail "the fake holder never took the lock"
+TEKY_HARNESS_RUN_WAIT_S=5 "$h/scripts/harness.sh" run --n 1 >"$tmp/out" 2>&1 &
+harness=$!
+wait_for_out "waiting for the daily ingest"
+touch "$tmp/release"
+wait "$holder"
+wait "$harness" || fail "harness exit $?"
+grep -q '^app 1 end' "$STUB_LOG" || fail "the run never went after the ingest ended"
+rm -f "$tmp/release"
+
+echo "a run checking in before a new ingest overwrites the last run's line waits instead of refusing"
+rm -f "$STUB_LOG" "$STUB_LOG.runs" "$tmp/held" "$tmp/read" "$tmp/release"
+echo "run pid 1 since 09:00:00" >"$tmp/locks/harness.lock"
+(flock -n 5 && touch "$tmp/held" && until [[ -e $tmp/read ]]; do sleep 0.01; done &&
+  echo "ingest pid x" >"$tmp/locks/harness.lock" && until [[ -e $tmp/release ]]; do sleep 0.05; done) 5<>"$tmp/locks/harness.lock" &
+holder=$!
+for _ in $(seq 100); do [[ -e $tmp/held ]] && break; sleep 0.05; done
+[[ -e $tmp/held ]] || fail "the fake holder never took the lock"
+STUB_CUT_SIGNAL=$tmp/read TEKY_HARNESS_RUN_WAIT_S=5 "$h/scripts/harness.sh" run --n 1 >"$tmp/out" 2>&1 &
+harness=$!
+wait_for_out "waiting for the daily ingest"
+touch "$tmp/release"
+wait "$holder"
+wait "$harness" || fail "harness exit $?"
+grep -q '^app 1 end' "$STUB_LOG" || fail "the run never went after the ingest ended"
+rm -f "$tmp/read" "$tmp/release"
 
 echo "an ingest run fast-forwards, migrates and only ingests, holding the VM lock"
 echo newest >>"$work/backend/a.txt"

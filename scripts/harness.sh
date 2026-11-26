@@ -18,8 +18,8 @@ if the sync found an account conflict.
 
 `ingest` only reads new jobs into teky_practice (what the VM's daily timer runs): it waits for a
 running harness run instead of refusing, then fast-forwards, migrates and ingests under the VM lock.
-A run started while an ingest is going waits for it, and if another run gets the lock first it
-queues behind that one too; a run started during another run is refused.
+A run started while an ingest is going waits for it, but gives up if another run gets the lock
+first; a run started during another run is refused.
 
   TEKY_HARNESS_INGEST_WAIT_S  longest an ingest waits for a harness run (default 7200)
   TEKY_HARNESS_RUN_WAIT_S     longest a run waits for the daily ingest (default 3600)
@@ -70,11 +70,35 @@ if [[ -z ${TEKY_HARNESS_REEXEC:-} ]]; then
     }
   else
     # A run started while the daily ingest is going waits for that short job; another run is refused.
+    # It re-reads the holder between short waits so it gives up if another run takes the lock first.
     flock -n 7 || {
-      [[ $(cut -d' ' -f1 "$hlock") == ingest ]] &&
-        echo "harness: waiting for the daily ingest to finish" &&
-        flock -w "${TEKY_HARNESS_RUN_WAIT_S:-3600}" 7 ||
-        { echo "harness: another harness run is going" >&2; exit 1; }
+      now_ms() { local t=${EPOCHREALTIME/[.,]/}; echo $((t / 1000)); }
+      wait_ms=$(awk -v s="${TEKY_HARNESS_RUN_WAIT_S:-3600}" 'BEGIN { printf "%d", s * 1000 }')
+      deadline=$(($(now_ms) + wait_ms))
+      announced= empty_deadline= rechecked=
+      while :; do
+        holder=$(cut -d' ' -f1 "$hlock")
+        now=$(now_ms)
+        if [[ $holder == ingest ]]; then
+          empty_deadline=
+          [[ -n $announced ]] || { echo "harness: waiting for the daily ingest to finish"; announced=1; }
+          step=1000
+        elif [[ -z $holder ]]; then
+          # A new holder truncates the file before it writes its line.
+          [[ -n $empty_deadline ]] || empty_deadline=$((now + 2000))
+          ((now < empty_deadline)) || { echo "harness: another harness run is going" >&2; exit 1; }
+          step=100
+        else
+          # The last holder's line stays until a new holder, maybe an ingest, writes its own.
+          [[ -n $rechecked ]] || { rechecked=1; flock -w 0.1 7 && break; continue; }
+          echo "harness: another harness run is going" >&2
+          exit 1
+        fi
+        remaining=$((deadline - now))
+        ((remaining > 0)) || { echo "harness: another harness run is going" >&2; exit 1; }
+        ((step <= remaining)) || step=$remaining
+        flock -w "$(printf '%d.%03d' $((step / 1000)) $((step % 1000)))" 7 && break
+      done
     }
   fi
   # Truncating is safe: flock locks the inode, not what's in it.
