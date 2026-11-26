@@ -8,7 +8,7 @@ from datetime import date
 
 from teky.apply.answers.bank import bank_answer
 from teky.apply.answers.remember import remembered
-from teky.apply.entries import month_of
+from teky.apply.entries import month_index, month_of, months_held
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer
 from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, Answer, Unanswered, is_placeholder, norm
@@ -78,8 +78,7 @@ def experience_months(master: MasterResume | None, today: date) -> int | str:
     The reason it can't say, when it can't."""
     if master is None or not master.experience:
         return "the resume lists no experience"
-    this_month = (today.year, today.month)
-    worked: set[tuple[int, int]] = set()
+    worked: set[int] = set()
     for entry in master.experience:
         start = month_of(entry.start)
         if start is None:
@@ -89,10 +88,7 @@ def experience_months(master: MasterResume | None, today: date) -> int | str:
             return f"a resume date can't be read: {entry.end!r}"
         if end < start:
             return f"a resume entry ends before it starts: {entry.start!r} to {entry.end!r}"
-        year, month = start.year, start.month
-        while (year, month) <= min((end.year, end.month), this_month):
-            worked.add((year, month))
-            year, month = (year, month + 1) if month < 12 else (year + 1, 1)
+        worked.update(months_held(month_index(start), month_index(end), month_index(today)))
     return len(worked)
 
 

@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime
 
 from pydantic import BaseModel, Field
 
+from teky.apply.entries import months_held
 from teky.apply.profile import Profile
 from teky.ats.resolver import countries, location_agreement
 from teky.db.models import Job
@@ -273,11 +274,12 @@ def _experience(master: MasterResume, profile: Profile | None, today: date) -> s
     since: set[int] = set()
     counted: set[int] = set()
     for start, end, _ in jobs:
+        held = months_held(start, end, this_month)
         last = min(end, this_month)
-        since.update(month for month in range(start, last + 1) if month > graduated)
+        since.update(month for month in held if month > graduated)
         # A job held wholly while at a school is part of studying there.
         if not any(began <= start and last <= finished for began, finished in schools):
-            counted.update(range(start, last + 1))
+            counted.update(held)
     if len(since) < EXPERIENCED_MONTHS:
         return None
     # The job held latest, so a current job comes before a short one that started after it.

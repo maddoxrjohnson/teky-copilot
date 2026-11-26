@@ -83,6 +83,15 @@ def month_of(text: str | None, *, last: bool = False) -> date | None:
     return date(int(year), _MONTHS.index(name.lower()[:3]) + 1, 1)
 
 
+def month_index(d: date) -> int:
+    return d.year * 12 + d.month
+
+
+def months_held(start: int, end: int, until: int) -> range:
+    """The months from start to end, both counted, stopping at until."""
+    return range(start, min(end, until) + 1)
+
+
 def jobs(profile: Profile, master: MasterResume | None) -> list[Job]:
     """One per stretch of work: the profile's work history where it splits a job, else each job
     on the resume with the dates it shows."""

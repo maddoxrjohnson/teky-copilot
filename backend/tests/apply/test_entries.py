@@ -2,7 +2,15 @@ import json
 from datetime import date
 
 from teky.apply.answers import deterministic_answer
-from teky.apply.entries import entry_answer, entry_of, jobs, schools, wanted
+from teky.apply.entries import (
+    entry_answer,
+    entry_of,
+    jobs,
+    month_index,
+    months_held,
+    schools,
+    wanted,
+)
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import Language, Profile, WorkPeriod
 from teky.apply.sheet import Answer, Unanswered
@@ -312,3 +320,12 @@ def test_a_skills_dropdown_with_matching_options_still_gets_skills(
     options = ["Python", "Go", "Rust"]
     dropdown = field("Skills", "Application", "combobox", options)
     assert isinstance(entry_answer(dropdown, profile, master), Answer)
+
+
+def test_months_held_counts_inclusive_months_up_to_until() -> None:
+    start = month_index(date(2026, 9, 1))
+    held = list(months_held(start, month_index(date(2027, 5, 1)), month_index(date(2026, 11, 25))))
+    assert len(held) == 3
+    assert held[0] == start
+    assert not months_held(10, 5, 20)
+    assert not months_held(30, 40, 20)
