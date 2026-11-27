@@ -270,8 +270,8 @@ async def _refill_and_submit(  # noqa: PLR0912
     *,
     run: _Run,
 ) -> SubmitOutcome:
-    # Set once the dry run or refill screenshot is taken: a window that then fails to close
-    # must not throw that result away.
+    # Set once the dry run, refill or confirmed-submit screenshot is taken: a window that then
+    # fails to close must not throw that result away.
     kept = False
     try:
         async with run.open_workspace(application_id) as workspace:
@@ -310,6 +310,7 @@ async def _refill_and_submit(  # noqa: PLR0912
                     shot = await workspace.screenshot(
                         "submitted" if result.confirmed else "after-submit"
                     )
+                    kept = result.confirmed
 
     except Exception as exc:
         if private_redirect_in(exc):

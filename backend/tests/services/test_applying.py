@@ -1199,6 +1199,37 @@ async def test_a_failure_closing_the_window_after_the_dry_run_keeps_the_dry_run(
     assert "dry_run" in [e.kind for e in await events_for(harness.db, app.id)]
 
 
+async def test_a_close_failure_after_a_confirmed_submit_stays_submitted(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    harness.browser.fail_close = RuntimeError("trace not saved")
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.SUBMITTED
+
+    assert app.status is ApplicationStatus.SUBMITTED
+    assert app.submitted_at is not None
+    assert app.failure_reason is None
+    assert "submitted" in await harness.event_kinds(app)
+    assert (await harness.form(app)).confirmation_text == "Thanks for applying!"
+
+
+async def test_a_close_failure_after_an_unconfirmed_click_goes_to_a_human(
+    harness: Harness,
+) -> None:
+    harness.adapter.result = SubmitResult(confirmed=False, url=FORM_URL)
+    app = await harness.ready()
+    harness.browser.fail_close = RuntimeError("trace not saved")
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason is not None
+    assert app.failure_reason.startswith("submitting failed: RuntimeError: trace not saved")
+    assert "check whether it went through" in app.failure_reason
+    assert "submitted" not in await harness.event_kinds(app)
+
+
 def _hidden_by_a_close_failure() -> RuntimeError:
     try:
         try:
