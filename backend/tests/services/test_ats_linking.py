@@ -410,8 +410,8 @@ async def test_plan_searches_keeps_the_full_busiest_ranking_past_the_search_limi
                 *unlinked_jobs("Two Co", 2),
             ]
         )
-    unkeyed = settings.model_copy(update={"ats_web_searches_per_run": 0})
-    linker = AtsLinker(committed, http=http, settings=unkeyed)
+    no_searches = settings.model_copy(update={"ats_web_searches_per_run": 0})
+    linker = AtsLinker(committed, http=http, settings=no_searches)
     ids = {
         name: (await loaded(committed, name))[0].company_id
         for name in ("One Co", "Three Co", "Two Co")
@@ -421,6 +421,7 @@ async def test_plan_searches_keeps_the_full_busiest_ranking_past_the_search_limi
 
     assert linker.busiest == [ids["Three Co"], ids["Two Co"], ids["One Co"]]
     assert linker.search_first == []
+    assert not respx_mock.calls
 
 
 async def test_a_search_kept_for_others_goes_to_the_next_company_once_they_have_had_theirs(
