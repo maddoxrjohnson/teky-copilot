@@ -435,7 +435,7 @@ def deterministic_answer(
     company = job.company if job else None
     if known := (
         _eeo_answer(field, profile)
-        or years_answer(field, master, profile.answer_bank, company)
+        or years_answer(field, master, profile.work_history, profile.answer_bank, company)
         or (_county_answer(field, profile, job) if asks_county(field) else None)
     ):
         return known

@@ -18,7 +18,7 @@ from teky.apply.answers.experience import experience_months
 from teky.apply.answers.source import own_site_choice
 from teky.apply.entries import major_aliases
 from teky.apply.form import FieldKind, FormField
-from teky.apply.profile import EEO, BankAnswer, Clearance, Profile, SalaryRange
+from teky.apply.profile import EEO, BankAnswer, Clearance, Profile, SalaryRange, WorkPeriod
 from teky.apply.sheet import (
     Answer,
     Documents,
@@ -1203,6 +1203,10 @@ def worked(*spans: tuple[str, str]) -> list[Experience]:
     ]
 
 
+def terms(*periods: tuple[str, date, date | None]) -> list[WorkPeriod]:
+    return [WorkPeriod(entry=entry, start=start, end=end) for entry, start, end in periods]
+
+
 def years_field(options: list[str] | None = None, kind: FieldKind = "combobox") -> FormField:
     return field(YEARS_LABEL, kind, YEARS_OPTIONS if options is None else options)
 
@@ -1231,12 +1235,118 @@ def test_years_of_experience_counts_a_current_job_up_to_today(master: MasterResu
     assert experience_months(current, date(2026, 11, 25)) == 6
 
 
-def test_years_of_experience_stops_at_a_year_or_more(
+def test_years_of_experience_stops_when_no_option_covers_the_months(
     profile: Profile, master: MasterResume
 ) -> None:
-    result = deterministic_answer(years_field(), profile, master=master)
+    fifteen = master.model_copy(update={"experience": worked(("Jan 2025", "Mar 2026"))})
+    result = deterministic_answer(years_field(), profile, master=fifteen)
     assert isinstance(result, Unanswered), result
     assert "months" in result.reason
+
+
+def test_years_of_experience_counts_work_history_terms_not_the_gap(
+    master: MasterResume,
+) -> None:
+    # The text dates hold a month with no year, which month_of would read as Aug 2025.
+    split = master.model_copy(update={"experience": worked(("May - Aug 2025, May", "Sep 2026"))})
+    history = terms(
+        ("job0", date(2025, 5, 1), date(2025, 8, 1)), ("job0", date(2026, 5, 1), date(2026, 9, 1))
+    )
+    assert experience_months(split, date(2026, 11, 25), history) == 9
+
+
+def test_years_of_experience_stops_on_a_date_list_without_work_history(
+    profile: Profile, master: MasterResume
+) -> None:
+    messy = master.model_copy(update={"experience": worked(("May - Aug 2025, May", "Sep 2026"))})
+    result = deterministic_answer(years_field(), profile, master=messy)
+    assert isinstance(result, Unanswered), result
+    assert "May - Aug 2025, May" in result.reason
+
+
+def test_years_of_experience_counts_a_current_work_history_term_up_to_today(
+    master: MasterResume,
+) -> None:
+    current = master.model_copy(update={"experience": worked(("2026", "Present"))})
+    history = terms(("job0", date(2026, 6, 1), None))
+    assert experience_months(current, date(2026, 11, 25), history) == 6
+
+
+def test_years_of_experience_over_a_year_picks_the_covering_range(
+    profile: Profile, master: MasterResume
+) -> None:
+    long = master.model_copy(update={"experience": worked(("Jan 2025", "Feb 2026"))})
+    asked = years_field(["Less than 1 year", "1-2 years", "3+ years"])
+    assert answer(asked, profile, long).value == "1-2 years"
+    assert answer(years_field(["0-1 year", "1+ years"]), profile, long).value == "1+ years"
+
+
+@pytest.mark.parametrize(
+    ("span", "options", "picked"),
+    [
+        (("Jan 2025", "Dec 2025"), ["0-1 year", "2-3 years"], "0-1 year"),
+        (("Jan 2025", "Dec 2025"), ["0-1 year", "1-2 years"], None),
+        (("Jan 2024", "Dec 2025"), ["1-2 years", "2-3 years"], None),
+        (("Jan 2024", "Dec 2025"), ["1-2 years", "3+ years"], "1-2 years"),
+        (("Jan 2025", "Jun 2026"), ["0-2 years", "1-3 years"], None),
+        (("Jan 2022", "Dec 2025"), ["2-3 years", "4+ years"], "4+ years"),
+        (("Jan 2022", "Nov 2025"), ["2-3 years", "4+ years"], None),
+        (("Jan 2022", "Dec 2025"), ["2-3 years", "More than 4 years"], None),
+        (("Jan 2022", "Dec 2025"), ["2-3 years", "4 or more years"], "4 or more years"),
+        (("Jan 2025", "Feb 2026"), YEARS_OPTIONS, None),
+        (("Jan 2025", "Feb 2026"), ["0-6 months", "13-24 months"], "13-24 months"),
+        (("Jan 2025", "Sep 2025"), ["0-6 months", "6-12 months"], "6-12 months"),
+        (("Jan 2025", "Feb 2026"), ["0-12 months", "13-14 months"], "13-14 months"),
+    ],
+)
+def test_years_of_experience_picks_only_a_single_clearly_covering_option(
+    profile: Profile,
+    master: MasterResume,
+    span: tuple[str, str],
+    options: list[str],
+    picked: str | None,
+) -> None:
+    resume = master.model_copy(update={"experience": worked(span)})
+    result = deterministic_answer(years_field(options), profile, master=resume)
+    if picked is None:
+        assert isinstance(result, Unanswered), result
+    else:
+        assert isinstance(result, Answer), result
+        assert result.value == picked
+
+
+FULL_TIME_PAID_LABELS = [
+    "How many years of full-time paid work experience do you have?",
+    "Years of paid experience",
+]
+
+
+@pytest.mark.parametrize("label", FULL_TIME_PAID_LABELS)
+def test_years_of_experience_full_time_paid_wording_stops_above_zero(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    resume = master.model_copy(update={"experience": worked(("Jan 2025", "Feb 2026"))})
+    options = ["0-1 year", "1+ years"]
+    result = deterministic_answer(field(label, "combobox", options), profile, master=resume)
+    assert isinstance(result, Unanswered), result
+    assert "full-time or paid" in result.reason
+    plain = deterministic_answer(years_field(options), profile, master=resume)
+    assert isinstance(plain, Answer), plain
+    assert plain.value == "1+ years"
+
+
+@pytest.mark.parametrize("label", FULL_TIME_PAID_LABELS)
+def test_years_of_experience_full_time_paid_wording_answers_from_zero(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    resume = master.model_copy(update={"experience": worked(("May 2025", "Aug 2025"))})
+    for options, picked in (
+        (YEARS_OPTIONS, "0-1 year"),
+        (["Less than 1 year", "1-2 years"], "Less than 1 year"),
+    ):
+        result = deterministic_answer(field(label, "combobox", options), profile, master=resume)
+        assert isinstance(result, Answer), result
+        assert result.value == picked
 
 
 def test_years_of_experience_stops_on_an_unreadable_date(
@@ -1252,7 +1362,7 @@ def test_years_of_experience_stops_on_an_unreadable_date(
     "asked",
     [
         field(YEARS_LABEL),
-        years_field(["0-6 months", "6-12 months"]),
+        years_field(["0-6 months", "10-12 months"]),
         years_field(["Less than 1 year", "0-2 years"]),
         years_field(["2-3 years", "4+ years"]),
     ],
@@ -1313,7 +1423,7 @@ async def test_years_of_experience_is_answered_without_the_model(
         (field(YEARS_LABEL), (("May 2025", "Aug 2025"),), "Less than 1 year"),
         (years_field(["Less than 1 year", "0-2 years"]), (("May 2025", "Aug 2025"),), "0-2 years"),
         (years_field(), (("Summer 2025", "Aug 2025"),), "0-1 year"),
-        (years_field(), (("Jan 2020", "Present"),), "4+ years"),
+        (years_field(), (("Jan 2025", "Mar 2026"),), "4+ years"),
     ],
 )
 async def test_a_remembered_answer_fills_a_years_question_the_resume_cant(
