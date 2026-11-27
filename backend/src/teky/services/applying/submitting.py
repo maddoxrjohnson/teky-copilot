@@ -14,7 +14,7 @@ from teky.apply.adapters.base import (
     CODE_REQUESTED,
     SubmitResult,
 )
-from teky.apply.browser import PrivateRedirect, private_redirect_in
+from teky.apply.browser import PRIVATE_REDIRECT, PrivateRedirect, private_redirect_in
 from teky.apply.form import FormField
 from teky.apply.sheet import AnswerSheet
 from teky.config import Settings
@@ -34,6 +34,7 @@ from teky.services.applying.prepared_forms import form_fields, form_sheet, get_p
 from teky.services.applying.refilling import _refill
 from teky.services.applying.target import _Target, _target
 from teky.services.applying.types import (
+    _CLOSE_GRACE_S,
     _STUCK_AFTER,
     DRY_RUN_REASON,
     AdapterFor,
@@ -49,8 +50,6 @@ from teky.services.events import record_event
 from teky.services.workflow import transition_application
 
 log = structlog.get_logger()
-
-_CLOSE_GRACE_S = 60.0
 
 
 async def submitted_today(session: AsyncSession, zone: ZoneInfo, now: datetime) -> int:
@@ -195,7 +194,7 @@ async def submit_application(
     try:
         # The window's exit runs the redirect check, so the result is recorded only after it:
         # the exit gets its own time past the deadline, and this backstop still stops it.
-        async with asyncio.timeout(settings.apply_deadline + _CLOSE_GRACE_S):
+        async with asyncio.timeout(settings.apply_deadline + _CLOSE_GRACE_S) as backstop:
             return await _refill_and_submit(
                 sessionmaker,
                 application_id,
@@ -204,18 +203,22 @@ async def submit_application(
                 sheet,
                 run=run,
             )
-    except asyncio.CancelledError:
+    except asyncio.CancelledError as exc:
         # The worker cancels a job past its timeout or on shutdown. Left in submitting, the
         # application would hold a slot of the daily cap and never reach a person.
         log.warning("apply.submit_cancelled", application_id=str(application_id))
-        await asyncio.shield(_interrupted(sessionmaker, application_id, "it was cancelled"))
+        reason = PRIVATE_REDIRECT if private_redirect_in(exc) else "it was cancelled"
+        await asyncio.shield(_interrupted(sessionmaker, application_id, reason))
         raise
     except Exception as exc:
         log.exception("apply.submit_crashed", application_id=str(application_id))
-        if isinstance(exc, (SiteRefused, PrivateRedirect)):
+        if private_redirect_in(exc):
+            error = PRIVATE_REDIRECT
+        elif isinstance(exc, SiteRefused):
             error = str(exc)
         elif isinstance(exc, TimeoutError):
-            error = f"took longer than {settings.apply_deadline:g}s"
+            limit = settings.apply_deadline + (_CLOSE_GRACE_S if backstop.expired() else 0)
+            error = f"took longer than {limit:g}s"
         else:
             error = f"{type(exc).__name__}: {exc}"
         moved = await _interrupted(sessionmaker, application_id, error)

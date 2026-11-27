@@ -45,6 +45,7 @@ from teky.services.applying import (
     edit_answers,
     form_sheet,
     get_prepared,
+    preparing,
     submit_application,
     submitting,
 )
@@ -1281,7 +1282,82 @@ async def test_a_window_that_never_closes_still_stops_after_the_grace(
     assert await harness.submit(app, apply_deadline=0.2) is SubmitOutcome.NEEDS_HUMAN
 
     assert app.status is ApplicationStatus.NEEDS_HUMAN
-    assert "took longer than" in (app.failure_reason or "")
+    assert app.failure_reason == "submitting failed: took longer than 0.3s"
+
+
+async def test_a_backstop_after_a_private_hop_says_private_redirect(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(submitting, "_CLOSE_GRACE_S", 0.1)
+    app = await harness.ready()
+    harness.browser.fail_close = PrivateRedirect()
+    harness.browser.hang_after_fail = 10
+
+    assert await harness.submit(app, apply_deadline=0.2) is SubmitOutcome.NEEDS_HUMAN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == f"submitting failed: {PRIVATE_REDIRECT}"
+    assert "dry_run" not in await harness.event_kinds(app)
+
+
+async def test_a_cancel_after_a_private_hop_says_private_redirect(harness: Harness) -> None:
+    app = await harness.ready()
+    try:
+        try:
+            raise PrivateRedirect()
+        except PrivateRedirect:
+            raise asyncio.CancelledError()  # noqa: B904
+    except asyncio.CancelledError as err:
+        cancelled = err
+    assert isinstance(cancelled.__context__, PrivateRedirect)
+    harness.browser.fail_close = cancelled  # type: ignore[assignment]
+
+    with pytest.raises(asyncio.CancelledError):
+        await harness.submit(app)
+
+    await harness.db.refresh(app)
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == f"submitting failed: {PRIVATE_REDIRECT}"
+    assert "dry_run" not in await harness.event_kinds(app)
+
+
+async def test_the_inner_deadline_not_the_backstop_stops_a_hung_body(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(submitting, "_CLOSE_GRACE_S", 30)
+    app = await harness.ready()
+    harness.adapter.open_delay = 10
+
+    async with asyncio.timeout(5):
+        assert await harness.submit(app, apply_deadline=0.2) is SubmitOutcome.NEEDS_HUMAN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == "submitting failed: took longer than 0.2s"
+
+
+async def test_a_prepare_window_closing_past_the_deadline_keeps_the_form(
+    harness: Harness,
+) -> None:
+    app = await harness.application()
+    harness.browser.close_delay = 0.5
+
+    form = await harness.prepare(app, apply_deadline=0.2)
+
+    assert form is not None
+    assert app.status is ApplicationStatus.PENDING_REVIEW
+
+
+async def test_a_prepare_window_that_never_closes_stops_after_the_grace(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(preparing, "_CLOSE_GRACE_S", 0.1)
+    app = await harness.application()
+    harness.browser.close_delay = 10
+
+    assert await harness.prepare(app, apply_deadline=0.2) is None
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == "preparing the form took longer than 0.3s"
 
 
 async def test_a_failure_closing_the_window_after_a_refill_problem_keeps_the_problem(

@@ -6,7 +6,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.apply.browser import PrivateRedirect
+from teky.apply.browser import PRIVATE_REDIRECT, private_redirect_in
 from teky.apply.form import FormField
 from teky.apply.sheet import Answer, AnswerSheet
 from teky.config import Settings
@@ -31,6 +31,7 @@ from teky.services.applying.filling import (
 from teky.services.applying.prepared_forms import _summary, dump_items, get_prepared
 from teky.services.applying.target import NO_COMPANY_LINK, _moved_on, _Target, _target
 from teky.services.applying.types import (
+    _CLOSE_GRACE_S,
     PREPARABLE,
     AdapterFor,
     Blocker,
@@ -83,14 +84,17 @@ async def prepare_application(
         fill_essay_drafts=_fills_essay_drafts(settings),
     )
     try:
-        async with asyncio.timeout(settings.apply_deadline):
+        async with asyncio.timeout(settings.apply_deadline + _CLOSE_GRACE_S) as backstop:
             prepared = await _fill_form(application_id, target, run, earlier=earlier, made=made)
     except Exception as exc:
         log.exception("apply.prepare_crashed", application_id=str(application_id))
-        if isinstance(exc, (SiteRefused, PrivateRedirect)):
+        if private_redirect_in(exc):
+            reason = PRIVATE_REDIRECT
+        elif isinstance(exc, SiteRefused):
             reason = str(exc)
         elif isinstance(exc, TimeoutError):
-            reason = f"preparing the form took longer than {settings.apply_deadline:g}s"
+            limit = settings.apply_deadline + (_CLOSE_GRACE_S if backstop.expired() else 0)
+            reason = f"preparing the form took longer than {limit:g}s"
         else:
             reason = f"preparing the form failed: {type(exc).__name__}: {exc}"
         await _prepare_failed(sessionmaker, application_id, target, earlier, reason)

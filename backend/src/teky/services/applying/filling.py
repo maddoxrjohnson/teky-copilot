@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
@@ -194,7 +195,11 @@ async def _fill_form(
     made: dict[str, tuple[FormField, Answer]],
 ) -> _Prepared:
     profile = load_profile(run.settings.profile_path)
-    async with run.open_workspace(application_id) as workspace:
+    # The timeout exits before the window does, so the window's exit gets its own grace.
+    async with (
+        run.open_workspace(application_id) as workspace,
+        asyncio.timeout(run.settings.apply_deadline),
+    ):
         page = workspace.page
         adapter, unread = await _open_target(
             run.adapter_for, page, target, run.verify_source, application_id

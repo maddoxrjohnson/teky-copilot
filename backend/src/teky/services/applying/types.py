@@ -77,6 +77,10 @@ class MailUnavailable(Exception):
 AdapterFor = Callable[[str], Adapter]
 
 
+# How long a window's exit (trace save, redirect check) may run past apply_deadline.
+_CLOSE_GRACE_S = 60.0
+
+
 @dataclass(frozen=True, kw_only=True)
 class _Run:
     """What a prepare or submit run hands down to the steps that do the work."""

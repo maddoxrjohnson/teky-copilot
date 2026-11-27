@@ -86,6 +86,7 @@ class FakeAdapter:
     # Set when the site wants the account's email address confirmed first.
     email_wanted: EmailCheck | None = None
     fail_open: Exception | None = None
+    open_delay: float = 0.0
     opened: list[str] = field(default_factory=list)
     fills: list[list[Answer]] = field(default_factory=list)
     exact: list[bool] = field(default_factory=list)
@@ -97,6 +98,7 @@ class FakeAdapter:
         return True
 
     async def open(self, page: Page, url: str) -> None:
+        await asyncio.sleep(self.open_delay)
         if self.fail_open is not None:
             raise self.fail_open
         self.opened.append(url)
@@ -315,6 +317,9 @@ class FakeBrowser:
     # Raised as the session closes, the way application_session raises PrivateRedirect.
     fail_close: Exception | None = None
     close_delay: float = 0.0
+    # How long the window lingers after fail_close is raised, like the trace save that
+    # follows a private redirect.
+    hang_after_fail: float = 0.0
 
     @asynccontextmanager
     async def open(self, application_id: uuid.UUID) -> AsyncIterator[Workspace]:
@@ -323,7 +328,10 @@ class FakeBrowser:
         yield workspace
         await asyncio.sleep(self.close_delay)
         if self.fail_close is not None:
-            raise self.fail_close
+            try:
+                raise self.fail_close
+            finally:
+                await asyncio.sleep(self.hang_after_fail)
 
     def adapter_for(self, url: str) -> FakeAdapter:
         return self.adapter
@@ -378,11 +386,12 @@ class Harness:
         *,
         verify_source: VerifySource | None = None,
         llm: LLM | None = None,
+        **settings: Any,
     ) -> PreparedForm | None:
         form = await applying.prepare_application(
             self.sessions,
             app.id,
-            settings=self.settings,
+            settings=self.settings.model_copy(update=settings),
             master=self.master,
             llm=llm,
             open_workspace=self.browser.open,
