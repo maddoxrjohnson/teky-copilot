@@ -221,20 +221,21 @@ async def submit_application(
             error = f"took longer than {limit:g}s"
         else:
             error = f"{type(exc).__name__}: {exc}"
-        moved = await _interrupted(sessionmaker, application_id, error)
-        return SubmitOutcome.NEEDS_HUMAN if moved else SubmitOutcome.SKIPPED
+        return await _interrupted(sessionmaker, application_id, error)
 
 
 async def _interrupted(
     sessionmaker: async_sessionmaker[AsyncSession], application_id: uuid.UUID, error: str
-) -> bool:
-    """Hand a submit that stopped partway to a person; False if it had already moved on."""
+) -> SubmitOutcome:
+    """Hand a submit that stopped partway to a person; if it had already moved on, say where."""
     async with sessionmaker() as session, session.begin():
         app = await session.get_one(Application, application_id, with_for_update=True)
         if app.status is not ApplicationStatus.SUBMITTING:
-            return False
+            if app.status is ApplicationStatus.SUBMITTED:
+                return SubmitOutcome.SUBMITTED
+            return SubmitOutcome.SKIPPED
         await _hand_over(session, app, f"submitting failed: {error}")
-    return True
+    return SubmitOutcome.NEEDS_HUMAN
 
 
 async def _hand_over(session: AsyncSession, app: Application, reason: str) -> None:
@@ -264,7 +265,7 @@ async def recover_stuck_submits(
     return moved
 
 
-async def _refill_and_submit(  # noqa: PLR0912
+async def _refill_and_submit(  # noqa: PLR0912, PLR0915
     sessionmaker: async_sessionmaker[AsyncSession],
     application_id: uuid.UUID,
     target: _Target,
@@ -276,6 +277,8 @@ async def _refill_and_submit(  # noqa: PLR0912
     # Set once the dry run, refill or confirmed-submit screenshot is taken: a window that then
     # fails to close must not throw that result away.
     kept = False
+    confirmed = False
+    shot: Path | None = None
     try:
         async with run.open_workspace(application_id) as workspace:
             async with asyncio.timeout(run.settings.apply_deadline):
@@ -310,10 +313,11 @@ async def _refill_and_submit(  # noqa: PLR0912
                             async with workspace.untraced(code):
                                 await adapter.enter_code(page, code)
                                 result = await adapter.submit(page, after_code=True)
+                    # Before the screenshot: a confirmed submit stays submitted if it fails.
+                    kept = confirmed = result.confirmed
                     shot = await workspace.screenshot(
                         "submitted" if result.confirmed else "after-submit"
                     )
-                    kept = result.confirmed
 
     except Exception as exc:
         if private_redirect_in(exc):
@@ -326,6 +330,12 @@ async def _refill_and_submit(  # noqa: PLR0912
         log.warning(
             "apply.workspace_close_failed", application_id=str(application_id), exc_info=True
         )
+    except asyncio.CancelledError as exc:
+        # A cancel or the backstop after a confirmed click must not undo the submit; it still
+        # propagates, the worker and the backstop both need it.
+        if confirmed and not private_redirect_in(exc):
+            await asyncio.shield(_finish_confirmed(sessionmaker, application_id, result, shot))
+        raise
 
     # Recorded only after the window has closed, so a redirect caught as it closes still
     # reaches _interrupted while the application is SUBMITTING.
@@ -339,16 +349,10 @@ async def _refill_and_submit(  # noqa: PLR0912
         )
         return SubmitOutcome.NEEDS_HUMAN if problems else SubmitOutcome.DRY_RUN
 
-    payload = result.model_dump(mode="json")
     if result.confirmed:
-        await _finish(
-            sessionmaker,
-            application_id,
-            screenshot=shot,
-            event=("submitted", payload),
-            confirmation=result.confirmation_text,
-        )
+        await _finish_confirmed(sessionmaker, application_id, result, shot)
         return SubmitOutcome.SUBMITTED
+    payload = result.model_dump(mode="json")
     await _finish(
         sessionmaker,
         application_id,
@@ -400,6 +404,21 @@ async def _claim_click(
             return False
         app.applied_at = datetime.now(UTC)
         return True
+
+
+async def _finish_confirmed(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    result: SubmitResult,
+    shot: Path | None,
+) -> None:
+    await _finish(
+        sessionmaker,
+        application_id,
+        screenshot=shot,
+        event=("submitted", result.model_dump(mode="json")),
+        confirmation=result.confirmation_text,
+    )
 
 
 async def _finish(

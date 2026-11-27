@@ -1215,6 +1215,89 @@ async def test_a_close_failure_after_a_confirmed_submit_stays_submitted(
     assert (await harness.form(app)).confirmation_text == "Thanks for applying!"
 
 
+async def test_a_screenshot_failure_after_a_confirmed_submit_stays_submitted(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    harness.browser.fail_screenshot = RuntimeError("screenshot failed")
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.SUBMITTED
+
+    assert app.status is ApplicationStatus.SUBMITTED
+    assert app.submitted_at is not None
+    assert app.failure_reason is None
+    assert "submitted" in await harness.event_kinds(app)
+    form = await harness.form(app)
+    assert form.confirmation_text == "Thanks for applying!"
+    assert form.final_screenshot_path is None
+
+
+async def test_a_cancel_while_closing_after_a_confirmed_submit_stays_submitted(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    harness.browser.fail_close = asyncio.CancelledError()  # type: ignore[assignment]
+
+    with pytest.raises(asyncio.CancelledError):
+        await harness.submit(app, apply_dry_run=False)
+
+    await harness.db.refresh(app)
+    assert app.status is ApplicationStatus.SUBMITTED
+    assert app.failure_reason is None
+    assert "submitted" in await harness.event_kinds(app)
+
+
+async def test_a_backstop_while_closing_after_a_confirmed_submit_stays_submitted(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(submitting, "_CLOSE_GRACE_S", 0.1)
+    app = await harness.ready()
+    harness.browser.close_delay = 10
+
+    outcome = await harness.submit(app, apply_dry_run=False, apply_deadline=0.2)
+
+    assert outcome is SubmitOutcome.SUBMITTED
+    assert app.status is ApplicationStatus.SUBMITTED
+    assert "submitted" in await harness.event_kinds(app)
+
+
+async def test_a_private_redirect_closing_after_a_confirmed_submit_goes_to_a_human(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    harness.browser.fail_close = PrivateRedirect()
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason is not None
+    assert app.failure_reason.startswith(f"submitting failed: {PRIVATE_REDIRECT}")
+    assert "submitted" not in await harness.event_kinds(app)
+
+
+async def test_a_cancel_after_a_private_hop_after_a_confirmed_submit_goes_to_a_human(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    try:
+        try:
+            raise PrivateRedirect()
+        except PrivateRedirect:
+            raise asyncio.CancelledError()  # noqa: B904
+    except asyncio.CancelledError as err:
+        cancelled = err
+    harness.browser.fail_close = cancelled  # type: ignore[assignment]
+
+    with pytest.raises(asyncio.CancelledError):
+        await harness.submit(app, apply_dry_run=False)
+
+    await harness.db.refresh(app)
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason is not None
+    assert app.failure_reason.startswith(f"submitting failed: {PRIVATE_REDIRECT}")
+    assert "submitted" not in await harness.event_kinds(app)
+
+
 async def test_a_close_failure_after_an_unconfirmed_click_goes_to_a_human(
     harness: Harness,
 ) -> None:

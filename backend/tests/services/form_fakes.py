@@ -268,6 +268,7 @@ class PagedAdapter(FakeAdapter):
 class FakeWorkspace:
     artifacts: Path
     shots: list[str] = field(default_factory=list)
+    fail_screenshot: Exception | None = None
 
     @property
     def page(self) -> Page:
@@ -278,6 +279,8 @@ class FakeWorkspace:
         yield
 
     async def screenshot(self, name: str) -> Path:
+        if self.fail_screenshot is not None:
+            raise self.fail_screenshot
         self.shots.append(name)
         path = self.artifacts / f"{len(self.shots):02d}-{name}.png"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -316,6 +319,7 @@ class FakeBrowser:
     workspaces: list[FakeWorkspace] = field(default_factory=list)
     # Raised as the session closes, the way application_session raises PrivateRedirect.
     fail_close: Exception | None = None
+    fail_screenshot: Exception | None = None
     close_delay: float = 0.0
     # How long the window lingers after fail_close is raised, like the trace save that
     # follows a private redirect.
@@ -323,7 +327,9 @@ class FakeBrowser:
 
     @asynccontextmanager
     async def open(self, application_id: uuid.UUID) -> AsyncIterator[Workspace]:
-        workspace = FakeWorkspace(self.artifacts / str(application_id))
+        workspace = FakeWorkspace(
+            self.artifacts / str(application_id), fail_screenshot=self.fail_screenshot
+        )
         self.workspaces.append(workspace)
         yield workspace
         await asyncio.sleep(self.close_delay)
