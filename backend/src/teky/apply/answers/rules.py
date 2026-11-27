@@ -226,6 +226,8 @@ _COUNTY_PLAIN = (
     "residence county",
     "your county",
     "select your county",
+    "state your county",
+    "please state your county",
     "county parish",
 )
 _RESIDENCE_CUES = (
@@ -307,14 +309,44 @@ _COUNTY_ASKERS = (
 )
 
 
+_LIVING_VERBS = (
+    "live",
+    "lives",
+    "living",
+    "reside",
+    "resides",
+    "residing",
+    "resident",
+    "residents",
+)
+
+
+def _asks_job_county(words: list[str]) -> bool:
+    """ "Reside in the county you are applying to?": the job's county, so it stops rather than
+    filling his own. The job words must come after "county" so an essay prompt that only
+    mentions the county doesn't match."""
+    at = words.index("county")
+    return (
+        at >= 3
+        and words[at - 1] == "the"
+        and words[at - 2] in ("in", "within", "of")
+        and words[at - 3] in _LIVING_VERBS
+        and any(w in _JOB_WORDS for w in words[at + 1 :])
+    )
+
+
 def asks_county(field: FormField) -> bool:
     """A question that asks for a county, however long. Not one that only mentions a county
     ("Desired salary for this Fairview County role") or a combined "State/County" box."""
     label = norm(field.label)
     words = label.split()
-    if "county" not in words or _yes_or_no(field) or words[0] in _AUXILIARIES:
+    if "county" not in words or _yes_or_no(field):
         return False
-    if len(words) <= 4 and _has(label, ("state", "country", "province")):
+    if _asks_job_county(words):
+        return True
+    if words[0] in _AUXILIARIES:
+        return False
+    if len(words) <= 4 and (_has(label, ("country", "province")) or _asks_for_state_too(label)):
         return False
     at = words.index("county")
     return (
@@ -322,8 +354,15 @@ def asks_county(field: FormField) -> bool:
         or at == 0
         or _has(label, ("county of", "county name"))
         or words[at - 1] in _COUNTY_ASKERS
-        # The job's county ("Reside in the county you are applying to?") still asks for one.
-        or (words[at - 1] == "the" and _has(label, _RESIDENCE_CUES))
+        # "The county where you reside ... for this position": his county, with the job in the
+        # question too. The residence clause must follow "the county" so an essay that only
+        # mentions it doesn't match.
+        or (
+            words[at - 1] == "the"
+            and at + 1 < len(words)
+            and words[at + 1] in ("where", "in", "you", "that", "which")
+            and _has(" ".join(words[at + 1 : at + 6]), _RESIDENCE_CUES)
+        )
         or (words[-1] == "county" and len(words) <= 4)
     )
 

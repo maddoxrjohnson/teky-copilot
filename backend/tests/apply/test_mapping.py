@@ -1004,6 +1004,8 @@ def with_bank(profile: Profile, *entries: BankAnswer) -> Profile:
         field("Mailing address county"),
         field("Please state the county you live in"),
         field("State the county where you reside"),
+        field("Please state your county"),
+        field("State your county"),
     ],
 )
 async def test_a_saved_county_fills_a_residence_question(
@@ -1036,6 +1038,20 @@ async def test_a_saved_county_fills_a_residence_question(
         "Reside in the county in which you are applying?",
         "Currently reside in the county you are applying to?",
         "Live in the county that this posting serves?",
+        "Do you live in the county you are applying to?",
+        "Resident of the county in which the position is located?",
+        # Boilerplate job words still stop: a fill could be the job's county.
+        "Which county do you live in? (Required to apply)",
+        "What county do you currently reside in? We serve all counties.",
+        # Where he lives, but the job is in the question too.
+        "Indicate the county in which you reside for this position",
+        "Please list the county you currently reside in (this position requires county residency)",
+        "Please enter the county you live in if applying to a county position",
+        "The county where you reside, if applying for a county position",
+        "Enter the county you reside in. Preference given to residents of the county the position "
+        "serves.",
+        "Name the county in which you reside; residents of the county where the job is located get "
+        "preference",
     ],
 )
 async def test_a_preferred_county_question_stops_even_with_his_saved_county(
@@ -1071,6 +1087,7 @@ async def test_a_preferred_county_question_stops_even_with_his_saved_county(
         "Full home address including county",
         "Live in the county?",
         "Reside within the county limits?",
+        "Please state the county and state you live in",
     ],
 )
 async def test_a_county_question_asking_more_than_the_county_stops(
@@ -1174,6 +1191,8 @@ def test_questions_that_only_mention_a_county_are_not_the_county_field(
         field("Can you work onsite in Fairview County?", "select", onsite),
         field("Can you work onsite in Fairview County?", "select", ["Yes", "No"]),
         field("State/County"),
+        field("Tell us why you want to work for the county and where you live"),
+        field("If relocating, why do you want to live in the county?"),
         field("Desired salary for this Fairview County role"),
         field("Willing to relocate to Fairview County?"),
         field("How did you hear about this Fairview County position?"),
