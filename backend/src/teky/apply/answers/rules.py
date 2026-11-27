@@ -333,15 +333,66 @@ def lives_in_county(field: FormField) -> bool:
     )
 
 
+# Only a question whose whole answer is the county can take his saved one: not years, a yes/no
+# or an address with other parts.
+_NOT_JUST_COUNTY = (
+    "year",
+    "years",
+    "month",
+    "months",
+    "length",
+    "duration",
+    "date",
+    "when",
+    "how long",
+    "how many",
+    "number of",
+    "since",
+    "yes no",
+    "y n",
+    "city",
+    "state",
+    "zip",
+    "postal",
+    "street",
+    "country",
+    "province",
+    "township",
+    "municipality",
+    "including",
+)
+
+
+def _answer_is_county(field: FormField) -> bool:
+    label = norm(field.label)
+    if _yes_or_no(field) or _has(label, _NOT_JUST_COUNTY):
+        return False
+    if label in _COUNTY_PLAIN:
+        return True
+    # "County ...", "which county", "the county you live in". Anything else before it, such as a
+    # named county ("Fairview County?") or "township and county", asks something else.
+    words = label.split()
+    at = words.index("county")
+    if at == 0 or words[at - 1] in _COUNTY_ASKERS:
+        return True
+    # "The county you live in" asks for it; "Live in the county?" asks whether he does.
+    after = words[at + 1] if at + 1 < len(words) else ""
+    return words[at - 1] == "the" and after in ("where", "in", "you", "that", "which")
+
+
 def _county_answer(
     field: FormField, profile: Profile, job: JobContext | None
 ) -> Answer | Unanswered:
     company = job.company if job else None
+    strict = [e for e in profile.answer_bank if e.strict]
     if not lives_in_county(field):
         # His answer to this exact wording, remembered in review, still applies.
-        strict = [e for e in profile.answer_bank if e.strict]
         return bank_answer(field, strict, company) or Unanswered(
             field_key=field.key, reason="which county this asks for is yours to answer"
+        )
+    if not _answer_is_county(field):
+        return bank_answer(field, strict, company) or Unanswered(
+            field_key=field.key, reason="this asks for more than the county he lives in"
         )
     # Only entries saved for his own county: the fuzzy match would let a saved "Country" or
     # "Preferred county" fill it.
@@ -356,7 +407,18 @@ def _county_answer(
     found = bank_answer(field, saved, company) or bank_answer(
         plain, [e for e in saved if not e.strict], company
     )
-    return found or Unanswered(field_key=field.key, reason="the profile has no county")
+    if found:
+        return found
+    if field.is_choice:
+        as_text = field.model_copy(update={"kind": "text", "options": []})
+        plain_text = as_text.model_copy(update={"label": "County"})
+        if bank_answer(as_text, saved, company) or bank_answer(
+            plain_text, [e for e in saved if not e.strict], company
+        ):
+            return Unanswered(
+                field_key=field.key, reason="his saved county isn't one of the options"
+            )
+    return Unanswered(field_key=field.key, reason="the profile has no county")
 
 
 def deterministic_answer(

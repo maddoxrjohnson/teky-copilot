@@ -125,7 +125,8 @@ def test_failed_uploads_escalate() -> None:
 async def test_an_optional_county_does_not_stop_the_form(
     profile: Profile, master: MasterResume
 ) -> None:
-    # Workday fills County itself; Teky must not guess one, and the empty answer must not stop it.
+    # With no saved county Teky leaves County empty rather than derive one from the address, and an
+    # optional one must not stop the form.
     optional = FormField(key="#county", label="County", kind="text", section="Address")
     llm = FakeLLM()
     sheet = await map_answers([optional], profile, master=master, llm=llm)

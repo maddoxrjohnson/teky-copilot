@@ -1045,6 +1045,63 @@ async def test_a_preferred_county_question_stops_even_with_his_saved_county(
     assert "where you live" not in missing.reason
 
 
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Number of years living in the county where you reside",
+        "How many years have you resided in the county you live in?",
+        "City and county where you live",
+        "Which state and county do you live in?",
+        "Live in Fairview County? (Y/N)",
+        "Current mailing address (street, city, county, state, zip)",
+        "Months living in the county where you reside",
+        "In what year did you begin living in your current county?",
+        "Length of residence in your county",
+        "Duration of residence in current county",
+        "Live in Fairview County? Yes/No",
+        "Currently reside in Fairview County?",
+        "Township and county where you live",
+        "Full home address including county",
+        "Live in the county?",
+        "Reside within the county limits?",
+    ],
+)
+async def test_a_county_question_asking_more_than_the_county_stops(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    saved = with_bank(profile, BankAnswer(patterns=["County"], answer="A County"))
+    llm = FakeLLM()
+    sheet = await map_answers([field(label)], saved, master=master, llm=llm)
+    assert llm.calls == []
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.reason == "this asks for more than the county he lives in"
+
+
+async def test_his_answer_to_one_exact_wording_asking_more_than_the_county_fills_it_again(
+    profile: Profile, master: MasterResume
+) -> None:
+    asked = "Number of years living in the county where you reside"
+    saved = with_bank(profile, BankAnswer(patterns=[asked], answer="4", strict=True))
+    sheet = await map_answers([field(asked)], saved, master=master, llm=FakeLLM())
+    assert [(a.value, a.source) for a in sheet.answers] == [("4", "answer_bank")]
+    other = field("Number of months living in the county where you reside")
+    sheet = await map_answers([other], saved, master=master, llm=FakeLLM())
+    assert sheet.answers == []
+
+
+async def test_a_saved_county_missing_from_the_options_says_so(
+    profile: Profile, master: MasterResume
+) -> None:
+    saved = with_bank(profile, BankAnswer(patterns=["County"], answer="A County"))
+    for label in ("County", "County of residence", "Which county do you live in?"):
+        county = field(label, "combobox", ["B County", "C County"])
+        sheet = await map_answers([county], saved, master=master, llm=FakeLLM())
+        assert sheet.answers == []
+        [missing] = sheet.unanswered
+        assert missing.reason == "his saved county isn't one of the options", label
+
+
 async def test_his_answer_to_one_exact_county_wording_fills_it_again(
     profile: Profile, master: MasterResume
 ) -> None:
