@@ -834,6 +834,8 @@ async def test_a_description_rescores_the_job_and_then_it_is_applied_to(
         "part_time": False,
         "date_clash": False,
         "date_clash_note": "",
+        "hard_blocker": False,
+        "hard_blocker_note": "",
         "uncapped": None,
     }
     app = (await applications(committed))["Platform Engineer"]
