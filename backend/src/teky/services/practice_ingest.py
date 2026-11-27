@@ -260,13 +260,13 @@ async def _link(
     wanting = [j for j in jobs if not fillable(j)]
     await linker.plan_searches({j.company_id for j in wanting}, now)
     unfillable = [j for j in wanting if await _needs_lookup(j, linker, now)]
-    busiest = {cid: rank for rank, cid in enumerate(linker.search_first)}
+    busiest = {cid: rank for rank, cid in enumerate(linker.busiest)}
     # Jobs at a company with a known board go first: one cached search per company and title.
     # Quinn-type jobs arrive last, so they take turns from the front or the cap starves them.
     turns: list[uuid.UUID] = []
     for known in (True, False):
         group = [j for j in unfillable if (await linker.known(j.company) is not None) is known]
-        # The cap then reaches the companies with the most jobs to link.
+        # The cap then reaches the companies with the most jobs to link, not just the searched ones.
         group.sort(key=lambda j: busiest.get(j.company_id, len(busiest)))
         quinn = [j.id for j in group if _quinn_type(j)]
         rest = [j.id for j in group if not _quinn_type(j)]

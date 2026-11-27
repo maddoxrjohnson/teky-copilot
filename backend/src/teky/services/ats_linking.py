@@ -96,8 +96,10 @@ class AtsLinker:
         self.deferred: set[uuid.UUID] = set()
         self.web_searches_left = settings.ats_web_searches_per_run
         # Set by plan_searches: the companies whose lookups the web searches are kept for, busiest
-        # first, and those of them that are only due because they keep posting.
+        # first, and those of them that are only due because they keep posting. busiest is the
+        # full ranking before that cut, for the practice run's turn order.
         self.search_first: list[uuid.UUID] = []
+        self.busiest: list[uuid.UUID] = []
         self.recheck_early: set[uuid.UUID] = set()
         # Companies with a known board, loaded on first use, to find a name variant's board.
         self._boards_by_company: list[tuple[uuid.UUID, str, Found]] | None = None
@@ -105,10 +107,11 @@ class AtsLinker:
 
     async def plan_searches(self, company_ids: set[uuid.UUID], now: datetime) -> None:
         """Keeps this run's web searches for the companies with the most unlinked recent jobs,
-        rather than for whichever lookup reaches the last discovery step first."""
+        rather than for whichever lookup reaches the last discovery step first. The full ranking
+        is kept too, whatever the search limit."""
         limit = self.settings.ats_web_searches_per_run
-        self.search_first, self.recheck_early = [], set()
-        if not company_ids or limit <= 0:
+        self.search_first, self.busiest, self.recheck_early = [], [], set()
+        if not company_ids:
             return
         # Without a key an early recheck would only repeat the probes that found nothing.
         keyed = secret_value(self.settings.brave_api_key) is not None
@@ -142,7 +145,8 @@ class AtsLinker:
                 early.add(company.id)
             eligible.append((count, newest, company.id))
         eligible.sort(key=lambda e: (-e[0], -e[1].timestamp(), e[2]))
-        self.search_first = [cid for _, _, cid in eligible[:limit]]
+        self.busiest = [cid for _, _, cid in eligible]
+        self.search_first = self.busiest[: max(limit, 0)]
         self.recheck_early = early & set(self.search_first)
 
     def due(self, company: Company, now: datetime) -> bool:

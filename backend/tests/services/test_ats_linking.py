@@ -395,6 +395,34 @@ async def test_jobs_the_prefilter_ruled_out_do_not_count_toward_the_search_order
     assert linker.search_first == [small_id]
 
 
+async def test_plan_searches_keeps_the_full_busiest_ranking_past_the_search_limit(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    respx_mock.route().respond(404)
+    async with committed() as session, session.begin():
+        session.add_all(
+            [
+                *unlinked_jobs("One Co", 1),
+                *unlinked_jobs("Three Co", 3),
+                *unlinked_jobs("Two Co", 2),
+            ]
+        )
+    unkeyed = settings.model_copy(update={"ats_web_searches_per_run": 0})
+    linker = AtsLinker(committed, http=http, settings=unkeyed)
+    ids = {
+        name: (await loaded(committed, name))[0].company_id
+        for name in ("One Co", "Three Co", "Two Co")
+    }
+
+    await linker.plan_searches(set(ids.values()), datetime.now(UTC))
+
+    assert linker.busiest == [ids["Three Co"], ids["Two Co"], ids["One Co"]]
+    assert linker.search_first == []
+
+
 async def test_a_search_kept_for_others_goes_to_the_next_company_once_they_have_had_theirs(
     committed: async_sessionmaker[AsyncSession],
     http: httpx.AsyncClient,
