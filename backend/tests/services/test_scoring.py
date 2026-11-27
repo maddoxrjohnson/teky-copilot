@@ -693,6 +693,31 @@ async def test_a_hard_blocker_is_capped_below_min_fit() -> None:
     assert fit.uncapped == 0.5
 
 
+async def test_a_hard_blocker_under_the_cap_keeps_its_score() -> None:
+    note = "requires 10+ years; they have about 1"
+    fit = await _fit(FitScore(score=0.1, hard_blocker=True, hard_blocker_note=note))
+
+    assert fit.score == 0.1
+    assert fit.uncapped is None
+    assert note in fit.red_flags
+
+
+async def test_a_hard_blocker_and_a_date_clash_add_both_reasons() -> None:
+    fit = await _fit(
+        FitScore(
+            score=0.78,
+            date_clash=True,
+            date_clash_note="requires 2026 graduates",
+            hard_blocker=True,
+            hard_blocker_note="needs an active TS/SCI clearance",
+        )
+    )
+
+    assert fit.red_flags == ["requires 2026 graduates", "needs an active TS/SCI clearance"]
+    assert fit.score < PREFS.min_fit_score / 2
+    assert fit.uncapped == 0.78
+
+
 async def test_a_hard_blocker_without_a_note_still_names_it() -> None:
     fit = await _fit(FitScore(score=0.5, hard_blocker=True, hard_blocker_note="  "))
 
@@ -721,6 +746,18 @@ async def test_the_scorer_is_told_soft_years_are_no_hard_blocker() -> None:
     paragraph = system[system.index("hard_blocker: true only") :].split("\n\n")[0]
     for words in ("preferred", "or equivalent", "able to obtain"):
         assert words in paragraph
+
+
+async def test_the_location_bullet_agrees_with_the_hard_blocker_rule() -> None:
+    llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
+    await score_fit(
+        llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="X"
+    )
+
+    system = llm.calls[0].system
+    assert "(when they list any)" not in system
+    bullet = system[system.index("- On-site or hybrid work") :].split("\n- ")[0].split("\n\n")[0]
+    assert "outside the US when they list none" in bullet
 
 
 async def test_an_unflagged_job_keeps_its_score() -> None:

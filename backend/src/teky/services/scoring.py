@@ -79,7 +79,8 @@ they don't, is a gap.
 are acceptable and cost a little, never a red flag.
 - On-site or hybrid work in a place they accept is never a red flag and costs nothing; neither \
 does a posting that asks them to work from or move to such a place. Only a place outside their \
-locations (when they list any) or remote work when remote is not wanted is a location problem.
+locations (outside the US when they list none) or remote work when remote is not wanted is a \
+location problem.
 
 PREFERENCES
 {preferences}
