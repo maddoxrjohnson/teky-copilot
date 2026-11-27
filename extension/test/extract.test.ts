@@ -105,6 +105,66 @@ describe("findScope", () => {
     expect(findScope()?.id).toBe("apply");
   });
 
+  describe("a picker's search box inside a field", () => {
+    const applyForm = (dropdownAttr: string) => `<form id="apply">
+      <label for="f1">First name</label><input id="f1" />
+      <label for="f2">Last name</label><input id="f2" />
+      <label for="f3">Email</label><input id="f3" type="email" />
+      <label for="f4">Phone</label>
+      <div class="phone-picker"><input id="f4" type="tel" />
+        <div class="dropdown" ${dropdownAttr}>
+          <input type="search" role="combobox" aria-label="Search" placeholder="Search" aria-controls="cl" />
+          <ul role="listbox" id="cl"><li role="option">Canada</li></ul>
+        </div></div>
+      <label for="f5">City</label><input id="f5" />
+      <label for="f6">Country</label><select id="f6"><option>Canada</option><option>Mexico</option></select>
+      <label for="f7">LinkedIn</label><input id="f7" type="url" />
+      <label for="f8">Website</label><input id="f8" type="url" />
+      <label for="f9">Why us?</label><textarea id="f9"></textarea>
+      <label for="f10">Start date</label><input id="f10" type="date" />
+      <label for="f11">Salary</label><input id="f11" />
+      <label for="f12">Referral</label><input id="f12" />
+      <div><label for="f13">Resume</label><input id="f13" type="file" /></div>
+      <button type="submit">Submit</button></form>`;
+
+    it("finds an application form whose phone picker has a search box", () => {
+      for (const attr of ["hidden", ""]) {
+        document.body.innerHTML = applyForm(attr);
+        expect(findScope()?.id).toBe("apply");
+      }
+    });
+
+    it("finds the application form when the user is typing in its phone picker's search box", () => {
+      document.body.innerHTML = applyForm("");
+      document.querySelector<HTMLInputElement>("input[type=search]")?.focus();
+      expect(findScope()?.id).toBe("apply");
+    });
+
+    it("still skips a site search form with a button and a couple of filters", () => {
+      document.body.innerHTML = `<form><input type="search" name="q" />
+      <select name="loc"><option>Anywhere</option></select><select name="type"><option>Any</option></select>
+      <button>Search</button></form>`;
+      expect(findScope()).toBeNull();
+    });
+
+    it("skips a form whose search landmark holds several fields of its own", () => {
+      document.body.innerHTML = `<form><div role="search"><input name="q" /><input name="where" />
+      <select name="dept"><option>Any</option></select><select name="type"><option>Any</option></select>
+      </div><button>Search</button></form>`;
+      expect(findScope()).toBeNull();
+    });
+
+    it("finds a small application form whose picker's search box sits in a listbox", () => {
+      document.body.innerHTML = `<form id="apply">
+      <label for="f1">Name</label><input id="f1" />
+      <label for="f2">Email</label><input id="f2" type="email" />
+      <label for="f3">Country</label><button aria-haspopup="listbox">Pick</button>
+      <div role="listbox"><input type="search" aria-label="Search" /><div role="option">Canada</div></div>
+      <button type="submit">Submit</button></form>`;
+      expect(findScope()?.id).toBe("apply");
+    });
+  });
+
   it("finds an application form built without a form element", () => {
     load("ashby-application");
     expect(findScope()?.className).toContain("ashby-application-form-container");

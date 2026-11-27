@@ -212,13 +212,30 @@ const comboOptions = (el: Element) => {
 
 const SEARCHY = "input[type=search], [role=search]";
 
-// A search bar wrapped in a <form> is still a search bar, not an application.
-const isSearch = (form: Element) =>
-  form.matches(SEARCHY) ||
-  !!form.querySelector(SEARCHY) ||
-  [...form.querySelectorAll("[role=combobox]")].some((c) =>
-    /search/i.test(`${ownLabel(c).text} ${c.getAttribute("placeholder") ?? ""}`),
+const POPUP = "[role=listbox], [role=menu], [role=dialog]";
+
+// A search bar in a form is still a search bar, but a picker's search box inside a bigger form isn't.
+const isSearch = (form: Element) => {
+  if (form.matches(SEARCHY)) return true;
+  const boxes = [
+    ...form.querySelectorAll(SEARCHY),
+    ...[...form.querySelectorAll("[role=combobox]")].filter((c) =>
+      /search/i.test(`${ownLabel(c).text} ${c.getAttribute("placeholder") ?? ""}`),
+    ),
+  ];
+  const real = boxes.filter((c) => {
+    const popup = c.closest(POPUP);
+    return shown(c) && !(popup && popup !== form && form.contains(popup));
+  });
+  if (!real.length) return false;
+  const others = [...form.querySelectorAll(CONTROLS)].filter(
+    (c) =>
+      usable(c) &&
+      !boxes.some((b) => b === c || b.contains(c)) &&
+      !SKIPPED_TYPES.has((c as HTMLInputElement).type),
   );
+  return others.length < 4;
+};
 
 // Some ATSes (Ashby) render the application as plain divs with no <form>; they still mark the
 // container, so only a container that says it's a form counts, never loose inputs.
