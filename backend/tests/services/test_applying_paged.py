@@ -9,7 +9,7 @@ from teky.apply.form import FormField
 from teky.apply.sheet import Answer
 from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ReviewKind
+from teky.domain.enums import ReviewKind, ReviewStatus
 from teky.services import applying
 from teky.services.applying import (
     DRY_RUN_REASON,
@@ -19,8 +19,8 @@ from teky.services.applying import (
     edit_answers,
     form_sheet,
 )
-from tests.factories import events_for
-from tests.services.form_fakes import Harness, PagedAdapter, StubWindow, form
+from tests.factories import events_for, reviews_for
+from tests.services.form_fakes import FORM_URL, Harness, PagedAdapter, StubWindow, form
 
 pytestmark = pytest.mark.db
 
@@ -455,6 +455,80 @@ async def test_a_private_redirect_during_a_hand_off_leaves_it_with_a_human_with_
     assert app.status is ApplicationStatus.NEEDS_HUMAN
     assert app.failure_reason == PRIVATE_REDIRECT
     assert "handoff_stopped" in [e.kind for e in await events_for(harness.db, app.id)]
+    assert adapter.submits == 0
+
+
+async def test_a_private_redirect_during_a_hand_off_restates_the_pending_review(
+    harness: Harness, adapter: PagedAdapter
+) -> None:
+    app = await dry_run(harness)
+    window = StubWindow(harness.browser.artifacts)
+
+    @asynccontextmanager
+    async def open_window(application_id: uuid.UUID) -> AsyncIterator[applying.Workspace]:
+        yield window
+        raise PrivateRedirect()
+
+    async def reveal(_: object) -> None:
+        pass
+
+    await applying.hand_off(
+        harness.sessions,
+        app.id,
+        settings=harness.settings,
+        open_window=open_window,
+        adapter_for=harness.browser.adapter_for,
+        watch_s=0.05,
+        poll_s=0.01,
+        linger_s=0,
+        reveal=reveal,
+    )
+
+    [item] = await reviews_for(harness.db, app.id, ReviewStatus.PENDING)
+    await harness.db.refresh(item)
+    assert item.kind is ReviewKind.NEEDS_HUMAN
+    assert item.reason == PRIVATE_REDIRECT
+
+
+async def test_a_private_redirect_after_the_user_submits_in_the_hand_off_leaves_it_submitted(
+    harness: Harness, adapter: PagedAdapter
+) -> None:
+    app = await dry_run(harness)
+    window = StubWindow(harness.browser.artifacts)
+    looks = [(False, FORM_URL), (True, FORM_URL + "/thanks")]
+
+    async def confirmed(_: object) -> bool:
+        look, window.stub.url = looks.pop(0) if len(looks) > 1 else looks[0]
+        return look
+
+    adapter.confirmed = confirmed  # type: ignore[method-assign]
+
+    @asynccontextmanager
+    async def open_window(application_id: uuid.UUID) -> AsyncIterator[applying.Workspace]:
+        yield window
+        raise PrivateRedirect()
+
+    async def reveal(_: object) -> None:
+        pass
+
+    outcome = await applying.hand_off(
+        harness.sessions,
+        app.id,
+        settings=harness.settings,
+        open_window=open_window,
+        adapter_for=harness.browser.adapter_for,
+        watch_s=0.5,
+        poll_s=0.01,
+        linger_s=0,
+        reveal=reveal,
+    )
+
+    await harness.db.refresh(app)
+    assert outcome is HandoffOutcome.SUBMITTED
+    assert app.status is ApplicationStatus.SUBMITTED
+    assert app.submitted_at is not None
+    assert app.failure_reason is None
+    assert "handoff_stopped" not in [e.kind for e in await events_for(harness.db, app.id)]
     assert adapter.submits == 0
 
 

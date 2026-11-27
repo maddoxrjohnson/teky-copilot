@@ -45,6 +45,7 @@ from teky.services.applying.types import (
     WrongChannel,
 )
 from teky.services.events import record_event
+from teky.services.workflow import restate_needs_human
 
 log = structlog.get_logger()
 
@@ -83,6 +84,7 @@ async def hand_off(
         sheet = form_sheet(form)
         reviewed = form_fields(form)
 
+    outcome: HandoffOutcome | None = None
     try:
         async with _handoff_window(sessionmaker, application_id, open_window) as window:
             if window is None:
@@ -96,7 +98,7 @@ async def hand_off(
                 await _left_unfilled(sessionmaker, application_id, page, reviewed, unfilled)
             # Shown only now, filled in, if the window was kept out of sight while Teky worked.
             await (reveal or Page.bring_to_front)(page)
-            return await _watch(
+            outcome = await _watch(
                 sessionmaker,
                 application_id,
                 adapter,
@@ -107,7 +109,11 @@ async def hand_off(
                 linger_s=linger_s,
                 code_source=code_source,
             )
+            return outcome
     except PrivateRedirect:
+        if outcome is HandoffOutcome.SUBMITTED:
+            log.warning("apply.handoff_stopped_after_submit", application_id=str(application_id))
+            return outcome
         await _stopped(sessionmaker, application_id)
         return HandoffOutcome.STOPPED
 
@@ -122,7 +128,7 @@ async def _stopped(
         app = await session.get_one(Application, application_id, with_for_update=True)
         if app.status is ApplicationStatus.NEEDS_HUMAN and app.submitted_at is None:
             # Already with a human, so only the reason changes.
-            app.failure_reason = PRIVATE_REDIRECT
+            await restate_needs_human(session, app, PRIVATE_REDIRECT)
             record_event(
                 session,
                 EntityType.APPLICATION,

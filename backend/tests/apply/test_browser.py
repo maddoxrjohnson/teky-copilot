@@ -102,9 +102,10 @@ async def test_a_private_redirect_stops_a_session_whose_page_closed_under_it(
         async with application_session(
             browser, tmp_path, uuid.uuid4(), trace=False, allowed_hosts=LOCAL
         ) as session:
-            with contextlib.suppress(PlaywrightError):
-                await session.page.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
-            await session.page.wait_for_event("close", timeout=5000)
+            # Waiting starts before the goto, so the guard can't close the page first.
+            async with session.page.expect_event("close", timeout=5000):
+                with contextlib.suppress(PlaywrightError):
+                    await session.page.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
             await session.page.title()
 
     with pytest.raises(PrivateRedirect, match=PRIVATE_REDIRECT) as exc:
@@ -127,9 +128,9 @@ async def test_a_private_redirect_in_a_popup_closes_every_page_and_stops_the_ses
                 await session.page.evaluate("window.open('about:blank')")
             popup = await opened.value
             pages.append(popup)
-            with contextlib.suppress(PlaywrightError):
-                await popup.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
-            await session.page.wait_for_event("close", timeout=5000)
+            async with session.page.expect_event("close", timeout=5000):
+                with contextlib.suppress(PlaywrightError):
+                    await popup.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
 
     with pytest.raises(PrivateRedirect, match=PRIVATE_REDIRECT):
         await run()

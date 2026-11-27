@@ -441,6 +441,24 @@ async def _lock(session: AsyncSession, obj: Application | OutreachDraft | Review
     await session.refresh(obj, with_for_update=True)
 
 
+async def restate_needs_human(session: AsyncSession, app: Application, reason: str) -> None:
+    """Change why a needs-human application waits, on the application and its open review
+    item, without a new notification: the person is already looking at it."""
+    reason = clip(reason)
+    app.failure_reason = reason
+    pending = await session.scalar(
+        select(ReviewItem)
+        .where(
+            ReviewItem.subject_id == app.id,
+            ReviewItem.status == ReviewStatus.PENDING,
+            ReviewItem.kind == ReviewKind.NEEDS_HUMAN,
+        )
+        .with_for_update()
+    )
+    if pending is not None:
+        pending.reason = reason
+
+
 async def _sync_review(
     session: AsyncSession,
     subject_id: uuid.UUID,

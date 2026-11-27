@@ -257,7 +257,7 @@ async def recover_stuck_submits(
     return moved
 
 
-async def _refill_and_submit(
+async def _refill_and_submit(  # noqa: PLR0912
     sessionmaker: async_sessionmaker[AsyncSession],
     application_id: uuid.UUID,
     target: _Target,
@@ -266,38 +266,54 @@ async def _refill_and_submit(
     *,
     run: _Run,
 ) -> SubmitOutcome:
-    async with run.open_workspace(application_id) as workspace:
-        page = workspace.page
-        adapter, unverified = await _open_target(
-            run.adapter_for, page, target, run.verify_source, application_id
+    # Set once the dry run or refill screenshot is taken: a window that then fails to close
+    # must not throw that result away.
+    kept = False
+    try:
+        async with run.open_workspace(application_id) as workspace:
+            page = workspace.page
+            adapter, unverified = await _open_target(
+                run.adapter_for, page, target, run.verify_source, application_id
+            )
+            problems = await adapter.detect_blockers(page)
+            if unverified and problems:
+                problems.insert(0, unverified)
+            if not problems:
+                problems = await _refill(adapter, page, fields, sheet, target.documents)
+            # A demo never submits, whatever was approved.
+            dry_run = run.settings.demo or (run.settings.apply_dry_run and not target.live)
+            if problems or dry_run:
+                shot = await workspace.screenshot("dry-run" if not problems else "refill")
+                kept = True
+            else:
+                if not await _claim_click(sessionmaker, application_id):
+                    return SubmitOutcome.SKIPPED
+                clicked_at = datetime.now(UTC)
+                result = await adapter.submit(page)
+                unread: MailUnavailable | None = None
+                if result.blocker == CODE_REQUESTED and run.code_source is not None:
+                    # The applicant's own inbox, for an application they approved to go in.
+                    try:
+                        code = await run.code_source(target.job.company, clicked_at)
+                    except MailUnavailable as exc:
+                        code, unread = None, exc
+                    if code is not None:
+                        # The resubmit's request carries the code too.
+                        async with workspace.untraced(code):
+                            await adapter.enter_code(page, code)
+                            result = await adapter.submit(page, after_code=True)
+                shot = await workspace.screenshot(
+                    "submitted" if result.confirmed else "after-submit"
+                )
+
+    except PrivateRedirect:
+        raise
+    except Exception:
+        if not kept:
+            raise
+        log.warning(
+            "apply.workspace_close_failed", application_id=str(application_id), exc_info=True
         )
-        problems = await adapter.detect_blockers(page)
-        if unverified and problems:
-            problems.insert(0, unverified)
-        if not problems:
-            problems = await _refill(adapter, page, fields, sheet, target.documents)
-        # A demo never submits, whatever was approved.
-        dry_run = run.settings.demo or (run.settings.apply_dry_run and not target.live)
-        if problems or dry_run:
-            shot = await workspace.screenshot("dry-run" if not problems else "refill")
-        else:
-            if not await _claim_click(sessionmaker, application_id):
-                return SubmitOutcome.SKIPPED
-            clicked_at = datetime.now(UTC)
-            result = await adapter.submit(page)
-            unread: MailUnavailable | None = None
-            if result.blocker == CODE_REQUESTED and run.code_source is not None:
-                # The applicant's own inbox, for an application they approved to go in.
-                try:
-                    code = await run.code_source(target.job.company, clicked_at)
-                except MailUnavailable as exc:
-                    code, unread = None, exc
-                if code is not None:
-                    # The resubmit's request carries the code too.
-                    async with workspace.untraced(code):
-                        await adapter.enter_code(page, code)
-                        result = await adapter.submit(page, after_code=True)
-            shot = await workspace.screenshot("submitted" if result.confirmed else "after-submit")
 
     # Recorded only after the window has closed, so a redirect caught as it closes still
     # reaches _interrupted while the application is SUBMITTING.

@@ -1185,6 +1185,32 @@ async def test_a_private_redirect_after_a_refill_problem_goes_to_a_human_with_th
     assert app.failure_reason == f"submitting failed: {PRIVATE_REDIRECT}"
 
 
+async def test_a_failure_closing_the_window_after_the_dry_run_keeps_the_dry_run(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    harness.browser.fail_close = RuntimeError("trace not saved")
+
+    assert await harness.submit(app) is SubmitOutcome.DRY_RUN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == DRY_RUN_REASON
+    assert "dry_run" in [e.kind for e in await events_for(harness.db, app.id)]
+
+
+async def test_a_failure_closing_the_window_after_a_refill_problem_keeps_the_problem(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    harness.adapter.blockers = ["recaptcha challenge"]
+    harness.browser.fail_close = RuntimeError("trace not saved")
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == "recaptcha challenge"
+
+
 async def test_needs_human_writes_a_notification_with_the_move(harness: Harness) -> None:
     harness.adapter.blockers = ["recaptcha challenge"]
     app = await harness.application()
