@@ -257,6 +257,14 @@ _JOB_WORDS = (
     "assigned",
     "location",
     "located",
+    "apply",
+    "applying",
+    "applied",
+    "posting",
+    "posted",
+    "serve",
+    "serves",
+    "serving",
 )
 # Another time or another person's home: his saved county is where he lives now.
 _OTHER_RESIDENCE = (
@@ -314,6 +322,8 @@ def asks_county(field: FormField) -> bool:
         or at == 0
         or _has(label, ("county of", "county name"))
         or words[at - 1] in _COUNTY_ASKERS
+        # The job's county ("Reside in the county you are applying to?") still asks for one.
+        or (words[at - 1] == "the" and _has(label, _RESIDENCE_CUES))
         or (words[-1] == "county" and len(words) <= 4)
     )
 
@@ -351,7 +361,6 @@ _NOT_JUST_COUNTY = (
     "yes no",
     "y n",
     "city",
-    "state",
     "zip",
     "postal",
     "street",
@@ -363,9 +372,22 @@ _NOT_JUST_COUNTY = (
 )
 
 
+def _asks_for_state_too(label: str) -> bool:
+    # "State" next to the county is a second part of the answer; only the leading verb
+    # ("Please state the county you live in") is not.
+    words = label.split()
+    for i, word in enumerate(words):
+        if word != "state":
+            continue
+        verb = i == 0 or (i == 1 and words[0] == "please")
+        if not (verb and i + 1 < len(words) and words[i + 1] in ("the", "your", "which", "what")):
+            return True
+    return False
+
+
 def _answer_is_county(field: FormField) -> bool:
     label = norm(field.label)
-    if _yes_or_no(field) or _has(label, _NOT_JUST_COUNTY):
+    if _yes_or_no(field) or _has(label, _NOT_JUST_COUNTY) or _asks_for_state_too(label):
         return False
     if label in _COUNTY_PLAIN:
         return True

@@ -1002,6 +1002,8 @@ def with_bank(profile: Profile, *entries: BankAnswer) -> Profile:
         field("Select your county"),
         field("County/Parish"),
         field("Mailing address county"),
+        field("Please state the county you live in"),
+        field("State the county where you reside"),
     ],
 )
 async def test_a_saved_county_fills_a_residence_question(
@@ -1030,6 +1032,10 @@ async def test_a_saved_county_fills_a_residence_question(
         "If relocating, which county will you live in?",
         "Which county do you plan to live in?",
         "What county will you be residing in?",
+        # The job's county, not where he lives.
+        "Reside in the county in which you are applying?",
+        "Currently reside in the county you are applying to?",
+        "Live in the county that this posting serves?",
     ],
 )
 async def test_a_preferred_county_question_stops_even_with_his_saved_county(
@@ -1052,6 +1058,7 @@ async def test_a_preferred_county_question_stops_even_with_his_saved_county(
         "How many years have you resided in the county you live in?",
         "City and county where you live",
         "Which state and county do you live in?",
+        "City, state and county where you live",
         "Live in Fairview County? (Y/N)",
         "Current mailing address (street, city, county, state, zip)",
         "Months living in the county where you reside",
