@@ -561,6 +561,9 @@ async def _ratings_eval(settings: Settings, examples: int) -> None:
     for line in lines:
         sys.stdout.write("  ".join(c.ljust(w) for c, w in zip(line, widths, strict=True)).rstrip())
         sys.stdout.write("\n")
+    if result.left_out:
+        left_out = ", ".join(f"{n} {reason}" for reason, n in result.left_out.items())
+        sys.stdout.write(f"left out: {left_out}\n")
     by_source = ", ".join(f"{src.value} {n}" for src, n in result.sources.items())
     sys.stdout.write(f"by source: {by_source}\n")
     metric = (

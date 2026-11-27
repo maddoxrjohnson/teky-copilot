@@ -17,7 +17,13 @@ from teky.cli import demo_database_url, main, running_job_ids
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import Application, Job, JobSourceRecord
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, EntityType, RatingSource, RatingVerdict
+from teky.domain.enums import (
+    ApplicationChannel,
+    DescriptionSource,
+    EntityType,
+    RatingSource,
+    RatingVerdict,
+)
 from teky.ingest.gmail import SCOPES, load_credentials
 from teky.ingest.tokens import TokenCipher, load_token, save_token
 from teky.services.ats_accounts import get_or_create, reveal_password
@@ -605,6 +611,45 @@ async def test_ratings_eval_prints_bands_and_one_metric(
     assert [line.split()[0] for line in out[1:4]] == ["high", "middle", "low"]
     assert out[-2] == "by source: manual 2, applied 0, dismissed 0"
     assert out[-1] == "metric: 1.000"
+
+
+@pytest.mark.db
+async def test_ratings_eval_prints_why_rated_jobs_are_left_out(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with committed() as session, session.begin():
+        for score, verdict in ((0.9, RatingVerdict.YES), (0.2, RatingVerdict.NO)):
+            job = await make_job(session, fit_score=score)
+            await save_rating(
+                session,
+                job.id,
+                verdict=verdict,
+                reason=None,
+                source=RatingSource.MANUAL,
+                now=datetime.now(UTC),
+            )
+        snippet = await make_job(session, fit_score=0.7, description="x" * 499 + "\u2026")
+        snippet.fit_provisional = True
+        snippet.description_source = DescriptionSource.SNIPPET
+        await save_rating(
+            session,
+            snippet.id,
+            verdict=RatingVerdict.YES,
+            reason=None,
+            source=RatingSource.MANUAL,
+            now=datetime.now(UTC),
+        )
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "ratings-eval"])
+
+    await asyncio.to_thread(main)
+
+    out = capsys.readouterr().out.splitlines()
+    assert out.count("left out: 1 waiting for a description (only a snippet)") == 1
+    assert out[-2].startswith("by source:")
 
 
 @pytest.mark.db

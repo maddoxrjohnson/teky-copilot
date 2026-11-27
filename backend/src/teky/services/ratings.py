@@ -4,13 +4,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from teky.db.models import Event, Job, JobRating
-from teky.domain.enums import EntityType, RatingSource, RatingVerdict
+from teky.domain.enums import DescriptionSource, EntityType, RatingSource, RatingVerdict
 
 # How many jobs get a hand rating before the page stops asking.
 SEED_SIZE = 60
@@ -201,6 +201,8 @@ class RatingEval:
     rated_no_high: list[RatingExample] = field(default_factory=list)
     rated_yes_middle: list[RatingExample] = field(default_factory=list)
     rated_no_middle: list[RatingExample] = field(default_factory=list)
+    # Rated jobs the eval skips, by reason, so a rating that never shows up has an explanation.
+    left_out: dict[str, int] = field(default_factory=dict)
 
 
 def concordance(rows: Sequence[tuple[RatingVerdict, float]]) -> float | None:
@@ -219,6 +221,15 @@ def concordance(rows: Sequence[tuple[RatingVerdict, float]]) -> float | None:
     return total / pairs if pairs else None
 
 
+_LEFT_OUT_REASONS = (
+    "not scored yet",
+    "waiting for a description (only a snippet)",
+    "waiting for a description",
+    "rescore due",
+    "ruled out by the prefilter",
+)
+
+
 def _eval_filter() -> tuple[ColumnElement[bool], ...]:
     return (
         Job.fit_score.is_not(None),
@@ -226,6 +237,27 @@ def _eval_filter() -> tuple[ColumnElement[bool], ...]:
         # Prefilter rejections are rules, not scorer output.
         (Job.fit_score > 0) | ~_prefilter_rejected(),
     )
+
+
+async def _left_out(session: AsyncSession) -> dict[str, int]:
+    result = await session.scalars(
+        select(Job).join(JobRating, JobRating.job_id == Job.id).where(~and_(*_eval_filter()))
+    )
+    counts = dict.fromkeys(_LEFT_OUT_REASONS, 0)
+    for job in result:
+        if job.fit_score is None:
+            reason = "not scored yet"
+        elif not job.fit_provisional:
+            # The only other clause of the filter.
+            reason = "ruled out by the prefilter"
+        elif job.description_source is DescriptionSource.SNIPPET:
+            reason = "waiting for a description (only a snippet)"
+        elif not job.has_description:
+            reason = "waiting for a description"
+        else:
+            reason = "rescore due"
+        counts[reason] += 1
+    return {reason: n for reason, n in counts.items() if n}
 
 
 async def _disagreements(
@@ -287,8 +319,9 @@ async def rating_eval(session: AsyncSession, *, min_fit: float, examples: int = 
         )
     sources = {src: sum(1 for _, s, _ in rows if s == src) for src in RatingSource}
     metric = concordance([(v, score) for v, _, score in rows])
+    left_out = await _left_out(session)
     if examples <= 0:
-        return RatingEval(bands, sources, metric)
+        return RatingEval(bands, sources, metric, left_out=left_out)
     return RatingEval(
         bands,
         sources,
@@ -297,4 +330,5 @@ async def rating_eval(session: AsyncSession, *, min_fit: float, examples: int = 
         await _disagreements(session, RatingVerdict.NO, "high", min_fit=min_fit, limit=examples),
         await _disagreements(session, RatingVerdict.YES, "middle", min_fit=min_fit, limit=examples),
         await _disagreements(session, RatingVerdict.NO, "middle", min_fit=min_fit, limit=examples),
+        left_out,
     )

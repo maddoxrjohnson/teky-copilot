@@ -5,13 +5,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.db.models import Job
-from teky.domain.enums import EntityType, RatingSource, RatingVerdict
+from teky.domain.enums import DescriptionSource, EntityType, RatingSource, RatingVerdict
 from teky.llm.fake import FakeLLM
 from teky.preferences import Preferences
 from teky.services.events import record_event
 from teky.services.ratings import band_of, concordance, rating_eval, save_rating
 from teky.services.scoring import FitScore, score_fit
-from tests.factories import make_job
+from tests.factories import DESCRIPTION, make_job
 
 YES, MAYBE, NO = RatingVerdict.YES, RatingVerdict.MAYBE, RatingVerdict.NO
 
@@ -94,6 +94,35 @@ async def test_rating_eval_leaves_out_unscored_provisional_and_prefilter_rejecte
     by_band = {row.band: row for row in result.bands}
     assert (by_band["high"].n, by_band["middle"].n, by_band["low"].n) == (2, 0, 1)
     assert sum(result.sources.values()) == 3
+
+
+@pytest.mark.db
+async def test_rating_eval_says_why_rated_jobs_are_left_out(db: AsyncSession) -> None:
+    kept = await make_job(db, "Backend Engineer", fit_score=0.9)
+    unscored = await make_job(db, "Unscored")
+    snippet = await make_job(db, "Snippet", fit_score=0.7, description="x" * 499 + "\u2026")
+    snippet.fit_provisional = True
+    snippet.description_source = DescriptionSource.SNIPPET
+    bare = await make_job(db, "No Description", fit_score=0.5)
+    bare.fit_provisional = True
+    due = await make_job(db, "Rescore Due", fit_score=0.5, description=DESCRIPTION * 2)
+    due.fit_provisional = True
+    rejected = await make_job(db, "Prefilter Rejected", fit_score=0.0)
+    record_event(db, EntityType.JOB, rejected.id, "fit_scored", {"score": 0.0, "rejected": "title"})
+    await db.flush()
+    for job in (kept, unscored, snippet, bare, due, rejected):
+        await _rate(db, job.id, YES)
+
+    result = await rating_eval(db, min_fit=0.6)
+
+    assert result.left_out == {
+        "not scored yet": 1,
+        "waiting for a description (only a snippet)": 1,
+        "waiting for a description": 1,
+        "rescore due": 1,
+        "ruled out by the prefilter": 1,
+    }
+    assert sum(row.n for row in result.bands) == 1
 
 
 @pytest.mark.db
