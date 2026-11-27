@@ -214,6 +214,9 @@ const SEARCHY = "input[type=search], [role=search]";
 
 const POPUP = "[role=listbox], [role=menu], [role=dialog]";
 
+// An application gives itself away with an email, phone, file or free-text box; a search form's filters never do.
+const APPLICATION_SIGN = "input[type=email], input[type=tel], input[type=file], textarea";
+
 // A search bar in a form is still a search bar, but a picker's search box inside a bigger form isn't.
 const isSearch = (form: Element) => {
   if (form.matches(SEARCHY)) return true;
@@ -225,7 +228,7 @@ const isSearch = (form: Element) => {
   ];
   const real = boxes.filter((c) => {
     const popup = c.closest(POPUP);
-    return shown(c) && !(popup && popup !== form && form.contains(popup));
+    return !(popup && popup !== form && form.contains(popup));
   });
   if (!real.length) return false;
   const others = [...form.querySelectorAll(CONTROLS)].filter(
@@ -234,7 +237,7 @@ const isSearch = (form: Element) => {
       !boxes.some((b) => b === c || b.contains(c)) &&
       !SKIPPED_TYPES.has((c as HTMLInputElement).type),
   );
-  return others.length < 4;
+  return !others.some((c) => c.matches(APPLICATION_SIGN));
 };
 
 // Some ATSes (Ashby) render the application as plain divs with no <form>; they still mark the

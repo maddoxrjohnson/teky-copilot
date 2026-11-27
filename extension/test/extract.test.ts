@@ -154,6 +154,31 @@ describe("findScope", () => {
       expect(findScope()).toBeNull();
     });
 
+    it("skips a site search form with four or more filters", () => {
+      document.body.innerHTML = `<form><input type="search" name="q" /><input name="where" />
+      <select name="a"><option>Any</option></select><select name="b"><option>Any</option></select>
+      <input type="checkbox" name="remote" /><button>Search</button></form>`;
+      expect(findScope()).toBeNull();
+    });
+
+    it("skips a site search form whose search box is collapsed", () => {
+      document.body.innerHTML = `<form><div style="display:none"><input type="search" name="q" /></div>
+      <input name="where" /><select name="a"><option>Any</option></select>
+      <select name="b"><option>Any</option></select><input type="checkbox" name="remote" />
+      <button>Search</button></form>`;
+      expect(findScope()).toBeNull();
+    });
+
+    it("finds a small application form whose picker's search box sits in a closed dialog", () => {
+      document.body.innerHTML = `<form id="apply">
+      <label for="f1">Name</label><input id="f1" />
+      <label for="f2">Email</label><input id="f2" type="email" />
+      <label for="f3">Country</label><button aria-haspopup="dialog">Pick</button>
+      <div role="dialog" hidden><input type="search" aria-label="Search" /><div role="option">Canada</div></div>
+      <button type="submit">Submit</button></form>`;
+      expect(findScope()?.id).toBe("apply");
+    });
+
     it("finds a small application form whose picker's search box sits in a listbox", () => {
       document.body.innerHTML = `<form id="apply">
       <label for="f1">Name</label><input id="f1" />
