@@ -214,30 +214,43 @@ const SEARCHY = "input[type=search], [role=search]";
 
 const POPUP = "[role=listbox], [role=menu], [role=dialog]";
 
-// An application gives itself away with an email, phone, file or free-text box; a search form's filters never do.
-const APPLICATION_SIGN = "input[type=email], input[type=tel], input[type=file], textarea";
+// An application gives itself away with an email, phone, file or free-text box (type=text ones say so
+// through autocomplete); a search form's filters never do.
+const APPLICATION_SIGN =
+  "input[type=email], input[type=tel], input[type=file], textarea, [autocomplete~=email i], [autocomplete~=tel i]";
 
-// A search bar in a form is still a search bar, but a picker's search box inside a bigger form isn't.
+const searchBoxes = (root: Element) => [
+  ...root.querySelectorAll(SEARCHY),
+  ...[...root.querySelectorAll("[role=combobox]")].filter((c) =>
+    /search/i.test(`${ownLabel(c).text} ${c.getAttribute("placeholder") ?? ""}`),
+  ),
+];
+
+const isFillable = (c: Element) => usable(c) && !SKIPPED_TYPES.has((c as HTMLInputElement).type);
+
+// A form with a search box is a search form unless it also asks for an email, phone, file or free text;
+// a picker's search box inside a popup in the form doesn't count.
 const isSearch = (form: Element) => {
   if (form.matches(SEARCHY)) return true;
-  const boxes = [
-    ...form.querySelectorAll(SEARCHY),
-    ...[...form.querySelectorAll("[role=combobox]")].filter((c) =>
-      /search/i.test(`${ownLabel(c).text} ${c.getAttribute("placeholder") ?? ""}`),
-    ),
-  ];
+  const boxes = searchBoxes(form);
   const real = boxes.filter((c) => {
     const popup = c.closest(POPUP);
     return !(popup && popup !== form && form.contains(popup));
   });
   if (!real.length) return false;
   const others = [...form.querySelectorAll(CONTROLS)].filter(
-    (c) =>
-      usable(c) &&
-      !boxes.some((b) => b === c || b.contains(c)) &&
-      !SKIPPED_TYPES.has((c as HTMLInputElement).type),
+    (c) => isFillable(c) && !boxes.some((b) => b === c || b.contains(c)),
   );
   return !others.some((c) => c.matches(APPLICATION_SIGN));
+};
+
+// A dropdown a picker opens inside the form: it has a search box and nothing else to fill.
+const isPickerPopup = (d: Element) => {
+  if (!d.parentElement?.closest("form")) return false;
+  const boxes = searchBoxes(d);
+  return [...d.querySelectorAll(CONTROLS)]
+    .filter(isFillable)
+    .every((c) => boxes.some((b) => b === c || b.contains(c)));
 };
 
 // Some ATSes (Ashby) render the application as plain divs with no <form>; they still mark the
@@ -259,7 +272,7 @@ const busiest = (candidates: Iterable<Element>) => {
 // With none of those open there is nothing of the user's to fill, so nothing is read.
 export function findScope(): Element | null {
   const dialogs = [...document.querySelectorAll(DIALOGS)].filter(
-    (d) => shown(d) && d.querySelector(CONTROLS),
+    (d) => shown(d) && d.querySelector(CONTROLS) && !isPickerPopup(d),
   );
   const innermost = dialogs.filter((d) => !dialogs.some((o) => o !== d && d.contains(o)));
   const top = innermost[innermost.length - 1];

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { findScope, pageContext } from "../src/page/extract";
 import type { FormField } from "../src/types";
-import { load, scan } from "./load";
+import { load, read, scan } from "./load";
 
 const byLabel = (fields: FormField[]) => Object.fromEntries(fields.map((f) => [f.label, f]));
 const extract = () => scan().fields;
@@ -172,7 +172,7 @@ describe("findScope", () => {
     it("finds a small application form whose picker's search box sits in a closed dialog", () => {
       document.body.innerHTML = `<form id="apply">
       <label for="f1">Name</label><input id="f1" />
-      <label for="f2">Email</label><input id="f2" type="email" />
+      <label for="f2">City</label><input id="f2" />
       <label for="f3">Country</label><button aria-haspopup="dialog">Pick</button>
       <div role="dialog" hidden><input type="search" aria-label="Search" /><div role="option">Canada</div></div>
       <button type="submit">Submit</button></form>`;
@@ -182,11 +182,40 @@ describe("findScope", () => {
     it("finds a small application form whose picker's search box sits in a listbox", () => {
       document.body.innerHTML = `<form id="apply">
       <label for="f1">Name</label><input id="f1" />
-      <label for="f2">Email</label><input id="f2" type="email" />
+      <label for="f2">City</label><input id="f2" />
       <label for="f3">Country</label><button aria-haspopup="listbox">Pick</button>
       <div role="listbox"><input type="search" aria-label="Search" /><div role="option">Canada</div></div>
       <button type="submit">Submit</button></form>`;
       expect(findScope()?.id).toBe("apply");
+    });
+
+    it.each(["email", "tel"])(
+      "counts a text box marked only by autocomplete=%s as an application sign",
+      (hint) => {
+        document.body.innerHTML = `<form id="apply"><input type="search" aria-label="Search" />
+      <label for="n">Name</label><input id="n" />
+      <label for="e">Contact</label><input id="e" type="text" autocomplete="${hint}" />
+      <button type="submit">Submit</button></form>`;
+        expect(findScope()?.id).toBe("apply");
+      },
+    );
+
+    it("skips an open picker dropdown inside the form that holds only a search box", () => {
+      document.body.innerHTML = read(
+        "../../backend/tests/fixtures/captures/greenhouse-location-city/page-1.html",
+      );
+      document.getElementById("iti-0__dropdown-content")?.classList.remove("iti__hide");
+      expect(findScope()?.id).toBe("application-form");
+      const labels = scan().fields.map((f) => f.label);
+      expect(labels).toContain("Email");
+      expect(labels).toContain("Phone");
+    });
+
+    it("still scopes to a dialog in a form that holds a real field beside its search box", () => {
+      document.body.innerHTML = `<form id="apply"><label for="a">Name</label><input id="a" />
+      <div id="dlg" role="dialog"><input type="search" aria-label="Search" />
+      <label for="b">Nickname</label><input id="b" /></div></form>`;
+      expect(findScope()?.id).toBe("dlg");
     });
   });
 
