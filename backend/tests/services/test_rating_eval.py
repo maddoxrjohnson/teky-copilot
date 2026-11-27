@@ -457,3 +457,52 @@ async def test_enrollment_after_graduation_replies_improve_rating_eval_in_every_
     after = await _eval_replies(db, prefs, rated, jobs, 3)
 
     _assert_better_in_every_band(before, after)
+
+
+@pytest.mark.db
+async def test_hard_blocker_replies_improve_rating_eval_in_every_band(
+    db: AsyncSession,
+) -> None:
+    # The replies are picked by hand, so this documents the intended movement and is circular by
+    # construction; the real figure is the recheck on rated jobs.
+    prefs = Preferences(titles=["Software Engineer"], min_fit_score=0.6)
+
+    def blocker(score: float, note: str) -> FitScore:
+        return FitScore(score=score, hard_blocker=True, hard_blocker_note=note)
+
+    # title, the verdict, the reply to the old prompt, the reply to the new one
+    rated: list[tuple[str, RatingVerdict, FitScore, FitScore]] = [
+        (
+            "Senior Engineer (10+ years)",
+            NO,
+            FitScore(score=0.35),
+            blocker(0.35, "requires 10+ years; they have about 1"),
+        ),
+        (
+            "Engineer (TS/SCI required)",
+            NO,
+            FitScore(score=0.3),
+            blocker(0.3, "needs an active TS/SCI clearance"),
+        ),
+        (
+            "Engineer, abroad",
+            NO,
+            FitScore(score=0.5),
+            blocker(0.5, "on-site outside the US"),
+        ),
+        ("SRE (2+ years)", YES, FitScore(score=0.7), FitScore(score=0.7)),
+        ("Platform Engineer", YES, FitScore(score=0.9), FitScore(score=0.9)),
+        ("Data Engineer", MAYBE, FitScore(score=0.45), FitScore(score=0.45)),
+        ("Sales Engineer", NO, FitScore(score=0.1), FitScore(score=0.1)),
+    ]
+    jobs: dict[str, Job] = {}
+    for title, verdict, _, _ in rated:
+        jobs[title] = await make_job(db, title)
+        await _rate(db, jobs[title].id, verdict)
+
+    before = await _eval_replies(db, prefs, rated, jobs, 2)
+    assert jobs["SRE (2+ years)"].fit_score == 0.7
+    after = await _eval_replies(db, prefs, rated, jobs, 3)
+
+    assert jobs["SRE (2+ years)"].fit_score == 0.7
+    _assert_better_in_every_band(before, after)

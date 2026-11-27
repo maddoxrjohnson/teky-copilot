@@ -17,8 +17,8 @@ MAX_DESCRIPTION_CHARS = 8_000
 # location_agreement gives 0.7 when one side is unknown or too coarse to compare. Those pass,
 # so the scorer can weigh them; a definite clash (another city or state) doesn't.
 LOCATION_PASS = 0.7
-# A job the posting rules out (part-time hours, a date they can't meet) is scored at min_fit
-# over this, which is under the middle band's lower edge of min_fit / 2.
+# A job the posting rules out (part-time hours, a date or a requirement they can't meet) is
+# scored at min_fit over this, which is under the middle band's lower edge of min_fit / 2.
 RULED_OUT_DIVISOR = 4
 
 SYSTEM = """\
@@ -54,6 +54,17 @@ clash; if it lists no school but gives years of experience, they have finished s
 Otherwise set date_clash false and leave date_clash_note empty. Judge both only from the \
 posting. The date in brackets after each school in CANDIDATE is when they finish (or \
 finished) it. Today is {today}.
+
+hard_blocker: true only when the posting REQUIRES something the candidate clearly can't meet: \
+(a) a minimum of years of experience at least double theirs and at least 3 years more (count \
+their years from the dated jobs in CANDIDATE when it gives no years line); (b) a clearance the \
+role needs them to hold already, which CANDIDATE says they don't hold ("able to obtain" or \
+"eligible for" never counts); (c) a work location the role requires that is outside the \
+locations PREFERENCES accepts (outside the US when it lists none). Never a blocker: years marked \
+preferred or nice to have, years with "or equivalent experience" they have, years within reach \
+(for example 2+ years), or remote work they can do from an accepted place. hard_blocker_note: \
+when hard_blocker is true, say which in a few words (for example "requires 10+ years; they have \
+about 1"). Otherwise set hard_blocker false and leave hard_blocker_note empty.
 
 How to read the candidate:
 - Their field is their target titles plus closely adjacent roles: the same kind of work using \
@@ -97,6 +108,8 @@ class FitScore(BaseModel):
     part_time: bool = False
     date_clash: bool = False
     date_clash_note: str = ""
+    hard_blocker: bool = False
+    hard_blocker_note: str = ""
     # The model's own score when a rule above capped it.
     uncapped: float | None = None
 
@@ -369,6 +382,8 @@ async def score_fit(
         reasons.append("part-time role")
     if fit.date_clash:
         reasons.append(fit.date_clash_note.strip() or "date clash with their graduation date")
+    if fit.hard_blocker:
+        reasons.append(fit.hard_blocker_note.strip() or "a requirement they can't meet")
     if not reasons:
         return fit
     capped = min(fit.score, prefs.min_fit_score / RULED_OUT_DIVISOR)

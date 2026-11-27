@@ -681,6 +681,48 @@ async def test_a_reply_that_leaves_out_date_clash_is_no_clash() -> None:
     assert (fit.score, fit.red_flags, fit.uncapped) == (0.78, [], None)
 
 
+async def test_a_hard_blocker_is_capped_below_min_fit() -> None:
+    note = "requires 10+ years; they have about 1"
+    fit = await _fit(
+        FitScore(score=0.5, hard_blocker=True, hard_blocker_note=note),
+        PREFS.model_copy(update={"part_time_ok": True}),
+    )
+
+    assert fit.score < PREFS.min_fit_score / 2
+    assert note in fit.red_flags
+    assert fit.uncapped == 0.5
+
+
+async def test_a_hard_blocker_without_a_note_still_names_it() -> None:
+    fit = await _fit(FitScore(score=0.5, hard_blocker=True, hard_blocker_note="  "))
+
+    assert fit.score < PREFS.min_fit_score / 2
+    assert fit.red_flags == ["a requirement they can't meet"]
+
+
+async def test_a_reply_that_leaves_out_hard_blocker_is_no_blocker() -> None:
+    llm = FakeLLM({"FitScore": [{"score": 0.78, "hard_blocker_note": "None"}]})
+
+    fit = await score_fit(
+        llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="Initech"
+    )
+
+    assert (fit.score, fit.red_flags, fit.uncapped) == (0.78, [], None)
+
+
+async def test_the_scorer_is_told_soft_years_are_no_hard_blocker() -> None:
+    llm = FakeLLM({"FitScore": [FitScore(score=0.5)]})
+    await score_fit(
+        llm, "fast", prefs=PREFS, candidate="", job=job(description="Java."), company="X"
+    )
+
+    system = llm.calls[0].system
+    assert "hard_blocker_note" in system
+    paragraph = system[system.index("hard_blocker: true only") :].split("\n\n")[0]
+    for words in ("preferred", "or equivalent", "able to obtain"):
+        assert words in paragraph
+
+
 async def test_an_unflagged_job_keeps_its_score() -> None:
     fit = await _fit(FitScore(score=0.3, reasons=["java"]))
 
