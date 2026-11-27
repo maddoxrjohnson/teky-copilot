@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -313,12 +314,14 @@ class FakeBrowser:
     workspaces: list[FakeWorkspace] = field(default_factory=list)
     # Raised as the session closes, the way application_session raises PrivateRedirect.
     fail_close: Exception | None = None
+    close_delay: float = 0.0
 
     @asynccontextmanager
     async def open(self, application_id: uuid.UUID) -> AsyncIterator[Workspace]:
         workspace = FakeWorkspace(self.artifacts / str(application_id))
         self.workspaces.append(workspace)
         yield workspace
+        await asyncio.sleep(self.close_delay)
         if self.fail_close is not None:
             raise self.fail_close
 

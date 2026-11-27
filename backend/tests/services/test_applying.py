@@ -46,6 +46,7 @@ from teky.services.applying import (
     form_sheet,
     get_prepared,
     submit_application,
+    submitting,
 )
 from teky.services.applying.filling import SITE_REFUSED, SiteRefused, _taken
 from teky.services.copilot import send_to_chrome, take_back_from_chrome
@@ -1196,6 +1197,60 @@ async def test_a_failure_closing_the_window_after_the_dry_run_keeps_the_dry_run(
     assert app.status is ApplicationStatus.NEEDS_HUMAN
     assert app.failure_reason == DRY_RUN_REASON
     assert "dry_run" in [e.kind for e in await events_for(harness.db, app.id)]
+
+
+def _hidden_by_a_close_failure() -> RuntimeError:
+    try:
+        try:
+            raise PrivateRedirect()
+        except PrivateRedirect:
+            raise RuntimeError("trace not saved")  # noqa: B904
+    except RuntimeError as err:
+        return err
+
+
+@pytest.mark.parametrize("how", ["context", "cause"])
+async def test_a_private_redirect_hidden_by_a_close_failure_still_goes_to_a_human(
+    harness: Harness, how: str
+) -> None:
+    app = await harness.ready()
+    if how == "context":
+        err = _hidden_by_a_close_failure()
+        assert isinstance(err.__context__, PrivateRedirect)
+    else:
+        err = RuntimeError("trace not saved")
+        err.__cause__ = PrivateRedirect()
+    harness.browser.fail_close = err
+
+    assert await harness.submit(app) is SubmitOutcome.NEEDS_HUMAN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == f"submitting failed: {PRIVATE_REDIRECT}"
+    assert "dry_run" not in await harness.event_kinds(app)
+
+
+async def test_a_window_closing_past_the_deadline_keeps_the_dry_run(harness: Harness) -> None:
+    app = await harness.ready()
+    harness.browser.close_delay = 0.5
+
+    assert await harness.submit(app, apply_deadline=0.2) is SubmitOutcome.DRY_RUN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == DRY_RUN_REASON
+    assert "dry_run" in await harness.event_kinds(app)
+
+
+async def test_a_window_that_never_closes_still_stops_after_the_grace(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(submitting, "_CLOSE_GRACE_S", 0.1)
+    app = await harness.ready()
+    harness.browser.close_delay = 10
+
+    assert await harness.submit(app, apply_deadline=0.2) is SubmitOutcome.NEEDS_HUMAN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert "took longer than" in (app.failure_reason or "")
 
 
 async def test_a_failure_closing_the_window_after_a_refill_problem_keeps_the_problem(

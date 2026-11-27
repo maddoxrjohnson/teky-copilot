@@ -497,6 +497,8 @@ async def application_session(
         browser, blocked=blocked, private=private, allowed_hosts=allowed_hosts, shown=shown
     )
     recorder: _Trace | None = None
+    # Once a private hop is found, a cleanup failure must not replace the stop.
+    stopping = False
     try:
         if trace:
             stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -516,18 +518,45 @@ async def application_session(
             except Exception as exc:
                 # The page closing under a fill surfaces as one plain cause, not a closed target.
                 if await private.settle():
+                    stopping = True
                     raise PrivateRedirect() from exc
                 raise
             if await private.settle():
+                stopping = True
                 raise PrivateRedirect()
         finally:
             if recorder is not None:
                 _TRACES.pop(id(context), None)
-                await recorder.pause()
+                try:
+                    await recorder.pause()
+                except Exception:
+                    if not stopping:
+                        raise
+                    log.warning("apply.session_close_failed", exc_info=True)
     finally:
-        await context.close()
+        try:
+            await context.close()
+        except Exception:
+            if not stopping:
+                raise
+            log.warning("apply.session_close_failed", exc_info=True)
         if blocked:
             log.warning("apply.blocked_during_session", urls=[_without_query(u) for u in blocked])
+
+
+def private_redirect_in(exc: BaseException) -> bool:
+    """Whether a private redirect sits anywhere in the exception's cause or context chain."""
+    seen: set[int] = set()
+    todo: list[BaseException | None] = [exc]
+    while todo:
+        err = todo.pop()
+        if err is None or id(err) in seen:
+            continue
+        seen.add(id(err))
+        if isinstance(err, PrivateRedirect):
+            return True
+        todo += [err.__cause__, err.__context__]
+    return False
 
 
 async def pause(low: float = 0.2, high: float = 0.7) -> None:

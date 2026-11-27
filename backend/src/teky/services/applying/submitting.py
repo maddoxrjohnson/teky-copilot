@@ -14,7 +14,7 @@ from teky.apply.adapters.base import (
     CODE_REQUESTED,
     SubmitResult,
 )
-from teky.apply.browser import PrivateRedirect
+from teky.apply.browser import PrivateRedirect, private_redirect_in
 from teky.apply.form import FormField
 from teky.apply.sheet import AnswerSheet
 from teky.config import Settings
@@ -49,6 +49,8 @@ from teky.services.events import record_event
 from teky.services.workflow import transition_application
 
 log = structlog.get_logger()
+
+_CLOSE_GRACE_S = 60.0
 
 
 async def submitted_today(session: AsyncSession, zone: ZoneInfo, now: datetime) -> int:
@@ -191,7 +193,9 @@ async def submit_application(
         verify_source=verify_source,
     )
     try:
-        async with asyncio.timeout(settings.apply_deadline):
+        # The window's exit runs the redirect check, so the result is recorded only after it:
+        # the exit gets its own time past the deadline, and this backstop still stops it.
+        async with asyncio.timeout(settings.apply_deadline + _CLOSE_GRACE_S):
             return await _refill_and_submit(
                 sessionmaker,
                 application_id,
@@ -271,44 +275,48 @@ async def _refill_and_submit(  # noqa: PLR0912
     kept = False
     try:
         async with run.open_workspace(application_id) as workspace:
-            page = workspace.page
-            adapter, unverified = await _open_target(
-                run.adapter_for, page, target, run.verify_source, application_id
-            )
-            problems = await adapter.detect_blockers(page)
-            if unverified and problems:
-                problems.insert(0, unverified)
-            if not problems:
-                problems = await _refill(adapter, page, fields, sheet, target.documents)
-            # A demo never submits, whatever was approved.
-            dry_run = run.settings.demo or (run.settings.apply_dry_run and not target.live)
-            if problems or dry_run:
-                shot = await workspace.screenshot("dry-run" if not problems else "refill")
-                kept = True
-            else:
-                if not await _claim_click(sessionmaker, application_id):
-                    return SubmitOutcome.SKIPPED
-                clicked_at = datetime.now(UTC)
-                result = await adapter.submit(page)
-                unread: MailUnavailable | None = None
-                if result.blocker == CODE_REQUESTED and run.code_source is not None:
-                    # The applicant's own inbox, for an application they approved to go in.
-                    try:
-                        code = await run.code_source(target.job.company, clicked_at)
-                    except MailUnavailable as exc:
-                        code, unread = None, exc
-                    if code is not None:
-                        # The resubmit's request carries the code too.
-                        async with workspace.untraced(code):
-                            await adapter.enter_code(page, code)
-                            result = await adapter.submit(page, after_code=True)
-                shot = await workspace.screenshot(
-                    "submitted" if result.confirmed else "after-submit"
+            async with asyncio.timeout(run.settings.apply_deadline):
+                page = workspace.page
+                adapter, unverified = await _open_target(
+                    run.adapter_for, page, target, run.verify_source, application_id
                 )
+                problems = await adapter.detect_blockers(page)
+                if unverified and problems:
+                    problems.insert(0, unverified)
+                if not problems:
+                    problems = await _refill(adapter, page, fields, sheet, target.documents)
+                # A demo never submits, whatever was approved.
+                dry_run = run.settings.demo or (run.settings.apply_dry_run and not target.live)
+                if problems or dry_run:
+                    shot = await workspace.screenshot("dry-run" if not problems else "refill")
+                    kept = True
+                else:
+                    if not await _claim_click(sessionmaker, application_id):
+                        return SubmitOutcome.SKIPPED
+                    clicked_at = datetime.now(UTC)
+                    result = await adapter.submit(page)
+                    unread: MailUnavailable | None = None
+                    if result.blocker == CODE_REQUESTED and run.code_source is not None:
+                        # The applicant's own inbox, for an application they approved to go in.
+                        try:
+                            code = await run.code_source(target.job.company, clicked_at)
+                        except MailUnavailable as exc:
+                            code, unread = None, exc
+                        if code is not None:
+                            # The resubmit's request carries the code too.
+                            async with workspace.untraced(code):
+                                await adapter.enter_code(page, code)
+                                result = await adapter.submit(page, after_code=True)
+                    shot = await workspace.screenshot(
+                        "submitted" if result.confirmed else "after-submit"
+                    )
 
-    except PrivateRedirect:
-        raise
-    except Exception:
+    except Exception as exc:
+        if private_redirect_in(exc):
+            # A cleanup error can hide the redirect; it still ends as the guard does.
+            if isinstance(exc, PrivateRedirect):
+                raise
+            raise PrivateRedirect() from exc
         if not kept:
             raise
         log.warning(

@@ -16,6 +16,7 @@ from teky.apply.browser import (
     PRIVATE_REDIRECT,
     ApplySession,
     PrivateRedirect,
+    _Trace,
     application_session,
     hide_window,
     new_context,
@@ -93,6 +94,51 @@ async def test_a_private_redirect_stops_a_session_that_ends_normally(
     assert pages[0].is_closed()
     hits = [entry for entry in logs if entry["event"] == "apply.private_request"]
     assert [entry["host"] for entry in hits] == ["127.0.0.2"]
+
+
+async def test_a_private_redirect_still_stops_the_session_when_the_trace_fails_to_save(
+    browser: Browser, ats: MockATS, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pages: list[Page] = []
+
+    async def broken(self: object) -> None:
+        raise RuntimeError("trace not saved")
+
+    monkeypatch.setattr(_Trace, "pause", broken)
+
+    async def run() -> None:
+        async with application_session(
+            browser, tmp_path, uuid.uuid4(), trace=True, allowed_hosts=LOCAL
+        ) as session:
+            pages.append(session.page)
+            with contextlib.suppress(PlaywrightError):
+                await session.page.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
+
+    with pytest.raises(PrivateRedirect, match=PRIVATE_REDIRECT):
+        await run()
+    assert pages[0].is_closed()
+
+
+async def test_a_private_redirect_still_stops_the_session_when_closing_the_context_fails(
+    browser: Browser, ats: MockATS, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_close = BrowserContext.close
+
+    async def close_then_fail(self: BrowserContext, **kwargs: object) -> None:
+        await real_close(self)
+        raise RuntimeError("close failed")
+
+    monkeypatch.setattr(BrowserContext, "close", close_then_fail)
+
+    async def run() -> None:
+        async with application_session(
+            browser, tmp_path, uuid.uuid4(), trace=False, allowed_hosts=LOCAL
+        ) as session:
+            with contextlib.suppress(PlaywrightError):
+                await session.page.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
+
+    with pytest.raises(PrivateRedirect, match=PRIVATE_REDIRECT):
+        await run()
 
 
 async def test_a_private_redirect_stops_a_session_whose_page_closed_under_it(
