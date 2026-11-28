@@ -6,7 +6,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from teky.apply.browser import PRIVATE_REDIRECT, private_redirect_in
+from teky.apply.browser import redirect_stop
 from teky.apply.form import FormField
 from teky.apply.sheet import Answer, AnswerSheet
 from teky.config import Settings
@@ -88,8 +88,8 @@ async def prepare_application(
             prepared = await _fill_form(application_id, target, run, earlier=earlier, made=made)
     except Exception as exc:
         log.exception("apply.prepare_crashed", application_id=str(application_id))
-        if private_redirect_in(exc):
-            reason = PRIVATE_REDIRECT
+        if stop := redirect_stop(exc):
+            reason = str(stop)
         elif isinstance(exc, SiteRefused):
             reason = str(exc)
         elif isinstance(exc, TimeoutError):

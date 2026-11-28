@@ -38,11 +38,17 @@ _BLOCKED_ABORT = ("blockedbyclient", "net::ERR_BLOCKED_BY_CLIENT")
 _PRIVATE_ABORT = ("addressunreachable", "net::ERR_ADDRESS_UNREACHABLE")
 GUARD_ABORTS = frozenset({_BLOCKED_ABORT[1], _PRIVATE_ABORT[1]})
 PRIVATE_REDIRECT = "the site redirected to a private network address"
+UNCHECKED_REDIRECT = "a redirect could not be checked"
+_CANCEL_SETTLE_S = 5
 
 
 class PrivateRedirect(Exception):
-    def __init__(self) -> None:
-        super().__init__(PRIVATE_REDIRECT)
+    """The guard stopped the session; `unchecked` when a hop's address could not be read."""
+
+    def __init__(self, hosts: Sequence[str] = (), *, unchecked: bool = False) -> None:
+        super().__init__(UNCHECKED_REDIRECT if unchecked else PRIVATE_REDIRECT)
+        self.hosts = list(hosts)
+        self.unchecked = unchecked
 
 
 def resolver_rules() -> str:
@@ -186,22 +192,29 @@ class _Guard:
         else:
             await route.fallback()
 
-    async def redirect(self, context: BrowserContext, request: Request, hosts: list[str]) -> None:
-        """Close every page in the context once a redirect hop goes to a private address.
+    async def redirect(
+        self, context: BrowserContext, request: Request, redirects: "PrivateRedirects"
+    ) -> None:
+        """Close every page in the context once a redirect hop goes to a private address, or
+        to one that can't be checked.
 
         Routes never see a hop, so this runs from the request event, after Chromium has already
         sent that first request. Blocked platforms are left to the resolver rules.
         """
         url = request.url
         host = (urlsplit(url).hostname or "").lower().rstrip(".")
-        if (
-            not host
-            or is_blocked_host(host)
-            or await self._is_public(host, urlsplit(url).port or 443)
-        ):
+        if not host or is_blocked_host(host):
             return
-        log.warning("apply.private_request", host=host, url=_without_query(url), redirect=True)
-        hosts.append(host)
+        try:
+            if await self._is_public(host, urlsplit(url).port or 443):
+                return
+        except Exception:
+            # Unknown is treated as private: a hop that can't be read must not carry on.
+            log.warning("apply.redirect_check_failed", host=host, exc_info=True)
+            redirects.unchecked.append(host)
+        else:
+            log.warning("apply.private_request", host=host, url=_without_query(url), redirect=True)
+            redirects.hosts.append(host)
         # All of them, since the hop may be in a popup and the frame may not be readable.
         for page in context.pages:
             with contextlib.suppress(PlaywrightError):
@@ -231,30 +244,39 @@ class PrivateRedirects:
 
     def __init__(self) -> None:
         self.hosts: list[str] = []
+        self.unchecked: list[str] = []
         # Once a private hop is found, a cleanup failure must not replace the stop.
         self.stopped = False
-        self._pending: set[asyncio.Task[None]] = set()
+        self._pending: dict[asyncio.Task[None], str] = {}
 
     def watch(self, guard: _Guard, context: BrowserContext, request: Request) -> None:
         if request.redirected_from is None:
             return
-        task = asyncio.create_task(guard.redirect(context, request, self.hosts))
+        task = asyncio.create_task(guard.redirect(context, request, self))
         # Held until done, or the loop could drop the task before it closes the page.
-        self._pending.add(task)
+        self._pending[task] = (urlsplit(request.url).hostname or "").lower().rstrip(".")
         task.add_done_callback(self._done)
 
     def _done(self, task: asyncio.Task[None]) -> None:
-        self._pending.discard(task)
+        host = self._pending.pop(task, "")
         # Read here so a check that finished before settle() is not left unretrieved either.
         if not task.cancelled() and (exc := task.exception()) is not None:
-            log.warning("apply.redirect_check_failed", error=repr(exc))
+            log.warning("apply.redirect_check_failed", host=host, exc_info=exc)
+            if host not in self.hosts and host not in self.unchecked:
+                self.unchecked.append(host)
+
+    def pending_hosts(self) -> list[str]:
+        return sorted(set(self._pending.values()))
 
     async def settle(self) -> bool:
-        """Wait for the checks in flight; whether any hop went private."""
+        """Wait for the checks in flight; whether any hop went private or couldn't be checked."""
         if self._pending:
             # Not gather: a cancel here would cancel the checks too, before they record a hop.
-            await asyncio.wait(self._pending)
-        return bool(self.hosts)
+            await asyncio.wait(list(self._pending))
+        return bool(self.hosts or self.unchecked)
+
+    def stop(self) -> PrivateRedirect:
+        return PrivateRedirect(self.hosts or self.unchecked, unchecked=not self.hosts)
 
 
 async def new_context(
@@ -490,24 +512,27 @@ async def _stop_on_private(private: PrivateRedirects) -> AsyncIterator[None]:
             # The page closing under a fill surfaces as one plain cause, not a closed target.
             if await private.settle():
                 private.stopped = True
-                raise PrivateRedirect() from exc
+                raise private.stop() from exc
             raise
         if await private.settle():
             private.stopped = True
-            raise PrivateRedirect()
+            raise private.stop()
     except asyncio.CancelledError as exc:
         # A cancel must not hide a private hop from the submit's confirmed check; the same
         # cancel still propagates, the worker and the timeout both need it.
         # Bounded, since after the backstop's cancel nothing else stops a hung lookup.
         with contextlib.suppress(asyncio.CancelledError, TimeoutError):
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(_CANCEL_SETTLE_S):
                 await private.settle()
-        if private.hosts:
+        if private.hosts or private.unchecked:
             private.stopped = True
-            if not private_redirect_in(exc):
-                exc.__cause__ = PrivateRedirect()
+            if redirect_stop(exc) is None:
+                exc.__cause__ = private.stop()
                 # Keep the body's own error in printed tracebacks too.
                 exc.__suppress_context__ = False
+        if pending := private.pending_hosts():
+            # Nothing stops the run for these: a confirmed submit stays submitted.
+            log.warning("apply.redirect_check_unresolved", hosts=pending)
         raise
 
 
@@ -573,19 +598,28 @@ async def application_session(
             log.warning("apply.blocked_during_session", urls=[_without_query(u) for u in blocked])
 
 
-def private_redirect_in(exc: BaseException) -> bool:
-    """Whether a private redirect sits anywhere in the exception's cause or context chain."""
+def redirect_stop(exc: BaseException) -> PrivateRedirect | None:
+    """The guard's stop in the exception's cause or context chain; a real private hop wins
+    over one that could not be checked."""
     seen: set[int] = set()
     todo: list[BaseException | None] = [exc]
+    found: PrivateRedirect | None = None
     while todo:
         err = todo.pop()
         if err is None or id(err) in seen:
             continue
         seen.add(id(err))
         if isinstance(err, PrivateRedirect):
-            return True
+            if not err.unchecked:
+                return err
+            found = found or err
         todo += [err.__cause__, err.__context__]
-    return False
+    return found
+
+
+def private_redirect_in(exc: BaseException) -> bool:
+    """Whether a guard stop sits anywhere in the exception's cause or context chain."""
+    return redirect_stop(exc) is not None
 
 
 async def pause(low: float = 0.2, high: float = 0.7) -> None:

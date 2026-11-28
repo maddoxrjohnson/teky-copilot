@@ -16,7 +16,7 @@ from teky.apply.adapters.base import (
     FillError,
     StepError,
 )
-from teky.apply.browser import PRIVATE_REDIRECT, PrivateRedirect, mark_unfilled
+from teky.apply.browser import PrivateRedirect, mark_unfilled
 from teky.apply.form import FormField
 from teky.apply.sheet import (
     AnswerSheet,
@@ -110,31 +110,31 @@ async def hand_off(
                 code_source=code_source,
             )
             return outcome
-    except PrivateRedirect:
+    except PrivateRedirect as stop:
         if outcome is HandoffOutcome.SUBMITTED:
             log.warning("apply.handoff_stopped_after_submit", application_id=str(application_id))
             return outcome
-        await _stopped(sessionmaker, application_id)
+        await _stopped(sessionmaker, application_id, str(stop))
         return HandoffOutcome.STOPPED
 
 
 async def _stopped(
-    sessionmaker: async_sessionmaker[AsyncSession], application_id: uuid.UUID
+    sessionmaker: async_sessionmaker[AsyncSession], application_id: uuid.UUID, reason: str
 ) -> None:
-    """The window was closed on a redirect to a private address; say so on the application
-    unless the user had already submitted in it."""
+    """The window was closed on a redirect to a private address, or one that couldn't be
+    checked; say so on the application unless the user had already submitted in it."""
     log.warning("apply.handoff_stopped", application_id=str(application_id))
     async with sessionmaker() as session, session.begin():
         app = await session.get_one(Application, application_id, with_for_update=True)
         if app.status is ApplicationStatus.NEEDS_HUMAN and app.submitted_at is None:
             # Already with a human, so only the reason changes.
-            await restate_needs_human(session, app, PRIVATE_REDIRECT)
+            await restate_needs_human(session, app, reason)
             record_event(
                 session,
                 EntityType.APPLICATION,
                 app.id,
                 "handoff_stopped",
-                {"reason": PRIVATE_REDIRECT},
+                {"reason": reason},
             )
 
 

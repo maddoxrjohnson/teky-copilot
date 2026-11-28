@@ -14,7 +14,7 @@ from teky.apply.adapters.base import (
     CODE_REQUESTED,
     SubmitResult,
 )
-from teky.apply.browser import PRIVATE_REDIRECT, PrivateRedirect, private_redirect_in
+from teky.apply.browser import PrivateRedirect, redirect_stop
 from teky.apply.form import FormField
 from teky.apply.sheet import AnswerSheet
 from teky.config import Settings
@@ -207,13 +207,14 @@ async def submit_application(
         # The worker cancels a job past its timeout or on shutdown. Left in submitting, the
         # application would hold a slot of the daily cap and never reach a person.
         log.warning("apply.submit_cancelled", application_id=str(application_id))
-        reason = PRIVATE_REDIRECT if private_redirect_in(exc) else "it was cancelled"
+        stop = redirect_stop(exc)
+        reason = str(stop) if stop else "it was cancelled"
         await asyncio.shield(_interrupted(sessionmaker, application_id, reason))
         raise
     except Exception as exc:
         log.exception("apply.submit_crashed", application_id=str(application_id))
-        if private_redirect_in(exc):
-            error = PRIVATE_REDIRECT
+        if stop := redirect_stop(exc):
+            error = str(stop)
         elif isinstance(exc, SiteRefused):
             error = str(exc)
         elif isinstance(exc, TimeoutError):
@@ -263,6 +264,15 @@ async def recover_stuck_submits(
         await _hand_over(session, app, "submitting failed: the worker stopped partway")
         moved.append(app.id)
     return moved
+
+
+def _warn_unchecked_after_submit(application_id: uuid.UUID | str, stop: PrivateRedirect) -> None:
+    # The submit is real and nothing says the hop was private, so it stays submitted.
+    log.warning(
+        "apply.redirect_unchecked_after_submit",
+        application_id=str(application_id),
+        hosts=stop.hosts,
+    )
 
 
 async def _refill_and_submit(  # noqa: PLR0912, PLR0915
@@ -320,20 +330,29 @@ async def _refill_and_submit(  # noqa: PLR0912, PLR0915
                     )
 
     except Exception as exc:
-        if private_redirect_in(exc):
+        stop = redirect_stop(exc)
+        if stop and stop.unchecked and confirmed:
+            _warn_unchecked_after_submit(application_id, stop)
+        elif stop:
             # A cleanup error can hide the redirect; it still ends as the guard does.
-            if isinstance(exc, PrivateRedirect):
+            if exc is stop:
                 raise
-            raise PrivateRedirect() from exc
-        if not kept:
+            raise PrivateRedirect(stop.hosts, unchecked=stop.unchecked) from exc
+        elif not kept:
             raise
-        log.warning(
-            "apply.cleanup_failed_after_result", application_id=str(application_id), exc_info=True
-        )
+        else:
+            log.warning(
+                "apply.cleanup_failed_after_result",
+                application_id=str(application_id),
+                exc_info=True,
+            )
     except asyncio.CancelledError as exc:
         # A cancel or the backstop after a confirmed click must not undo the submit; it still
         # propagates, the worker and the backstop both need it.
-        if confirmed and not private_redirect_in(exc):
+        stop = redirect_stop(exc)
+        if confirmed and (stop is None or stop.unchecked):
+            if stop:
+                _warn_unchecked_after_submit(application_id, stop)
             await asyncio.shield(_finish_confirmed(sessionmaker, application_id, result, shot))
         raise
 

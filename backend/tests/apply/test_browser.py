@@ -11,9 +11,11 @@ from playwright.async_api import Error as PlaywrightError
 from structlog.testing import capture_logs
 
 from teky.apply import browser
+from teky.apply import browser as browser_module
 from teky.apply.answers import DraftAnswer, DraftAnswers, map_answers
 from teky.apply.browser import (
     PRIVATE_REDIRECT,
+    UNCHECKED_REDIRECT,
     ApplySession,
     PrivateRedirect,
     PrivateRedirects,
@@ -227,10 +229,11 @@ async def test_a_cancel_during_a_slow_redirect_check_still_carries_the_stop(
     assert private_redirect_in(exc.value)
 
 
-async def test_a_redirect_check_that_fails_is_logged(
+async def test_a_redirect_check_that_fails_stops_the_session_as_unchecked(
     browser: Browser, ats: MockATS, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     is_public = _Guard._is_public
+    pages: list[Page] = []
 
     async def broken(self: _Guard, host: str, port: int) -> bool:
         if host == "127.0.0.2":
@@ -239,16 +242,77 @@ async def test_a_redirect_check_that_fails_is_logged(
 
     monkeypatch.setattr(_Guard, "_is_public", broken)
 
-    with capture_logs() as logs:
+    async def run() -> None:
+        async with application_session(
+            browser, tmp_path, uuid.uuid4(), trace=False, allowed_hosts=LOCAL
+        ) as session:
+            pages.append(session.page)
+            async with session.page.expect_event("close", timeout=5000):
+                with contextlib.suppress(PlaywrightError):
+                    await session.page.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
+
+    with capture_logs() as logs, pytest.raises(PrivateRedirect) as exc:
+        await run()
+
+    assert str(exc.value) == UNCHECKED_REDIRECT
+    assert exc.value.unchecked
+    assert pages[0].is_closed()
+    failed = [e for e in logs if e["event"] == "apply.redirect_check_failed"]
+    assert len(failed) == 1
+    assert failed[0]["host"] == "127.0.0.2"
+    assert failed[0]["exc_info"]
+
+
+def test_a_real_private_hop_beats_an_unchecked_one() -> None:
+    redirects = PrivateRedirects()
+    redirects.unchecked.append("unknown.example")
+    assert redirects.stop().unchecked
+    redirects.hosts.append("127.0.0.2")
+    stop = redirects.stop()
+    assert str(stop) == PRIVATE_REDIRECT
+    assert stop.hosts == ["127.0.0.2"]
+    assert not stop.unchecked
+
+
+async def test_a_cancel_with_a_redirect_check_still_unresolved_logs_the_host(
+    browser: Browser, ats: MockATS, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(browser_module, "_CANCEL_SETTLE_S", 0.1)
+    checking = asyncio.Event()
+    body_done = asyncio.Event()
+    release = asyncio.Event()
+    is_public = _Guard._is_public
+
+    async def slow(self: _Guard, host: str, port: int) -> bool:
+        if host == "127.0.0.2":
+            checking.set()
+            await release.wait()
+        return await is_public(self, host, port)
+
+    monkeypatch.setattr(_Guard, "_is_public", slow)
+
+    async def run() -> None:
         async with application_session(
             browser, tmp_path, uuid.uuid4(), trace=False, allowed_hosts=LOCAL
         ) as session:
             with contextlib.suppress(PlaywrightError):
                 await session.page.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
+            body_done.set()
 
-    failed = [e for e in logs if e["event"] == "apply.redirect_check_failed"]
-    assert len(failed) == 1
-    assert "lookup broke" in failed[0]["error"]
+    task = asyncio.create_task(run())
+    try:
+        await asyncio.wait_for(asyncio.gather(checking.wait(), body_done.wait()), 5)
+        with capture_logs() as logs:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError) as exc:
+                await task
+    finally:
+        release.set()
+
+    assert not private_redirect_in(exc.value)
+    unresolved = [e for e in logs if e["event"] == "apply.redirect_check_unresolved"]
+    assert len(unresolved) == 1
+    assert unresolved[0]["hosts"] == ["127.0.0.2"]
 
 
 async def test_a_private_redirect_in_a_popup_closes_every_page_and_stops_the_session(

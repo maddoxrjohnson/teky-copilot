@@ -12,6 +12,7 @@ import pytest
 from playwright.async_api import Page
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from structlog.testing import capture_logs
 
 from teky.apply.adapters.base import (
     CAPTCHA_AFTER_SUBMIT,
@@ -22,7 +23,12 @@ from teky.apply.adapters.base import (
     SubmitResult,
 )
 from teky.apply.answers import DraftAnswer, DraftAnswers
-from teky.apply.browser import PRIVATE_REDIRECT, PrivateRedirect, artifacts_for
+from teky.apply.browser import (
+    PRIVATE_REDIRECT,
+    UNCHECKED_REDIRECT,
+    PrivateRedirect,
+    artifacts_for,
+)
 from teky.apply.form import FormField
 from teky.apply.profile import load_profile
 from teky.apply.sheet import Answer, Documents, FileRef
@@ -1304,6 +1310,84 @@ async def test_a_cancel_after_a_private_hop_after_a_confirmed_submit_goes_to_a_h
         await task
 
     await harness.db.refresh(app)
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason is not None
+    assert app.failure_reason.startswith(f"submitting failed: {PRIVATE_REDIRECT}")
+    assert "submitted" not in await harness.event_kinds(app)
+
+
+async def test_an_unchecked_redirect_closing_after_a_confirmed_submit_stays_submitted(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    harness.browser.fail_close = PrivateRedirect(["bad.example"], unchecked=True)
+
+    with capture_logs() as logs:
+        outcome = await harness.submit(app, apply_dry_run=False)
+
+    assert outcome is SubmitOutcome.SUBMITTED
+    assert app.status is ApplicationStatus.SUBMITTED
+    assert "submitted" in await harness.event_kinds(app)
+    warned = [e for e in logs if e["event"] == "apply.redirect_unchecked_after_submit"]
+    assert len(warned) == 1
+    assert warned[0]["hosts"] == ["bad.example"]
+    assert warned[0]["log_level"] == "warning"
+
+
+async def test_a_cancel_after_an_unchecked_redirect_after_a_confirmed_submit_stays_submitted(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    harness.browser.fail_close = PrivateRedirect(["bad.example"], unchecked=True)
+    harness.browser.hang_after_fail = 10
+
+    task = asyncio.create_task(harness.submit(app, apply_dry_run=False))
+    await asyncio.wait_for(harness.browser.failing.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    await harness.db.refresh(app)
+    assert app.status is ApplicationStatus.SUBMITTED
+    assert "submitted" in await harness.event_kinds(app)
+
+
+async def test_an_unchecked_redirect_while_submitting_goes_to_a_human_with_the_plain_reason(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    harness.adapter.fail_open = PrivateRedirect(["bad.example"], unchecked=True)
+
+    assert await harness.submit(app) is SubmitOutcome.NEEDS_HUMAN
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == f"submitting failed: {UNCHECKED_REDIRECT}"
+
+
+async def test_an_unchecked_redirect_while_preparing_goes_to_a_human_with_the_plain_reason(
+    harness: Harness,
+) -> None:
+    app = await harness.application()
+    harness.adapter.fail_open = PrivateRedirect(["bad.example"], unchecked=True)
+
+    assert await harness.prepare(app) is None
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == UNCHECKED_REDIRECT
+
+
+async def test_a_real_private_hop_beats_an_unchecked_one_after_a_confirmed_submit(
+    harness: Harness,
+) -> None:
+    app = await harness.ready()
+    # A close failure that hides both: an unchecked hop as its cause, a real one as context.
+    err = RuntimeError("trace not saved")
+    err.__cause__ = PrivateRedirect(["bad.example"], unchecked=True)
+    err.__context__ = PrivateRedirect(["10.0.0.1"])
+    harness.browser.fail_close = err
+
+    assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
+
     assert app.status is ApplicationStatus.NEEDS_HUMAN
     assert app.failure_reason is not None
     assert app.failure_reason.startswith(f"submitting failed: {PRIVATE_REDIRECT}")
