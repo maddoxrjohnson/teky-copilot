@@ -34,7 +34,13 @@ from teky.apply.adapters.choices import (
     option_for,
     scrolled_to,
 )
-from teky.apply.adapters.generic import _NOTHING_FOUND, CLOSED_POSTING, _pick_place
+from teky.apply.adapters.generic import (
+    _NOTHING_FOUND,
+    CLOSED_POSTING,
+    SITE_HEADINGS,
+    SITE_UNAVAILABLE,
+    _pick_place,
+)
 from teky.apply.adapters.waiting import appears, moved_on, until
 from teky.apply.adapters.workday_account import (
     ALREADY_APPLIED,
@@ -348,7 +354,13 @@ class WorkdayAdapter(WorkdaySignIn):
         apply, manual = page.locator(_APPLY), page.locator(_MANUAL)
         inside = page.locator(_AUTH).or_(page.locator(_STEP))
         gone = page.locator(_NOT_FOUND_BOX, has_text=_NOT_FOUND)
-        stopped = page.get_by_text(CLOSED_POSTING).or_(page.get_by_text(_APPLIED_WORDS)).or_(gone)
+        down = page.locator(SITE_HEADINGS, has_text=SITE_UNAVAILABLE)
+        stopped = (
+            page.get_by_text(CLOSED_POSTING)
+            .or_(page.get_by_text(_APPLIED_WORDS))
+            .or_(gone)
+            .or_(down)
+        )
         if not await appears(apply.or_(manual).or_(inside).or_(stopped), self.page_timeout_ms):
             return False
         if await gone.count() and not await apply.or_(manual).or_(inside).count():

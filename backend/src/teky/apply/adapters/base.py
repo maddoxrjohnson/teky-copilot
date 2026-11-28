@@ -16,6 +16,7 @@ Pace = Callable[[], Awaitable[None]]
 
 POSTING_CLOSED = "the posting is no longer accepting applications"
 SERVER_ERROR = "the job page answered a server error (HTTP {status}); try again later"
+SITE_DOWN = "the site says it is down for maintenance or an outage; try again later"
 
 GONE = frozenset({404, 410})
 _STATUS_JS = "() => performance.getEntriesByType('navigation')[0]?.responseStatus ?? 0"

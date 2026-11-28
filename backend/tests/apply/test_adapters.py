@@ -32,6 +32,7 @@ from teky.apply.adapters.base import (
     CAPTCHA_AFTER_SUBMIT,
     CODE_REQUESTED,
     SERVER_ERROR,
+    SITE_DOWN,
     FillError,
 )
 from teky.apply.adapters.boards import redirected_to_closed_board
@@ -1693,6 +1694,56 @@ async def test_a_workday_page_that_says_it_does_not_exist_is_a_closed_posting_at
     else:
         assert found == blockers
         assert took < 2
+
+
+@pytest.mark.browser
+async def test_a_workday_outage_page_is_site_down_not_a_missing_form(page: Page) -> None:
+    body = (CAPTURES / "workday-outage-maintenance" / "page-1.html").read_text()
+
+    async def shell(route: Route) -> None:
+        await route.fulfill(status=200, content_type="text/html", body=body)
+
+    await page.route("https://acme.wd1.myworkdayjobs.com/**", shell)
+    # The default page timeout: the outage page ends the wait for Apply rather than timing out.
+    adapter = WorkdayAdapter()
+    started = time.monotonic()
+    await adapter.open(page, "https://acme.wd1.myworkdayjobs.com/External/job/Remote/Engineer_R123")
+    assert time.monotonic() - started < 10
+    assert await adapter.detect_blockers(page) == [SITE_DOWN]
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("text", "blockers"),
+    [
+        ("We are experiencing a service interruption.", [SITE_DOWN]),
+        ("The site is down for scheduled maintenance.", [SITE_DOWN]),
+        ("This position is currently unavailable.", []),
+        # Only a heading or the title saying so means the site; a job description's line doesn't.
+        ("Visa sponsorship is currently unavailable.", []),
+        ("Live chat is currently unavailable.", []),
+    ],
+)
+async def test_a_page_without_a_form_that_says_it_is_down_is_site_down_unless_it_is_about_the_job(
+    page: Page, text: str, blockers: list[str]
+) -> None:
+    await page.set_content(f"<h1>Software Engineer</h1><p>{text}</p>")
+    assert await GenericAdapter().detect_blockers(page) == blockers
+
+
+@pytest.mark.browser
+async def test_a_page_headed_currently_unavailable_is_site_down(page: Page) -> None:
+    await page.set_content("<h2>Careers is currently unavailable.</h2><p>Please come back.</p>")
+    assert await GenericAdapter().detect_blockers(page) == [SITE_DOWN]
+
+
+@pytest.mark.browser
+async def test_a_maintenance_banner_over_a_form_is_not_site_down(page: Page) -> None:
+    await page.set_content(
+        "<p>The site will be down for scheduled maintenance on Saturday.</p>"
+        "<form><label>Email <input name='email' type='email'></label></form>"
+    )
+    assert await GenericAdapter().detect_blockers(page) == []
 
 
 _VERIFY_ERROR = """<div data-automation-id="errorMessage" role="alert">

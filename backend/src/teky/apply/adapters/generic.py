@@ -19,6 +19,7 @@ from teky.apply.adapters.base import (
     GONE,
     POSTING_CLOSED,
     SERVER_ERROR,
+    SITE_DOWN,
     TEXT_KINDS,
     EmailCheck,
     FieldFill,
@@ -206,6 +207,22 @@ CLOSED_POSTING = re.compile(
     r")\b[^\n]{0,40}$",
     re.IGNORECASE | re.MULTILINE,
 )
+# What a platform shows in place of every job while it is down. A line about a job is a closed
+# posting instead ("This position is currently unavailable").
+_NOT_ABOUT_A_JOB = r"^(?![^\n]*\b(?:job|position|posting|role|opening|vacancy)\b)[^\n]{0,60}\b(?:"
+# Only in the title or a heading: in a job description it is about a perk ("Visa sponsorship is
+# currently unavailable"), not the site.
+SITE_UNAVAILABLE = re.compile(
+    _NOT_ABOUT_A_JOB + r"is (?:currently|temporarily) unavailable)\b[^\n]{0,40}$",
+    re.IGNORECASE | re.MULTILINE,
+)
+SITE_DOWN_PAGE = re.compile(
+    _NOT_ABOUT_A_JOB + r"experiencing (?:a|an) (?:service interruption|outage)"
+    r"|(?:undergoing|down for) (?:scheduled )?maintenance"
+    r")\b[^\n]{0,40}$",
+    re.IGNORECASE | re.MULTILINE,
+)
+SITE_HEADINGS = "h1, h2, h3"
 # Boxes to fill in, not a site's search box. Ashby and others draw forms with no <form>.
 _FORM_CONTROLS = ", ".join(
     f"{c}:not([type=search], [role=search] *, [type=hidden]):visible"
@@ -343,6 +360,16 @@ class GenericAdapter:
             and not await self._form_shown(page)
         ):
             blockers.append(SERVER_ERROR.format(status=code))
+        elif (
+            not signals.captcha
+            and not await self._form_shown(page)
+            and (
+                SITE_DOWN_PAGE.search(await page.locator("body").inner_text())
+                or SITE_UNAVAILABLE.search(await page.title())
+                or await page.locator(SITE_HEADINGS, has_text=SITE_UNAVAILABLE).count()
+            )
+        ):
+            blockers.append(SITE_DOWN)
         return blockers
 
     async def _closed(self, page: Page) -> bool:
