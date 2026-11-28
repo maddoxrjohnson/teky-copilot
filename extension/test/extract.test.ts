@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { findScope, pageContext } from "../src/page/extract";
+import { findScope, pageContext, shown } from "../src/page/extract";
 import type { FormField } from "../src/types";
 import { load, read, scan } from "./load";
 
@@ -189,26 +189,44 @@ describe("findScope", () => {
       expect(findScope()?.id).toBe("apply");
     });
 
-    it.each(["email", "tel"])(
-      "counts a text box marked only by autocomplete=%s as an application sign",
-      (hint) => {
-        document.body.innerHTML = `<form id="apply"><input type="search" aria-label="Search" />
+    it.each([
+      "email",
+      "tel",
+      "tel-national",
+      "tel-local",
+      "section-x tel-national",
+      "section-x email",
+    ])("counts a text box marked only by autocomplete=%s as an application sign", (hint) => {
+      document.body.innerHTML = `<form id="apply"><input type="search" aria-label="Search" />
       <label for="n">Name</label><input id="n" />
       <label for="e">Contact</label><input id="e" type="text" autocomplete="${hint}" />
       <button type="submit">Submit</button></form>`;
-        expect(findScope()?.id).toBe("apply");
-      },
-    );
+      expect(findScope()?.id).toBe("apply");
+    });
 
     it("skips an open picker dropdown inside the form that holds only a search box", () => {
       document.body.innerHTML = read(
         "../../backend/tests/fixtures/captures/greenhouse-location-city/page-1.html",
       );
-      document.getElementById("iti-0__dropdown-content")?.classList.remove("iti__hide");
+      expect(shown(document.getElementById("iti-0__dropdown-content"))).toBe(true);
       expect(findScope()?.id).toBe("application-form");
       const labels = scan().fields.map((f) => f.label);
       expect(labels).toContain("Email");
       expect(labels).toContain("Phone");
+    });
+
+    it("skips an open picker dropdown inside a formless application container", () => {
+      document.body.innerHTML = `<div class="application-form" id="apply">
+      <label for="n">Name</label><input id="n" /><label for="e">Email</label><input id="e" type="email" />
+      <div role="dialog"><input type="search" aria-label="Search" /><div role="option">Canada</div></div></div>`;
+      expect(findScope()?.id).toBe("apply");
+    });
+
+    it("still scopes to a dialog in a formless container that holds a real field beside its search box", () => {
+      document.body.innerHTML = `<div class="application-form" id="apply"><label for="a">Name</label><input id="a" />
+      <div id="dlg" role="dialog"><input type="search" aria-label="Search" />
+      <label for="b">Nickname</label><input id="b" /></div></div>`;
+      expect(findScope()?.id).toBe("dlg");
     });
 
     it("still scopes to a dialog in a form that holds a real field beside its search box", () => {

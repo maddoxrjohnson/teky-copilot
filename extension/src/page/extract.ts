@@ -215,9 +215,10 @@ const SEARCHY = "input[type=search], [role=search]";
 const POPUP = "[role=listbox], [role=menu], [role=dialog]";
 
 // An application gives itself away with an email, phone, file or free-text box (type=text ones say so
-// through autocomplete); a search form's filters never do.
+// through autocomplete, whose tel tokens come as tel-national, tel-local and so on); a search form's
+// filters never do.
 const APPLICATION_SIGN =
-  "input[type=email], input[type=tel], input[type=file], textarea, [autocomplete~=email i], [autocomplete~=tel i]";
+  'input[type=email], input[type=tel], input[type=file], textarea, [autocomplete~=email i], [autocomplete^=tel i], [autocomplete*=" tel" i]';
 
 const searchBoxes = (root: Element) => [
   ...root.querySelectorAll(SEARCHY),
@@ -244,18 +245,19 @@ const isSearch = (form: Element) => {
   return !others.some((c) => c.matches(APPLICATION_SIGN));
 };
 
-// A dropdown a picker opens inside the form: it has a search box and nothing else to fill.
+// Some ATSes (Ashby) render the application as plain divs with no <form>; they still mark the
+// container, so only a container that says it's a form counts, never loose inputs.
+const FORMLESS = "[role=form], [class*=application-form], [id*=application-form]";
+
+// A picker's dropdown inside a form or application container: every usable control in it is one of its
+// search boxes, so it isn't the scope; the form around it is.
 const isPickerPopup = (d: Element) => {
-  if (!d.parentElement?.closest("form")) return false;
+  if (!d.parentElement?.closest(`form, ${FORMLESS}`)) return false;
   const boxes = searchBoxes(d);
   return [...d.querySelectorAll(CONTROLS)]
     .filter(isFillable)
     .every((c) => boxes.some((b) => b === c || b.contains(c)));
 };
-
-// Some ATSes (Ashby) render the application as plain divs with no <form>; they still mark the
-// container, so only a container that says it's a form counts, never loose inputs.
-const FORMLESS = "[role=form], [class*=application-form], [id*=application-form]";
 
 const busiest = (candidates: Iterable<Element>) => {
   let best: Element | null = null;
