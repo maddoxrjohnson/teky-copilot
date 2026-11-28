@@ -624,6 +624,6 @@ def _fact_answer(
         source=fact.source,
         confidence=DETERMINISTIC_CONFIDENCE,
         rationale=f"matched {rule.phrases[0]!r}",
-        aliases=[a for a in fact.aliases if a != text] if fact.exact else [],
+        aliases=[a for a in fact.aliases if a != text] if fact.exact or not field.is_choice else [],
         exact_name=fact.exact,
     )

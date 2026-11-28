@@ -49,7 +49,7 @@ from teky.services.applying import (
     submit_application,
     submitting,
 )
-from teky.services.applying.filling import SITE_REFUSED, SiteRefused, _taken
+from teky.services.applying.filling import SITE_REFUSED, SiteRefused, _as_taken, _taken
 from teky.services.copilot import send_to_chrome, take_back_from_chrome
 from teky.services.workflow import resolve_review
 from tests.factories import events_for, reviews_for
@@ -1668,6 +1668,20 @@ def test_taken_alias_is_saved_as_shown() -> None:
     )
     assert _taken(answer, "Lakemont State University") is answer
     assert _taken(answer, "Lakemont Institute of Technology") is answer
+
+
+def test_a_number_typed_for_a_range_keeps_the_range_saved() -> None:
+    answer = Answer(
+        field_key="k",
+        value="$105,000 - $120,000",
+        aliases=["110000"],
+        source="profile",
+        confidence=0.9,
+    )
+    report = FillReport(
+        fields=[FieldFill(field_key="k", label="Salary", kind="text", expected="110000", ok=True)]
+    )
+    assert _as_taken([answer], report) == [answer]
 
 
 def test_taken_alias_with_an_ampersand_is_saved_as_shown() -> None:

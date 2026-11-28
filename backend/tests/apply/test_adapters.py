@@ -3486,3 +3486,101 @@ async def test_a_radio_groups_own_label_beats_a_section_legend_further_out(page:
     )
     [gender] = await GenericAdapter(pace=no_pause).fields(page)
     assert gender.label == "What is your gender?"
+
+
+DIGITS_ONLY_JS = (
+    "() => document.querySelectorAll('input[data-digits]').forEach(el => {"
+    " const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;"
+    " el.addEventListener('input', () => set.call(el, el.value.replace(/\\D/g, ''))); })"
+)
+SALARY_RANGE = "$120,000 - $125,000"
+
+
+def salary_answer(key: str, *aliases: str) -> Answer:
+    return Answer(
+        field_key=key,
+        value=SALARY_RANGE,
+        aliases=list(aliases),
+        source="profile",
+        confidence=0.95,
+    )
+
+
+async def fill_salary_box(page: Page, box: str, *aliases: str) -> FieldFill:
+    adapter = GenericAdapter(pace=no_pause)
+    await page.set_content(f"<label for=s>Desired salary</label>{box}")
+    await page.evaluate(DIGITS_ONLY_JS)
+    fields = await adapter.fields(page)
+    report = await adapter.fill(page, [salary_answer("#s", *aliases)], Documents(), fields=fields)
+    [filled] = report.fields
+    return filled
+
+
+@pytest.mark.browser
+async def test_a_workday_number_only_salary_box_gets_the_single_figure(
+    page: Page, ats: MockATS
+) -> None:
+    await page.goto(ats.capture_pages("workday-salary-number-only")[0])
+    await page.evaluate(
+        "() => document.querySelectorAll('input[id^=\"primaryQuestionnaire--\"]').forEach(el => {"
+        " const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;"
+        " el.addEventListener('input', () => set.call(el, el.value.replace(/\\D/g, ''))); })"
+    )
+    adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=2_000)
+    fields = await adapter.fields(page)
+    [salary] = [f for f in fields if f.label.lower().startswith("what is your desired annual")]
+    report = await adapter.fill(
+        page, [salary_answer(salary.key, "120000")], Documents(), fields=[salary]
+    )
+    [filled] = report.fields
+    assert filled.ok, filled
+    assert filled.expected == filled.actual == "120000"
+
+
+@pytest.mark.browser
+async def test_a_type_number_salary_box_gets_the_single_figure(page: Page) -> None:
+    filled = await fill_salary_box(page, "<input id=s type=number>", "120000")
+    assert filled.ok, filled
+    assert filled.expected == filled.actual == "120000"
+
+
+@pytest.mark.browser
+async def test_an_inputmode_numeric_salary_box_gets_the_single_figure(page: Page) -> None:
+    filled = await fill_salary_box(page, "<input id=s inputmode=numeric>", "120000")
+    assert filled.ok, filled
+    assert filled.expected == filled.actual == "120000"
+
+
+@pytest.mark.browser
+async def test_a_text_salary_box_keeps_the_range(page: Page) -> None:
+    filled = await fill_salary_box(page, "<input id=s type=text>", "120000")
+    assert filled.ok, filled
+    assert filled.expected == filled.actual == SALARY_RANGE
+
+
+@pytest.mark.browser
+async def test_a_digits_stripping_salary_box_with_no_figure_still_mismatches(page: Page) -> None:
+    filled = await fill_salary_box(page, "<input id=s data-digits>")
+    assert not filled.ok
+    assert filled.actual == "120000125000"
+
+
+@pytest.mark.browser
+async def test_a_digits_only_salary_box_already_holding_the_figure_is_left_alone(
+    page: Page,
+) -> None:
+    adapter = GenericAdapter(pace=no_pause)
+    await page.set_content(
+        "<label for=s>Desired salary</label><input id=s data-digits value=120000>"
+    )
+    await page.evaluate(DIGITS_ONLY_JS)
+    await page.evaluate(
+        "() => { window.typed = 0;"
+        " document.getElementById('s').addEventListener('input', () => window.typed++); }"
+    )
+    fields = await adapter.fields(page)
+    report = await adapter.fill(page, [salary_answer("#s", "120000")], Documents(), fields=fields)
+    [filled] = report.fields
+    assert filled.ok, filled
+    assert filled.expected == filled.actual == "120000"
+    assert await page.evaluate("window.typed") == 0

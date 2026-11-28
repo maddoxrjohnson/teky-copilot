@@ -96,6 +96,9 @@ _SUBMIT_WORDS = r"^(submit|send)( (my|your))?( application)?$|^apply( now)?$"
 _APPLY_WORDS = r"^\s*apply( now| for this (job|position|role))?\s*$"
 _APPLY_MARK = "data-teky-apply"
 _DIAL_CODE = re.compile(r"\+\d{1,4}")
+_PLAIN_NUMBER = re.compile(r"\d+")
+# Playwright won't type text into type=number, so this is asked before filling.
+_TAKES_NUMBERS_JS = "el => el.type === 'number' || ['numeric', 'decimal'].includes(el.inputMode)"
 
 
 def _pick_place(options: Sequence[str], value: str, city: str) -> str | None:
@@ -599,9 +602,7 @@ class GenericAdapter:
                     # US; a spelled-out day is read as local whatever the picker's format.
                     d = date.fromisoformat(text)
                     text = f"{d:%B} {d.day}, {d.year}"
-            if await control.input_value() != text:
-                await control.fill(text)
-            return text
+            return await self._fill_text(control, text, answer.aliases)
         if field.kind == "checkbox":
             return await self._check(page, field, value, current, exact=exact)
         several = isinstance(value, list) and len(value) > 1
@@ -615,6 +616,25 @@ class GenericAdapter:
             return await self._type_ahead(page, field, value, current, names=names)
 
         return await self._fill_choice(page, field, answer, current, exact=exact)
+
+    async def _fill_text(self, control: Locator, text: str, aliases: Sequence[str]) -> str:
+        """Types into a text box and returns what it should then show. A box that takes only a
+        number gets the answer's plain figure, if it has one, in place of the text."""
+        figure = next((a for a in aliases if _PLAIN_NUMBER.fullmatch(a)), None)
+        shown = await control.input_value()
+        if figure and shown == figure:
+            return figure
+        if figure and await control.evaluate(_TAKES_NUMBERS_JS):
+            await control.fill(figure)
+            return figure
+        if shown != text:
+            await control.fill(text)
+            # A box that drops non-digits as you type fits the figure but not the text. Only
+            # where the answer has one, so a phone box that drops formatting is left alone.
+            if figure and await control.input_value() == re.sub(r"\D", "", text) != text:
+                await control.fill(figure)
+                return figure
+        return text
 
     async def _fill_choice(
         self,

@@ -185,16 +185,17 @@ class _Posted:
     unit: str
     currency: str
 
-    def upper_half(self) -> str:
+    def middle(self) -> float:
         middle = (self.low + self.high) / 2
         if self.high < 1000:
-            middle = int(middle * 100 + 0.5) / 100
-        elif self.high >= _LOWEST_YEARLY:
-            middle = min(int(middle / 1000 + 0.5) * 1000.0, self.high)
-        else:
-            middle = float(int(middle + 0.5))
+            return int(middle * 100 + 0.5) / 100
+        if self.high >= _LOWEST_YEARLY:
+            return min(int(middle / 1000 + 0.5) * 1000.0, self.high)
+        return float(int(middle + 0.5))
+
+    def upper_half(self) -> str:
         symbol = _symbol(self.currency)
-        return f"{_money(symbol, middle)} - {_money(symbol, self.high)}{self.unit}"
+        return f"{_money(symbol, self.middle())} - {_money(symbol, self.high)}{self.unit}"
 
 
 def _symbol(currency: str) -> str:
@@ -303,9 +304,11 @@ def _salary(ctx: _Context, field: FormField) -> _Fact:
         return _Fact(None, missing=f"the profile has no salary expectation{note}")
     if posted:
         ask, period = posted.upper_half(), posted.period
+        figure = max(posted.middle(), pay.min)
     else:
         symbol = _symbol(pay.currency)
         ask, period = f"{symbol}{pay.min + 10_000:,} - {symbol}{pay.min + 15_000:,}", "year"
+        figure = pay.min + 10_000
     currency = _label_currency(field.label) or (posted and posted.currency) or pay.currency
     wanted = _label_period(label)
     if currency != pay.currency:
@@ -313,5 +316,7 @@ def _salary(ctx: _Context, field: FormField) -> _Fact:
     elif period not in ((wanted,) if wanted else _UNSTATED_PERIODS):
         missing = f"the question asks for {wanted or 'yearly'} pay, not {ask}"
     else:
-        return _Fact(ask)
+        # For a box that takes one number; the answer itself stays the range. His minimum is
+        # yearly, so no figure is offered for hourly or monthly pay.
+        return _Fact(ask, aliases=(f"{figure:.0f}",) if period == "year" else ())
     return _Fact(None, missing=missing)

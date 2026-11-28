@@ -12,6 +12,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply.adapters.base import (
+    TEXT_KINDS,
     Adapter,
     FieldFill,
     FillError,
@@ -391,7 +392,8 @@ def _with_menu(
 def _as_taken(answers: Sequence[Answer], report: FillReport) -> list[Answer]:
     """A menu path the page didn't have, stored as the one it took in its place, so review
     shows what the page holds and the exact refill after approval finds it."""
-    filled = {f.field_key: f.expected for f in report.fields if f.ok}
+    # A text box takes what was typed as is: a plain figure typed for a range isn't a rename.
+    filled = {f.field_key: f.expected for f in report.fields if f.ok and f.kind not in TEXT_KINDS}
     return [_taken(a, filled.get(a.field_key)) for a in answers]
 
 

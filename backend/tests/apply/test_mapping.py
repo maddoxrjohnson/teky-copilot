@@ -629,6 +629,26 @@ def test_a_desired_salary_asks_for_the_upper_half_of_the_posted_pay(
 
 
 @pytest.mark.parametrize(
+    ("description", "figure"),
+    [
+        ("Salary: $90,000 - $120,000", ["110000"]),
+        ("Salary: $100,000 - $140,000", ["120000"]),
+        ("Pay: $40.00/hr - $50.00/hr", []),
+        ("Wage: $18.50 - $22.75 an hour", []),
+        (None, ["120000"]),
+    ],
+)
+def test_a_desired_salary_carries_one_figure_never_below_the_minimum(
+    profile: Profile, master: MasterResume, description: str | None, figure: list[str]
+) -> None:
+    result = salary_answer(profile, master, description=description)
+    assert isinstance(result, Answer), result
+    assert result.aliases == figure
+    assert isinstance(result.value, str)
+    assert " - " in result.value
+
+
+@pytest.mark.parametrize(
     ("description", "expected"),
     [
         ("Pay: $40.00/hr - $50.00/hr", "$45 - $50/hr"),
