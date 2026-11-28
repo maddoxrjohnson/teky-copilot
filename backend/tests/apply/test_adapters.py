@@ -235,6 +235,18 @@ async def test_greenhouse_open_survives_the_form_remounting_capture(
 
 
 @pytest.mark.browser
+async def test_greenhouse_reads_a_text_box_maxlength(page: Page, ats: MockATS) -> None:
+    await page.goto(ats.capture_pages("greenhouse-text-maxlength")[0])
+    fields = await GreenhouseAdapter(pace=no_pause, settle_ms=500).fields(page)
+    limits = {f.key: f.max_length for f in fields}
+    assert limits["#question_41117536"] == 255
+    assert limits["#question_42160577"] is None
+    assert limits["#why"] == 500
+    # Browsers ignore maxlength on a number box.
+    assert limits["#years"] is None
+
+
+@pytest.mark.browser
 async def test_greenhouse_location_opens_on_a_key_press_capture(
     page: Page, ats: MockATS, documents: Documents
 ) -> None:

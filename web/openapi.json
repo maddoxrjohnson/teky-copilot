@@ -11220,6 +11220,18 @@
             ],
             "title": "Help Text"
           },
+          "max_length": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Length"
+          },
           "menu_before": {
             "items": {
               "type": "string"
@@ -11796,6 +11808,18 @@
             ],
             "title": "Help Text"
           },
+          "max_length": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Length"
+          },
           "menu_before": {
             "items": {
               "type": "string"
@@ -11819,6 +11843,7 @@
           "current_value",
           "section",
           "help_text",
+          "max_length",
           "menu_before",
           "rememberable"
         ],

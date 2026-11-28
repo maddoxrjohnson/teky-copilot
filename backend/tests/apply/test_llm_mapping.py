@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from teky.apply.answers import NEEDS_HUMAN, DraftAnswer, DraftAnswers, map_answers
+from teky.apply.answers.llm import answer_request
 from teky.apply.form import FormField
 from teky.apply.profile import Profile
 from teky.apply.sheet import Documents, FileRef, JobContext
@@ -191,3 +192,56 @@ async def test_code_spans_reach_neither_the_model_nor_the_form(
     assert "Deployed on git push with Docker" in call.system
     assert "`" not in call.system
     assert sheet.answers[0].value == "I like git push."
+
+
+SHORT_BOX = FormField(
+    key="#question_1",
+    label="Describe your experience with Kubernetes.",
+    kind="text",
+    max_length=255,
+)
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        (
+            "I run the deploy pipeline for a small freight team. " * 3
+            + "The cluster work there is the closest match to this role. "
+            + "I would like to learn more of the platform side here.",
+            None,
+        ),
+        ("I " + "keep a cluster running " * 14 + "every day.", "the box takes 255"),
+    ],
+)
+async def test_a_draft_too_long_for_the_box_is_cut_at_a_sentence(
+    profile: Profile, master: MasterResume, value: str, reason: str | None
+) -> None:
+    assert len(value) > 255
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(SHORT_BOX.key, value)])]})
+    sheet = await map_answers([SHORT_BOX], profile, master=master, llm=llm, model="smart")
+    if reason:
+        assert sheet.answers == []
+        assert reason in sheet.unanswered[0].reason
+        return
+    cut = sheet.answers[0].value
+    assert isinstance(cut, str)
+    assert len(cut) <= 255
+    assert cut.endswith(".")
+    assert value.startswith(cut)
+    assert cut != value
+    assert "cut to fit the box's 255 characters" in (sheet.answers[0].rationale or "")
+
+
+async def test_a_cut_skips_an_abbreviation_that_is_not_a_sentence_end(
+    profile: Profile, master: MasterResume
+) -> None:
+    value = "I run clusters. " + "I use tools such as e.g. kubectl and helm " * 6 + "daily."
+    assert value.index("e.g.") < 255 < len(value)
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(SHORT_BOX.key, value)])]})
+    sheet = await map_answers([SHORT_BOX], profile, master=master, llm=llm, model="smart")
+    assert sheet.answers[0].value == "I run clusters."
+
+
+def test_the_box_limit_reaches_the_model() -> None:
+    assert '"max_length": 255' in answer_request([SHORT_BOX], None)

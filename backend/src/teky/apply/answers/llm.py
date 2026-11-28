@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Sequence
 
 from teky.apply.form import FormField
@@ -60,6 +61,7 @@ are not employers or jobs: never give a project as a current or past company or 
 - Open questions (why this company, tell us about a project): draft a short answer in the \
 candidate's own voice, first person and plain, at most four sentences, built from resume \
 facts and what the posting says. No cliches and no claims the resume doesn't support.
+- When a question has max_length, the value must be at most that many characters.
 - confidence: from 0 to 1, how sure you are that this is correct and what the candidate \
 would say. 1 means the profile or resume states it outright.
 - rationale: one short sentence saying where the answer came from."""
@@ -99,7 +101,16 @@ def answer_system(profile: Profile, master: MasterResume | None) -> str:
 def answer_request(fields: Sequence[FormField], job: JobContext | None) -> str:
     questions = [
         field.model_dump(
-            include={"key", "label", "kind", "required", "options", "help_text", "section"},
+            include={
+                "key",
+                "label",
+                "kind",
+                "required",
+                "options",
+                "help_text",
+                "section",
+                "max_length",
+            },
             exclude_none=True,
         )
         for field in fields
@@ -119,11 +130,28 @@ def answer_request(fields: Sequence[FormField], job: JobContext | None) -> str:
     return f"Job posting:\n{posting}\n\nQuestions:\n{form}"
 
 
+def _text_value(field: FormField, value: object) -> str | Unanswered:
+    if not isinstance(value, str) or not value.strip():
+        return Unanswered(field_key=field.key, reason=f"expected text, got {value!r}")
+    text = plain_text(value)
+    limit = field.max_length
+    if not limit or len(text) <= limit:
+        return text
+    # Cutting at a sentence end only removes text, so it can't add a claim. A lowercase next word
+    # means an abbreviation such as "e.g.", not a sentence end.
+    ends = [m.end() for m in re.finditer(r"[.!?](?=\s+[^a-z\s]|\s*$)", text) if m.end() <= limit]
+    if not ends:
+        reason = f"the draft is {len(text)} characters; the box takes {limit}"
+        return Unanswered(field_key=field.key, reason=reason)
+    return text[: ends[-1]].rstrip()
+
+
 def _check_draft(field: FormField, draft: DraftAnswer) -> Answer | Unanswered:
     def unanswered(reason: str) -> Unanswered:
         return Unanswered(field_key=field.key, reason=reason)
 
     value = draft.value
+    rationale = draft.rationale
     if value == NEEDS_HUMAN or (isinstance(value, list) and NEEDS_HUMAN in value):
         return unanswered(f"needs a human: {draft.rationale}")
     if field.is_choice:
@@ -136,10 +164,14 @@ def _check_draft(field: FormField, draft: DraftAnswer) -> Answer | Unanswered:
         if not chosen:
             return unanswered("left blank: the model chose the placeholder")
         value = chosen if field.kind == "checkbox" else chosen[0]
-    elif not isinstance(value, str) or not value.strip():
-        return unanswered(f"expected text, got {value!r}")
     else:
-        value = plain_text(value)
+        text = _text_value(field, value)
+        if isinstance(text, Unanswered):
+            return text
+        if isinstance(value, str) and text != plain_text(value):
+            # A later sentence may have qualified the kept ones, so review has to see the cut.
+            rationale = f"{rationale} (cut to fit the box's {field.max_length} characters)"
+        value = text
     confidence = min(max(draft.confidence, 0.0), 1.0)
     if is_essay(field):
         confidence = min(confidence, ESSAY_MAX_CONFIDENCE)
@@ -148,7 +180,7 @@ def _check_draft(field: FormField, draft: DraftAnswer) -> Answer | Unanswered:
         value=value,
         source="llm",
         confidence=confidence,
-        rationale=draft.rationale,
+        rationale=rationale,
     )
 
 

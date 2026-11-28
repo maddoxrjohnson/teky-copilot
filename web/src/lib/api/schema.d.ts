@@ -3407,6 +3407,8 @@ export interface components {
       section?: string | null;
       /** Help Text */
       help_text?: string | null;
+      /** Max Length */
+      max_length?: number | null;
       /** Menu Before */
       menu_before?: string[];
     };
@@ -3681,6 +3683,8 @@ export interface components {
       section: string | null;
       /** Help Text */
       help_text: string | null;
+      /** Max Length */
+      max_length: number | null;
       /** Menu Before */
       menu_before: string[];
       /** Rememberable */

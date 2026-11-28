@@ -302,6 +302,13 @@
       current_value: field.value ?? null,
       section: sectionFor(el),
       help_text: helpFor(members, container, labelNode),
+      // -1 when the attribute is missing. Browsers ignore it on number, date and similar boxes.
+      max_length:
+        ["text", "search", "textarea", "email", "tel", "url"].includes(el.type) &&
+        ["text", "textarea", "email", "tel", "url"].includes(field.kind) &&
+        el.maxLength > 0
+          ? el.maxLength
+          : null,
     });
   };
 
