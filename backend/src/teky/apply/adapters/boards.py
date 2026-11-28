@@ -75,7 +75,7 @@ class GreenhouseAdapter(GenericAdapter):
 
     async def open(self, page: Page, url: str) -> None:
         await super().open(page, url)
-        if await self._answered_error(page):
+        if await self._answered_error(page) or await self._says_down(page):
             return
         form = page.locator(self.form_selector or "form").first
         if not await form.is_visible():
@@ -277,7 +277,10 @@ class AshbyAdapter(GenericAdapter):
         closed = page.get_by_text(CLOSED_POSTING).first
         tab = page.locator(_ASHBY_TAB).first
         await (
-            form.or_(closed).or_(tab).first.wait_for(state="attached", timeout=self.form_timeout_ms)
+            form.or_(closed)
+            .or_(tab)
+            .or_(self._down_signs(page))
+            .first.wait_for(state="attached", timeout=self.form_timeout_ms)
         )
         # The overview's description can carry closed-sounding words, so the tab wins.
         if await form.count() or not await tab.count():

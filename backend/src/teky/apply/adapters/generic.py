@@ -268,9 +268,13 @@ class GenericAdapter:
     async def open(self, page: Page, url: str) -> None:
         await self._goto(page, self.application_url(url))
         if self.form_selector:
-            # An error page never grows the form; detect_blockers reports why.
+            # An error or outage page never grows the form; detect_blockers reports why.
             if not await self._answered_error(page):
-                await page.locator(self.form_selector).first.wait_for(state="attached")
+                await (
+                    page.locator(self.form_selector)
+                    .or_(self._down_signs(page))
+                    .first.wait_for(state="attached")
+                )
             return
         await page.wait_for_load_state("load")
         await self._drawn(page)
@@ -350,7 +354,8 @@ class GenericAdapter:
         return blockers
 
     async def _common_blockers(self, page: Page, signals: PageSignals) -> list[str]:
-        """What stops any site's form: a CAPTCHA to solve, or the posting closed."""
+        """What stops any site's form: a CAPTCHA to solve, the posting closed, a server error,
+        or the site saying it is down."""
         blockers = [f"{signals.captcha} challenge"] if signals.captcha else []
         if await self._closed(page):
             blockers.append(POSTING_CLOSED)
@@ -360,17 +365,21 @@ class GenericAdapter:
             and not await self._form_shown(page)
         ):
             blockers.append(SERVER_ERROR.format(status=code))
-        elif (
-            not signals.captcha
-            and not await self._form_shown(page)
-            and (
-                SITE_DOWN_PAGE.search(await page.locator("body").inner_text())
-                or SITE_UNAVAILABLE.search(await page.title())
-                or await page.locator(SITE_HEADINGS, has_text=SITE_UNAVAILABLE).count()
-            )
-        ):
+        elif not signals.captcha and await self._says_down(page):
             blockers.append(SITE_DOWN)
         return blockers
+
+    async def _says_down(self, page: Page) -> bool:
+        return not await self._form_shown(page) and bool(
+            SITE_DOWN_PAGE.search(await page.locator("body").inner_text())
+            or SITE_UNAVAILABLE.search(await page.title())
+            or await page.locator(SITE_HEADINGS, has_text=SITE_UNAVAILABLE).count()
+        )
+
+    def _down_signs(self, page: Page) -> Locator:
+        return page.get_by_text(SITE_DOWN_PAGE).or_(
+            page.locator(SITE_HEADINGS, has_text=SITE_UNAVAILABLE)
+        )
 
     async def _closed(self, page: Page) -> bool:
         # A form still on the page means the wording is about some other posting.

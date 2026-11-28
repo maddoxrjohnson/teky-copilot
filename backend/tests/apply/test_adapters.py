@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from datetime import date
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 
 import pytest
 from playwright.async_api import Browser, Page, Route
@@ -1744,6 +1745,35 @@ async def test_a_maintenance_banner_over_a_form_is_not_site_down(page: Page) -> 
         "<form><label>Email <input name='email' type='email'></label></form>"
     )
     assert await GenericAdapter().detect_blockers(page) == []
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<h1>Acme Careers</h1><p>We are currently undergoing scheduled maintenance.</p>",
+        "<h2>Careers is temporarily unavailable</h2>",
+    ],
+    ids=["says-maintenance", "heading"],
+)
+@pytest.mark.parametrize(
+    ("adapter", "url"),
+    [
+        (GreenhouseAdapter(pace=no_pause), "https://job-boards.greenhouse.io/acme/jobs/123"),
+        (LeverAdapter(pace=no_pause), "https://jobs.lever.co/acme/123"),
+        (AshbyAdapter(pace=no_pause), "https://jobs.ashbyhq.com/acme/0badf00d"),
+    ],
+    ids=["greenhouse", "lever", "ashby"],
+)
+async def test_a_board_maintenance_page_is_site_down_not_a_form_timeout(
+    page: Page, adapter: GenericAdapter, url: str, body: str
+) -> None:
+    async def shell(route: Route) -> None:
+        await route.fulfill(status=200, content_type="text/html", body=body)
+
+    await page.route(f"https://{urlsplit(url).netloc}/**", shell)
+    await asyncio.wait_for(adapter.open(page, url), 5)
+    assert await adapter.detect_blockers(page) == [SITE_DOWN]
 
 
 _VERIFY_ERROR = """<div data-automation-id="errorMessage" role="alert">
