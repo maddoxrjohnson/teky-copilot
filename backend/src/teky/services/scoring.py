@@ -56,13 +56,15 @@ posting. The date in brackets after each school in CANDIDATE is when they finish
 finished) it. Today is {today}.
 
 hard_blocker: true only when the posting REQUIRES something the candidate clearly can't meet: \
-(a) a minimum of years of experience at least double theirs and at least 3 years more (count \
-their years from the dated jobs in CANDIDATE when it gives no years line); (b) a clearance the \
+(a) a minimum of years of experience that is at least 3 years and at least double theirs (for a \
+range like 3-5 years the minimum is its lower end; count their years from the dated jobs in \
+CANDIDATE when it gives no years line); (b) a clearance the \
 role needs them to hold already, which CANDIDATE says they don't hold ("able to obtain" or \
 "eligible for" never counts); (c) a work location the role requires that is outside the \
 locations PREFERENCES accepts (outside the US when it lists none). Never a blocker: years marked \
 preferred or nice to have, years with "or equivalent experience" they have, years within reach \
-(for example 2+ years), or remote work they can do from an accepted place. hard_blocker_note: \
+(for example 2+ years, or a range starting under 3 like 0-3 years), or remote work they can do \
+from an accepted place. hard_blocker_note: \
 when hard_blocker is true, say which in a few words (for example "requires 10+ years; they have \
 about 1"). Otherwise set hard_blocker false and leave hard_blocker_note empty.
 

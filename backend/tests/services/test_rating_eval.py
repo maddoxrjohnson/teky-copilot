@@ -505,3 +505,51 @@ async def test_hard_blocker_replies_improve_rating_eval_in_every_band(
     after = await _eval_replies(db, prefs, rated, jobs, 3)
 
     _assert_better_in_every_band(before, after)
+
+
+@pytest.mark.db
+async def test_three_to_four_year_blocker_replies_improve_rating_eval_in_every_band(
+    db: AsyncSession,
+) -> None:
+    # Circular by construction: the replies are picked by hand; the real check is ratings-eval
+    # on rated jobs after a rescore.
+    prefs = Preferences(titles=["Software Engineer"], min_fit_score=0.6)
+
+    def blocker(score: float, note: str) -> FitScore:
+        return FitScore(score=score, hard_blocker=True, hard_blocker_note=note)
+
+    # title, the verdict, the reply to the old prompt, the reply to the new one
+    rated: list[tuple[str, RatingVerdict, FitScore, FitScore]] = [
+        (
+            "Engineer (3+ years)",
+            NO,
+            FitScore(score=0.5),
+            blocker(0.5, "requires 3+ years; they have about 1"),
+        ),
+        (
+            "Engineer (4-7 years)",
+            NO,
+            FitScore(score=0.45),
+            blocker(0.45, "requires 4+ years; they have about 1"),
+        ),
+        (
+            "Engineer (3-5 years)",
+            NO,
+            FitScore(score=0.4),
+            blocker(0.4, "requires 3+ years; they have about 1"),
+        ),
+        ("Engineer (0-3 years)", YES, FitScore(score=0.7), FitScore(score=0.7)),
+        ("SRE (2+ years)", YES, FitScore(score=0.7), FitScore(score=0.7)),
+        ("Platform Engineer", YES, FitScore(score=0.9), FitScore(score=0.9)),
+        ("Data Engineer", MAYBE, FitScore(score=0.45), FitScore(score=0.45)),
+        ("Sales Engineer", NO, FitScore(score=0.1), FitScore(score=0.1)),
+    ]
+    jobs: dict[str, Job] = {}
+    for title, verdict, _, _ in rated:
+        jobs[title] = await make_job(db, title)
+        await _rate(db, jobs[title].id, verdict)
+
+    before = await _eval_replies(db, prefs, rated, jobs, 2)
+    after = await _eval_replies(db, prefs, rated, jobs, 3)
+
+    _assert_better_in_every_band(before, after)
