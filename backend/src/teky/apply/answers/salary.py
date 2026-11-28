@@ -1,6 +1,7 @@
 """A desired-salary question gets the upper half of the range the posting names as its pay, else
 just above the profile's floor. The profile's own range is for scoring jobs, never an answer."""
 
+import math
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -60,8 +61,22 @@ _WHOLE_NUMBER = (
     "whole dollars",
     "no commas",
     "without commas",
+    "do not include commas",
+    "do not use commas",
+    "do not enter commas",
+    "don t include commas",
+    "don t use commas",
+    "no comma",
+    "without a comma",
     "no decimals",
     "without decimals",
+    "do not include decimals",
+    "do not use decimals",
+    "don t include decimals",
+    "don t use decimals",
+    "no decimal",
+    "no decimal points",
+    "without decimal points",
     "numbers only",
     "digits only",
 )
@@ -172,6 +187,8 @@ _LIMITS = {
     "month": (1_250, 200_000),
     "year": (15_000, 2_000_000),
 }
+# Working periods a year is split into, to turn his yearly minimum into the posting's period.
+_PER_YEAR = {"hour": 2080, "day": 260, "week": 52, "month": 12, "year": 1}
 # Only nouns name the pay: "We pay $50 - $100 toward your gym" is a benefit. "Pay:" is a heading.
 _MONEY_WORD = re.compile(
     r"\b(?:(?P<pay>(?:salary|salaries|compensation|wages?|base pay|pay range|pay rate|pay band"
@@ -334,9 +351,13 @@ def _salary(ctx: _Context, field: FormField) -> _Fact:
     else:
         # A box that takes one number gets the figure through the alias; the answer itself is
         # the range unless the label asks for whole numbers. His minimum is yearly, so no
-        # figure is offered for hourly or monthly pay.
-        plain = f"{figure:.0f}"
+        # alias is offered for hourly or monthly pay; a whole-number ask there gets one figure
+        # in the posting's own period, with the minimum converted and rounded up.
         yearly = period == "year"
         whole = has(norm(f"{field.label} {field.help_text or ''}"), _WHOLE_NUMBER)
-        return _Fact(plain if yearly and whole else ask, aliases=(plain,) if yearly else ())
+        plain = f"{figure:.0f}"
+        answer = plain if yearly and whole else ask
+        if whole and posted and not yearly:
+            answer = f"{max(int(posted.middle() + 0.5), math.ceil(pay.min / _PER_YEAR[period]))}"
+        return _Fact(answer, aliases=(plain,) if yearly else ())
     return _Fact(None, missing=missing)

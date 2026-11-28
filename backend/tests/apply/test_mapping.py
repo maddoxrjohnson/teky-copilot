@@ -658,6 +658,9 @@ def test_a_desired_salary_carries_one_figure_never_below_the_minimum(
         ),
         ("Desired salary", "Please enter whole numbers only, no commas"),
         ("Expected salary (numbers only)", None),
+        ("Desired salary", "Please do not include commas or decimals"),
+        ("Desired salary", "Do not use commas"),
+        ("Desired salary (don't use commas)", None),
     ],
 )
 @pytest.mark.parametrize(
@@ -679,6 +682,35 @@ def test_a_salary_asking_for_whole_numbers_gets_one_figure(
     assert result.aliases == []
 
 
+@pytest.mark.parametrize(
+    ("label", "description", "figure"),
+    [
+        ("Desired salary", "Pay: $40.00/hr - $50.00/hr", "53"),
+        ("Desired salary", "Pay: $60 - $81 per hour", "71"),
+        ("Desired salary", "Wage: $18.50 - $22.75 an hour", "53"),
+        ("Desired monthly salary", "Salary: $8,000 - $12,000 per month", "10000"),
+        ("Desired monthly salary", "Salary: $6,000 - $9,000 per month", "9167"),
+    ],
+)
+@pytest.mark.parametrize("ask", ["help", "label"])
+def test_a_whole_number_salary_for_an_hourly_or_monthly_posting_is_one_figure_in_its_period(
+    profile: Profile,
+    master: MasterResume,
+    *,
+    label: str,
+    description: str,
+    figure: str,
+    ask: str,
+) -> None:
+    if ask == "label":
+        result = salary_answer(profile, master, f"{label} (whole numbers only)", description)
+    else:
+        result = salary_answer(profile, master, label, description, help_text="Whole numbers only")
+    assert isinstance(result, Answer), result
+    assert result.value == figure
+    assert result.aliases == []
+
+
 def test_a_salary_without_a_whole_number_ask_keeps_the_range(
     profile: Profile, master: MasterResume
 ) -> None:
@@ -693,6 +725,7 @@ def test_a_salary_without_a_whole_number_ask_keeps_the_range(
     [
         "Desired wage",
         "Wage expectations",
+        "What is your desired wage? (Salary or Hourly)",
     ],
 )
 @pytest.mark.parametrize(
