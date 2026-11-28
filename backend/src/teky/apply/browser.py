@@ -252,9 +252,10 @@ class PrivateRedirects:
     def watch(self, guard: _Guard, context: BrowserContext, request: Request) -> None:
         if request.redirected_from is None:
             return
+        host = (urlsplit(request.url).hostname or "").lower().rstrip(".")
         task = asyncio.create_task(guard.redirect(context, request, self))
         # Held until done, or the loop could drop the task before it closes the page.
-        self._pending[task] = (urlsplit(request.url).hostname or "").lower().rstrip(".")
+        self._pending[task] = host
         task.add_done_callback(self._done)
 
     def _done(self, task: asyncio.Task[None]) -> None:
@@ -526,7 +527,9 @@ async def _stop_on_private(private: PrivateRedirects) -> AsyncIterator[None]:
                 await private.settle()
         if private.hosts or private.unchecked:
             private.stopped = True
-            if redirect_stop(exc) is None:
+            chained = redirect_stop(exc)
+            # A real private hop replaces an unchecked stop already on the chain.
+            if chained is None or (chained.unchecked and private.hosts):
                 exc.__cause__ = private.stop()
                 # Keep the body's own error in printed tracebacks too.
                 exc.__suppress_context__ = False

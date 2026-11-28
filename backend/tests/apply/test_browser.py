@@ -6,11 +6,10 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.async_api import Browser, BrowserContext, FilePayload, Page
+from playwright.async_api import Browser, BrowserContext, FilePayload, Page, Request
 from playwright.async_api import Error as PlaywrightError
 from structlog.testing import capture_logs
 
-from teky.apply import browser
 from teky.apply import browser as browser_module
 from teky.apply.answers import DraftAnswer, DraftAnswers, map_answers
 from teky.apply.browser import (
@@ -25,6 +24,7 @@ from teky.apply.browser import (
     hide_window,
     new_context,
     private_redirect_in,
+    redirect_stop,
     resolver_rules,
     show_window,
 )
@@ -272,6 +272,65 @@ def test_a_real_private_hop_beats_an_unchecked_one() -> None:
     assert str(stop) == PRIVATE_REDIRECT
     assert stop.hosts == ["127.0.0.2"]
     assert not stop.unchecked
+
+
+async def test_a_cancel_with_only_an_unchecked_hop_carries_the_unchecked_stop() -> None:
+    private = PrivateRedirects()
+    private.unchecked.append("hop.example")
+
+    with pytest.raises(asyncio.CancelledError) as exc:
+        async with browser_module._stop_on_private(private):
+            raise asyncio.CancelledError()
+
+    cause = exc.value.__cause__
+    assert isinstance(cause, PrivateRedirect)
+    assert cause.unchecked
+    assert str(cause) == UNCHECKED_REDIRECT
+    assert private.stopped
+
+
+async def test_a_redirect_check_that_breaks_outside_the_lookup_is_recorded_as_unchecked() -> None:
+    class Guard:
+        async def redirect(
+            self, context: BrowserContext, request: Request, redirects: PrivateRedirects
+        ) -> None:
+            raise RuntimeError("closing pages broke")
+
+    class Hop:
+        url = "http://Hop.Example./x"
+        redirected_from = object()
+
+    private = PrivateRedirects()
+    with capture_logs() as logs:
+        private.watch(cast(_Guard, Guard()), cast(BrowserContext, object()), cast(Request, Hop()))
+        assert await private.settle()
+
+    assert private.unchecked == ["hop.example"]
+    assert private.hosts == []
+    failed = [e for e in logs if e["event"] == "apply.redirect_check_failed"]
+    assert len(failed) == 1
+    assert failed[0]["host"] == "hop.example"
+    assert failed[0]["exc_info"]
+
+
+async def test_a_real_private_hop_upgrades_an_already_chained_unchecked_stop() -> None:
+    private = PrivateRedirects()
+    private.hosts.append("127.0.0.2")
+
+    async def body() -> None:
+        async with browser_module._stop_on_private(private):
+            try:
+                raise PrivateRedirect(["hop.example"], unchecked=True)
+            except PrivateRedirect:
+                raise asyncio.CancelledError() from None
+
+    with pytest.raises(asyncio.CancelledError) as exc:
+        await body()
+
+    stop = redirect_stop(exc.value)
+    assert stop is not None
+    assert not stop.unchecked
+    assert stop.hosts == ["127.0.0.2"]
 
 
 async def test_a_cancel_with_a_redirect_check_still_unresolved_logs_the_host(
@@ -696,7 +755,7 @@ async def test_a_shown_page_is_only_as_tall_as_its_window(browser: Browser) -> N
 async def test_a_page_that_never_answers_stays_out_of_the_trace(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(browser, "_RESUME_CHECK_S", 0.1)
+    monkeypatch.setattr(browser_module, "_RESUME_CHECK_S", 0.1)
     started: list[bool] = []
 
     class Tracing:
@@ -718,7 +777,7 @@ async def test_a_page_that_never_answers_stays_out_of_the_trace(
             await asyncio.Event().wait()
             return False
 
-    trace = browser._Trace(cast(BrowserContext, Context()), tmp_path / "trace")
+    trace = _Trace(cast(BrowserContext, Context()), tmp_path / "trace")
     await asyncio.wait_for(trace.resume(cast(Page, StuckPage())), timeout=5)
 
     assert not trace.recording
@@ -755,7 +814,7 @@ async def test_a_frame_gone_before_the_check_does_not_keep_the_trace_off(tmp_pat
         def is_closed(self) -> bool:
             return False
 
-    trace = browser._Trace(cast(BrowserContext, Context()), tmp_path / "trace")
+    trace = _Trace(cast(BrowserContext, Context()), tmp_path / "trace")
     await trace.resume(cast(Page, FramedPage()))
 
     assert trace.recording
