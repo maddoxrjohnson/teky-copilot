@@ -3778,6 +3778,22 @@ async def test_a_workday_number_only_salary_box_gets_the_single_figure(
 
 
 @pytest.mark.browser
+async def test_a_workday_desired_wage_box_gets_the_single_figure(
+    page: Page, ats: MockATS, profile: Profile
+) -> None:
+    await page.goto(ats.capture_pages("workday-desired-wage-whole-number")[0])
+    adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=2_000)
+    fields = await adapter.fields(page)
+    [wage] = [f for f in fields if f.label.lower().startswith("what is your desired wage")]
+    answer = deterministic_answer(wage, profile)
+    assert isinstance(answer, Answer), answer
+    report = await adapter.fill(page, [answer], Documents(), fields=[wage])
+    [filled] = report.fields
+    assert filled.ok, filled
+    assert filled.expected == filled.actual == "120000"
+
+
+@pytest.mark.browser
 async def test_a_type_number_salary_box_gets_the_single_figure(page: Page) -> None:
     filled = await fill_salary_box(page, "<input id=s type=number>", "120000")
     assert filled.ok, filled

@@ -648,6 +648,46 @@ def test_a_desired_salary_carries_one_figure_never_below_the_minimum(
     assert " - " in result.value
 
 
+@pytest.mark.parametrize(
+    "label",
+    [
+        "What is your desired wage? (Salary or Hourly) Use whole numbers only (no commas or "
+        "decimals). Round if needed.",
+        "Desired wage",
+        "Wage expectations",
+    ],
+)
+@pytest.mark.parametrize(
+    ("description", "figure"),
+    [("Salary: $90,000 - $120,000", ["110000"]), (None, ["120000"])],
+)
+def test_a_desired_wage_salary_or_hourly_is_a_desired_salary(
+    profile: Profile, master: MasterResume, label: str, description: str | None, figure: list[str]
+) -> None:
+    result = salary_answer(profile, master, label, description)
+    assert isinstance(result, Answer), result
+    assert result.aliases == figure
+    assert isinstance(result.value, str)
+    assert " - " in result.value
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Desired hourly salary",
+        "Expected salary or compensation per month",
+        "Desired monthly salary or stipend",
+        "Desired hourly rate (wage or salary)",
+        "Desired salary or pay rate (per hour)",
+    ],
+)
+def test_a_desired_hourly_or_monthly_salary_stays_left_for_a_yearly_posting(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    result = salary_answer(profile, master, label, "Salary: $90,000 - $120,000")
+    assert isinstance(result, Unanswered), result
+
+
 def test_a_type_ahead_gets_no_loose_aliases(profile: Profile, master: MasterResume) -> None:
     assert answer(field("State", "combobox"), profile, master).aliases == []
     assert answer(field("State"), profile, master).aliases == ["Ohio"]

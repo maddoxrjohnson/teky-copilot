@@ -40,11 +40,13 @@ _DESIRED = (
             "base pay",
             "hourly rate",
             "hourly pay",
+            "wage",
+            "wages",
         )
     ),
     *(
         f"{what} {e}"
-        for what in ("salary", "compensation", "pay", "rate")
+        for what in ("salary", "compensation", "pay", "rate", "wage")
         for e in ("expectation", "expectations")
     ),
 )
@@ -276,6 +278,8 @@ def posted_pay_range(description: str) -> str | None:
 
 
 def _label_period(label: str) -> str | None:
+    # "(Salary or Hourly)" lets the person pick the basis, so it doesn't pin the period.
+    label = re.sub(r"\bsalary or (?:hourly|hour|hr)\b|\b(?:hourly|hour|hr) or salary\b", " ", label)
     stated = {period for period, words in _LABEL_PERIODS if has(label, words)}
     return stated.pop() if len(stated) == 1 else None
 

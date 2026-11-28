@@ -1,0 +1,25 @@
+<!DOCTYPE html><html lang="en-US" dir="ltr"><head>
+<meta charset="utf-8"><title>Cloud Engineer Intern</title></head>
+<body>
+<ol data-automation-id="progressBar">
+  <li data-automation-id="progressBarActiveStep"><label>current step 3 of 5</label><label>Application Questions</label></li>
+</ol>
+<div data-automation-id="applyFlowPage">
+<div data-automation-id="applyFlowPrimaryQuestionsPage"><div role="group" aria-labelledby="primaryQuestionnaire-section">
+<div data-fkit-id="primaryQuestionnaire--null" class="css-1obf64m">
+  <div data-automation-id="formField-3d49d228a81f100159fff54b5a8c0001" data-fkit-id="primaryQuestionnaire--3d49d228a81f100159fff54b5a8c0001" class="css-gvoll6">
+    <fieldset class="css-1s9yhc"><legend><div id="rich-label161" class="css-f6y8ld"><div data-automation-id="richText" class="css-1e8xi5p"><p><b>What is your desired wage? (Salary or Hourly) Use whole numbers only (no commas or decimals). Round if needed.</b><abbr title="required" class="requiredAsterisk">*</abbr></p></div></div></legend>
+    <div class="css-15rz5ap"><div><input type="text" id="primaryQuestionnaire--3d49d228a81f100159fff54b5a8c0001" aria-required="true" class="css-ujcb8" value=""></div><div class="css-0"></div></div>
+    </fieldset>
+  </div>
+</div>
+</div></div>
+  <button type="button" data-automation-id="pageFooterNextButton">Next</button>
+</div>
+<script>
+  // Workday's whole-number box keeps only the digits of whatever is typed.
+  const box = document.getElementById("primaryQuestionnaire--3d49d228a81f100159fff54b5a8c0001");
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+  box.addEventListener("input", () => set.call(box, box.value.replace(/\D/g, "")));
+</script>
+</body></html>
