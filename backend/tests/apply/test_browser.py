@@ -16,10 +16,13 @@ from teky.apply.browser import (
     PRIVATE_REDIRECT,
     ApplySession,
     PrivateRedirect,
+    PrivateRedirects,
+    _Guard,
     _Trace,
     application_session,
     hide_window,
     new_context,
+    private_redirect_in,
     resolver_rules,
     show_window,
 )
@@ -157,6 +160,68 @@ async def test_a_private_redirect_stops_a_session_whose_page_closed_under_it(
     with pytest.raises(PrivateRedirect, match=PRIVATE_REDIRECT) as exc:
         await run()
     assert isinstance(exc.value.__cause__, PlaywrightError)
+
+
+@pytest.mark.parametrize("how", ["body", "settle"])
+async def test_a_cancel_after_a_private_redirect_still_carries_the_stop(
+    how: str, browser: Browser, ats: MockATS, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if how == "settle":
+
+        async def cancelled(self: object) -> bool:
+            raise asyncio.CancelledError()
+
+        monkeypatch.setattr(PrivateRedirects, "settle", cancelled)
+
+    async def run() -> None:
+        # The guard records the host before it closes the page, so the hop is on record.
+        async with (
+            application_session(
+                browser, tmp_path, uuid.uuid4(), trace=False, allowed_hosts=LOCAL
+            ) as session,
+            session.page.expect_event("close", timeout=5000),
+        ):
+            with contextlib.suppress(PlaywrightError):
+                await session.page.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
+            if how == "body":
+                raise asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError) as exc:
+        await run()
+    assert private_redirect_in(exc.value)
+
+
+async def test_a_cancel_during_a_slow_redirect_check_still_carries_the_stop(
+    browser: Browser, ats: MockATS, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checking = asyncio.Event()
+    body_done = asyncio.Event()
+    is_public = _Guard._is_public
+
+    async def slow(self: _Guard, host: str, port: int) -> bool:
+        if host == "127.0.0.2":
+            # A hostname hop's lookup, still running when the cancel lands.
+            checking.set()
+            await asyncio.sleep(0.5)
+        return await is_public(self, host, port)
+
+    monkeypatch.setattr(_Guard, "_is_public", slow)
+
+    async def run() -> None:
+        async with application_session(
+            browser, tmp_path, uuid.uuid4(), trace=False, allowed_hosts=LOCAL
+        ) as session:
+            with contextlib.suppress(PlaywrightError):
+                await session.page.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
+            body_done.set()
+
+    task = asyncio.create_task(run())
+    await asyncio.wait_for(asyncio.gather(checking.wait(), body_done.wait()), 5)
+    # The body has returned, so this lands in the settle that waits for the check.
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError) as exc:
+        await task
+    assert private_redirect_in(exc.value)
 
 
 async def test_a_private_redirect_in_a_popup_closes_every_page_and_stops_the_session(

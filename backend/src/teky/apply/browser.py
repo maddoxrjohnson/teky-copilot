@@ -231,6 +231,8 @@ class PrivateRedirects:
 
     def __init__(self) -> None:
         self.hosts: list[str] = []
+        # Once a private hop is found, a cleanup failure must not replace the stop.
+        self.stopped = False
         self._pending: set[asyncio.Task[None]] = set()
 
     def watch(self, guard: _Guard, context: BrowserContext, request: Request) -> None:
@@ -244,7 +246,8 @@ class PrivateRedirects:
     async def settle(self) -> bool:
         """Wait for the checks in flight; whether any hop went private."""
         if self._pending:
-            await asyncio.gather(*self._pending, return_exceptions=True)
+            # Not gather: a cancel here would cancel the checks too, before they record a hop.
+            await asyncio.wait(self._pending)
         return bool(self.hosts)
 
 
@@ -472,6 +475,37 @@ async def _page_behind(browser: Browser, context: BrowserContext, known: set[str
 
 
 @asynccontextmanager
+async def _stop_on_private(private: PrivateRedirects) -> AsyncIterator[None]:
+    """Turn a private hop seen during the body into the stop, whichever way the body ends."""
+    try:
+        try:
+            yield
+        except Exception as exc:
+            # The page closing under a fill surfaces as one plain cause, not a closed target.
+            if await private.settle():
+                private.stopped = True
+                raise PrivateRedirect() from exc
+            raise
+        if await private.settle():
+            private.stopped = True
+            raise PrivateRedirect()
+    except asyncio.CancelledError as exc:
+        # A cancel must not hide a private hop from the submit's confirmed check; the same
+        # cancel still propagates, the worker and the timeout both need it.
+        # Bounded, since after the backstop's cancel nothing else stops a hung lookup.
+        with contextlib.suppress(asyncio.CancelledError, TimeoutError):
+            async with asyncio.timeout(5):
+                await private.settle()
+        if private.hosts:
+            private.stopped = True
+            if not private_redirect_in(exc):
+                exc.__cause__ = PrivateRedirect()
+                # Keep the body's own error in printed tracebacks too.
+                exc.__suppress_context__ = False
+        raise
+
+
+@asynccontextmanager
 async def application_session(
     browser: Browser,
     artifacts_dir: Path,
@@ -497,8 +531,6 @@ async def application_session(
         browser, blocked=blocked, private=private, allowed_hosts=allowed_hosts, shown=shown
     )
     recorder: _Trace | None = None
-    # Once a private hop is found, a cleanup failure must not replace the stop.
-    stopping = False
     try:
         if trace:
             stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -513,31 +545,22 @@ async def application_session(
             traces=recorder.parts if recorder else [],
         )
         try:
-            try:
+            async with _stop_on_private(private):
                 yield session
-            except Exception as exc:
-                # The page closing under a fill surfaces as one plain cause, not a closed target.
-                if await private.settle():
-                    stopping = True
-                    raise PrivateRedirect() from exc
-                raise
-            if await private.settle():
-                stopping = True
-                raise PrivateRedirect()
         finally:
             if recorder is not None:
                 _TRACES.pop(id(context), None)
                 try:
                     await recorder.pause()
                 except Exception:
-                    if not stopping:
+                    if not private.stopped:
                         raise
                     log.warning("apply.session_close_failed", exc_info=True)
     finally:
         try:
             await context.close()
         except Exception:
-            if not stopping:
+            if not private.stopped:
                 raise
             log.warning("apply.session_close_failed", exc_info=True)
         if blocked:

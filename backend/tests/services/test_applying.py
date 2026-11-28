@@ -1247,6 +1247,21 @@ async def test_a_cancel_while_closing_after_a_confirmed_submit_stays_submitted(
     assert "submitted" in await harness.event_kinds(app)
 
 
+async def test_a_cancel_while_closing_after_an_unconfirmed_submit_goes_to_a_human(
+    harness: Harness,
+) -> None:
+    harness.adapter.result = SubmitResult(confirmed=False, url=FORM_URL)
+    app = await harness.ready()
+    harness.browser.fail_close = asyncio.CancelledError()  # type: ignore[assignment]
+
+    with pytest.raises(asyncio.CancelledError):
+        await harness.submit(app, apply_dry_run=False)
+
+    await harness.db.refresh(app)
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert "submitted" not in await harness.event_kinds(app)
+
+
 async def test_a_backstop_while_closing_after_a_confirmed_submit_stays_submitted(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:

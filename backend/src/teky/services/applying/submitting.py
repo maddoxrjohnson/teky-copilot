@@ -274,8 +274,8 @@ async def _refill_and_submit(  # noqa: PLR0912, PLR0915
     *,
     run: _Run,
 ) -> SubmitOutcome:
-    # Set once the dry run, refill or confirmed-submit screenshot is taken: a window that then
-    # fails to close must not throw that result away.
+    # Set by the dry-run or refill screenshot, or by a confirmed result before its screenshot: a
+    # window that then fails to close must not throw that result away.
     kept = False
     confirmed = False
     shot: Path | None = None
@@ -328,7 +328,7 @@ async def _refill_and_submit(  # noqa: PLR0912, PLR0915
         if not kept:
             raise
         log.warning(
-            "apply.workspace_close_failed", application_id=str(application_id), exc_info=True
+            "apply.cleanup_failed_after_result", application_id=str(application_id), exc_info=True
         )
     except asyncio.CancelledError as exc:
         # A cancel or the backstop after a confirmed click must not undo the submit; it still
