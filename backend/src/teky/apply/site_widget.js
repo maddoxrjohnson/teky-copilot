@@ -6,6 +6,26 @@
 (el) => {
   if (el.matches("[type=search]") || el.closest("[role=search]")) return true;
   if ((__PAGE_CHROME__)(el)) return true;
+  // A header search box without a search type or role: a GET form to a search path whose only
+  // text-like control is this one.
+  const own = el.closest("form");
+  if (own && /^(get)?$/i.test(own.getAttribute("method") || "")) {
+    const action = own.getAttribute("action") || "";
+    let path = action;
+    try {
+      path = new URL(action, location.href).pathname;
+    } catch (_) {}
+    if (
+      /search/i.test(path) &&
+      ![...own.querySelectorAll("input, textarea")].some(
+        (c) =>
+          c !== el &&
+          (c.matches("textarea") ||
+            c.matches("input:is([type=text], [type=email], [type=tel], [type=file], :not([type]))"))
+      )
+    )
+      return true;
+  }
   // A role search page's filter chips sit outside any form, in a block whose only other control is
   // the search box. A text, email, tel, file or checkbox control there means it is an application,
   // and an application's phone country picker has its search box inside the form.

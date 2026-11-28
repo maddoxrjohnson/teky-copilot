@@ -2481,6 +2481,22 @@ async def test_opening_clicks_an_apply_button_that_only_reveals_the_form(
 
 
 @pytest.mark.browser
+async def test_opening_clicks_apply_past_a_header_search_form_without_a_search_type(
+    page: Page, ats: MockATS
+) -> None:
+    await page.set_content(
+        '<form method=get action="/search"><input type=text name=q placeholder=Search></form>'
+        "<h1>Platform Engineer</h1>"
+        "<button onclick=\"document.querySelector('#apply').hidden = false\">Apply</button>"
+        f'<form id=apply hidden action="{ats.url("submit/careers")}" method="post">'
+        "<label>Name <input name=name></label><button>Submit</button></form>"
+    )
+    await GenericAdapter(pace=no_pause)._follow_apply(page)
+    assert await page.locator("input[name=name]").is_visible()
+    assert ats.submissions == []
+
+
+@pytest.mark.browser
 async def test_opening_clicks_an_apply_button_that_opens_a_dialog(page: Page, ats: MockATS) -> None:
     # Radix and shadcn dialog triggers carry aria-haspopup=dialog on their own.
     body = (

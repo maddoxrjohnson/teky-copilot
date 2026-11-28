@@ -141,7 +141,16 @@ class FramedAdapter(GenericAdapter):
         # A frame inside a hidden tab or accordion is attached but unreadable until the page's
         # own Apply button reveals it. checkVisibility, not is_visible: a displayed frame that
         # is still 0 high is not hidden. A wrapper can be the hidden one.
-        check = "el => el.checkVisibility({visibilityProperty: true})"
+        # An ancestor with overflow hidden and no height or width clips a displayed frame to
+        # nothing; Chromium doesn't render such a cross-origin frame, so clicks in it hang.
+        check = """el => el.checkVisibility({visibilityProperty: true}) && !(() => {
+            for (let a = el.parentElement; a; a = a.parentElement) {
+                const style = getComputedStyle(a);
+                const clips = style.overflowX !== 'visible' || style.overflowY !== 'visible';
+                if (clips && (!a.clientHeight || !a.clientWidth)) return true;
+            }
+            return false;
+        })()"""
         try:
             if host.parent_frame is not None and not await (await host.frame_element()).evaluate(
                 check

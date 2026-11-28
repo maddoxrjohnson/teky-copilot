@@ -1,0 +1,26 @@
+{
+  "application_id": "00000000-0000-0000-0000-000000000000",
+  "status": "needs_human",
+  "apply_host": "www.riotgames.com",
+  "adapter": "generic",
+  "stops": [
+    "fill_mismatch: couldn't be filled in"
+  ],
+  "blockers": [
+    {
+      "detail": "couldn't be filled in",
+      "reason": "fill_mismatch",
+      "field_key": "#question_70490782"
+    }
+  ],
+  "fields": [],
+  "pages": [
+    "page-1.html"
+  ],
+  "frames": [
+    {
+      "file": "page-1.frame-1.html",
+      "host": "job-boards.greenhouse.io"
+    }
+  ]
+}

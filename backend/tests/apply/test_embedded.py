@@ -225,6 +225,27 @@ async def test_a_form_in_a_hidden_tab_is_revealed_and_filled_inside_its_frame(
     assert top == [COMPANY]
 
 
+async def test_an_embed_clipped_by_a_collapsed_wrapper_is_revealed_and_its_menus_open(
+    page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def no_menus(*_: object) -> list[str]:
+        return []
+
+    monkeypatch.setattr(form, "_probe_options", no_menus)
+    outer, inner = capture("greenhouse-embedded-collapsed-apply")
+    top = await serve(page, outer, inner)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    monkeypatch.setattr(adapter, "form_timeout_ms", 3000)
+    await adapter.open(page, COMPANY)
+
+    assert "is-revealed" in (await page.locator(".apply-form").get_attribute("class") or "")
+    [child] = [f for f in page.frames if f.url == EMBED]
+    await child.locator("#question_70490782").click(timeout=3000)
+    fields = await adapter.fields(page)
+    labelled(fields, r"^are you legally authorized to work in the us")
+    assert top == [COMPANY]
+
+
 async def test_a_shown_embed_still_skips_the_page_apply_button(page: Page) -> None:
     outer = SHELL.format(src=EMBED) + '<button onclick="window.pressed = true">Apply Now</button>'
     await serve(page, outer, EMAIL_CODE_FORM)
