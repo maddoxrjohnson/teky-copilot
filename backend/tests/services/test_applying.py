@@ -1765,7 +1765,42 @@ def test_a_number_typed_for_a_range_keeps_the_range_saved() -> None:
     report = FillReport(
         fields=[FieldFill(field_key="k", label="Salary", kind="text", expected="110000", ok=True)]
     )
-    assert _as_taken([answer], report) == [answer]
+    (kept,) = _as_taken([answer], report)
+    assert kept.value == "$105,000 - $120,000"
+    assert kept.aliases == ["110000"]
+
+
+def test_a_number_typed_for_a_range_is_named_in_the_rationale() -> None:
+    answer = Answer(
+        field_key="k",
+        value="$105,000 - $120,000",
+        aliases=["110000"],
+        rationale="matched 'salary'",
+        source="profile",
+        confidence=0.9,
+    )
+    report = FillReport(
+        fields=[FieldFill(field_key="k", label="Salary", kind="text", expected="110000", ok=True)]
+    )
+    (noted,) = _as_taken([answer], report)
+    assert noted.value == answer.value
+    assert noted.aliases == answer.aliases
+    assert "a number-only box gets 110000" in noted.rationale
+    (again,) = _as_taken([noted], report)
+    assert again.rationale.count("a number-only box gets 110000") == 1
+
+    plain = FillReport(
+        fields=[
+            FieldFill(
+                field_key="k",
+                label="Salary",
+                kind="text",
+                expected="$105,000 - $120,000",
+                ok=True,
+            )
+        ]
+    )
+    assert _as_taken([answer], plain) == [answer]
 
 
 def test_taken_alias_with_an_ampersand_is_saved_as_shown() -> None:

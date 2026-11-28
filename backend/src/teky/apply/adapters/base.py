@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
+from teky.apply.form import TEXT_KINDS as TEXT_KINDS  # noqa: PLC0414
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import Schema
 from teky.apply.sheet import Answer, Documents
@@ -18,8 +19,6 @@ SERVER_ERROR = "the job page answered a server error (HTTP {status}); try again 
 
 GONE = frozenset({404, 410})
 _STATUS_JS = "() => performance.getEntriesByType('navigation')[0]?.responseStatus ?? 0"
-
-TEXT_KINDS = frozenset({"text", "textarea", "email", "tel", "url", "date"})
 
 
 def host(url: str) -> str:

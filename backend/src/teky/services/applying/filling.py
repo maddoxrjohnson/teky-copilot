@@ -392,9 +392,25 @@ def _with_menu(
 def _as_taken(answers: Sequence[Answer], report: FillReport) -> list[Answer]:
     """A menu path the page didn't have, stored as the one it took in its place, so review
     shows what the page holds and the exact refill after approval finds it."""
-    # A text box takes what was typed as is: a plain figure typed for a range isn't a rename.
-    filled = {f.field_key: f.expected for f in report.fields if f.ok and f.kind not in TEXT_KINDS}
-    return [_taken(a, filled.get(a.field_key)) for a in answers]
+    filled = {f.field_key: f for f in report.fields if f.ok}
+    return [
+        _typed(a, fill.expected)
+        if (fill := filled.get(a.field_key)) and fill.kind in TEXT_KINDS
+        else _taken(a, fill.expected if fill else None)
+        for a in answers
+    ]
+
+
+def _typed(answer: Answer, typed: str | list[str] | None) -> Answer:
+    """A text box takes what was typed as is, so a plain figure typed for a range isn't a
+    rename; review still shows the range, so say which figure the box got."""
+    if not (isinstance(typed, str) and typed != answer.value and typed in answer.aliases):
+        return answer
+    note = f"a number-only box gets {typed}"
+    if note in answer.rationale:
+        return answer
+    rationale = f"{answer.rationale}; {note}" if answer.rationale else note
+    return answer.model_copy(update={"rationale": rationale})
 
 
 def _renamed(value: str, went: str, aliases: Sequence[str]) -> str:

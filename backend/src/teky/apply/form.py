@@ -26,6 +26,7 @@ FieldKind = Literal[
     "combobox",
 ]
 CHOICE_KINDS = frozenset({"select", "radio", "checkbox", "combobox"})
+TEXT_KINDS = frozenset({"text", "textarea", "email", "tel", "url", "date"})
 
 REQUIRED_MARK = re.compile(r"\s*(?:[*✱]+|\(required\))\s*$", re.IGNORECASE)
 _SCRIPT = Path(__file__).with_name("extract_fields.js")

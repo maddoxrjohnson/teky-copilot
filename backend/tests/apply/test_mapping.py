@@ -648,6 +648,11 @@ def test_a_desired_salary_carries_one_figure_never_below_the_minimum(
     assert " - " in result.value
 
 
+def test_a_type_ahead_gets_no_loose_aliases(profile: Profile, master: MasterResume) -> None:
+    assert answer(field("State", "combobox"), profile, master).aliases == []
+    assert answer(field("State"), profile, master).aliases == ["Ohio"]
+
+
 @pytest.mark.parametrize(
     ("description", "expected"),
     [

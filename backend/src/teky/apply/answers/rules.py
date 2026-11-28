@@ -26,7 +26,7 @@ from teky.apply.answers.facts import (
 from teky.apply.answers.questionnaire import saved_answer
 from teky.apply.answers.salary import PAY_WORDS, _salary
 from teky.apply.entries import entry_answer
-from teky.apply.form import FormField
+from teky.apply.form import TEXT_KINDS, FormField
 from teky.apply.profile import Profile, resolve_education
 from teky.apply.sheet import (
     DETERMINISTIC_CONFIDENCE,
@@ -624,6 +624,8 @@ def _fact_answer(
         source=fact.source,
         confidence=DETERMINISTIC_CONFIDENCE,
         rationale=f"matched {rule.phrases[0]!r}",
-        aliases=[a for a in fact.aliases if a != text] if fact.exact or not field.is_choice else [],
+        aliases=[a for a in fact.aliases if a != text]
+        if fact.exact or field.kind in TEXT_KINDS
+        else [],
         exact_name=fact.exact,
     )
