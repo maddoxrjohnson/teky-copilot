@@ -1279,17 +1279,14 @@ async def test_a_cancel_after_a_private_hop_after_a_confirmed_submit_goes_to_a_h
     harness: Harness,
 ) -> None:
     app = await harness.ready()
-    try:
-        try:
-            raise PrivateRedirect()
-        except PrivateRedirect:
-            raise asyncio.CancelledError()  # noqa: B904
-    except asyncio.CancelledError as err:
-        cancelled = err
-    harness.browser.fail_close = cancelled  # type: ignore[assignment]
+    harness.browser.fail_close = PrivateRedirect()
+    harness.browser.hang_after_fail = 10
 
+    task = asyncio.create_task(harness.submit(app, apply_dry_run=False))
+    await asyncio.wait_for(harness.browser.failing.wait(), 5)
+    task.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await harness.submit(app, apply_dry_run=False)
+        await task
 
     await harness.db.refresh(app)
     assert app.status is ApplicationStatus.NEEDS_HUMAN
@@ -1385,18 +1382,14 @@ async def test_a_backstop_after_a_private_hop_says_private_redirect(
 
 async def test_a_cancel_after_a_private_hop_says_private_redirect(harness: Harness) -> None:
     app = await harness.ready()
-    try:
-        try:
-            raise PrivateRedirect()
-        except PrivateRedirect:
-            raise asyncio.CancelledError()  # noqa: B904
-    except asyncio.CancelledError as err:
-        cancelled = err
-    assert isinstance(cancelled.__context__, PrivateRedirect)
-    harness.browser.fail_close = cancelled  # type: ignore[assignment]
+    harness.browser.fail_close = PrivateRedirect()
+    harness.browser.hang_after_fail = 10
 
+    task = asyncio.create_task(harness.submit(app))
+    await asyncio.wait_for(harness.browser.failing.wait(), 5)
+    task.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await harness.submit(app)
+        await task
 
     await harness.db.refresh(app)
     assert app.status is ApplicationStatus.NEEDS_HUMAN
@@ -1441,6 +1434,20 @@ async def test_a_prepare_window_that_never_closes_stops_after_the_grace(
 
     assert app.status is ApplicationStatus.NEEDS_HUMAN
     assert app.failure_reason == "preparing the form took longer than 0.3s"
+
+
+async def test_a_backstop_after_a_private_hop_while_preparing_says_private_redirect(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(preparing, "_CLOSE_GRACE_S", 0.1)
+    app = await harness.application()
+    harness.browser.fail_close = PrivateRedirect()
+    harness.browser.hang_after_fail = 10
+
+    assert await harness.prepare(app, apply_deadline=0.2) is None
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == PRIVATE_REDIRECT
 
 
 async def test_a_failure_closing_the_window_after_a_refill_problem_keeps_the_problem(

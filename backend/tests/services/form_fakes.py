@@ -324,6 +324,8 @@ class FakeBrowser:
     # How long the window lingers after fail_close is raised, like the trace save that
     # follows a private redirect.
     hang_after_fail: float = 0.0
+    # Set once fail_close is raised, so a test can cancel while the window hangs.
+    failing: asyncio.Event = field(default_factory=asyncio.Event)
 
     @asynccontextmanager
     async def open(self, application_id: uuid.UUID) -> AsyncIterator[Workspace]:
@@ -337,6 +339,7 @@ class FakeBrowser:
             try:
                 raise self.fail_close
             finally:
+                self.failing.set()
                 await asyncio.sleep(self.hang_after_fail)
 
     def adapter_for(self, url: str) -> FakeAdapter:
