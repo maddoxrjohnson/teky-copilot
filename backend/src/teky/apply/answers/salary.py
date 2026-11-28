@@ -53,6 +53,18 @@ _DESIRED = (
 # Every label the rule claims, so a pay question it won't answer is left for the person rather
 # than passed on to the model.
 PAY_WORDS = (*_CLAIMED, *_DESIRED)
+# The box asks for one plain number, whatever kind of input it is.
+_WHOLE_NUMBER = (
+    "whole number",
+    "whole numbers",
+    "whole dollars",
+    "no commas",
+    "without commas",
+    "no decimals",
+    "without decimals",
+    "numbers only",
+    "digits only",
+)
 # One of these anywhere, even beside a desired phrase, and the question asks for pay the
 # person has had: "Desired salary (current)", "...? Please also share your current salary."
 _PAST = (
@@ -320,7 +332,11 @@ def _salary(ctx: _Context, field: FormField) -> _Fact:
     elif period not in ((wanted,) if wanted else _UNSTATED_PERIODS):
         missing = f"the question asks for {wanted or 'yearly'} pay, not {ask}"
     else:
-        # For a box that takes one number; the answer itself stays the range. His minimum is
-        # yearly, so no figure is offered for hourly or monthly pay.
-        return _Fact(ask, aliases=(f"{figure:.0f}",) if period == "year" else ())
+        # A box that takes one number gets the figure through the alias; the answer itself is
+        # the range unless the label asks for whole numbers. His minimum is yearly, so no
+        # figure is offered for hourly or monthly pay.
+        plain = f"{figure:.0f}"
+        yearly = period == "year"
+        whole = has(norm(f"{field.label} {field.help_text or ''}"), _WHOLE_NUMBER)
+        return _Fact(plain if yearly and whole else ask, aliases=(plain,) if yearly else ())
     return _Fact(None, missing=missing)

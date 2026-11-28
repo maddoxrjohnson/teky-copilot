@@ -649,10 +649,48 @@ def test_a_desired_salary_carries_one_figure_never_below_the_minimum(
 
 
 @pytest.mark.parametrize(
+    ("label", "help_text"),
+    [
+        (
+            "What is your desired wage? (Salary or Hourly) Use whole numbers only (no commas or "
+            "decimals). Round if needed.",
+            None,
+        ),
+        ("Desired salary", "Please enter whole numbers only, no commas"),
+        ("Expected salary (numbers only)", None),
+    ],
+)
+@pytest.mark.parametrize(
+    ("description", "figure"), [("Salary: $90,000 - $120,000", "110000"), (None, "120000")]
+)
+def test_a_salary_asking_for_whole_numbers_gets_one_figure(
+    profile: Profile,
+    master: MasterResume,
+    *,
+    label: str,
+    help_text: str | None,
+    description: str | None,
+    figure: str,
+) -> None:
+    result = salary_answer(profile, master, label, description, help_text=help_text)
+    assert isinstance(result, Answer), result
+    assert result.value == figure
+    # the answer is already the figure, so there is no alias left to list
+    assert result.aliases == []
+
+
+def test_a_salary_without_a_whole_number_ask_keeps_the_range(
+    profile: Profile, master: MasterResume
+) -> None:
+    result = salary_answer(profile, master, "Desired salary", "Salary: $90,000 - $120,000")
+    assert isinstance(result, Answer), result
+    assert isinstance(result.value, str)
+    assert " - " in result.value
+
+
+@pytest.mark.parametrize(
     "label",
     [
-        "What is your desired wage? (Salary or Hourly) Use whole numbers only (no commas or "
-        "decimals). Round if needed.",
         "Desired wage",
         "Wage expectations",
     ],
