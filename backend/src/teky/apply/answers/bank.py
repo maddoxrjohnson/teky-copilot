@@ -1,7 +1,9 @@
+import re
 from collections.abc import Sequence
 
 from rapidfuzz import fuzz
 
+from teky.apply.answers.llm import is_essay
 from teky.apply.answers.questionnaire import (
     BY_ID,
     STRICT_SCORE,
@@ -17,6 +19,14 @@ BANK_MIN_SCORE = 86
 # The same words in much the same order and length too: a long question that only contains a
 # saved one's words ("...how did you investigate the problem...") is a different question.
 BANK_MIN_SHAPE = 50
+# Fewest words a saved wording needs to count as quoted inside a longer question.
+BANK_MIN_QUOTED_WORDS = 3
+
+
+def _quoted_in(pattern: str, label: str) -> bool:
+    return len(pattern.split()) >= BANK_MIN_QUOTED_WORDS and bool(
+        re.search(rf"(?<!\S){re.escape(pattern)}(?!\S)", label)
+    )
 
 
 def bank_answer(
@@ -37,15 +47,29 @@ def bank_answer(
             if score >= STRICT_SCORE:
                 scored.append((score, entry))
             continue
+        # A short saved wording quoted whole inside a long question is the same question;
+        # words merely scattered through it aren't. A yes/no is excluded (a qualifier flips
+        # it), and so is an essay, which asks far more than the short saved answer.
+        quotable = not is_essay(field) and not (
+            entry.kind == "yes_no" or norm(entry.answer) in {"yes", "no"}
+        )
         scored += [
             (fuzz.token_set_ratio(norm(pattern), label), entry)
             for pattern in entry.patterns
             if fuzz.token_sort_ratio(norm(pattern), label) >= BANK_MIN_SHAPE
+            or (quotable and _quoted_in(norm(pattern), label))
         ]
     scored = [(score, entry) for score, entry in scored if score >= BANK_MIN_SCORE]
     if not scored or field.kind == "file":
         return None
-    score, entry = max(scored, key=lambda pair: pair[0])
+    # Every quoted wording scores 100, so the closer whole-label match wins a tie.
+    score, entry = max(
+        scored,
+        key=lambda pair: (
+            pair[0],
+            max(fuzz.token_sort_ratio(norm(p), label) for p in pair[1].patterns),
+        ),
+    )
     value: str | list[str] = entry.answer
     if field.is_choice:
         # "Job Boards > LinkedIn" for a menu whose choice opens another list.

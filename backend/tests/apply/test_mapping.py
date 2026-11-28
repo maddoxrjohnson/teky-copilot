@@ -958,12 +958,83 @@ def test_answer_bank(
             "textarea",
             None,
         ),
+        (
+            "Why are you excited about this role, what would you want to build in your first "
+            "six months, and how did you hear about us? Please answer in 150-300 words.",
+            "textarea",
+            None,
+        ),
     ],
 )
 def test_answer_bank_misses(
     profile: Profile, label: str, kind: FieldKind, options: list[str] | None
 ) -> None:
     assert bank_answer(field(label, kind, options), profile.answer_bank) is None
+
+
+LONG_LANGUAGE_QUESTION = (
+    "If you were to join us for a technical interview, what is your preferred coding language "
+    "when answering general coding questions? You may interview in any of the 7 coding language "
+    "options listed below:"
+)
+
+
+@pytest.mark.parametrize(
+    ("kind", "options", "expected"),
+    [
+        ("select", ["C++", "Java", "Python 3", "JavaScript", "Go"], "Python 3"),
+        ("combobox", None, "Python"),
+    ],
+)
+def test_a_long_question_quoting_a_saved_wording_gets_its_answer(
+    kind: FieldKind, options: list[str] | None, expected: str
+) -> None:
+    bank = [BankAnswer(patterns=["Preferred coding language"], answer="Python")]
+    result = bank_answer(field(LONG_LANGUAGE_QUESTION, kind, options), bank)
+    assert result is not None
+    assert (result.value, result.source) == (expected, "answer_bank")
+    assert result.confidence >= 0.86
+
+
+def test_a_long_question_quoting_a_saved_wording_needs_the_option_too() -> None:
+    bank = [BankAnswer(patterns=["Preferred coding language"], answer="Python")]
+    options = ["C++", "Java", "Go"]
+    assert bank_answer(field(LONG_LANGUAGE_QUESTION, "select", options), bank) is None
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        BankAnswer(patterns=["Have you ever been employed by us"], answer="No", kind="yes_no"),
+        BankAnswer(patterns=["Have you ever been employed by us"], answer="No"),
+    ],
+)
+def test_a_long_question_quoting_a_yes_no_wording_is_left(entry: BankAnswer) -> None:
+    label = (
+        "Have you ever been employed by us, or by any of our subsidiaries or contractors, "
+        "in any capacity during the last ten years including internships?"
+    )
+    assert bank_answer(field(label, "radio", YES_NO), [entry]) is None
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_long_question_quoting_two_saved_wordings_gets_the_closer_one(reverse: bool) -> None:
+    bank = [
+        BankAnswer(patterns=["Preferred coding language"], answer="Python"),
+        BankAnswer(patterns=["Preferred coding language for frontend work"], answer="TypeScript"),
+    ]
+    label = (
+        "So we can plan your interview, what is your preferred coding language for frontend "
+        "work? Any of the languages below is fine."
+    )
+    result = bank_answer(field(label, "combobox"), bank[::-1] if reverse else bank)
+    assert result is not None
+    assert result.value == "TypeScript"
+
+
+def test_a_long_question_quoting_a_short_saved_wording_is_left() -> None:
+    bank = [BankAnswer(patterns=["Coding language"], answer="Python")]
+    assert bank_answer(field(LONG_LANGUAGE_QUESTION, "combobox"), bank) is None
 
 
 @pytest.mark.parametrize(
