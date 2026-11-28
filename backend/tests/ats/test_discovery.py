@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 import respx
+import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 from structlog.testing import capture_logs
 
@@ -17,6 +18,7 @@ from teky.ats.discovery import (
     record_discovery,
     slug_variants,
 )
+from teky.ats.discovery import search as discovery_search
 from teky.config import Settings
 from teky.db.models import Company
 from teky.domain.enums import AtsProvider, JobSource, Workplace
@@ -28,6 +30,13 @@ GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards"
 LEVER = "https://api.lever.co/v0/postings"
 ASHBY = "https://api.ashbyhq.com/posting-api/job-board"
 NOW = datetime(2026, 10, 20, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def fresh_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    # configure_logging caches the module's logger on first use, which hides it from
+    # capture_logs() once another test has set logging up again.
+    monkeypatch.setattr(discovery_search, "log", structlog.get_logger())
 
 
 def robots_allow_all(respx_mock: respx.MockRouter) -> None:
