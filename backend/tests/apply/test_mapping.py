@@ -7,6 +7,8 @@ import pytest
 
 from teky.apply.adapters.choices import option_for
 from teky.apply.answers import (
+    DraftAnswer,
+    DraftAnswers,
     bank_answer,
     deterministic_answer,
     map_answers,
@@ -15,6 +17,7 @@ from teky.apply.answers import (
     source_answer,
 )
 from teky.apply.answers.experience import experience_months
+from teky.apply.answers.rules import asks_county
 from teky.apply.answers.source import own_site_choice
 from teky.apply.entries import major_aliases
 from teky.apply.form import FieldKind, FormField
@@ -1006,6 +1009,7 @@ def with_bank(profile: Profile, *entries: BankAnswer) -> Profile:
         field("State the county where you reside"),
         field("Please state your county"),
         field("State your county"),
+        field("State your home county"),
     ],
 )
 async def test_a_saved_county_fills_a_residence_question(
@@ -1040,6 +1044,12 @@ async def test_a_saved_county_fills_a_residence_question(
         "Live in the county that this posting serves?",
         "Do you live in the county you are applying to?",
         "Resident of the county in which the position is located?",
+        "How long have you been a resident of the county where the position is located?",
+        "How many years have you been a resident of the county in which the position is located?",
+        "Tell us if you live in the county where the position is located",
+        "Tell us whether you reside in the county you are applying to",
+        "State the county",
+        "State which county",
         # Boilerplate job words still stop: a fill could be the job's county.
         "Which county do you live in? (Required to apply)",
         "What county do you currently reside in? We serve all counties.",
@@ -1183,6 +1193,49 @@ async def test_a_long_county_question_stops_before_the_model(
     assert "county" in missing.reason
 
 
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Why do you want to live in the county you are applying to?",
+        "Describe why you want to live in the county where this position is located",
+        "Explain how living in the county where you will work benefits you",
+        "Tell us why you live in the county you are applying to",
+        "How would living in the county you are applying to help you?",
+    ],
+)
+async def test_a_county_essay_prompt_goes_to_the_model(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    saved = with_bank(profile, BankAnswer(patterns=["County"], answer="A County"))
+    asked = field(label)
+    assert not asks_county(asked)
+    reply = DraftAnswer(field_key=asked.key, value="An essay", confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers([asked], saved, master=master, llm=llm)
+    assert len(llm.calls_for(DraftAnswers)) == 1
+    assert [a.value for a in sheet.answers] == ["An essay"]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Do you live in the county you are applying to?",
+        "Reside in the county in which you are applying?",
+        "Resident of the county in which the position is located?",
+    ],
+)
+async def test_a_job_county_question_stops_with_a_job_county_reason(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    saved = with_bank(profile, BankAnswer(patterns=["County"], answer="A County"))
+    llm = FakeLLM()
+    sheet = await map_answers([field(label)], saved, master=master, llm=llm)
+    assert llm.calls == []
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.reason == "this asks about the job's county, not where he lives"
+
+
 def test_questions_that_only_mention_a_county_are_not_the_county_field(
     profile: Profile, master: MasterResume
 ) -> None:
@@ -1191,6 +1244,8 @@ def test_questions_that_only_mention_a_county_are_not_the_county_field(
         field("Can you work onsite in Fairview County?", "select", onsite),
         field("Can you work onsite in Fairview County?", "select", ["Yes", "No"]),
         field("State/County"),
+        field("County/State"),
+        field("State / County"),
         field("Tell us why you want to work for the county and where you live"),
         field("If relocating, why do you want to live in the county?"),
         field("Desired salary for this Fairview County role"),

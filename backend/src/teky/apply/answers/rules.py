@@ -320,11 +320,25 @@ _LIVING_VERBS = (
     "residents",
 )
 
+_MODALS = ("would", "does", "do", "will", "can", "could", "might")
+
+
+def _is_essay_prompt(words: list[str]) -> bool:
+    """ "Why...", "Tell us why..." or "How would...", never a factual "How long..." or "Tell us
+    if...", which still asks whether he lives there."""
+    if words[0] in ("why", "describe", "explain"):
+        return True
+    if words[0] == "tell":
+        return any(w in ("why", "how") for w in words[1:3])
+    return words[0] == "how" and len(words) > 1 and words[1] in _MODALS
+
 
 def _asks_job_county(words: list[str]) -> bool:
     """ "Reside in the county you are applying to?": the job's county, so it stops rather than
     filling his own. The job words must come after "county" so an essay prompt that only
     mentions the county doesn't match."""
+    if _is_essay_prompt(words):
+        return False
     at = words.index("county")
     return (
         at >= 3
@@ -447,10 +461,11 @@ def _county_answer(
     company = job.company if job else None
     strict = [e for e in profile.answer_bank if e.strict]
     if not lives_in_county(field):
+        reason = "which county this asks for is yours to answer"
+        if _asks_job_county(norm(field.label).split()):
+            reason = "this asks about the job's county, not where he lives"
         # His answer to this exact wording, remembered in review, still applies.
-        return bank_answer(field, strict, company) or Unanswered(
-            field_key=field.key, reason="which county this asks for is yours to answer"
-        )
+        return bank_answer(field, strict, company) or Unanswered(field_key=field.key, reason=reason)
     if not _answer_is_county(field):
         return bank_answer(field, strict, company) or Unanswered(
             field_key=field.key, reason="this asks for more than the county he lives in"
