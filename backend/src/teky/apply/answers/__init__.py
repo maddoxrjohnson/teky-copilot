@@ -4,6 +4,7 @@ from teky.apply.answers.bank import BANK_MIN_SCORE, BANK_MIN_SHAPE, bank_answer
 from teky.apply.answers.facts import US_STATES
 from teky.apply.answers.llm import (
     ANSWER_RULES,
+    CUT_MAX_CONFIDENCE,
     ESSAY_MAX_CONFIDENCE,
     NEEDS_HUMAN,
     DraftAnswer,
@@ -27,6 +28,7 @@ __all__ = [
     "ANSWER_RULES",
     "BANK_MIN_SCORE",
     "BANK_MIN_SHAPE",
+    "CUT_MAX_CONFIDENCE",
     "ESSAY_MAX_CONFIDENCE",
     "NEEDS_HUMAN",
     "PATH",

@@ -13,7 +13,13 @@ from teky.resume.tailor import master_prompt
 
 NEEDS_HUMAN = "needs_human"
 ESSAY_MAX_CONFIDENCE = 0.6
+# Below the essay fill floor, so a cut answer is always reviewed even when essay drafts fill.
+CUT_MAX_CONFIDENCE = 0.3
 
+
+_ABBREVIATIONS = frozenset(
+    {"mr", "mrs", "ms", "dr", "st", "jr", "sr", "inc", "ltd", "co", "vs", "etc"}
+)
 
 _ESSAY = (
     "why",
@@ -130,6 +136,13 @@ def answer_request(fields: Sequence[FormField], job: JobContext | None) -> str:
     return f"Job posting:\n{posting}\n\nQuestions:\n{form}"
 
 
+def _abbreviation_before(upto: str) -> bool:
+    if not upto.endswith("."):
+        return False
+    word = upto.rsplit(maxsplit=1)[-1].lstrip("([\"'")
+    return bool(re.fullmatch(r"(?:[A-Za-z]\.)+", word)) or word[:-1].lower() in _ABBREVIATIONS
+
+
 def _text_value(field: FormField, value: object) -> str | Unanswered:
     if not isinstance(value, str) or not value.strip():
         return Unanswered(field_key=field.key, reason=f"expected text, got {value!r}")
@@ -138,8 +151,13 @@ def _text_value(field: FormField, value: object) -> str | Unanswered:
     if not limit or len(text) <= limit:
         return text
     # Cutting at a sentence end only removes text, so it can't add a claim. A lowercase next word
-    # means an abbreviation such as "e.g.", not a sentence end.
-    ends = [m.end() for m in re.finditer(r"[.!?](?=\s+[^a-z\s]|\s*$)", text) if m.end() <= limit]
+    # means an abbreviation such as "e.g.", not a sentence end; so is an initialism or title before
+    # a capital ("the U.S. Census"). Skipping a real end only leaves fewer places to cut.
+    ends = [
+        m.end()
+        for m in re.finditer(r"[.!?](?=\s+[^a-z\s]|\s*$)", text)
+        if m.end() <= limit and not _abbreviation_before(text[: m.end()])
+    ]
     if not ends:
         reason = f"the draft is {len(text)} characters; the box takes {limit}"
         return Unanswered(field_key=field.key, reason=reason)
@@ -152,6 +170,7 @@ def _check_draft(field: FormField, draft: DraftAnswer) -> Answer | Unanswered:
 
     value = draft.value
     rationale = draft.rationale
+    cut = False
     if value == NEEDS_HUMAN or (isinstance(value, list) and NEEDS_HUMAN in value):
         return unanswered(f"needs a human: {draft.rationale}")
     if field.is_choice:
@@ -171,10 +190,13 @@ def _check_draft(field: FormField, draft: DraftAnswer) -> Answer | Unanswered:
         if isinstance(value, str) and text != plain_text(value):
             # A later sentence may have qualified the kept ones, so review has to see the cut.
             rationale = f"{rationale} (cut to fit the box's {field.max_length} characters)"
+            cut = True
         value = text
     confidence = min(max(draft.confidence, 0.0), 1.0)
     if is_essay(field):
         confidence = min(confidence, ESSAY_MAX_CONFIDENCE)
+    if cut:
+        confidence = min(confidence, CUT_MAX_CONFIDENCE)
     return Answer(
         field_key=field.key,
         value=value,
