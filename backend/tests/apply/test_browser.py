@@ -196,13 +196,14 @@ async def test_a_cancel_during_a_slow_redirect_check_still_carries_the_stop(
 ) -> None:
     checking = asyncio.Event()
     body_done = asyncio.Event()
+    release = asyncio.Event()
     is_public = _Guard._is_public
 
     async def slow(self: _Guard, host: str, port: int) -> bool:
         if host == "127.0.0.2":
-            # A hostname hop's lookup, still running when the cancel lands.
+            # A hostname hop's lookup, held until the test has sent the cancel.
             checking.set()
-            await asyncio.sleep(0.5)
+            await release.wait()
         return await is_public(self, host, port)
 
     monkeypatch.setattr(_Guard, "_is_public", slow)
@@ -219,9 +220,35 @@ async def test_a_cancel_during_a_slow_redirect_check_still_carries_the_stop(
     await asyncio.wait_for(asyncio.gather(checking.wait(), body_done.wait()), 5)
     # The body has returned, so this lands in the settle that waits for the check.
     task.cancel()
+    await asyncio.sleep(0.1)
+    release.set()
     with pytest.raises(asyncio.CancelledError) as exc:
         await task
     assert private_redirect_in(exc.value)
+
+
+async def test_a_redirect_check_that_fails_is_logged(
+    browser: Browser, ats: MockATS, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    is_public = _Guard._is_public
+
+    async def broken(self: _Guard, host: str, port: int) -> bool:
+        if host == "127.0.0.2":
+            raise RuntimeError("lookup broke")
+        return await is_public(self, host, port)
+
+    monkeypatch.setattr(_Guard, "_is_public", broken)
+
+    with capture_logs() as logs:
+        async with application_session(
+            browser, tmp_path, uuid.uuid4(), trace=False, allowed_hosts=LOCAL
+        ) as session:
+            with contextlib.suppress(PlaywrightError):
+                await session.page.goto(ats.url("redirect?to=http://127.0.0.2:65534/"))
+
+    failed = [e for e in logs if e["event"] == "apply.redirect_check_failed"]
+    assert len(failed) == 1
+    assert "lookup broke" in failed[0]["error"]
 
 
 async def test_a_private_redirect_in_a_popup_closes_every_page_and_stops_the_session(

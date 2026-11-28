@@ -241,7 +241,13 @@ class PrivateRedirects:
         task = asyncio.create_task(guard.redirect(context, request, self.hosts))
         # Held until done, or the loop could drop the task before it closes the page.
         self._pending.add(task)
-        task.add_done_callback(self._pending.discard)
+        task.add_done_callback(self._done)
+
+    def _done(self, task: asyncio.Task[None]) -> None:
+        self._pending.discard(task)
+        # Read here so a check that finished before settle() is not left unretrieved either.
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            log.warning("apply.redirect_check_failed", error=repr(exc))
 
     async def settle(self) -> bool:
         """Wait for the checks in flight; whether any hop went private."""
