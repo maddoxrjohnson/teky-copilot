@@ -225,7 +225,7 @@ async def test_a_form_in_a_hidden_tab_is_revealed_and_filled_inside_its_frame(
     assert top == [COMPANY]
 
 
-async def test_an_embed_clipped_by_a_collapsed_wrapper_is_revealed_and_its_menus_open(
+async def test_an_embed_clipped_by_a_collapsed_wrapper_is_revealed_and_takes_clicks(
     page: Page, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def no_menus(*_: object) -> list[str]:
@@ -254,6 +254,67 @@ async def test_a_shown_embed_still_skips_the_page_apply_button(page: Page) -> No
 
     assert await page.evaluate("window.pressed") is None
     assert await adapter.fields(page)
+
+
+async def test_an_embed_in_a_roomy_overflow_hidden_wrapper_still_skips_the_page_apply_button(
+    page: Page,
+) -> None:
+    outer = (
+        f'<div style="overflow:hidden;height:900px">{SHELL.format(src=EMBED)}</div>'
+        '<button onclick="window.pressed = true">Apply Now</button>'
+    )
+    await serve(page, outer, EMAIL_CODE_FORM)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    await adapter.open(page, COMPANY)
+
+    assert await page.evaluate("window.pressed") is None
+    assert await adapter.fields(page)
+
+
+@pytest.mark.parametrize("position", ["absolute", "fixed"])
+async def test_an_out_of_flow_embed_under_a_collapsed_wrapper_still_skips_the_page_apply_button(
+    page: Page, position: str
+) -> None:
+    outer = (
+        '<div style="position:relative;height:1200px"><div style="overflow:hidden;height:0">'
+        '<div id="grnhse_app">'
+        f'<iframe id="grnhse_iframe" src="{EMBED}" '
+        f'style="position:{position};top:0;left:0;width:100%;height:1000px"></iframe>'
+        "</div></div></div>"
+        '<button onclick="window.pressed = true">Apply Now</button>'
+    )
+    await serve(page, outer, EMAIL_CODE_FORM)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    await adapter.open(page, COMPANY)
+
+    assert await page.evaluate("window.pressed") is None
+    [child] = [f for f in page.frames if f.url == EMBED]
+    await child.locator("input[name=first_name]").click(timeout=3000)
+    assert await adapter.fields(page)
+
+
+@pytest.mark.parametrize(
+    ("position", "wrapper"), [("fixed", "transform:translateX(0)"), ("absolute", "filter:blur(0)")]
+)
+async def test_an_out_of_flow_embed_clipped_by_its_containing_block_presses_the_page_apply_button(
+    page: Page, monkeypatch: pytest.MonkeyPatch, position: str, wrapper: str
+) -> None:
+    # A transform or filter makes the collapsed wrapper the frame's containing block, so it clips.
+    outer = (
+        '<div style="position:relative;height:1200px">'
+        f'<div style="overflow:hidden;height:0;{wrapper}">'
+        '<div id="grnhse_app">'
+        f'<iframe id="grnhse_iframe" src="{EMBED}" '
+        f'style="position:{position};top:0;left:0;width:100%;height:1000px"></iframe>'
+        "</div></div></div>"
+        '<button onclick="window.pressed = true">Apply Now</button>'
+    )
+    await serve(page, outer, EMAIL_CODE_FORM)
+    adapter = adapter_for(COMPANY, pace=no_pause)
+    monkeypatch.setattr(adapter, "form_timeout_ms", 500)
+    await adapter.open(page, COMPANY)
+
+    assert await page.evaluate("window.pressed") is True
 
 
 async def test_a_wrapped_embed_still_skips_the_page_apply_button(page: Page) -> None:

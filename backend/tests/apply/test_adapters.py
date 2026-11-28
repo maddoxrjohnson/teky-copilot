@@ -2497,6 +2497,82 @@ async def test_opening_clicks_apply_past_a_header_search_form_without_a_search_t
 
 
 @pytest.mark.browser
+async def test_opening_clicks_apply_past_a_header_search_form_to_a_jobsearch_path(
+    page: Page, ats: MockATS
+) -> None:
+    await page.set_content(
+        '<form method=get action="/jobsearch"><input name=q placeholder="Search jobs"></form>'
+        "<h1>Platform Engineer</h1>"
+        "<button onclick=\"document.querySelector('#apply').hidden = false\">Apply</button>"
+        f'<form id=apply hidden action="{ats.url("submit/careers")}" method="post">'
+        "<label>Name <input name=name></label><button>Submit</button></form>"
+    )
+    await GenericAdapter(pace=no_pause)._follow_apply(page)
+    assert await page.locator("input[name=name]").is_visible()
+    assert ats.submissions == []
+
+
+@pytest.mark.browser
+async def test_a_one_box_form_posting_to_its_own_page_under_a_search_path_is_still_read(
+    page: Page,
+) -> None:
+    body = (
+        '<form action="#"><label>Full name <input name=name></label><button>Next</button></form>'
+        "<h1>Platform Engineer</h1>"
+        '<button onclick="window.pressed = true">Apply</button>'
+    )
+
+    async def careers(route: Route) -> None:
+        await route.fulfill(content_type="text/html", body=body)
+
+    await page.route("https://careers.acme-robotics.example/**", careers)
+    adapter = GenericAdapter(pace=no_pause)
+    await adapter.open(page, "https://careers.acme-robotics.example/search/jobs/1")
+    assert await page.evaluate("window.pressed") is None
+    assert "Full name" in [f.label for f in await adapter.fields(page)]
+
+
+@pytest.mark.browser
+async def test_a_one_box_form_without_an_action_on_a_research_page_is_still_read(
+    page: Page,
+) -> None:
+    body = (
+        "<form><label>Full name <input name=name></label><button>Next</button></form>"
+        "<h1>Platform Engineer</h1>"
+        '<button onclick="window.pressed = true">Apply</button>'
+    )
+
+    async def careers(route: Route) -> None:
+        await route.fulfill(content_type="text/html", body=body)
+
+    await page.route("https://careers.acme-robotics.example/**", careers)
+    adapter = GenericAdapter(pace=no_pause)
+    await adapter.open(page, "https://careers.acme-robotics.example/research/jobs/1")
+    assert await page.evaluate("window.pressed") is None
+    assert "Full name" in [f.label for f in await adapter.fields(page)]
+
+
+@pytest.mark.browser
+async def test_a_one_box_get_form_posting_to_a_research_path_is_still_read(page: Page) -> None:
+    await page.set_content(
+        '<form method=get action="/research/apply">'
+        "<label>Full name <input name=name></label></form>"
+    )
+    labels = [f.label for f in await GenericAdapter(pace=no_pause).fields(page)]
+    assert "Full name" in labels
+
+
+@pytest.mark.browser
+async def test_a_get_form_to_a_search_path_with_two_text_boxes_is_still_read(page: Page) -> None:
+    await page.set_content(
+        '<form method=get action="/search"><label>Keyword <input name=q></label>'
+        "<label>Location <input name=where></label></form>"
+    )
+    labels = [f.label for f in await GenericAdapter(pace=no_pause).fields(page)]
+    assert {"Keyword", "Location"} <= set(labels)
+
+
+@pytest.mark.browser
 async def test_opening_clicks_an_apply_button_that_opens_a_dialog(page: Page, ats: MockATS) -> None:
     # Radix and shadcn dialog triggers carry aria-haspopup=dialog on their own.
     body = (

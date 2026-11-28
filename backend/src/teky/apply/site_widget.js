@@ -6,17 +6,19 @@
 (el) => {
   if (el.matches("[type=search]") || el.closest("[role=search]")) return true;
   if ((__PAGE_CHROME__)(el)) return true;
-  // A header search box without a search type or role: a GET form to a search path whose only
-  // text-like control is this one.
+  // A header search box without a search type or role: a GET form with its own action, a search
+  // path, whose only text-like control is this one. An action that is missing or resolves to the
+  // page itself ("#", "?x=1") never means search.
   const own = el.closest("form");
-  if (own && /^(get)?$/i.test(own.getAttribute("method") || "")) {
-    const action = own.getAttribute("action") || "";
+  const action = own ? (own.getAttribute("action") || "").trim() : "";
+  if (own && action && /^(get)?$/i.test(own.getAttribute("method") || "")) {
     let path = action;
     try {
       path = new URL(action, location.href).pathname;
     } catch (_) {}
     if (
-      /search/i.test(path) &&
+      path !== location.pathname &&
+      /(?<!re)search/i.test(path) &&
       ![...own.querySelectorAll("input, textarea")].some(
         (c) =>
           c !== el &&

@@ -143,11 +143,24 @@ class FramedAdapter(GenericAdapter):
         # is still 0 high is not hidden. A wrapper can be the hidden one.
         # An ancestor with overflow hidden and no height or width clips a displayed frame to
         # nothing; Chromium doesn't render such a cross-origin frame, so clicks in it hang.
+        # Only its containing block clips an out-of-flow frame: for a fixed one that is only an
+        # ancestor with a transform, filter or the like.
         check = """el => el.checkVisibility({visibilityProperty: true}) && !(() => {
+            const holdsFixed = (s) =>
+                [s.transform, s.filter, s.perspective, s.backdropFilter].some(
+                    (v) => v && v !== 'none'
+                ) ||
+                /transform|filter|perspective/.test(s.willChange) ||
+                /paint|layout|strict|content/.test(s.contain);
+            let pos = getComputedStyle(el).position;
             for (let a = el.parentElement; a; a = a.parentElement) {
                 const style = getComputedStyle(a);
+                const fixedBlock = holdsFixed(style);
+                if (pos === 'fixed' && !fixedBlock) continue;
+                if (pos === 'absolute' && !fixedBlock && style.position === 'static') continue;
                 const clips = style.overflowX !== 'visible' || style.overflowY !== 'visible';
                 if (clips && (!a.clientHeight || !a.clientWidth)) return true;
+                pos = style.position;
             }
             return false;
         })()"""
