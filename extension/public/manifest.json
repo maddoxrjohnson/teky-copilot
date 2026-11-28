@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Teky Copilot",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr1YSSuJYFdKGCsjfGRsZ7pKZbVL+exJ+Adcy/oo4wsWfGNtLO2IKkkv+lFp9tSK/T8NWbxmlmvygbnwwvQeCJlSrrSsDi8vRFwb+B0C776xNS8wSTU8/AupXiruiHhotmsgycpFIx1zEocQfqmySeBT4wNaHrz3Q7AHKKj62N8ylLXWRk9PI82saIOEQk9ryHP1byuUWeMneGO0Sdo4SHXy+JBjWU9mkK4CV9l/LDOw+vOZR4oYJBaEDnz4iu7kQkVtF2++yKjDmFt3JOJTnn6j6sIRwYKIbvpQjPw8F1/rr4C58cIIm9tLCR4x8Km2uIOhVUrDVsnM0EFrX1hNgYQIDAQAB",
   "description": "Fills the application form you have open from your approved Teky packet. You review and submit.",
   "permissions": ["activeTab", "scripting", "storage"],

@@ -249,11 +249,12 @@ const isSearch = (form: Element) => {
 // container, so only a container that says it's a form counts, never loose inputs.
 const FORMLESS = "[role=form], [class*=application-form], [id*=application-form]";
 
-// A picker's dropdown inside a form or application container: every usable control in it is one of its
-// search boxes, so it isn't the scope; the form around it is.
+// A picker's dropdown inside a form or application container: it holds a search box and every usable
+// control in it is one of those boxes, so it isn't the scope; the form around it is.
 const isPickerPopup = (d: Element) => {
   if (!d.parentElement?.closest(`form, ${FORMLESS}`)) return false;
   const boxes = searchBoxes(d);
+  if (!boxes.length) return false;
   return [...d.querySelectorAll(CONTROLS)]
     .filter(isFillable)
     .every((c) => boxes.some((b) => b === c || b.contains(c)));

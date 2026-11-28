@@ -215,11 +215,24 @@ describe("findScope", () => {
       expect(labels).toContain("Phone");
     });
 
-    it("skips an open picker dropdown inside a formless application container", () => {
-      document.body.innerHTML = `<div class="application-form" id="apply">
+    it.each([`role="form"`, `class="application-form"`, `id="application-form"`])(
+      "skips an open picker dropdown inside a formless application container marked %s",
+      (attrs) => {
+        document.body.innerHTML = `<div ${attrs}>
       <label for="n">Name</label><input id="n" /><label for="e">Email</label><input id="e" type="email" />
       <div role="dialog"><input type="search" aria-label="Search" /><div role="option">Canada</div></div></div>`;
-      expect(findScope()?.id).toBe("apply");
+        expect(findScope()).toBe(document.body.firstElementChild);
+      },
+    );
+
+    it("scopes to an open dialog in a form that holds no fillable box", () => {
+      document.body.innerHTML = `<form id="apply"><label for="n">Name</label><input id="n" /><div id="dlg" role="dialog"><input type="hidden" name="t" /><input type="submit" value="OK" /></div></form>`;
+      expect(findScope()?.id).toBe("dlg");
+    });
+
+    it("scopes to an open dialog in a formless container that holds no fillable box", () => {
+      document.body.innerHTML = `<div class="application-form" id="apply"><label for="n">Name</label><input id="n" /><div id="dlg" role="dialog"><input type="hidden" name="t" /><input type="submit" value="OK" /></div></div>`;
+      expect(findScope()?.id).toBe("dlg");
     });
 
     it("still scopes to a dialog in a formless container that holds a real field beside its search box", () => {
