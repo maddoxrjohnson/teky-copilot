@@ -1032,6 +1032,84 @@ def test_a_long_question_quoting_two_saved_wordings_gets_the_closer_one(reverse:
     assert result.value == "TypeScript"
 
 
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Other than your preferred coding language, which language would you choose for this "
+        "interview?",
+        "Besides your preferred coding language, which other language could you interview in?",
+        "Apart from your preferred coding language, what else do you know?",
+        "What is your least preferred coding language for interviews like this one?",
+        "Which is not your preferred coding language among the options listed below?",
+        "Except for your preferred coding language, which language would you choose here?",
+        "Which language isn't your preferred coding language among the options listed below?",
+        "Which is not their preferred coding language among the options listed below?",
+        "Which is NOT the most preferred coding language among the options listed below?",
+        # Another saved wording fits these, but the qualified one still blocks the entry.
+        "Which language do you code in, other than your preferred coding language?",
+        "Coding language preference besides your preferred coding language",
+    ],
+)
+def test_a_long_question_qualifying_a_quoted_wording_is_left(label: str) -> None:
+    bank = [
+        BankAnswer(
+            patterns=[
+                "Preferred coding language",
+                "Which language do you code in",
+                "Coding language preference",
+            ],
+            answer="Python",
+        )
+    ]
+    assert bank_answer(field(label, "combobox"), bank) is None
+
+
+def test_at_least_before_a_yes_no_wording_still_matches() -> None:
+    bank = [BankAnswer(patterns=["Willing to work on-site"], answer="Yes", kind="yes_no")]
+    label = "At least 3 days a week, are you willing to work on-site?"
+    result = bank_answer(field(label, "radio", ["Yes", "No"]), bank)
+    assert result is not None
+    assert result.value == "Yes"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Are you not sure? Preferred coding language",
+        "Preferred coding language, if you are not sure pick one",
+        "Not sure? Pick your preferred coding language",
+        "Are you not sure yet? Preferred coding language for the interview we will plan for you "
+        "next week, from the list below",
+    ],
+)
+def test_a_not_elsewhere_in_a_short_label_still_matches(label: str) -> None:
+    bank = [BankAnswer(patterns=["Preferred coding language"], answer="Python")]
+    result = bank_answer(field(label, "combobox"), bank)
+    assert result is not None
+    assert result.value == "Python"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_tie_between_quoted_wordings_uses_the_matched_pattern(reverse: bool) -> None:
+    bank = [
+        BankAnswer(
+            patterns=[
+                "Preferred coding language",
+                "So we can plan your interview what is your favourite snack below",
+            ],
+            answer="Python",
+        ),
+        BankAnswer(patterns=["Preferred coding language for frontend work"], answer="TypeScript"),
+    ]
+    label = (
+        "So we can plan your interview, what is your preferred coding language for frontend "
+        "work? Any of the languages below is fine."
+    )
+    result = bank_answer(field(label, "combobox"), bank[::-1] if reverse else bank)
+    assert result is not None
+    assert result.value == "TypeScript"
+
+
 def test_a_long_question_quoting_a_short_saved_wording_is_left() -> None:
     bank = [BankAnswer(patterns=["Coding language"], answer="Python")]
     assert bank_answer(field(LONG_LANGUAGE_QUESTION, "combobox"), bank) is None
