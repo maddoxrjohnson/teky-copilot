@@ -1038,6 +1038,8 @@ async def test_a_saved_county_fills_a_residence_question(
         "If relocating, which county will you live in?",
         "Which county do you plan to live in?",
         "What county will you be residing in?",
+        "County you resided in at the time of the incident",
+        "County in which you resided at age 18",
         # The job's county, not where he lives.
         "Reside in the county in which you are applying?",
         "Currently reside in the county you are applying to?",
@@ -1045,6 +1047,8 @@ async def test_a_saved_county_fills_a_residence_question(
         "Do you live in the county you are applying to?",
         "Resident of the county in which the position is located?",
         "How long have you been a resident of the county where the position is located?",
+        "How long have you resided in the county where the position is located?",
+        "Tell us how much time you have lived in the county where the position is located",
         "How many years have you been a resident of the county in which the position is located?",
         "Tell us if you live in the county where the position is located",
         "Tell us whether you reside in the county you are applying to",
@@ -1201,6 +1205,8 @@ async def test_a_long_county_question_stops_before_the_model(
         "Explain how living in the county where you will work benefits you",
         "Tell us why you live in the county you are applying to",
         "How would living in the county you are applying to help you?",
+        "Tell us how much you value living in the county you are applying to",
+        "Tell us how living in the county where you will work helps you",
     ],
 )
 async def test_a_county_essay_prompt_goes_to_the_model(
