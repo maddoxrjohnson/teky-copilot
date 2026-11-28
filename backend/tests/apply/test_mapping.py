@@ -1048,6 +1048,15 @@ def test_a_long_question_quoting_two_saved_wordings_gets_the_closer_one(reverse:
         # Another saved wording fits these, but the qualified one still blocks the entry.
         "Which language do you code in, other than your preferred coding language?",
         "Coding language preference besides your preferred coding language",
+        "Aside from your preferred coding language, which language would you choose for this "
+        "interview?",
+        "Instead of your preferred coding language, which language would you choose for this "
+        "interview?",
+        "Which language would you pick here if you don't have a preferred coding language at all?",
+        # A long qualifier clause in front still reaches the wording.
+        "Other than Python or Java, what is your preferred coding language?",
+        "Besides the languages listed on your resume, what is your preferred coding language?",
+        "Excluding Python and Java, what is your preferred coding language?",
     ],
 )
 def test_a_long_question_qualifying_a_quoted_wording_is_left(label: str) -> None:
@@ -1062,6 +1071,57 @@ def test_a_long_question_qualifying_a_quoted_wording_is_left(label: str) -> None
         )
     ]
     assert bank_answer(field(label, "combobox"), bank) is None
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Which is not your preferred language for coding?",
+        "What is your least preferred language for coding?",
+        "Preferred coding language (other than English)",
+        "Second preferred coding language",
+        "Next preferred coding language",
+        "Alternate preferred coding language",
+        "Backup preferred coding language",
+        "Second most preferred coding language",
+        "Next most preferred coding language",
+        "Your secondary preferred coding language",
+        "Preferred coding language, excluding Python",
+        "Which do you use if you don't have a preferred coding language?",
+    ],
+)
+def test_a_reordered_or_appended_qualifier_blocks_a_saved_wording(label: str) -> None:
+    bank = [BankAnswer(patterns=["Preferred coding language"], answer="Python")]
+    assert bank_answer(field(label, "combobox"), bank) is None
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Preferred language for coding",
+        "What is your preferred coding language? We will schedule the interview next week",
+    ],
+)
+def test_a_qualifier_word_away_from_the_saved_wording_still_matches(label: str) -> None:
+    bank = [BankAnswer(patterns=["Preferred coding language"], answer="Python")]
+    result = bank_answer(field(label, "combobox"), bank)
+    assert result is not None
+    assert result.value == "Python"
+
+
+def test_a_next_month_away_from_a_yes_no_wording_still_matches() -> None:
+    bank = [BankAnswer(patterns=["Willing to work on-site"], answer="Yes", kind="yes_no")]
+    label = "Are you willing to work on-site starting next month?"
+    result = bank_answer(field(label, "radio", ["Yes", "No"]), bank)
+    assert result is not None
+    assert result.value == "Yes"
+
+
+def test_a_qualifier_word_that_is_part_of_the_saved_wording_still_matches() -> None:
+    bank = [BankAnswer(patterns=["Backup contact email"], answer="a@example.com")]
+    result = bank_answer(field("Backup contact email"), bank)
+    assert result is not None
+    assert result.value == "a@example.com"
 
 
 def test_at_least_before_a_yes_no_wording_still_matches() -> None:

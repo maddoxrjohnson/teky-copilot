@@ -13,7 +13,7 @@ from teky.apply.answers.questionnaire import (
 )
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer
-from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, PATH, Answer, has, norm, pick_option
+from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, PATH, Answer, norm, pick_option
 
 BANK_MIN_SCORE = 86
 # The same words in much the same order and length too: a long question that only contains a
@@ -21,7 +21,8 @@ BANK_MIN_SCORE = 86
 BANK_MIN_SHAPE = 50
 # Fewest words a saved wording needs to count as quoted inside a longer question.
 BANK_MIN_QUOTED_WORDS = 3
-# Before a saved wording these turn the question around ("other than your preferred language").
+# Near a saved wording's words these turn the question around ("other than your preferred
+# language", "preferred language, excluding Python").
 QUOTE_QUALIFIERS = (
     "other than",
     "besides",
@@ -29,14 +30,23 @@ QUOTE_QUALIFIERS = (
     "apart from",
     "aside from",
     "instead of",
+    "excluding",
 )
-# "At least 3 days a week" is a common yes/no lead-in, not a "least preferred".
-_LEAST = re.compile(r"(?<!\S)(?<!\bat )least(?!\S)")
+# Right before a saved wording's words these ask for another one ("second preferred language").
+ORDINAL_QUALIFIERS = frozenset(
+    {"second", "secondary", "next", "alternate", "alternative", "backup"}
+)
+# Too common to anchor a qualifier window ("for", "your").
+FILLER_WORDS = frozenset(
+    {"your", "you", "the", "a", "an", "of", "for", "to", "in", "is", "what", "do", "which"}
+)
 # "not" flips the question only right before the wording; "Are you not sure? Preferred language"
 # doesn't.
 _NOT_BEFORE = re.compile(
-    r"(?<!\S)(?:not|isn t|don t)(?: (?:your|their|our|his|her|the|a|an|my))?(?: most)?$"
+    r"(?<!\S)(?:not|isn t|don t)(?: have)?(?: (?:your|their|our|his|her|the|a|an|my))?(?: most)?$"
 )
+_QUALIFIER_REACH = 3
+_LEAST_REACH = 2
 
 
 def _quoted_in(pattern: str, label: str) -> bool:
@@ -45,12 +55,62 @@ def _quoted_in(pattern: str, label: str) -> bool:
     )
 
 
-def _qualified(pattern: str, label: str) -> bool:
-    for match in re.finditer(rf"(?<!\S){re.escape(pattern)}(?!\S)", label):
-        before = label[: match.start()].strip()
-        if has(before, QUOTE_QUALIFIERS) or _LEAST.search(before) or _NOT_BEFORE.search(before):
+def _phrase_near(tokens: list[str], marked: list[bool], words: set[str]) -> bool:
+    first = marked.index(True)
+    for phrase in QUOTE_QUALIFIERS:
+        parts = phrase.split()
+        if all(part in words for part in parts):
+            continue
+        for start in range(len(tokens) - len(parts) + 1):
+            if tokens[start : start + len(parts)] != parts:
+                continue
+            end = start + len(parts)
+            # In front of the wording a qualifier clause can run long ("Other than Python or
+            # Java, what is your preferred..."); after it only the next few words count.
+            if end <= first:
+                return True
+            near = [
+                *range(max(0, start - _QUALIFIER_REACH), start),
+                *range(end, end + _QUALIFIER_REACH),
+            ]
+            if any(i < len(tokens) and marked[i] for i in near):
+                return True
+    return False
+
+
+def _leading_qualifier(tokens: list[str], marked: list[bool], words: set[str]) -> bool:
+    for i, token in enumerate(tokens):
+        if token in words:
+            continue
+        # "Second most preferred" asks for another one too.
+        if token in ORDINAL_QUALIFIERS and (
+            (i + 1 < len(tokens) and marked[i + 1])
+            or (i + 2 < len(tokens) and tokens[i + 1] == "most" and marked[i + 2])
+        ):
+            return True
+        # "At least 3 days a week" isn't a "least preferred".
+        at_least = i > 0 and tokens[i - 1] == "at"
+        if token == "least" and not at_least and any(marked[i + 1 : i + 1 + _LEAST_REACH]):
             return True
     return False
+
+
+def _qualified(pattern: str, label: str) -> bool:
+    """Whether a qualifier sits next to the label's words that are the saved wording's, wherever
+    they fall, so a reordered or suffixed label can't slip past a check for a verbatim copy."""
+    words = set(pattern.split())
+    tokens = label.split()
+    marked = [t in words and t not in FILLER_WORDS for t in tokens]
+    if not any(marked):
+        return False
+    if _phrase_near(tokens, marked, words) or _leading_qualifier(tokens, marked, words):
+        return True
+    # "not" counts only in front of a run of the wording's words.
+    return any(
+        _NOT_BEFORE.search(" ".join(tokens[:i]))
+        for i, is_marked in enumerate(marked)
+        if is_marked and (i == 0 or not marked[i - 1])
+    )
 
 
 def _best_shape(entry: BankAnswer, label: str) -> float:
