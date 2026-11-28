@@ -1776,6 +1776,58 @@ async def test_a_board_maintenance_page_is_site_down_not_a_form_timeout(
     assert await adapter.detect_blockers(page) == [SITE_DOWN]
 
 
+@pytest.mark.browser
+async def test_an_ashby_banner_before_the_form_draws_is_not_site_down(page: Page) -> None:
+    body = (
+        "<p>The site will be down for scheduled maintenance on Saturday.</p>"
+        "<script>setTimeout(() => {"
+        "const d = document.createElement('div');"
+        "d.className = 'ashby-application-form-container';"
+        "d.innerHTML = '<label>Email <input type=email name=email></label>';"
+        "document.body.appendChild(d);"
+        "}, 500);</script>"
+    )
+
+    async def shell(route: Route) -> None:
+        await route.fulfill(status=200, content_type="text/html", body=body)
+
+    await page.route("https://jobs.ashbyhq.com/**", shell)
+    adapter = AshbyAdapter(pace=no_pause)
+    await asyncio.wait_for(adapter.open(page, "https://jobs.ashbyhq.com/acme/0badf00d"), 5)
+    assert await adapter.detect_blockers(page) == []
+
+
+@pytest.mark.browser
+async def test_a_hidden_maintenance_text_is_not_a_down_sign(page: Page) -> None:
+    await page.set_content("<div hidden>We are currently undergoing scheduled maintenance.</div>")
+    assert await GenericAdapter()._down_signs(page).count() == 0
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("adapter", "url"),
+    [
+        (GreenhouseAdapter(pace=no_pause), "https://job-boards.greenhouse.io/acme/jobs/123"),
+        (LeverAdapter(pace=no_pause), "https://jobs.lever.co/acme/123"),
+        (AshbyAdapter(pace=no_pause), "https://jobs.ashbyhq.com/acme/0badf00d"),
+    ],
+    ids=["greenhouse", "lever", "ashby"],
+)
+async def test_a_board_unavailable_title_is_site_down_not_a_form_timeout(
+    page: Page, adapter: GenericAdapter, url: str
+) -> None:
+    body = (
+        "<html><head><title>Careers is temporarily unavailable</title></head><body></body></html>"
+    )
+
+    async def shell(route: Route) -> None:
+        await route.fulfill(status=200, content_type="text/html", body=body)
+
+    await page.route(f"https://{urlsplit(url).netloc}/**", shell)
+    await asyncio.wait_for(adapter.open(page, url), 5)
+    assert await adapter.detect_blockers(page) == [SITE_DOWN]
+
+
 _VERIFY_ERROR = """<div data-automation-id="errorMessage" role="alert">
             Verify your account before you sign in or request a verification email.
           </div>"""

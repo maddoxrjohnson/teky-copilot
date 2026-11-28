@@ -276,12 +276,7 @@ class AshbyAdapter(GenericAdapter):
         form = page.locator(_ASHBY_FORM).first
         closed = page.get_by_text(CLOSED_POSTING).first
         tab = page.locator(_ASHBY_TAB).first
-        await (
-            form.or_(closed)
-            .or_(tab)
-            .or_(self._down_signs(page))
-            .first.wait_for(state="attached", timeout=self.form_timeout_ms)
-        )
+        await self._wait_for_form(page, form.or_(tab), also=closed, wait_ms=self.form_timeout_ms)
         # The overview's description can carry closed-sounding words, so the tab wins.
         if await form.count() or not await tab.count():
             return

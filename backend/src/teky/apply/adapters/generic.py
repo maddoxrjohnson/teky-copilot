@@ -257,6 +257,8 @@ class GenericAdapter:
     search_on_enter: ClassVar[bool] = False
     # How long a page drawn by its scripts gets to show its form after it has loaded.
     form_timeout_ms: ClassVar[float] = 10_000
+    # How long a form gets to draw after a down sign ended the wait without one.
+    down_grace_ms: ClassVar[float] = 3_000
 
     @classmethod
     def matches(cls, url: str) -> bool:
@@ -270,11 +272,7 @@ class GenericAdapter:
         if self.form_selector:
             # An error or outage page never grows the form; detect_blockers reports why.
             if not await self._answered_error(page):
-                await (
-                    page.locator(self.form_selector)
-                    .or_(self._down_signs(page))
-                    .first.wait_for(state="attached")
-                )
+                await self._wait_for_form(page, page.locator(self.form_selector))
             return
         await page.wait_for_load_state("load")
         await self._drawn(page)
@@ -377,9 +375,31 @@ class GenericAdapter:
         )
 
     def _down_signs(self, page: Page) -> Locator:
-        return page.get_by_text(SITE_DOWN_PAGE).or_(
-            page.locator(SITE_HEADINGS, has_text=SITE_UNAVAILABLE)
+        return (
+            page.get_by_text(SITE_DOWN_PAGE)
+            .or_(page.locator(SITE_HEADINGS, has_text=SITE_UNAVAILABLE))
+            .filter(visible=True)
         )
+
+    async def _wait_for_form(
+        self,
+        page: Page,
+        form: Locator,
+        *,
+        also: Locator | None = None,
+        wait_ms: float | None = None,
+    ) -> None:
+        """Waits for the form (or `also`) or a sign that the site is down, whichever shows
+        first. A script-drawn page can show a maintenance banner before its form, so a down
+        sign alone gets a short grace for the form to draw."""
+        if not SITE_UNAVAILABLE.search(await page.title()):
+            ended = form.or_(also) if also else form
+            await ended.or_(self._down_signs(page)).first.wait_for(
+                state="attached", timeout=wait_ms
+            )
+        if not await form.count() and not (also and await also.count()):
+            with contextlib.suppress(PlaywrightError):
+                await form.first.wait_for(state="attached", timeout=self.down_grace_ms)
 
     async def _closed(self, page: Page) -> bool:
         # A form still on the page means the wording is about some other posting.
