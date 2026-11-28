@@ -3,6 +3,7 @@ import contextlib
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import ClassVar
 from urllib.parse import urlsplit
@@ -57,6 +58,7 @@ log = structlog.get_logger()
 # react-select's "Loading..." row under any class prefix, or a list marked busy.
 _LOADING = "[class*='menu-notice--loading'], [aria-busy=true]"
 
+_ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _YES = frozenset({"yes", "true", "y", "i agree", "agree", "checked"})
 _SUBMIT_MARK = "data-teky-submit"
 _NOTHING_FOUND = re.compile(r"^\s*no (items|results|matches)", re.IGNORECASE)
@@ -585,6 +587,18 @@ class GenericAdapter:
                 field, value if isinstance(value, str) else ", ".join(value), current
             )
             control = page.locator(field.key)
+            if (
+                field.kind == "text"
+                and _ISO_DAY.fullmatch(text)
+                and await control.evaluate(
+                    "el => !!el.closest('.react-datepicker__input-container')"
+                )
+            ):
+                with contextlib.suppress(ValueError):
+                    # react-datepicker reads an ISO day as UTC midnight, the day before in the
+                    # US; a spelled-out day is read as local whatever the picker's format.
+                    d = date.fromisoformat(text)
+                    text = f"{d:%B} {d.day}, {d.year}"
             if await control.input_value() != text:
                 await control.fill(text)
             return text

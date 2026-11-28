@@ -2299,6 +2299,54 @@ async def test_ashby_fully_onsite_question_picks_open_to_relocation(
 
 
 @pytest.mark.browser
+async def test_ashby_date_picker_keeps_the_day_of_an_iso_answer(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("ashby-date-picker-iso")[0])
+    adapter = AshbyAdapter(pace=no_pause)
+    fields = await adapter.fields(page)
+    (field,) = [f for f in fields if f.label == "When are you available for full time work?"]
+    assert field.kind == "text"
+
+    report = await adapter.fill(page, [answer(field.key, "2026-06-01")], documents, fields=[field])
+    assert report.fields[0].ok, report.fields[0].error
+    assert await page.locator(field.key).input_value() == "06/01/2026"
+
+
+@pytest.mark.browser
+async def test_a_plain_text_box_keeps_an_iso_date_as_written(
+    page: Page, documents: Documents
+) -> None:
+    await page.set_content("<label for=start>Start date (YYYY-MM-DD)</label><input id=start>")
+    start = FormField(key="#start", label="Start date (YYYY-MM-DD)", kind="text")
+    adapter = GenericAdapter(pace=no_pause)
+    report = await adapter.fill(page, [answer("#start", "2026-06-01")], documents, fields=[start])
+    assert report.fields[0].ok, report.fields[0].error
+    assert await page.locator("#start").input_value() == "2026-06-01"
+
+
+@pytest.mark.browser
+async def test_a_date_picker_may_show_the_day_back_in_its_own_format(
+    page: Page, documents: Documents
+) -> None:
+    # A picker set to M/d/yyyy that reads whatever it is given as a local day.
+    await page.set_content(
+        "<label for=start>Start date</label>"
+        "<div class=react-datepicker__input-container><input id=start type=text></div>"
+        "<script>const box = document.getElementById('start');"
+        "box.addEventListener('input', () => {"
+        "  const d = new Date(box.value.trim()); if (Number.isNaN(d.getTime())) return;"
+        "  box.value = `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; });"
+        "</script>"
+    )
+    start = FormField(key="#start", label="Start date", kind="text")
+    adapter = GenericAdapter(pace=no_pause)
+    report = await adapter.fill(page, [answer("#start", "2026-06-01")], documents, fields=[start])
+    assert report.fields[0].ok, report.fields[0].error
+    assert await page.locator("#start").input_value() == "6/1/2026"
+
+
+@pytest.mark.browser
 async def test_ashby_follows_the_application_tab_from_the_overview(page: Page) -> None:
     # An Ashby board on the company's own domain, where the address can't be rewritten.
     posting = "https://careers.acme-robotics.example/jobs/5e6f7081"

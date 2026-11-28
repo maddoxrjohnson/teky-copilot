@@ -1,0 +1,26 @@
+<!DOCTYPE html><html lang="en"><head>
+    <title>Software Engineer @ Example Robotics</title>
+  </head>
+  <body>
+    <div id="root"><div class="_container_dea4p_28 "><div class="_content_dea4p_70 _details_5yu8i_417"><div class="ashby-job-posting-right-pane"><div tabindex="0" role="tabpanel" aria-labelledby="job-application-form" id="form"><div class="_jobPostingForm_5yu8i_402 ashby-application-form-container  _container_f7cvd_28" data-highlight="none"><div class="_section_5yu8i_86 ashby-application-form-section-container"><div class="_sectionHeader_5yu8i_93 ashby-application-form-section-header"><h2 class="_title_5yu8i_99 ashby-application-form-section-header-title">Admin</h2></div><div class="_fieldEntry_1e3gg_28 ashby-application-form-field-entry" data-field-path="_systemfield_name" data-field-entry-id=""><label class="_heading_f7cvd_52 _required_f7cvd_91 _label_1e3gg_42 ashby-application-form-question-title" for="_systemfield_name">Name</label><div><input placeholder="Type here..." name="_systemfield_name" required="" id="_systemfield_name" type="text" class="_input_80epu_28 _input_1e3gg_32 ashby-application-form-input-text"></div></div></div><div class="_section_5yu8i_86 ashby-application-form-section-container"><div class="_sectionHeader_5yu8i_93 ashby-application-form-section-header"><h2 class="_title_5yu8i_99 ashby-application-form-section-header-title">Work Location Availability</h2></div><div class="_fieldEntry_1e3gg_28 ashby-application-form-field-entry" data-field-path="5d2e9a10-7b3c-4f1e-9a6d-2c8b1e4f0a77" data-field-entry-id="0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0_5d2e9a10-7b3c-4f1e-9a6d-2c8b1e4f0a77"><label class="_heading_f7cvd_52  _label_1e3gg_42 ashby-application-form-question-title" for="5d2e9a10-7b3c-4f1e-9a6d-2c8b1e4f0a77">When are you available for full time work?</label><div class="react-datepicker-wrapper"><div class="react-datepicker__input-container"><input type="text" placeholder="Pick date..." class="_input_gc9ve_28  _greedy_gc9ve_61 ashby-application-form-input-date" value=""></div></div></div></div></div><button class="_button_zyh3g_28 _primary_zyh3g_97  _greedy_zyh3g_221  _submitButton_5yu8i_411 ashby-application-form-submit-button"><span>Submit Application</span></button></div></div></div></div></div>
+    <script>
+      // Stands in for react-datepicker as the real page ran it in US Eastern time. Text in its
+      // MM/dd/yyyy format is read as that local day; anything else falls back to new Date(text),
+      // which reads "2026-06-01" as UTC midnight, i.e. the evening of May 31 in Eastern. The
+      // five-hour shift is fixed here so the page behaves the same whatever zone the test runs in.
+      const box = document.querySelector(".ashby-application-form-input-date");
+      const pad = (n) => String(n).padStart(2, "0");
+      const settle = () => {
+        const text = box.value.trim();
+        if (!text || /^\d{2}\/\d{2}\/\d{4}$/.test(text)) return;
+        const parsed = new Date(text);
+        if (Number.isNaN(parsed.getTime())) return;
+        const utcMidnight = /^\d{4}-\d{2}-\d{2}$/.test(text);
+        const local = utcMidnight
+          ? new Date(parsed.getTime() - 5 * 3600 * 1000)
+          : new Date(Date.UTC(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()));
+        box.value = `${pad(local.getUTCMonth() + 1)}/${pad(local.getUTCDate())}/${local.getUTCFullYear()}`;
+      };
+      box.addEventListener("input", settle);
+    </script>
+  </body></html>
