@@ -1733,6 +1733,24 @@ def test_a_graduation_date_years_ago_is_given_as_it_is(
     assert answer(f, experienced_profile, experienced_master).value == expected
 
 
+def test_highest_degree_takes_the_or_equivalent_level(
+    profile: Profile, master: MasterResume
+) -> None:
+    capture = CAPTURES / "workday-degree-or-equivalent" / "fields.json"
+    options = json.loads(capture.read_text())["fields"][0]["options"]
+    level = field("Highest degree completed", "combobox", options)
+    assert answer(level, profile, master).value == "Bachelors Degree or Equivalent"
+
+
+def test_highest_degree_of_a_ba_is_not_a_bs(profile: Profile, master: MasterResume) -> None:
+    assert profile.education
+    ba = profile.model_copy(
+        update={"education": profile.education.model_copy(update={"degree": "B.A. in English"})}
+    )
+    level = field("Highest degree completed", "combobox", ["BA", "BS"])
+    assert answer(level, ba, master).value == "BA"
+
+
 def test_education_questions_ibm_asks(profile: Profile, master: MasterResume) -> None:
     attended = field(
         "Attended university or higher education degree program?", "radio", ["Yes", "No"]

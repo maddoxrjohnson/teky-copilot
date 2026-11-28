@@ -3,6 +3,12 @@ from datetime import date
 
 from teky.apply.answers import deterministic_answer
 from teky.apply.entries import (
+    _BA,
+    _BS,
+    _MA,
+    _MS,
+    degree_aliases,
+    degree_option,
     entry_answer,
     entry_of,
     jobs,
@@ -13,7 +19,7 @@ from teky.apply.entries import (
 )
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import Language, Profile, WorkPeriod
-from teky.apply.sheet import Answer, Unanswered
+from teky.apply.sheet import Answer, Unanswered, pick_option
 from teky.resume.models import MasterResume
 from tests.apply.mock_ats import CAPTURES
 
@@ -96,6 +102,76 @@ def test_a_job_held_twice_is_two_entries(profile: Profile, master: MasterResume)
     )
     assert isinstance(entry_answer(field("To", second, "date"), split, master), Unanswered)
     assert wanted(split, master)["Work Experience"] == 2
+
+
+def test_education_degree_takes_the_or_equivalent_level(
+    profile: Profile, master: MasterResume
+) -> None:
+    capture = CAPTURES / "workday-degree-or-equivalent" / "fields.json"
+    options = json.loads(capture.read_text())["fields"][0]["options"]
+    degree = field("Degree", "Education 1", "combobox", options)
+    assert value(degree, profile, master) == "Bachelors Degree or Equivalent"
+    first = master.education[0].model_copy(update={"degree": "M.S. in Data Science"})
+    masters = master.model_copy(update={"education": [first, *master.education[1:]]})
+    assert value(degree, profile, masters) == "Masters Degree or Equivalent"
+
+
+def _with_degree(master: MasterResume, degree: str) -> MasterResume:
+    first = master.education[0].model_copy(update={"degree": degree})
+    return master.model_copy(update={"education": [first, *master.education[1:]]})
+
+
+def test_a_ba_or_ma_is_never_taken_for_a_science_degree(
+    profile: Profile, master: MasterResume
+) -> None:
+    options = [
+        "Bachelor of Arts",
+        "Bachelor of Science",
+        "Bachelor's Degree",
+        "Master of Arts",
+        "Master of Science",
+        "Master's Degree",
+    ]
+    degree = field("Degree", "Education 1", "combobox", options)
+    for mine, level, science in (
+        ("B.A. in English", "Bachelor's Degree", ("Bachelor of Science", "BS")),
+        ("M.A. in History", "Master's Degree", ("Master of Science", "MS")),
+    ):
+        assert degree_option(options, mine) == level
+        taken = value(degree, profile, _with_degree(master, mine))
+        assert taken == level
+        assert taken not in science
+
+
+def test_a_ba_never_takes_bs(profile: Profile, master: MasterResume) -> None:
+    ba = _with_degree(master, "B.A. in English")
+    both = field("Degree", "Education 1", "combobox", ["BA", "BS", "Bachelor's Degree"])
+    assert value(both, profile, ba) == "Bachelor's Degree"
+    short = field("Degree", "Education 1", "combobox", ["BA", "BS"])
+    assert value(short, profile, ba) == "BA"
+    assert degree_option(["BS"], "B.A. in English") is None
+
+
+def test_an_applied_science_or_social_work_degree_takes_no_arts_or_science_spelling(
+    profile: Profile, master: MasterResume
+) -> None:
+    cases = [
+        ("B.A.Sc. in Mechanical Engineering", ["Bachelor of Arts", "Bachelor of Science"]),
+        ("B.A.S. in Applied Science", ["BA", "BS"]),
+        ("M.A.Sc. in Civil Engineering", ["Master of Arts", "Master of Science"]),
+        ("B.S.W. in Social Work", ["Bachelor of Arts", "Bachelor of Science"]),
+        ("M.S.W.", ["MA", "MS"]),
+    ]
+    for degree, options in cases:
+        assert not set(degree_aliases(degree)) & {*_BA, *_BS, *_MA, *_MS}, degree
+        assert degree_option(options, degree) is None, degree
+        found = entry_answer(
+            field("Degree", "Education 1", "combobox", options),
+            profile,
+            _with_degree(master, degree),
+        )
+        assert isinstance(found, Answer), found
+        assert pick_option(options, [found.value, *found.aliases]) is None, degree
 
 
 def test_education_takes_the_degree_options_the_form_offers(

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-from teky.apply.entries import degree_aliases, first_school_names
+from teky.apply.entries import degree_aliases, degree_option, first_school_names
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, ProfileEducation
 from teky.apply.sheet import (
@@ -294,7 +294,10 @@ def _education(attr: str) -> Callable[[_Context, FormField], _Fact]:
             value = str(value.year) if _has(norm(field.label), ("year",)) else f"{value:%B %Y}"
         # "B.S. in Computer Science" is "Bachelor's Degree" in a list of degree levels.
         if attr == "degree" and isinstance(value, str):
-            return _Fact(value, source, aliases=degree_aliases(value))
+            level = degree_option(field.options, value) if field.is_choice else None
+            return _Fact(
+                value, source, aliases=(*((level,) if level else ()), *degree_aliases(value))
+            )
         # The value stays the profile's spelling; entry 1's names are tried after it.
         names = first_school_names(ctx.profile, ctx.master) if attr == "school" else None
         if names and isinstance(value, str):

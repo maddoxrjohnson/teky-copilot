@@ -45,6 +45,7 @@ from teky.apply.answers import deterministic_answer, map_answers
 from teky.apply.answers.questionnaire import BY_ID
 from teky.apply.answers.source import FALLBACK_SOURCES, source_answer
 from teky.apply.browser import application_session
+from teky.apply.entries import entry_answer
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField, close_menus, extract_fields
 from teky.apply.profile import BankAnswer, Profile
@@ -1076,6 +1077,24 @@ async def test_workday_school_the_search_takes_on_enter_counts_as_filled(
     filled = await _fill_school_the_search_takes_on_enter(page, ats, "Northfield State University")
     assert filled.ok, filled.error
     assert filled.actual == ["Northfield State University"]
+
+
+@pytest.mark.browser
+async def test_workday_degree_takes_the_or_equivalent_level(
+    page: Page, ats: MockATS, profile: Profile, master: MasterResume
+) -> None:
+    await page.goto(ats.capture_pages("workday-degree-or-equivalent")[0])
+    adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=2_000)
+    fields = await adapter.fields(page)
+    field = next(f for f in fields if f.key.endswith("#education-29--degree"))
+    assert "Bachelors Degree or Equivalent" in field.options
+    found = entry_answer(field, profile, master)
+    assert isinstance(found, Answer)
+    assert found.value == "Bachelors Degree or Equivalent"
+    report = await adapter.fill(page, [found], Documents(), fields=fields)
+    filled = next(f for f in report.fields if f.field_key == field.key)
+    assert filled.ok, filled.error
+    assert filled.actual == "Bachelors Degree or Equivalent"
 
 
 @pytest.mark.browser

@@ -1,0 +1,39 @@
+{
+  "adapter": "workday",
+  "stops": [
+    "Degree: couldn't be filled in; Workday kept My Experience: Error: The field Degree is required and must have a value."
+  ],
+  "fields": [
+    {
+      "key": "My Experience :: #education-29--degree",
+      "label": "Degree",
+      "kind": "combobox",
+      "required": true,
+      "options": [
+        "Select One",
+        "High School Diploma or Equivalent",
+        "Associates Degree or Equivalent",
+        "Certificate or Equivalent",
+        "License or Equivalent",
+        "Diploma or Equivalent",
+        "Foundation Degree or Equivalent",
+        "Bachelors Degree or Equivalent",
+        "Bachelors Degree with Honours or Equivalent",
+        "Post Graduate Diploma or Equivalent",
+        "Graduate Certificate or Equivalent",
+        "Masters Degree or Equivalent",
+        "Masters of Business Administration or Equivalent",
+        "Doctorate or PhD or Equivalent",
+        "Juris Doctor, LLB or Equivalent"
+      ],
+      "section": "Education 1",
+      "answer": "Bachelor's Degree",
+      "fill": {
+        "expected": "Bachelor's Degree",
+        "actual": null,
+        "ok": false,
+        "error": "Locator.click: Timeout 15000ms exceeded."
+      }
+    }
+  ]
+}

@@ -349,17 +349,50 @@ def _job_answer(field: FormField, label: str, number: int, held: list[Job]) -> A
     return Unanswered(field_key=field.key, reason=f"no part of a job answers {field.label!r}")
 
 
-_BACHELOR = ("Bachelor's Degree", "Bachelor's", "Bachelors", "Bachelor of Science", "BS", "B.S.")
-_MASTER = ("Master's Degree", "Master's", "Masters", "Master of Science", "MS", "M.S.")
+_BACHELOR = ("Bachelor's Degree", "Bachelor's", "Bachelors")
+_BS = ("Bachelor of Science", "BS", "B.S.")
+_BA = ("Bachelor of Arts", "BA", "B.A.")
+_MASTER = ("Master's Degree", "Master's", "Masters")
+_MS = ("Master of Science", "MS", "M.S.")
+_MA = ("Master of Arts", "MA", "M.A.")
+
+
+# Most specific first: "bachelor of arts" must be tried before the bare level, and a B.A.Sc. or
+# a B.S.W. before the B.A. and B.S. its letters start with: those get the level alone.
+_DEGREE_SPELLINGS = (
+    (r"b (a sc?|s w)\b", _BACHELOR),
+    (r"m (a sc?|s w)\b", _MASTER),
+    (r"(b s|bs|bachelor of science)\b", _BACHELOR + _BS),
+    (r"(b a|ba|bachelor of arts)\b", _BACHELOR + _BA),
+    (r"bachelor\b", _BACHELOR),
+    (r"(m s|ms|master of science)\b", _MASTER + _MS),
+    (r"(m a|ma|master of arts)\b", _MASTER + _MA),
+    (r"master\b", _MASTER),
+)
 
 
 def degree_aliases(degree: str) -> tuple[str, ...]:
+    """Spellings of the degree's level, then of the degree itself, in the order to try them: a
+    B.A. is never given the science spellings."""
     text = norm(degree)
-    if re.match(r"(b s|bs|b a|ba|bachelor)\b", text):
-        return _BACHELOR
-    if re.match(r"(m s|ms|m a|ma|master)\b", text):
-        return _MASTER
-    return ()
+    return next((names for pattern, names in _DEGREE_SPELLINGS if re.match(pattern, text)), ())
+
+
+def _level_key(text: str) -> str:
+    key = norm(text)
+    for singular in ("bachelor", "master"):
+        key = key.replace(f"{singular} s", f"{singular}s")
+    return key.removesuffix(" or equivalent")
+
+
+def degree_option(options: Sequence[str], degree: str) -> str | None:
+    """The option naming just this level, for lists that write "Bachelors Degree or Equivalent":
+    never "... with Honours" or "Masters of Business Administration", which a prefix would take."""
+    keyed = [(o, _level_key(o)) for o in options]
+    for key in map(_level_key, degree_aliases(degree)):
+        if hit := next((o for o, k in keyed if k == key), None):
+            return hit
+    return None
 
 
 # Lists that spell a major as the federal CIP family name; nothing broader is guessed.
@@ -384,6 +417,8 @@ def _school_answer(
     if gpa and school.gpa_only_when_required and not field.required:
         return Unanswered(field_key=field.key, reason="the GPA is given only where it's required")
     degree = degree_aliases(school.degree)
+    if field.is_choice and (level := degree_option(field.options, school.degree)):
+        degree = (level, *degree)
     # Each part: the words that ask for it, its value, and other ways an option may spell it.
     parts: list[tuple[tuple[str, ...], str | None, tuple[str, ...]]] = [
         (
