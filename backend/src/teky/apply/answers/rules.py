@@ -318,18 +318,24 @@ _LIVING_VERBS = (
     "residing",
     "resident",
     "residents",
+    "lived",
 )
 
 _MODALS = ("would", "does", "do", "will", "can", "could", "might")
 
 
 def _is_essay_prompt(words: list[str]) -> bool:
-    """ "Why...", "Tell us why..." or "How would...", never a factual "How long..." or "Tell us
-    if...", which still asks whether he lives there."""
+    """ "Why...", "Tell us why..." or "How would...", never a factual "How long...", "Tell us how
+    long..." or "Tell us if...", which still asks whether he lives there."""
     if words[0] in ("why", "describe", "explain"):
         return True
     if words[0] == "tell":
-        return any(w in ("why", "how") for w in words[1:3])
+        if "why" in words[1:3]:
+            return True
+        if "how" in words[1:3]:
+            after = words[words.index("how", 1) + 1 :][:1]
+            return not (after and after[0] in ("long", "many"))
+        return False
     return words[0] == "how" and len(words) > 1 and words[1] in _MODALS
 
 

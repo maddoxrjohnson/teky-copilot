@@ -1236,6 +1236,25 @@ async def test_a_job_county_question_stops_with_a_job_county_reason(
     assert missing.reason == "this asks about the job's county, not where he lives"
 
 
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Tell us how long you have lived in the county where the position is located",
+        "Tell us how many years you have lived in the county where this job is",
+    ],
+)
+async def test_a_tell_us_how_long_job_county_question_stops(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    saved = with_bank(profile, BankAnswer(patterns=["County"], answer="A County"))
+    llm = FakeLLM()
+    sheet = await map_answers([field(label)], saved, master=master, llm=llm)
+    assert llm.calls == []
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.reason == "this asks about the job's county, not where he lives"
+
+
 def test_questions_that_only_mention_a_county_are_not_the_county_field(
     profile: Profile, master: MasterResume
 ) -> None:
