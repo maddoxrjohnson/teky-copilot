@@ -1080,6 +1080,24 @@ async def test_workday_school_the_search_takes_on_enter_counts_as_filled(
 
 
 @pytest.mark.browser
+async def test_workday_counts_entries_after_the_step_draws_its_default_ones(
+    page: Page, ats: MockATS
+) -> None:
+    await page.goto(ats.capture_pages("workday-experience-default-entries-late")[0])
+    adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=5_000)
+    short = await adapter.add_entries(page, {"Work Experience": 1, "Education": 1, "Languages": 1})
+    await page.locator('[role=group][aria-labelledby="Languages-1-panel"]').wait_for(
+        state="attached"
+    )
+    await page.get_by_text("Loading", exact=True).first.wait_for(state="detached")
+    panels = await page.locator('[role=group][aria-labelledby$="-panel"]').evaluate_all(
+        "els => els.map((e) => e.getAttribute('aria-labelledby'))"
+    )
+    assert short == []
+    assert sorted(panels) == ["Education-1-panel", "Languages-1-panel", "Work-Experience-1-panel"]
+
+
+@pytest.mark.browser
 async def test_workday_degree_takes_the_or_equivalent_level(
     page: Page, ats: MockATS, profile: Profile, master: MasterResume
 ) -> None:

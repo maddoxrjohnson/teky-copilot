@@ -107,6 +107,8 @@ _NEXT = (
 )
 _SUBMIT = f'{_NEXT}, [data-automation-id="pageFooterSubmitButton"]:visible'
 _LOADING = '[data-automation-id="applyFlowLoadingPage"]:visible'
+# A section still drawing says "Loading" over a skeleton; its classes are hashed, so match the text.
+_SECTION_LOADING = f'{_FLOW} [role=group] :text-is("Loading"):visible'
 _QUESTION = f'{_FLOW} [data-automation-id^="formField-"]:visible'
 # How long a step with a footer but no questions yet gets to draw some.
 _QUESTIONS_S = 5
@@ -429,11 +431,17 @@ class WorkdayAdapter(WorkdaySignIn):
         or language, so every entry the resume has gets a form of its own."""
         if not await self._on_step(page):
             return []
+        await self._sections_drawn(page)
         short: list[str] = []
         for section in await self._sections(page, list(wanted)):
             need = wanted[section["name"]]
             have = section["entries"]
             while have < need:
+                # Workday draws its own blank entry late; count again so it isn't doubled.
+                now = {s["id"]: s["entries"] for s in await self._sections(page, [section["name"]])}
+                have = max(have, now.get(section["id"], 0))
+                if have >= need:
+                    break
                 group = page.locator(f'[role=group][aria-labelledby="{section["id"]}"]')
                 add = group.locator(_ADD).first
                 if not await add.count():
@@ -446,6 +454,13 @@ class WorkdayAdapter(WorkdaySignIn):
             if (have or 0) < need:
                 short.append(f"{section['name']} has {have or 0} of the {need} on the resume")
         return short
+
+    async def _sections_drawn(self, page: Page) -> None:
+        """Workday adds a blank first entry to some sections once the rest of the step has
+        drawn, so entries counted while a section still says Loading are too few."""
+        async for _ in until(self.page_timeout_ms / 1000):
+            if not await page.locator(_SECTION_LOADING).count():
+                return
 
     async def _sections(self, page: Page, names: list[str]) -> list[dict[str, Any]]:
         found: list[dict[str, Any]] = await page.evaluate(_SECTIONS_JS, names)
