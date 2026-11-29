@@ -87,6 +87,7 @@ class FakeAdapter:
     email_wanted: EmailCheck | None = None
     fail_open: Exception | None = None
     fail_fill: Exception | None = None
+    fail_fields: Exception | None = None
     # What taking a pick off a covered menu shows, by field key; none where the site can't.
     menus: dict[str, FormField] = field(default_factory=dict)
     uncovered: list[str] = field(default_factory=list)
@@ -109,6 +110,8 @@ class FakeAdapter:
         self.filled_this_visit = False
 
     async def fields(self, page: Page) -> list[FormField]:
+        if self.fail_fields is not None:
+            raise self.fail_fields
         # The last page set up is what every later visit sees.
         return self.pages.pop(0) if len(self.pages) > 1 else list(self.pages[0])
 

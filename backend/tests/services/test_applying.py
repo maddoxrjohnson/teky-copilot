@@ -399,6 +399,41 @@ async def test_a_prepare_that_crashed_after_reading_the_form_leaves_a_later_pill
     assert await source_result(harness, app) == "Referral is already chosen on the form; check it"
 
 
+async def test_a_prepare_that_crashed_reading_the_form_still_leaves_a_later_pill_to_check(
+    harness: Harness,
+) -> None:
+    harness.adapter.pages = [[covered_source("Referral")]]
+    harness.adapter.menus = {"#source": SOURCE_MENU}
+    harness.adapter.fail_fields = RuntimeError("boom")
+    app = await harness.application()
+    assert await harness.prepare(app) is None
+    # The form had loaded, so a person may have chosen on it before the crash.
+    harness.adapter.fail_fields = None
+
+    await harness.prepare(app)
+
+    assert harness.adapter.uncovered == []
+    assert await source_result(harness, app) == "Referral is already chosen on the form; check it"
+
+
+async def test_a_cancelled_prepare_after_reading_the_form_leaves_a_later_pill_to_check(
+    harness: Harness,
+) -> None:
+    harness.adapter.pages = [[SOURCE_MENU], [covered_source("Referral")]]
+    harness.adapter.menus = {"#source": SOURCE_MENU}
+    # Not an Exception, so the prepare's own handler never sees it.
+    harness.adapter.fail_fill = asyncio.CancelledError()  # type: ignore[assignment]
+    app = await harness.application()
+    with pytest.raises(asyncio.CancelledError):
+        await harness.prepare(app)
+    harness.adapter.fail_fill = None
+
+    await harness.prepare(app)
+
+    assert harness.adapter.uncovered == []
+    assert await source_result(harness, app) == "Referral is already chosen on the form; check it"
+
+
 async def test_a_source_pill_is_retaken_when_only_failed_prepares_came_before(
     harness: Harness,
 ) -> None:

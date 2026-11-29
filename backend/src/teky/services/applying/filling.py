@@ -241,6 +241,9 @@ async def _fill_form(
             blockers.insert(0, Blocker(reason="page", detail=unread))
         # Past a login wall or a CAPTCHA the form isn't the real one yet, if there is one at all.
         reached = not blockers
+        # Before anything can crash, so a person's later pick on the page is never retaken.
+        if reached and on_form is not None:
+            await on_form()
         steps: list[_Step] = []
         # A doubtful answer or one the page didn't take doesn't end the reading: what gets
         # reviewed and approved has to be the whole form, not the pages up to the first doubt.
@@ -255,7 +258,6 @@ async def _fill_form(
                     earlier=earlier,
                     made=made,
                     prepared_before=prepared_before,
-                    on_form=on_form,
                 )
             except StepError as exc:
                 blockers.append(Blocker(reason="page", detail=str(exc)))
@@ -295,7 +297,6 @@ async def _prepare_step(
     earlier: dict[str, tuple[FormField, Answer]],
     made: dict[str, tuple[FormField, Answer]],
     prepared_before: bool,
-    on_form: OnForm | None = None,
 ) -> _Step:
     """Answer and fill what's on screen: the whole form, or one page of a paged one."""
 
@@ -319,9 +320,6 @@ async def _prepare_step(
 
     async def fill(batch: list[FormField]) -> tuple[list[FormField], FillReport]:
         nonlocal sheet
-        # Before anything can crash, so a person's later pick on the page is never retaken.
-        if batch and on_form is not None:
-            await on_form()
         more = await answer(batch)
         fresh = await _uncovered(
             adapter, page, batch, more, earlier=earlier, made=made, prepared_before=prepared_before
