@@ -348,7 +348,7 @@ extension.
    ```
 
 5. **Copilot extension (optional).** Settings → Copilot extension links to the extension on the
-   Chrome Web Store (unlisted). Open it and click Add to Chrome, then click **Pair the extension**
+   Chrome Web Store. Open it and click Add to Chrome, then click **Pair the extension**
    under Settings and paste the connection code into the extension's settings. Chrome updates it on
    its own.
 
