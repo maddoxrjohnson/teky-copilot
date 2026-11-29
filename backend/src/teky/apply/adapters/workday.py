@@ -101,6 +101,8 @@ _MANUAL = '[data-automation-id="applyManually"]:visible'
 _FLOW = _aid("applyFlowPage")
 # CVS lists a page's errors by each field instead, under its "Errors Found" banner.
 _STEP_ERRORS = f'{_ERRORS}, [data-automation-id="inputAlert"]:visible'
+# A failed save on Next shows only this banner item ("Error - Page Error"), with no field alert.
+_PAGE_ERRORS = '[data-automation-id="errorHeading"] li:visible'
 _NEXT = (
     '[data-automation-id="pageFooterNextButton"]:visible,'
     ' [data-automation-id="bottom-navigation-next-button"]:visible'
@@ -336,6 +338,7 @@ class WorkdayAdapter(WorkdaySignIn):
     _just_reset: bool = field(default=False, init=False, repr=False)
     _kept: set[str] = field(default_factory=set, init=False, repr=False)
     _refreshed: bool = field(default=False, init=False, repr=False)
+    _page_error_retried: set[str] = field(default_factory=set, init=False, repr=False)
 
     @classmethod
     def matches(cls, url: str) -> bool:
@@ -345,6 +348,7 @@ class WorkdayAdapter(WorkdaySignIn):
     async def open(self, page: Page, url: str) -> None:
         self._entry, self._waiting, self._problem = url, None, None
         self._refreshed = False
+        self._page_error_retried = set()
         self._create_clicked, self._no_mail_help = None, VERIFY_EMAIL_SENT_HELP
         if await self._enter(page):
             await self._sign_in(page)
@@ -935,18 +939,41 @@ class WorkdayAdapter(WorkdaySignIn):
                 return True
             return False
 
-        async def errors() -> list[str]:
-            return [clean(t) for t in await page.locator(_STEP_ERRORS).all_inner_texts()]
+        page_level = False
 
-        await moved_on(
-            page,
-            moved,
-            errors,
-            timeout_ms=self.page_timeout_ms,
-            settle_ms=self.settle_ms,
-            kept=f"Workday kept {title}",
-            stuck=f"Workday didn't move on from {title}",
-        )
+        async def errors() -> list[str]:
+            nonlocal page_level
+            found = [clean(t) for t in await page.locator(_STEP_ERRORS).all_inner_texts()]
+            if not found:
+                found = [clean(t) for t in await page.locator(_PAGE_ERRORS).all_inner_texts()]
+                page_level = bool(found)
+            return found
+
+        async def wait_for_move() -> None:
+            await moved_on(
+                page,
+                moved,
+                errors,
+                timeout_ms=self.page_timeout_ms,
+                settle_ms=self.settle_ms,
+                kept=f"Workday kept {title}",
+                stuck=f"Workday didn't move on from {title}",
+            )
+
+        try:
+            await wait_for_move()
+        except StepError:
+            # A save Workday itself failed names no field; once per step, try Next again.
+            if not page_level or title in self._page_error_retried:
+                raise
+            self._page_error_retried.add(title)
+            if await self._at_review(page) or not await button.count():
+                raise
+            if not _CONTINUE_TEXT.fullmatch(clean(await button.first.inner_text())):
+                raise
+            await self.pace()
+            await button.first.click()
+            await wait_for_move()
         return True
 
     async def submit(self, page: Page, *, after_code: bool = False) -> SubmitResult:

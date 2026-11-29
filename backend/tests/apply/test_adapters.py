@@ -35,6 +35,7 @@ from teky.apply.adapters.base import (
     SERVER_ERROR,
     SITE_DOWN,
     FillError,
+    StepError,
 )
 from teky.apply.adapters.boards import redirected_to_closed_board
 from teky.apply.adapters.choices import same_value, scrolled_to
@@ -1095,6 +1096,25 @@ async def test_workday_counts_entries_after_the_step_draws_its_default_ones(
     )
     assert short == []
     assert sorted(panels) == ["Education-1-panel", "Languages-1-panel", "Work-Experience-1-panel"]
+
+
+@pytest.mark.browser
+async def test_workday_page_error_after_next_is_reported(page: Page, ats: MockATS) -> None:
+    await page.goto(ats.capture_pages("workday-page-error-after-next")[0])
+    adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=4_000)
+    with pytest.raises(StepError) as raised:
+        await adapter.next_step(page)
+    assert "Workday kept My Experience: Error - Page Error" in str(raised.value)
+    assert "didn't move on" not in str(raised.value)
+    assert await page.evaluate("window.nextClicks") == 2
+
+
+@pytest.mark.browser
+async def test_workday_page_error_after_next_is_tried_once_more(page: Page, ats: MockATS) -> None:
+    await page.goto(ats.capture_pages("workday-page-error-after-next")[0] + "#fails=1")
+    adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=4_000)
+    assert await adapter.next_step(page)
+    assert await page.evaluate("window.nextClicks") == 2
 
 
 @pytest.mark.browser
