@@ -44,7 +44,7 @@ from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.adapters.workday_sign_in import _RESEND
 from teky.apply.answers import deterministic_answer, map_answers
 from teky.apply.answers.questionnaire import BY_ID
-from teky.apply.answers.source import FALLBACK_SOURCES, source_answer
+from teky.apply.answers.source import FALLBACK_SOURCES, covered_pick, source_answer
 from teky.apply.browser import application_session
 from teky.apply.entries import entry_answer
 from teky.apply.escalation import read_signals
@@ -1000,6 +1000,62 @@ async def test_workday_does_not_keep_a_source_pill_over_his_own_answer(
     page: Page, ats: MockATS
 ) -> None:
     _not_kept(await _fill_covered_source(page, ats, by="human"))
+
+
+@pytest.mark.browser
+async def test_workday_takes_off_a_source_pill_it_cant_vouch_for_and_reads_the_menu(
+    page: Page, ats: MockATS
+) -> None:
+    await page.goto(ats.capture_pages("workday-source-pill-unvouched")[0])
+    adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=2_000)
+    fields = await adapter.fields(page)
+    source = next(f for f in fields if f.key.endswith("#source--source"))
+    assert (source.options, source.current_value) == ([], ["LinkedIn"])
+    assert covered_pick(source) == "LinkedIn"
+
+    fresh = await adapter.uncover(page, source)
+
+    assert fresh is not None
+    assert fresh.key == source.key
+    assert fresh.current_value is None
+    assert fresh.options[:3] == ["Agency", "Acme Recruiter", "Employee Referral"]
+    assert len(fresh.options) == 9
+    job = JobContext(title="Engineer", company="Acme", description="", platforms=("workday",))
+    answer = source_answer(fresh, job, None)
+    assert isinstance(answer, Answer)
+    report = await adapter.fill(page, [answer], Documents(), fields=[fresh])
+    [filled] = report.fields
+    assert filled.ok, filled.error
+    assert filled.actual == ["LinkedIn"]
+
+
+# Stops the search box's own handlers, so its menu never opens; the pill's x still works.
+_DEAD_MENU_JS = """() => {
+  const input = document.getElementById("source--source");
+  for (const type of ["click", "keydown"]) {
+    window.addEventListener(type, (event) => {
+      if (event.target === input) event.stopImmediatePropagation();
+    }, true);
+  }
+}"""
+
+
+@pytest.mark.browser
+async def test_workday_says_a_source_pill_is_off_when_the_menu_under_it_wont_open(
+    page: Page, ats: MockATS
+) -> None:
+    await page.goto(ats.capture_pages("workday-source-pill-unvouched")[0])
+    await page.evaluate(_DEAD_MENU_JS)
+    adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=500)
+    [source] = [f for f in await adapter.fields(page) if f.key.endswith("#source--source")]
+
+    fresh = await adapter.uncover(page, source)
+
+    # The pill is off the page either way, so the field can't still say it's there.
+    assert fresh is not None
+    assert (fresh.options, fresh.current_value) == ([], None)
+    [now] = [f for f in await adapter.fields(page) if f.key == source.key]
+    assert now.current_value is None
 
 
 def _school_refused(filled: FieldFill) -> None:

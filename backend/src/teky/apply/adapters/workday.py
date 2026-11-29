@@ -66,7 +66,7 @@ from teky.apply.adapters.workday_sign_in import (
 from teky.apply.answers.source import FALLBACK_SOURCES, asks_source
 from teky.apply.entries import major_aliases
 from teky.apply.escalation import CONFIRMATION, read_signals
-from teky.apply.form import FormField, clean, close_menus, extract_fields
+from teky.apply.form import FormField, clean, close_menus, extract_fields, probe_options
 from teky.apply.sheet import PATH, Answer, Documents, equal_option, norm, pick_option
 
 __all__ = [
@@ -572,6 +572,26 @@ class WorkdayAdapter(WorkdaySignIn):
 
     def kept(self, field: FormField) -> bool:
         return field.key in self._kept
+
+    async def uncover(self, page: Page, field: FormField) -> FormField | None:
+        if not await self._on_step(page):
+            return None
+        prefix = f"{await self._step_title(page)}{STEP_SEPARATOR}"
+        if not field.key.startswith(prefix):
+            return None
+        key = field.key.removeprefix(prefix)
+        try:
+            await self._drop_pills(page, field.model_copy(update={"key": key}), names=[])
+        except (PlaywrightError, FillError):
+            return None
+        # The pill is off now, so a menu that won't open still leaves the field empty, not None.
+        try:
+            options = await probe_options(page, key, self.page_timeout_ms)
+        except PlaywrightError:
+            options = []
+        return field.model_copy(
+            update={"options": options, "current_value": None, "menu_before": []}
+        )
 
     async def fill(
         self,

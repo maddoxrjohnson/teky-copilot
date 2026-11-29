@@ -235,13 +235,13 @@ def kept_pick(
     # none of its rows takes leaves the pick to the source rule, as it did on that form.
     banked = bank_answer(menu or field, bank, company)
     if banked is not None:
-        if _ends_in(banked.value, pick):
+        if ends_in(banked.value, pick):
             return banked.model_copy(update={"field_key": field.key})
     elif (
         menu is not None
         and made is not None
         and _made_again(menu, made, job, saved)
-        and _ends_in(made.value, pick)
+        and ends_in(made.value, pick)
     ):
         rationale = (
             f"Teky picked {made.value} on the form before; only {pick} shows over the menu "
@@ -268,10 +268,14 @@ def kept_pick(
                 "already shows over the menu"
             ),
         )
-    return Unanswered(field_key=field.key, reason=f"{pick} is already chosen on the form; check it")
+    return Unanswered(field_key=field.key, reason=already_chosen(pick))
 
 
-def _ends_in(value: object, pick: str) -> bool:
+def already_chosen(pick: str) -> str:
+    return f"{pick} is already chosen on the form; check it"
+
+
+def ends_in(value: object, pick: str) -> bool:
     return isinstance(value, str) and norm(value.rsplit(PATH, 1)[-1]) == norm(pick)
 
 

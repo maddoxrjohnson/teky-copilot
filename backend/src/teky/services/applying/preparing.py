@@ -25,6 +25,7 @@ from teky.services.applying.filling import (
     _fill_form,
     _human_answers,
     _Prepared,
+    _prepared_before,
     _settle,
     _source_picks,
 )
@@ -73,6 +74,7 @@ async def prepare_application(
             return None
         earlier = await _human_answers(session, app.id)
         made = await _source_picks(session, app.id)
+        prepared_before = await _prepared_before(session, app.id)
 
     run = _Run(
         settings=settings,
@@ -85,7 +87,14 @@ async def prepare_application(
     )
     try:
         async with asyncio.timeout(settings.apply_deadline + _CLOSE_GRACE_S) as backstop:
-            prepared = await _fill_form(application_id, target, run, earlier=earlier, made=made)
+            prepared = await _fill_form(
+                application_id,
+                target,
+                run,
+                earlier=earlier,
+                made=made,
+                prepared_before=prepared_before,
+            )
     except Exception as exc:
         log.exception("apply.prepare_crashed", application_id=str(application_id))
         if stop := redirect_stop(exc):

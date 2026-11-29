@@ -343,6 +343,7 @@ async def test_preparing_again_leaves_a_source_pick_teky_did_not_make_to_check(
     harness: Harness,
 ) -> None:
     harness.adapter.pages = [[SOURCE_MENU], [covered_source("Referral")]]
+    harness.adapter.menus = {"#source": SOURCE_MENU}
     app = await harness.application()
     await harness.prepare(app)
     await harness.prepare(app)
@@ -351,6 +352,158 @@ async def test_preparing_again_leaves_a_source_pick_teky_did_not_make_to_check(
     assert left == "Referral is already chosen on the form; check it"
     # His saved answer is never typed over the pick.
     assert harness.adapter.fills[-1] == []
+    # A person may have chosen it after Teky's own pick, so it stays on.
+    assert harness.adapter.uncovered == []
+
+    # The second form saved no answer under the pick, which still stays on the next time.
+    await harness.prepare(app)
+
+    assert harness.adapter.uncovered == []
+    assert await source_result(harness, app) == "Referral is already chosen on the form; check it"
+
+
+async def test_a_failed_prepare_never_lets_teky_take_off_a_pill_a_person_may_have_chosen(
+    harness: Harness,
+) -> None:
+    harness.adapter.pages = [[SOURCE_MENU], [covered_source("Referral")]]
+    harness.adapter.menus = {"#source": SOURCE_MENU}
+    app = await harness.application()
+    await harness.prepare(app)
+    await harness.prepare(app)
+    assert await source_result(harness, app) == "Referral is already chosen on the form; check it"
+
+    # A failed prepare drops the stored form, but the form was still shown to a person once.
+    harness.adapter.fail_open = RuntimeError("net::ERR_CONNECTION_RESET")
+    assert await harness.prepare(app) is None
+    harness.adapter.fail_open = None
+    await harness.prepare(app)
+
+    assert harness.adapter.uncovered == []
+    assert await source_result(harness, app) == "Referral is already chosen on the form; check it"
+
+
+async def test_a_source_pill_is_retaken_when_only_failed_prepares_came_before(
+    harness: Harness,
+) -> None:
+    harness.adapter.pages = [[covered_source("Referral")]]
+    harness.adapter.menus = {"#source": SOURCE_MENU}
+    harness.adapter.fail_open = RuntimeError("net::ERR_CONNECTION_RESET")
+    app = await harness.application()
+    await harness.prepare(app)
+    harness.adapter.fail_open = None
+
+    await harness.prepare(app)
+
+    assert harness.adapter.uncovered == ["#source"]
+    again = await source_result(harness, app)
+    assert isinstance(again, Answer)
+    assert again.source == "default"
+    assert "showed 'Referral'; Teky took it off" in again.rationale
+
+
+async def test_preparing_again_retakes_a_source_pill_no_earlier_answer_vouches_for(
+    harness: Harness,
+) -> None:
+    harness.adapter.pages = [[covered_source("Referral")]]
+    harness.adapter.menus = {"#source": SOURCE_MENU}
+    app = await harness.application()
+
+    await harness.prepare(app)
+
+    again = await source_result(harness, app)
+    assert isinstance(again, Answer)
+    assert again.source == "default"
+    assert again.value in SOURCE_MENU.options
+    assert [a.value for a in harness.adapter.fills[-1]] == [again.value]
+    assert "showed 'Referral'; Teky took it off and picked" in again.rationale
+    # Review offers the menu that was read once the pick came off.
+    [stored] = (await harness.form(app)).fields
+    assert stored["options"] == SOURCE_MENU.options
+
+
+async def test_a_source_pill_he_asks_to_answer_each_time_is_not_taken_off(
+    harness: Harness, tmp_path: Path
+) -> None:
+    profile = tmp_path / "profile.yaml"
+    profile.write_text((FIXTURES / "profile.yaml").read_text() + "\nask_each_time: [how_found]\n")
+    harness.adapter.pages = [[covered_source("Referral")]]
+    harness.adapter.menus = {"#source": SOURCE_MENU}
+    app = await harness.application()
+
+    await harness.prepare(app, profile_path=profile)
+
+    assert harness.adapter.uncovered == []
+    assert await source_result(harness, app) == "you asked to answer this yourself each time"
+
+
+async def test_a_source_pill_is_retaken_without_a_model_call(harness: Harness) -> None:
+    # None of these rows is one the source rule takes, so only a model could pick.
+    harness.adapter.pages = [[covered_source("Referral")]]
+    harness.adapter.menus = {
+        "#source": SOURCE_MENU.model_copy(update={"options": ["Agency", "Other"]})
+    }
+    app = await harness.application()
+    llm = FakeLLM()
+
+    await harness.prepare(app, llm=llm)
+
+    assert harness.adapter.uncovered == ["#source"]
+    assert llm.calls == []
+    # The pick is off the live form now, which review has to say: a person may have made it.
+    assert await source_result(harness, app) == (
+        "Fake showed 'Referral'; Teky took it off to read the menu, and no rule or saved answer "
+        "fits"
+    )
+
+
+async def test_a_source_pill_taken_off_is_named_where_the_menu_walk_goes_deeper(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    top = ["Agency", "Employee Referral", "Job Board/Social Media Web Site", "Other"]
+    harness.adapter.pages = [[covered_source("Employee Referral")]]
+    harness.adapter.menus = {"#source": SOURCE_MENU.model_copy(update={"options": top})}
+    fill = harness.adapter.fill
+
+    async def walked(page: Page, answers: Sequence[Answer], *args: Any, **kw: Any) -> FillReport:
+        report = await fill(page, answers, *args, **kw)
+        deeper = [
+            f.model_copy(update={"expected": f"{f.expected} > LinkedIn"})
+            if f.field_key == "#source"
+            else f
+            for f in report.fields
+        ]
+        return report.model_copy(update={"fields": deeper})
+
+    monkeypatch.setattr(harness.adapter, "fill", walked)
+    app = await harness.application()
+
+    await harness.prepare(app)
+
+    again = await source_result(harness, app)
+    assert isinstance(again, Answer)
+    assert again.value == "Job Board/Social Media Web Site > LinkedIn"
+    assert "showed 'Employee Referral'; Teky took it off" in again.rationale
+    assert "opens more choices here" in again.rationale
+
+
+async def test_a_source_pill_is_not_taken_off_where_he_answered_it_before(
+    harness: Harness,
+) -> None:
+    harness.adapter.pages = [[SOURCE_MENU], [covered_source("LinkedIn")]]
+    harness.adapter.menus = {"#source": SOURCE_MENU}
+    app = await harness.application()
+    await harness.prepare(app)
+    await edit_answers(harness.db, app, [AnswerEdit(field_key="#source", value="Referral")])
+
+    await harness.prepare(app)
+
+    assert harness.adapter.uncovered == []
+    # His answer was asked over a menu the pick now hides, so it isn't the same question.
+    assert await source_result(harness, app) == "LinkedIn is already chosen on the form; check it"
+
+    await harness.prepare(app)
+
+    assert harness.adapter.uncovered == []
 
 
 async def test_copilot_applications_are_never_prepared(harness: Harness) -> None:

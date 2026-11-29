@@ -1,0 +1,103 @@
+<!DOCTYPE html><html lang="en-US" dir="ltr"><head>
+<meta charset="utf-8"><title>Application Developer</title>
+<style>
+  /* As Workday draws it: the chosen item lies over the search box, so a click lands on it. */
+  [data-automation-id=multiselectInputContainer] { position: relative; width: 340px; }
+  [data-automation-id=multiselectInputContainer] input { width: 320px; height: 32px; }
+  .pills { position: absolute; inset: 0; background: #fff; }
+  .pills:empty { display: none; }
+  [data-automation-id=selectedItem] { display: inline-block; border: 1px solid #888; margin: 2px; }
+  [data-behavior-click-outside-close] { position: absolute; z-index: 30; background: #fff; }
+  [role=option] { height: 32px; }
+  .x { display: inline-block; width: 12px; height: 12px; background: #888; }
+</style>
+</head>
+<body>
+<ol data-automation-id="progressBar">
+  <li data-automation-id="progressBarActiveStep"><label>current step 2 of 7</label><label>My Information</label></li>
+</ol>
+<div data-automation-id="applyFlowPage"><div data-automation-id="applyFlowMyInfoPage">
+  <div role="group" aria-labelledby="source-section">
+    <div data-fkit-id="source--null">
+      <div data-automation-id="formField-source" data-fkit-id="source--source">
+        <label for="source--source"><span>How Did You Hear About Us?<abbr aria-hidden="true">*</abbr></span></label>
+        <div><div><div>
+          <div dir="ltr" tabindex="-1" data-automation-id="multiSelectContainer" id="0b451aa5" data-uxi-widget-type="multiselect">
+            <div data-automation-id="multiselectInputContainer" dir="ltr">
+              <div data-automation-hiddensearch="false">
+                <input enterkeyhint="search" dir="ltr" placeholder="Search" aria-invalid="false"
+                  aria-describedby="18a1b695" aria-disabled="false" aria-required="true" autocomplete="off"
+                  tabindex="0" data-uxi-widget-type="selectinput" data-uxi-multiselect-id="0b451aa5"
+                  id="source--source" value="">
+                <div data-automation-id="promptSelectionLabel"></div>
+                <div id="18a1b695" aria-hidden="true" data-automation-id="promptAriaInstruction">1 item selected, LinkedIn</div>
+              </div>
+              <div tabindex="-1" class="pills-wrap">
+                <ul role="listbox" tabindex="0" data-automation-id="selectedItemList" aria-label="items selected"
+                  data-uxi-widget-type="selectinputlist" class="pills"><li role="presentation" data-automation-id="menuItem" data-automation-selected="false" data-uxi-widget-type="selectinputlistitem"><div aria-posinset="1" aria-setsize="1" id="pill-4708ec19" tabindex="-1" aria-label="LinkedIn, press delete to clear value." role="option" data-automation-id="selectedItem" dir="ltr"><div data-automation-id="DELETE_charm" role="presentation" aria-hidden="true" tabindex="-1"><span class="x"></span></div><p data-automation-id="promptOption" data-automation-label="LinkedIn">LinkedIn</p></div></li></ul>
+              </div>
+              <span data-automation-id="promptIcon" aria-hidden="true" tabindex="-2" data-uxi-widget-type="selectinputicon"></span>
+            </div>
+          </div>
+        </div></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+  <button type="button" data-automation-id="pageFooterNextButton">Save and Continue</button>
+</div>
+<script>
+  // Top-level rows and the list "Job Board/Social Media Web Site" opens, from a real tenant's
+  // menu (company scrubbed to Acme); every top-level row opens a list of its own there.
+  const TOP = ["Agency", "Acme Recruiter", "Employee Referral", "Former Employee/Rehire",
+    "Job Board/Social Media Web Site", "Job Fair", "Other", "Out in Tech", "University Job Fair"];
+  const MORE = {
+    "Job Board/Social Media Web Site": ["104 portal", "51job", "BBS Promotion", "Broadbean",
+      "acme.com", "DICE", "Direct Employers", "eQuest", "Glassdoor.com", "HeadHunter.ru", "Indeed",
+      "Jobboard Other", "Jobvite", "LinkedIn", "Monster", "Naukri", "SimplyHired.com",
+      "Society of Women Engineers", "ZipRecruiter"],
+  };
+  const input = document.getElementById("source--source");
+  const pills = document.querySelector("[data-automation-id=selectedItemList]");
+  const note = document.querySelector("[data-automation-id=promptAriaInstruction]");
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  const close = () => document.querySelectorAll("body > [data-behavior-click-outside-close]").forEach((p) => p.remove());
+  const setPill = (value) => {
+    pills.innerHTML = value
+      ? `<li role="presentation" data-automation-id="menuItem"><div aria-label="${esc(value)}, press delete to clear value." role="option" data-automation-id="selectedItem" tabindex="-1"><div data-automation-id="DELETE_charm" role="presentation" aria-hidden="true" tabindex="-1"><span class="x"></span></div><p data-automation-id="promptOption" data-automation-label="${esc(value)}">${esc(value)}</p></div></li>`
+      : "";
+    note.textContent = value ? `1 item selected, ${value}` : "";
+    wireDelete();
+  };
+  const wireDelete = () => {
+    const charm = pills.querySelector("[data-automation-id=DELETE_charm]");
+    if (charm) charm.addEventListener("click", (event) => { event.stopPropagation(); setPill(null); });
+  };
+  const show = (rows, parent) => {
+    close();
+    const box = input.getBoundingClientRect();
+    const popup = document.createElement("div");
+    popup.setAttribute("data-behavior-click-outside-close", "topmost");
+    popup.setAttribute("data-popper-placement", "bottom");
+    popup.style.left = `${box.left + window.scrollX}px`;
+    popup.style.top = `${box.bottom + window.scrollY}px`;
+    const title = parent ? `<div data-automation-id="promptTitle" title="${esc(parent)}">${esc(parent)}</div>` : "";
+    popup.innerHTML = `${title}<div data-automation-id="activeListContainer" aria-label="Options Expanded" role="listbox" tabindex="-1">${rows
+      .map((o, i) => `<div aria-setsize="${rows.length}" data-automation-id="menuItem" tabindex="-1" role="option" aria-posinset="${i + 1}" aria-label="${esc(o)} not checked" aria-selected="false"><div data-automation-id="promptLeafNode" tabindex="-1" data-uxi-widget-type="multiselectlistitem" data-uxi-multiselectlistitem-hassidecharm="${parent ? "false" : "true"}"><div data-automation-id="promptOption" data-automation-label="${esc(o)}">${esc(o)}</div></div></div>`)
+      .join("")}</div>`;
+    popup.querySelectorAll("[role=option]").forEach((row, i) => {
+      row.addEventListener("click", () => {
+        const pick = rows[i];
+        if (!parent) return show(MORE[pick] || [], pick);
+        setPill(pick);
+        close();
+      });
+    });
+    popup.addEventListener("keydown", (event) => { if (event.key === "Escape") close(); });
+    document.body.append(popup);
+  };
+  input.addEventListener("click", () => { if (!pills.children.length) show(TOP, null); });
+  input.addEventListener("keydown", (event) => { if (event.key === "ArrowDown" && !pills.children.length) show(TOP, null); });
+  wireDelete();
+</script>
+</body></html>

@@ -9,6 +9,7 @@ import structlog
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply.adapters.base import (
@@ -20,7 +21,13 @@ from teky.apply.adapters.base import (
     StepError,
 )
 from teky.apply.answers import map_answers
-from teky.apply.answers.source import asks_source, read_menu
+from teky.apply.answers.source import (
+    already_chosen,
+    asks_source,
+    covered_pick,
+    ends_in,
+    read_menu,
+)
 from teky.apply.browser import GUARD_ABORTS
 from teky.apply.entries import major_aliases, wanted
 from teky.apply.escalation import Reason, decide
@@ -37,8 +44,10 @@ from teky.apply.sheet import (
     norm,
     pick_option,
 )
-from teky.db.models import Application, PreparedForm
+from teky.db.models import Application, Event, PreparedForm
 from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import EntityType
+from teky.llm.base import LLM
 from teky.services.applying.prepared_forms import form_fields, form_sheet, get_prepared
 from teky.services.applying.target import _Target
 from teky.services.applying.types import AdapterFor, Blocker, MailUnavailable, VerifySource, _Run
@@ -85,6 +94,22 @@ async def _source_picks(
     picks = _earlier_answers(await get_prepared(session, application_id), "default")
     menus = {key: (read_menu(f), a) for key, (f, a) in picks.items()}
     return {key: pair for key, pair in menus.items() if asks_source(pair[0])}
+
+
+async def _prepared_before(session: AsyncSession, application_id: uuid.UUID) -> bool:
+    """Whether a form was ever prepared for this application. The stored form can't say: a failed
+    prepare drops it, though a person may already have chosen on the page it showed."""
+    return bool(
+        await session.scalar(
+            select(
+                exists().where(
+                    Event.entity_type == EntityType.APPLICATION,
+                    Event.entity_id == application_id,
+                    Event.kind == "form_prepared",
+                )
+            )
+        )
+    )
 
 
 def _earlier_answers(
@@ -194,6 +219,7 @@ async def _fill_form(
     *,
     earlier: dict[str, tuple[FormField, Answer]],
     made: dict[str, tuple[FormField, Answer]],
+    prepared_before: bool,
 ) -> _Prepared:
     profile = load_profile(run.settings.profile_path)
     # The timeout exits before the window does, so the window's exit gets its own grace.
@@ -224,6 +250,7 @@ async def _fill_form(
                     run,
                     earlier=earlier,
                     made=made,
+                    prepared_before=prepared_before,
                 )
             except StepError as exc:
                 blockers.append(Blocker(reason="page", detail=str(exc)))
@@ -262,17 +289,18 @@ async def _prepare_step(
     *,
     earlier: dict[str, tuple[FormField, Answer]],
     made: dict[str, tuple[FormField, Answer]],
+    prepared_before: bool,
 ) -> _Step:
     """Answer and fill what's on screen: the whole form, or one page of a paged one."""
 
-    async def answer(fields: list[FormField]) -> AnswerSheet:
+    async def answer(fields: list[FormField], *, llm: LLM | None = run.llm) -> AnswerSheet:
         mapped = await map_answers(
             fields,
             profile,
             master=run.master,
             documents=target.documents,
             job=target.job,
-            llm=run.llm,
+            llm=llm,
             model=run.settings.llm_model_smart,
             made_before=made,
         )
@@ -286,11 +314,25 @@ async def _prepare_step(
     async def fill(batch: list[FormField]) -> tuple[list[FormField], FillReport]:
         nonlocal sheet
         more = await answer(batch)
+        fresh = await _uncovered(
+            adapter, page, batch, more, earlier=earlier, made=made, prepared_before=prepared_before
+        )
+        if fresh:
+            batch = [fresh[f.key][1] if f.key in fresh else f for f in batch]
+            # The rule alone picks: a model call for a pill already taken off is extra cost.
+            again = await answer([menu for _, menu in fresh.values()], llm=None)
+            more = _redone(more, again)
         report = await adapter.fill(page, more.answers, target.documents, fields=batch)
         batch = [_with_menu(f, more, made) for f in batch]
+        # Named after the walk, which rewrites the rationale where it went deeper than the pick.
+        taken = _named_removed(
+            AnswerSheet(answers=_as_taken(more.answers, report), unanswered=more.unanswered),
+            fresh,
+            adapter.name,
+        )
         sheet = AnswerSheet(
-            answers=[*sheet.answers, *_as_taken(more.answers, report)],
-            unanswered=[*sheet.unanswered, *more.unanswered],
+            answers=[*sheet.answers, *taken.answers],
+            unanswered=[*sheet.unanswered, *taken.unanswered],
         )
         return batch, report
 
@@ -310,6 +352,69 @@ async def _prepare_step(
     # Filling can bring up a CAPTCHA or a sign-in prompt that wasn't there before.
     blockers += await _detected(adapter, page)
     return _Step(fields, sheet, report, blockers)
+
+
+async def _uncovered(
+    adapter: Adapter,
+    page: Page,
+    batch: Sequence[FormField],
+    sheet: AnswerSheet,
+    *,
+    earlier: dict[str, tuple[FormField, Answer]],
+    made: dict[str, tuple[FormField, Answer]],
+    prepared_before: bool,
+) -> dict[str, tuple[str, FormField]]:
+    """The menus under source picks nothing vouches for, read where the site lets a pick come
+    off, so the rule picks from them as on a fresh form; each with the pick removed. Only a pick
+    kept_pick stopped on. One Teky made is acted on if it still ends the answer; one it made
+    no answer under only when the application was never prepared, because a failed prepare can
+    drop the stored form and any other pick may be a person's."""
+    stopped = {u.field_key: u.reason for u in sheet.unanswered}
+    fresh: dict[str, tuple[str, FormField]] = {}
+    for f in batch:
+        pill = covered_pick(f)
+        if pill is None or f.key in earlier or stopped.get(f.key) != already_chosen(pill):
+            continue
+        if f.key in made:
+            if not ends_in(made[f.key][1].value, pill):
+                continue
+        elif prepared_before:
+            continue
+        menu = await adapter.uncover(page, f)
+        if menu is not None:
+            fresh[f.key] = (pill, menu)
+    return fresh
+
+
+def _named_removed(
+    sheet: AnswerSheet, fresh: dict[str, tuple[str, FormField]], site: str
+) -> AnswerSheet:
+    answers = []
+    for a in sheet.answers:
+        if a.field_key in fresh:
+            pill = fresh[a.field_key][0]
+            why = f"{site.title()} showed '{pill}'; Teky took it off and picked {a.value}"
+            rationale = f"{why}; {a.rationale}" if a.rationale else why
+            a = a.model_copy(update={"rationale": rationale})  # noqa: PLW2901
+        answers.append(a)
+    unanswered = []
+    for u in sheet.unanswered:
+        if u.field_key in fresh:
+            pill = fresh[u.field_key][0]
+            reason = (
+                f"{site.title()} showed '{pill}'; Teky took it off to read the menu, and {u.reason}"
+            )
+            u = u.model_copy(update={"reason": reason})  # noqa: PLW2901
+        unanswered.append(u)
+    return AnswerSheet(answers=answers, unanswered=unanswered)
+
+
+def _redone(sheet: AnswerSheet, again: AnswerSheet) -> AnswerSheet:
+    keys = {a.field_key for a in again.answers} | {u.field_key for u in again.unanswered}
+    return AnswerSheet(
+        answers=[*(a for a in sheet.answers if a.field_key not in keys), *again.answers],
+        unanswered=[*(u for u in sheet.unanswered if u.field_key not in keys), *again.unanswered],
+    )
 
 
 async def _fill_growing(

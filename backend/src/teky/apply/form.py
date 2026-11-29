@@ -145,7 +145,7 @@ _COVERED_JS = """el => {
 }"""
 
 
-async def _probe_options(page: Page, key: str, timeout_ms: float) -> list[str]:
+async def probe_options(page: Page, key: str, timeout_ms: float) -> list[str]:
     """Open a react-select style dropdown, which only renders its options while open."""
     control = page.locator(key)
     # Phone widgets keep a hidden country listbox on the page, so only a shown one counts.
@@ -285,7 +285,7 @@ async def extract_fields(
             continue
         if probe_within and not await _inside(page, item["key"], probe_within):
             continue
-        item["options"] = await _probe_options(page, item["key"], probe_timeout_ms)
+        item["options"] = await probe_options(page, item["key"], probe_timeout_ms)
     return normalize_fields(raw)
 
 

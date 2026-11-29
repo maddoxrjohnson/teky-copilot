@@ -81,7 +81,7 @@ async def test_an_embedded_greenhouse_form_is_filled_inside_its_frame(
         return []
 
     # The capture has no scripts: its dropdowns never open, and each waits out its timeout.
-    monkeypatch.setattr(form, "_probe_options", no_menus)
+    monkeypatch.setattr(form, "probe_options", no_menus)
     outer, inner = capture("greenhouse-embedded")
     top = await serve(page, outer, inner)
     adapter = adapter_for(COMPANY, pace=no_pause)
@@ -128,7 +128,7 @@ async def test_an_embed_inside_a_srcdoc_wrapper_is_filled_inside_its_frame(
     async def no_menus(*_: object) -> list[str]:
         return []
 
-    monkeypatch.setattr(form, "_probe_options", no_menus)
+    monkeypatch.setattr(form, "probe_options", no_menus)
     inner = capture("greenhouse-embedded")[1]
     top = await serve(page, wrapped(EMBED), inner)
     adapter = adapter_for(COMPANY, pace=no_pause)
@@ -182,7 +182,7 @@ async def test_a_form_drawn_only_after_apply_is_filled_inside_its_frame(
     async def no_menus(*_: object) -> list[str]:
         return []
 
-    monkeypatch.setattr(form, "_probe_options", no_menus)
+    monkeypatch.setattr(form, "probe_options", no_menus)
     outer, inner = capture("greenhouse-embedded-behind-apply")
     top = await serve(page, outer, inner)
     adapter = adapter_for(COMPANY, pace=no_pause)
@@ -206,7 +206,7 @@ async def test_a_form_in_a_hidden_tab_is_revealed_and_filled_inside_its_frame(
     async def no_menus(*_: object) -> list[str]:
         return []
 
-    monkeypatch.setattr(form, "_probe_options", no_menus)
+    monkeypatch.setattr(form, "probe_options", no_menus)
     outer, inner = capture("greenhouse-embedded-behind-tab")
     top = await serve(page, outer, inner)
     adapter = adapter_for(COMPANY, pace=no_pause)
@@ -231,7 +231,7 @@ async def test_an_embed_clipped_by_a_collapsed_wrapper_is_revealed_and_takes_cli
     async def no_menus(*_: object) -> list[str]:
         return []
 
-    monkeypatch.setattr(form, "_probe_options", no_menus)
+    monkeypatch.setattr(form, "probe_options", no_menus)
     outer, inner = capture("greenhouse-embedded-collapsed-apply")
     top = await serve(page, outer, inner)
     adapter = adapter_for(COMPANY, pace=no_pause)

@@ -530,6 +530,9 @@ class GenericAdapter:
     def kept(self, field: FormField) -> bool:
         return False
 
+    async def uncover(self, page: Page, field: FormField) -> FormField | None:
+        return None
+
     async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:
         return []
 

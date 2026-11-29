@@ -86,6 +86,9 @@ class FakeAdapter:
     # Set when the site wants the account's email address confirmed first.
     email_wanted: EmailCheck | None = None
     fail_open: Exception | None = None
+    # What taking a pick off a covered menu shows, by field key; none where the site can't.
+    menus: dict[str, FormField] = field(default_factory=dict)
+    uncovered: list[str] = field(default_factory=list)
     open_delay: float = 0.0
     opened: list[str] = field(default_factory=list)
     fills: list[list[Answer]] = field(default_factory=list)
@@ -164,6 +167,10 @@ class FakeAdapter:
 
     def kept(self, field: FormField) -> bool:
         return False
+
+    async def uncover(self, page: Page, field: FormField) -> FormField | None:
+        self.uncovered.append(field.key)
+        return self.menus.get(field.key)
 
     async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:
         return []

@@ -148,6 +148,11 @@ class Adapter(Protocol):
         answer is left as the page has it."""
         ...
 
+    async def uncover(self, page: Page, field: FormField) -> FormField | None:
+        """A pick covering a menu, taken off so the menu can be read; the field as it now
+        stands, or None where the site can't."""
+        ...
+
     async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:
         """Adds an entry to each section on the page, like Workday's Work Experience, until it
         has as many as `wanted` says; what's still short, as reasons."""
