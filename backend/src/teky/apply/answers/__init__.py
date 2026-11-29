@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from teky.apply.answers.bank import BANK_MIN_SCORE, BANK_MIN_SHAPE, bank_answer
 from teky.apply.answers.facts import US_STATES
@@ -18,7 +18,7 @@ from teky.apply.answers.questionnaire import HOW_FOUND, asked_each_time, saved_a
 from teky.apply.answers.rules import RULES, deterministic_answer, relocation_option_answer
 from teky.apply.answers.salary import posted_pay_range
 from teky.apply.answers.source import asks_source, covered_pick, kept_pick, source_answer
-from teky.apply.form import FormField
+from teky.apply.form import TEXT_KINDS, FormField
 from teky.apply.profile import Profile
 from teky.apply.sheet import PATH, Answer, AnswerSheet, Documents, JobContext, Unanswered
 from teky.llm.base import LLM
@@ -47,6 +47,53 @@ __all__ = [
     "relocation_option_answer",
     "source_answer",
 ]
+
+
+def _same_link(url: str) -> str:
+    scheme, sep, rest = url.strip().partition("://")
+    host, slash, path = rest.partition("/")
+    return f"{scheme.lower()}{sep}{host.lower()}{slash}{path}".rstrip("/")
+
+
+def _drop_repeated_links(
+    drafted: Iterable[tuple[FormField, Answer | Unanswered]],
+    fields: Sequence[FormField],
+    results: Mapping[str, Answer | Unanswered],
+    profile: Profile,
+) -> list[tuple[FormField, Answer | Unanswered]]:
+    """An optional box ("Other", "Additional links") whose draft only repeats a profile link
+    another box already holds is left blank, so it can't stop the application on a low score."""
+    links = {_same_link(url) for url in profile.links.model_dump().values() if url}
+    label_of = {field.key: field.label for field in fields}
+    given = {
+        _same_link(r.value): label_of[key]
+        for key, r in results.items()
+        if isinstance(r, Answer) and r.source == "profile" and isinstance(r.value, str)
+        if _same_link(r.value) in links
+    }
+    kept: list[tuple[FormField, Answer | Unanswered]] = []
+    for field, result in drafted:
+        label = (
+            given.get(_same_link(result.value))
+            if isinstance(result, Answer)
+            and isinstance(result.value, str)
+            and not field.required
+            and field.kind in TEXT_KINDS
+            else None
+        )
+        if label:
+            kept.append(
+                (
+                    field,
+                    Unanswered(
+                        field_key=field.key,
+                        reason=f"left blank: repeats the link already given for {label}",
+                    ),
+                )
+            )
+        else:
+            kept.append((field, result))
+    return kept
 
 
 async def map_answers(
@@ -102,7 +149,12 @@ async def map_answers(
         drafted = await llm_answers(
             llm, leftover, profile=profile, master=master, job=job, model=model
         )
-        results.update((field.key, r) for field, r in zip(leftover, drafted, strict=True))
+        results.update(
+            (field.key, r)
+            for field, r in _drop_repeated_links(
+                zip(leftover, drafted, strict=True), fields, results, profile
+            )
+        )
     for field in leftover:
         results.setdefault(
             field.key, Unanswered(field_key=field.key, reason="no rule or saved answer fits")

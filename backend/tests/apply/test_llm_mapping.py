@@ -288,3 +288,50 @@ async def test_a_cut_answer_goes_to_review(profile: Profile, master: MasterResum
 
 def test_the_box_limit_reaches_the_model() -> None:
     assert '"max_length": 255' in answer_request([SHORT_BOX], None)
+
+
+GITHUB = FormField(key="#GitHub", label="GitHub", kind="text")
+OTHER = FormField(key="#Other", label="Other", kind="text")
+
+
+async def test_an_optional_box_that_repeats_a_given_link_is_left_blank(
+    profile: Profile, master: MasterResume
+) -> None:
+    github = profile.links.github
+    assert github
+    # Same link, spelled with a trailing slash and an upper-case host.
+    repeat = github.replace("github.com", "GitHub.com") + "/"
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(OTHER.key, repeat, 0.6)])]})
+    fields = [GITHUB, OTHER]
+    sheet = await map_answers(fields, profile, master=master, llm=llm, model="smart")
+    assert sheet.answer_for(OTHER.key) is None
+    assert sheet.answer_for(GITHUB.key).value == github  # type: ignore[union-attr]
+    assert "GitHub" in next(u.reason for u in sheet.unanswered if u.field_key == OTHER.key)
+    assert decide(fields, sheet, min_confidence=0.7).reasons == []
+
+
+async def test_an_optional_box_with_a_different_link_keeps_the_draft(
+    profile: Profile, master: MasterResume
+) -> None:
+    llm = FakeLLM(
+        {
+            "DraftAnswers": [
+                DraftAnswers(answers=[draft(OTHER.key, "https://other.example.org", 0.6)])
+            ]
+        }
+    )
+    sheet = await map_answers([GITHUB, OTHER], profile, master=master, llm=llm, model="smart")
+    assert sheet.answer_for(OTHER.key) is not None
+
+
+async def test_a_required_box_that_repeats_a_given_link_keeps_the_draft(
+    profile: Profile, master: MasterResume
+) -> None:
+    github = profile.links.github
+    assert github
+    required = OTHER.model_copy(update={"required": True})
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(required.key, github, 0.6)])]})
+    sheet = await map_answers([GITHUB, required], profile, master=master, llm=llm, model="smart")
+    answer = sheet.answer_for(required.key)
+    assert answer is not None
+    assert answer.value == github

@@ -2516,6 +2516,15 @@ async def test_ashby_date_picker_keeps_the_day_of_an_iso_answer(
 
 
 @pytest.mark.browser
+async def test_ashby_reads_an_optional_other_link_box_as_text(page: Page, ats: MockATS) -> None:
+    await page.goto(ats.capture_pages("ashby-other-link")[0])
+    fields = await AshbyAdapter(pace=no_pause).fields(page)
+    (other,) = [f for f in fields if f.label == "Other"]
+    assert other.kind == "text"
+    assert not other.required
+
+
+@pytest.mark.browser
 async def test_a_plain_text_box_keeps_an_iso_date_as_written(
     page: Page, documents: Documents
 ) -> None:
