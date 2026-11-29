@@ -85,6 +85,17 @@ async def prepare_application(
         verify_source=verify_source,
         fill_essay_drafts=_fills_essay_drafts(settings),
     )
+    reached = False
+
+    async def form_reached() -> None:
+        # Its own transaction, so it survives a crash or a killed worker later in the run.
+        nonlocal reached
+        if reached:
+            return
+        reached = True
+        async with sessionmaker() as session, session.begin():
+            record_event(session, EntityType.APPLICATION, application_id, "form_reached", {})
+
     try:
         async with asyncio.timeout(settings.apply_deadline + _CLOSE_GRACE_S) as backstop:
             prepared = await _fill_form(
@@ -94,6 +105,7 @@ async def prepare_application(
                 earlier=earlier,
                 made=made,
                 prepared_before=prepared_before,
+                on_form=None if prepared_before else form_reached,
             )
     except Exception as exc:
         log.exception("apply.prepare_crashed", application_id=str(application_id))

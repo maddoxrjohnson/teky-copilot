@@ -86,6 +86,7 @@ class FakeAdapter:
     # Set when the site wants the account's email address confirmed first.
     email_wanted: EmailCheck | None = None
     fail_open: Exception | None = None
+    fail_fill: Exception | None = None
     # What taking a pick off a covered menu shows, by field key; none where the site can't.
     menus: dict[str, FormField] = field(default_factory=dict)
     uncovered: list[str] = field(default_factory=list)
@@ -123,6 +124,8 @@ class FakeAdapter:
         fields: Sequence[FormField] | None = None,
         exact: bool = False,
     ) -> FillReport:
+        if self.fail_fill is not None:
+            raise self.fail_fill
         self.fills.append(list(answers))
         self.exact.append(exact)
         self.filled_this_visit = True

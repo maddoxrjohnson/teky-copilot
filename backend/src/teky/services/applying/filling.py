@@ -55,6 +55,8 @@ from teky.services.workflow import transition_application
 
 log = structlog.get_logger()
 
+OnForm = Callable[[], Awaitable[None]]
+
 SITE_REFUSED = "the site refused the automated browser; apply in your own browser"
 
 
@@ -97,15 +99,16 @@ async def _source_picks(
 
 
 async def _prepared_before(session: AsyncSession, application_id: uuid.UUID) -> bool:
-    """Whether a form was ever prepared for this application. The stored form can't say: a failed
-    prepare drops it, though a person may already have chosen on the page it showed."""
+    """Whether a prepare ever read this application's form, even one that then failed. The stored
+    form can't say: a failed prepare drops it, though a person may already have chosen on the
+    page it showed."""
     return bool(
         await session.scalar(
             select(
                 exists().where(
                     Event.entity_type == EntityType.APPLICATION,
                     Event.entity_id == application_id,
-                    Event.kind == "form_prepared",
+                    Event.kind.in_(("form_prepared", "form_reached")),
                 )
             )
         )
@@ -220,6 +223,7 @@ async def _fill_form(
     earlier: dict[str, tuple[FormField, Answer]],
     made: dict[str, tuple[FormField, Answer]],
     prepared_before: bool,
+    on_form: OnForm | None = None,
 ) -> _Prepared:
     profile = load_profile(run.settings.profile_path)
     # The timeout exits before the window does, so the window's exit gets its own grace.
@@ -251,6 +255,7 @@ async def _fill_form(
                     earlier=earlier,
                     made=made,
                     prepared_before=prepared_before,
+                    on_form=on_form,
                 )
             except StepError as exc:
                 blockers.append(Blocker(reason="page", detail=str(exc)))
@@ -290,6 +295,7 @@ async def _prepare_step(
     earlier: dict[str, tuple[FormField, Answer]],
     made: dict[str, tuple[FormField, Answer]],
     prepared_before: bool,
+    on_form: OnForm | None = None,
 ) -> _Step:
     """Answer and fill what's on screen: the whole form, or one page of a paged one."""
 
@@ -313,6 +319,9 @@ async def _prepare_step(
 
     async def fill(batch: list[FormField]) -> tuple[list[FormField], FillReport]:
         nonlocal sheet
+        # Before anything can crash, so a person's later pick on the page is never retaken.
+        if batch and on_form is not None:
+            await on_form()
         more = await answer(batch)
         fresh = await _uncovered(
             adapter, page, batch, more, earlier=earlier, made=made, prepared_before=prepared_before

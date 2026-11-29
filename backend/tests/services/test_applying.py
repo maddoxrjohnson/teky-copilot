@@ -382,6 +382,23 @@ async def test_a_failed_prepare_never_lets_teky_take_off_a_pill_a_person_may_hav
     assert await source_result(harness, app) == "Referral is already chosen on the form; check it"
 
 
+async def test_a_prepare_that_crashed_after_reading_the_form_leaves_a_later_pill_to_check(
+    harness: Harness,
+) -> None:
+    harness.adapter.pages = [[SOURCE_MENU], [covered_source("Referral")]]
+    harness.adapter.menus = {"#source": SOURCE_MENU}
+    harness.adapter.fail_fill = RuntimeError("boom")
+    app = await harness.application()
+    assert await harness.prepare(app) is None
+    # A person may have chosen on the page it showed before the crash.
+    harness.adapter.fail_fill = None
+
+    await harness.prepare(app)
+
+    assert harness.adapter.uncovered == []
+    assert await source_result(harness, app) == "Referral is already chosen on the form; check it"
+
+
 async def test_a_source_pill_is_retaken_when_only_failed_prepares_came_before(
     harness: Harness,
 ) -> None:
