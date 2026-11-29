@@ -32,6 +32,8 @@ from teky.domain.enums import (
     DescriptionSource,
     EntityType,
     JobSource,
+    RatingSource,
+    RatingVerdict,
 )
 from teky.http import PoliteTransport, WorkdayPacer, create_http_client, is_blocked_host
 from teky.ingest.fallback import ExtractedJob, ExtractedJobs
@@ -54,6 +56,7 @@ from teky.services.ingestion import (
 )
 from teky.services.jobs import upsert_job_from_source
 from teky.services.listings import ATS_RATE_LIMITED, ApplyKind, Listing, send_listing
+from teky.services.ratings import save_rating
 from teky.services.scoring import FitScore
 from teky.services.workflow import create_application, transition_application
 from tests.factories import make_application, make_job, posting
@@ -1258,6 +1261,52 @@ async def test_a_job_the_user_sent_goes_ahead_of_the_backlog(
     assert (report.counts.jobs_considered, report.counts.deferred) == (2, 2)
     async with committed() as session:
         assert (await session.get_one(Job, sent.id)).fit_score is not None
+
+
+@pytest.mark.usefixtures("ats")
+async def test_a_rated_job_due_a_rescore_goes_ahead_of_the_backlog(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    master: MasterResume,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A bulk rescore would otherwise hold the ratings check back for runs behind the older jobs.
+    ids = []
+    for title in ("Platform Engineer", "Backend Software Engineer (Python)"):
+        async with committed() as session, session.begin():
+            job = await make_job(session, title, description=CONTOSO_DESCRIPTION, fit_score=0.5)
+            job.fit_provisional = True
+            ids.append(job.id)
+    unrated_id, rated_id = ids
+    async with committed() as session, session.begin():
+        await save_rating(
+            session,
+            rated_id,
+            verdict=RatingVerdict.YES,
+            reason=None,
+            source=RatingSource.MANUAL,
+            now=datetime.now(UTC),
+        )
+    sent = await send(committed, http, from_linkedin())
+    ticks = iter(range(0, 10_000, 100))
+    monkeypatch.setattr("teky.services.ingestion.monotonic", lambda: next(ticks))
+
+    report = await run(
+        committed,
+        http,
+        llm=scoring_llm(),
+        queue=FakeQueue(),
+        settings=settings.model_copy(update={"ingest_budget_seconds": 250.0}),
+        master=master,
+        gmail=False,
+    )
+
+    assert (report.counts.jobs_considered, report.counts.deferred) == (2, 1)
+    async with committed() as session:
+        assert (await session.get_one(Job, sent.id)).fit_score is not None
+        assert (await session.get_one(Job, rated_id)).fit_provisional is False
+        assert (await session.get_one(Job, unrated_id)).fit_provisional is True
 
 
 def unlinked(company: Company, title: str, *, fit_score: float | None = None) -> Job:

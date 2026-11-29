@@ -15,7 +15,7 @@ from sqlalchemy.orm import load_only, selectinload
 from teky.apply.profile import Profile, ProfileError, load_profile
 from teky.config import Settings
 from teky.db.locks import Lock, advisory_lock
-from teky.db.models import Application, Event, Job, JobSourceRecord, holds_job
+from teky.db.models import Application, Event, Job, JobRating, JobSourceRecord, holds_job
 from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
 from teky.domain.enums import ApplicationChannel, DescriptionSource, EntityType
@@ -282,6 +282,15 @@ def _users() -> ColumnElement[bool]:
     )
 
 
+def _rated_rescore() -> ColumnElement[bool]:
+    # A bulk rescore would otherwise hold the ratings check back for runs behind the backlog.
+    return and_(
+        exists().where(JobRating.job_id == Job.id),
+        Job.fit_score.is_not(None),
+        _score_due(),
+    )
+
+
 def _score_failures() -> ColumnElement[int]:
     # Counted per description state, so a job the model kept refusing on its title alone is
     # still tried again once a description comes in.
@@ -350,9 +359,18 @@ class _Run:
         async with self.sessionmaker() as session:
             rows = (
                 await session.execute(
-                    select(Job.id, func.coalesce(_users(), False))
+                    select(
+                        Job.id,
+                        func.coalesce(_users(), False),
+                        func.coalesce(_rated_rescore(), False),
+                    )
                     .where(_unfinished())
-                    .order_by(func.coalesce(_users(), False).desc(), Job.created_at, Job.id)
+                    .order_by(
+                        func.coalesce(_users(), False).desc(),
+                        func.coalesce(_rated_rescore(), False).desc(),
+                        Job.created_at,
+                        Job.id,
+                    )
                 )
             ).all()
             # The same test _process makes before a lookup: a company planned for a web search
@@ -374,11 +392,12 @@ class _Run:
             }
         await self.ats.plan_searches(set(looked_up.values()), datetime.now(UTC))
         planned = set(self.ats.search_first)
-        # Right after what the user sent, so the deadline doesn't cut the run before them.
+        # Right after what the user sent, then the rated jobs due a rescore, so the deadline
+        # doesn't cut the run before them.
         pending = [
             job_id
-            for job_id, _ in sorted(
-                rows, key=lambda r: (not r[1], looked_up.get(r[0]) not in planned)
+            for job_id, *_ in sorted(
+                rows, key=lambda r: (not r[1], not r[2], looked_up.get(r[0]) not in planned)
             )
         ]
         for n, job_id in enumerate(pending):
