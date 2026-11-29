@@ -10,3 +10,5 @@ overrides:
   body-parser: ^2.4.0
   # Reached only through the shadcn CLI's dotenvx; the Windows command injection is fixed in 5.33.16.
   systeminformation: ^5.33.16
+  # Reached only through typescript-eslint and ts-morph (lint and the shadcn CLI); the globparts DoS is fixed in 11.0.1.
+  minimatch@10: ^11.0.1
