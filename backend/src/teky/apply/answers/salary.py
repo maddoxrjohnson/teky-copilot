@@ -24,36 +24,43 @@ _CLAIMED = (
     "hourly rate",
     "pay rate",
 )
+_TARGET_WHAT = (
+    "salary",
+    "compensation",
+    "pay",
+    "rate",
+    "annual salary",
+    "yearly salary",
+    "monthly salary",
+    "daily rate",
+    "base salary",
+    "base pay",
+    "hourly rate",
+    "hourly pay",
+    "wage",
+    "wages",
+)
+# Kept apart from _DESIRED: "Our target salary is ..." is the employer's own statement, so
+# these only count as an ask in _asks_target.
+# Not bare "rate": "Target rate: 60 words per minute" isn't about pay.
+_TARGET = tuple(f"target {what}" for what in _TARGET_WHAT if what != "rate")
 _DESIRED = (
-    *(
-        f"{want} {what}"
-        for want in ("desired", "expected")
-        for what in (
-            "salary",
-            "compensation",
-            "pay",
-            "rate",
-            "annual salary",
-            "yearly salary",
-            "monthly salary",
-            "daily rate",
-            "base salary",
-            "base pay",
-            "hourly rate",
-            "hourly pay",
-            "wage",
-            "wages",
-        )
-    ),
+    *(f"{want} {what}" for want in ("desired", "expected") for what in _TARGET_WHAT),
     *(
         f"{what} {e}"
         for what in ("salary", "compensation", "pay", "rate", "wage")
         for e in ("expectation", "expectations")
     ),
+    # Not "rate": "Typing rate requirements are 60 wpm" isn't about pay.
+    *(
+        f"{what} {e}"
+        for what in ("salary", "compensation", "pay", "wage")
+        for e in ("requirement", "requirements")
+    ),
 )
 # Every label the rule claims, so a pay question it won't answer is left for the person rather
 # than passed on to the model.
-PAY_WORDS = (*_CLAIMED, *_DESIRED)
+PAY_WORDS = (*_CLAIMED, *_DESIRED, *_TARGET)
 # The box asks for one plain number, whatever kind of input it is.
 _WHOLE_NUMBER = (
     "whole number",
@@ -80,6 +87,13 @@ _WHOLE_NUMBER = (
     "numbers only",
     "digits only",
 )
+# A yes/no pay question can carry a desired phrase ("Does this meet your salary requirements?"),
+# so it's left for the person rather than answered with a range.
+_YES_NO_START = ("do", "does", "did", "is", "are", "can", "could", "will", "would", "has", "have")
+_YES_NO = ("acceptable", "meet your", "meets your", "align", "aligns", "aligned")
+_MINIMUM = ("minimum", "min", "lowest", "least", "at least")
+# "Desired salary range (min - max)" asks for a range, not a floor.
+_MAXIMUM = ("maximum", "max")
 # One of these anywhere, even beside a desired phrase, and the question asks for pay the
 # person has had: "Desired salary (current)", "...? Please also share your current salary."
 _PAST = (
@@ -140,6 +154,24 @@ _RANGE = re.compile(
     rf"(?P<code>\s*\b(?:{_CODES})\b)?(?P<unit>{_UNIT})?(?P<code_after>\s*\b(?:{_CODES})\b)?"
     r"(?P<scale>\s*(?:million|billion|mm|bn|m|b)\b)?",
     re.IGNORECASE,
+)
+# A question often follows the employer's own statement ("Our target range is ... Is this ok?").
+_LABEL_BREAK = re.compile(r"[.?!;:\n]+")
+_STATED_FIGURE = re.compile(rf"{_MARK}\s?\d")
+_BARE_FIGURE = re.compile(r"\b\d{2,3}(?:,\d{3}|\s?k\b)", re.IGNORECASE)
+# "(e.g. 85,000)" shows the format wanted, not the employer's figure.
+_FORMAT_HINT = re.compile(r"\((?:e\.?g\b|eg\b|example|format)[^)]*\)", re.IGNORECASE)
+_TARGET_WHATS = "|".join(
+    re.escape(t.removeprefix("target ")) for t in sorted(_TARGET, key=len, reverse=True)
+)
+_TARGET_TAIL = (
+    r"(?: (?:range|per|an?|hour|hourly|day|daily|week|weekly|month|monthly|year|yearly|annual"
+    rf"|annually|annum|{_CODES.lower()}))*"
+)
+# "Target salary range: competitive. Please confirm" opens with the phrase but states the
+# employer's pay, so a label that starts with it only asks when that phrase is all it says.
+_ASKS_TARGET = re.compile(
+    rf"^target (?:{_TARGET_WHATS}){_TARGET_TAIL}$|.*\byour target (?:{_TARGET_WHATS})\b"
 )
 _UNIT_PERIODS = (
     ("hour", r"hour|hr|hourly"),
@@ -321,13 +353,38 @@ def _label_currency(label: str) -> str | None:
     )
 
 
+def _states_a_figure(raw: str) -> bool:
+    raw = _FORMAT_HINT.sub("", raw)
+    if norm(raw).startswith("target ") and re.search(r"\d", raw):
+        return True
+    return bool(_STATED_FIGURE.search(raw) or _BARE_FIGURE.search(raw))
+
+
+def _asks_target(label: str, raw: str) -> bool:
+    return not _states_a_figure(raw) and bool(_ASKS_TARGET.match(label))
+
+
+def _left_for_the_person(field: FormField, label: str) -> str | None:
+    if has(norm(f"{field.label} {field.help_text or ''}"), _PAST):
+        return "current or past pay is the person's to give"
+    if field.is_choice:
+        return "a pay question with options is the person's to pick"
+    sentences = (re.sub(r"^\d+\s*", "", norm(s)) for s in _LABEL_BREAK.split(field.label))
+    if any(s.split(" ", 1)[0] in _YES_NO_START for s in sentences) or has(label, _YES_NO):
+        return "a yes/no pay question is the person's to answer"
+    # A figure in the label is the employer's own pay, so it isn't asking for his.
+    if _states_a_figure(field.label):
+        return "a pay question that states its own figure is the person's to answer"
+    if has(label, _MINIMUM) and not has(label, _MAXIMUM):
+        return "the lowest pay the person would take is theirs to give"
+    return None
+
+
 def _salary(ctx: _Context, field: FormField) -> _Fact:
     label = norm(field.label)
-    if has(norm(f"{field.label} {field.help_text or ''}"), _PAST):
-        return _Fact(None, missing="current or past pay is the person's to give")
-    if field.is_choice:
-        return _Fact(None, missing="a pay question with options is the person's to pick")
-    if not has(label, _DESIRED):
+    if missing := _left_for_the_person(field, label):
+        return _Fact(None, missing=missing)
+    if not (has(label, _DESIRED) or _asks_target(label, field.label)):
         return _Fact(None, missing="only a desired-salary question is filled in")
     posted = next(_named_ranges(ctx.job.description), None) if ctx.job else None
     pay = ctx.profile.salary_expectation

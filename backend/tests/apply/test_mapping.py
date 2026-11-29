@@ -959,22 +959,164 @@ def test_current_or_past_pay_is_left_for_the_person(
     )
 
 
+_NOT_DESIRED = "only a desired-salary question is filled in"
+
+
 @pytest.mark.parametrize(
-    "label",
+    ("label", "reason"),
     [
-        "Salary",
-        "Compensation",
-        "Pay rate",
-        "Salary range",
-        "What salary are you looking to make?",
-        "Is the salary range for this role acceptable to you?",
+        ("Salary", None),
+        ("Compensation", None),
+        ("Pay rate", None),
+        ("Salary range", None),
+        ("What salary are you looking to make?", None),
+        ("Is the salary range for this role acceptable to you?", None),
+        (
+            "Our target salary for this role is competitive. Please confirm this works for you.",
+            _NOT_DESIRED,
+        ),
+        ("Target salary range: competitive. Please confirm this works for you.", _NOT_DESIRED),
+        ("Target compensation for this role: 120 thousand. Please confirm.", None),
     ],
 )
 def test_a_pay_question_that_is_not_a_desired_salary_is_left(
-    profile: Profile, master: MasterResume, label: str
+    profile: Profile, master: MasterResume, label: str, reason: str | None
 ) -> None:
     result = salary_answer(profile, master, label, "Pay: $90,000 - $120,000")
     assert isinstance(result, Unanswered), result
+    if reason:
+        assert result.reason == reason
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "What is your target salary range for this role?",
+        "Target salary",
+        "What are your salary requirements?",
+        "Please share your target base salary",
+    ],
+)
+def test_a_target_salary_or_salary_requirements_ask_is_filled(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    result = salary_answer(profile, master, label, "Pay: $90,000 - $120,000")
+    assert isinstance(result, Answer), result
+    assert result.value == "$105,000 - $120,000"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Does the posted range of $90,000 - $120,000 meet your salary requirements?",
+        "Do you have any salary requirements?",
+        "Our target salary range for this role is $90,000 - $120,000. Is that acceptable?",
+        "Does this meet your salary expectations?",
+        "Is your desired salary within the posted range?",
+        "Does your expected salary align with the posted range?",
+        "1. Does the posted range meet your salary requirements?",
+        "The target salary range for this role is $90,000 - $120,000. "
+        "Is this within your expectations?",
+        "Our target salary range is $90,000 - $120,000. Is this in line with your expectations?",
+        "The target base salary for this position is $90,000 - $120,000. "
+        "Are you comfortable with this range?",
+        "The target compensation is $90,000 - $120,000. Would you accept an offer in this range?",
+    ],
+)
+def test_a_yes_or_no_pay_question_is_left_for_the_person(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    result = salary_answer(profile, master, label, "Pay: $90,000 - $120,000")
+    assert result == Unanswered(
+        field_key=field(label).key, reason="a yes/no pay question is the person's to answer"
+    )
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "This role has a target pay range of $90,000 - $120,000. "
+        "Please confirm this works for you.",
+        "Our target salary is $100,000. Please confirm this works for you.",
+        "Target salary range: 90,000-120,000. Please confirm.",
+        "Our target salary is 100k. Please confirm this works for you.",
+        "Target pay range for this role is 90k - 120k; please indicate if this works",
+        "The target salary range for this role is 90,000 - 120,000 USD. "
+        "Please confirm this works for you.",
+        "Target salary range: 90000 - 120000. Please confirm.",
+    ],
+)
+def test_a_pay_question_that_states_its_own_figure_is_left_for_the_person(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    result = salary_answer(profile, master, label, "Pay: $90,000 - $120,000")
+    assert result == Unanswered(
+        field_key=field(label).key,
+        reason="a pay question that states its own figure is the person's to answer",
+    )
+
+
+def test_a_target_hourly_rate_that_states_its_own_figure_is_left_for_the_person(
+    profile: Profile, master: MasterResume
+) -> None:
+    label = "Target hourly rate: 45-55/hr. Please confirm this works."
+    result = salary_answer(profile, master, label, "Pay: $45 - $55 per hour")
+    assert result == Unanswered(
+        field_key=field(label).key,
+        reason="a pay question that states its own figure is the person's to answer",
+    )
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Desired salary (e.g. 85,000)",
+        "What is your desired salary? (e.g. 90k)",
+        "Desired salary (e.g., 85000)",
+        "Target salary range (USD)",
+    ],
+)
+def test_a_desired_salary_ask_with_a_format_hint_is_filled(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    result = salary_answer(profile, master, label, "Pay: $90,000 - $120,000")
+    assert isinstance(result, Answer), result
+    assert result.value == "$105,000 - $120,000"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Desired salary range (min - max)",
+        "Expected salary (minimum and maximum)",
+    ],
+)
+def test_a_desired_range_ask_naming_min_and_max_is_filled(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    result = salary_answer(profile, master, label, "Pay: $90,000 - $120,000")
+    assert isinstance(result, Answer), result
+    assert result.value == "$105,000 - $120,000"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Minimum desired salary",
+        "What is the minimum salary you would accept?",
+        "Lowest expected salary",
+        "Desired salary (at least)",
+        "What is the least compensation you would accept?",
+    ],
+)
+def test_a_minimum_salary_ask_is_left_for_the_person(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    result = salary_answer(profile, master, label, "Pay: $90,000 - $120,000")
+    assert result == Unanswered(
+        field_key=field(label).key,
+        reason="the lowest pay the person would take is theirs to give",
+    )
 
 
 @pytest.mark.parametrize(
@@ -982,6 +1124,8 @@ def test_a_pay_question_that_is_not_a_desired_salary_is_left(
     [
         "Is there anything else you would like to make us aware of?",
         "What do you expect to earn from this internship in skills?",
+        "Typing rate requirements are 60 wpm. Can you meet this?",
+        "Target rate: 60 words per minute",
     ],
 )
 def test_a_question_that_only_sounds_like_pay_is_not_claimed(
