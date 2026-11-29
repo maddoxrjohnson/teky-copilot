@@ -61,7 +61,11 @@ from teky.services.applying import (
 )
 from teky.services.descriptions import waiting_for_description
 from teky.services.events import record_event
-from teky.services.workflow import transition_application, transition_outreach
+from teky.services.workflow import (
+    fills_in_chrome_only,
+    transition_application,
+    transition_outreach,
+)
 
 log = structlog.get_logger()
 
@@ -537,6 +541,9 @@ async def take_back_from_chrome(session: AsyncSession, app: Application) -> Appl
         raise NotQueued(
             f"application {app.id} is a {app.status} {app.channel} one, not a form sent to Chrome"
         )
+    job = await session.get_one(Job, app.job_id)
+    if fills_in_chrome_only(job.apply_url):
+        raise NotQueued(f"application {app.id} can only be filled in Chrome")
     form = await get_prepared(session, app.id)
     if form is not None and form.adapter == "extension":
         # Its fields are the ones the extension read off the page, which Teky's window can't

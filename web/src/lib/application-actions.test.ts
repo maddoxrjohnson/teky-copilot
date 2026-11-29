@@ -47,6 +47,11 @@ describe("application actions", () => {
     expect(allowed(canHandOff, "copilot")).toEqual([]);
   });
 
+  it("never prepares a form only the user's Chrome can fill", () => {
+    const stuck = makeApplication({ status: "needs_human", chrome_only: true });
+    expect(canPrepare(stuck)).toBe(false);
+  });
+
   it("doesn't hand off a form that already went in", () => {
     const sent = makeApplication({ status: "needs_human", submitted_at: "2026-10-20T12:00:00Z" });
     expect(canHandOff(sent)).toBe(false);
@@ -61,5 +66,15 @@ describe("application actions", () => {
     } as const;
     expect(canTakeBackFromChrome(makeApplication({ ...inChrome, captcha_held: true }))).toBe(true);
     expect(canTakeBackFromChrome(makeApplication(inChrome))).toBe(false);
+  });
+
+  it("doesn't take back a form only the user's Chrome can fill", () => {
+    const inChrome = makeApplication({
+      status: "approved",
+      channel: "copilot",
+      sent_to_chrome: true,
+      chrome_only: true,
+    });
+    expect(canTakeBackFromChrome(inChrome)).toBe(false);
   });
 });

@@ -7144,6 +7144,12 @@
           },
           "job": {
             "$ref": "#/components/schemas/JobSummary"
+          },
+          "chrome_only": {
+            "type": "boolean",
+            "title": "Chrome Only",
+            "description": "Teky's own browser never opens it; only the user's Chrome fills it.",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -7166,7 +7172,8 @@
           "practice",
           "created_at",
           "updated_at",
-          "job"
+          "job",
+          "chrome_only"
         ],
         "title": "ApplicationOut"
       },

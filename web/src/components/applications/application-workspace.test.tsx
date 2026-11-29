@@ -578,6 +578,63 @@ describe("ApplicationWorkspace", () => {
     expect(await screen.findByText("Ready in your Chrome")).toBeInTheDocument();
   });
 
+  it("offers only Chrome for a stuck SmartRecruiters form with nothing prepared", async () => {
+    const { application } = seed({
+      status: "needs_human",
+      chrome_only: true,
+      failure_reason: "Apply in your own Chrome with the extension",
+    });
+    server.use(
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        apiError(404, "not_found", "PreparedForm not found"),
+      ),
+    );
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(await screen.findByRole("button", { name: "Finish in my Chrome" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fill in the form" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Finish in a window" })).not.toBeInTheDocument();
+  });
+
+  it("tells him to apply to a SmartRecruiters posting himself with the copilot", async () => {
+    const posting = "https://jobs.smartrecruiters.com/AcmeWidgets/744000099887766";
+    const { application } = seed({
+      status: "pending_review",
+      channel: "copilot",
+      chrome_only: true,
+    });
+    application.job.apply_url = posting;
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    const note = await screen.findByText(/Apply yourself with the copilot once you approve it/);
+    expect(note).toBeVisible();
+    expect(within(note.closest("div")!).getByRole("link", { name: /posting/i })).toHaveAttribute(
+      "href",
+      posting,
+    );
+  });
+
+  it("tells him what to do first before the copilot can fill a SmartRecruiters posting", async () => {
+    const cases = [
+      { status: "approved", channel: "copilot", note: /open the posting in your Chrome, click/ },
+      { status: "needs_human", channel: "ats", note: /click Finish in my Chrome first/ },
+    ] as const;
+    for (const { status, channel, note } of cases) {
+      const { application } = seed({ status, channel, chrome_only: true });
+      const { unmount } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+      expect(await screen.findByText(note)).toBeVisible();
+      unmount();
+    }
+  });
+
+  it("doesn't tell him to apply to a SmartRecruiters posting that's closed", async () => {
+    const { application } = seed({ status: "rejected", channel: "copilot", chrome_only: true });
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument();
+    expect(screen.queryByText(/Apply yourself with the copilot/)).not.toBeInTheDocument();
+  });
+
   it("takes a form back from Chrome so it can be finished in a window", async () => {
     const { application } = seed({
       status: "approved",

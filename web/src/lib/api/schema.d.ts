@@ -1757,6 +1757,11 @@ export interface components {
        */
       updated_at: string;
       job: components["schemas"]["JobSummary"];
+      /**
+       * Chrome Only
+       * @description Teky's own browser never opens it; only the user's Chrome fills it.
+       */
+      readonly chrome_only: boolean;
     };
     /**
      * ApplicationOutcome

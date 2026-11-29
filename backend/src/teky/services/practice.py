@@ -20,7 +20,12 @@ from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType
 from teky.http import is_blocked_host
 from teky.services.descriptions import described
 from teky.services.events import record_event
-from teky.services.workflow import channel_for, create_application, transition_application
+from teky.services.workflow import (
+    create_application,
+    fills_in_chrome_only,
+    has_form_link,
+    transition_application,
+)
 
 log = structlog.get_logger()
 
@@ -119,11 +124,7 @@ def _host(url: str) -> str:
 def fillable(job: Job) -> bool:
     """Whether Teky has a company or ATS link to fill, rather than a board or an email."""
     host = _host(job.apply_url)
-    return (
-        channel_for(job) is not ApplicationChannel.COPILOT
-        and bool(host)
-        and not is_blocked_host(host)
-    )
+    return has_form_link(job) and bool(host) and not is_blocked_host(host)
 
 
 # Systems whose practice runs never reach a form. Oracle HCM and SuccessFactors showed no form or
@@ -260,7 +261,7 @@ async def pick(
         if not fillable(job):
             link_misses += 1
             continue
-        if job.ats_provider in UNFILLABLE:
+        if job.ats_provider in UNFILLABLE or fills_in_chrome_only(job.apply_url):
             unfillable += 1
             continue
         if not uploaded_pdf and not job.has_description:

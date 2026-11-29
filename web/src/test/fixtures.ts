@@ -160,6 +160,7 @@ export function makeApplication(overrides: Partial<Application> = {}): Applicati
     handed_off_at: null,
     sent_to_chrome: false,
     captcha_held: false,
+    chrome_only: false,
     outcome: "none",
     outcome_at: null,
     practice: false,

@@ -26,7 +26,7 @@ from teky.llm.fake import FakeLLM, LLMCall
 from teky.preferences import Discovery, ExcludedKeywords, Preferences
 from teky.resume.models import load_master
 from teky.services import feed_ingest
-from teky.services.applying import NO_COMPANY_LINK
+from teky.services.applying import CHROME_ONLY, NO_COMPANY_LINK
 from teky.services.feed_ingest import run_feeds
 from teky.services.ingestion import run_ingestion
 from teky.services.jobs import upsert_job_from_source
@@ -35,6 +35,7 @@ from teky.services.practice import fillable
 from teky.services.scoring import INTERNSHIP_NOTE, FitScore
 from teky.services.title_triage import TitleTriage
 from teky.services.workflow import channel_for, needs_company_link
+from tests.factories import events_for
 from tests.fakes import FakeQueue
 from tests.resume.canned import MASTER
 from tests.services.form_fakes import Harness
@@ -481,6 +482,68 @@ def test_a_feed_link_off_an_ats_is_left_to_the_user() -> None:
     assert channel_for(on_ats) is ApplicationChannel.ATS
     # The same link from an alert is the company's own page, as before.
     assert channel_for(Job(apply_url=amazon, ats_job_id=None)) is ApplicationChannel.ATS
+
+
+SMARTRECRUITERS = "https://jobs.smartrecruiters.com/AcmeWidgets/744000099887766"
+
+
+def test_a_smartrecruiters_job_goes_to_the_copilot() -> None:
+    job = Job(
+        apply_url=SMARTRECRUITERS,
+        ats_provider=AtsProvider.SMARTRECRUITERS,
+        ats_job_id="744000099887766",
+    )
+    assert channel_for(job) is ApplicationChannel.COPILOT
+    # It still links to a form; practice skips SmartRecruiters as a system it can't fill.
+    assert fillable(job)
+    elsewhere = Job(
+        apply_url="https://job-boards.greenhouse.io/acme/jobs/4411",
+        ats_provider=AtsProvider.GREENHOUSE,
+        ats_job_id="4411",
+    )
+    assert channel_for(elsewhere) is ApplicationChannel.ATS
+
+
+@pytest.mark.db
+async def test_prepare_hands_a_smartrecruiters_application_to_the_copilot_without_opening_it(
+    harness: Harness,
+) -> None:
+    app = await harness.application()
+    job = await harness.db.get_one(Job, app.job_id)
+    job.apply_url = SMARTRECRUITERS
+    await harness.db.flush()
+
+    assert await harness.prepare(app) is None
+
+    assert app.channel is ApplicationChannel.COPILOT
+    assert app.status is ApplicationStatus.PENDING_REVIEW
+    assert harness.adapter.opened == []
+    assert harness.browser.workspaces == []
+    changed = [
+        e.payload for e in await events_for(harness.db, app.id) if e.kind == "channel_changed"
+    ]
+    assert changed == [{"from": "ats", "to": "copilot"}]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    "status", [ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.PENDING_REVIEW]
+)
+async def test_prepare_never_reopens_a_smartrecruiters_form_already_reviewed(
+    harness: Harness, status: ApplicationStatus
+) -> None:
+    app = await harness.application(status=status)
+    job = await harness.db.get_one(Job, app.job_id)
+    job.apply_url = SMARTRECRUITERS
+    await harness.db.flush()
+
+    assert await harness.prepare(app) is None
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.channel is ApplicationChannel.ATS
+    assert app.failure_reason == CHROME_ONLY
+    assert harness.adapter.opened == []
+    assert harness.browser.workspaces == []
 
 
 @pytest.mark.db

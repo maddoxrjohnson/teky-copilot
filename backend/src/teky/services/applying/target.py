@@ -106,6 +106,8 @@ def _named_resume(pdf: Path, application_id: uuid.UUID, settings: Settings) -> P
 # One that gets here waits with the user, who can prepare it again once the job has the
 # company's own link; nothing retries it by itself.
 NO_COMPANY_LINK = "No company application link yet"
+# SmartRecruiters answers Teky's browser with a DataDome CAPTCHA, so only his own Chrome fills it.
+CHROME_ONLY = "Apply in your own Chrome with the extension"
 
 
 async def _moved_on(session: AsyncSession, app: Application, target: _Target) -> bool:

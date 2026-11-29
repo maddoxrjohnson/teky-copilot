@@ -55,6 +55,7 @@ from teky.services.workflow import (
     JobClosed,
     channel_for,
     create_application,
+    fills_in_chrome_only,
     record_interview,
     record_outcome,
     transition_application,
@@ -218,6 +219,12 @@ async def put_resume_mode(
     )
 
 
+async def _refuse_chrome_only(session: AsyncSession, app: Application) -> None:
+    job = await session.get_one(Job, app.job_id)
+    if fills_in_chrome_only(job.apply_url):
+        raise Conflict(f"application {app.id} can only be filled in your own Chrome")
+
+
 @router.post("/{application_id}/prepare", status_code=status.HTTP_202_ACCEPTED)
 async def post_prepare(
     session: SessionDep, queue: QueueDep, application_id: uuid.UUID
@@ -226,6 +233,7 @@ async def post_prepare(
     app = await get_or_404(session, Application, application_id)
     if app.channel is not ApplicationChannel.ATS:
         raise Conflict(f"application {app.id} is a {app.channel} application, with no form here")
+    await _refuse_chrome_only(session, app)
     if app.status not in PREPARABLE:
         raise Conflict(f"application {app.id} is {app.status}, which can't be prepared")
     queued = await enqueue_prepare(queue, app.id)
@@ -240,6 +248,7 @@ async def post_handoff(
     app = await get_or_404(session, Application, application_id)
     if app.channel is not ApplicationChannel.ATS:
         raise Conflict(f"application {app.id} is a {app.channel} application, with no form here")
+    await _refuse_chrome_only(session, app)
     if app.status is not ApplicationStatus.NEEDS_HUMAN or app.submitted_at is not None:
         raise Conflict(f"application {app.id} is {app.status}; only a stuck one is handed over")
     if (clicked := already_clicked(app)) and not await captcha_held(session, app):

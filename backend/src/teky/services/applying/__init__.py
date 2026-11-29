@@ -26,7 +26,7 @@ from teky.services.applying.submitting import (
     submit_application,
     submitted_today,
 )
-from teky.services.applying.target import NO_COMPANY_LINK
+from teky.services.applying.target import CHROME_ONLY, NO_COMPANY_LINK
 from teky.services.applying.types import (
     DRY_RUN_REASON,
     EDITABLE,
@@ -50,6 +50,7 @@ from teky.services.applying.types import (
 )
 
 __all__ = [
+    "CHROME_ONLY",
     "DRY_RUN_REASON",
     "EDITABLE",
     "NO_COMPANY_LINK",

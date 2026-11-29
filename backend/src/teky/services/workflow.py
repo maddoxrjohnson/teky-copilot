@@ -21,6 +21,7 @@ from teky.domain.applications import (
 )
 from teky.domain.enums import (
     ApplicationChannel,
+    AtsProvider,
     EntityType,
     NotificationKind,
     RatingSource,
@@ -80,9 +81,20 @@ def channel_for(job: Job) -> ApplicationChannel:
     # whatever system the page runs on. A job only on a board Teky never automates (or only in
     # an email, or a job list's link off an ATS) is applied to there, with the user driving.
     # Needs `sources` loaded.
-    if job.ats_job_id or (company_page(job.apply_url) and not needs_company_link(job)):
-        return ApplicationChannel.ATS
-    return ApplicationChannel.COPILOT
+    if job.ats_provider is AtsProvider.SMARTRECRUITERS or fills_in_chrome_only(job.apply_url):
+        return ApplicationChannel.COPILOT
+    return ApplicationChannel.ATS if has_form_link(job) else ApplicationChannel.COPILOT
+
+
+def has_form_link(job: Job) -> bool:
+    # Whether the job links to a form at all, whoever's browser can fill it. Needs `sources`.
+    return bool(job.ats_job_id) or (company_page(job.apply_url) and not needs_company_link(job))
+
+
+def fills_in_chrome_only(url: str | None) -> bool:
+    # DataDome answers Teky's browser with a CAPTCHA every time.
+    host = (urlsplit(url or "").hostname or "").lower().rstrip(".")
+    return host == "smartrecruiters.com" or host.endswith(".smartrecruiters.com")
 
 
 def company_page(url: str | None) -> bool:

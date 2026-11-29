@@ -2030,6 +2030,24 @@ class TestFinishingInChrome:
             ApplicationChannel.COPILOT,
         )
 
+    async def test_a_form_only_chrome_can_fill_isnt_taken_back(
+        self, client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+    ) -> None:
+        app = await self.stuck(db, tmp_path)
+        job = await db.get_one(Job, app.job_id)
+        job.apply_url = "https://jobs.smartrecruiters.com/Acme/1-engineer"
+        await db.flush()
+        assert (await client.post(f"/api/applications/{app.id}/chrome")).status_code == 200
+
+        resp = await client.delete(f"/api/applications/{app.id}/chrome")
+
+        assert resp.status_code == 409
+        await db.refresh(app)
+        assert (app.status, app.channel) == (
+            ApplicationStatus.APPROVED,
+            ApplicationChannel.COPILOT,
+        )
+
     async def test_a_form_clicked_or_submitted_in_chrome_stays_there(
         self, client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
     ) -> None:

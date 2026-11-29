@@ -3,6 +3,7 @@
 import {
   AppWindowIcon,
   ArrowLeftIcon,
+  ExternalLinkIcon,
   FileTextIcon,
   FlaskConicalIcon,
   GlobeIcon,
@@ -51,6 +52,12 @@ import { StatusTimeline } from "./status-timeline";
 
 /** Finishing in a window opens the prepared form, so with none yet, fill it in first. */
 function StuckFormAction({ application }: { application: Application }) {
+  // SmartRecruiters turns Teky's browser away, so there's never a form to fill in or open.
+  if (application.chrome_only) return <ChromeButton application={application} />;
+  return <StuckPreparedFormAction application={application} />;
+}
+
+function StuckPreparedFormAction({ application }: { application: Application }) {
   const prepared = usePreparedForm(application.id);
   if (prepared.data === undefined) return null;
   return prepared.data ? (
@@ -148,12 +155,29 @@ export function ApplicationWorkspace({ id }: { id: string }) {
   );
 }
 
+// The extension only matches an approved copilot application, so say what has to happen first.
+function chromeOnlyStep(application: Application) {
+  if (!application.chrome_only || application.submitted_at !== null) return null;
+  const { status, channel } = application;
+  if (status === "approved" && channel === "copilot") {
+    return "Apply yourself with the copilot. SmartRecruiters blocks Teky’s browser, so open the posting in your Chrome, click the Teky extension to fill it, and submit it yourself.";
+  }
+  if (status === "needs_human" && channel === "ats") {
+    return "Apply yourself with the copilot. SmartRecruiters blocks Teky’s browser, so click Finish in my Chrome first, then open the posting in your Chrome, click the Teky extension to fill it, and submit it yourself.";
+  }
+  if (["discovered", "matched", "tailored", "pending_review"].includes(status)) {
+    return "Apply yourself with the copilot once you approve it. SmartRecruiters blocks Teky’s browser, so after approving, open the posting in your Chrome, click the Teky extension to fill it, and submit it yourself.";
+  }
+  return null;
+}
+
 function Workspace({ application }: { application: Application }) {
   const job = useJob(application.job_id);
   const events = useEvents({ entity_id: application.id, limit: 200 });
   const { title, company_name } = application.job;
   // Sent by the user without Teky, so there's no resume, form or review to show.
   const outside = application.channel === "outside";
+  const chromeOnlyNote = chromeOnlyStep(application);
   const outreach = useAppSettings().data?.outreach_enabled ?? true;
   const people = outreach && (
     <Section title="People">
@@ -231,6 +255,25 @@ function Workspace({ application }: { application: Application }) {
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1">{application.failure_reason}</span>
           {canHandOff(application) && <StuckFormAction application={application} />}
+        </div>
+      )}
+
+      {chromeOnlyNote && (
+        <div
+          role="status"
+          className="mb-6 flex flex-wrap items-start gap-2 rounded-lg border p-3 text-sm"
+        >
+          <GlobeIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">{chromeOnlyNote}</span>
+          <Button size="sm" variant="outline" asChild>
+            <ExternalLink
+              href={application.job.apply_url}
+              newTabHint="(opens the posting in a new tab)"
+            >
+              <ExternalLinkIcon aria-hidden />
+              Open the posting
+            </ExternalLink>
+          </Button>
         </div>
       )}
 

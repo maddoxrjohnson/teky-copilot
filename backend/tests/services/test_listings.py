@@ -17,6 +17,7 @@ from teky.services.listings import (
     LINK_WINDOW,
     SENT,
     ApplyKind,
+    _hand_to_teky,
     apply_requested,
     carry_request,
     move_to_ats,
@@ -117,6 +118,32 @@ async def test_an_external_apply_on_any_company_site_is_teky_s_to_fill(db: Async
     assert on_board is not None
     assert on_site.channel is ApplicationChannel.ATS
     assert on_board.channel is ApplicationChannel.COPILOT
+
+
+async def test_a_resent_smartrecruiters_listing_stays_with_the_copilot(db: AsyncSession) -> None:
+    # DataDome turns Teky's browser away, so no send or later ATS match hands it to Teky.
+    sr = "https://jobs.smartrecruiters.com/AcmeWidgets/744000099887766"
+    fresh, early, review = await scored(db), await scored(db), await scored(db)
+    for job in (fresh, early, review):
+        job.apply_url = sr
+    early_app = await make_application(
+        db, early, ApplicationStatus.MATCHED, channel=ApplicationChannel.COPILOT
+    )
+    review_app = await make_application(
+        db, review, ApplicationStatus.PENDING_REVIEW, channel=ApplicationChannel.COPILOT
+    )
+
+    created = await apply_requested(
+        db, fresh.id, asked(db, fresh, ApplyKind.EXTERNAL), min_fit_score=0.6
+    )
+    await _hand_to_teky(db, review_app)
+
+    assert created is not None
+    assert created.channel is ApplicationChannel.COPILOT
+    assert await move_to_ats(db, early) is None
+    assert early_app.channel is ApplicationChannel.COPILOT
+    assert review_app.channel is ApplicationChannel.COPILOT
+    assert review_app.status is ApplicationStatus.PENDING_REVIEW
 
 
 async def test_only_an_untailored_copilot_application_moves_to_the_ats(db: AsyncSession) -> None:

@@ -49,7 +49,12 @@ from teky.services.descriptions import (
 )
 from teky.services.events import record_event
 from teky.services.jobs import find_job, upsert_job_from_source
-from teky.services.workflow import channel_for, create_application, transition_application
+from teky.services.workflow import (
+    channel_for,
+    create_application,
+    fills_in_chrome_only,
+    transition_application,
+)
 
 SENT = "sent_from_extension"
 APPLY_PAGE_LINKED = "apply_page_linked"
@@ -520,7 +525,11 @@ def _channel_for_send(job: Job, payload: dict[str, Any]) -> ApplicationChannel:
     company's own page is Teky's to fill there, whatever system the page runs on."""
     if payload.get("apply") == ApplyKind.EASY_APPLY:
         return ApplicationChannel.COPILOT
-    if payload.get("apply") == ApplyKind.EXTERNAL and outside_page(job.apply_url):
+    if (
+        payload.get("apply") == ApplyKind.EXTERNAL
+        and outside_page(job.apply_url)
+        and not fills_in_chrome_only(job.apply_url)
+    ):
         return ApplicationChannel.ATS
     return channel_for(job)
 
@@ -542,7 +551,8 @@ async def _hand_to_teky(session: AsyncSession, application: Application) -> None
     filled before it comes back for review."""
     if application.channel is not ApplicationChannel.COPILOT or application.status not in _HANDABLE:
         return
-    if await _kept_in_chrome(session, application):
+    job = await session.get_one(Job, application.job_id)
+    if fills_in_chrome_only(job.apply_url) or await _kept_in_chrome(session, application):
         return
     application.channel = ApplicationChannel.ATS
     record_event(
@@ -586,6 +596,7 @@ async def move_to_ats(session: AsyncSession, job: Job) -> Application | None:
         application is None
         or application.channel is not ApplicationChannel.COPILOT
         or application.status not in _MOVABLE
+        or fills_in_chrome_only(job.apply_url)
     ):
         return None
     application.channel = ApplicationChannel.ATS

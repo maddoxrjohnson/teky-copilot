@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import AliasPath, BaseModel, ConfigDict, Field
+from pydantic import AliasPath, BaseModel, ConfigDict, Field, computed_field
 
 from teky.api.schemas.common import ErrorBody, ORMModel
 from teky.apply.adapters.base import FieldFill
@@ -10,6 +10,7 @@ from teky.apply.sheet import Answer, Unanswered
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus, InterviewKind
 from teky.domain.enums import ApplicationChannel, ResumeMode
 from teky.services.applying import AnswerEdit, Blocker
+from teky.services.workflow import fills_in_chrome_only
 
 
 class JobSummary(ORMModel):
@@ -44,6 +45,12 @@ class ApplicationOut(ORMModel):
     created_at: datetime
     updated_at: datetime
     job: JobSummary
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def chrome_only(self) -> bool:
+        """Teky's own browser never opens it; only the user's Chrome fills it."""
+        return fills_in_chrome_only(self.job.apply_url)
 
 
 class ApplicationCreate(BaseModel):

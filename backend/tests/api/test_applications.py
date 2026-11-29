@@ -273,6 +273,43 @@ async def test_an_application_sent_outside_teky_only_takes_an_outcome(
     assert (resp.json()["channel"], resp.json()["outcome"]) == ("outside", "interview")
 
 
+SMARTRECRUITERS = "https://jobs.smartrecruiters.com/AcmeWidgets/744000099887766"
+
+
+async def test_prepare_refuses_a_smartrecruiters_application(
+    client: httpx.AsyncClient, db: AsyncSession, queue: FakeQueue
+) -> None:
+    other = await make_application(db, status=ApplicationStatus.NEEDS_HUMAN)
+    app = await make_application(db, status=ApplicationStatus.NEEDS_HUMAN)
+    (await db.get_one(Job, app.job_id)).apply_url = SMARTRECRUITERS
+    await db.flush()
+
+    refused = await client.post(f"/api/applications/{app.id}/prepare")
+    handoff = await client.post(f"/api/applications/{app.id}/handoff")
+    allowed = await client.post(f"/api/applications/{other.id}/prepare")
+
+    assert (refused.status_code, handoff.status_code) == (409, 409)
+    assert "Chrome" in refused.json()["detail"]
+    assert "Chrome" in handoff.json()["detail"]
+    assert allowed.status_code == 202
+
+
+async def test_a_smartrecruiters_application_says_it_is_chrome_only(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await make_application(db, status=ApplicationStatus.PENDING_REVIEW)
+    other = await make_application(db, status=ApplicationStatus.PENDING_REVIEW)
+    (await db.get_one(Job, app.job_id)).apply_url = SMARTRECRUITERS
+    await db.flush()
+
+    assert (await client.get(f"/api/applications/{app.id}")).json()["chrome_only"] is True
+    assert (await client.get(f"/api/applications/{other.id}")).json()["chrome_only"] is False
+    listed = {
+        i["id"]: i["chrome_only"] for i in (await client.get("/api/applications")).json()["items"]
+    }
+    assert listed == {str(app.id): True, str(other.id): False}
+
+
 async def test_an_application_can_be_withdrawn(client: httpx.AsyncClient, db: AsyncSession) -> None:
     app = await make_application(
         db, status=ApplicationStatus.SUBMITTED, channel=ApplicationChannel.OUTSIDE, resume=False

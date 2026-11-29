@@ -30,7 +30,7 @@ from teky.services.applying.filling import (
     _source_picks,
 )
 from teky.services.applying.prepared_forms import _summary, dump_items, get_prepared
-from teky.services.applying.target import NO_COMPANY_LINK, _moved_on, _Target, _target
+from teky.services.applying.target import CHROME_ONLY, NO_COMPANY_LINK, _moved_on, _Target, _target
 from teky.services.applying.types import (
     _CLOSE_GRACE_S,
     PREPARABLE,
@@ -43,8 +43,26 @@ from teky.services.applying.types import (
 )
 from teky.services.events import record_event
 from teky.services.jobs import lacks_company_link
+from teky.services.workflow import fills_in_chrome_only, transition_application
 
 log = structlog.get_logger()
+
+
+async def _leave_to_chrome(session: AsyncSession, app: Application) -> None:
+    """Never opened by Teky's browser. One nobody has reviewed yet goes to the copilot like a new
+    one would; any other waits with the user, who can send it to his Chrome."""
+    if app.status is not ApplicationStatus.TAILORED:
+        await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, CHROME_ONLY)
+        return
+    app.channel = ApplicationChannel.COPILOT
+    record_event(
+        session,
+        EntityType.APPLICATION,
+        app.id,
+        "channel_changed",
+        {"from": ApplicationChannel.ATS, "to": ApplicationChannel.COPILOT},
+    )
+    await transition_application(session, app, ApplicationStatus.PENDING_REVIEW)
 
 
 async def prepare_application(
@@ -71,6 +89,9 @@ async def prepare_application(
         target = await _target(session, app, settings)
         if lacks_company_link(target.url, target.feed_links, target.ats_job_id):
             await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, NO_COMPANY_LINK)
+            return None
+        if fills_in_chrome_only(target.url):
+            await _leave_to_chrome(session, app)
             return None
         earlier = await _human_answers(session, app.id)
         made = await _source_picks(session, app.id)

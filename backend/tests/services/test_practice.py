@@ -118,6 +118,7 @@ async def test_pick_skips_systems_teky_never_fills(db: AsyncSession) -> None:
     await job_at(
         db, "https://jobs.smartrecruiters.com/x/1", company="R", ats=AtsProvider.SMARTRECRUITERS
     )
+    await job_at(db, "https://jobs.smartrecruiters.com/y/1", company="Y", ats=None)
     await job_at(
         db, "https://careers-i.icims.com/jobs/1/swe/job", company="I", ats=AtsProvider.ICIMS
     )
@@ -127,7 +128,7 @@ async def test_pick_skips_systems_teky_never_fills(db: AsyncSession) -> None:
     picked = await practice.pick(db, 8, now=NOW)
 
     assert sorted(p.company for p in picked.picks) == ["Delta", "G"]
-    assert picked.unfillable == 5
+    assert picked.unfillable == 6
     assert picked.link_misses == 0
 
 

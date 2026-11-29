@@ -93,7 +93,7 @@ function DryRunBanner({ company }: { company: string }) {
 }
 
 function NotPrepared({ application }: { application: Application }) {
-  if (application.channel !== "ats") {
+  if (application.channel !== "ats" || application.chrome_only) {
     return (
       <p className="text-muted-foreground text-sm">
         Open the posting in your Chrome and click Fill in the Teky extension. Teky reads the form

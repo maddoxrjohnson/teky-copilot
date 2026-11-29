@@ -27,7 +27,11 @@ export function canTailor(application: Application) {
 }
 
 export function canPrepare(application: Application) {
-  return application.channel === "ats" && PREPARABLE.includes(application.status);
+  return (
+    application.channel === "ats" &&
+    !application.chrome_only &&
+    PREPARABLE.includes(application.status)
+  );
 }
 
 export function canEditAnswers(application: Application) {
@@ -54,6 +58,7 @@ export function canHandOff(application: Application) {
 export function canTakeBackFromChrome(application: Application) {
   return (
     application.sent_to_chrome &&
+    !application.chrome_only &&
     application.channel === "copilot" &&
     application.status === "approved" &&
     application.submitted_at === null &&
