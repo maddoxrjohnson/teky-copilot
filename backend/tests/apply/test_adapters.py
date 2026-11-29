@@ -249,6 +249,22 @@ async def test_greenhouse_reads_a_text_box_maxlength(page: Page, ats: MockATS) -
 
 
 @pytest.mark.browser
+async def test_greenhouse_select_description_capture(page: Page, ats: MockATS) -> None:
+    await page.goto(ats.capture_pages("greenhouse-select-description")[0])
+    fields = await GreenhouseAdapter(pace=no_pause, settle_ms=500).fields(page)
+    by_key = {f.key: f for f in fields}
+    states = by_key["#question_20270908004"]
+    # react-select points describedby at its placeholder; the real description sits beside it.
+    assert states.label.startswith("Are you currently located in, or open to relocating to")
+    assert (states.help_text or "").startswith(
+        "BILL is currently able to hire employees in the following states"
+    )
+    assert "Ohio" in (states.help_text or "")
+    assert by_key["#first_name"].help_text is None
+    assert by_key["#question_20270907004"].help_text is None
+
+
+@pytest.mark.browser
 async def test_greenhouse_location_opens_on_a_key_press_capture(
     page: Page, ats: MockATS, documents: Documents
 ) -> None:

@@ -240,3 +240,20 @@ async def test_a_dropdown_that_only_ever_says_select_one_is_given_up_on(page: Pa
 
     assert field.options == ["Select One"]
     assert 9 < loop.time() - start < 13
+
+
+async def test_help_text_skips_a_placeholder_but_keeps_a_real_describedby(page: Page) -> None:
+    await page.set_content(
+        """<label for=a>Team</label>
+        <input id=a role=combobox aria-describedby="react-select-a-placeholder">
+        <div id=react-select-a-placeholder>Select...</div>
+        <div id=a-description>Pick the team you want.</div>
+        <label for=b>Level</label>
+        <input id=b role=combobox aria-describedby="react-select-b-placeholder b-note">
+        <div id=react-select-b-placeholder>Select...</div>
+        <div id=b-note>Most people pick junior.</div>"""
+    )
+    fields = by_label(await extract_fields(page))
+
+    assert fields["Team"].help_text == "Pick the team you want."
+    assert fields["Level"].help_text == "Most people pick junior."
