@@ -183,8 +183,15 @@ const helpFor = (
   container: { node: Element } | null,
   labelNode: Element | null,
 ) => {
-  const described = members.map((m) => byIds(m.getAttribute("aria-describedby"))).join(" ");
+  // react-select points describedby at its own "Select..." placeholder, which isn't help.
+  const notPlaceholder = (id: string) => !/placeholder/i.test(id);
+  const describedIds = (m: Element) =>
+    (m.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(notPlaceholder).join(" ");
+  const described = members.map((m) => byIds(describedIds(m))).join(" ");
   if (clean(described)) return clean(described);
+  // Greenhouse's convention, which sits outside the select's own container.
+  const byConvention = members.map((m) => (m.id ? byIds(`${m.id}-description`) : "")).join(" ");
+  if (clean(byConvention)) return clean(byConvention);
   if (!container) return null;
   const help = [...container.node.querySelectorAll(HELPISH)].find(
     (n) => n !== labelNode && !(labelNode && n.contains(labelNode)) && !n.querySelector(CONTROLS),

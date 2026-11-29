@@ -79,6 +79,23 @@ describe("extractFields", () => {
     });
     expect(f["Willing to commute?"]).toMatchObject({ kind: "radio", options: ["Yes", "No"] });
   });
+
+  it("help text skips a react-select placeholder and reads the -description convention", () => {
+    document.body.innerHTML = `<form>
+      <label for="a">Team</label>
+      <input id="a" role="combobox" aria-describedby="react-select-a-placeholder" />
+      <div id="react-select-a-placeholder">Choose one</div>
+      <div id="a-description">Pick the team you want.</div>
+      <label for="b">Level</label>
+      <input id="b" role="combobox" aria-describedby="react-select-b-placeholder b-note" />
+      <div id="react-select-b-placeholder">Select...</div>
+      <div id="b-note">Most people pick junior.</div>
+      <label for="c">Name</label><input id="c" type="text" />
+      <button type="submit">Submit</button></form>`;
+    const f = byLabel(extract());
+    expect(f.Team?.help_text).toBe("Pick the team you want.");
+    expect(f.Level?.help_text).toBe("Most people pick junior.");
+  });
 });
 
 describe("findScope", () => {
