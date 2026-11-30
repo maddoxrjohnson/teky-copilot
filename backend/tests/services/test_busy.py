@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from teky.db.models import CopilotPairing
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel
-from teky.services.busy import busy_reason
+from teky.services.busy import busy_reason, mark_web_active, web_active_at
 from tests.factories import make_application
 
 NOW = datetime(2026, 11, 15, 12, 0, tzinfo=UTC)
@@ -87,3 +87,37 @@ async def test_a_used_extension_with_nothing_to_fill(db: AsyncSession) -> None:
     await make_application(db, status=ApplicationStatus.APPROVED)
     await paired(db, used_ago=timedelta(minutes=1))
     assert await busy_reason(db, [], NOW) is None
+
+
+class FakeRedis:
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+
+    async def set(self, key: str, value: str, ex: timedelta | None = None) -> None:
+        self.values[key] = value
+
+    async def get(self, key: str) -> bytes | None:
+        value = self.values.get(key)
+        return None if value is None else value.encode()
+
+
+@pytest.mark.parametrize(
+    ("ago", "reason"),
+    [
+        (timedelta(minutes=14), "the dashboard was used in the last 15 minutes"),
+        (timedelta(minutes=16), None),
+    ],
+)
+async def test_recent_dashboard_use(db: AsyncSession, ago: timedelta, reason: str | None) -> None:
+    redis = FakeRedis()
+    await mark_web_active(redis, NOW - ago)
+    assert await busy_reason(db, [], NOW, await web_active_at(redis)) == reason
+
+
+async def test_a_running_job_comes_before_dashboard_use(db: AsyncSession) -> None:
+    reason = await busy_reason(db, [f"prepare:{APP}"], NOW, NOW)
+    assert reason == f"preparing application {APP}"
+
+
+async def test_never_used_dashboard_reads_as_none() -> None:
+    assert await web_active_at(FakeRedis()) is None

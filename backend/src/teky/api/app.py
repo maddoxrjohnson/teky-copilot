@@ -1,7 +1,10 @@
+import asyncio
 from collections.abc import AsyncIterator, MutableMapping, Sequence
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any
 
+import structlog
 from arq import create_pool
 from arq.connections import RedisSettings
 from fastapi import FastAPI
@@ -18,6 +21,7 @@ from teky.api.security import (
     SecurityHeaders,
     extension_origins,
     is_extension_route,
+    is_harness_route,
 )
 from teky.config import Settings, get_settings
 from teky.db.session import create_engine, create_sessionmaker
@@ -28,7 +32,12 @@ from teky.logging import configure_logging
 from teky.observability.metrics import MetricsMiddleware
 from teky.observability.tracing import configure_tracing, instrument_engine
 from teky.queue import JobQueue
+from teky.services.busy import mark_web_active
 from teky.services.copilot import VERSION_HEADER
+
+_WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+log = structlog.get_logger()
 
 # Always accepted, plus TEKY_ALLOWED_HOSTS behind a public hostname; any other Host is a
 # DNS-rebinding page.
@@ -79,6 +88,38 @@ class SplitCORS:
         await cors(scope, receive, send)
 
 
+class DashboardActivity:
+    """Notes when the person last changed something from the dashboard, so `teky busy` holds a
+    deploy off while they're partway through editing.
+
+    The extension and the practice harness only reach their own routes, so any other write
+    that got past the guards came from the dashboard.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await self.app(scope, receive, send)
+        path: str = scope.get("path", "")
+        if (
+            scope["type"] != "http"
+            or scope["method"] not in _WRITES
+            or not path.startswith("/api/")
+            or is_extension_route(path)
+            or is_harness_route(path)
+        ):
+            return
+        redis = getattr(scope["app"].state, "redis", None)
+        if redis is None:
+            return
+        # The response has gone out by now; a slow or missing Redis only costs this note.
+        try:
+            await asyncio.wait_for(mark_web_active(redis, datetime.now(UTC)), timeout=1)
+        except Exception as exc:
+            log.warning("web_activity_unrecorded", error=repr(exc))
+
+
 def _untraced(scope: MutableMapping[str, Any]) -> bool:
     return scope.get("path") in ("/health", "/metrics")
 
@@ -103,6 +144,7 @@ def create_app(
         else:
             pool = await create_pool(RedisSettings.from_dsn(str(settings.redis_url)))
             app.state.queue = pool
+            app.state.redis = pool
             yield
             await pool.aclose()
         await app.state.http.aclose()
@@ -123,6 +165,7 @@ def create_app(
     )
     app.state.settings = settings
     app.state.llm = llm or create_llm(settings)
+    app.add_middleware(DashboardActivity)
     app.add_middleware(
         SameOrigin,
         web_origin=settings.web_origin,

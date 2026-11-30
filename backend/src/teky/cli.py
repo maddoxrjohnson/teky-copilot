@@ -44,7 +44,7 @@ from teky.services import (
     practice_ingest,
     practice_report,
 )
-from teky.services.busy import busy_reason
+from teky.services.busy import busy_reason, web_active_at
 from teky.services.demo import DemoRefused, seed_demo
 from teky.services.descriptions import repair_platform_applications
 from teky.services.ingestion import reprefilter
@@ -627,12 +627,21 @@ async def _in_progress_job_ids(settings: Settings) -> list[str]:
         await redis.aclose()
 
 
+async def _web_active_at(settings: Settings) -> datetime | None:
+    redis = await create_pool(RedisSettings.from_dsn(str(settings.redis_url)))
+    try:
+        return await web_active_at(redis)
+    finally:
+        await redis.aclose()
+
+
 async def _busy(settings: Settings) -> str | None:
     job_ids = await _in_progress_job_ids(settings)
+    web_active = await _web_active_at(settings)
     engine = create_engine(str(settings.database_url))
     try:
         async with create_sessionmaker(engine)() as session:
-            return await busy_reason(session, job_ids, datetime.now(UTC))
+            return await busy_reason(session, job_ids, datetime.now(UTC), web_active)
     finally:
         await engine.dispose()
 

@@ -1,6 +1,7 @@
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 
+from arq.connections import ArqRedis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,6 +12,10 @@ from teky.services.copilot import queued_applications
 # The extension asks nothing while idle and bumps last_used_at at most once a minute while it
 # works, so a pairing quiet for this long isn't filling anything.
 EXTENSION_ACTIVE_WITHIN = timedelta(minutes=10)
+
+# Long enough to cover someone reading a review page before their next edit.
+WEB_ACTIVE_WITHIN = timedelta(minutes=15)
+WEB_ACTIVE_KEY = "teky:web-active-at"
 
 # Jobs a restart would cut off partway through a form, an upload or a send. Others, like a
 # rescore or a board poll, are safe to rerun.
@@ -25,8 +30,20 @@ _JOBS = {
 }
 
 
+async def mark_web_active(redis: ArqRedis, now: datetime) -> None:
+    await redis.set(WEB_ACTIVE_KEY, now.isoformat(), ex=WEB_ACTIVE_WITHIN)
+
+
+async def web_active_at(redis: ArqRedis) -> datetime | None:
+    value = await redis.get(WEB_ACTIVE_KEY)
+    return None if value is None else datetime.fromisoformat(value.decode())
+
+
 async def busy_reason(
-    session: AsyncSession, in_progress_job_ids: Iterable[str], now: datetime
+    session: AsyncSession,
+    in_progress_job_ids: Iterable[str],
+    now: datetime,
+    web_active: datetime | None = None,
 ) -> str | None:
     """Why restarting Teky now would cut something off, or None when it wouldn't."""
     for job_id in in_progress_job_ids:
@@ -48,4 +65,6 @@ async def busy_reason(
     )
     if recent_pairing is not None and await queued_applications(session):
         return "the extension is filling an application"
+    if web_active is not None and web_active >= now - WEB_ACTIVE_WITHIN:
+        return f"the dashboard was used in the last {WEB_ACTIVE_WITHIN.seconds // 60} minutes"
     return None

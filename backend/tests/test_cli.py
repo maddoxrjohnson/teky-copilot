@@ -365,22 +365,31 @@ async def test_sources_metric_since_with_offset_is_shown_in_utc(
 
 @pytest.mark.db
 @pytest.mark.parametrize(
-    "case", [([], 0, ""), (["rescore:x", "prepare:abc"], 3, "preparing application abc\n")]
+    "case",
+    [
+        ([], None, 0, ""),
+        (["rescore:x", "prepare:abc"], None, 3, "preparing application abc\n"),
+        ([], timedelta(minutes=5), 3, "the dashboard was used in the last 15 minutes\n"),
+    ],
 )
 async def test_busy_exits_3_with_the_reason(
     monkeypatch: pytest.MonkeyPatch,
     settings: Settings,
     committed: async_sessionmaker[AsyncSession],
     capsys: pytest.CaptureFixture[str],
-    case: tuple[list[str], int, str],
+    case: tuple[list[str], timedelta | None, int, str],
 ) -> None:
-    job_ids, status, out = case
+    job_ids, web_ago, status, out = case
 
     async def in_progress(_: Settings) -> list[str]:
         return job_ids
 
+    async def web_active(_: Settings) -> datetime | None:
+        return None if web_ago is None else datetime.now(UTC) - web_ago
+
     monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
     monkeypatch.setattr("teky.cli._in_progress_job_ids", in_progress)
+    monkeypatch.setattr("teky.cli._web_active_at", web_active)
     monkeypatch.setattr("sys.argv", ["teky", "busy"])
 
     try:
