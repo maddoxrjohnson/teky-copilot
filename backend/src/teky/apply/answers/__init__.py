@@ -1,6 +1,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 
 from teky.apply.answers.bank import BANK_MIN_SCORE, BANK_MIN_SHAPE, bank_answer
+from teky.apply.answers.cover_letter import earlier_letter, letter_answer
 from teky.apply.answers.facts import US_STATES
 from teky.apply.answers.llm import (
     ANSWER_RULES,
@@ -15,7 +16,12 @@ from teky.apply.answers.llm import (
     llm_answers,
 )
 from teky.apply.answers.questionnaire import HOW_FOUND, asked_each_time, saved_answer
-from teky.apply.answers.rules import RULES, deterministic_answer, relocation_option_answer
+from teky.apply.answers.rules import (
+    RULES,
+    asks_cover_letter_file,
+    deterministic_answer,
+    relocation_option_answer,
+)
 from teky.apply.answers.salary import posted_pay_range
 from teky.apply.answers.source import asks_source, covered_pick, kept_pick, source_answer
 from teky.apply.form import TEXT_KINDS, FormField
@@ -96,6 +102,54 @@ def _drop_repeated_links(
     return kept
 
 
+def _drafts_cover_letter(field: FormField, documents: Documents | None) -> bool:
+    # Only a required upload with no letter on hand, and only where the draft has a place to go.
+    return (
+        documents is not None
+        and documents.drafts_dir is not None
+        and documents.cover_letter is None
+        and field.kind == "file"
+        and field.required
+        and asks_cover_letter_file(field)
+    )
+
+
+async def _file_the_letters(
+    fields: Sequence[FormField],
+    drafted: Sequence[Answer | Unanswered],
+    letters: set[str],
+    documents: Documents | None,
+    name: str,
+) -> list[Answer | Unanswered]:
+    if documents is None or documents.drafts_dir is None:
+        return list(drafted)
+    return [
+        await letter_answer(r, documents, documents.drafts_dir, name) if field.key in letters else r
+        for field, r in zip(fields, drafted, strict=True)
+    ]
+
+
+async def _settle_letters(
+    fields: Sequence[FormField], documents: Documents | None, name: str, *, can_draft: bool
+) -> tuple[dict[str, Answer | Unanswered], list[FormField]]:
+    """The required cover-letter uploads with no letter on hand. One draft per job: a later
+    prepare reuses it (or stops, if it was removed); the first drafts it the way an essay is, to
+    be saved as the file."""
+    settled: dict[str, Answer | Unanswered] = {}
+    to_draft: list[FormField] = []
+    if documents is None or documents.drafts_dir is None:
+        return settled, to_draft
+    for field in fields:
+        if not _drafts_cover_letter(field, documents):
+            continue
+        earlier = await earlier_letter(field.key, documents.drafts_dir, name)
+        if earlier is not None:
+            settled[field.key] = earlier
+        elif can_draft:
+            to_draft.append(field.model_copy(update={"kind": "textarea", "options": []}))
+    return settled, to_draft
+
+
 async def map_answers(
     fields: Sequence[FormField],
     profile: Profile,
@@ -110,10 +164,15 @@ async def map_answers(
     """Profile and resume facts first, then saved answers, then an onsite question's relocation
     option, then where the job was found, and the LLM only for what's left. `made_before` holds
     what Teky itself answered on the form prepared before, with the field it answered."""
-    results: dict[str, Answer | Unanswered] = {}
-    leftover: list[FormField] = []
+    settled, leftover = await _settle_letters(
+        fields, documents, profile.full_name, can_draft=llm is not None
+    )
+    results: dict[str, Answer | Unanswered] = dict(settled)
+    letters = {field.key for field in leftover}
     how_found = saved_answer(profile, HOW_FOUND)
     for field in fields:
+        if field.key in settled or field.key in letters:
+            continue
         result = deterministic_answer(field, profile, master=master, documents=documents, job=job)
         company = job.company if job else None
         if result is None and asked_each_time(field.label, profile, company):
@@ -149,6 +208,7 @@ async def map_answers(
         drafted = await llm_answers(
             llm, leftover, profile=profile, master=master, job=job, model=model
         )
+        drafted = await _file_the_letters(leftover, drafted, letters, documents, profile.full_name)
         results.update(
             (field.key, r)
             for field, r in _drop_repeated_links(

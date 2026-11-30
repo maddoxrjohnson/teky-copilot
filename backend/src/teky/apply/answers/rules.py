@@ -506,6 +506,25 @@ def _county_answer(
     return Unanswered(field_key=field.key, reason="the profile has no county")
 
 
+# Words that may sit around "cover letter" in a label that asks for nothing else.
+_UPLOAD_FILLER = frozenset(
+    {"upload", "attach", "your", "a", "an", "the", "optional", "pdf", "file", "document"}
+    | {"please", "here"}
+)
+
+
+def asks_cover_letter_file(field: FormField) -> bool:
+    """A file box for a cover letter and nothing else: any other word in the label ("and
+    transcripts", "Resume/") means it may ask for more than the letter would cover."""
+    if field.kind != "file":
+        return False
+    text = f" {norm(field.label)} "
+    if " cover letter " not in text:
+        return False
+    rest = text.replace(" cover letter ", " ", 1).split()
+    return all(word in _UPLOAD_FILLER for word in rest)
+
+
 def deterministic_answer(
     field: FormField,
     profile: Profile,

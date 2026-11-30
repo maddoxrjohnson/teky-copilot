@@ -8,7 +8,7 @@ from teky.apply.answers.llm import is_essay
 from teky.apply.answers.rules import asks_county
 from teky.apply.form import PAGE_CHROME_JS, FormField
 from teky.apply.profile import Schema
-from teky.apply.sheet import Answer, AnswerSheet, is_placeholder
+from teky.apply.sheet import Answer, AnswerSheet, FileRef, is_placeholder
 
 
 class Reason(StrEnum):
@@ -140,6 +140,15 @@ def decide(
                         field_key=field.key,
                     )
                 )
+        elif _drafted_letter(answer):
+            # Teky wrote this one, so it is read before it goes, however sure the model was.
+            reasons.append(
+                Escalation(
+                    reason=Reason.LOW_CONFIDENCE,
+                    detail=f"{field.label}: cover letter drafted: read it before submitting",
+                    field_key=field.key,
+                )
+            )
         elif answer.confidence < min_confidence and not (
             fill_essay_drafts and _essay_draft(field, answer)
         ):
@@ -169,3 +178,11 @@ ESSAY_FILL_FLOOR = 0.4
 
 def _essay_draft(field: FormField, answer: Answer) -> bool:
     return answer.source == "llm" and is_essay(field) and answer.confidence >= ESSAY_FILL_FLOOR
+
+
+def _drafted_letter(answer: Answer) -> bool:
+    return (
+        answer.source == "llm"
+        and isinstance(answer.value, FileRef)
+        and answer.value.kind == "cover_letter"
+    )

@@ -519,7 +519,7 @@ export function makePreparedForm(overrides: Partial<PreparedForm> = {}): Prepare
       makeFormAnswer(),
       makeFormAnswer({
         field_key: "#resume",
-        value: { kind: "resume", path: "/var/teky/resume.pdf" },
+        value: { kind: "resume", path: "/var/teky/resume.pdf", text: null },
         source: "resume",
         confidence: 1,
       }),

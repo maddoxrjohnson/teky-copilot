@@ -22,6 +22,8 @@ PATH = " > "
 class FileRef(Schema):
     kind: Literal["resume", "cover_letter"]
     path: Path
+    # A letter Teky drafted: what it says, so review can read it without opening the file.
+    text: str | None = None
 
 
 class Answer(Schema):
@@ -54,6 +56,10 @@ class AnswerSheet(Schema):
 class Documents:
     resume: Path | None = None
     cover_letter: Path | None = None
+    # Where a cover letter drafted for this application may be saved; None means don't draft one.
+    drafts_dir: Path | None = None
+    tectonic_bin: str = "tectonic"
+    tectonic_timeout: float = 180.0
 
 
 @dataclass(frozen=True, slots=True)

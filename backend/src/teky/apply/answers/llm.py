@@ -67,6 +67,10 @@ are not employers or jobs: never give a project as a current or past company or 
 - Open questions (why this company, tell us about a project): draft a short answer in the \
 candidate's own voice, first person and plain, at most four sentences, built from resume \
 facts and what the posting says. No cliches and no claims the resume doesn't support.
+- A cover letter question, unlike the limit above, asks for a short letter of at most three \
+short paragraphs in the candidate's own voice, built only from resume facts and what the \
+posting says. No claims the resume doesn't support, and no salary, clearance or referral \
+facts. If the posting text is empty, set value to "{NEEDS_HUMAN}".
 - When a question has max_length, the value must be at most that many characters.
 - confidence: from 0 to 1, how sure you are that this is correct and what the candidate \
 would say. 1 means the profile or resume states it outright.

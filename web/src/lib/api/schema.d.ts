@@ -2481,6 +2481,8 @@ export interface components {
        * Format: path
        */
       path: string;
+      /** Text */
+      text: string | null;
     };
     /** FilledReport */
     FilledReport: {

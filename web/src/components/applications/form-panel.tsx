@@ -6,6 +6,7 @@ import {
   FlaskConicalIcon,
   InfoIcon,
   PencilIcon,
+  Trash2Icon,
   TriangleAlertIcon,
 } from "lucide-react";
 import { useId, useState } from "react";
@@ -27,7 +28,7 @@ import type { AnswerSource, Application, Blocker, PreparedForm } from "@/lib/api
 import { canEditAnswers, canPrepare } from "@/lib/application-actions";
 import { formatDateTime, humanize, plural, timeAgo } from "@/lib/format";
 import { DEFAULT_MIN_CONFIDENCE, display, rowsOf, type Row } from "@/lib/prepared-form";
-import { screenshotUrl, usePreparedForm } from "@/lib/queries/applications";
+import { screenshotUrl, useEditAnswers, usePreparedForm } from "@/lib/queries/applications";
 import { useAppSettings } from "@/lib/queries/settings";
 import { cn } from "@/lib/utils";
 
@@ -188,6 +189,7 @@ function Prepared({
               row={row}
               applicationId={application.id}
               editable={editable && row.field.kind !== "file"}
+              removable={editable}
               minConfidence={minConfidence}
             />
           ))}
@@ -279,11 +281,13 @@ function AnswerRow({
   row,
   applicationId,
   editable,
+  removable,
   minConfidence,
 }: {
   row: Row;
   applicationId: string;
   editable: boolean;
+  removable: boolean;
   minConfidence: number;
 }) {
   const { field, answer, unansweredReason, issues } = row;
@@ -291,6 +295,14 @@ function AnswerRow({
   // A flagged row opens in the editor until the person saves or closes it.
   const [editing, setEditing] = useState<boolean | null>(null);
   const labelId = useId();
+  const edit = useEditAnswers(applicationId);
+  // A file can't be edited, but a letter Teky wrote can be taken away; the field then stops again.
+  const drafted =
+    removable &&
+    answer?.source === "llm" &&
+    typeof answer.value === "object" &&
+    !Array.isArray(answer.value) &&
+    answer.value.kind === "cover_letter";
   const showEditor = editable && (editing ?? flagged);
 
   return (
@@ -358,6 +370,19 @@ function AnswerRow({
                 aria-label={`Edit the answer to “${field.label}”`}
               >
                 <PencilIcon aria-hidden />
+              </Button>
+            )}
+            {drafted && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                disabled={edit.isPending}
+                onClick={() =>
+                  edit.mutate([{ field_key: field.key, value: null, remember: false }])
+                }
+                aria-label={`Remove the drafted cover letter for “${field.label}”`}
+              >
+                <Trash2Icon aria-hidden />
               </Button>
             )}
           </span>

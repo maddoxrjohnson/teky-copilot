@@ -2588,6 +2588,29 @@ async def test_ashby_date_picker_keeps_the_day_of_an_iso_answer(
 
 
 @pytest.mark.browser
+async def test_ashby_reads_a_required_cover_letter_upload_as_a_file_field(
+    page: Page, ats: MockATS, tmp_path: Path
+) -> None:
+    await page.goto(ats.capture_pages("ashby-required-cover-letter-file")[0])
+    adapter = AshbyAdapter(pace=no_pause)
+    fields = await adapter.fields(page)
+    (cover,) = [f for f in fields if f.label == "Cover Letter"]
+    assert cover.kind == "file"
+    assert cover.required
+
+    letter = tmp_path / "letter.pdf"
+    letter.write_bytes(b"%PDF-1.4")
+    given = Answer(
+        field_key=cover.key,
+        value=FileRef(kind="cover_letter", path=letter),
+        source="llm",
+        confidence=0.6,
+    )
+    report = await adapter.fill(page, [given], Documents(), fields=[cover])
+    assert report.fields[0].ok, report.fields[0].error
+
+
+@pytest.mark.browser
 async def test_ashby_reads_an_optional_other_link_box_as_text(page: Page, ats: MockATS) -> None:
     await page.goto(ats.capture_pages("ashby-other-link")[0])
     fields = await AshbyAdapter(pace=no_pause).fields(page)

@@ -1,10 +1,12 @@
+from pathlib import Path
+
 import pytest
 
 from teky.apply.answers import map_answers
 from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer, Profile
-from teky.apply.sheet import Answer, AnswerSheet, Unanswered
+from teky.apply.sheet import Answer, AnswerSheet, FileRef, Unanswered
 from teky.llm.fake import FakeLLM
 from teky.resume.models import MasterResume
 
@@ -105,6 +107,33 @@ def test_essay_drafts_are_filled_when_asked_and_facts_still_stop() -> None:
     assert stops(True) == [
         (Reason.LOW_CONFIDENCE, NOTES.key),
         (Reason.LOW_CONFIDENCE, AUTHORIZED.key),
+    ]
+
+
+@pytest.mark.parametrize("fill_essay_drafts", [False, True])
+def test_a_drafted_cover_letter_always_stops_for_review(fill_essay_drafts: bool) -> None:
+    cover = FormField(key="#cover", label="Cover Letter", kind="file", required=True)
+    letter = Answer(
+        field_key=cover.key,
+        value=FileRef(kind="cover_letter", path=Path("/tmp/letter.pdf"), text="Dear team"),
+        source="llm",
+        confidence=0.9,
+    )
+    sheet = AnswerSheet(answers=[sure(NAME.key), sure(RESUME.key), letter], unanswered=[])
+
+    verdict = decide(
+        [NAME, RESUME, cover],
+        sheet,
+        min_confidence=0.75,
+        fill_essay_drafts=fill_essay_drafts,
+    )
+
+    assert [(r.reason, r.field_key, r.detail) for r in verdict.reasons] == [
+        (
+            Reason.LOW_CONFIDENCE,
+            cover.key,
+            "Cover Letter: cover letter drafted: read it before submitting",
+        )
     ]
 
 

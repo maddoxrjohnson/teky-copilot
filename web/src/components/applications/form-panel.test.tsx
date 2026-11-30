@@ -430,4 +430,58 @@ describe("FormPanel", () => {
     await user.click(screen.getByRole("button", { name: "Fill in the form again" }));
     await waitFor(() => expect(prepared).toBe(app.id));
   });
+
+  it("shows a drafted cover letter's text and removes it", async () => {
+    const letter = "I build freight software.\n\nI would like to join.";
+    const base = makePreparedForm();
+    const { app, patches } = seed({
+      form: {
+        fields: [
+          ...base.fields,
+          makeFormField({ key: "#cover", label: "Cover Letter", kind: "file" }),
+        ],
+        answers: [
+          ...base.answers,
+          makeFormAnswer({
+            field_key: "#cover",
+            value: {
+              kind: "cover_letter",
+              path: "/var/teky/Jordan Rivera Cover Letter.pdf",
+              text: letter,
+            },
+            source: "llm",
+            confidence: 0.6,
+          }),
+        ],
+      },
+    });
+    server.use(
+      mockApi.patch("/api/applications/{application_id}/answers", async ({ request }) => {
+        patches.push(((await request.json()) as { answers: AnswerEdit[] }).answers);
+        return makePreparedForm({ application_id: app.id });
+      }),
+    );
+    const { user } = renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    const cover = row("Cover Letter");
+    expect(cover).toHaveTextContent("Jordan Rivera Cover Letter.pdf");
+    expect(within(cover).getByText(/I build freight software\./)).toHaveClass(
+      "whitespace-pre-wrap",
+    );
+    expect(within(cover).queryByRole("button", { name: /Edit/ })).not.toBeInTheDocument();
+
+    await user.click(
+      within(cover).getByRole("button", {
+        name: "Remove the drafted cover letter for “Cover Letter”",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(patches).toEqual([[{ field_key: "#cover", value: null, remember: false }]]),
+    );
+    expect(
+      within(row("Resume/CV")).queryByRole("button", { name: /Remove the drafted/ }),
+    ).not.toBeInTheDocument();
+  });
 });

@@ -67,7 +67,13 @@ async def _target(session: AsyncSession, app: Application, settings: Settings) -
             description=job.description or "",
             platforms=tuple(dict.fromkeys(source for source, _ in sources)),
         ),
-        documents=Documents(resume=resume),
+        documents=Documents(
+            resume=resume,
+            # One letter per job, shared by every application for it; practice never drafts.
+            drafts_dir=None if app.practice else settings.artifacts_dir / "jobs" / str(job.id),
+            tectonic_bin=settings.tectonic_bin,
+            tectonic_timeout=settings.tectonic_timeout,
+        ),
         status=app.status,
         resume_version_id=app.resume_version_id,
         live=app.submit_live,

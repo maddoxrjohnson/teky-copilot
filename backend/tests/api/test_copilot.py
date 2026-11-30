@@ -1325,6 +1325,7 @@ class TestAnswers:
         assert by_key["#resume"]["value"] == {
             "kind": "resume",
             "path": str(tmp_path / f"{app.id}.pdf"),
+            "text": None,
         }
         assert by_key["#why"]["source"] == "llm"
         assert by_key["#why"]["confidence"] == 0.6

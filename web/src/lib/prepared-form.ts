@@ -41,7 +41,9 @@ export function display(value: FormAnswer["value"] | FieldFill["actual"] | undef
   if (Array.isArray(value)) return value.length ? value.join(", ") : "—";
   if (typeof value === "object") {
     const name = value.path.split(/[\\/]/).pop();
-    return `${value.kind === "resume" ? "Resume" : "Cover letter"}: ${name}`;
+    const file = `${value.kind === "resume" ? "Resume" : "Cover letter"}: ${name}`;
+    // A drafted letter is shown whole, so it can be read here before it is sent.
+    return value.text ? `${file}\n\n${value.text}` : file;
   }
   return value;
 }

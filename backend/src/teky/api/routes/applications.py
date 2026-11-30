@@ -1,4 +1,6 @@
+import asyncio
 import uuid
+from pathlib import Path
 from typing import Literal
 
 import structlog
@@ -46,6 +48,7 @@ from teky.services.applying import (
     form_sheet,
     get_prepared,
     missing_required,
+    remove_drafted_letters,
 )
 from teky.services.copilot import NotQueued, in_chrome, send_to_chrome, take_back_from_chrome
 from teky.services.descriptions import NeedsDescription
@@ -321,8 +324,16 @@ async def patch_answers(
     if settings.demo and any(e.remember for e in body.answers):
         raise Conflict("the demo can't save answers for next time")
     app = await get_or_404(session, Application, application_id)
-    form = await edit_answers(session, app, body.answers, profile_path=settings.profile_path)
-    return _prepared_out(form, await company_name(session, application_id))
+    cleared: list[Path] = []
+    form = await edit_answers(
+        session, app, body.answers, profile_path=settings.profile_path, cleared_letters=cleared
+    )
+    out = _prepared_out(form, await company_name(session, application_id))
+    if cleared:
+        # Only once the edit is saved: if the commit fails, the form still holds the letter.
+        await session.commit()
+        await asyncio.to_thread(remove_drafted_letters, cleared, settings.artifacts_dir)
+    return out
 
 
 @router.get(

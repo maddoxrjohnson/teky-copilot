@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 
@@ -5,19 +6,22 @@ import pytest
 
 from teky.apply.answers import (
     CUT_MAX_CONFIDENCE,
+    ESSAY_MAX_CONFIDENCE,
     NEEDS_HUMAN,
     DraftAnswer,
     DraftAnswers,
     map_answers,
 )
+from teky.apply.answers.cover_letter import write_cover_letter
 from teky.apply.answers.llm import answer_request
 from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
 from teky.apply.profile import Profile
-from teky.apply.sheet import Documents, FileRef, JobContext
+from teky.apply.sheet import AnswerSheet, Documents, FileRef, JobContext
 from teky.llm.base import LLMUnavailable
 from teky.llm.fake import FakeLLM
 from teky.resume.models import MasterResume
+from teky.resume.pdf import extract_text
 from tests.resume.canned import COMPANY, JOB_DESCRIPTION, JOB_TITLE
 
 JOB = JobContext(title=JOB_TITLE, company=COMPANY, description=JOB_DESCRIPTION)
@@ -335,3 +339,298 @@ async def test_a_required_box_that_repeats_a_given_link_keeps_the_draft(
     answer = sheet.answer_for(required.key)
     assert answer is not None
     assert answer.value == github
+
+
+def files_in(folder: Path) -> list[Path]:
+    return list(folder.iterdir())
+
+
+COVER_LETTER = FormField(key="#cover", label="Cover Letter", kind="file", required=True)
+OPTIONAL_COVER_LETTER = FormField(key="#cover2", label="Cover letter", kind="file")
+
+
+async def test_a_required_cover_letter_upload_is_drafted_into_a_file(
+    profile: Profile, master: MasterResume, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_compile(tex: str, workdir: Path, **_: object) -> bytes:
+        return b"%PDF-1.4 " + tex.encode()
+
+    monkeypatch.setattr("teky.apply.answers.cover_letter.compile_tex", fake_compile)
+    letter = "I build freight software.\n\nI would like to join."
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(COVER_LETTER.key, letter, 0.9)])]})
+
+    sheet = await map_answers(
+        [RESUME_FIELD, COVER_LETTER, OPTIONAL_COVER_LETTER],
+        profile,
+        master=master,
+        documents=Documents(resume=RESUME, drafts_dir=tmp_path),
+        job=JOB,
+        llm=llm,
+        model="smart",
+    )
+
+    answer = sheet.answer_for(COVER_LETTER.key)
+    assert answer is not None
+    assert isinstance(answer.value, FileRef)
+    assert answer.value.kind == "cover_letter"
+    assert answer.value.path.parent == tmp_path
+    assert answer.value.path.read_bytes().startswith(b"%PDF")
+    assert answer.source == "llm"
+    assert answer.confidence <= 0.6
+    assert answer.rationale == "because"
+    # Only a required upload is drafted; the optional one is left alone.
+    [call] = llm.calls_for(DraftAnswers)
+    assert COVER_LETTER.key in call.messages[0]["content"]
+    assert OPTIONAL_COVER_LETTER.key not in call.messages[0]["content"]
+    assert [u.field_key for u in sheet.unanswered] == [OPTIONAL_COVER_LETTER.key]
+    assert sheet.answer_for(RESUME_FIELD.key) is not None
+
+
+LETTER = "I build freight software.\n\nI would like to join."
+
+
+@pytest.fixture
+def pdf_letters(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_compile(tex: str, workdir: Path, **_: object) -> bytes:
+        return b"%PDF-1.4 " + tex.encode()
+
+    monkeypatch.setattr("teky.apply.answers.cover_letter.compile_tex", fake_compile)
+
+
+async def prepare_letter(
+    llm: FakeLLM, profile: Profile, master: MasterResume, drafts_dir: Path
+) -> AnswerSheet:
+    return await map_answers(
+        [RESUME_FIELD, COVER_LETTER],
+        profile,
+        master=master,
+        documents=Documents(resume=RESUME, drafts_dir=drafts_dir),
+        job=JOB,
+        llm=llm,
+        model="smart",
+    )
+
+
+@pytest.mark.usefixtures("pdf_letters")
+async def test_a_drafted_cover_letter_carries_its_text(
+    profile: Profile, master: MasterResume, tmp_path: Path
+) -> None:
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(COVER_LETTER.key, LETTER)])]})
+
+    sheet = await prepare_letter(llm, profile, master, tmp_path)
+
+    answer = sheet.answer_for(COVER_LETTER.key)
+    assert answer is not None
+    assert isinstance(answer.value, FileRef)
+    assert answer.value.text == LETTER
+
+
+@pytest.mark.usefixtures("pdf_letters")
+async def test_a_drafted_cover_letter_is_reused_on_the_next_prepare(
+    profile: Profile, master: MasterResume, tmp_path: Path
+) -> None:
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(COVER_LETTER.key, LETTER)])]})
+
+    first = await prepare_letter(llm, profile, master, tmp_path)
+    again = await prepare_letter(llm, profile, master, tmp_path)
+
+    assert len(llm.calls_for(DraftAnswers)) == 1
+    before, after = first.answer_for(COVER_LETTER.key), again.answer_for(COVER_LETTER.key)
+    assert before is not None
+    assert after is not None
+    assert after.value == before.value
+    assert isinstance(after.value, FileRef)
+    assert after.value.text == LETTER
+    assert (after.source, after.confidence) == ("llm", ESSAY_MAX_CONFIDENCE)
+    assert after.rationale == "the cover letter Teky drafted for this job earlier"
+
+
+@pytest.mark.usefixtures("pdf_letters")
+async def test_a_removed_drafted_cover_letter_is_not_redrafted(
+    profile: Profile, master: MasterResume, tmp_path: Path
+) -> None:
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(COVER_LETTER.key, LETTER)])]})
+    first = await prepare_letter(llm, profile, master, tmp_path)
+    given = first.answer_for(COVER_LETTER.key)
+    assert given is not None
+    assert isinstance(given.value, FileRef)
+    given.value.path.unlink()
+
+    again = await prepare_letter(llm, profile, master, tmp_path)
+
+    assert len(llm.calls_for(DraftAnswers)) == 1
+    assert again.answer_for(COVER_LETTER.key) is None
+    [gap] = [u for u in again.unanswered if u.field_key == COVER_LETTER.key]
+    assert "removed" in gap.reason
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Resume/Cover Letter",
+        "Resume and Cover Letter",
+        "Upload your CV and cover letter",
+        "Cover letter / Portfolio",
+        "Cover Letter and Transcripts",
+        "Cover letter / Unofficial transcripts",
+        "Cover letter and letters of recommendation",
+        "Cover letter and supporting documents",
+        "Cover letter and reference letters",
+    ],
+)
+async def test_a_combined_upload_is_not_drafted(
+    label: str, profile: Profile, master: MasterResume, tmp_path: Path
+) -> None:
+    llm = FakeLLM()
+    combined = FormField(key="#both", label=label, kind="file", required=True)
+
+    sheet = await map_answers(
+        [combined],
+        profile,
+        master=master,
+        documents=Documents(resume=RESUME, drafts_dir=tmp_path),
+        job=JOB,
+        llm=llm,
+        model="smart",
+    )
+
+    assert llm.calls == []
+    assert "no cover letter" in sheet.unanswered[0].reason
+
+
+@pytest.mark.usefixtures("pdf_letters")
+@pytest.mark.parametrize("label", ["Cover Letter", "Upload your cover letter (PDF)"])
+async def test_a_plain_cover_letter_upload_is_drafted(
+    label: str, profile: Profile, master: MasterResume, tmp_path: Path
+) -> None:
+    field = FormField(key="#cover", label=label, kind="file", required=True)
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(field.key, LETTER)])]})
+
+    sheet = await map_answers(
+        [field],
+        profile,
+        master=master,
+        documents=Documents(resume=RESUME, drafts_dir=tmp_path),
+        job=JOB,
+        llm=llm,
+        model="smart",
+    )
+
+    answer = sheet.answer_for(field.key)
+    assert answer is not None
+    assert isinstance(answer.value, FileRef)
+    assert answer.value.kind == "cover_letter"
+
+
+@pytest.mark.usefixtures("pdf_letters")
+async def test_a_letter_drafted_for_the_job_is_reused_by_the_next_application(
+    profile: Profile, master: MasterResume, tmp_path: Path
+) -> None:
+    job_drafts = tmp_path / "jobs" / "one-job"
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(COVER_LETTER.key, LETTER)])]})
+
+    first = await prepare_letter(llm, profile, master, job_drafts)
+    second = await prepare_letter(llm, profile, master, job_drafts)
+
+    assert len(llm.calls_for(DraftAnswers)) == 1
+    before, after = first.answer_for(COVER_LETTER.key), second.answer_for(COVER_LETTER.key)
+    assert before is not None
+    assert after is not None
+    assert after.value == before.value
+
+
+async def test_a_drafted_cover_letter_compiles_with_the_configured_tectonic(
+    profile: Profile, master: MasterResume, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+
+    async def fake_compile(tex: str, workdir: Path, *, tectonic_bin: str = "tectonic") -> bytes:
+        seen.append(tectonic_bin)
+        return b"%PDF-1.4"
+
+    monkeypatch.setattr("teky.apply.answers.cover_letter.compile_tex", fake_compile)
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(COVER_LETTER.key, LETTER)])]})
+
+    await map_answers(
+        [COVER_LETTER],
+        profile,
+        master=master,
+        documents=Documents(resume=RESUME, drafts_dir=tmp_path, tectonic_bin="/opt/tex/tectonic"),
+        job=JOB,
+        llm=llm,
+        model="smart",
+    )
+
+    assert seen == ["/opt/tex/tectonic"]
+
+
+async def test_a_cover_letter_that_compiles_too_slowly_is_saved_as_text(
+    profile: Profile, master: MasterResume, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def slow_compile(tex: str, workdir: Path, **_: object) -> bytes:
+        await asyncio.sleep(5)
+        return b"%PDF-1.4"
+
+    monkeypatch.setattr("teky.apply.answers.cover_letter.compile_tex", slow_compile)
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(COVER_LETTER.key, LETTER)])]})
+
+    sheet = await map_answers(
+        [COVER_LETTER],
+        profile,
+        master=master,
+        documents=Documents(resume=RESUME, drafts_dir=tmp_path, tectonic_timeout=0.01),
+        job=JOB,
+        llm=llm,
+        model="smart",
+    )
+
+    answer = sheet.answer_for(COVER_LETTER.key)
+    assert answer is not None
+    assert isinstance(answer.value, FileRef)
+    assert answer.value.path.suffix == ".txt"
+
+
+async def test_a_cover_letter_upload_is_not_drafted_without_a_place_to_save_it(
+    profile: Profile, master: MasterResume
+) -> None:
+    llm = FakeLLM()
+    sheet = await map_answers(
+        [COVER_LETTER],
+        profile,
+        master=master,
+        documents=Documents(resume=RESUME),
+        job=JOB,
+        llm=llm,
+        model="smart",
+    )
+    assert llm.calls == []
+    assert "no cover letter" in sheet.unanswered[0].reason
+
+
+async def test_a_cover_letter_the_model_cant_write_stays_unanswered(
+    profile: Profile, master: MasterResume, tmp_path: Path
+) -> None:
+    llm = FakeLLM(
+        {"DraftAnswers": [DraftAnswers(answers=[draft(COVER_LETTER.key, NEEDS_HUMAN, 0.0)])]}
+    )
+    sheet = await map_answers(
+        [COVER_LETTER],
+        profile,
+        master=master,
+        documents=Documents(resume=RESUME, drafts_dir=tmp_path),
+        llm=llm,
+        model="smart",
+    )
+    assert sheet.answers == []
+    assert "needs a human" in sheet.unanswered[0].reason
+    assert files_in(tmp_path) == []
+
+
+@pytest.mark.tectonic
+async def test_the_cover_letter_compiles_to_a_real_pdf(tmp_path: Path) -> None:
+    path = await write_cover_letter(
+        "Dear team,\n\nI built R&D tools at 100% uptime.", tmp_path, "Jordan Rivera"
+    )
+    assert path.suffix == ".pdf"
+    text = extract_text(path)
+    assert "R&D tools at 100% uptime" in text

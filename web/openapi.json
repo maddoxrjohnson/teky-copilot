@@ -8908,11 +8908,22 @@
             "type": "string",
             "format": "path",
             "title": "Path"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": ["kind", "path"],
+        "required": ["kind", "path", "text"],
         "title": "FileRef"
       },
       "FilledReport": {

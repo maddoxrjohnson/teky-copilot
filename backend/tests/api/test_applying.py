@@ -1,3 +1,4 @@
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply import windows_chrome
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT
+from teky.apply.form import FormField
 from teky.apply.sheet import Answer, FileRef, Unanswered
 from teky.db.models import Application, PreparedForm
 from teky.domain.applications import ApplicationStatus
@@ -86,7 +88,11 @@ async def test_the_prepared_form_shows_fields_answers_and_gaps(
         "aliases": [],
         "exact_name": False,
     }
-    assert body["answers"][2]["value"] == {"kind": "resume", "path": str(tmp_path / "resume.pdf")}
+    assert body["answers"][2]["value"] == {
+        "kind": "resume",
+        "path": str(tmp_path / "resume.pdf"),
+        "text": None,
+    }
     assert body["missing_required"] == ["#authorized"]
     assert body["has_screenshot"] is True
     assert body["has_final_screenshot"] is False
@@ -115,6 +121,92 @@ async def test_answers_are_edited_before_approval(
     assert (edited["value"], edited["source"]) == ("Yes", "human")
     assert body["edited_at"] is not None
     assert [u["field_key"] for u in body["unanswered"]] == ["#heard"]
+
+
+async def with_drafted_letter(db: AsyncSession, app: Application, upload: Path) -> None:
+    form_row = await get_prepared(db, app.id)
+    assert form_row is not None
+    letter = Answer(
+        field_key="#cover",
+        value=FileRef(kind="cover_letter", path=upload, text="Dear team"),
+        source="llm",
+        confidence=0.6,
+    )
+    form_row.fields = [
+        *form_row.fields,
+        FormField(key="#cover", label="Cover Letter", kind="file", required=True).model_dump(
+            mode="json"
+        ),
+    ]
+    form_row.answers = [*form_row.answers, letter.model_dump(mode="json")]
+    await db.flush()
+
+
+async def test_clearing_a_drafted_cover_letter_removes_its_file(
+    client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+) -> None:
+    app = await prepared(db, tmp_path)
+    upload = tmp_path / "Jordan Rivera Cover Letter.pdf"
+    upload.write_bytes(b"%PDF-1.4")
+    sidecar = tmp_path / "cover-letter.txt"
+    sidecar.write_text("Dear team")
+    await with_drafted_letter(db, app, upload)
+
+    resp = await client.patch(
+        f"/api/applications/{app.id}/answers",
+        json={"answers": [{"field_key": "#cover", "value": None}]},
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert not upload.exists()
+    assert sidecar.read_text() == "Dear team"
+    assert all(a["field_key"] != "#cover" for a in body["answers"])
+    gap = next(u for u in body["unanswered"] if u["field_key"] == "#cover")
+    assert gap["reason"] == "cleared by a person"
+
+
+async def test_a_cleared_cover_letter_survives_a_failed_commit(
+    client: httpx.AsyncClient,
+    db: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = await prepared(db, tmp_path)
+    upload = tmp_path / "Jordan Rivera Cover Letter.pdf"
+    upload.write_bytes(b"%PDF-1.4")
+    await with_drafted_letter(db, app, upload)
+
+    async def failing_commit() -> None:
+        raise RuntimeError("commit failed")
+
+    monkeypatch.setattr(db, "commit", failing_commit)
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await client.patch(
+            f"/api/applications/{app.id}/answers",
+            json={"answers": [{"field_key": "#cover", "value": None}]},
+        )
+
+    assert upload.exists()
+
+
+async def test_clearing_a_cover_letter_outside_the_artifacts_folder_leaves_the_file(
+    client: httpx.AsyncClient, db: AsyncSession, tmp_path: Path
+) -> None:
+    app = await prepared(db, tmp_path)
+    with tempfile.TemporaryDirectory() as elsewhere:
+        stray = Path(elsewhere) / "Jordan Rivera Cover Letter.pdf"
+        stray.write_bytes(b"%PDF-1.4")
+        await with_drafted_letter(db, app, stray)
+
+        resp = await client.patch(
+            f"/api/applications/{app.id}/answers",
+            json={"answers": [{"field_key": "#cover", "value": None}]},
+        )
+
+        assert resp.status_code == 200
+        assert stray.exists()
 
 
 async def test_an_option_the_field_doesnt_have_is_refused(

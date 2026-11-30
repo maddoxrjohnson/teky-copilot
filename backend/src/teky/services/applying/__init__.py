@@ -16,6 +16,7 @@ from teky.services.applying.prepared_forms import (
     form_sheet,
     get_prepared,
     missing_required,
+    remove_drafted_letters,
 )
 from teky.services.applying.preparing import due_for_prepare, prepare_application
 from teky.services.applying.refilling import with_reviewed_options
@@ -86,6 +87,7 @@ __all__ = [
     "missing_required",
     "prepare_application",
     "recover_stuck_submits",
+    "remove_drafted_letters",
     "submit_application",
     "submitted_today",
     "with_reviewed_options",

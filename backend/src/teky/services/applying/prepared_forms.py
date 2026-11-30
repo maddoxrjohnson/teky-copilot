@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +16,7 @@ from teky.apply.profile import Schema, load_profile
 from teky.apply.sheet import (
     Answer,
     AnswerSheet,
+    FileRef,
     Unanswered,
 )
 from teky.db.models import (
@@ -27,6 +29,8 @@ from teky.domain.enums import EntityType
 from teky.services.applying.types import EDITABLE, AnswerEdit, AnswersLocked, Blocker, InvalidAnswer
 from teky.services.events import record_event
 from teky.storage.yaml_files import locked, write_yaml
+
+log = structlog.get_logger()
 
 
 def form_fields(form: PreparedForm) -> list[FormField]:
@@ -112,6 +116,27 @@ def _remember(path: Path, answers: Sequence[tuple[FormField, str]], company: str
         write_yaml(path, profile.model_copy(update={"answer_bank": bank}))
 
 
+def _drafted_letter(answer: Answer) -> Path | None:
+    value = answer.value
+    if answer.source != "llm" or not isinstance(value, FileRef) or value.kind != "cover_letter":
+        return None
+    return value.path
+
+
+def remove_drafted_letters(paths: Sequence[Path], artifacts_dir: Path) -> None:
+    """Delete the files of cover letters Teky drafted, but only ones inside the artifacts folder:
+    the path is stored data, and clearing an answer must not delete just any file. A file that
+    can't be deleted is logged and left, since the edit it followed is already saved."""
+    root = artifacts_dir.resolve()
+    for path in paths:
+        try:
+            target = path.resolve()
+            if target.is_relative_to(root) and target.is_file():
+                target.unlink()
+        except OSError:
+            log.warning("prepared_forms.letter_not_removed", path=str(path), exc_info=True)
+
+
 async def edit_answers(
     session: AsyncSession,
     app: Application,
@@ -119,9 +144,12 @@ async def edit_answers(
     *,
     actor: str = "human",
     profile_path: Path | None = None,
+    cleared_letters: list[Path] | None = None,
 ) -> PreparedForm:
     """Replace answers on the prepared form before it's approved; choices must be exact options.
-    An answer marked to remember is also saved to the profile's answer bank."""
+    An answer marked to remember is also saved to the profile's answer bank. Clearing a cover
+    letter Teky drafted adds its file to `cleared_letters`, for the caller to delete once the edit
+    is committed (`remove_drafted_letters`)."""
     await session.refresh(app, with_for_update=True)
     if app.status not in EDITABLE:
         raise AnswersLocked(
@@ -145,7 +173,9 @@ async def edit_answers(
         if field is None:
             raise InvalidAnswer(f"the form has no field {edit.field_key!r}")
         if edit.value is None:
-            answers.pop(field.key, None)
+            old = answers.pop(field.key, None)
+            if old is not None and cleared_letters is not None and (path := _drafted_letter(old)):
+                cleared_letters.append(path)
             unanswered[field.key] = Unanswered(field_key=field.key, reason="cleared by a person")
             continue
         value = _check_edit(field, edit.value)
