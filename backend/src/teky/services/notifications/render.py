@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
+import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,6 +12,8 @@ from teky.config import Settings
 from teky.db.models import Application, Company, Job, Notification
 from teky.domain.enums import NotificationKind
 from teky.services.notifications.transport import Message
+
+log = structlog.get_logger()
 
 _DIGEST_LIST_LIMIT = 10
 
@@ -89,9 +92,13 @@ def gmail_connect_link(settings: Settings) -> str:
     return f"{settings.public_url.rstrip('/')}/api/gmail/connect"
 
 
-def render_gmail_expiring(payload: dict[str, Any], settings: Settings) -> Message:
+def _gmail_expires(payload: dict[str, Any]) -> str:
     at = datetime.fromisoformat(payload["expires_at"]).astimezone(UTC)
-    expires = f"{at:%a %b} {at.day}, {at:%H:%M} UTC"
+    return f"{at:%a %b} {at.day}, {at:%H:%M} UTC"
+
+
+def render_gmail_expiring(payload: dict[str, Any], settings: Settings) -> Message:
+    expires = _gmail_expires(payload)
     reads = "confirmations or security codes"
     if payload.get("alert_emails"):
         reads = f"job alerts, {reads}"
@@ -170,6 +177,37 @@ def _lines(
     return text, rows
 
 
+def _alert_line(kind: str, payload: dict[str, Any], settings: Settings) -> tuple[str, str, str]:
+    """What a held-back alert says in the digest: the line, then where its link goes."""
+    settings_link = f"{settings.web_origin.rstrip('/')}/settings"
+    match kind:
+        case NotificationKind.GMAIL_EXPIRING:
+            line = f"Gmail access runs out around {_gmail_expires(payload)}"
+            return line, gmail_connect_link(settings), "Reconnect Gmail"
+        case NotificationKind.ATS_PASSWORD_RESET:
+            site = payload.get("tenant") or "a company's site"
+            line = f"Teky reset your password on {site}; the new one is in Settings"
+            return line, settings_link, "Open settings"
+        case NotificationKind.OUTREACH_REPLY:
+            who = payload.get("contact") or payload.get("from") or "Someone"
+            line = f"{who} replied to {payload.get('subject') or 'your email'}"
+            return line, outreach_link(settings), "Open outreach"
+        case NotificationKind.OUTREACH_ATTENTION:
+            line = f"Outreach needs you: {payload.get('reason') or 'no reason given'}"
+            return line, outreach_link(settings), "Open outreach"
+        case _:
+            raise ValueError(f"no digest line for {kind}")
+
+
+def _safe_alert_line(alert: dict[str, Any], settings: Settings) -> tuple[str, str, str]:
+    # One malformed alert must not keep the whole digest from going out.
+    try:
+        return _alert_line(alert["kind"], alert["payload"], settings)
+    except Exception:
+        log.exception("notify.digest_alert_unreadable", kind=alert.get("kind"))
+        return "Something else came up in Teky", settings.web_origin.rstrip("/"), "Open Teky"
+
+
 def render_digest(payload: dict[str, Any], settings: Settings) -> Message:
     sections = [
         ("Waiting for your review", payload["pending_reviews"], False),
@@ -194,6 +232,17 @@ def render_digest(payload: dict[str, Any], settings: Settings) -> Message:
         text.extend(lines)
         if rows:
             body.append(f"<ul>{''.join(rows)}</ul>")
+        text.append("")
+    # Only there when the stack sends nothing but the digest.
+    if alerts := payload.get("alerts"):
+        text.append("Also came up:")
+        body.append("<h3>Also came up</h3>")
+        rows = []
+        for alert in alerts:
+            line, link, label = _safe_alert_line(alert, settings)
+            text.append(f"  - {line}. {label}: {link}")
+            rows.append(f'<li>{html.escape(line)}. <a href="{html.escape(link)}">{label}</a></li>')
+        body.append(f"<ul>{''.join(rows)}</ul>")
         text.append("")
     # A digest queued before practice runs existed has no such key.
     practice = payload.get("practice") or {}

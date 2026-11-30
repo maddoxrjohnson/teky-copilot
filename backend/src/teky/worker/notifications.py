@@ -15,7 +15,9 @@ async def dispatch_notifications(ctx: dict[str, Any]) -> dict[str, int]:
     sessionmaker = ctx["sessionmaker"]
     settings = ctx["settings"]
     async with sessionmaker() as session:
-        if not await has_due(session, window=batch_window(settings)):
+        if not await has_due(
+            session, window=batch_window(settings), digest_only=settings.notify_digest_only
+        ):
             return {}
     async with open_notifier(sessionmaker, settings) as notifier:
         if notifier is None:

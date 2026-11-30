@@ -174,7 +174,7 @@ async def test_notifications_report_what_was_sent(ctx: dict[str, Any], steps: St
 
     assert result == {"sent": 3, "retrying": 2, "failed": 1}
     assert steps.calls == ["has_due", "open_notifier", "dispatch_notifications"]
-    assert steps.kwargs["has_due"] == {"window": batch_window(settings)}
+    assert steps.kwargs["has_due"] == {"window": batch_window(settings), "digest_only": False}
     assert batch_window(settings).total_seconds() == 7 * 60
     assert steps.args["dispatch_notifications"] == (ctx["sessionmaker"], NOTIFIER)
     assert steps.kwargs["dispatch_notifications"] == {"settings": settings}

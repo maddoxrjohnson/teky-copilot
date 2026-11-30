@@ -1,9 +1,10 @@
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import ColumnElement, or_, select
+from sqlalchemy import ColumnElement, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -71,17 +72,20 @@ def batch_window(settings: Settings) -> timedelta:
 
 
 async def has_due(
-    session: AsyncSession, now: datetime | None = None, *, window: timedelta = timedelta(0)
+    session: AsyncSession,
+    now: datetime | None = None,
+    *,
+    window: timedelta = timedelta(0),
+    digest_only: bool = False,
 ) -> bool:
     now = now or datetime.now(UTC)
-    due = await session.scalar(
-        select(Notification.id).where(_ready(now), _settled(now, window)).limit(1)
-    )
+    settled = Notification.kind == NotificationKind.DIGEST if digest_only else _settled(now, window)
+    due = await session.scalar(select(Notification.id).where(_ready(now), settled).limit(1))
     return due is not None
 
 
 async def _next_batch(
-    session: AsyncSession, now: datetime, window: timedelta
+    session: AsyncSession, now: datetime, window: timedelta, *, digest_only: bool
 ) -> list[Notification]:
     # Held with SKIP LOCKED so a second worker takes other rows; every row is sent at most once
     # per transaction, and marked sent in the same one.
@@ -94,6 +98,8 @@ async def _next_batch(
     )
     if digest is not None:
         return [digest]
+    if digest_only:
+        return []
     alerts = list(
         await session.scalars(
             select(Notification)
@@ -122,7 +128,7 @@ async def dispatch_notifications(
     for _ in range(limit):
         # One email per transaction: a digest, or every alert that has settled.
         async with sessionmaker() as session, session.begin():
-            batch = await _next_batch(session, now, window)
+            batch = await _next_batch(session, now, window, digest_only=settings.notify_digest_only)
             if not batch:
                 break
             ready: list[Notification] = []
@@ -150,9 +156,22 @@ async def dispatch_notifications(
                     note.status = NotificationStatus.SENT
                     note.sent_at = sent_at
                     note.last_error = None
+                    if note.kind is NotificationKind.DIGEST:
+                        await _carried(session, note, sent_at)
                 report.sent += len(ready)
                 report.emails += 1
     return report
+
+
+async def _carried(session: AsyncSession, digest: Notification, sent_at: datetime) -> None:
+    # The alerts this digest told of count as sent, so they never go out again on their own.
+    ids = [uuid.UUID(id) for id in digest.payload.get("alert_ids", [])]
+    if ids:
+        await session.execute(
+            update(Notification)
+            .where(Notification.id.in_(ids), Notification.status == NotificationStatus.PENDING)
+            .values(status=NotificationStatus.SENT, sent_at=sent_at, last_error=None)
+        )
 
 
 def _failed(note: Notification, exc: Exception, now: datetime, report: DispatchReport) -> None:

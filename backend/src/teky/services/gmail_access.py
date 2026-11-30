@@ -12,6 +12,8 @@ from teky.ingest.gmail import PROVIDER
 from teky.services.notifications import notify
 
 REMIND_BEFORE = timedelta(hours=24)
+# A digest-only stack can say it only in a daily digest, so it has to know a day earlier.
+REMIND_BEFORE_DIGEST = timedelta(hours=48)
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,10 +24,10 @@ class GmailStatus:
     expires_at: datetime | None = None
     expired: bool = False
 
-    def expires_soon(self, now: datetime) -> bool:
+    def expires_soon(self, now: datetime, before: timedelta = REMIND_BEFORE) -> bool:
         if self.expires_at is None or self.expired:
             return False
-        return self.expires_at - REMIND_BEFORE <= now < self.expires_at
+        return self.expires_at - before <= now < self.expires_at
 
 
 async def gmail_status(
@@ -63,7 +65,8 @@ async def queue_expiry_reminder(
         status = await gmail_status(session, settings, now)
         if status.connected_at is None or status.expires_at is None:
             return False
-        if not status.expires_soon(now):
+        before = REMIND_BEFORE_DIGEST if settings.notify_digest_only else REMIND_BEFORE
+        if not status.expires_soon(now, before):
             return False
         return await notify(
             session,

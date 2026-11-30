@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import SecretStr
@@ -11,7 +12,7 @@ from teky.domain.enums import NotificationKind
 from teky.ingest.gmail import PROVIDER
 from teky.ingest.tokens import TokenCipher, mark_expired, save_token
 from teky.services.gmail_access import GmailStatus, gmail_status, queue_expiry_reminder
-from teky.services.notifications import render_gmail_expiring
+from teky.services.notifications import render_gmail_expiring, schedule_digest
 
 pytestmark = pytest.mark.db
 
@@ -91,6 +92,29 @@ async def test_the_reminder_waits_for_the_last_day(
     [note] = await reminders(db)
     assert note.payload == {"expires_at": EXPIRES.isoformat(), "alert_emails": True}
     assert note.available_at <= datetime.now(UTC)
+
+
+async def test_digest_only_warns_in_the_last_digest_before_gmail_lapses(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], keyed: Settings
+) -> None:
+    zone = ZoneInfo("America/New_York")
+    # Lapses just after the 08:00 digest, so the digest a day earlier is the last one in time.
+    lapses = datetime(2026, 10, 21, 8, 15, tzinfo=zone)
+    await connect(db, keyed, at=lapses - timedelta(days=7))
+    digest_hour = datetime(2026, 10, 20, 8, 0, tzinfo=zone)
+
+    assert not await queue_expiry_reminder(sessions, settings=keyed, now=digest_hour)
+
+    quiet = keyed.model_copy(update={"notify_digest_only": True, "digest_hour": 8})
+    assert await queue_expiry_reminder(sessions, settings=quiet, now=digest_hour)
+    assert await schedule_digest(
+        sessions, settings=quiet, zone=zone, now=digest_hour + timedelta(minutes=5)
+    )
+    digest = await db.scalar(
+        select(Notification).where(Notification.kind == NotificationKind.DIGEST)
+    )
+    assert digest is not None
+    assert [alert["kind"] for alert in digest.payload["alerts"]] == ["gmail_expiring"]
 
 
 async def test_the_reminder_goes_once_per_connection(

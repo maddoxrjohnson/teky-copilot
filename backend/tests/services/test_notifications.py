@@ -571,3 +571,114 @@ async def test_no_window_sends_alerts_right_away(
     report = await dispatch_notifications(sessions, outbox, settings=eager, now=NOW)
 
     assert report.sent == 1
+
+
+async def every_kind_of_alert(db: AsyncSession) -> list[Notification]:
+    await alerts_at(db, NOW)
+    await notify(
+        db,
+        NotificationKind.GMAIL_EXPIRING,
+        {"expires_at": "2026-10-21T15:00:00+00:00", "alert_emails": True},
+    )
+    await notify(db, NotificationKind.ATS_PASSWORD_RESET, {"tenant": "initech.wd5.example.com"})
+    await notify(
+        db,
+        NotificationKind.OUTREACH_REPLY,
+        {"contact": "Pat Example", "subject": "Coffee chat", "snippet": "Sure, Tuesday?"},
+    )
+    await notify(db, NotificationKind.OUTREACH_ATTENTION, {"reason": "the send bounced"})
+    return await pending(db)
+
+
+async def test_digest_only_sends_no_alert_on_its_own(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    notes = await every_kind_of_alert(db)
+    quiet = settings.model_copy(update={"notify_digest_only": True})
+    outbox = Outbox()
+    later = datetime.now(UTC) + timedelta(hours=2)
+
+    async with sessions() as session:
+        assert not await has_due(session, later, digest_only=True)
+    report = await dispatch_notifications(sessions, outbox, settings=quiet, now=later)
+
+    assert (report.sent, report.emails, outbox.sent) == (0, 0, [])
+    for note in notes:
+        await db.refresh(note)
+        assert (note.status, note.attempts) == (NotificationStatus.PENDING, 0)
+
+
+async def test_digest_only_folds_alerts_into_the_next_digest(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    notes = await every_kind_of_alert(db)
+    quiet = settings.model_copy(update={"notify_digest_only": True, "digest_hour": 8})
+    zone = ZoneInfo("America/New_York")
+    outbox = Outbox()
+
+    assert await schedule_digest(
+        sessions, settings=quiet, zone=zone, now=datetime(2026, 10, 20, 8, 5, tzinfo=zone)
+    )
+    later = datetime.now(UTC) + timedelta(hours=2)
+    report = await dispatch_notifications(sessions, outbox, settings=quiet, now=later)
+
+    assert report.emails == 1
+    [message] = outbox.sent
+    assert message.subject.startswith("Teky digest")
+    assert "Engineer 0 at Company 0 (why 0)" in message.text
+    assert f"{settings.public_url}/api/gmail/connect" in message.text
+    assert f'href="{settings.public_url}/api/gmail/connect"' in message.html
+    assert "initech.wd5.example.com" in message.text
+    assert "Pat Example replied to Coffee chat" in message.text
+    assert "the send bounced" in message.text
+    for note in notes:
+        await db.refresh(note)
+        assert note.status is NotificationStatus.SENT
+        assert note.sent_at is not None
+
+    # Delivered with the digest, so turning the setting off later doesn't send them again.
+    again = await dispatch_notifications(sessions, outbox, settings=settings, now=later)
+    assert (again.sent, len(outbox.sent)) == (0, 1)
+
+
+async def test_without_digest_only_the_digest_carries_no_alerts(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    await every_kind_of_alert(db)
+    zone = ZoneInfo("America/New_York")
+    tuned = settings.model_copy(update={"digest_hour": 8})
+
+    assert await schedule_digest(
+        sessions, settings=tuned, zone=zone, now=datetime(2026, 10, 20, 8, 5, tzinfo=zone)
+    )
+
+    digest = await db.scalar(
+        select(Notification).where(Notification.kind == NotificationKind.DIGEST)
+    )
+    assert digest is not None
+    assert "alerts" not in digest.payload
+    assert "Reconnect" not in render_digest(digest.payload, settings).text
+
+
+def test_a_held_alert_that_cannot_render_does_not_sink_the_digest(settings: Settings) -> None:
+    alerts = [
+        {"kind": "gmail_expiring", "payload": {}},
+        {"kind": "something_new", "payload": {}},
+        {"kind": "outreach_attention", "payload": {"reason": "the send bounced"}},
+    ]
+
+    message = render_digest(digest_payload(alerts=alerts), settings)
+
+    assert message.text.count("Something else came up in Teky") == 2
+    assert "Outreach needs you: the send bounced" in message.text
+
+
+def test_a_held_gmail_alert_links_to_reconnecting_once(settings: Settings) -> None:
+    alerts = [
+        {"kind": "gmail_expiring", "payload": {"expires_at": "2026-10-21T15:00:00+00:00"}},
+    ]
+
+    message = render_digest(digest_payload(alerts=alerts), settings)
+
+    assert message.html.count("Reconnect Gmail") == 1
+    assert "Wed Oct 21, 15:00 UTC" in message.text

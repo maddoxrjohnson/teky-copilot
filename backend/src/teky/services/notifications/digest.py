@@ -6,10 +6,16 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
-from teky.db.models import Application, Company, Event, Job, ReviewItem
+from teky.db.models import Application, Company, Event, Job, Notification, ReviewItem
 from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
-from teky.domain.enums import EntityType, NotificationKind, ReviewKind, ReviewStatus
+from teky.domain.enums import (
+    EntityType,
+    NotificationKind,
+    NotificationStatus,
+    ReviewKind,
+    ReviewStatus,
+)
 from teky.services.notifications.outbox import notify
 
 
@@ -17,8 +23,29 @@ def _app_item(app: Application, title: str, company: str) -> dict[str, Any]:
     return {"application_id": str(app.id), "title": title, "company": company}
 
 
+async def _held_alerts(session: AsyncSession) -> dict[str, Any]:
+    held = await session.scalars(
+        select(Notification)
+        .where(
+            Notification.status == NotificationStatus.PENDING,
+            Notification.kind != NotificationKind.DIGEST,
+        )
+        .order_by(Notification.created_at, Notification.id)
+    )
+    notes = list(held)
+    return {
+        "alert_ids": [str(note.id) for note in notes],
+        # Needs-you alerts aren't repeated: the digest lists every application still stuck.
+        "alerts": [
+            {"kind": note.kind.value, "payload": note.payload}
+            for note in notes
+            if note.kind is not NotificationKind.NEEDS_HUMAN
+        ],
+    }
+
+
 async def build_digest(
-    session: AsyncSession, *, day_start: datetime, now: datetime
+    session: AsyncSession, *, day_start: datetime, now: datetime, alerts: bool = False
 ) -> dict[str, Any]:
     """What the digest says, frozen when it's scheduled so a retry sends the same thing."""
     with_job = (
@@ -68,7 +95,8 @@ async def build_digest(
         .order_by(Job.fit_score.desc())
         .limit(5)
     )
-    return {
+    held = await _held_alerts(session) if alerts else {}
+    return held | {
         "date": day_start.date().isoformat(),
         "pending_reviews": [_app_item(*row) for row in pending],
         "pending_outreach": outreach or 0,
@@ -105,7 +133,12 @@ async def schedule_digest(
     if local.hour != settings.digest_hour:
         return False
     async with sessionmaker() as session, session.begin():
-        payload = await build_digest(session, day_start=day_start(now, zone), now=now)
+        payload = await build_digest(
+            session,
+            day_start=day_start(now, zone),
+            now=now,
+            alerts=settings.notify_digest_only,
+        )
         payload["gmail_lapsed"] = gmail_lapsed
         return await notify(
             session, NotificationKind.DIGEST, payload, dedupe_key=f"digest:{local.date()}"

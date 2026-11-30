@@ -198,6 +198,8 @@ class Settings(BaseSettings):
     # Alerts (needs you, replies) queued within this many minutes of the first one go out
     # together, as one email.
     notify_batch_minutes: int = Field(10, ge=0, le=120)
+    # At most one email a day: alerts are kept back and folded into the next digest.
+    notify_digest_only: bool = False
 
     @field_validator("ingest_interval_minutes")
     @classmethod
