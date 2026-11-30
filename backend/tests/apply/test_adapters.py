@@ -2546,6 +2546,29 @@ async def test_ashby_checkbox_group_fills_the_chosen_option(page: Page, ats: Moc
 
 
 @pytest.mark.browser
+async def test_ashby_source_checkbox_group_picks_the_company_site(
+    page: Page, ats: MockATS, profile: Profile
+) -> None:
+    await page.goto(ats.capture_pages("ashby-source-checkbox-group")[0])
+    adapter = AshbyAdapter(pace=no_pause)
+    (source,) = [
+        f
+        for f in await adapter.fields(page)
+        if f.label == "How did you hear about this job opportunity?"
+    ]
+    assert (source.kind, source.required, len(source.options)) == ("checkbox", True, 10)
+    job = JobContext(title="SWE", company="Acme", description="", platforms=("ashby",))
+    sheet = await map_answers([source], profile, job=job)
+    (picked,) = sheet.answers
+    assert (picked.value, picked.source) == (["Acme Website"], "default")
+
+    report = await adapter.fill(page, [picked], Documents())
+    assert report.ok, report.mismatches
+    checked = await page.locator(source.key).evaluate_all("boxes => boxes.map(b => b.checked)")
+    assert checked == [False, False, True] + [False] * 7
+
+
+@pytest.mark.browser
 async def test_ashby_fully_onsite_question_picks_open_to_relocation(
     page: Page, ats: MockATS, profile: Profile
 ) -> None:

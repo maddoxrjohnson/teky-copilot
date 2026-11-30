@@ -149,7 +149,10 @@ def names_own_site(pick: str, company: str) -> bool:
 
 
 def asks_source(field: FormField) -> bool:
-    if not field.is_choice or field.kind == "checkbox" or _yes_or_no(field):
+    if not field.is_choice or _yes_or_no(field):
+        return False
+    # A lone checkbox is a consent or yes/no box, not a menu; a group is a multi-select list.
+    if field.kind == "checkbox" and len(field.options) < 2:
         return False
     # Eightfold's follow-up to "Social Media" is labelled only "Details"; its key says source.
     return _has(norm(field.label), _ASKS_SOURCE) or "source" in field.key.lower()
@@ -189,9 +192,10 @@ def source_answer(
     ]
     for names, why in tiers:
         if (option := _pick(field.options, names)) is not None:
+            value = PATH.join([option, *rest]) if names == (first,) else option
             return Answer(
                 field_key=field.key,
-                value=PATH.join([option, *rest]) if names == (first,) else option,
+                value=[value] if field.kind == "checkbox" else value,
                 source="default",
                 confidence=DETERMINISTIC_CONFIDENCE,
                 rationale=why,

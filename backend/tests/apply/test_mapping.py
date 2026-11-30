@@ -18,7 +18,7 @@ from teky.apply.answers import (
 )
 from teky.apply.answers.experience import experience_months
 from teky.apply.answers.rules import asks_county
-from teky.apply.answers.source import own_site_choice
+from teky.apply.answers.source import asks_source, own_site_choice
 from teky.apply.entries import major_aliases
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import EEO, BankAnswer, Clearance, Profile, SalaryRange, WorkPeriod
@@ -2488,6 +2488,35 @@ def test_a_saved_source_path_answers_a_radio_with_its_first_step(
     result = source_answer(f, None, "Job Boards > Internet - Job Boards/Search Engines")
     assert result is not None
     assert result.value == expected
+
+
+ACME_SOURCES = [
+    "Agency or Non-Acme Recruiter",
+    "Acme Recruiter",
+    "Acme Website",
+    "Job Board (Indeed, Glassdoor, etc.)",
+    "LinkedIn",
+    "Newsletter",
+    "Recruiting Event",
+    "Referral",
+    "X",
+    "Other",
+]
+
+
+def test_a_source_checkbox_group_picks_the_company_site() -> None:
+    f = field("How did you hear about this job opportunity?", "checkbox", ACME_SOURCES)
+    job = JobContext(title="SWE", company="Acme", description="", platforms=("ashby",))
+    assert asks_source(f)
+    result = source_answer(f, job, "Job Boards > LinkedIn")
+    assert result is not None
+    assert result.value == ["Acme Website"]
+
+
+def test_a_lone_checkbox_about_hearing_of_us_is_not_a_source_menu() -> None:
+    f = field("How did you hear about us?", "checkbox", ["I agree"])
+    assert not asks_source(f)
+    assert source_answer(f, None) is None
 
 
 PATHED = "Job Board > Internet - Job Boards/Search Engines"
