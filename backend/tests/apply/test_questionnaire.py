@@ -80,6 +80,12 @@ def job_at(company: str = "Acme", *platforms: str) -> JobContext:
         ("onsite", "Acme", "Are you able to work from our US office three days per week?"),
         ("onsite", "Acme", "Are you able to work in the office three days per week?"),
         (
+            "onsite",
+            "Acme",
+            "We're hybrid in our NYC and Boston offices. Are you able to commit to being in one "
+            "of these offices 3 days per week?",
+        ),
+        (
             "clearance",
             "Acme",
             "Do you currently hold an active U.S. government security clearance?",
@@ -198,6 +204,8 @@ async def test_a_saved_answer_fills_a_real_wording(
             "onsite",
             "Are you able to work onsite in our Austin office 5 days a week and travel 50%?",
         ),
+        ("onsite", "Are you able to commit to being on call one week per month?"),
+        ("onsite", "Are you able to commit to working remotely full time?"),
         ("non_compete", "Are you willing to sign a non-compete agreement?"),
         (
             "non_compete",

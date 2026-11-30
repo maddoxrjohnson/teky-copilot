@@ -80,6 +80,8 @@ QUESTIONS: tuple[Question, ...] = (
             "Are you willing and able to work onsite at our office five days per week?",
             "Are you willing and able to commute to our office 2-3 days per week?",
             "Are you willing and able to commute onsite to our office for this role?",
+            "Are you able to commit to being in one of our offices 3 days per week?",
+            "Are you able to commit to being in the office 3 days a week?",
             "Are you open to working in-person in one of our offices?",
             "Given how quickly we're scaling and the level of collaboration this work requires, "
             "this role is fully onsite with the team. Are you willing to commit to this?",
