@@ -31,7 +31,7 @@ jobs:
         working-directory: ${{ matrix.package }}
     steps:
       - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           package_json_file: ${{ matrix.package }}/package.json
       # Fails on high and critical; reviewed exceptions live in pnpm-workspace.yaml.
