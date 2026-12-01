@@ -53,15 +53,21 @@ def every_office(
     for source, raw in sources:
         if source is JobSource.ASHBY:
             primary = raw.get("location")
-            listed = [o.get("location") for o in raw.get("secondaryLocations") or [] if o]
+            secondary = raw.get("secondaryLocations")
+            listed = [
+                o.get("location")
+                for o in (secondary if isinstance(secondary, list) else [])
+                if isinstance(o, dict)
+            ]
         elif source is JobSource.LEVER:
-            primary = (raw.get("categories") or {}).get("location")
-            listed = (raw.get("categories") or {}).get("allLocations") or []
+            categories = raw.get("categories")
+            categories = categories if isinstance(categories, dict) else {}
+            primary = categories.get("location")
+            all_locations = categories.get("allLocations")
+            listed = all_locations if isinstance(all_locations, list) else []
         else:
             continue
-        others = [o for o in listed if isinstance(o, str) and o.strip() and o != primary]
-        if others:
-            offices += [primary, *others]
+        offices += [primary, *listed]
     named = dict.fromkeys(o.strip() for o in offices if isinstance(o, str) and o.strip())
     return "; ".join(named) or None
 

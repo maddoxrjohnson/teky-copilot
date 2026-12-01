@@ -73,6 +73,45 @@ async def test_the_configured_tectonic_reaches_the_documents(
             "San Francisco; NYC",
         ),
         (JobSource.ASHBY, {"location": "San Francisco", "secondaryLocations": []}, "San Francisco"),
+        (
+            JobSource.ASHBY,
+            {
+                "id": "8d1b4b0e-7c2a-4f3e-9b1a-1f2e3d4c5b6a",
+                "title": "Machine Learning Engineer",
+                "location": "San Francisco",
+                "secondaryLocations": [
+                    {
+                        "location": "New York",
+                        "address": {
+                            "postalAddress": {
+                                "addressLocality": "New York",
+                                "addressRegion": "NY",
+                                "addressCountry": "United States",
+                            }
+                        },
+                    },
+                    "Boston",
+                    None,
+                    7,
+                    ["Denver"],
+                ],
+                "isRemote": False,
+                "workplaceType": "OnSite",
+                "address": {"postalAddress": {"addressCountry": "United States"}},
+            },
+            "San Francisco; New York",
+        ),
+        (
+            JobSource.ASHBY,
+            {"location": "San Francisco", "secondaryLocations": "New York"},
+            "San Francisco",
+        ),
+        (
+            JobSource.LEVER,
+            {"categories": {"location": "San Francisco", "allLocations": "San Francisco"}},
+            "San Francisco",
+        ),
+        (JobSource.LEVER, {"categories": "San Francisco"}, "San Francisco"),
     ],
 )
 async def test_the_job_location_lists_every_office_the_ats_names(
@@ -93,3 +132,30 @@ async def test_the_job_location_lists_every_office_the_ats_names(
     app = await make_application(db, job, ApplicationStatus.TAILORED, resume=False)
 
     assert (await _target(db, app, settings)).job.location == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "raw"),
+    [
+        (JobSource.ASHBY, {"location": "Austin, TX", "secondaryLocations": []}),
+        (JobSource.LEVER, {"categories": {"location": "Austin, TX"}}),
+    ],
+)
+async def test_the_ats_primary_office_is_listed_even_without_other_offices(
+    db: AsyncSession, settings: Settings, source: JobSource, raw: dict[str, Any]
+) -> None:
+    unique = str(uuid.uuid4())
+    job = await upsert_job_from_source(
+        db,
+        posting(
+            source=source,
+            location="Remote",
+            external_id=unique,
+            apply_url=f"https://jobs.ashbyhq.com/acme/{unique}",
+            url=f"https://jobs.ashbyhq.com/acme/{unique}",
+            raw=raw,
+        ),
+    )
+    app = await make_application(db, job, ApplicationStatus.TAILORED, resume=False)
+
+    assert (await _target(db, app, settings)).job.location == "Remote; Austin, TX"
