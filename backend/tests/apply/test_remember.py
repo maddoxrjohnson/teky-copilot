@@ -1,7 +1,7 @@
 import pytest
 
 from teky.apply.answers import bank_answer
-from teky.apply.answers.remember import remember, unrememberable
+from teky.apply.answers.remember import remember, remember_field, unrememberable
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer
 
@@ -121,3 +121,45 @@ def test_recording_consent_is_answered_only_from_its_saved_system_field() -> Non
 def test_recording_consent_can_be_remembered_despite_its_short_label() -> None:
     assert unrememberable(consent_field(), "Acme Inc") is None
     assert unrememberable(consent_field(key="#q"), "Acme Inc") is not None
+
+
+def saved_consent(answer: str) -> BankAnswer:
+    return BankAnswer(
+        patterns=["interview recording consent"],
+        answer=answer,
+        kind="choice",
+        strict=True,
+        field="_systemfield_recording_consent",
+    )
+
+
+def test_recording_consent_saved_answer_needs_an_exact_option() -> None:
+    longer = FormField(
+        key=CONSENT_KEY,
+        label=CONSENT_LABEL,
+        kind="radio",
+        required=True,
+        options=["Yes, I consent to be recorded and transcribed", "Opt out of recording"],
+    )
+    saved = saved_consent("Yes, I consent to be recorded")
+
+    assert bank_answer(longer, [saved]) is None
+    found = bank_answer(consent_field(), [saved_consent("yes i consent to be recorded")])
+    assert found is not None
+    assert found.value == CONSENT_OPTIONS[0]
+
+
+def test_remember_field_replaces_a_saved_answer_this_form_cannot_take() -> None:
+    path = "_systemfield_recording_consent"
+    old = saved_consent("Opt out of recording")
+    other_form = ["Yes, I consent", "No, I do not consent"]
+
+    bank = remember_field(
+        [old], path, CONSENT_LABEL, "No, I do not consent", replace=False, options=other_form
+    )
+    assert [e.answer for e in bank] == ["No, I do not consent"]
+
+    kept = remember_field(
+        [old], path, CONSENT_LABEL, CONSENT_OPTIONS[0], replace=False, options=CONSENT_OPTIONS
+    )
+    assert [e.answer for e in kept] == ["Opt out of recording"]

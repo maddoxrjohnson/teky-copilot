@@ -789,6 +789,34 @@ async def test_recording_consent_stops_until_he_has_answered_once(
     assert llm.calls == []
 
 
+async def test_recording_consent_stop_says_a_stale_saved_answer_is_replaced(
+    profile: Profile, master: MasterResume
+) -> None:
+    f = FormField(
+        key='input[type=radio][name$="__systemfield_recording_consent"]',
+        label="Interview Recording Consent",
+        kind="radio",
+        required=True,
+        options=["Yes, I consent to be recorded", "Opt out of recording"],
+    )
+    saved = BankAnswer(
+        patterns=["interview recording consent"],
+        answer="Decline to be recorded",
+        kind="choice",
+        strict=True,
+        field="_systemfield_recording_consent",
+    )
+    llm = FakeLLM({})
+
+    sheet = await map_answers([f], with_bank(profile, saved), master=master, llm=llm)
+
+    assert llm.calls == []
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert "Decline to be recorded" in missing.reason
+    assert "replaces" in missing.reason
+
+
 GREENHOUSE_EEO = {
     "Gender": ["Male", "Female", "Decline To Self Identify"],
     "Are you Hispanic/Latino?": ["Yes", "No", "Decline To Self Identify"],

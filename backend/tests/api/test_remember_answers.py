@@ -287,6 +287,29 @@ async def test_his_first_recording_consent_answer_is_saved_without_the_remember_
     assert remembered(api_settings) == []
 
 
+async def test_recording_consent_pick_replaces_a_saved_answer_the_form_lacks(
+    client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings
+) -> None:
+    stale = BankAnswer(
+        patterns=["interview recording consent"],
+        answer="Decline to be recorded",
+        kind="choice",
+        strict=True,
+        field="_systemfield_recording_consent",
+    )
+    profile = load_profile(api_settings.profile_path)
+    write_yaml(
+        api_settings.profile_path,
+        profile.model_copy(update={"answer_bank": [*profile.answer_bank, stale]}),
+    )
+    app = await prepared(db, [CONSENT], adapter="ashby")
+
+    resp = await patch(client, app, {"field_key": CONSENT.key, "value": CONSENT.options[1]})
+
+    assert resp.status_code == 200
+    assert [e.answer for e in remembered(api_settings)] == [CONSENT.options[1]]
+
+
 @pytest.mark.parametrize("api_settings", [{"demo": True}], indirect=True)
 async def test_the_demo_saves_no_recording_consent_answer(
     client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings

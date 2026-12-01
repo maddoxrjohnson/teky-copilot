@@ -14,7 +14,7 @@ from teky.apply.answers.questionnaire import (
 from teky.apply.answers.system_fields import system_field
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer
-from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, PATH, Answer, norm, pick_option
+from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, PATH, Answer, equal_option, norm, pick_option
 
 BANK_MIN_SCORE = 86
 # The same words in much the same order and length too: a long question that only contains a
@@ -120,7 +120,7 @@ def _best_shape(entry: BankAnswer, label: str) -> float:
 
 def _system_field_answer(field: FormField, bank: Sequence[BankAnswer], path: str) -> Answer | None:
     entry = next((e for e in bank if e.field == path), None)
-    option = pick_option(field.options, [entry.answer]) if entry else None
+    option = equal_option(field.options, [entry.answer]) if entry else None
     if option is None:
         return None
     return Answer(

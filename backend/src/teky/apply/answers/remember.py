@@ -6,7 +6,7 @@ from teky.apply.answers.source import asks_where_found
 from teky.apply.answers.system_fields import system_field
 from teky.apply.form import FormField
 from teky.apply.profile import AnswerKind, BankAnswer
-from teky.apply.sheet import has, norm
+from teky.apply.sheet import equal_option, has, norm
 
 # "If yes, please explain" and the like follow a question without saying it, so the same label
 # means something else on every form.
@@ -75,12 +75,19 @@ def remember(
 
 
 def remember_field(
-    bank: Sequence[BankAnswer], path: str, label: str, answer: str, *, replace: bool
+    bank: Sequence[BankAnswer],
+    path: str,
+    label: str,
+    answer: str,
+    *,
+    replace: bool,
+    options: Sequence[str],
 ) -> list[BankAnswer]:
     """The bank with this answer kept for a system field. One already kept for it stays unless
-    `replace`, so a later edit in review doesn't overwrite what he chose first."""
-    if any(e.field == path for e in bank):
-        if not replace:
+    `replace`, so a later edit in review doesn't overwrite what he chose first; one that is none
+    of this form's `options` can't be reused here, so his pick takes its place."""
+    if existing := next((e for e in bank if e.field == path), None):
+        if not replace and equal_option(options, [existing.answer]) is not None:
             return list(bank)
         bank = [e for e in bank if e.field != path]
     entry = BankAnswer(

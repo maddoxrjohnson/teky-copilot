@@ -26,7 +26,7 @@ from teky.apply.answers.salary import posted_pay_range
 from teky.apply.answers.source import asks_source, covered_pick, kept_pick, source_answer
 from teky.apply.answers.system_fields import system_field
 from teky.apply.form import TEXT_KINDS, FormField
-from teky.apply.profile import Profile
+from teky.apply.profile import BankAnswer, Profile
 from teky.apply.sheet import PATH, Answer, AnswerSheet, Documents, JobContext, Unanswered
 from teky.llm.base import LLM
 from teky.resume.models import MasterResume
@@ -151,12 +151,20 @@ async def _settle_letters(
     return settled, to_draft
 
 
-def _system_field_unanswered(field: FormField) -> Unanswered:
-    return Unanswered(
-        field_key=field.key,
-        reason="interview recording consent is yours to choose; the answer you give here is "
-        "reused on later Ashby forms",
-    )
+def _system_field_unanswered(field: FormField, saved: BankAnswer | None) -> Unanswered:
+    if saved is not None:
+        # bank_answer found no option equal to it, so it can't be reused on this form.
+        reason = (
+            f"interview recording consent is yours to choose; your saved answer '{saved.answer}' "
+            "isn't one of this form's choices, so the answer you give here replaces it for "
+            "later Ashby forms"
+        )
+    else:
+        reason = (
+            "interview recording consent is yours to choose; the answer you give here is "
+            "reused on later Ashby forms"
+        )
+    return Unanswered(field_key=field.key, reason=reason)
 
 
 async def map_answers(
@@ -180,7 +188,13 @@ async def map_answers(
     results: dict[str, Answer | Unanswered] = dict(settled)
     # His own choice, made once on a form and reused: never the LLM's or a label rule's.
     results.update(
-        (f.key, bank_answer(f, profile.answer_bank) or _system_field_unanswered(f))
+        (
+            f.key,
+            bank_answer(f, profile.answer_bank)
+            or _system_field_unanswered(
+                f, next((e for e in profile.answer_bank if e.field == system_field(f)), None)
+            ),
+        )
         for f in fields
         if system_field(f) is not None
     )

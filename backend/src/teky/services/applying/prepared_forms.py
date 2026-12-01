@@ -112,7 +112,9 @@ def _remember(path: Path, answers: Sequence[tuple[FormField, str, bool]], compan
         bank = profile.answer_bank
         for field, answer, replace in answers:
             if (system := system_field(field)) is not None:
-                bank = remember_field(bank, system, field.label, answer, replace=replace)
+                bank = remember_field(
+                    bank, system, field.label, answer, replace=replace, options=field.options
+                )
             else:
                 bank = remember(
                     bank, field.label, answer, "choice" if field.is_choice else "text", company
