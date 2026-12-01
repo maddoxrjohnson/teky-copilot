@@ -200,6 +200,21 @@ def test_a_question_about_the_latest_job_is_not_answered_with_its_name(
         "Employee referral email",
         "Most recent employer start date",
         "Employer start date",
+        "Supervisor start date",
+        "Current employer start date",
+        "Employer's start date",
+        "Supervisor's start date",
+        "Manager's start date",
+        "Start date with employer",
+        "Start date at employer",
+        "Start Date (Employer)",
+        "Start date - Employer",
+        "Employer 1 Start Date",
+        "Employer #2 Start Date",
+        "Start Date at Employer #1",
+        "Employer Name and Start Date",
+        "Start date with supervisor",
+        "Start date with this employer",
         "Current employer supervisor name",
         "Current employer contact person",
         "Current employer reference",
@@ -258,6 +273,58 @@ def test_his_own_details_are_still_answered(
     jobs[0] = jobs[0].model_copy(update={"end": "Present"})
     working = master.model_copy(update={"experience": jobs})
     assert answer(field(label, kind), profile, working).value == expected
+
+
+@pytest.mark.parametrize(
+    ("label", "kind", "expected"),
+    [
+        ("Phone number where a recruiter can reach you", "tel", "(555) 014-2290"),
+        ("Email a recruiter can contact you at", "email", "jordan.rivera@example.com"),
+        ("Best phone number for the hiring manager to call you", "tel", "(555) 014-2290"),
+        ("Phone number the employer can reach you on", "tel", "(555) 014-2290"),
+    ],
+)
+def test_own_contact_is_answered_when_another_party_reaches_him(
+    profile: Profile, master: MasterResume, label: str, kind: FieldKind, expected: str
+) -> None:
+    assert answer(field(label, kind), profile, master).value == expected
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Emergency contact phone if we can't reach you",
+        "Reference phone number to contact you",
+        "Parent/guardian phone, in case we can't reach you",
+        "Recruiter phone",
+        "Recruiter email (if one will contact you)",
+        "Agency recruiter email, so we can contact you",
+        "Recruiter phone number that will call you",
+        "Employer phone number where we can reach you",
+        "Hiring manager phone if we can't reach you",
+        "Manager phone if we can't reach you",
+        "Employer email address to contact you",
+        "Company LinkedIn that can reach you",
+    ],
+)
+def test_a_third_partys_contact_stays_unanswered_even_when_it_mentions_you(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    assert deterministic_answer(field(label, "tel"), profile, master=master) is None
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Earliest start date (hiring manager will confirm)",
+        "What start date should we tell the hiring manager?",
+        "When can you start with a new employer?",
+    ],
+)
+def test_his_own_start_date_survives_a_passing_employer_mention(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    assert answer(field(label), profile, master).value == "June 1, 2026"
 
 
 def test_a_run_of_stars_in_a_label_does_not_hang(profile: Profile, master: MasterResume) -> None:

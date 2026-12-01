@@ -65,8 +65,45 @@ class _Rule:
     own: bool = False
     # Details a label can ask for in place of what the phrases name ("Current employer address").
     unless: tuple[str, ...] = ()
+    # Phrases naming his own side that don't count towards `unless` ("new employer").
+    his_side: tuple[str, ...] = ()
 
 
+# Phrases where the other party is the one reaching him, so his own details are the answer.
+_REACHES_HIM = (
+    "reach you",
+    "contact you",
+    "call you",
+    "text you",
+    "email you",
+    "get in touch with you",
+    "get hold of you",
+)
+# The part of _OTHER_PARTY whose own contact details a form asks for, even when it says "you".
+_THIRD_PARTY = (
+    "supervisor",
+    "supervisors",
+    "reference",
+    "references",
+    "manager",
+    "managers",
+    "referee",
+    "referees",
+    "referrer",
+    "referral",
+    "referring",
+    "referred",
+    "emergency",
+    "parent",
+    "guardian",
+    "spouse",
+)
+_HIRING_MANAGER = ("hiring manager", "hiring managers")
+# A party word that owns the detail ("Recruiter email, so we can contact you").
+_PARTYS_DETAIL = re.compile(
+    r"\b(?:recruiter|employer|company|manager|agency)s?(?: s)? "
+    r"(?:phone|telephone|email|e mail|address|linkedin|website)\b"
+)
 _OTHER_PARTY = (
     "employer",
     "employers",
@@ -104,7 +141,14 @@ _DETAIL_WORDS = (
     "fax",
     "extension",
 )
-_CURRENT_JOB_UNLESS = (*_DETAIL_WORDS, "supervisor", "manager", "contact", "reference")
+_CURRENT_JOB_UNLESS = (
+    *_DETAIL_WORDS,
+    "supervisor",
+    "manager",
+    "contact",
+    "reference",
+    "start date",
+)
 # Trailing marks that don't change what a whole-label rule is asking. One star per repeat:
 # a nested `[*✱]+` backtracks exponentially on a run of stars followed by more text.
 _QUALIFIER = re.compile(
@@ -112,6 +156,13 @@ _QUALIFIER = re.compile(
 )
 # A start date or current job asked about someone else's side of it.
 _EMPLOYER_SIDE = ("employer", "employers", "supervisor", "supervisors", "manager", "managers")
+# The employer he'd be starting with, so a start date that mentions it is still his own.
+_NEW_EMPLOYER = (
+    *_HIRING_MANAGER,
+    "new employer",
+    "future employer",
+    "prospective employer",
+)
 
 # First match wins, so the more specific phrasings come before the ones they contain.
 RULES: tuple[_Rule, ...] = (
@@ -202,6 +253,7 @@ RULES: tuple[_Rule, ...] = (
         ("start date", "earliest start", "when can you start", "available to start"),
         _profile(lambda p: p.earliest_start, "earliest start date"),
         unless=_EMPLOYER_SIDE,
+        his_side=_NEW_EMPLOYER,
     ),
     _Rule(PAY_WORDS, _salary, choices=True),
     _Rule(
@@ -328,14 +380,31 @@ def _rules_for(field: FormField) -> Iterator[_Rule]:
     label = norm(field.label)
     whole = norm(_QUALIFIER.sub("", field.label))
     # A long question can mention a company in passing ("...the company can only hire in...").
-    other_party = len(label.split()) <= SHORT_LABEL_WORDS and _has(label, _OTHER_PARTY)
+    other_party = (
+        len(label.split()) <= SHORT_LABEL_WORDS
+        and _has(label, _OTHER_PARTY)
+        and not (
+            _has(label, _REACHES_HIM)
+            and not _has(_without(label, _HIRING_MANAGER), _THIRD_PARTY)
+            and not _PARTYS_DETAIL.search(label)
+        )
+    )
     for rule in RULES:
         if not _applies(rule, field) or (rule.short and len(label.split()) > SHORT_LABEL_WORDS):
             continue
-        if (rule.own and other_party) or (rule.unless and _has(label, rule.unless)):
+        if rule.own and other_party:
+            continue
+        if rule.unless and _has(_without(label, rule.his_side), rule.unless):
             continue
         if (whole in rule.phrases) if rule.exact else _has(label, rule.phrases):
             yield rule
+
+
+def _without(label: str, phrases: tuple[str, ...]) -> str:
+    padded = f" {label} "
+    for phrase in phrases:
+        padded = padded.replace(f" {phrase} ", " ")
+    return padded.strip()
 
 
 _AUXILIARIES = ("can", "do", "does", "are", "is", "will", "would", "have", "has", "did", "were")
