@@ -120,6 +120,20 @@ def read_month(value: str | date | None, today: date, *, end: bool = False) -> i
     return None
 
 
+def earliest_month(value: str | date | None, today: date) -> int | None:
+    # A start written as several terms ("Jun-Aug 2024, Jun") has no single date; this is its
+    # earliest month that carries its own year (a bare "Jun" is skipped). None when it has none.
+    if (whole := read_month(value, today)) is not None or not isinstance(value, str):
+        return whole
+    text = value.strip().lower()
+    found = (
+        read_month(m[0], today)
+        for pattern in (_NAMED_MONTH, _NUMBERED_MONTH)
+        for m in pattern.finditer(text)
+    )
+    return min((n for n in found if n is not None), default=None)
+
+
 def months_held(start: int, end: int, until: int) -> range:
     """The months from start to end, both counted, stopping at until."""
     return range(start, min(end, until) + 1)

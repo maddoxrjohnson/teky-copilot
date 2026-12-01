@@ -4,7 +4,13 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Literal
 
-from teky.apply.entries import degree_aliases, degree_option, first_school_names, read_month
+from teky.apply.entries import (
+    degree_aliases,
+    degree_option,
+    earliest_month,
+    first_school_names,
+    read_month,
+)
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, ProfileEducation
 from teky.apply.sheet import (
@@ -320,8 +326,13 @@ def _current_job(
         this_month = today.year * 12 + today.month
         held = []
         for job in jobs:
-            start, end = read_month(job.start, today), read_month(job.end, today, end=True)
+            # A resume can put two terms under one heading, so the start may be a span.
+            start, end = earliest_month(job.start, today), read_month(job.end, today, end=True)
             if start is None or end is None:
+                return _Fact(None, missing="the resume has a job date that can't be read")
+            # Read as one span, a start listing terms would claim the gaps between them as
+            # held, so it is only trusted once the job has ended.
+            if read_month(job.start, today) is None and end >= this_month:
                 return _Fact(None, missing="the resume has a job date that can't be read")
             # An internship that hasn't started is not a job he has held.
             if start <= this_month:

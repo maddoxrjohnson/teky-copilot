@@ -302,6 +302,35 @@ def test_most_recent_employer_refuses_a_date_it_cannot_read(
     assert isinstance(result, Unanswered), result
 
 
+def test_most_recent_employer_reads_a_start_listing_two_terms(
+    profile: Profile, master: MasterResume
+) -> None:
+    working = _with_jobs(master, ("Jun \u2013 Aug 2024, Jun", "Aug 2025"))
+    result = answer(field("Current or Most Recent Employer"), profile, working)
+    assert (result.value, result.source) == ("Org 0", "resume")
+    strict = deterministic_answer(field("Current company"), profile, master=working)
+    assert isinstance(strict, Unanswered), strict
+    assert "no current job" in strict.reason
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        # A return internship with the second term still ahead: between terms he holds no job.
+        ("Jun \u2013 Aug 2026, Jun", "Aug 2099"),
+        # A start holding a whole closed range, with the end left at its default.
+        ("Jan 2023 \u2013 May 2024", "Present"),
+    ],
+)
+@pytest.mark.parametrize("label", ["Current company", "Current or Most Recent Employer"])
+def test_a_span_start_that_has_not_ended_is_refused(
+    profile: Profile, master: MasterResume, dates: tuple[str, str], label: str
+) -> None:
+    working = _with_jobs(master, dates, ("Sep 2025", "Dec 2025"))
+    result = deterministic_answer(field(label), profile, master=working)
+    assert isinstance(result, Unanswered), result
+
+
 def test_an_ongoing_job_written_current_is_the_current_one(
     profile: Profile, master: MasterResume
 ) -> None:

@@ -9,6 +9,7 @@ from teky.apply.entries import (
     _MS,
     degree_aliases,
     degree_option,
+    earliest_month,
     entry_answer,
     entry_of,
     jobs,
@@ -405,3 +406,11 @@ def test_months_held_counts_inclusive_months_up_to_until() -> None:
     assert held[0] == start
     assert not months_held(10, 5, 20)
     assert not months_held(30, 40, 20)
+
+
+def test_earliest_month_reads_the_first_month_that_carries_a_year() -> None:
+    today = date(2026, 11, 30)
+    assert earliest_month("Jun \u2013 Aug 2024, Jun", today) == month_index(date(2024, 8, 1))
+    assert earliest_month("Jan 2023 \u2013 May 2024", today) == month_index(date(2023, 1, 1))
+    assert earliest_month("Mar 2022", today) == month_index(date(2022, 3, 1))
+    assert earliest_month("someday", today) is None
