@@ -3,6 +3,7 @@ import pytest
 from teky.apply.answers import bank_answer
 from teky.apply.answers.remember import remember, unrememberable
 from teky.apply.form import FormField
+from teky.apply.profile import BankAnswer
 
 YES_NO = ["Yes", "No"]
 
@@ -82,3 +83,41 @@ def test_some_questions_are_never_remembered(asked: FormField) -> None:
 
 def test_a_plain_question_can_be_remembered() -> None:
     assert unrememberable(field("Are you at least 18 years of age?"), "Acme Inc") is None
+
+
+CONSENT_KEY = 'input[type=radio][name$="__systemfield_recording_consent"]'
+CONSENT_OPTIONS = ["Yes, I consent to be recorded", "Opt out of recording"]
+CONSENT_LABEL = "Interview Recording Consent"
+
+
+def consent_field(label: str = CONSENT_LABEL, key: str = CONSENT_KEY) -> FormField:
+    return FormField(key=key, label=label, kind="radio", required=True, options=CONSENT_OPTIONS)
+
+
+def test_recording_consent_is_answered_only_from_its_saved_system_field() -> None:
+    saved = BankAnswer(
+        patterns=["interview recording consent"],
+        answer="Opt out of recording",
+        kind="choice",
+        strict=True,
+        field="_systemfield_recording_consent",
+    )
+
+    found = bank_answer(consent_field(), [saved], "Acme Inc")
+    assert found is not None
+    assert (found.value, found.source) == ("Opt out of recording", "answer_bank")
+    # The key is what identifies it, so a reworded label still gets the answer.
+    reworded = bank_answer(consent_field("Do you consent to interview recording?"), [saved])
+    assert reworded is not None
+    assert reworded.value == "Opt out of recording"
+    assert bank_answer(consent_field(key="#q"), [saved]) is None
+    # The same wording saved without the field never answers it.
+    by_label = BankAnswer(
+        patterns=["interview recording consent"], answer="Opt out of recording", strict=True
+    )
+    assert bank_answer(consent_field(), [by_label]) is None
+
+
+def test_recording_consent_can_be_remembered_despite_its_short_label() -> None:
+    assert unrememberable(consent_field(), "Acme Inc") is None
+    assert unrememberable(consent_field(key="#q"), "Acme Inc") is not None

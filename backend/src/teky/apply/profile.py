@@ -134,6 +134,8 @@ class BankAnswer(Schema):
     # Remembered from a form in review: it answers only that exact wording, not any question
     # sharing its words, as the hand-written ones do.
     strict: bool = False
+    # An ATS system field it answers, matched on the field's key, not its wording.
+    field: str | None = None
 
 
 class Profile(Schema):

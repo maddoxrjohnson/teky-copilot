@@ -325,8 +325,13 @@ async def patch_answers(
         raise Conflict("the demo can't save answers for next time")
     app = await get_or_404(session, Application, application_id)
     cleared: list[Path] = []
+    # The demo refuses to remember, so it must not save a system field's first answer either.
     form = await edit_answers(
-        session, app, body.answers, profile_path=settings.profile_path, cleared_letters=cleared
+        session,
+        app,
+        body.answers,
+        profile_path=None if settings.demo else settings.profile_path,
+        cleared_letters=cleared,
     )
     out = _prepared_out(form, await company_name(session, application_id))
     if cleared:

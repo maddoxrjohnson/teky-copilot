@@ -755,6 +755,40 @@ async def test_a_willingness_to_obtain_question_goes_to_the_saved_answers(
     assert [(a.value, a.source) for a in sheet.answers] == [("Yes", "answer_bank")]
 
 
+async def test_recording_consent_stops_until_he_has_answered_once(
+    profile: Profile, master: MasterResume
+) -> None:
+    f = FormField(
+        key='input[type=radio][name$="__systemfield_recording_consent"]',
+        label="Interview Recording Consent",
+        kind="radio",
+        required=True,
+        options=["Yes, I consent to be recorded", "Opt out of recording"],
+    )
+    reply = DraftAnswer(
+        field_key=f.key, value="Yes, I consent to be recorded", confidence=0.9, rationale=""
+    )
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+
+    sheet = await map_answers([f], profile, master=master, llm=llm)
+
+    assert llm.calls == []
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
+
+    saved = BankAnswer(
+        patterns=["interview recording consent"],
+        answer="Opt out of recording",
+        kind="choice",
+        strict=True,
+        field="_systemfield_recording_consent",
+    )
+    sheet = await map_answers([f], with_bank(profile, saved), master=master, llm=llm)
+    assert [(a.value, a.source) for a in sheet.answers] == [("Opt out of recording", "answer_bank")]
+    assert llm.calls == []
+
+
 GREENHOUSE_EEO = {
     "Gender": ["Male", "Female", "Decline To Self Identify"],
     "Are you Hispanic/Latino?": ["Yes", "No", "Decline To Self Identify"],

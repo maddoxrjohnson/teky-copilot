@@ -24,6 +24,7 @@ const otherAnswer = {
   kind: "yes_no" as const,
   question: null,
   strict: false,
+  field: null,
 };
 
 /** A saved profile with everything the form doesn't show filled in. */
@@ -56,6 +57,7 @@ const existing = makeProfile({
       kind: "text",
       question: null,
       strict: false,
+      field: null,
     },
   ],
 });
@@ -266,6 +268,7 @@ describe("the profile questions", () => {
             kind: "text",
             question: "how_found",
             strict: false,
+            field: null,
           },
         ],
       },
@@ -308,6 +311,7 @@ describe("the profile questions", () => {
       kind: "text" as const,
       question: null,
       strict: false,
+      field: null,
     };
     const puts = serve({ profile: makeProfile({ answer_bank: [twoPatterns, otherAnswer] }) });
     const { user, props } = renderStep();
@@ -341,6 +345,7 @@ describe("the profile questions", () => {
       kind: "text" as const,
       question: "notice_period",
       strict: false,
+      field: null,
     };
     const heard = {
       patterns: ["How did you hear about us?"],
@@ -348,6 +353,7 @@ describe("the profile questions", () => {
       kind: "text" as const,
       question: "how_found",
       strict: false,
+      field: null,
     };
     const meanwhile = {
       ...existing,

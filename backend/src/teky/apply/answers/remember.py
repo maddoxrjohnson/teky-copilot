@@ -3,6 +3,7 @@ from collections.abc import Sequence
 from teky.apply.answers.eeo import asks_eeo
 from teky.apply.answers.questionnaire import asked_wordings, names_company
 from teky.apply.answers.source import asks_where_found
+from teky.apply.answers.system_fields import system_field
 from teky.apply.form import FormField
 from teky.apply.profile import AnswerKind, BankAnswer
 from teky.apply.sheet import has, norm
@@ -33,6 +34,8 @@ _ABOUT_THIS_JOB = (
 
 def unrememberable(field: FormField, company: str | None) -> str | None:
     """Why an answer to this field mustn't be saved for every job, or None when it may."""
+    if system_field(field) is not None:
+        return None
     label = asked_wordings(field.label, None)[0]
     words = [w for w in label.split() if w not in _FOLLOW_UP]
     refusals = (
@@ -63,8 +66,27 @@ def remember(
     """The bank with this answer kept for this question's exact wording, in place of one
     remembered for the same wording before."""
     pattern = asked_wordings(label, company)[0]
-    kept = [e for e in bank if e not in remembered(bank) or norm(e.patterns[0]) != pattern]
+    kept = [
+        e
+        for e in bank
+        if e.field is not None or e not in remembered(bank) or norm(e.patterns[0]) != pattern
+    ]
     return [*kept, BankAnswer(patterns=[pattern], answer=answer, kind=kind, strict=True)]
+
+
+def remember_field(
+    bank: Sequence[BankAnswer], path: str, label: str, answer: str, *, replace: bool
+) -> list[BankAnswer]:
+    """The bank with this answer kept for a system field. One already kept for it stays unless
+    `replace`, so a later edit in review doesn't overwrite what he chose first."""
+    if any(e.field == path for e in bank):
+        if not replace:
+            return list(bank)
+        bank = [e for e in bank if e.field != path]
+    entry = BankAnswer(
+        patterns=[norm(label)], answer=answer, kind="choice", strict=True, field=path
+    )
+    return [*bank, entry]
 
 
 def remembered(bank: Sequence[BankAnswer]) -> list[BankAnswer]:

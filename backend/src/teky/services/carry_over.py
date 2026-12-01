@@ -901,6 +901,8 @@ def _earliest(values: Iterable[datetime | None]) -> datetime | None:
 def answer_key(answer: BankAnswer) -> str:
     if answer.question:
         return answer.question
+    if answer.field:
+        return answer.field
     return " ".join(answer.patterns[0].lower().split())
 
 

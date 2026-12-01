@@ -10,7 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply.answers.questionnaire import names_company
-from teky.apply.answers.remember import remember, unrememberable
+from teky.apply.answers.remember import remember, remember_field, unrememberable
+from teky.apply.answers.system_fields import system_field
 from teky.apply.form import FormField
 from teky.apply.profile import Schema, load_profile
 from teky.apply.sheet import (
@@ -104,15 +105,18 @@ def _rememberable(field: FormField, value: str | list[str], company: str) -> str
     return picked[0].strip()
 
 
-def _remember(path: Path, answers: Sequence[tuple[FormField, str]], company: str) -> None:
+def _remember(path: Path, answers: Sequence[tuple[FormField, str, bool]], company: str) -> None:
     # Two saves at once would each write back the profile without the other's answer.
     with locked(path):
         profile = load_profile(path)
         bank = profile.answer_bank
-        for field, answer in answers:
-            bank = remember(
-                bank, field.label, answer, "choice" if field.is_choice else "text", company
-            )
+        for field, answer, replace in answers:
+            if (system := system_field(field)) is not None:
+                bank = remember_field(bank, system, field.label, answer, replace=replace)
+            else:
+                bank = remember(
+                    bank, field.label, answer, "choice" if field.is_choice else "text", company
+                )
         write_yaml(path, profile.model_copy(update={"answer_bank": bank}))
 
 
@@ -147,7 +151,8 @@ async def edit_answers(
     cleared_letters: list[Path] | None = None,
 ) -> PreparedForm:
     """Replace answers on the prepared form before it's approved; choices must be exact options.
-    An answer marked to remember is also saved to the profile's answer bank. Clearing a cover
+    An answer marked to remember is also saved to the profile's answer bank, and so is the first
+    answer to a system field such as interview recording consent. Clearing a cover
     letter Teky drafted adds its file to `cleared_letters`, for the caller to delete once the edit
     is committed (`remove_drafted_letters`)."""
     await session.refresh(app, with_for_update=True)
@@ -162,7 +167,7 @@ async def edit_answers(
     sheet = form_sheet(form)
     answers = {a.field_key: a for a in sheet.answers}
     unanswered = {u.field_key: u for u in sheet.unanswered}
-    remembered: list[tuple[FormField, str]] = []
+    remembered: list[tuple[FormField, str, bool]] = []
     company = ""
     if any(e.remember and e.value is not None for e in edits):
         if profile_path is None:
@@ -180,7 +185,10 @@ async def edit_answers(
             continue
         value = _check_edit(field, edit.value)
         if edit.remember:
-            remembered.append((field, _rememberable(field, value, company)))
+            remembered.append((field, _rememberable(field, value, company), True))
+        elif system_field(field) is not None and profile_path and isinstance(value, str):
+            # The first answer to a system field is kept without the tick; later ones aren't.
+            remembered.append((field, value, False))
         answers[field.key] = Answer(
             field_key=field.key,
             value=value,

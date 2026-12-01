@@ -42,28 +42,40 @@ FIELDS = [
 HAND_WRITTEN = BankAnswer(patterns=["What is your favourite colour?"], answer="Teal")
 
 
+CONSENT = FormField(
+    key='input[type=radio][name$="__systemfield_recording_consent"]',
+    label="Interview Recording Consent",
+    kind="radio",
+    required=True,
+    options=["Yes, I consent to be recorded", "Opt out of recording"],
+)
+
+
 @pytest.fixture
-def api_settings(settings: Settings, tmp_path: Path) -> Settings:
+def api_settings(request: pytest.FixtureRequest, settings: Settings, tmp_path: Path) -> Settings:
     path = tmp_path / "profile.yaml"
     profile = load_profile(REPO_ROOT / "profile.example.yaml")
     write_yaml(path, profile.model_copy(update={"answer_bank": [HAND_WRITTEN]}))
-    return settings.model_copy(update={"profile_path": path, "demo": False})
+    update = {"profile_path": path, "demo": False, **getattr(request, "param", {})}
+    return settings.model_copy(update=update)
 
 
-async def prepared(db: AsyncSession) -> Application:
+async def prepared(
+    db: AsyncSession, fields: list[FormField] = FIELDS, adapter: str = "greenhouse"
+) -> Application:
     app = await make_application(db, status=ApplicationStatus.TAILORED)
     await transition_application(db, app, ApplicationStatus.PENDING_REVIEW)
     db.add(
         PreparedForm(
             application_id=app.id,
             resume_version_id=app.resume_version_id,
-            adapter="greenhouse",
+            adapter=adapter,
             form_url="https://boards.greenhouse.io/acme/jobs/1",
-            fields=[f.model_dump(mode="json") for f in FIELDS],
+            fields=[f.model_dump(mode="json") for f in fields],
             answers=[],
             unanswered=[
                 Unanswered(field_key=f.key, reason="no rule or saved answer fits").model_dump()
-                for f in FIELDS
+                for f in fields
             ],
             blockers=[],
             fill_report=[],
@@ -101,6 +113,7 @@ async def test_a_remembered_answer_answers_the_same_wording_for_another_company(
             "kind": "choice",
             "question": None,
             "strict": True,
+            "field": None,
         }
     ]
     bank = load_profile(api_settings.profile_path).answer_bank
@@ -237,3 +250,51 @@ async def test_a_remembered_answer_is_listed_and_can_be_forgotten(
     assert again.status_code == 404
     assert remembered(api_settings) == []
     assert HAND_WRITTEN in load_profile(api_settings.profile_path).answer_bank
+
+
+async def test_his_first_recording_consent_answer_is_saved_without_the_remember_tick(
+    client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings
+) -> None:
+    app = await prepared(db, [CONSENT], adapter="ashby")
+    opt_out, consent = CONSENT.options[1], CONSENT.options[0]
+
+    resp = await patch(client, app, {"field_key": CONSENT.key, "value": opt_out})
+
+    assert resp.status_code == 200
+    assert [e.model_dump() for e in remembered(api_settings)] == [
+        {
+            "patterns": ["interview recording consent"],
+            "answer": opt_out,
+            "kind": "choice",
+            "question": None,
+            "strict": True,
+            "field": "_systemfield_recording_consent",
+        }
+    ]
+    # A later edit on this form doesn't silently replace what he chose first.
+    await patch(client, app, {"field_key": CONSENT.key, "value": consent})
+    assert [e.answer for e in remembered(api_settings)] == [opt_out]
+
+    await patch(client, app, {"field_key": CONSENT.key, "value": consent, "remember": True})
+    assert [e.answer for e in remembered(api_settings)] == [consent]
+    assert HAND_WRITTEN in load_profile(api_settings.profile_path).answer_bank
+
+    wording = "interview recording consent"
+    listed = (await client.get("/api/answers/questions")).json()["remembered"]
+    forget = await client.delete("/api/answers/remembered", params={"wording": wording})
+    assert listed == [{"wording": wording, "answer": consent}]
+    assert forget.status_code == 204
+    assert remembered(api_settings) == []
+
+
+@pytest.mark.parametrize("api_settings", [{"demo": True}], indirect=True)
+async def test_the_demo_saves_no_recording_consent_answer(
+    client: httpx.AsyncClient, db: AsyncSession, api_settings: Settings
+) -> None:
+    app = await prepared(db, [CONSENT], adapter="ashby")
+    before = api_settings.profile_path.read_bytes()
+
+    resp = await patch(client, app, {"field_key": CONSENT.key, "value": CONSENT.options[1]})
+
+    assert resp.status_code == 200
+    assert api_settings.profile_path.read_bytes() == before

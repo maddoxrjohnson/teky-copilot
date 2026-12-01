@@ -24,6 +24,7 @@ from teky.apply.answers.rules import (
 )
 from teky.apply.answers.salary import posted_pay_range
 from teky.apply.answers.source import asks_source, covered_pick, kept_pick, source_answer
+from teky.apply.answers.system_fields import system_field
 from teky.apply.form import TEXT_KINDS, FormField
 from teky.apply.profile import Profile
 from teky.apply.sheet import PATH, Answer, AnswerSheet, Documents, JobContext, Unanswered
@@ -150,6 +151,14 @@ async def _settle_letters(
     return settled, to_draft
 
 
+def _system_field_unanswered(field: FormField) -> Unanswered:
+    return Unanswered(
+        field_key=field.key,
+        reason="interview recording consent is yours to choose; the answer you give here is "
+        "reused on later Ashby forms",
+    )
+
+
 async def map_answers(
     fields: Sequence[FormField],
     profile: Profile,
@@ -168,10 +177,16 @@ async def map_answers(
         fields, documents, profile.full_name, can_draft=llm is not None
     )
     results: dict[str, Answer | Unanswered] = dict(settled)
+    # His own choice, made once on a form and reused: never the LLM's or a label rule's.
+    results.update(
+        (f.key, bank_answer(f, profile.answer_bank) or _system_field_unanswered(f))
+        for f in fields
+        if system_field(f) is not None
+    )
     letters = {field.key for field in leftover}
     how_found = saved_answer(profile, HOW_FOUND)
     for field in fields:
-        if field.key in settled or field.key in letters:
+        if field.key in results or field.key in letters:
             continue
         result = deterministic_answer(field, profile, master=master, documents=documents, job=job)
         company = job.company if job else None

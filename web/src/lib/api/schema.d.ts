@@ -1896,6 +1896,8 @@ export interface components {
        * @default false
        */
       strict: boolean;
+      /** Field */
+      field?: string | null;
     };
     /** BankAnswer */
     "BankAnswer-Output": {
@@ -1916,6 +1918,8 @@ export interface components {
        * @default false
        */
       strict: boolean;
+      /** Field */
+      field: string | null;
     };
     /** Blocker */
     Blocker: {

@@ -11,6 +11,7 @@ from teky.apply.answers.questionnaire import (
     current_patterns,
     question_score,
 )
+from teky.apply.answers.system_fields import system_field
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer
 from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, PATH, Answer, norm, pick_option
@@ -117,12 +118,29 @@ def _best_shape(entry: BankAnswer, label: str) -> float:
     return max(fuzz.token_sort_ratio(norm(p), label) for p in entry.patterns)
 
 
+def _system_field_answer(field: FormField, bank: Sequence[BankAnswer], path: str) -> Answer | None:
+    entry = next((e for e in bank if e.field == path), None)
+    option = pick_option(field.options, [entry.answer]) if entry else None
+    if option is None:
+        return None
+    return Answer(
+        field_key=field.key,
+        value=option,
+        source="answer_bank",
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale="your saved answer for this Ashby system field",
+    )
+
+
 def bank_answer(
     field: FormField, bank: Sequence[BankAnswer], company: str | None = None
 ) -> Answer | None:
+    if (path := system_field(field)) is not None:
+        return _system_field_answer(field, bank, path)
     label = norm(field.label)
     scored: list[tuple[float, float, BankAnswer]] = []
-    for entry in bank:
+    # An entry saved for a system field answers that field only, whatever its wording.
+    for entry in (e for e in bank if e.field is None):
         # One remembered in review fills only its own wording: "at least 2 years" mustn't
         # answer "at least 5 years", which any score would let through.
         if entry.strict and entry.question is None:

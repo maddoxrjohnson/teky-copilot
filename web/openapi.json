@@ -7457,6 +7457,17 @@
             "type": "boolean",
             "title": "Strict",
             "default": false
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
           }
         },
         "additionalProperties": false,
@@ -7500,11 +7511,22 @@
             "type": "boolean",
             "title": "Strict",
             "default": false
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": ["patterns", "answer", "kind", "question", "strict"],
+        "required": ["patterns", "answer", "kind", "question", "strict", "field"],
         "title": "BankAnswer"
       },
       "Blocker": {
