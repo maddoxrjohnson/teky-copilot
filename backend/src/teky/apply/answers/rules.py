@@ -24,7 +24,7 @@ from teky.apply.answers.facts import (
     _work_authorization,
     _yes_or_no,
 )
-from teky.apply.answers.questionnaire import saved_answer
+from teky.apply.answers.questionnaire import asked_each_time, saved_answer
 from teky.apply.answers.salary import PAY_WORDS, _salary
 from teky.apply.entries import entry_answer
 from teky.apply.form import TEXT_KINDS, FormField
@@ -42,6 +42,7 @@ from teky.apply.sheet import (
     pick_option,
 )
 from teky.apply.sheet import has as _has
+from teky.ats.resolver import one_city, states_border, us_state
 from teky.resume.models import MasterResume
 
 
@@ -741,6 +742,7 @@ def deterministic_answer(
         _eeo_answer(field, profile)
         or years_answer(field, master, profile.work_history, profile.answer_bank, company)
         or (_county_answer(field, profile, job) if asks_county(field) else None)
+        or based_in_job_location_answer(field, profile, job)
     ):
         return known
     ctx = _Context(
@@ -809,6 +811,106 @@ def relocation_option_answer(field: FormField, profile: Profile) -> Answer | Non
         source="profile",
         confidence=DETERMINISTIC_CONFIDENCE,
         rationale="willing_to_relocate in the profile",
+    )
+
+
+# The residence phrase must take the job's place as its object in one sentence: "Are you located
+# in the United States? ... the location of this role" asks about a country, not the posting.
+# A plain "the location" needs the job named, and what follows mustn't make it his own place
+# ("the location you provided", "on your resume") or a time zone ("the office location's").
+_BASED_AT_JOB = re.compile(
+    r"\byou(?: re| are| currently| now)* (?:based|located|living|residing|resident|live|reside)"
+    r"(?: (?:in|at|near|within|around|out of|close to))? "
+    r"(?:(?:this|that|our) (?:(?:listed|posted|job|office) )?location"
+    r"|(?:the )?(?:listed|posted|job|office) location"
+    r"|the location(?= of (?:this|the) (?:role|position|job)\b| in the job posting\b))"
+    r"\b(?! s\b| you\b| your\b| on your\b| in your\b| time\b)"
+)
+_US_NAMES = frozenset({"us", "usa", "united states", "united states of america", "america"})
+_TOO_BROAD = "the posting's location is too broad to say whether he's based there"
+
+
+def _where_he_is_based_asked(label: str, original: str) -> str | None:
+    """The rest of the sentence after the job's location, when the field asks if he's based
+    there."""
+    if "relocat" in label or _has(label, ("willing to move", "commute to")):
+        return None
+    for sentence in (norm(s) for s in re.split(r"[.?!]", original)):
+        found = _BASED_AT_JOB.search(sentence)
+        if found and " or " not in f" {sentence} ":
+            return sentence[found.end() :]
+    return None
+
+
+def _plain_yes_no(field: FormField) -> tuple[str, str] | None:
+    yes = next((o for o in field.options if norm(o) == "yes"), None)
+    no = next((o for o in field.options if norm(o) == "no"), None)
+    return (yes, no) if field.is_choice and len(field.options) == 2 and yes and no else None
+
+
+def _why_not_compared(field: FormField, profile: Profile, job: JobContext | None) -> str | None:
+    company = job.company if job else None
+    if "onsite" in profile.ask_each_time or asked_each_time(field.label, profile, company):
+        return "you asked to answer this yourself each time"
+    if _plain_yes_no(field) is None:
+        return "its choices aren't a plain Yes or No"
+    if us_state(profile.address.state) is None or norm(profile.address.country) not in _US_NAMES:
+        return "your profile has no US state to compare the job's with"
+    if job is None or one_city(job.location) is None:
+        return _TOO_BROAD
+    return None
+
+
+def based_in_job_location_answer(
+    field: FormField, profile: Profile, job: JobContext | None
+) -> Answer | Unanswered | None:
+    """ "Are you based in the listed location?" needs the posting's place, which only a single
+    town can give. A country, a state, several offices or no location leaves it to him; the
+    model never sees it, since it can't know the place either."""
+    label = norm(field.label)
+    rest = _where_he_is_based_asked(label, field.label)
+    if rest is None:
+        return None
+    unknown = _why_not_compared(field, profile, job)
+    place = one_city(job.location) if job else None
+    options = _plain_yes_no(field)
+    my_state = us_state(profile.address.state)
+    if unknown or job is None or place is None or options is None or my_state is None:
+        return Unanswered(field_key=field.key, reason=unknown or _TOO_BROAD)
+    city, region, country = place
+    # A neighbouring state or Canada or Mexico can still be a commute away.
+    differs = (country is not None and country not in {"us", "canada", "mexico"}) or (
+        region is not None and region != my_state and not states_border(region, my_state)
+    )
+    local = region == my_state and city == norm(profile.address.city) and country in (None, "us")
+    if not (local or differs):
+        # Another town in his state, across a state line, or a town with no state: the metro
+        # area is his to judge.
+        return Unanswered(
+            field_key=field.key,
+            reason=f"{job.location!r} may or may not be near where he lives",
+        )
+    # Only the place was checked: "...and authorized to work without sponsorship" is more.
+    if local and any(not _has(part, _ONSITE_WORDS) for part in rest.split(" and ")[1:]):
+        return Unanswered(
+            field_key=field.key, reason="it asks more than whether he's based in that town"
+        )
+    in_person = _has(label.replace("office location", " "), _ONSITE_WORDS)
+    if local and in_person and saved_answer(profile, "onsite") != "Yes":
+        return Unanswered(
+            field_key=field.key,
+            reason="whether you can be in the office those days is yours to answer",
+        )
+    value = options[0] if local else options[1]
+    return Answer(
+        field_key=field.key,
+        value=[value] if field.kind == "checkbox" else value,
+        source="profile",
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale=(
+            f"job location {job.location!r} vs his city "
+            f"{profile.address.city}, {profile.address.state}"
+        ),
     )
 
 

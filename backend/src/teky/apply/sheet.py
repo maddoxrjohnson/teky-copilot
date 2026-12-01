@@ -69,6 +69,7 @@ class JobContext:
     description: str
     # Where Teky saw the job (JobSource values), most recent first.
     platforms: tuple[str, ...] = ()
+    location: str | None = None
 
 
 def norm(text: str) -> str:

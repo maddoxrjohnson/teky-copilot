@@ -44,6 +44,28 @@ def feed_links(sources: Iterable[JobSourceRecord]) -> set[str]:
     return {s.url for s in sources if s.source is JobSource.AGGREGATOR}
 
 
+def every_office(
+    location: str | None, sources: Iterable[tuple[JobSource, dict[str, Any]]]
+) -> str | None:
+    """Job.location holds one place, maybe an alert's; an Ashby or Lever listing that names
+    more offices adds them, so a rule comparing towns sees there's more than one."""
+    offices = [location]
+    for source, raw in sources:
+        if source is JobSource.ASHBY:
+            primary = raw.get("location")
+            listed = [o.get("location") for o in raw.get("secondaryLocations") or [] if o]
+        elif source is JobSource.LEVER:
+            primary = (raw.get("categories") or {}).get("location")
+            listed = (raw.get("categories") or {}).get("allLocations") or []
+        else:
+            continue
+        others = [o for o in listed if isinstance(o, str) and o.strip() and o != primary]
+        if others:
+            offices += [primary, *others]
+    named = dict.fromkeys(o.strip() for o in offices if isinstance(o, str) and o.strip())
+    return "; ".join(named) or None
+
+
 def lacks_company_link(url: str | None, listed: Collection[str], ats_job_id: str | None) -> bool:
     """Only a link Teky never opens leads to the job, so there's no form to fill until ATS
     linking or a board poll finds the company's own listing."""

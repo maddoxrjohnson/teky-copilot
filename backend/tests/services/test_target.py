@@ -1,11 +1,16 @@
+import uuid
+from typing import Any
+
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply.browser import artifacts_for
 from teky.config import Settings
 from teky.domain.applications import ApplicationStatus
+from teky.domain.enums import JobSource
 from teky.services.applying.target import _target
-from tests.factories import make_application, make_job
+from teky.services.jobs import upsert_job_from_source
+from tests.factories import make_application, make_job, posting
 
 pytestmark = pytest.mark.db
 
@@ -52,3 +57,39 @@ async def test_the_configured_tectonic_reaches_the_documents(
     documents = (await _target(db, app, configured)).documents
 
     assert (documents.tectonic_bin, documents.tectonic_timeout) == ("/opt/tex/tectonic", 7.0)
+
+
+@pytest.mark.parametrize(
+    ("source", "raw", "expected"),
+    [
+        (
+            JobSource.ASHBY,
+            {"location": "San Francisco", "secondaryLocations": [{"location": "New York"}]},
+            "San Francisco; New York",
+        ),
+        (
+            JobSource.LEVER,
+            {"categories": {"location": "San Francisco", "allLocations": ["San Francisco", "NYC"]}},
+            "San Francisco; NYC",
+        ),
+        (JobSource.ASHBY, {"location": "San Francisco", "secondaryLocations": []}, "San Francisco"),
+    ],
+)
+async def test_the_job_location_lists_every_office_the_ats_names(
+    db: AsyncSession, settings: Settings, source: JobSource, raw: dict[str, Any], expected: str
+) -> None:
+    unique = str(uuid.uuid4())
+    job = await upsert_job_from_source(
+        db,
+        posting(
+            source=source,
+            location="San Francisco",
+            external_id=unique,
+            apply_url=f"https://jobs.ashbyhq.com/acme/{unique}",
+            url=f"https://jobs.ashbyhq.com/acme/{unique}",
+            raw=raw,
+        ),
+    )
+    app = await make_application(db, job, ApplicationStatus.TAILORED, resume=False)
+
+    assert (await _target(db, app, settings)).job.location == expected

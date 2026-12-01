@@ -61,6 +61,7 @@ from teky.services.applying import (
 )
 from teky.services.descriptions import waiting_for_description
 from teky.services.events import record_event
+from teky.services.jobs import every_office
 from teky.services.workflow import (
     fills_in_chrome_only,
     transition_application,
@@ -414,7 +415,10 @@ async def answer_fields(
     master = load_master(settings.resume_path) if settings.resume_path.is_file() else None
     job = queued.job
     context = JobContext(
-        title=job.title, company=job.company.name, description=job.description or ""
+        title=job.title,
+        company=job.company.name,
+        description=job.description or "",
+        location=every_office(job.location, ((s.source, s.raw) for s in job.sources)),
     )
     documents = Documents(resume=Path(queued.pdf_path) if queued.pdf_path else None)
 

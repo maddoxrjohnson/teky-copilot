@@ -18,7 +18,8 @@ from teky.apply.answers import (
     source_answer,
 )
 from teky.apply.answers.experience import experience_months
-from teky.apply.answers.rules import asks_county
+from teky.apply.answers.questionnaire import BY_ID
+from teky.apply.answers.rules import asks_county, based_in_job_location_answer
 from teky.apply.answers.source import asks_source, own_site_choice
 from teky.apply.entries import major_aliases
 from teky.apply.form import FieldKind, FormField
@@ -32,6 +33,7 @@ from teky.apply.sheet import (
     Unanswered,
     pick_option,
 )
+from teky.ats.resolver import one_city, states_border
 from teky.llm.fake import FakeLLM
 from teky.resume.models import Experience, Fact, MasterResume
 
@@ -3293,3 +3295,307 @@ def test_start_date_duration_options(
     else:
         assert isinstance(result, Answer)
         assert (result.value, result.source) == (expected, "profile")
+
+
+HYBRID_LABEL = (
+    "This role is tied to the office location listed in the job posting. Team members are "
+    "expected to work from the office 3 days per week as part of Acme's hybrid work model. "
+    "Are you currently based in the listed location and able to work in person 3 days per week?"
+)
+
+
+def onsite_yes(profile: Profile) -> Profile:
+    saved = BankAnswer(
+        patterns=list(BY_ID["onsite"].patterns), answer="Yes", kind="choice", question="onsite"
+    )
+    return with_bank(profile, saved)
+
+
+def based_in_job(location: str | None) -> JobContext:
+    return JobContext(title="Engineer", company="Acme", description="", location=location)
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("Columbus, OH", "Yes"),
+        ("San Francisco, CA", "No"),
+        ("San Francisco", "No"),
+        ("Cleveland, Texas", "No"),
+        ("London, United Kingdom", "No"),
+    ],
+)
+async def test_based_in_job_location_answers_from_a_specific_city(
+    profile: Profile, master: MasterResume, location: str, expected: str
+) -> None:
+    llm = FakeLLM()
+    f = field(HYBRID_LABEL, "radio", YES_NO)
+    sheet = await map_answers(
+        [f], onsite_yes(profile), master=master, job=based_in_job(location), llm=llm
+    )
+    assert llm.calls == []
+    [answer] = sheet.answers
+    assert (answer.value, answer.source) == (expected, "profile")
+    assert location in answer.rationale
+
+
+@pytest.mark.parametrize(
+    ("location", "ask_each_time", "saved_onsite"),
+    [
+        (None, False, True),
+        ("Remote", False, True),
+        ("Remote - Columbus, OH", False, True),
+        ("United States", False, True),
+        ("Ohio", False, True),
+        ("New York", False, True),
+        ("San Francisco, CA; New York, NY", False, True),
+        ("San Francisco, CA, New York, NY", False, True),
+        ("Columbus, OH", False, False),
+        ("Columbus, OH", True, True),
+    ],
+)
+async def test_based_in_job_location_keeps_asking_for_coarse_locations(
+    profile: Profile,
+    master: MasterResume,
+    location: str | None,
+    ask_each_time: bool,
+    saved_onsite: bool,
+) -> None:
+    asked = onsite_yes(profile) if saved_onsite else profile
+    if ask_each_time:
+        asked = asked.model_copy(update={"ask_each_time": ["onsite"]})
+    llm = FakeLLM()
+    f = field(HYBRID_LABEL, "radio", YES_NO)
+    sheet = await map_answers([f], asked, master=master, job=based_in_job(location), llm=llm)
+    assert sheet.answers == []
+    assert llm.calls == []
+    [missing] = sheet.unanswered
+    assert missing.reason != "no rule or saved answer fits"
+
+
+async def test_based_in_job_location_leaves_relocation_alternatives(
+    profile: Profile, master: MasterResume
+) -> None:
+    llm = FakeLLM()
+    f = field("Are you based in or willing to relocate to the listed location?", "radio", YES_NO)
+    sheet = await map_answers(
+        [f], profile, master=master, job=based_in_job("San Francisco, CA"), llm=llm
+    )
+    assert all(a.value != "No" for a in sheet.answers)
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        None,
+        "",
+        "Remote",
+        "United States",
+        "Ohio",
+        "New York",
+        "EMEA",
+        "San Francisco, CA; New York, NY",
+        "San Francisco, CA | Austin, TX",
+        "San Francisco, CA, New York, NY",
+        "San Francisco, CA or New York, NY",
+        "Remote - Columbus, OH",
+    ],
+)
+def test_one_city_rejects_office_lists(location: str | None) -> None:
+    assert one_city(location) is None
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("Columbus, OH", ("columbus", "ohio", "us")),
+        ("Columbus", ("columbus", None, None)),
+        ("San Francisco", ("san francisco", "california", "us")),
+        ("SF", ("san francisco", "california", "us")),
+        ("London", ("london", None, None)),
+        ("Cleveland, Texas", ("cleveland", "texas", "us")),
+        ("London, United Kingdom", ("london", None, "united kingdom")),
+    ],
+)
+def test_one_city_reads_a_single_place(
+    location: str, expected: tuple[str, str | None, str | None]
+) -> None:
+    assert one_city(location) == expected
+
+
+def with_city(profile: Profile, city: str, state: str) -> Profile:
+    return profile.model_copy(
+        update={"address": profile.address.model_copy(update={"city": city, "state": state})}
+    )
+
+
+@pytest.mark.parametrize(
+    "location",
+    ["Columbus", "Dublin", "Portland", "London", "Paris", "Dublin, OH", "Cleveland, OH"],
+)
+async def test_based_in_job_location_needs_the_jobs_state_to_match(
+    profile: Profile, master: MasterResume, location: str
+) -> None:
+    llm = FakeLLM()
+    f = field(HYBRID_LABEL, "radio", YES_NO)
+    sheet = await map_answers(
+        [f], onsite_yes(profile), master=master, job=based_in_job(location), llm=llm
+    )
+    assert sheet.answers == []
+    assert llm.calls == []
+    [missing] = sheet.unanswered
+    assert missing.reason != "no rule or saved answer fits"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Are you located in the United States? This is required for the location of this role.",
+        "Do you currently reside in the US? The job location is listed above.",
+    ],
+)
+def test_based_in_job_location_needs_the_place_as_object(profile: Profile, label: str) -> None:
+    f = field(label, "radio", YES_NO)
+    assert based_in_job_location_answer(f, profile, based_in_job("San Francisco, CA")) is None
+    f = field(HYBRID_LABEL, "radio", YES_NO)
+    assert isinstance(
+        based_in_job_location_answer(f, onsite_yes(profile), based_in_job("San Francisco, CA")),
+        Answer,
+    )
+
+
+@pytest.mark.parametrize(
+    ("home", "location", "expected"),
+    [
+        (("Jersey City", "NJ"), "New York, NY", None),
+        (("Arlington", "VA"), "Washington, DC", None),
+        (("Columbus", "OH"), "Pittsburgh, PA", None),
+        (("Columbus", "OH"), "Toronto, Canada", None),
+        (("Columbus", "OH"), "Columbus, GA", "No"),
+        (("Columbus", "OH"), "Austin, TX", "No"),
+        (("Columbus", "OH"), "San Francisco", "No"),
+        (("Columbus", "OH"), "London, United Kingdom", "No"),
+        (("Columbus", "OH"), "Columbus, OH", "Yes"),
+    ],
+)
+async def test_based_in_job_location_keeps_asking_across_a_state_line(
+    profile: Profile,
+    master: MasterResume,
+    home: tuple[str, str],
+    location: str,
+    expected: str | None,
+) -> None:
+    llm = FakeLLM()
+    f = field(HYBRID_LABEL, "radio", YES_NO)
+    lives = onsite_yes(with_city(profile, *home))
+    sheet = await map_answers([f], lives, master=master, job=based_in_job(location), llm=llm)
+    assert llm.calls == []
+    if expected is None:
+        assert sheet.answers == []
+        [missing] = sheet.unanswered
+        assert missing.reason != "no rule or saved answer fits"
+    else:
+        [answer] = sheet.answers
+        assert answer.value == expected
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("ohio", "pennsylvania", True),
+        ("pennsylvania", "ohio", True),
+        ("new jersey", "new york", True),
+        ("virginia", "district of columbia", True),
+        ("ohio", "georgia", False),
+        ("alaska", "washington", False),
+    ],
+)
+def test_states_border(a: str, b: str, expected: bool) -> None:
+    assert states_border(a, b) is expected
+
+
+async def test_based_in_job_location_keeps_asking_when_another_office_is_listed(
+    profile: Profile, master: MasterResume
+) -> None:
+    # Ashby's primary office plus a secondary one, as the job's location carries them.
+    llm = FakeLLM()
+    f = field(HYBRID_LABEL, "radio", YES_NO)
+    lives = onsite_yes(with_city(profile, "New York", "NY"))
+    job = based_in_job("San Francisco; New York")
+    sheet = await map_answers([f], lives, master=master, job=job, llm=llm)
+    assert sheet.answers == []
+    assert llm.calls == []
+    [missing] = sheet.unanswered
+    assert missing.reason != "no rule or saved answer fits"
+
+
+@pytest.mark.parametrize(
+    ("label", "location"),
+    [
+        ("Are you currently residing in the location you provided above?", "Austin, TX"),
+        ("Are you currently located in the location listed on your resume?", "Austin, TX"),
+        ("Are you currently located in the location you selected above?", "Austin, TX"),
+        ("Are you located in the location in your application?", "Austin, TX"),
+        ("Are you located in the office location's time zone?", "Atlanta, GA"),
+        ("Are you located in the job location time zone?", "Atlanta, GA"),
+        ("Are you based in the location?", "Austin, TX"),
+    ],
+)
+def test_based_in_job_location_leaves_his_own_place_and_time_zones(
+    profile: Profile, label: str, location: str
+) -> None:
+    f = field(label, "radio", YES_NO)
+    assert based_in_job_location_answer(f, onsite_yes(profile), based_in_job(location)) is None
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Are you based in the location of this role?",
+        "Are you located in the location in the job posting?",
+        "Are you living in this location?",
+        "Are you based in the office location?",
+    ],
+)
+def test_based_in_job_location_reads_the_jobs_place(profile: Profile, label: str) -> None:
+    f = field(label, "radio", YES_NO)
+    answer = based_in_job_location_answer(f, profile, based_in_job("Austin, TX"))
+    assert isinstance(answer, Answer)
+    assert answer.value == "No"
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [("Columbus, OH", None), ("Austin, TX", "No")],
+)
+@pytest.mark.parametrize(
+    "rest",
+    [
+        "authorized to work in the US without sponsorship",
+        "able to start within two weeks",
+        "have a valid driver's license",
+    ],
+)
+def test_based_in_job_location_checks_only_the_place_of_a_joined_question(
+    profile: Profile, location: str, expected: str | None, rest: str
+) -> None:
+    f = field(f"Are you based in the listed location and {rest}?", "radio", YES_NO)
+    result = based_in_job_location_answer(f, onsite_yes(profile), based_in_job(location))
+    if expected is None:
+        assert isinstance(result, Unanswered)
+    else:
+        assert isinstance(result, Answer)
+        assert result.value == expected
+
+
+@pytest.mark.parametrize(
+    ("kind", "options"),
+    [("radio", ["Yes", "No", "No, but open to relocating"]), ("text", None)],
+)
+def test_based_in_job_location_says_why_it_left_odd_choices(
+    profile: Profile, kind: FieldKind, options: list[str] | None
+) -> None:
+    f = field(HYBRID_LABEL, kind, options)
+    result = based_in_job_location_answer(f, onsite_yes(profile), based_in_job("Columbus, OH"))
+    assert isinstance(result, Unanswered)
+    assert "too broad" not in result.reason

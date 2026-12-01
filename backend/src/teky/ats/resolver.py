@@ -138,38 +138,24 @@ _CITY_ALIASES = {
     "washington dc": "washington",
 }
 # Big US cities whose Canadian namesakes are too small to post jobs; London, Kingston, Waterloo
-# and the like are left out because their Canadian towns do.
-_US_CITIES = frozenset(
-    {
-        "seattle",
-        "san francisco",
-        "new york",
-        "los angeles",
-        "san jose",
-        "san diego",
-        "austin",
-        "boston",
-        "chicago",
-        "denver",
-        "atlanta",
-        "dallas",
-        "houston",
-        "phoenix",
-        "philadelphia",
-        "pittsburgh",
-        "minneapolis",
-        "detroit",
-        "nashville",
-        "raleigh",
-        "charlotte",
-        "salt lake city",
-        "miami",
-        "baltimore",
-        "sunnyvale",
-        "mountain view",
-        "palo alto",
-        "redmond",
-    }
+# and the like are left out because their Canadian towns do. Each has its state, for a posting
+# that leaves it off ("San Francisco").
+_US_CITY_STATES = {
+    "seattle": "washington", "san francisco": "california", "new york": "new york",
+    "los angeles": "california", "san jose": "california", "san diego": "california",
+    "austin": "texas", "boston": "massachusetts", "chicago": "illinois", "denver": "colorado",
+    "atlanta": "georgia", "dallas": "texas", "houston": "texas", "phoenix": "arizona",
+    "philadelphia": "pennsylvania", "pittsburgh": "pennsylvania", "minneapolis": "minnesota",
+    "detroit": "michigan", "nashville": "tennessee", "raleigh": "north carolina",
+    "charlotte": "north carolina", "salt lake city": "utah", "miami": "florida",
+    "baltimore": "maryland", "sunnyvale": "california", "mountain view": "california",
+    "palo alto": "california", "redmond": "washington",
+}  # fmt: skip
+_US_CITIES = frozenset(_US_CITY_STATES)
+# Areas a posting names where a town would go.
+_AREAS = frozenset(
+    {"europe", "asia", "africa", "north america", "south america", "latin america", "americas"}
+    | {"bay area", "east coast", "west coast", "midwest", "northeast", "southwest", "southeast"}
 )
 _COUNTRIES = frozenset({"us", "usa", "united states", "united states of america", "america"})
 # Boards list one role once per country it hires in, and an alert from the US means the US one.
@@ -514,6 +500,84 @@ def _place(text: str) -> _Place | None:
     if country and not named:
         named = frozenset({country})
     return _Place(remote=remote, city=city, region=region, country=country, countries=named)
+
+
+def _names_one_town(location: str) -> bool:
+    if (
+        _REMOTE.search(location)
+        or len([p for p in _ALTERNATIVES.split(location) if p.strip()]) != 1
+    ):
+        return False
+    pieces = [p.strip() for p in location.split(",")]
+    # More pieces than town, state, country: "SF, CA, New York, NY" is two offices that
+    # _place would read as one.
+    if (
+        not 1 <= len(pieces) <= 3
+        or not all(pieces)
+        or re.search(r"[()\-\u2013\u2014\d]", pieces[0])
+    ):
+        return False
+    # "EMEA" and "APAC" read as a town to _place; "SF" and "NYC" are towns.
+    first = normalize_text(pieces[0])
+    if first in _AREAS or (pieces[0].isupper() and first not in _CITY_ALIASES):
+        return False
+    tail = [normalize_text(p) for p in pieces[1:]]
+    countries = _COUNTRIES | _FOREIGN.keys()
+    if len(tail) == 1:
+        return bool(_state(tail[0])) or tail[0] in countries
+    if len(tail) == 2:
+        return _state(tail[0]) is not None and tail[1] in countries
+    return True
+
+
+def one_city(location: str | None) -> tuple[str, str | None, str | None] | None:
+    """(city, state, country) when the location names exactly one town, else None: a country,
+    a state, a region, remote work or a list of offices has no single place to compare."""
+    place = _place(location) if location and _names_one_town(location) else None
+    if place is None or place.remote or place.city is None:
+        return None
+    if not location or "," not in location:
+        # A bare name is too ambiguous to place abroad ("London", "Dublin", "Paris"); only a
+        # known US city gets its state.
+        state = _US_CITY_STATES.get(place.city)
+        return place.city, state, "us" if state else None
+    return place.city, place.region or _US_CITY_STATES.get(place.city), place.country
+
+
+def us_state(text: str) -> str | None:
+    return _state(normalize_text(text))
+
+
+# fmt: off
+_BORDERS = [
+    "al fl", "al ga", "al ms", "al tn", "ak", "az ca", "az nm", "az nv", "az ut", "ar la",
+    "ar mo", "ar ms", "ar ok", "ar tn", "ar tx", "ca nv", "ca or", "co ks", "co ne", "co nm",
+    "co ok", "co ut", "co wy", "ct ma", "ct ny", "ct ri", "de md", "de nj", "de pa", "dc md",
+    "dc va", "fl ga", "ga nc", "ga sc", "ga tn", "hi", "id mt", "id nv", "id or", "id ut",
+    "id wa", "id wy", "il ia", "il in", "il ky", "il mi", "il mo", "il wi", "in ky", "in mi",
+    "in oh", "ia mn", "ia mo", "ia ne", "ia sd", "ia wi", "ks mo", "ks ne", "ks ok", "ky mo",
+    "ky oh", "ky tn", "ky va", "ky wv", "la ms", "la tx", "me nh", "md pa", "md va", "md wv",
+    "ma nh", "ma ny", "ma ri", "ma vt", "mi mn", "mi oh", "mi wi", "mn nd", "mn sd", "mn wi",
+    "ms tn", "mo ne", "mo ok", "mo tn", "mt nd", "mt sd", "mt wy", "ne sd", "ne wy", "nv or",
+    "nv ut", "nh vt", "nj ny", "nj pa", "nm ok", "nm tx", "nm ut", "ny pa", "ny ri", "ny vt",
+    "nc sc", "nc tn", "nc va", "nd sd", "oh pa", "oh wv", "ok tx", "or wa", "pa wv", "sd wy",
+    "tn va", "ut wy", "va wv",
+]
+# fmt: on
+_NEIGHBOURS: dict[str, set[str]] = {}
+for _pair in _BORDERS:
+    _codes = _pair.split()
+    for _code in _codes:
+        _NEIGHBOURS.setdefault(_US_STATES[_code], set())
+    if len(_codes) == 2:
+        _NEIGHBOURS[_US_STATES[_codes[0]]].add(_US_STATES[_codes[1]])
+        _NEIGHBOURS[_US_STATES[_codes[1]]].add(_US_STATES[_codes[0]])
+
+
+def states_border(a: str, b: str) -> bool:
+    """Whether two states (full names, as us_state gives them) share a border, water ones
+    included: a commute can cross it."""
+    return b in _NEIGHBOURS.get(a, ())
 
 
 def _state(part: str) -> str | None:

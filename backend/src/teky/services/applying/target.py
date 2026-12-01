@@ -25,6 +25,7 @@ from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import EntityType, JobSource
 from teky.domain.jobs import greenhouse_hosted_form
 from teky.services.events import record_event
+from teky.services.jobs import every_office
 from teky.services.workflow import company_page
 
 log = structlog.get_logger()
@@ -54,7 +55,7 @@ async def _target(session: AsyncSession, app: Application, settings: Settings) -
             resume = _named_resume(Path(version.pdf_path), app.id, settings)
     sources = (
         await session.execute(
-            select(JobSourceRecord.source, JobSourceRecord.url)
+            select(JobSourceRecord.source, JobSourceRecord.url, JobSourceRecord.raw)
             .where(JobSourceRecord.job_id == job.id)
             .order_by(JobSourceRecord.seen_at.desc())
         )
@@ -65,7 +66,8 @@ async def _target(session: AsyncSession, app: Application, settings: Settings) -
             title=job.title,
             company=company.name,
             description=job.description or "",
-            platforms=tuple(dict.fromkeys(source for source, _ in sources)),
+            location=every_office(job.location, ((source, raw) for source, _, raw in sources)),
+            platforms=tuple(dict.fromkeys(source for source, _, _ in sources)),
         ),
         documents=Documents(
             resume=resume,
@@ -78,7 +80,7 @@ async def _target(session: AsyncSession, app: Application, settings: Settings) -
         resume_version_id=app.resume_version_id,
         live=app.submit_live,
         ats_job_id=job.ats_job_id,
-        feed_links=frozenset(url for source, url in sources if source is JobSource.AGGREGATOR),
+        feed_links=frozenset(url for source, url, _ in sources if source is JobSource.AGGREGATOR),
         hosted_form=(
             greenhouse_hosted_form(
                 job.apply_url,
