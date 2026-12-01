@@ -1,5 +1,6 @@
 import asyncio
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -634,3 +635,7 @@ async def test_the_cover_letter_compiles_to_a_real_pdf(tmp_path: Path) -> None:
     assert path.suffix == ".pdf"
     text = extract_text(path)
     assert "R&D tools at 100% uptime" in text
+
+
+def test_answer_request_states_today() -> None:
+    assert date.today().isoformat() in answer_request([SHORT_BOX], None)

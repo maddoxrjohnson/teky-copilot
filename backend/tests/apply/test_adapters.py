@@ -4,7 +4,7 @@ import json
 import re
 import time
 from collections.abc import Awaitable, Callable
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import cast
 from urllib.parse import urlsplit
@@ -2588,6 +2588,32 @@ async def test_ashby_current_or_most_recent_employer_capture(
     assert (
         await page.locator(employer.key).input_value() == "Northfield State University, Systems Lab"
     )
+
+
+@pytest.mark.browser
+async def test_ashby_start_date_relative_weeks_capture(
+    page: Page, ats: MockATS, profile: Profile, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("ashby-start-date-relative-weeks")[0])
+    adapter = AshbyAdapter(pace=no_pause)
+    (start,) = [
+        f for f in await adapter.fields(page) if "earliest you would be available" in f.label
+    ]
+    assert (start.kind, start.required) == ("radio", True)
+    assert start.options == ["One week", "Two weeks", "Three weeks", "One month", "One month +"]
+
+    far = profile.model_copy(update={"earliest_start": date.today() + timedelta(days=170)})
+    (picked,) = (await map_answers([start], far)).answers
+    assert (picked.value, picked.source) == ("One month +", "profile")
+    report = await adapter.fill(page, [picked], documents)
+    assert report.ok, report.mismatches
+    checked = await page.locator("input[type=radio]").evaluate_all(
+        "radios => radios.map(r => r.checked)"
+    )
+    assert checked == [False] * 4 + [True]
+
+    near = profile.model_copy(update={"earliest_start": date.today() + timedelta(days=10)})
+    assert (await map_answers([start], near)).answers == []
 
 
 @pytest.mark.browser

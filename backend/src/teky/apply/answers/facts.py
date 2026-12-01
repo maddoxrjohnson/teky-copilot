@@ -377,6 +377,66 @@ def _link(attr: str) -> Callable[[_Context, FormField], _Fact]:
     return resolve
 
 
+_NUMBER_WORDS = dict(
+    zip(
+        ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"),
+        range(1, 11),
+        strict=True,
+    ),
+    eleven=11,
+    twelve=12,
+)
+_NUM = rf"(\d+|{'|'.join(_NUMBER_WORDS)})"
+_DURATION = re.compile(
+    rf"(more than|over|at least|less than|under|within|up to)?\s*{_NUM}"
+    rf"(?:\s*(?:-|to)\s*{_NUM})?\s*(\+|plus)?\s*(day|week|month)s?\s*(\+|plus|or more)?"
+)
+_UNIT_DAYS = {"day": 1, "week": 7, "month": 30}
+# An offer comes later than the application and only shrinks the gap to his start date, so
+# this much is taken off before judging whether an open-ended option is still true.
+_OFFER_WAIT = 60
+
+
+def _duration_option(option: str) -> tuple[int, bool] | None:
+    """Lower bound in days and whether the option is open-ended, or None if not a duration."""
+    text = option.lower().replace("\u2013", "-").strip(" .")
+    if text in ("immediately", "asap", "now"):
+        return 0, False
+    match = _DURATION.fullmatch(text)
+    if not match:
+        return None
+    prefix, first, _, plus, unit, tail = match.groups()
+    low = int(first) if first.isdigit() else _NUMBER_WORDS[first]
+    days = low * _UNIT_DAYS[unit]
+    if prefix in ("more than", "over"):
+        days += 1
+    if prefix in ("less than", "under", "within", "up to"):
+        days = 0
+    return days, bool(plus or tail or prefix in ("more than", "over", "at least"))
+
+
+def _start_lead(ctx: _Context, field: FormField) -> _Fact:
+    start = ctx.profile.earliest_start
+    if not field.is_choice or start is None:
+        return _Fact(None)
+    parsed = {}
+    for option in field.options:
+        if is_placeholder(option):
+            continue
+        bounds = _duration_option(option)
+        if bounds is None:
+            return _Fact(None)
+        parsed[option] = bounds
+    open_ended = [(o, days) for o, (days, is_open) in parsed.items() if is_open]
+    if len(open_ended) != 1:
+        return _Fact(None)
+    option, days = open_ended[0]
+    lead = (start - datetime.now(UTC).date()).days
+    if lead - _OFFER_WAIT < days:
+        return _Fact(None)
+    return _Fact(option, exact=True)
+
+
 def _profile(
     get: Callable[[Profile], str | bool | date | None], what: str
 ) -> Callable[[_Context, FormField], _Fact]:

@@ -19,6 +19,7 @@ from teky.apply.answers.facts import (
     _none,
     _profile,
     _sponsorship,
+    _start_lead,
     _state,
     _work_authorization,
     _yes_or_no,
@@ -154,6 +155,7 @@ _CURRENT_JOB_UNLESS = (
 _QUALIFIER = re.compile(
     r"(?:\s*(?:[*✱]|\((?:required|optional|if applicable|if any)\)))+\s*$", re.IGNORECASE
 )
+_START_PHRASES = ("start date", "earliest start", "when can you start", "available to start")
 # A start date or current job asked about someone else's side of it.
 _EMPLOYER_SIDE = ("employer", "employers", "supervisor", "supervisors", "manager", "managers")
 # The employer he'd be starting with, so a start date that mentions it is still his own.
@@ -250,7 +252,15 @@ RULES: tuple[_Rule, ...] = (
     ),
     _Rule(("relocate", "relocation"), _profile(lambda p: p.willing_to_relocate, ""), choices=True),
     _Rule(
-        ("start date", "earliest start", "when can you start", "available to start"),
+        _START_PHRASES,
+        _start_lead,
+        choices=True,
+        optional=True,
+        unless=_EMPLOYER_SIDE,
+        his_side=_NEW_EMPLOYER,
+    ),
+    _Rule(
+        _START_PHRASES,
         _profile(lambda p: p.earliest_start, "earliest start date"),
         unless=_EMPLOYER_SIDE,
         his_side=_NEW_EMPLOYER,
@@ -820,6 +830,9 @@ def _fact_answer(
         # says something else, and which one fits is the person's call.
         if isinstance(value, bool):
             option = next((o for o in field.options if norm(o) == norm(text)), None)
+        elif text in field.options:
+            # Spelled as it is: "One month +" must not fall to "One month" once the + is dropped.
+            option = text
         elif fact.exact:
             option = equal_option(field.options, [text, *fact.aliases])
         else:

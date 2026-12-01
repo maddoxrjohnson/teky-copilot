@@ -1,6 +1,7 @@
 import json
 import re
 from collections.abc import Sequence
+from datetime import date
 
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, ProfileEducation, Schema, resolve_education
@@ -71,6 +72,9 @@ facts and what the posting says. No cliches and no claims the resume doesn't sup
 short paragraphs in the candidate's own voice, built only from resume facts and what the \
 posting says. No claims the resume doesn't support, and no salary, clearance or referral \
 facts. If the posting text is empty, set value to "{NEEDS_HUMAN}".
+- Options measured from today or from an offer ("in the next few months", "within 4 weeks of \
+an offer") are judged against today's date and the profile's earliest_start. If none is \
+true, set value to "{NEEDS_HUMAN}".
 - When a question has max_length, the value must be at most that many characters.
 - confidence: from 0 to 1, how sure you are that this is correct and what the candidate \
 would say. 1 means the profile or resume states it outright.
@@ -137,7 +141,10 @@ def answer_request(fields: Sequence[FormField], job: JobContext | None) -> str:
     )
     # Labels, help text and options come off the company's page, as untrusted as the posting.
     form = untrusted(json.dumps(questions, indent=2), source="application form")
-    return f"Job posting:\n{posting}\n\nQuestions:\n{form}"
+    # In the request rather than the system prompt, which stays the same from day to day.
+    return (
+        f"Today's date: {date.today().isoformat()}\n\nJob posting:\n{posting}\n\nQuestions:\n{form}"
+    )
 
 
 def _abbreviation_before(upto: str) -> bool:

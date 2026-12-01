@@ -1,7 +1,7 @@
 import json
 import time
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -3195,3 +3195,28 @@ async def test_a_where_you_live_county_wording_takes_the_county_rule(
     sheet = await map_answers([field(label)], preferred, master=master, llm=llm)
     assert llm.calls == []
     assert sheet.answers == []
+
+
+@pytest.mark.parametrize(
+    ("options", "days", "expected"),
+    [
+        (["Immediately", "2 weeks", "30 days", "More than 30 days"], 170, "More than 30 days"),
+        (["Less than 1 month", "1-3 months", "3+ months"], 170, "3+ months"),
+        (["Immediately", "Two weeks", "One month", "One month +"], 170, "One month +"),
+        (["Less than 1 month", "1-3 months", "3+ months"], 100, None),
+        (["Less than 1 month", "1-3 months", "3+ months"], -5, None),
+        (["Immediately", "2 weeks", "Upon graduation", "3+ months"], 170, None),
+        (["Immediately", "2 weeks", "1 month"], 170, None),
+    ],
+)
+def test_start_date_duration_options(
+    profile: Profile, master: MasterResume, options: list[str], days: int, expected: str | None
+) -> None:
+    dated = profile.model_copy(update={"earliest_start": date.today() + timedelta(days=days)})
+    f = field("When can you start?", "radio", options)
+    result = deterministic_answer(f, dated, master=master)
+    if expected is None:
+        assert not isinstance(result, Answer)
+    else:
+        assert isinstance(result, Answer)
+        assert (result.value, result.source) == (expected, "profile")
