@@ -56,7 +56,17 @@ def _country(ctx: _Context, _: FormField) -> _Fact:
 
 def _mobile(_: _Context, __: FormField) -> _Fact:
     # The number in the profile is the one Teky gives everywhere; it's taken to be a cell.
-    return _Fact("Mobile", aliases=("Cell", "Mobile Phone", "Cell Phone"))
+    return _Fact(
+        "Mobile",
+        aliases=(
+            "Cell",
+            "Mobile Phone",
+            "Cell Phone",
+            "Personal Mobile",
+            "Personal Cell",
+            "Cellular",
+        ),
+    )
 
 
 def _none(what: str) -> Callable[[_Context, FormField], _Fact]:

@@ -1738,6 +1738,23 @@ def test_a_phones_other_boxes_never_get_the_number(profile: Profile, master: Mas
     assert answer(genpact, profile, master).value != profile.phone
 
 
+def test_a_personal_mobile_device_type_is_his_cell(profile: Profile, master: MasterResume) -> None:
+    # Workday tenants that spell the choices "Personal X" (the number is his own cell).
+    for options, expected in (
+        (["Select One", "Personal Landline", "Personal Mobile"], "Personal Mobile"),
+        (["Select One", "Personal Landline", "Personal Cell"], "Personal Cell"),
+        (["Home", "Cellular", "Work"], "Cellular"),
+        (["Home", "Work Mobile", "Personal Mobile"], "Personal Mobile"),
+    ):
+        device = field("Phone Device Type", "combobox", options)
+        assert answer(device, profile, master).value == expected
+    # A work or business mobile is not his own cell.
+    for options in (["Home", "Business Mobile"], ["Home", "Work Mobile"]):
+        device = field("Phone Device Type", "combobox", options)
+        result = deterministic_answer(device, profile, master=master)
+        assert isinstance(result, Unanswered), result
+
+
 def test_a_county_is_never_inferred_from_the_address(
     profile: Profile, master: MasterResume
 ) -> None:

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply - My Information</title></head>
+<body>
+<div data-automation-id="applyFlowPage">
+  <h2 data-automation-id="progressBarActiveStep">My Information</h2>
+  <div role="group" aria-labelledby="phone-heading">
+    <h3 id="phone-heading">Phone</h3>
+    <div data-fkit-id="phoneNumber--null">
+      <div data-automation-id="formField-phoneType" data-fkit-id="phoneNumber--phoneType">
+        <label for="phoneNumber--phoneType"><span>Phone Device Type<abbr aria-hidden="true">*</abbr></span></label>
+        <div>
+          <div style="width: 100%; max-width: 344px; min-width: 280px;">
+            <div>
+              <button aria-haspopup="listbox" type="button" value="" name="phoneType"
+                id="phoneNumber--phoneType" aria-label="Phone Device Type Select One Required">Select One</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-automation-id="formField-phoneNumber" data-fkit-id="phoneNumber--phoneNumber">
+        <label for="phoneNumber--phoneNumber"><span>Phone Number<abbr aria-hidden="true">*</abbr></span></label>
+        <input type="text" id="phoneNumber--phoneNumber" name="phoneNumber" aria-required="true" value="">
+      </div>
+      <div data-automation-id="formField-extension" data-fkit-id="phoneNumber--extension">
+        <label for="phoneNumber--extension"><span>Phone Extension</span></label>
+        <input type="text" id="phoneNumber--extension" name="extension" value="">
+      </div>
+    </div>
+  </div>
+  <button type="button" data-automation-id="pageFooterNextButton">Save and Continue</button>
+</div>
+<script>
+  // The device type list as the tenant's opens it: a popper at the end of <body> holding a
+  // listbox whose options are "Select One", "Personal Landline" and "Personal Mobile".
+  const button = document.getElementById("phoneNumber--phoneType");
+  const OPTIONS = [
+    ["", "Select One"],
+    ["fb574c8c226401016d8a30ce96a00000", "Personal Landline"],
+    ["f1a47aa9e58801016d0d2e9590c20000", "Personal Mobile"],
+  ];
+  function close() {
+    document.querySelector("[data-popper-placement]")?.remove();
+    button.removeAttribute("aria-expanded");
+    button.removeAttribute("aria-controls");
+  }
+  function open() {
+    close();
+    const popper = document.createElement("div");
+    popper.setAttribute("data-behavior-click-outside-close", "topmost");
+    popper.setAttribute("data-popper-placement", "bottom");
+    popper.style.cssText = "z-index: 30; position: absolute; inset: 0px auto auto 0px;";
+    const box = button.getBoundingClientRect();
+    popper.style.transform = `translate(${box.left}px, ${box.bottom + window.scrollY}px)`;
+    const list = document.createElement("ul");
+    list.setAttribute("role", "listbox");
+    list.setAttribute("tabindex", "-1");
+    list.setAttribute("aria-required", "true");
+    list.id = "wbn77";
+    for (const [value, text] of OPTIONS) {
+      const li = document.createElement("li");
+      li.setAttribute("role", "option");
+      li.dataset.value = value;
+      li.id = value || "select-one";
+      const current = button.value === value;
+      li.setAttribute("aria-selected", String(current));
+      if (!value) li.setAttribute("aria-disabled", "true");
+      li.innerHTML = `<div>${text}</div>`;
+      if (value) li.addEventListener("click", () => {
+        button.value = value;
+        button.textContent = text;
+        button.setAttribute("aria-label", `Phone Device Type ${text} Required`);
+        close();
+        button.focus();
+      });
+      list.append(li);
+    }
+    popper.append(list);
+    popper.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+    document.body.append(popper);
+    button.setAttribute("aria-expanded", "true");
+    button.setAttribute("aria-controls", "wbn77");
+  }
+  button.addEventListener("click", () => (button.getAttribute("aria-expanded") ? close() : open()));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+</script>
+</body>
+</html>

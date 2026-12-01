@@ -3965,6 +3965,23 @@ async def test_a_workday_number_only_salary_box_gets_the_single_figure(
 
 
 @pytest.mark.browser
+async def test_a_workday_personal_mobile_device_type_is_picked(
+    page: Page, ats: MockATS, profile: Profile
+) -> None:
+    await page.goto(ats.capture_pages("workday-phone-device-type-personal")[0])
+    adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=2_000)
+    fields = await adapter.fields(page)
+    [device] = [f for f in fields if f.label.lower().startswith("phone device type")]
+    answer = deterministic_answer(device, profile)
+    assert isinstance(answer, Answer), answer
+    assert answer.value == "Personal Mobile"
+    report = await adapter.fill(page, [answer], Documents(), fields=[device])
+    [filled] = report.fields
+    assert filled.ok, filled
+    assert filled.actual == "Personal Mobile"
+
+
+@pytest.mark.browser
 async def test_a_workday_desired_wage_box_gets_the_single_figure(
     page: Page, ats: MockATS, profile: Profile
 ) -> None:
