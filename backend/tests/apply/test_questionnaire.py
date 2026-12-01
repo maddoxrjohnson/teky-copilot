@@ -529,6 +529,87 @@ async def test_sms_opt_in_stops_on_a_contracted_not(profile: Profile, label: str
     assert "can't answer" in sheet.unanswered[0].reason
 
 
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Do you opt-in to receive WhatsApp messages from Stripe recruiting?",
+        "Do you opt-in to receive WhatsApp messages?",
+    ],
+)
+@pytest.mark.parametrize("kind", ["radio", "select"])
+async def test_sms_opt_in_fills_a_saved_no_on_whatsapp(
+    profile: Profile, label: str, kind: FieldKind
+) -> None:
+    answered = with_answers(profile, saved("sms_opt_in", "No"))
+    result = await mapped(answered, field(label, kind, list(YES_NO)), job_at("Stripe"))
+    assert isinstance(result, Answer)
+    assert result.value == "No"
+    assert result.source == "answer_bank"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Do you not opt-in to receive WhatsApp messages?",
+        "Don't you want to opt-in to receive WhatsApp messages?",
+        "Would you like to opt out of WhatsApp messages?",
+        "Can we contact you on WhatsApp at this phone number?",
+    ],
+)
+async def test_sms_opt_in_whatsapp_negated_still_stops(profile: Profile, label: str) -> None:
+    sheet = await map_answers(
+        [field(label, "radio", list(YES_NO))],
+        with_answers(profile, saved("sms_opt_in", "No")),
+        job=job_at("Stripe"),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert len(sheet.unanswered) == 1
+    assert "can't answer" in sheet.unanswered[0].reason
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Do you opt-in to receive WhatsApp messages from Stripe's partners?",
+        "Do you opt-in to receive WhatsApp messages from Stripe marketing?",
+        "Do you opt-in to receive WhatsApp messages from our affiliates?",
+        "Do you opt-in to receive promotional WhatsApp messages?",
+        "Do you opt-in to receive WhatsApp messages from third parties?",
+    ],
+)
+async def test_sms_opt_in_saved_yes_stops_on_partner_or_marketing_whatsapp(
+    profile: Profile, label: str
+) -> None:
+    sheet = await map_answers(
+        [field(label, "radio", list(YES_NO))],
+        with_answers(profile, saved("sms_opt_in", "Yes")),
+        job=job_at("Stripe"),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert len(sheet.unanswered) == 1
+    assert "can't answer" in sheet.unanswered[0].reason
+
+
+async def test_sms_opt_in_whatsapp_without_saved_answer_stops(profile: Profile) -> None:
+    sheet = await map_answers(
+        [
+            field(
+                "Do you opt-in to receive WhatsApp messages from Stripe recruiting?",
+                "radio",
+                list(YES_NO),
+            )
+        ],
+        with_answers(profile),
+        job=job_at("Stripe"),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert len(sheet.unanswered) == 1
+    assert "Your answers" in sheet.unanswered[0].reason
+
+
 async def test_sms_opt_in_needs_exact_yes_no_options(profile: Profile) -> None:
     sheet = await map_answers(
         [field(SMS_ASHBY, "radio", ["Yes", "No, but you may email me"])],
@@ -565,15 +646,22 @@ async def test_sms_opt_in_ask_each_time_keeps_its_reason(profile: Profile) -> No
     assert [u.reason for u in sheet.unanswered] == ["you asked to answer this yourself each time"]
 
 
+# The Workday WhatsApp checkbox, as captured in workday-source-already-chosen.
+WORKDAY_WHATSAPP = (
+    "WhatsApp Opt-in",
+    "I accept the terms above, and would like to receive two-way conversational messages via "
+    "WhatsApp.",
+)
+
+
 @pytest.mark.parametrize("answer", ["No", "Yes"])
-async def test_sms_opt_in_lone_checkbox_is_never_ticked(profile: Profile, answer: str) -> None:
+@pytest.mark.parametrize(("label", "option"), [(SMS_ASHBY, SMS_ASHBY), WORKDAY_WHATSAPP])
+async def test_sms_opt_in_lone_checkbox_is_never_ticked(
+    profile: Profile, answer: str, label: str, option: str
+) -> None:
     answered = with_answers(profile, saved("sms_opt_in", answer))
     sheet = await map_answers(
-        [
-            FormField(
-                key="#opt", label=SMS_ASHBY, kind="checkbox", required=True, options=[SMS_ASHBY]
-            )
-        ],
+        [FormField(key="#opt", label=label, kind="checkbox", required=True, options=[option])],
         answered,
         job=job_at(),
         llm=NoLLM(),  # type: ignore[arg-type]

@@ -58,9 +58,9 @@ _NON_COMPETE_BLOCKED = (
     "relocat",
 )
 
-# Words that make a label look like a text-message question. They decide both what stops for him
-# and whether his saved answer may fill at all.
-_TEXT_WORDS = re.compile(r"\b(text me|text you|a text|texts|text messages?|texting|sms)\b")
+# Words that make a label look like a text-message question (WhatsApp counts as one). They decide
+# both what stops for him and whether his saved answer may fill at all.
+_TEXT_WORDS = re.compile(r"\b(text me|text you|a text|texts|text messages?|texting|sms|whatsapp)\b")
 _PERMISSION_WORDS = re.compile(
     r"\b(ok|okay|consent|agree|opt|receive|may we|can we|permission|subscribe|updates)\b"
 )
@@ -103,6 +103,12 @@ _SMS_BLOCKED = (
     "declin",
     "reject",
     "refus",
+    # Messages from someone other than the hiring team, which his yes/no doesn't cover.
+    "partner",
+    "affiliat",
+    "third part",
+    "marketing",
+    "promot",
     "no text",
     "no sms",
     "zero",
@@ -354,7 +360,9 @@ QUESTIONS: tuple[Question, ...] = (
     ),
     Question(
         id=SMS_OPT_IN,
-        prompt="Is it OK for employers to text you (SMS) updates about your applications?",
+        prompt=(
+            "Is it OK for employers to text you (SMS or WhatsApp) updates about your applications?"
+        ),
         kind="choice",
         options=YES_NO,
         suggested="No",
@@ -367,6 +375,8 @@ QUESTIONS: tuple[Question, ...] = (
             "Do you agree to receive text messages about your application?",
             "Can we text you about your application?",
             "Would you like to opt in to text messages?",
+            "Do you opt-in to receive WhatsApp messages?",
+            "Do you opt-in to receive WhatsApp messages from this company?",
         ),
         added=3,
         blocked=_SMS_BLOCKED,

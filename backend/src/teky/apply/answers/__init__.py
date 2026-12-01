@@ -188,9 +188,15 @@ def _sms_stop(field: FormField, profile: Profile, company: str | None) -> Unansw
         and question_score(field.label, BY_ID[SMS_OPT_IN], company) >= STRICT_SCORE
     )
     if saved_answer(profile, SMS_OPT_IN) is None and plain:
-        reason = "whether employers may text you is your choice: answer it under Your answers"
+        reason = (
+            "whether employers may text or WhatsApp you is your choice: "
+            "answer it under Your answers"
+        )
     else:
-        reason = "this asks about texts in a way your saved yes/no can't answer: answer it here"
+        reason = (
+            "this asks about texts or WhatsApp in a way your saved yes/no can't answer: "
+            "answer it here"
+        )
     return Unanswered(field_key=field.key, reason=reason)
 
 
