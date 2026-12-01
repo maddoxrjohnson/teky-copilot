@@ -17,6 +17,7 @@ def test_the_example_file_loads() -> None:
     assert "senior" in prefs.excluded_keywords.title
     assert prefs.daily_caps.applications_per_day == 10
     assert prefs.zone.key == "America/New_York"
+    assert prefs.tick_terms_boxes is False
 
 
 def test_preferences_discovery_defaults() -> None:

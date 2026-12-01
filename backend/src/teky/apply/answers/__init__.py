@@ -1,5 +1,6 @@
 from collections.abc import Iterable, Mapping, Sequence
 
+from teky.apply.answers.agreements import terms_box_answer
 from teky.apply.answers.bank import BANK_MIN_SCORE, BANK_MIN_SHAPE, bank_answer, yes_no_pair
 from teky.apply.answers.cover_letter import earlier_letter, letter_answer
 from teky.apply.answers.facts import US_STATES
@@ -204,6 +205,7 @@ async def map_answers(
     model: str = "",
     made_before: Mapping[str, tuple[FormField, Answer]] | None = None,
     travel_ok: bool | None = None,
+    tick_terms_boxes: bool = False,
 ) -> AnswerSheet:
     """Profile and resume facts first, then saved answers, then an onsite question's relocation
     option, then where the job was found, and the LLM only for what's left. `made_before` holds
@@ -252,6 +254,8 @@ async def map_answers(
             else:
                 result = (
                     bank_answer(field, bank, company)
+                    # Plain terms boxes only, and only when his Settings switch is on.
+                    or (terms_box_answer(field, company) if tick_terms_boxes else None)
                     or relocation_option_answer(field, profile)
                     or source_answer(field, job, how_found)
                     or _sms_stop(field, profile, company)

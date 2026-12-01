@@ -211,7 +211,25 @@ _WHERE_JS = f"""el => {{
   const aid = el.getAttribute("data-automation-id");
   const byAid = aid && `[data-automation-id=${{JSON.stringify(aid)}}]`;
   const random = !!el.id && !el.id.includes("--");
+  // A lone checkbox's terms sit in a sibling of its field, which extraction never reads.
+  let intro = null;
+  const field = el.matches("input[type=checkbox]")
+    ? el.closest("[data-automation-id^=formField-]")
+    : null;
+  for (let sib = field && field.previousElementSibling; sib;
+       sib = sib.previousElementSibling) {{
+    const text = sib.matches("[data-automation-id=instructionalText]")
+      ? sib
+      : sib.querySelector("[data-automation-id=instructionalText]");
+    if (text) {{
+      intro = (text.textContent || "").replace(/\\s+/g, " ").trim() || null;
+      break;
+    }}
+    if (sib.matches("input, select, textarea, button") ||
+        sib.querySelector("input, select, textarea, button")) break;
+  }}
   return {{
+    intro,
     outside: !!document.querySelector({_FLOW!r}) && !el.closest({_FLOW!r}),
     entry: !!el.closest({_ENTRIES!r}),
     split_date: el.matches({_DATE_WRAPPER!r}),
@@ -554,7 +572,12 @@ class WorkdayAdapter(WorkdaySignIn):
                 self._kept.add(key)
             found.append(
                 item.model_copy(
-                    update={"key": key, "label": label, "section": item.section or step}
+                    update={
+                        "key": key,
+                        "label": label,
+                        "section": item.section or step,
+                        "help_text": item.help_text or where.get("intro"),
+                    }
                 )
             )
         return _numbered(found)

@@ -11747,6 +11747,11 @@
             "type": "boolean",
             "title": "Fill Essay Drafts",
             "default": false
+          },
+          "tick_terms_boxes": {
+            "type": "boolean",
+            "title": "Tick Terms Boxes",
+            "default": false
           }
         },
         "additionalProperties": false,

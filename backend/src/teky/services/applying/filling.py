@@ -315,6 +315,7 @@ async def _prepare_step(
             model=run.settings.llm_model_smart,
             made_before=made,
             travel_ok=travel_ok,
+            tick_terms_boxes=run.tick_terms_boxes,
         )
         return _with_kept_and_earlier(fields, mapped, adapter, earlier)
 

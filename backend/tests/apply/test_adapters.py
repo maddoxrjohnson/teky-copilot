@@ -43,6 +43,7 @@ from teky.apply.adapters.generic import CLOSED_POSTING, _pick_place
 from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.adapters.workday_sign_in import _RESEND
 from teky.apply.answers import deterministic_answer, map_answers
+from teky.apply.answers.agreements import terms_box_answer
 from teky.apply.answers.questionnaire import BY_ID
 from teky.apply.answers.source import FALLBACK_SOURCES, covered_pick, source_answer
 from teky.apply.browser import application_session
@@ -4050,6 +4051,24 @@ async def test_a_workday_personal_mobile_device_type_is_picked(
     [filled] = report.fields
     assert filled.ok, filled
     assert filled.actual == "Personal Mobile"
+
+
+@pytest.mark.browser
+async def test_a_workday_terms_box_reads_the_text_above_it(page: Page, ats: MockATS) -> None:
+    await page.goto(ats.capture_pages("workday-terms-certify-above")[0])
+    adapter = WorkdayAdapter(pace=no_pause, page_timeout_ms=2_000)
+    fields = await adapter.fields(page)
+    [terms] = [f for f in fields if "acceptTermsAndAgreements" in f.key]
+    assert terms.help_text is not None
+    assert "release all parties" in terms.help_text
+    assert terms_box_answer(terms, "Northwind") is None
+    [gender] = [f for f in fields if f.label.lower() == "gender"]
+    assert gender.help_text is None
+    # Another field, or an empty text block, sits between these boxes and the text above.
+    [privacy] = [f for f in fields if "acceptPrivacy" in f.key]
+    assert privacy.help_text is None
+    [alerts] = [f for f in fields if "acceptAlerts" in f.key]
+    assert alerts.help_text is None
 
 
 @pytest.mark.browser

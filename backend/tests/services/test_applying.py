@@ -202,6 +202,60 @@ async def test_unreadable_preferences_leave_essay_drafts_stopping(
     assert [(b["reason"], b["field_key"]) for b in stored.blockers] == [("low_confidence", "#why")]
 
 
+def _prefs_with(harness: Harness, tmp_path: Path, line: str) -> None:
+    prefs_file = tmp_path / "preferences.yaml"
+    prefs_file.write_text(
+        harness.settings.preferences_path.read_text(encoding="utf-8") + f"\n{line}\n",
+        encoding="utf-8",
+    )
+    harness.settings = harness.settings.model_copy(update={"preferences_path": prefs_file})
+
+
+@pytest.mark.parametrize("tick_terms_boxes", [False, True])
+async def test_a_terms_box_is_ticked_only_when_asked(
+    harness: Harness, tmp_path: Path, tick_terms_boxes: bool
+) -> None:
+    _prefs_with(harness, tmp_path, f"tick_terms_boxes: {str(tick_terms_boxes).lower()}")
+    label = "I accept the terms and conditions"
+    terms = FormField(key="#terms", label=label, kind="checkbox", options=[label], required=True)
+    harness.adapter.pages = [[*form(), terms]]
+    app = await harness.application()
+
+    await harness.prepare(app)
+
+    stored = await harness.form(app)
+    ticked = [a for a in form_sheet(stored).answers if a.field_key == "#terms"]
+    if tick_terms_boxes:
+        assert [(a.value, a.source) for a in ticked] == [([label], "default")]
+        assert stored.blockers == []
+    else:
+        assert ticked == []
+        assert app.status is ApplicationStatus.NEEDS_HUMAN
+        assert [(b["reason"], b["field_key"]) for b in stored.blockers] == [
+            ("required_unanswered", "#terms")
+        ]
+
+
+async def test_unreadable_preferences_leave_terms_boxes_stopping(
+    harness: Harness, tmp_path: Path
+) -> None:
+    harness.settings = harness.settings.model_copy(
+        update={"preferences_path": tmp_path / "missing.yaml"}
+    )
+    label = "I accept the terms and conditions"
+    terms = FormField(key="#terms", label=label, kind="checkbox", options=[label], required=True)
+    harness.adapter.pages = [[*form(), terms]]
+    app = await harness.application()
+
+    await harness.prepare(app)
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    stored = await harness.form(app)
+    assert [(b["reason"], b["field_key"]) for b in stored.blockers] == [
+        ("required_unanswered", "#terms")
+    ]
+
+
 async def test_a_captcha_stops_preparing_before_anything_is_filled(harness: Harness) -> None:
     harness.adapter.blockers = ["recaptcha challenge"]
     app = await harness.application()

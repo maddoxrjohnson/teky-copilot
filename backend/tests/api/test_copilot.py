@@ -1467,6 +1467,42 @@ class TestTravelSetting:
         assert answer["source"] == "profile"
 
 
+class TestTermsBoxSetting:
+    @pytest.fixture
+    def api_settings(self, api_settings: Settings, tmp_path: Path) -> Settings:
+        prefs = tmp_path / "preferences.yaml"
+        prefs.write_text("titles: [Analyst]\ntick_terms_boxes: true\n")
+        return api_settings.model_copy(update={"preferences_path": prefs})
+
+    async def test_copilot_leaves_terms_boxes_to_him(
+        self,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        tmp_path: Path,
+        llm: FakeLLM,
+    ) -> None:
+        # The extension doesn't read the text above a terms box yet, so it can't judge one.
+        app = await approved(db, tmp_path)
+        llm.add(DraftAnswers, DraftAnswers(answers=[]))
+        box = {
+            "key": "#terms",
+            "label": "I agree to the Terms and Conditions",
+            "kind": "checkbox",
+            "options": ["I agree to the Terms and Conditions"],
+        }
+
+        resp = await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": [box]},
+        )
+
+        assert resp.status_code == 200
+        body = (await client.get(f"/api/applications/{app.id}/prepared")).json()
+        assert [a for a in body["answers"] if a["field_key"] == "#terms"] == []
+
+
 async def test_the_approved_resume_pdf_downloads_with_the_token(
     client: httpx.AsyncClient, db: AsyncSession, token: str, tmp_path: Path
 ) -> None:

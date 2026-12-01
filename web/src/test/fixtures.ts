@@ -412,6 +412,7 @@ export function makePreferences(overrides: Partial<Preferences> = {}): Preferenc
     timezone: "America/New_York",
     resume_mode: "tailored",
     fill_essay_drafts: false,
+    tick_terms_boxes: false,
     ...overrides,
   };
 }

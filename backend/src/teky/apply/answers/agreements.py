@@ -1,0 +1,196 @@
+import re
+
+from teky.apply.answers.facts import _yes_or_no
+from teky.apply.form import FormField
+from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, Answer, norm, pick_option
+from teky.apply.sheet import has as _has
+
+_AGREEING = ("accept", "agree", "acknowledge")
+_POLICY_WORDS = ("policy", "notice", "statement")
+# Allowlist: any other word (not, SMS, recording, background, arbitration, certify, true...)
+# means the box says more than a plain terms box, so it stays with him.
+_PLAIN_WORDS = frozenset(
+    (
+        "i",
+        "we",
+        "you",
+        "do",
+        "have",
+        "read",
+        "reviewed",
+        "review",
+        "please",
+        "hereby",
+        "willingly",
+        "the",
+        "a",
+        "an",
+        "and",
+        "of",
+        "to",
+        "for",
+        "with",
+        "by",
+        "at",
+        "in",
+        "on",
+        "my",
+        "this",
+        "its",
+        "s",
+        "application",
+        "applying",
+        "apply",
+        "submitting",
+        "submission",
+        "candidate",
+        "applicant",
+        "site",
+        "website",
+        "careers",
+        "data",
+        "use",
+        "service",
+        "services",
+        "conditions",
+        "policy",
+        "notice",
+        "statement",
+        "accept",
+        "agree",
+        "acknowledge",
+        "terms",
+        "privacy",
+    )
+)
+# Words that point at terms Teky has to have read, so a label using them needs terms help text.
+_POINTER_WORDS = frozenset(("above", "following", "outlined", "stated", "set", "forth"))
+_COMPANY_SUFFIXES = frozenset(
+    ("inc", "llc", "corp", "corporation", "co", "company", "ltd", "limited", "plc")
+)
+# Wordings in the help text that point at a consent he keeps for himself, a fact he'd be
+# certifying, or a job requirement his profile may contradict.
+_HELP_BLOCKERS = (
+    "sms",
+    "text",
+    "message",
+    "record",
+    "arbitration",
+    "class action",
+    "jury",
+    "waive",
+    "background",
+    "criminal",
+    "drug",
+    "consumer report",
+    "credit",
+    "certif",
+    "attest",
+    "confirm",
+    "declar",
+    "warrant",
+    "represent",
+    "authoriz",
+    "authoris",
+    "permission",
+    "reference",
+    "previous employ",
+    "past employ",
+    "former employ",
+    "prior employ",
+    "employment history",
+    "verif",
+    "supervisor",
+    "release",
+    "liabil",
+    "liable",
+    "responsib",
+    "harmless",
+    "indemn",
+    "discharge",
+    "eligib",
+    "sponsor",
+    "citizen",
+    "clearance",
+    "true",
+    "accurate",
+    "requir",
+    "relocat",
+    "travel",
+    "shift",
+    "work history",
+    "manager",
+    "consent",
+)
+# Plain terms text talks about the company, not him; "I willingly" must not match "i will".
+_FIRST_PERSON = re.compile(r"\bi (am|m|have|ve|was|will|ll)\b")
+# The label speaks as him by design, but help text that does is a claim or a consent.
+_ANY_FIRST_PERSON = re.compile(r"\b(i|me|my|mine|myself)\b")
+# Plain terms text talks about the company, so a "you/your" claim about him stays with him.
+_SECOND_PERSON = re.compile(
+    r"\b(your|yours|yourself)\b"
+    r"|\byou (are|re|have|ve|meet|consent|hold|possess|were|had|will|ll)\b"
+    r"|\byou (agree|acknowledge|accept|understand|confirm)( that)? you\b"
+)
+# Help text addressing him may only restate the plain agreement; any other word is a claim.
+_YOU = re.compile(r"\byou\b")
+_YOU_HELP_WORDS = _PLAIN_WORDS | frozenset(("by", "checking", "clicking", "box", "below"))
+# Pointer words need help text that is itself the terms, not "Please check this box".
+_TERMS_TEXT = ("terms", "conditions", "policy", "agreement")
+_PLAIN_YES_OPTIONS = frozenset(("yes", "i agree", "agree", "i accept", "accept"))
+
+
+def _plain_terms_wording(label: str, company: str | None, terms_in_help: bool) -> bool:
+    words = norm(label).split()
+    text = " ".join(words)
+    if not _has(text, _AGREEING):
+        return False
+    if not (_has(text, ("terms",)) or (_has(text, ("privacy",)) and _has(text, _POLICY_WORDS))):
+        return False
+    own = (set(norm(company).split()) | _COMPANY_SUFFIXES) if company else set()
+    allowed = _PLAIN_WORDS | _POINTER_WORDS if terms_in_help else _PLAIN_WORDS
+    return all(w in allowed or w in own for w in words)
+
+
+def _you_claim(help_text: str, company: str | None) -> bool:
+    if not _YOU.search(help_text):
+        return False
+    own = (set(norm(company).split()) | _COMPANY_SUFFIXES) if company else set()
+    return not all(w in _YOU_HELP_WORDS or w in own for w in help_text.split())
+
+
+def terms_box_answer(field: FormField, company: str | None) -> Answer | None:
+    """A plain accept-the-terms or privacy-policy box for the application itself."""
+    label, help_text = norm(field.label), norm(field.help_text or "")
+    if (
+        _FIRST_PERSON.search(label)
+        or _ANY_FIRST_PERSON.search(help_text)
+        or any(w in f"{label} {help_text}" for w in _HELP_BLOCKERS)
+        or _SECOND_PERSON.search(f"{label} {help_text}")
+        or _you_claim(help_text, company)
+    ):
+        return None
+    if not _plain_terms_wording(field.label, company, _has(help_text, _TERMS_TEXT)):
+        return None
+    if field.kind == "checkbox" and len(field.options) == 1:
+        option = field.options[0]
+        if norm(option) != norm(field.label) and norm(option) not in _PLAIN_YES_OPTIONS:
+            return None
+        value: str | list[str] = [option]
+    elif _yes_or_no(field):
+        yes = pick_option(field.options, ["Yes"], close=False)
+        if yes is None:
+            return None
+        value = [yes] if field.kind == "checkbox" else yes
+    else:
+        return None
+    return Answer(
+        field_key=field.key,
+        value=value,
+        source="default",
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale=(
+            "a plain terms/privacy-policy box for this application; your Settings let Teky "
+            "tick these"
+        ),
+    )

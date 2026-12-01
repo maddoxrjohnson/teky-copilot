@@ -3648,6 +3648,11 @@ export interface components {
        * @default false
        */
       fill_essay_drafts: boolean;
+      /**
+       * Tick Terms Boxes
+       * @default false
+       */
+      tick_terms_boxes: boolean;
     };
     /** PrepareQueued */
     PrepareQueued: {

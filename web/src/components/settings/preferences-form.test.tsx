@@ -310,6 +310,7 @@ describe("editing search preferences", () => {
         resume_mode: "tailored",
         fill_essay_drafts: false,
         travel_ok: null,
+        tick_terms_boxes: false,
       },
     ]);
     expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();

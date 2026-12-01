@@ -17,7 +17,9 @@ from teky.apply.answers import (
     relocation_option_answer,
     source_answer,
 )
+from teky.apply.answers.agreements import terms_box_answer
 from teky.apply.answers.experience import experience_months
+from teky.apply.answers.llm import NEEDS_HUMAN
 from teky.apply.answers.questionnaire import BY_ID
 from teky.apply.answers.rules import asks_county, based_in_job_location_answer, travel_answer
 from teky.apply.answers.source import asks_source, own_site_choice
@@ -3723,3 +3725,291 @@ def test_travel_stance_only_from_stated_preference(profile: Profile) -> None:
     odd = field("Are you open to travel?", "radio", ["Sometimes", "Never"])
     assert isinstance(deterministic_answer(odd, profile, travel_ok=True), Unanswered)
     assert isinstance(deterministic_answer(field("Are you open to travel?"), profile), Unanswered)
+
+
+NORTHWIND = JobContext(title="Engineer", company="Northwind", description="")
+
+
+def lone_box(label: str, help_text: str | None = None) -> FormField:
+    return FormField(
+        key="#terms",
+        label=label,
+        kind="checkbox",
+        options=[label],
+        required=True,
+        help_text=help_text,
+    )
+
+
+@pytest.mark.parametrize(
+    "f",
+    [
+        lone_box(
+            "I willingly accept the Terms and Conditions for submitting an application with "
+            "Northwind*"
+        ),
+        lone_box("Please review and acknowledge Northwind's Applicant Privacy Notice"),
+        field("Do you agree to the Terms of Use?", "radio", YES_NO),
+        lone_box("You agree to the terms and conditions"),
+        lone_box(
+            "I accept the terms and conditions",
+            help_text="By checking this box, you agree to the Terms and Conditions and Privacy "
+            "Policy.",
+        ),
+    ],
+)
+async def test_terms_box_is_ticked(profile: Profile, master: MasterResume, f: FormField) -> None:
+    llm = FakeLLM()
+    sheet = await map_answers(
+        [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=True
+    )
+    assert sheet.unanswered == []
+    [result] = sheet.answers
+    assert llm.calls == []
+    assert result.source == "default"
+    assert result.value == ([f.options[0]] if f.kind == "checkbox" else "Yes")
+
+
+@pytest.mark.parametrize(
+    "f",
+    [
+        lone_box(
+            "I willingly accept the Terms and Conditions for submitting an application with "
+            "Northwind*"
+        ),
+        field("Do you agree to the Terms of Use?", "radio", YES_NO),
+    ],
+    ids=["lone_box", "radio"],
+)
+async def test_terms_box_stops_when_switch_off(
+    profile: Profile, master: MasterResume, f: FormField
+) -> None:
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers([f], profile, master=master, llm=llm, job=NORTHWIND)
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
+
+
+OTHER_AGREEMENTS = [
+    lone_box("I agree to receive SMS text messages about my application"),
+    lone_box("I consent to have my interview recorded"),
+    lone_box("I agree to the terms of interview recording"),
+    lone_box("I agree to a background check as part of the terms and conditions"),
+    lone_box("I accept the terms of the arbitration agreement and class action waiver"),
+    lone_box("I certify that I am authorized to work in the U.S. and accept the terms"),
+    lone_box("I certify the information provided is true, complete and accurate"),
+    lone_box("I do not agree to the terms and conditions"),
+    FormField(
+        key="#multi",
+        label="I agree to the terms",
+        kind="checkbox",
+        options=["I agree to the terms", "Send me job alerts"],
+    ),
+    lone_box("I agree to the terms and conditions", help_text="Includes binding arbitration."),
+    lone_box(
+        "I agree to the terms set forth above",
+        help_text="I certify that I am legally authorized to work in the United States without "
+        "sponsorship.",
+    ),
+    lone_box(
+        "I acknowledge the above terms",
+        help_text="I attest that the information I provided is true and accurate.",
+    ),
+    field("Do you accept the terms of this position?", "radio", YES_NO),
+    field("Do you agree to the terms of this job?", "radio", YES_NO),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="This position requires relocation to Austin, TX and up to 50% travel.",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="Candidate must hold an active TS/SCI clearance.",
+    ),
+]
+
+
+CERTIFY_ABOVE = (
+    "I hereby certify that the information provided in resume and contained in this "
+    "application form is true and correct to the best of my knowledge. I authorize the "
+    "references provided, as well as all other individuals whom the Company contacts, to "
+    "provide Northwind any and all information concerning my previous employment. Further I "
+    "release all parties and persons from any and all liability for any damages."
+)
+POINTING_ABOVE = "I agree to the terms set forth above"
+FIRST_PERSON_AND_RELEASES = [
+    lone_box(POINTING_ABOVE, help_text="I declare that I have never been employed by Northwind."),
+    lone_box(POINTING_ABOVE, help_text="I confirm I am legally able to work in the US."),
+    lone_box(POINTING_ABOVE, help_text="I confirm I am at least 18."),
+    lone_box(POINTING_ABOVE, help_text=CERTIFY_ABOVE),
+    lone_box(
+        POINTING_ABOVE,
+        help_text="I authorize my past employers to share information about my employment "
+        "with Northwind.",
+    ),
+    lone_box(
+        POINTING_ABOVE,
+        help_text="Northwind is released from any liability arising from this application.",
+    ),
+    lone_box(
+        "I willingly accept the Terms and Conditions for submitting an application with Northwind*",
+        help_text=CERTIFY_ABOVE,
+    ),
+    lone_box("I have read and agree to the Privacy Policy"),
+    lone_box(POINTING_ABOVE),
+    lone_box(
+        POINTING_ABOVE, help_text="I meet the minimum qualifications listed in the job posting."
+    ),
+    lone_box(POINTING_ABOVE, help_text="I hold a bachelor's degree in the field listed."),
+    lone_box(
+        POINTING_ABOVE,
+        help_text="I possess a valid driver's license and can lift 50 pounds.",
+    ),
+    lone_box(
+        POINTING_ABOVE,
+        help_text="I consent to Northwind verifying my employment history and education with "
+        "my prior employers.",
+    ),
+    lone_box(
+        POINTING_ABOVE,
+        help_text="Northwind may contact my former supervisors and managers about my work.",
+    ),
+    lone_box(POINTING_ABOVE, help_text="I'd like Northwind to check my prior employment."),
+    lone_box(
+        POINTING_ABOVE,
+        help_text="Northwind will not be liable for any damages arising from this application.",
+    ),
+    lone_box(
+        POINTING_ABOVE,
+        help_text="Applicants agree to hold Northwind harmless for any use of the information "
+        "provided.",
+    ),
+    lone_box(
+        POINTING_ABOVE,
+        help_text="Northwind shall not be responsible for any loss arising from this application.",
+    ),
+    lone_box(POINTING_ABOVE, help_text="Please check this box to continue."),
+]
+
+
+@pytest.mark.parametrize("f", FIRST_PERSON_AND_RELEASES, ids=range(len(FIRST_PERSON_AND_RELEASES)))
+async def test_terms_box_stops_on_first_person_statements_and_releases(
+    profile: Profile, master: MasterResume, f: FormField
+) -> None:
+    assert terms_box_answer(f, "Northwind") is None
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers(
+        [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=True
+    )
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
+
+
+SECOND_PERSON_CLAIMS = [
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="By checking this box, you agree you meet the minimum qualifications",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="You agree that you have a bachelor's degree",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="you agree Northwind may contact your past managers",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="You consent to Northwind checking your prior work history",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="By submitting this application, you agree that all information provided is "
+        "complete and correct.",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="You must be at least 18 years of age to apply.",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="By checking this box, you agree to the Terms and Conditions and have a valid "
+        "driver's license.",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="You understand that false or misleading information may result in "
+        "disqualification.",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="By checking this box, you agree to submit to a pre-employment physical exam.",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="By checking this box, you agree to be contacted by phone or email about "
+        "other roles.",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="By checking this box, you agree to receive emails about future job "
+        "opportunities.",
+    ),
+]
+
+
+@pytest.mark.parametrize("f", SECOND_PERSON_CLAIMS, ids=range(len(SECOND_PERSON_CLAIMS)))
+async def test_terms_box_stops_on_second_person_claims(
+    profile: Profile, master: MasterResume, f: FormField
+) -> None:
+    assert terms_box_answer(f, "Northwind") is None
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers(
+        [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=True
+    )
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
+
+
+def test_terms_box_with_help_text_may_point_at_it() -> None:
+    f = lone_box(POINTING_ABOVE, help_text="Northwind may update these terms from time to time.")
+    assert terms_box_answer(f, "Northwind") is not None
+
+
+@pytest.mark.parametrize("f", OTHER_AGREEMENTS, ids=lambda f: f.label[:50])
+async def test_terms_box_leaves_other_agreements_alone(
+    profile: Profile, master: MasterResume, f: FormField
+) -> None:
+    assert terms_box_answer(f, "Northwind") is None
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers(
+        [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=True
+    )
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
+
+
+async def test_saved_answer_beats_terms_box(
+    profile: Profile, master: MasterResume, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    f = field("Do you agree to the Terms of Use?", "radio", YES_NO)
+    saved = with_bank(profile, BankAnswer(patterns=[f.label], answer="No", kind="yes_no"))
+    sheet = await map_answers(
+        [f], saved, master=master, llm=FakeLLM(), job=NORTHWIND, tick_terms_boxes=True
+    )
+    assert [(a.value, a.source) for a in sheet.answers] == [("No", "answer_bank")]
+
+    asked = lambda label, profile, company: BY_ID["onsite"]  # noqa: E731
+    monkeypatch.setattr("teky.apply.answers.asked_each_time", asked)
+    sheet = await map_answers(
+        [f], profile, master=master, llm=FakeLLM(), job=NORTHWIND, tick_terms_boxes=True
+    )
+    assert sheet.answers == []
+    assert "answer this yourself" in sheet.unanswered[0].reason

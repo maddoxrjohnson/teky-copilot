@@ -94,5 +94,10 @@ outreach:
 # project) and flags them in review, instead of stopping the application on them.
 # fill_essay_drafts: false
 
+# Optional: true ticks plain "I accept the terms" and privacy-policy boxes. Boxes about SMS,
+# recordings, background checks, arbitration, authorizations, liability releases or certifying
+# facts still stop the application.
+# tick_terms_boxes: false
+
 # The daily caps reset at midnight here.
 timezone: America/New_York

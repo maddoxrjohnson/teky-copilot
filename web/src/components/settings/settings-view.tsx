@@ -26,6 +26,7 @@ import { CopilotCard } from "./copilot-card";
 import { EssayDraftsCard } from "./essay-drafts-card";
 import { PreferencesForm } from "./preferences-form";
 import { ResumeModeCard } from "./resume-mode-card";
+import { TermsBoxesCard } from "./terms-boxes-card";
 
 export function SettingsView() {
   useGmailConnectedToast();
@@ -42,6 +43,7 @@ export function SettingsView() {
       <PreferencesCard />
       <ResumeModeCard />
       <EssayDraftsCard />
+      <TermsBoxesCard />
       <AppSettingsCards />
       <CopilotCard />
       <AtsAccountsCard />

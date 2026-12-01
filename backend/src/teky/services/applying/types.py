@@ -93,6 +93,7 @@ class _Run:
     code_source: CodeSource | None = None
     verify_source: VerifySource | None = None
     fill_essay_drafts: bool = False
+    tick_terms_boxes: bool = False
 
 
 class WrongChannel(Exception):

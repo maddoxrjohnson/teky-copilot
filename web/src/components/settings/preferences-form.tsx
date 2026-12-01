@@ -32,6 +32,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   timezone: "UTC",
   resume_mode: "tailored",
   fill_essay_drafts: false,
+  tick_terms_boxes: false,
 };
 
 function knownZones(): string[] {

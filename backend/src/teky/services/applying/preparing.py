@@ -105,6 +105,7 @@ async def prepare_application(
         llm=llm,
         verify_source=verify_source,
         fill_essay_drafts=_fills_essay_drafts(settings),
+        tick_terms_boxes=ticks_terms_boxes(settings),
     )
     reached = False
 
@@ -224,6 +225,14 @@ def _fills_essay_drafts(settings: Settings) -> bool:
     # Without readable preferences an essay draft stops, as it always has.
     try:
         return load_preferences(settings.preferences_path).fill_essay_drafts
+    except PreferencesError:
+        return False
+
+
+def ticks_terms_boxes(settings: Settings) -> bool:
+    # Without readable preferences a terms box stops, as it always has.
+    try:
+        return load_preferences(settings.preferences_path).tick_terms_boxes
     except PreferencesError:
         return False
 
