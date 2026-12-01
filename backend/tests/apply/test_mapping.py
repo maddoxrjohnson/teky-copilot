@@ -133,6 +133,83 @@ def test_the_current_job_is_the_one_still_going(
     assert (result.value, result.source) == (expected, "resume")
 
 
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("Current or Most Recent Employer", "Northfield State University, Systems Lab"),
+        ("Most recent employer", "Northfield State University, Systems Lab"),
+        ("Current or most recent job title", "Undergraduate Research Assistant"),
+        ("Current Company (or most recent)", "Northfield State University, Systems Lab"),
+        ("Name of most recent employer", "Northfield State University, Systems Lab"),
+    ],
+)
+def test_most_recent_employer_falls_back_to_the_latest_job(
+    profile: Profile, master: MasterResume, label: str, expected: str
+) -> None:
+    result = answer(field(label), profile, master)
+    assert (result.value, result.source) == (expected, "resume")
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Why are you leaving your most recent role?",
+        "What did you accomplish at your most recent company?",
+        "Reason for leaving most recent employer",
+        "May we contact your most recent employer?",
+    ],
+)
+def test_a_question_about_the_latest_job_is_not_answered_with_its_name(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    for kind in ("text", "textarea"):
+        result = deterministic_answer(field(label, kind), profile, master=master)
+        assert result is None or isinstance(result, Unanswered), result
+
+
+def _with_jobs(master: MasterResume, *dates: tuple[str, str]) -> MasterResume:
+    template = master.experience[0]
+    jobs = [
+        template.model_copy(update={"id": f"job{n}", "org": f"Org {n}", "start": s, "end": e})
+        for n, (s, e) in enumerate(dates)
+    ]
+    return master.model_copy(update={"experience": jobs})
+
+
+@pytest.mark.parametrize(
+    ("dates", "expected"),
+    [
+        # An internship that hasn't started yet is not a job held.
+        ((("May 2099", "Aug 2099"), ("May 2025", "Aug 2025")), "Org 1"),
+        # An ongoing job further down beats one listed first that ended.
+        ((("May 2025", "Aug 2025"), ("Jan 2024", "Current")), "Org 1"),
+        ((("May 2025", "Aug 2025"), ("Jan 2024", "Present")), "Org 1"),
+        ((("Jan 2023", "Jun 2023"), ("May 2025", "Aug 2025")), "Org 1"),
+    ],
+)
+def test_most_recent_employer_reads_the_dates(
+    profile: Profile, master: MasterResume, dates: tuple[tuple[str, str], ...], expected: str
+) -> None:
+    result = answer(field("Most recent employer"), profile, _with_jobs(master, *dates))
+    assert (result.value, result.source) == (expected, "resume")
+
+
+def test_most_recent_employer_refuses_a_date_it_cannot_read(
+    profile: Profile, master: MasterResume
+) -> None:
+    working = _with_jobs(master, ("someday", "Aug 2025"))
+    result = deterministic_answer(field("Most recent employer"), profile, master=working)
+    assert isinstance(result, Unanswered), result
+
+
+def test_an_ongoing_job_written_current_is_the_current_one(
+    profile: Profile, master: MasterResume
+) -> None:
+    working = _with_jobs(master, ("May 2025", "Aug 2025"), ("Jan 2024", "Now"))
+    result = answer(field("Current company"), profile, working)
+    assert (result.value, result.source) == ("Org 1", "resume")
+
+
 @pytest.mark.parametrize("label", ["Current company", "Current title"])
 def test_a_past_job_is_never_given_as_the_current_one(
     profile: Profile, master: MasterResume, label: str

@@ -2569,6 +2569,28 @@ async def test_ashby_source_checkbox_group_picks_the_company_site(
 
 
 @pytest.mark.browser
+async def test_ashby_current_or_most_recent_employer_capture(
+    page: Page, ats: MockATS, profile: Profile, master: MasterResume, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("ashby-current-or-most-recent-employer")[0])
+    adapter = AshbyAdapter(pace=no_pause)
+    (employer,) = [
+        f for f in await adapter.fields(page) if f.label == "Current or Most Recent Employer"
+    ]
+    assert (employer.kind, employer.required) == ("text", True)
+    job = JobContext(title="SWE", company="Acme", description="", platforms=("ashby",))
+    sheet = await map_answers([employer], profile, master=master, job=job)
+    (picked,) = sheet.answers
+    assert picked.value == "Northfield State University, Systems Lab"
+
+    report = await adapter.fill(page, [picked], documents)
+    assert report.ok, report.mismatches
+    assert (
+        await page.locator(employer.key).input_value() == "Northfield State University, Systems Lab"
+    )
+
+
+@pytest.mark.browser
 async def test_ashby_fully_onsite_question_picks_open_to_relocation(
     page: Page, ats: MockATS, profile: Profile
 ) -> None:

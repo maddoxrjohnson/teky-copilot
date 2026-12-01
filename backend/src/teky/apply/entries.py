@@ -87,6 +87,39 @@ def month_index(d: date) -> int:
     return d.year * 12 + d.month
 
 
+_MONTH_NAMES = (
+    "january", "february", "march", "april", "may", "june", "july", "august", "september",
+    "october", "november", "december",
+)  # fmt: skip
+_NAMED_MONTH = re.compile(r"([a-z]{3,9})\.?\s+(\d{4})")
+_NUMBERED_MONTH = re.compile(r"(?P<year>\d{4})-(?P<month>\d{2})(?:-\d{2})?|(\d{1,2})/(\d{4})")
+ONGOING = frozenset({"", "present", "current", "now"})
+
+
+def _month_number(year: int | str, month: int) -> int | None:
+    return int(year) * 12 + month if 1 <= month <= 12 else None
+
+
+def read_month(value: str | date | None, today: date, *, end: bool = False) -> int | None:
+    # A count of months, so two dates can be compared and the months between them listed. None
+    # is a date that can't be read, which is not the same as an end left open.
+    if isinstance(value, date):
+        return _month_number(value.year, value.month)
+    text = (value or "").strip().lower()
+    if end and text in ONGOING:
+        return _month_number(today.year, today.month)
+    if re.fullmatch(r"\d{4}", text):
+        return _month_number(text, 12 if end else 1)
+    if named := _NAMED_MONTH.fullmatch(text):
+        # Three letters are enough to tell the months apart, so "Sept" and "Sep." both read.
+        months = [n for n, name in enumerate(_MONTH_NAMES, 1) if name.startswith(named[1])]
+        return _month_number(named[2], months[0]) if months else None
+    if numbered := _NUMBERED_MONTH.fullmatch(text):
+        year, month = numbered["year"] or numbered[4], numbered["month"] or numbered[3]
+        return _month_number(year, int(month))
+    return None
+
+
 def months_held(start: int, end: int, until: int) -> range:
     """The months from start to end, both counted, stopping at until."""
     return range(start, min(end, until) + 1)

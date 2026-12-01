@@ -1,10 +1,10 @@
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Literal
 
-from teky.apply.entries import degree_aliases, degree_option, first_school_names
+from teky.apply.entries import degree_aliases, degree_option, first_school_names, read_month
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, ProfileEducation
 from teky.apply.sheet import (
@@ -309,16 +309,31 @@ def _education(attr: str) -> Callable[[_Context, FormField], _Fact]:
     return resolve
 
 
-def _current_job(attr: Literal["org", "role"]) -> Callable[[_Context, FormField], _Fact]:
+def _current_job(
+    attr: Literal["org", "role"], or_latest: bool = False
+) -> Callable[[_Context, FormField], _Fact]:
     def resolve(ctx: _Context, _: FormField) -> _Fact:
         jobs = ctx.master.experience if ctx.master else []
         if not jobs:
             return _Fact(None, missing="the resume lists no experience")
-        current = next((job for job in jobs if job.end.strip().lower() == "present"), None)
-        if current is None:
+        today = datetime.now(UTC).date()
+        this_month = today.year * 12 + today.month
+        held = []
+        for job in jobs:
+            start, end = read_month(job.start, today), read_month(job.end, today, end=True)
+            if start is None or end is None:
+                return _Fact(None, missing="the resume has a job date that can't be read")
+            # An internship that hasn't started is not a job he has held.
+            if start <= this_month:
+                held.append((min(end, this_month), start, job))
+        if not held:
+            return _Fact(None, missing="the resume lists no job held yet")
+        # The job held latest, as in describe_candidate, so an ongoing one comes first.
+        ended, _start, latest = max(held, key=lambda h: (h[0], h[1]))
+        if ended < this_month and not or_latest:
             # The latest job ended, so naming it as current would be false.
             return _Fact(None, missing="the resume lists no current job")
-        return _Fact(getattr(current, attr), "resume")
+        return _Fact(getattr(latest, attr), "resume")
 
     return resolve
 
