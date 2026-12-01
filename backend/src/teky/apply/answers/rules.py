@@ -60,7 +60,58 @@ class _Rule:
     # With nothing to say, pass the field on to the saved answers and the model instead of
     # stopping it as unanswered.
     optional: bool = False
+    # His own contact and location details: never the answer to a label that names someone else
+    # ("Most recent employer phone number").
+    own: bool = False
+    # Details a label can ask for in place of what the phrases name ("Current employer address").
+    unless: tuple[str, ...] = ()
 
+
+_OTHER_PARTY = (
+    "employer",
+    "employers",
+    "company",
+    "supervisor",
+    "supervisors",
+    "manager",
+    "managers",
+    "reference",
+    "references",
+    "referee",
+    "referees",
+    "recruiter",
+    "referrer",
+    "referral",
+    "referring",
+    "referred",
+    "emergency",
+    "parent",
+    "guardian",
+    "spouse",
+)
+_DETAIL_WORDS = (
+    "phone",
+    "telephone",
+    "email",
+    "address",
+    "city",
+    "state",
+    "zip",
+    "country",
+    "location",
+    "website",
+    "url",
+    "fax",
+    "extension",
+)
+_CURRENT_JOB_UNLESS = (*_DETAIL_WORDS, "supervisor", "manager", "contact", "reference")
+# Trailing marks that don't change what a whole-label rule is asking. One star per repeat:
+# a nested `[*✱]+` backtracks exponentially on a run of stars followed by more text.
+_QUALIFIER = re.compile(
+    r"(?:\s*(?:[*✱]|\((?:required|optional|if applicable|if any)\)))+\s*$", re.IGNORECASE
+)
+# A start date or current job asked about someone else's side of it.
+_EMPLOYER_SIDE = ("employer", "employers", "supervisor", "supervisors", "manager", "managers")
 
 # First match wins, so the more specific phrasings come before the ones they contain.
 RULES: tuple[_Rule, ...] = (
@@ -87,9 +138,14 @@ RULES: tuple[_Rule, ...] = (
         _profile(lambda p: p.full_name, "name"),
         exact=True,
     ),
-    _Rule(("email", "e mail", "email address"), _profile(lambda p: p.email, "email"), short=True),
+    _Rule(
+        ("email", "e mail", "email address"),
+        _profile(lambda p: p.email, "email"),
+        short=True,
+        own=True,
+    ),
     # The phone's other boxes come before the number, which they'd otherwise all be read as.
-    _Rule(("extension", "phone extension"), _none("phone extension"), short=True),
+    _Rule(("extension", "phone extension"), _none("phone extension"), short=True, own=True),
     _Rule(
         (
             "country phone code",
@@ -102,16 +158,26 @@ RULES: tuple[_Rule, ...] = (
         _country,
         choices=True,
         short=True,
+        own=True,
     ),
-    _Rule(("phone device type", "phone type", "device type"), _mobile, choices=True, short=True),
+    _Rule(
+        ("phone device type", "phone type", "device type"),
+        _mobile,
+        choices=True,
+        short=True,
+        own=True,
+    ),
     _Rule(
         ("phone", "phone number", "mobile", "cell", "telephone"),
         _profile(lambda p: p.phone, "phone"),
         short=True,
+        own=True,
     ),
-    _Rule(("linkedin",), _link("linkedin"), short=True),
-    _Rule(("github",), _link("github"), short=True),
-    _Rule(("portfolio", "website", "personal site", "blog"), _link("portfolio"), short=True),
+    _Rule(("linkedin",), _link("linkedin"), short=True, own=True),
+    _Rule(("github",), _link("github"), short=True, own=True),
+    _Rule(
+        ("portfolio", "website", "personal site", "blog"), _link("portfolio"), short=True, own=True
+    ),
     _Rule(
         ("sponsorship", "sponsor", "require a visa", "h 1b", "h1b"),
         _sponsorship,
@@ -135,32 +201,39 @@ RULES: tuple[_Rule, ...] = (
     _Rule(
         ("start date", "earliest start", "when can you start", "available to start"),
         _profile(lambda p: p.earliest_start, "earliest start date"),
+        unless=_EMPLOYER_SIDE,
     ),
     _Rule(PAY_WORDS, _salary, choices=True),
     _Rule(
         ("location", "current location", "where are you located", "city and state"),
         _profile(lambda p: f"{p.address.city}, {p.address.state}", "location"),
         short=True,
+        own=True,
     ),
     _Rule(
         ("street address", "address line 1", "mailing address", "home address"),
         _profile(lambda p: p.address.street, "street address"),
         short=True,
+        own=True,
     ),
-    _Rule(("address",), _profile(lambda p: p.address.street, "street address"), exact=True),
-    _Rule(("city", "town"), _profile(lambda p: p.address.city, "city"), exact=True),
+    _Rule(
+        ("address",), _profile(lambda p: p.address.street, "street address"), exact=True, own=True
+    ),
+    _Rule(("city", "town"), _profile(lambda p: p.address.city, "city"), exact=True, own=True),
     _Rule(
         ("state", "province", "state province", "state or province", "region"),
         _state,
         choices=True,
         exact=True,
+        own=True,
     ),
     _Rule(
         ("zip", "zip code", "postal code", "postcode"),
         _profile(lambda p: p.address.zip, "zip code"),
         short=True,
+        own=True,
     ),
-    _Rule(("country", "country of residence"), _country, choices=True),
+    _Rule(("country", "country of residence"), _country, choices=True, own=True),
     _Rule(
         ("graduation", "grad date", "graduation date", "expected graduation"),
         _education("graduation"),
@@ -226,8 +299,12 @@ RULES: tuple[_Rule, ...] = (
         _current_job("role", or_latest=True),
         exact=True,
     ),
-    _Rule(("current company", "current employer"), _current_job("org")),
-    _Rule(("current title", "current role", "current job title"), _current_job("role")),
+    _Rule(("current company", "current employer"), _current_job("org"), unless=_CURRENT_JOB_UNLESS),
+    _Rule(
+        ("current title", "current role", "current job title"),
+        _current_job("role"),
+        unless=_CURRENT_JOB_UNLESS,
+    ),
 )
 
 
@@ -249,10 +326,15 @@ def _applies(rule: _Rule, field: FormField) -> bool:
 
 def _rules_for(field: FormField) -> Iterator[_Rule]:
     label = norm(field.label)
+    whole = norm(_QUALIFIER.sub("", field.label))
+    # A long question can mention a company in passing ("...the company can only hire in...").
+    other_party = len(label.split()) <= SHORT_LABEL_WORDS and _has(label, _OTHER_PARTY)
     for rule in RULES:
         if not _applies(rule, field) or (rule.short and len(label.split()) > SHORT_LABEL_WORDS):
             continue
-        if (label in rule.phrases) if rule.exact else _has(label, rule.phrases):
+        if (rule.own and other_party) or (rule.unless and _has(label, rule.unless)):
+            continue
+        if (whole in rule.phrases) if rule.exact else _has(label, rule.phrases):
             yield rule
 
 

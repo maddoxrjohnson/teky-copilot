@@ -1,4 +1,5 @@
 import json
+import time
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -165,6 +166,105 @@ def test_a_question_about_the_latest_job_is_not_answered_with_its_name(
     for kind in ("text", "textarea"):
         result = deterministic_answer(field(label, kind), profile, master=master)
         assert result is None or isinstance(result, Unanswered), result
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Most recent employer phone number",
+        "Most Recent Employer Phone",
+        "Current employer phone",
+        "Employer phone",
+        "Company phone",
+        "Supervisor phone number",
+        "Reference phone number",
+        "Emergency contact phone",
+        "Most recent employer email",
+        "Most recent employer website",
+        "Most recent employer location",
+        "Most recent employer zip code",
+        "Most recent employer country",
+        "Manager email",
+        "Referee email",
+        "Current employer address",
+        "Most recent employer street address",
+        "Employer mailing address",
+        "Employer city",
+        "Supervisor state",
+        "Reference LinkedIn",
+        "Manager GitHub",
+        "Emergency phone number",
+        "Parent/guardian phone number",
+        "Spouse email",
+        "Referring employee email",
+        "Employee referral email",
+        "Most recent employer start date",
+        "Employer start date",
+        "Current employer supervisor name",
+        "Current employer contact person",
+        "Current employer reference",
+    ],
+)
+@pytest.mark.parametrize("kind", ["text", "tel"])
+def test_another_partys_contact_details_are_never_his(
+    profile: Profile, master: MasterResume, label: str, kind: FieldKind
+) -> None:
+    jobs = list(master.experience)
+    jobs[0] = jobs[0].model_copy(update={"end": "Present"})
+    working = master.model_copy(update={"experience": jobs})
+    assert deterministic_answer(field(label, kind), profile, master=working) is None
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("Most recent employer (optional)", "Northfield State University, Systems Lab"),
+        (
+            "Current or most recent employer (if applicable)",
+            "Northfield State University, Systems Lab",
+        ),
+        ("Most recent employer name (required)", "Northfield State University, Systems Lab"),
+        ("Most recent job title (optional)", "Undergraduate Research Assistant"),
+        ("City (optional)", "Columbus"),
+        ("Most recent employer *", "Northfield State University, Systems Lab"),
+    ],
+)
+def test_most_recent_employer_ignores_a_trailing_qualifier(
+    profile: Profile, master: MasterResume, label: str, expected: str
+) -> None:
+    assert answer(field(label), profile, master).value == expected
+
+
+@pytest.mark.parametrize(
+    ("label", "kind", "expected"),
+    [
+        ("Phone number", "tel", "(555) 014-2290"),
+        ("Phone (required)", "tel", "(555) 014-2290"),
+        ("Email", "email", "jordan.rivera@example.com"),
+        ("Country", "text", "United States"),
+        ("Current company", "text", "Cobalt Labs"),
+        (
+            "Which country do you live in? The company can only hire in these countries.",
+            "text",
+            "United States",
+        ),
+        ("Earliest start date", "text", "June 1, 2026"),
+    ],
+)
+def test_his_own_details_are_still_answered(
+    profile: Profile, master: MasterResume, label: str, kind: FieldKind, expected: str
+) -> None:
+    jobs = list(master.experience)
+    jobs[0] = jobs[0].model_copy(update={"end": "Present"})
+    working = master.model_copy(update={"experience": jobs})
+    assert answer(field(label, kind), profile, working).value == expected
+
+
+def test_a_run_of_stars_in_a_label_does_not_hang(profile: Profile, master: MasterResume) -> None:
+    started = time.monotonic()
+    deterministic_answer(field("*" * 40 + " x"), profile, master=master)
+    deterministic_answer(field("Notes " + "*" * 40 + " Please describe"), profile, master=master)
+    assert time.monotonic() - started < 1
 
 
 def _with_jobs(master: MasterResume, *dates: tuple[str, str]) -> MasterResume:
