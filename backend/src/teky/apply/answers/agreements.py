@@ -2,7 +2,7 @@ import re
 
 from teky.apply.answers.facts import _yes_or_no
 from teky.apply.form import FormField
-from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, Answer, norm, pick_option
+from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, Answer, is_placeholder, norm, pick_option
 from teky.apply.sheet import has as _has
 
 _AGREEING = ("accept", "agree", "acknowledge")
@@ -144,6 +144,17 @@ _YOU_HELP_WORDS = _PLAIN_WORDS | frozenset(("by", "checking", "clicking", "box",
 # Pointer words need help text that is itself the terms, not "Please check this box".
 _TERMS_TEXT = ("terms", "conditions", "policy", "agreement")
 _PLAIN_YES_OPTIONS = frozenset(("yes", "i agree", "agree", "i accept", "accept"))
+_ACK_OPTIONS = _PLAIN_YES_OPTIONS | frozenset(
+    ("acknowledge", "i acknowledge", "acknowledged", "i accept i agree", "i agree i accept")
+)
+# The whole label must be this read-acknowledgement; it speaks as him ("I have read"), so it
+# can't pass the plain-terms checks and gets its own, with no room for any other words.
+_PRIVACY_READ_ACK = re.compile(
+    r"^(?:by submitting (?:an |my |this )?application(?: (?:to|with) (?P<to>[a-z0-9 ]+?))? )?"
+    r"(?:i (?:acknowledge|confirm)(?: that)? )?"
+    r"i have read and (?:understand|agree to) (?:the )?(?P<owner>(?:[a-z0-9]+ ){0,4}?)(?:s )?"
+    r"(?:candidate |applicant )?privacy (?:notice|policy)$"
+)
 
 
 def _plain_terms_wording(label: str, company: str | None, terms_in_help: bool) -> bool:
@@ -165,31 +176,49 @@ def _you_claim(help_text: str, company: str | None) -> bool:
     return not all(w in _YOU_HELP_WORDS or w in own for w in help_text.split())
 
 
+def _privacy_read_ack(label: str, company: str | None) -> bool:
+    match = _PRIVACY_READ_ACK.match(label)
+    if not match:
+        return False
+    own = (set(norm(company).split()) | _COMPANY_SUFFIXES) if company else set()
+    named = f"{match.group('to') or ''} {match.group('owner')}".split()
+    return all(w in own for w in named)
+
+
+def _ticked_value(field: FormField, ack: bool) -> str | list[str] | None:
+    accepted = _ACK_OPTIONS if ack else _PLAIN_YES_OPTIONS
+    real = [o for o in field.options if not is_placeholder(o)]
+    if field.kind == "checkbox" and len(field.options) == 1:
+        option = field.options[0]
+        ok = norm(option) == norm(field.label) or norm(option) in accepted
+        return [option] if ok else None
+    if ack and field.kind in ("select", "combobox", "radio") and len(real) == 1:
+        return real[0] if norm(real[0]) in _ACK_OPTIONS else None
+    if _yes_or_no(field):
+        yes = pick_option(field.options, ["Yes"], close=False)
+        if yes is None:
+            return None
+        return [yes] if field.kind == "checkbox" else yes
+    return None
+
+
 def terms_box_answer(field: FormField, company: str | None) -> Answer | None:
     """A plain accept-the-terms or privacy-policy box for the application itself."""
     label, help_text = norm(field.label), norm(field.help_text or "")
+    ack = _privacy_read_ack(label, company)
     if (
-        _FIRST_PERSON.search(label)
+        (not ack and _FIRST_PERSON.search(label))
         or _ANY_FIRST_PERSON.search(help_text)
-        or any(w in f"{label} {help_text}" for w in _HELP_BLOCKERS)
+        or any(w in (help_text if ack else f"{label} {help_text}") for w in _HELP_BLOCKERS)
         or _SECOND_PERSON.search(f"{label} {help_text}")
         or _REQUIREMENT.search(f"{label} {help_text}")
         or _you_claim(help_text, company)
     ):
         return None
-    if not _plain_terms_wording(field.label, company, _has(help_text, _TERMS_TEXT)):
+    if not ack and not _plain_terms_wording(field.label, company, _has(help_text, _TERMS_TEXT)):
         return None
-    if field.kind == "checkbox" and len(field.options) == 1:
-        option = field.options[0]
-        if norm(option) != norm(field.label) and norm(option) not in _PLAIN_YES_OPTIONS:
-            return None
-        value: str | list[str] = [option]
-    elif _yes_or_no(field):
-        yes = pick_option(field.options, ["Yes"], close=False)
-        if yes is None:
-            return None
-        value = [yes] if field.kind == "checkbox" else yes
-    else:
+    value = _ticked_value(field, ack)
+    if value is None:
         return None
     return Answer(
         field_key=field.key,
@@ -197,7 +226,10 @@ def terms_box_answer(field: FormField, company: str | None) -> Answer | None:
         source="default",
         confidence=DETERMINISTIC_CONFIDENCE,
         rationale=(
-            "a plain terms/privacy-policy box for this application; your Settings let Teky "
-            "tick these"
+            "a privacy-notice read-acknowledgement for this application; your Settings let "
+            "Teky tick these"
+            if ack
+            else "a plain terms/privacy-policy box for this application; your Settings let "
+            "Teky tick these"
         ),
     )

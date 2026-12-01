@@ -3864,7 +3864,6 @@ FIRST_PERSON_AND_RELEASES = [
         "I willingly accept the Terms and Conditions for submitting an application with Northwind*",
         help_text=CERTIFY_ABOVE,
     ),
-    lone_box("I have read and agree to the Privacy Policy"),
     lone_box(POINTING_ABOVE),
     lone_box(
         POINTING_ABOVE, help_text="I meet the minimum qualifications listed in the job posting."
@@ -3911,6 +3910,94 @@ async def test_terms_box_stops_on_first_person_statements_and_releases(
     sheet = await map_answers(
         [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=True
     )
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
+
+
+PRIVACY_ACK = (
+    "By submitting an application, I acknowledge that I have read and understand the Northwind "
+    "Candidate Privacy Notice."
+)
+PRIVACY_ACK_TICKED = [
+    lone_box(PRIVACY_ACK),
+    lone_box("I confirm I have read and agree to the Northwind Privacy Policy"),
+    lone_box("I have read and agree to the Privacy Policy"),
+    FormField(
+        key="#ack", label=PRIVACY_ACK, kind="checkbox", options=["Acknowledge"], required=True
+    ),
+    FormField(
+        key="#ack",
+        label=PRIVACY_ACK,
+        kind="select",
+        options=["Select...", "I Accept / I Agree"],
+        required=True,
+    ),
+]
+
+
+@pytest.mark.parametrize("f", PRIVACY_ACK_TICKED, ids=range(len(PRIVACY_ACK_TICKED)))
+async def test_privacy_read_ack_is_ticked(
+    profile: Profile, master: MasterResume, f: FormField
+) -> None:
+    assert terms_box_answer(f, "Northwind") is not None
+    llm = FakeLLM()
+    sheet = await map_answers(
+        [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=True
+    )
+    assert sheet.unanswered == []
+    [result] = sheet.answers
+    assert llm.calls == []
+    assert result.source == "default"
+    assert result.value == ([f.options[-1]] if f.kind == "checkbox" else f.options[-1])
+
+
+PRIVACY_ACK_STOPS = [
+    lone_box(PRIVACY_ACK, help_text="I am at least 18 years old."),
+    lone_box(PRIVACY_ACK, help_text="you consent to Northwind sharing your data"),
+    lone_box(PRIVACY_ACK, help_text="Applicants must be at least 18."),
+    lone_box(
+        "I acknowledge that I have read and understand the privacy notice and I am at least 18"
+    ),
+    lone_box("I have read and understand the Acme privacy notice"),
+    lone_box("I have read and agree to the privacy notice and arbitration agreement"),
+    FormField(
+        key="#ack",
+        label=PRIVACY_ACK,
+        kind="select",
+        options=["Select...", "I Accept", "I Decline"],
+        required=True,
+    ),
+    FormField(
+        key="#ack",
+        label=PRIVACY_ACK,
+        kind="checkbox",
+        options=["Send me job alerts"],
+        required=True,
+    ),
+]
+
+
+@pytest.mark.parametrize("f", PRIVACY_ACK_STOPS, ids=range(len(PRIVACY_ACK_STOPS)))
+async def test_privacy_read_ack_stops(profile: Profile, master: MasterResume, f: FormField) -> None:
+    assert terms_box_answer(f, "Northwind") is None
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers(
+        [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=True
+    )
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
+
+
+async def test_privacy_read_ack_stops_when_switch_off(
+    profile: Profile, master: MasterResume
+) -> None:
+    f = lone_box(PRIVACY_ACK)
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers([f], profile, master=master, llm=llm, job=NORTHWIND)
     assert sheet.answers == []
     [missing] = sheet.unanswered
     assert missing.field_key == f.key
