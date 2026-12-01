@@ -51,6 +51,7 @@ from teky.domain.jobs import normalize_company_name, normalize_text
 from teky.domain.outreach import OutreachStatus
 from teky.ingest.parsers import hiringcafe
 from teky.llm.base import LLM, LLMError
+from teky.preferences import travel_stance
 from teky.resume.models import load_master
 from teky.services.applying import (
     captcha_held,
@@ -413,6 +414,7 @@ async def answer_fields(
 
     profile = load_profile(settings.profile_path)
     master = load_master(settings.resume_path) if settings.resume_path.is_file() else None
+    travel_ok = travel_stance(settings.preferences_path)
     job = queued.job
     context = JobContext(
         title=job.title,
@@ -431,6 +433,7 @@ async def answer_fields(
             job=context,
             llm=with_llm,
             model=settings.llm_model_smart,
+            travel_ok=travel_ok,
         )
 
     try:

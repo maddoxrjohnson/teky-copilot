@@ -1,0 +1,27 @@
+<!DOCTYPE html><html lang="en"><head>
+    <title>Software Engineer @ Acme</title>
+    <style>
+      /* From the real page's stylesheet: Ashby keeps the yes/no answer in this hidden box. */
+      ._input_1svni_78 {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"><div tabindex="0" role="tabpanel" aria-labelledby="job-application-form" id="form">
+<div class="_jobPostingForm_5yu8i_402 ashby-application-form-container  _container_f7cvd_28" data-highlight="none"><div class="_section_5yu8i_86 ashby-application-form-section-container"><div class="_fieldEntry_1e3gg_28 ashby-application-form-field-entry" data-field-path="_systemfield_name" data-field-entry-id="9e273c2a-8c07-4ac3-81fb-9271080bc227__systemfield_name"><label class="_heading_f7cvd_52 _required_f7cvd_91 _label_1e3gg_42 ashby-application-form-question-title" for="_systemfield_name">Name</label><div><input placeholder="Type here..." name="_systemfield_name" required="" id="_systemfield_name" type="text" class="_input_80epu_28 _input_1e3gg_32 ashby-application-form-input-text" value=""></div></div><div class="_fieldEntry_1e3gg_28 ashby-application-form-field-entry" data-field-path="5df0bb68-23d3-4875-885c-e35c72834546" data-field-entry-id="9e273c2a-8c07-4ac3-81fb-9271080bc227_5df0bb68-23d3-4875-885c-e35c72834546"><label class="_heading_f7cvd_52 _required_f7cvd_91 _label_1e3gg_42 ashby-application-form-question-title" for="5df0bb68-23d3-4875-885c-e35c72834546">Are you open to travel?</label><div class="_container_1svni_28 _yesno_1e3gg_148  ashby-application-form-input-yesno"><button class="_container_pjyt6_1 _option_1svni_32  ashby-application-form-input-yesno-option" aria-pressed="false" data-option="yes">Yes</button><button class="_container_pjyt6_1 _option_1svni_32  ashby-application-form-input-yesno-option" aria-pressed="false" data-option="no">No</button><input type="checkbox" class="_input_1svni_78" tabindex="-1" name="5df0bb68-23d3-4875-885c-e35c72834546"></div></div><div class="_fieldEntry_1e3gg_28 ashby-application-form-field-entry" data-field-path="f300a0a2-6685-4fbb-8e0a-e1303eb26aae" data-field-entry-id="9e273c2a-8c07-4ac3-81fb-9271080bc227_f300a0a2-6685-4fbb-8e0a-e1303eb26aae"><label class="_heading_f7cvd_52 _required_f7cvd_91 _label_1e3gg_42 ashby-application-form-question-title" for="f300a0a2-6685-4fbb-8e0a-e1303eb26aae">Are you  open to relocation?</label><div class="_container_1svni_28 _yesno_1e3gg_148  ashby-application-form-input-yesno"><button class="_container_pjyt6_1 _option_1svni_32  ashby-application-form-input-yesno-option" aria-pressed="false" data-option="yes">Yes</button><button class="_container_pjyt6_1 _option_1svni_32  ashby-application-form-input-yesno-option" aria-pressed="false" data-option="no">No</button><input type="checkbox" class="_input_1svni_78" tabindex="-1" name="f300a0a2-6685-4fbb-8e0a-e1303eb26aae"></div></div></div></div></div></div>
+    <script>
+      // The live page's React handler, reduced to what a click does to the buttons.
+      for (const group of document.querySelectorAll(".ashby-application-form-input-yesno")) {
+        for (const button of group.querySelectorAll("button")) {
+          button.addEventListener("click", () => {
+            for (const other of group.querySelectorAll("button")) {
+              other.setAttribute("aria-pressed", String(other === button));
+            }
+            group.querySelector("input[type=checkbox]").checked = button.dataset.option === "yes";
+          });
+        }
+      }
+    </script>
+  </body>
+</html>

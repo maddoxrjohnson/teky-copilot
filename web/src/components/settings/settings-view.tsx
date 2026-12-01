@@ -137,6 +137,9 @@ function PreferencesList({ preferences }: { preferences: Preferences }) {
         {preferences.locations.length ? <Tags values={preferences.locations} /> : "Anywhere"}
       </Field>
       <Field label="Remote">{preferences.remote_ok ? "Welcome" : "Not wanted"}</Field>
+      <Field label="Travel">
+        {preferences.travel_ok == null ? "Not set" : preferences.travel_ok ? "Fine" : "Not wanted"}
+      </Field>
       <Field label="Minimum fit">{Math.round(preferences.min_fit_score * 100)}%</Field>
       <Field label="Daily caps">
         {caps.applications_per_day} applications, {caps.outreach_per_day} outreach messages

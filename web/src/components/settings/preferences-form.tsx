@@ -17,6 +17,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   excluded_keywords: { title: [], anywhere: [] },
   locations: [],
   remote_ok: true,
+  travel_ok: null,
   part_time_ok: false,
   min_fit_score: 0.6,
   daily_caps: { applications_per_day: 10, outreach_per_day: 5 },
@@ -66,6 +67,14 @@ function wholeNumber(text: string): number | null {
   return Number(text);
 }
 
+const TRAVEL_CHOICES = { unset: null, fine: true, no: false } as const;
+type TravelChoice = keyof typeof TRAVEL_CHOICES;
+
+function travelChoice(travelOk: boolean | null | undefined): TravelChoice {
+  if (travelOk === true) return "fine";
+  return travelOk === false ? "no" : "unset";
+}
+
 type Errors = Partial<Record<"titles" | "minFit" | "applications" | "outreach", string>>;
 
 /**
@@ -102,6 +111,7 @@ export function PreferencesForm({
   );
   const [locations, setLocations] = useState(base.locations.join("\n"));
   const [remoteOk, setRemoteOk] = useState(base.remote_ok);
+  const [travel, setTravel] = useState<TravelChoice>(travelChoice(base.travel_ok));
   const [minFit, setMinFit] = useState(String(Math.round(base.min_fit_score * 100)));
   const [applications, setApplications] = useState(String(base.daily_caps.applications_per_day));
   const [outreach, setOutreach] = useState(String(base.daily_caps.outreach_per_day));
@@ -132,6 +142,7 @@ export function PreferencesForm({
         excluded_keywords: { title: toList(excludedTitle), anywhere: toList(excludedAnywhere) },
         locations: toList(locations),
         remote_ok: remoteOk,
+        travel_ok: TRAVEL_CHOICES[travel],
         min_fit_score: untouchedFit ? base.min_fit_score : fit / 100,
         daily_caps: { applications_per_day: apps, outreach_per_day: mail },
         discovery: { ...base.discovery, alert_emails: alertEmails },
@@ -194,6 +205,24 @@ export function PreferencesForm({
         />
         Remote jobs are welcome
       </label>
+
+      <div className="space-y-1.5">
+        <Label htmlFor={`${ids}-travel`}>Travel for work</Label>
+        <NativeSelect
+          id={`${ids}-travel`}
+          value={travel}
+          onChange={(event) => setTravel(event.target.value as TravelChoice)}
+          aria-describedby={`${ids}-travel-hint`}
+        >
+          <option value="unset">Not set (ask me each time)</option>
+          <option value="fine">Fine</option>
+          <option value="no">Not wanted</option>
+        </NativeSelect>
+        <p id={`${ids}-travel-hint`} className="text-muted-foreground text-xs">
+          Answers &ldquo;Are you open to travel?&rdquo; on applications and counts toward fit
+          scores. Not set leaves the question for you.
+        </p>
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
         <NumberField

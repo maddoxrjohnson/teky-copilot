@@ -2663,6 +2663,32 @@ async def test_ashby_sponsorship_statement_options_pick_the_no_line(
 
 
 @pytest.mark.browser
+async def test_ashby_open_to_travel_answers_from_travel_preference(
+    page: Page, ats: MockATS, profile: Profile, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("ashby-open-to-travel")[0])
+    adapter = AshbyAdapter(pace=no_pause)
+    fields = await adapter.fields(page)
+    (travel,) = [f for f in fields if f.label == "Are you open to travel?"]
+    assert travel.kind == "radio"
+    assert travel.required
+    assert travel.options == ["Yes", "No"]
+
+    (yes,) = (await map_answers([travel], profile, travel_ok=True)).answers
+    assert yes.value == "Yes"
+    (no,) = (await map_answers([travel], profile, travel_ok=False)).answers
+    assert no.value == "No"
+    unset = await map_answers([travel], profile, travel_ok=None)
+    assert unset.answers == []
+    assert [u.field_key for u in unset.unanswered] == [travel.key]
+
+    report = await adapter.fill(page, [yes], documents, fields=[travel])
+    assert report.ok, report.fields[0].error
+    pressed = page.locator("[data-field-path] button[data-option='yes']").first
+    assert await pressed.get_attribute("aria-pressed") == "true"
+
+
+@pytest.mark.browser
 async def test_ashby_date_picker_keeps_the_day_of_an_iso_answer(
     page: Page, ats: MockATS, documents: Documents
 ) -> None:

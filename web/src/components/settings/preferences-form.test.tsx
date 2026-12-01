@@ -95,6 +95,40 @@ describe("editing search preferences", () => {
     // Many steps; the default 5 s ran out under the pre-push load.
   }, 15_000);
 
+  it("shows and saves whether travel is fine", async () => {
+    const saved = servePreferences(makePreferences());
+    const { user } = renderWithProviders(<SettingsView />);
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const travel = screen.getByRole("combobox", { name: "Travel for work" });
+    expect(travel).toHaveDisplayValue("Not set (ask me each time)");
+    await user.selectOptions(travel, "Not wanted");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(saved).toEqual([expect.objectContaining({ travel_ok: false })]));
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(field("Travel")).toHaveTextContent("Not wanted");
+  });
+
+  it("shows travel that is already fine and lets him unset it", async () => {
+    const saved = servePreferences(makePreferences({ travel_ok: true }));
+    const { user } = renderWithProviders(<SettingsView />);
+
+    const edit = await screen.findByRole("button", { name: "Edit" });
+    expect(field("Travel")).toHaveTextContent("Fine");
+    await user.click(edit);
+    expect(screen.getByRole("combobox", { name: "Travel for work" })).toHaveDisplayValue("Fine");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Travel for work" }),
+      "Not set (ask me each time)",
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(saved).toEqual([expect.objectContaining({ travel_ok: null })]));
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(field("Travel")).toHaveTextContent("Not set");
+  });
+
   it("cancel discards the edits", async () => {
     const saved = servePreferences(makePreferences());
     const { user } = renderWithProviders(<SettingsView />);
@@ -275,6 +309,7 @@ describe("editing search preferences", () => {
         timezone: "UTC",
         resume_mode: "tailored",
         fill_essay_drafts: false,
+        travel_ok: null,
       },
     ]);
     expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();

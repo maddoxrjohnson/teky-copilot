@@ -122,3 +122,11 @@ def load_preferences(path: Path) -> Preferences:
         return Preferences.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
     except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError) as exc:
         raise PreferencesError(f"{path} is invalid: {exc}") from exc
+
+
+def travel_stance(path: Path) -> bool | None:
+    # A missing or broken file means no stated stance: the question then goes to a person.
+    try:
+        return load_preferences(path).travel_ok
+    except PreferencesError:
+        return None

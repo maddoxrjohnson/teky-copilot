@@ -38,6 +38,7 @@ from teky.apply.sheet import (
     JobContext,
     Unanswered,
     equal_option,
+    is_placeholder,
     norm,
     pick_option,
 )
@@ -733,6 +734,7 @@ def deterministic_answer(
     master: MasterResume | None = None,
     documents: Documents | None = None,
     job: JobContext | None = None,
+    travel_ok: bool | None = None,
 ) -> Answer | Unanswered | None:
     """None when no rule knows the question; Unanswered when one does but has nothing to say."""
     if (entry := entry_answer(field, profile, master)) is not None:
@@ -743,6 +745,7 @@ def deterministic_answer(
         or years_answer(field, master, profile.work_history, profile.answer_bank, company)
         or (_county_answer(field, profile, job) if asks_county(field) else None)
         or based_in_job_location_answer(field, profile, job)
+        or travel_answer(field, travel_ok)
     ):
         return known
     ctx = _Context(
@@ -911,6 +914,44 @@ def based_in_job_location_answer(
             f"job location {job.location!r} vs his city "
             f"{profile.address.city}, {profile.address.state}"
         ),
+    )
+
+
+# The whole question, so "any reason you would not be able to travel?", "travel and relocate"
+# or "travel internationally" never take the general stance.
+_PLAIN_TRAVEL = re.compile(
+    r"(are|would) you (be )?(open|willing|able|comfortable|ok|okay) (to |with )?"
+    r"travel(ing|ling)?( for (work|business|this role))?( if (needed|required))?"
+)
+# "Yes" to travelling says nothing about 50% of the time.
+_TRAVEL_AMOUNT = re.compile(r"\d|%|percent|how much|how often|up to")
+
+
+def travel_answer(field: FormField, travel_ok: bool | None) -> Answer | Unanswered | None:
+    """A plain "are you open to travel?" is answered from the stance he set in Settings and
+    from nothing else: unset stops it rather than leaving it to saved answers or the model."""
+    if not _PLAIN_TRAVEL.fullmatch(norm(field.label)) or _TRAVEL_AMOUNT.search(
+        f"{field.label} {field.help_text or ''}".lower()
+    ):
+        return None
+    if travel_ok is None:
+        return Unanswered(
+            field_key=field.key,
+            reason="you haven't said in Settings whether travel is fine",
+        )
+    # Workday's "Select One" sits beside Yes and No.
+    options = [o for o in field.options if not is_placeholder(o)]
+    yes = next((o for o in options if norm(o) == "yes"), None)
+    no = next((o for o in options if norm(o) == "no"), None)
+    if not field.is_choice or len(options) != 2 or yes is None or no is None:
+        return Unanswered(field_key=field.key, reason="its choices aren't a plain Yes or No")
+    value = yes if travel_ok else no
+    return Answer(
+        field_key=field.key,
+        value=[value] if field.kind == "checkbox" else value,
+        source="profile",
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale="travel setting in preferences",
     )
 
 

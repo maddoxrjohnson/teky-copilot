@@ -169,6 +169,7 @@ async def map_answers(
     llm: LLM | None = None,
     model: str = "",
     made_before: Mapping[str, tuple[FormField, Answer]] | None = None,
+    travel_ok: bool | None = None,
 ) -> AnswerSheet:
     """Profile and resume facts first, then saved answers, then an onsite question's relocation
     option, then where the job was found, and the LLM only for what's left. `made_before` holds
@@ -188,7 +189,9 @@ async def map_answers(
     for field in fields:
         if field.key in results or field.key in letters:
             continue
-        result = deterministic_answer(field, profile, master=master, documents=documents, job=job)
+        result = deterministic_answer(
+            field, profile, master=master, documents=documents, job=job, travel_ok=travel_ok
+        )
         company = job.company if job else None
         if result is None and asked_each_time(field.label, profile, company):
             result = Unanswered(

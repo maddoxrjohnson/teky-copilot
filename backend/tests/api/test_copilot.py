@@ -1430,6 +1430,43 @@ class TestAnswers:
         assert llm.calls == []
 
 
+class TestTravelSetting:
+    @pytest.fixture
+    def api_settings(self, api_settings: Settings, tmp_path: Path) -> Settings:
+        prefs = tmp_path / "preferences.yaml"
+        prefs.write_text("titles: [Analyst]\ntravel_ok: true\n")
+        return api_settings.model_copy(update={"preferences_path": prefs})
+
+    async def test_travel_is_answered_from_the_preferences_file(
+        self,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        tmp_path: Path,
+        llm: FakeLLM,
+    ) -> None:
+        app = await approved(db, tmp_path)
+        llm.add(DraftAnswers, DraftAnswers(answers=[]))
+        travel = {
+            "key": "#travel",
+            "label": "Are you open to travel?",
+            "kind": "radio",
+            "options": ["Yes", "No"],
+        }
+
+        resp = await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": [travel]},
+        )
+
+        assert resp.status_code == 200
+        body = (await client.get(f"/api/applications/{app.id}/prepared")).json()
+        [answer] = [a for a in body["answers"] if a["field_key"] == "#travel"]
+        assert answer["value"] == "Yes"
+        assert answer["source"] == "profile"
+
+
 async def test_the_approved_resume_pdf_downloads_with_the_token(
     client: httpx.AsyncClient, db: AsyncSession, token: str, tmp_path: Path
 ) -> None:

@@ -19,7 +19,7 @@ from teky.apply.answers import (
 )
 from teky.apply.answers.experience import experience_months
 from teky.apply.answers.questionnaire import BY_ID
-from teky.apply.answers.rules import asks_county, based_in_job_location_answer
+from teky.apply.answers.rules import asks_county, based_in_job_location_answer, travel_answer
 from teky.apply.answers.source import asks_source, own_site_choice
 from teky.apply.entries import major_aliases
 from teky.apply.form import FieldKind, FormField
@@ -3633,3 +3633,65 @@ def test_based_in_job_location_says_why_it_left_odd_choices(
     result = based_in_job_location_answer(f, onsite_yes(profile), based_in_job("Columbus, OH"))
     assert isinstance(result, Unanswered)
     assert "too broad" not in result.reason
+
+
+def test_travel_stance_only_from_stated_preference(profile: Profile) -> None:
+    for label in (
+        "Are you open to travel?",
+        "Are you willing to travel?",
+        "Are you comfortable traveling for work?",
+    ):
+        f = field(label, "radio", YES_NO)
+        for stated, value in ((True, "Yes"), (False, "No")):
+            result = deterministic_answer(f, profile, travel_ok=stated)
+            assert isinstance(result, Answer)
+            assert result.value == value
+        # No stated stance is a stop, not a question for the saved answers or the model.
+        unset = deterministic_answer(f, profile)
+        assert isinstance(unset, Unanswered)
+        assert "Settings" in unset.reason
+        assert travel_answer(f, None) == unset
+    for label in (
+        "Are you willing to travel up to 50%?",
+        "Are you able to travel to our Austin office 3 days a week?",
+        "Does this role require travel?",
+        "How often are you willing to travel?",
+    ):
+        f = field(label, "radio", YES_NO)
+        assert deterministic_answer(f, profile, travel_ok=True) is None
+        assert deterministic_answer(f, profile) is None
+    # Relocating and commuting are other questions, answered by their own rules.
+    for label in ("Are you willing to relocate?", "Are you able to commute to our office?"):
+        assert travel_answer(field(label, "radio", YES_NO), True) is None
+    # Saying he has a reason not to travel, or a license, or that he'd relocate, is not his
+    # travel stance; the relocate question keeps its own rule.
+    for label in (
+        "Is there any reason you would not be able to travel?",
+        "Do you have any restrictions that would prevent you from being able to travel?",
+        "Are you able to travel, and do you have a valid driver's license?",
+        "Are you willing to travel internationally?",
+        "This role requires extensive travel. Are you willing to travel?",
+    ):
+        f = field(label, "radio", YES_NO)
+        for stated in (True, False):
+            assert travel_answer(f, stated) is None, (label, stated)
+    both = field("Are you willing to travel and relocate for this role?", "radio", YES_NO)
+    relocate = deterministic_answer(both, profile.model_copy(update={"willing_to_relocate": False}))
+    assert isinstance(relocate, Answer)
+    assert relocate.value == "No"
+    # Up to 75% travel is more than a plain yes, wherever the form says it.
+    amount = field("Are you open to travel?", "radio", YES_NO).model_copy(
+        update={"help_text": "This role requires up to 75% travel."}
+    )
+    assert travel_answer(amount, True) is None
+    # Workday and other selects carry a placeholder beside Yes and No.
+    for options in (["Select One", "Yes", "No"], ["Please select", "Yes", "No"], ["", "Yes", "No"]):
+        f = field("Are you open to travel?", "select", options)
+        result = deterministic_answer(f, profile, travel_ok=True)
+        assert isinstance(result, Answer), options
+        assert result.value == "Yes"
+        assert isinstance(deterministic_answer(f, profile), Unanswered)
+    # A plain travel question the setting can't pick an option for still stops.
+    odd = field("Are you open to travel?", "radio", ["Sometimes", "Never"])
+    assert isinstance(deterministic_answer(odd, profile, travel_ok=True), Unanswered)
+    assert isinstance(deterministic_answer(field("Are you open to travel?"), profile), Unanswered)

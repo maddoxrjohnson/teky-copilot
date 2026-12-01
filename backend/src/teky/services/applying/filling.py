@@ -48,6 +48,7 @@ from teky.db.models import Application, Event, PreparedForm
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import EntityType
 from teky.llm.base import LLM
+from teky.preferences import travel_stance
 from teky.services.applying.prepared_forms import form_fields, form_sheet, get_prepared
 from teky.services.applying.target import _Target
 from teky.services.applying.types import AdapterFor, Blocker, MailUnavailable, VerifySource, _Run
@@ -226,6 +227,7 @@ async def _fill_form(
     on_form: OnForm | None = None,
 ) -> _Prepared:
     profile = load_profile(run.settings.profile_path)
+    travel_ok = travel_stance(run.settings.preferences_path)
     # The timeout exits before the window does, so the window's exit gets its own grace.
     async with (
         run.open_workspace(application_id) as workspace,
@@ -255,6 +257,7 @@ async def _fill_form(
                     profile,
                     target,
                     run,
+                    travel_ok=travel_ok,
                     earlier=earlier,
                     made=made,
                     prepared_before=prepared_before,
@@ -294,6 +297,7 @@ async def _prepare_step(
     target: _Target,
     run: _Run,
     *,
+    travel_ok: bool | None,
     earlier: dict[str, tuple[FormField, Answer]],
     made: dict[str, tuple[FormField, Answer]],
     prepared_before: bool,
@@ -310,6 +314,7 @@ async def _prepare_step(
             llm=llm,
             model=run.settings.llm_model_smart,
             made_before=made,
+            travel_ok=travel_ok,
         )
         return _with_kept_and_earlier(fields, mapped, adapter, earlier)
 

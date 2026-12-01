@@ -3,7 +3,13 @@ from pathlib import Path
 import pytest
 
 from teky.config import REPO_ROOT
-from teky.preferences import Discovery, Preferences, PreferencesError, load_preferences
+from teky.preferences import (
+    Discovery,
+    Preferences,
+    PreferencesError,
+    load_preferences,
+    travel_stance,
+)
 
 
 def test_the_example_file_loads() -> None:
@@ -62,3 +68,15 @@ def test_a_file_that_is_not_utf8_is_rejected(tmp_path: Path) -> None:
     path.write_bytes("titles: [Café Manager]\n".encode("latin-1"))
     with pytest.raises(PreferencesError):
         load_preferences(path)
+
+
+def test_travel_stance_unset_when_example_copied(tmp_path: Path) -> None:
+    assert travel_stance(REPO_ROOT / "preferences.example.yaml") is None
+    assert travel_stance(tmp_path / "missing.yaml") is None
+
+
+@pytest.mark.parametrize(("written", "expected"), [("true", True), ("false", False)])
+def test_travel_stance_reads_what_he_set(tmp_path: Path, written: str, expected: bool) -> None:
+    path = tmp_path / "preferences.yaml"
+    path.write_text(f"titles: [Analyst]\ntravel_ok: {written}\n")
+    assert travel_stance(path) is expected

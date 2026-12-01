@@ -37,8 +37,8 @@ locations:
   - Austin, TX
   - Virginia
 remote_ok: true
-# Optional: whether travel in a role is fine.
-travel_ok: true
+# Optional: whether travel in a role is fine. Leave it out and Teky asks you on each travel question.
+# travel_ok: true
 # Whether part-time roles are fine. When false, a role the posting calls part-time scores low.
 part_time_ok: false
 
