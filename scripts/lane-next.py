@@ -541,8 +541,17 @@ def recheck(c: Lanes) -> Entry | None:
             for line in lines
             if line.get("action") == "new" and line.get("land") == "started" and line.get("item")
         ]
+        # The landed shas name the recheck's log: a same-day recheck of the same apps after a
+        # follow-up fix must not reuse the earlier run's finished log.
+        shas = [str(line["sha"]) for line in lines if line.get("sha")]
         return out(
-            lane, "recheck", "its change landed", recheck_ids=ids, command=cmd, targets=targets
+            lane,
+            "recheck",
+            "its change landed",
+            recheck_ids=ids,
+            command=cmd,
+            targets=targets,
+            shas=shas,
         )
     return None
 
