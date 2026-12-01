@@ -132,6 +132,22 @@ def _system_field_answer(field: FormField, bank: Sequence[BankAnswer], path: str
     )
 
 
+def yes_no_pair(field: FormField) -> bool:
+    """A single pick between exactly Yes and No, as the form spells them."""
+    return (
+        field.kind in {"radio", "select"}
+        and len(field.options) == 2
+        and all(equal_option(field.options, [name]) for name in ("Yes", "No"))
+    )
+
+
+def _pick(field: FormField, entry: BankAnswer, name: str) -> str | None:
+    question = BY_ID.get(entry.question or "")
+    if question is not None and question.choice_only:
+        return equal_option(field.options, [name])
+    return pick_option(field.options, [name])
+
+
 def bank_answer(
     field: FormField, bank: Sequence[BankAnswer], company: str | None = None
 ) -> Answer | None:
@@ -150,7 +166,7 @@ def bank_answer(
             continue
         if (question := BY_ID.get(entry.question or "")) is not None:
             score = question_score(field.label, question, company)
-            if score >= STRICT_SCORE:
+            if score >= STRICT_SCORE and (not question.choice_only or yes_no_pair(field)):
                 scored.append((score, _best_shape(entry, label), entry))
             continue
         # A short saved wording quoted whole inside a long question is the same question;
@@ -175,7 +191,7 @@ def bank_answer(
     if field.is_choice:
         # "Job Boards > LinkedIn" for a menu whose choice opens another list.
         first, *rest = entry.answer.split(PATH)
-        option = pick_option(field.options, [first])
+        option = _pick(field, entry, first)
         if option is None:
             return None
         value = [option] if field.kind == "checkbox" else PATH.join([option, *rest])

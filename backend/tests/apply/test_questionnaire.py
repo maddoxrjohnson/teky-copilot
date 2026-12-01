@@ -440,3 +440,213 @@ async def test_a_blocked_wording_is_not_taken_as_ask_each_time(profile: Profile)
     label = "Would you enter into a non-disclosure or non-compete agreement of any kind?"
     asked = profile.model_copy(update={"ask_each_time": ["non_compete"]})
     assert asked_each_time(label, asked, "Acme") is None
+
+
+SMS_ASHBY = "It's ok to text me updates on my application."
+SMS_SELECT = "I consent to receive SMS messages from Acme regarding my application"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        SMS_ASHBY,
+        "It's OK to text me updates on my application",
+        "Do you consent to receive text messages?",
+        "Do you consent to receive SMS messages?",
+        "I agree to receive text messages about my application",
+        "Do you agree to receive text messages about your application?",
+        "Can we text you about your application?",
+        "Would you like to opt in to text messages?",
+    ],
+)
+@pytest.mark.parametrize("kind", ["radio", "select"])
+async def test_sms_opt_in_fills_a_saved_no(profile: Profile, label: str, kind: FieldKind) -> None:
+    answered = with_answers(profile, saved("sms_opt_in", "No"))
+    result = await mapped(answered, field(label, kind, list(YES_NO)), job_at())
+    assert isinstance(result, Answer)
+    assert result.value == "No"
+    assert result.source == "answer_bank"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "I'd rather not receive SMS updates",
+        "Stop receiving text message updates?",
+        "OK to contact you by phone or text message?",
+        "Did you receive a text invitation from our recruiter?",
+        "Do you agree to the SMS policy?",
+        SMS_SELECT,
+        "Do you not consent to receive text messages?",
+        "Would you like to opt out of text messages?",
+        "It's not ok to text me updates on my application.",
+        "It isn't ok to text me updates on my application.",
+        "Can we not text you about your application?",
+        "Do you revoke consent to receive text messages?",
+        "Do you deny consent to receive SMS messages?",
+        "Do you agree to receive no text messages about your application?",
+        "Do you decline consent to receive text messages?",
+        "Do you reject consent to receive text messages?",
+        "I agree to receive no SMS messages about my application",
+        "Do you consent to receive no text messages?",
+        "Would you like to opt in to no text messages?",
+        "It isnt ok to text me updates on my application.",
+        "Do you decline to receive text messages?",
+        "Do you withdraw consent to receive SMS messages?",
+    ],
+)
+async def test_sms_opt_in_strict_match_stops_other_wordings(profile: Profile, label: str) -> None:
+    sheet = await map_answers(
+        [field(label, "radio", list(YES_NO))],
+        with_answers(profile, saved("sms_opt_in", "No")),
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert len(sheet.unanswered) == 1
+    assert "can't answer" in sheet.unanswered[0].reason
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "I didn't agree to receive text messages about my application",
+        "Wouldn't you like to opt in to text messages?",
+        "I didnt agree to receive text messages about my application",
+        "It wasnt ok to text me updates on my application.",
+        "I didn\u2019t agree to receive text messages about my application",
+    ],
+)
+async def test_sms_opt_in_stops_on_a_contracted_not(profile: Profile, label: str) -> None:
+    sheet = await map_answers(
+        [field(label, "radio", list(YES_NO))],
+        with_answers(profile, saved("sms_opt_in", "No")),
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert len(sheet.unanswered) == 1
+    assert "can't answer" in sheet.unanswered[0].reason
+
+
+async def test_sms_opt_in_needs_exact_yes_no_options(profile: Profile) -> None:
+    sheet = await map_answers(
+        [field(SMS_ASHBY, "radio", ["Yes", "No, but you may email me"])],
+        with_answers(profile, saved("sms_opt_in", "No")),
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert len(sheet.unanswered) == 1
+
+
+async def test_sms_opt_in_without_a_saved_answer_stops_without_the_model(
+    profile: Profile,
+) -> None:
+    sheet = await map_answers(
+        [field(SMS_ASHBY, "radio", list(YES_NO))],
+        with_answers(profile),
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert len(sheet.unanswered) == 1
+    assert "Your answers" in sheet.unanswered[0].reason
+
+
+async def test_sms_opt_in_ask_each_time_keeps_its_reason(profile: Profile) -> None:
+    asked = with_answers(profile, ask_each_time=["sms_opt_in"])
+    sheet = await map_answers(
+        [field(SMS_ASHBY, "radio", list(YES_NO))],
+        asked,
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert [u.reason for u in sheet.unanswered] == ["you asked to answer this yourself each time"]
+
+
+@pytest.mark.parametrize("answer", ["No", "Yes"])
+async def test_sms_opt_in_lone_checkbox_is_never_ticked(profile: Profile, answer: str) -> None:
+    answered = with_answers(profile, saved("sms_opt_in", answer))
+    sheet = await map_answers(
+        [
+            FormField(
+                key="#opt", label=SMS_ASHBY, kind="checkbox", required=True, options=[SMS_ASHBY]
+            )
+        ],
+        answered,
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert "can't answer" in sheet.unanswered[0].reason
+
+
+async def test_sms_opt_in_leaves_contact_questions_alone(profile: Profile) -> None:
+    answered = with_answers(profile, saved("sms_opt_in", "No"))
+    phone = field("Best phone number to text you", "text")
+    assert bank_answer(phone, answered.answer_bank) is None
+    result = await mapped(answered, phone, job_at())
+    assert isinstance(result, Answer)
+    assert result.source != "answer_bank"
+    check = field("Do you consent to a background check?", "radio", list(YES_NO))
+    assert bank_answer(check, answered.answer_bank) is None
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Would you like to opt out of text messages about your application?",
+        "Do you want to opt out of SMS updates?",
+        "I do not consent to receive text messages",
+        "Is it ok to call or text you?",
+        "Do you consent to Acme contacting you by phone, email, or text message about your"
+        " application?",
+        "Do you agree to our Terms of Service and SMS Terms?",
+        "Can this phone number receive text messages?",
+    ],
+)
+async def test_sms_opt_in_leaves_other_text_questions_to_him(profile: Profile, label: str) -> None:
+    answered = with_answers(profile, saved("sms_opt_in", "No"))
+    sheet = await map_answers(
+        [field(label, "radio", list(YES_NO))],
+        answered,
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert "can't answer" in sheet.unanswered[0].reason
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Can we contact you about your application?",
+        "Can we reach you about your application?",
+        "I agree to receive messages about my application",
+        "Do you agree to receive messages about your application?",
+        "Do you consent to receive messages?",
+        "Would you like to opt in to messages?",
+        "It's ok to send me updates on my application.",
+    ],
+)
+def test_sms_opt_in_needs_a_text_word(profile: Profile, label: str) -> None:
+    f = field(label, "radio", list(YES_NO))
+    answered = with_answers(profile, saved("sms_opt_in", "No"))
+    assert bank_answer(f, answered.answer_bank, "Acme") is None
+    asked = with_answers(profile, ask_each_time=["sms_opt_in"])
+    assert asked_each_time(label, asked, "Acme") is None
+
+
+@pytest.mark.parametrize("entries", [(), (saved("sms_opt_in", "No"),)])
+async def test_sms_opt_in_other_options_stop_without_sending_him_to_your_answers(
+    profile: Profile, entries: tuple[BankAnswer, ...]
+) -> None:
+    sheet = await map_answers(
+        [field("Would you prefer updates by email or texts?", "select", ["Email", "Texts"])],
+        with_answers(profile, *entries),
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert "can't answer" in sheet.unanswered[0].reason

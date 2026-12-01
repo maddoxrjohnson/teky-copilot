@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Mapping, Sequence
 
-from teky.apply.answers.bank import BANK_MIN_SCORE, BANK_MIN_SHAPE, bank_answer
+from teky.apply.answers.bank import BANK_MIN_SCORE, BANK_MIN_SHAPE, bank_answer, yes_no_pair
 from teky.apply.answers.cover_letter import earlier_letter, letter_answer
 from teky.apply.answers.facts import US_STATES
 from teky.apply.answers.llm import (
@@ -15,7 +15,16 @@ from teky.apply.answers.llm import (
     is_essay,
     llm_answers,
 )
-from teky.apply.answers.questionnaire import HOW_FOUND, asked_each_time, saved_answer
+from teky.apply.answers.questionnaire import (
+    BY_ID,
+    HOW_FOUND,
+    SMS_OPT_IN,
+    STRICT_SCORE,
+    asked_each_time,
+    asks_sms_opt_in,
+    question_score,
+    saved_answer,
+)
 from teky.apply.answers.rules import (
     RULES,
     asks_cover_letter_file,
@@ -167,6 +176,23 @@ def _system_field_unanswered(field: FormField, saved: BankAnswer | None) -> Unan
     return Unanswered(field_key=field.key, reason=reason)
 
 
+def _sms_stop(field: FormField, profile: Profile, company: str | None) -> Unanswered | None:
+    """Consent to texts is his own choice: never the model's, never a default."""
+    if not asks_sms_opt_in(field):
+        return None
+    # Saving an answer only helps a plain wording with plain Yes/No choices; any other needs him
+    # on this form.
+    plain = (
+        yes_no_pair(field)
+        and question_score(field.label, BY_ID[SMS_OPT_IN], company) >= STRICT_SCORE
+    )
+    if saved_answer(profile, SMS_OPT_IN) is None and plain:
+        reason = "whether employers may text you is your choice: answer it under Your answers"
+    else:
+        reason = "this asks about texts in a way your saved yes/no can't answer: answer it here"
+    return Unanswered(field_key=field.key, reason=reason)
+
+
 async def map_answers(
     fields: Sequence[FormField],
     profile: Profile,
@@ -228,6 +254,7 @@ async def map_answers(
                     bank_answer(field, bank, company)
                     or relocation_option_answer(field, profile)
                     or source_answer(field, job, how_found)
+                    or _sms_stop(field, profile, company)
                 )
         if result is not None:
             results[field.key] = result

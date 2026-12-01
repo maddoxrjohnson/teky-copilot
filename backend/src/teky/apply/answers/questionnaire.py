@@ -1,11 +1,12 @@
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
 
 from rapidfuzz import fuzz
 
+from teky.apply.form import CHOICE_KINDS, FormField
 from teky.apply.profile import BankAnswer, Profile, SalaryRange
 from teky.apply.sheet import norm
 
@@ -32,12 +33,17 @@ class Question:
     # you sign a non-compete?" asks about the future, not what he has signed. Each is matched
     # from the start of a word, so "violat" covers "violated".
     blocked: tuple[str, ...] = ()
+    # Fills only a plain Yes/No pair, never a prefix or close pick among other options.
+    choice_only: bool = False
+    # The label must pass this too, or nothing saved fills it.
+    requires: Callable[[str], bool] | None = None
 
 
 SALARY = "salary_range"
 RELOCATE = "relocate"
 EARLIEST_START = "earliest_start"
 HOW_FOUND = "how_found"
+SMS_OPT_IN = "sms_opt_in"
 # These live in the profile's own fields, which the rules answer before any saved answer.
 PROFILE_QUESTIONS = frozenset({SALARY, RELOCATE, EARLIEST_START})
 
@@ -51,6 +57,90 @@ _NON_COMPETE_BLOCKED = (
     "background check",
     "relocat",
 )
+
+# Words that make a label look like a text-message question. They decide both what stops for him
+# and whether his saved answer may fill at all.
+_TEXT_WORDS = re.compile(r"\b(text me|text you|a text|texts|text messages?|texting|sms)\b")
+_PERMISSION_WORDS = re.compile(
+    r"\b(ok|okay|consent|agree|opt|receive|may we|can we|permission|subscribe|updates)\b"
+)
+
+
+# Wordings his yes/no to being texted can't answer: an opt-out flips it, other channels, terms
+# and whether the number takes texts are other questions. Phrases, since "not" would hit
+# "notification".
+_SMS_BLOCKED = (
+    "opt out",
+    "unsubscribe",
+    "do not",
+    "don t",
+    "not consent",
+    "email",
+    "e mail",
+    "call",
+    "terms",
+    "able to",
+    "capable",
+    "can this",
+    "is this number",
+    "rather not",
+    "stop",
+    "phone",
+    "policy",
+    "did you",
+    "other jobs",
+    "not ",
+    "isn t ",
+    "aren t ",
+    "won t ",
+    "can t ",
+    "never",
+    "no longer",
+    "revok",
+    "withdr",
+    "deny",
+    "denie",
+    "declin",
+    "reject",
+    "refus",
+    "no text",
+    "no sms",
+    "zero",
+    "fewer",
+    "less",
+    # Contractions typed without the apostrophe.
+    "isnt",
+    "arent",
+    "dont",
+    "doesnt",
+    "wont",
+    "cant",
+    "wouldnt",
+)
+
+
+def sms_opt_in_label(label: str) -> bool:
+    words = norm(label)
+    return bool(_TEXT_WORDS.search(words) and _PERMISSION_WORDS.search(words))
+
+
+# norm turns "didn't" into "didn t";
+# the second branch is the same words typed without the apostrophe.
+_CONTRACTED_NOT = re.compile(
+    r"\b(?:\w+n t|(?:ai|are|ca|could|did|do|does|had|has|have|is|might|must|need|sha|should"
+    r"|was|were|wo|would)nt)\b"
+)
+
+
+def _plain_sms_label(label: str) -> bool:
+    return sms_opt_in_label(label) and not _CONTRACTED_NOT.search(norm(label))
+
+
+def asks_sms_opt_in(field: FormField) -> bool:
+    """A yes/no or box asking whether employers may text him; a box for a number to text is a
+    contact question the profile rules answer."""
+    return field.kind in CHOICE_KINDS and sms_opt_in_label(field.label)
+
 
 # Patterns are wordings real forms used; a saved answer matches a question that reads like one.
 QUESTIONS: tuple[Question, ...] = (
@@ -262,6 +352,27 @@ QUESTIONS: tuple[Question, ...] = (
         added=2,
         blocked=("terminat", "fired", "dismiss", "discharg", "convict", "crime", "arrest"),
     ),
+    Question(
+        id=SMS_OPT_IN,
+        prompt="Is it OK for employers to text you (SMS) updates about your applications?",
+        kind="choice",
+        options=YES_NO,
+        suggested="No",
+        hint="Teky gives this answer only when a form words it plainly; others stop for you.",
+        patterns=(
+            "It's ok to text me updates on my application.",
+            "Do you consent to receive text messages?",
+            "Do you consent to receive SMS messages?",
+            "I agree to receive text messages about my application",
+            "Do you agree to receive text messages about your application?",
+            "Can we text you about your application?",
+            "Would you like to opt in to text messages?",
+        ),
+        added=3,
+        blocked=_SMS_BLOCKED,
+        choice_only=True,
+        requires=_plain_sms_label,
+    ),
 )
 
 BY_ID = {q.id: q for q in QUESTIONS}
@@ -312,6 +423,8 @@ def question_score(label: str, question: Question, company: str | None) -> float
     """strict_score against a question's patterns, zero when the label has a blocked word."""
     words = norm(label)
     if any(re.search(rf"\b{re.escape(b)}", words) for b in question.blocked):
+        return 0
+    if question.requires is not None and not question.requires(label):
         return 0
     return strict_score(label, question.patterns, company)
 
