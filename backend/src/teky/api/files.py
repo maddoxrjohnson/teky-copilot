@@ -4,6 +4,7 @@ import anyio
 from fastapi import HTTPException, status
 
 from teky.config import Settings
+from teky.services.artifact_paths import local_resume_pdf
 
 
 async def artifact_file(settings: Settings, path: str | None, missing: str) -> Path:
@@ -14,7 +15,7 @@ async def artifact_file(settings: Settings, path: str | None, missing: str) -> P
     """
     if path is not None:
         root = await anyio.Path(settings.artifacts_dir).resolve()
-        resolved = await anyio.Path(path).resolve()
+        resolved = await anyio.Path(local_resume_pdf(settings.artifacts_dir, path)).resolve()
         if resolved.is_relative_to(root) and await resolved.is_file():
             return Path(resolved)
     raise HTTPException(status.HTTP_404_NOT_FOUND, missing)

@@ -1,11 +1,14 @@
 import uuid
+from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply.browser import artifacts_for
+from teky.apply.profile import load_profile
 from teky.config import Settings
+from teky.db.models import ResumeVersion
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import JobSource
 from teky.services.applying.target import _target
@@ -159,3 +162,39 @@ async def test_the_ats_primary_office_is_listed_even_without_other_offices(
     app = await make_application(db, job, ApplicationStatus.TAILORED, resume=False)
 
     assert (await _target(db, app, settings)).job.location == "Remote; Austin, TX"
+
+
+async def test_a_resume_stored_under_another_hosts_path_is_found_in_this_artifacts_dir(
+    db: AsyncSession, settings: Settings
+) -> None:
+    app = await make_application(db, status=ApplicationStatus.TAILORED, resume=True)
+    digest = uuid.uuid4().hex + uuid.uuid4().hex
+    version = await db.get_one(ResumeVersion, app.resume_version_id)
+    version.pdf_path = f"/elsewhere/var/artifacts/resumes/{digest}.pdf"
+    here = settings.artifacts_dir / "resumes" / f"{digest}.pdf"
+    here.parent.mkdir(parents=True, exist_ok=True)
+    here.write_bytes(b"%PDF-1.4 tiny")
+
+    resume = (await _target(db, app, settings)).documents.resume
+
+    assert resume is not None
+    assert resume.is_file()
+    assert resume.read_bytes() == b"%PDF-1.4 tiny"
+    assert resume.name == f"{load_profile(settings.profile_path).full_name} Resume.pdf"
+
+
+@pytest.mark.parametrize("stored", ["../x.pdf", "/elsewhere/{digest}.pdf", "/elsewhere/../x.pdf"])
+async def test_a_missing_resume_is_not_looked_up_outside_the_artifacts_dir(
+    db: AsyncSession, settings: Settings, stored: str
+) -> None:
+    app = await make_application(db, status=ApplicationStatus.TAILORED, resume=True)
+    stored = stored.format(digest=uuid.uuid4().hex)
+    version = await db.get_one(ResumeVersion, app.resume_version_id)
+    version.pdf_path = stored
+    # A file of that name one level above the resumes folder must not be picked up.
+    (settings.artifacts_dir / "x.pdf").write_bytes(b"%PDF-1.4 outside")
+
+    resume = (await _target(db, app, settings)).documents.resume
+
+    assert resume == Path(stored)
+    assert not resume.is_file()

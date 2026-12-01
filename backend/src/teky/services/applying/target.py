@@ -24,6 +24,7 @@ from teky.db.models import (
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import EntityType, JobSource
 from teky.domain.jobs import greenhouse_hosted_form
+from teky.services.artifact_paths import local_resume_pdf
 from teky.services.events import record_event
 from teky.services.jobs import every_office
 from teky.services.workflow import company_page
@@ -52,7 +53,9 @@ async def _target(session: AsyncSession, app: Application, settings: Settings) -
     if app.resume_version_id is not None:
         version = await session.get_one(ResumeVersion, app.resume_version_id)
         if version.pdf_path:
-            resume = _named_resume(Path(version.pdf_path), app.id, settings)
+            resume = _named_resume(
+                local_resume_pdf(settings.artifacts_dir, version.pdf_path), app.id, settings
+            )
     sources = (
         await session.execute(
             select(JobSourceRecord.source, JobSourceRecord.url, JobSourceRecord.raw)

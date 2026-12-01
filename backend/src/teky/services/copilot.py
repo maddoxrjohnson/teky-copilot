@@ -14,7 +14,6 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import structlog
@@ -60,6 +59,7 @@ from teky.services.applying import (
     form_sheet,
     get_prepared,
 )
+from teky.services.artifact_paths import local_resume_pdf
 from teky.services.descriptions import waiting_for_description
 from teky.services.events import record_event
 from teky.services.jobs import every_office
@@ -422,7 +422,11 @@ async def answer_fields(
         description=job.description or "",
         location=every_office(job.location, ((s.source, s.raw) for s in job.sources)),
     )
-    documents = Documents(resume=Path(queued.pdf_path) if queued.pdf_path else None)
+    documents = Documents(
+        resume=local_resume_pdf(settings.artifacts_dir, queued.pdf_path)
+        if queued.pdf_path
+        else None
+    )
 
     async def answer(with_llm: LLM | None) -> AnswerSheet:
         return await map_answers(

@@ -123,6 +123,15 @@ async def test_an_artifact_inside_the_directory_is_served(artifacts: Settings) -
     assert await artifact_file(artifacts, str(pdf), "missing") == pdf.resolve()
 
 
+async def test_a_row_from_another_host_is_served_from_this_artifacts_directory(
+    artifacts: Settings,
+) -> None:
+    pdf = artifacts.artifacts_dir / "resumes" / "abc.pdf"
+    pdf.write_bytes(b"%PDF-1.7")
+    stored = "/elsewhere/var/artifacts/resumes/abc.pdf"
+    assert await artifact_file(artifacts, stored, "missing") == pdf.resolve()
+
+
 @pytest.mark.parametrize(
     "stored",
     [
