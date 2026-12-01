@@ -132,6 +132,12 @@ _SECOND_PERSON = re.compile(
     r"|\byou (are|re|have|ve|meet|consent|hold|possess|were|had|will|ll)\b"
     r"|\byou (agree|acknowledge|accept|understand|confirm)( that)? you\b"
 )
+# A requirement on "applicants" or "candidates", or any "must be/have", may be a claim about him;
+# a company that "must keep" or "will have access" is not.
+_REQUIREMENT = re.compile(
+    r"\b(?:applicants?|candidates?)(?: \w+){0,3}? (?:be|have|hold|meet|possess)\b"
+    r"|\b(?:must|need to|needs to|required to)(?: \w+){0,2}? (?:be|have|hold|meet|possess)\b"
+)
 # Help text addressing him may only restate the plain agreement; any other word is a claim.
 _YOU = re.compile(r"\byou\b")
 _YOU_HELP_WORDS = _PLAIN_WORDS | frozenset(("by", "checking", "clicking", "box", "below"))
@@ -167,6 +173,7 @@ def terms_box_answer(field: FormField, company: str | None) -> Answer | None:
         or _ANY_FIRST_PERSON.search(help_text)
         or any(w in f"{label} {help_text}" for w in _HELP_BLOCKERS)
         or _SECOND_PERSON.search(f"{label} {help_text}")
+        or _REQUIREMENT.search(f"{label} {help_text}")
         or _you_claim(help_text, company)
     ):
         return None

@@ -3756,6 +3756,14 @@ def lone_box(label: str, help_text: str | None = None) -> FormField:
             help_text="By checking this box, you agree to the Terms and Conditions and Privacy "
             "Policy.",
         ),
+        lone_box(
+            "I accept the terms and conditions",
+            help_text="Northwind must keep this data private.",
+        ),
+        lone_box(
+            "I accept the terms and conditions",
+            help_text="Northwind will have access to the information submitted.",
+        ),
     ],
 )
 async def test_terms_box_is_ticked(profile: Profile, master: MasterResume, f: FormField) -> None:
@@ -3963,6 +3971,58 @@ SECOND_PERSON_CLAIMS = [
 
 @pytest.mark.parametrize("f", SECOND_PERSON_CLAIMS, ids=range(len(SECOND_PERSON_CLAIMS)))
 async def test_terms_box_stops_on_second_person_claims(
+    profile: Profile, master: MasterResume, f: FormField
+) -> None:
+    assert terms_box_answer(f, "Northwind") is None
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers(
+        [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=True
+    )
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
+
+
+THIRD_PERSON_REQUIREMENTS = [
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="Applicants must be at least 18 years old.",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="Candidates must hold a valid driver's license.",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="Applicants are required to have a bachelor's degree.",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="Candidates need to have a valid driver's license.",
+    ),
+    lone_box("Applicants must be at least 18 and accept the terms"),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="Candidates will need to have a valid driver's license.",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="Applicants for this role need to have a valid license.",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="Applicants must currently be located in Canada.",
+    ),
+    lone_box(
+        "I accept the terms and conditions",
+        help_text="Applicants are expected to have a degree.",
+    ),
+]
+
+
+@pytest.mark.parametrize("f", THIRD_PERSON_REQUIREMENTS, ids=range(len(THIRD_PERSON_REQUIREMENTS)))
+async def test_terms_box_stops_on_third_person_requirements(
     profile: Profile, master: MasterResume, f: FormField
 ) -> None:
     assert terms_box_answer(f, "Northwind") is None
