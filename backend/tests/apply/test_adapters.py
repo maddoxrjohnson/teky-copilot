@@ -2644,6 +2644,25 @@ async def test_ashby_fully_onsite_question_picks_open_to_relocation(
 
 
 @pytest.mark.browser
+async def test_ashby_sponsorship_statement_options_pick_the_no_line(
+    page: Page, ats: MockATS, profile: Profile
+) -> None:
+    await page.goto(ats.capture_pages("ashby-sponsorship-statement-options")[0])
+    fields = await AshbyAdapter(pace=no_pause).fields(page)
+    (sponsorship,) = [f for f in fields if "visa sponsorship" in f.label]
+    assert sponsorship.kind == "radio"
+    assert len(sponsorship.options) == 2
+
+    sheet = await map_answers([sponsorship], profile)
+    (answer,) = sheet.answers
+    assert (
+        answer.value
+        == "No, I do not require sponsorship to work in the country where this role is located"
+    )
+    assert answer.source == "profile"
+
+
+@pytest.mark.browser
 async def test_ashby_date_picker_keeps_the_day_of_an_iso_answer(
     page: Page, ats: MockATS, documents: Documents
 ) -> None:

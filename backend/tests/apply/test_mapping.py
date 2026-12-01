@@ -441,6 +441,79 @@ def test_sponsorship_reads_the_tense_of_the_question(
     assert answer(field(label, "radio", YES_NO), sponsored, master).value == expected
 
 
+SPONSORSHIP_QUESTION = "Will you now or will you in the future require employment visa sponsorship?"
+SPONSORSHIP_PAIRS = [
+    [
+        "Yes, I will require Example Legal to sponsor my employment",
+        "No, I do not require sponsorship to work in the country where this role is located",
+    ],
+    ["Yes, I will require sponsorship", "No, I will not require sponsorship now or in the future"],
+]
+
+
+@pytest.mark.parametrize("options", SPONSORSHIP_PAIRS)
+def test_a_sponsorship_statement_is_picked_from_the_profile(
+    profile: Profile, master: MasterResume, options: list[str]
+) -> None:
+    _, no = options
+    result = answer(field(SPONSORSHIP_QUESTION, "radio", options), profile, master)
+    assert (result.value, result.source) == (no, "profile")
+
+
+@pytest.mark.parametrize("options", SPONSORSHIP_PAIRS)
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"needs_sponsorship_now": True, "needs_sponsorship_future": False},
+        {"needs_sponsorship_now": False, "needs_sponsorship_future": True},
+        {"needs_sponsorship_now": True, "needs_sponsorship_future": True},
+        {
+            "authorized_us": False,
+            "needs_sponsorship_now": False,
+            "needs_sponsorship_future": False,
+        },
+    ],
+    ids=["now only", "future only", "both", "not authorized"],
+)
+def test_a_sponsorship_statement_waits_for_a_profile_that_does_not_match(
+    profile: Profile, master: MasterResume, options: list[str], update: dict[str, bool]
+) -> None:
+    auth = profile.work_authorization.model_copy(update=update)
+    other = profile.model_copy(update={"work_authorization": auth})
+    result = deterministic_answer(
+        field(SPONSORSHIP_QUESTION, "radio", options), other, master=master
+    )
+    assert isinstance(result, Unanswered), result
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["Yes, I will require sponsorship", "No, but I will require sponsorship in the future"],
+        ["Yes, I will require sponsorship", "No, I am a U.S. citizen"],
+        ["Other", "No, I do not require sponsorship at this time"],
+        ["Yes, I will require sponsorship", "No, I do not require sponsorship at this time"],
+        [
+            "No, I do not require sponsorship",
+            "No, I will not require sponsorship now or in the future",
+        ],
+        ["Yes, I will require sponsorship", "Yes, I will require sponsorship for an H-1B"],
+        [
+            "Yes, I will require sponsorship",
+            "No, I do not require sponsorship to work in any country",
+        ],
+        ["Yes, I will require sponsorship", "No, I currently do not require sponsorship"],
+    ],
+)
+def test_a_sponsorship_statement_waits_for_him(
+    profile: Profile, master: MasterResume, options: list[str]
+) -> None:
+    result = deterministic_answer(
+        field(SPONSORSHIP_QUESTION, "radio", options), profile, master=master
+    )
+    assert isinstance(result, Unanswered), result
+
+
 AUTH_STATEMENTS = [
     "I am authorized to work in this country for any employer",
     "I am authorized to work in this country for my present employer only",

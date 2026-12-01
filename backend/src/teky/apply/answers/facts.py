@@ -12,7 +12,7 @@ from teky.apply.entries import (
     read_month,
 )
 from teky.apply.form import FormField
-from teky.apply.profile import Profile, ProfileEducation
+from teky.apply.profile import Profile, ProfileEducation, WorkAuthorization
 from teky.apply.sheet import (
     Documents,
     FileRef,
@@ -101,6 +101,8 @@ def _state(ctx: _Context, _: FormField) -> _Fact:
 
 def _sponsorship(ctx: _Context, field: FormField) -> _Fact:
     auth = ctx.profile.work_authorization
+    if field.is_choice and not {"yes", "no"} & {norm(o) for o in field.options}:
+        return _sponsorship_statement(auth, field)
     label = norm(field.label)
     now = _has(label, ("now", "currently", "today", "at this time"))
     future = _has(label, ("future", "later", "eventually"))
@@ -109,6 +111,37 @@ def _sponsorship(ctx: _Context, field: FormField) -> _Fact:
     if now and not future:
         return _Fact(auth.needs_sponsorship_now)
     return _Fact(auth.needs_sponsorship_now or auth.needs_sponsorship_future)
+
+
+# What "No, I do not require sponsorship to work in the country where this role is located"
+# adds to the sponsorship phrase. Anything else ("at this time", "for now") leaves it for him.
+_ROLE_WORDS = frozenset(
+    ["where", "role", "position", "job", "located", "based", "is", "the", "this", "country"]
+)
+
+
+def _denies_sponsorship(option: str) -> bool:
+    text = norm(option)
+    rest = _NO_SPONSORSHIP.sub(" ", text)
+    words = rest.split()
+    return (
+        rest != text
+        and "but" not in text.split()
+        and words[:1] == ["no"]
+        and set(words[1:]) <= (_PLAIN_WORDS - {"yes", "currently"}) | _ROLE_WORDS
+        # "in any country" claims more than the US-only profile says.
+        and all(words[i - 1] in ("this", "the") for i, w in enumerate(words) if w == "country")
+    )
+
+
+def _sponsorship_statement(auth: WorkAuthorization, field: FormField) -> _Fact:
+    # Only the "no" sentence is a profile fact, and only when no tense ever needs sponsorship.
+    options = [o for o in field.options if not is_placeholder(o)]
+    free = auth.authorized_us and not (auth.needs_sponsorship_now or auth.needs_sponsorship_future)
+    picks = [o for o in options if _denies_sponsorship(o)] if free else []
+    if len(picks) == 1 and not any(_names_status(o) for o in options):
+        return _Fact(picks[0])
+    return _Fact(None, missing="which sponsorship option fits is yours to pick")
 
 
 _AUTHORIZED_WORDS = ("authorized", "authorised", "eligible", "legally permitted", "right to work")
