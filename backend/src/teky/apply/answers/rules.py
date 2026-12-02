@@ -882,7 +882,11 @@ _BASED_WORDS = frozenset(
         "here",
     ]
 )
-_AWAY_WORDS = _BASED_WORDS | {"no", "not", "that"}
+_NOT_HERE = re.compile(
+    r"(?:i m |i am |i )?(?:currently )?(?:not|no longer|don t|do not)(?: currently)? "
+    r"(?:based|located|living|live)(?: here|(?: in| near) (?:this|the)(?: listed)? "
+    r"(?:location|area|city))"
+)
 # What may follow "but": only that he'd move, nothing like sponsorship or a visa.
 _WILLING_WORDS = frozenset(
     [
@@ -903,6 +907,32 @@ _WILLING_WORDS = frozenset(
         "role",
     ]
 )
+# What may follow "and" after the Yes: where he is and the office, nothing else.
+_ONSITE_CLAUSE_WORDS = _WILLING_WORDS | frozenset(
+    [
+        "able",
+        "to",
+        "work",
+        "from",
+        "in",
+        "person",
+        "office",
+        "days",
+        "per",
+        "a",
+        "week",
+        "the",
+        "this",
+        "role",
+        "location",
+        "onsite",
+        "on",
+        "site",
+        "commute",
+        "commuting",
+        "hybrid",
+    ]
+)
 _LIMITING_WORDS = ("but", "only", "however", "except")
 _MORE_CLAIMS = ("relocat", "sponsor", "visa")
 
@@ -915,7 +945,11 @@ def _says_only_here(option: str) -> bool:
     if not set(first.split()) <= _BASED_WORDS:
         return False
     # "...and authorized to work without sponsorship" would claim more than place and office.
-    return all(_has(part, _ONSITE_WORDS) for part in more)
+    return all(
+        _has(part, _ONSITE_WORDS)
+        and all(w.isdigit() or w in _ONSITE_CLAUSE_WORDS for w in part.split())
+        for part in more
+    )
 
 
 def _here_option(options: list[str]) -> str | None:
@@ -923,6 +957,12 @@ def _here_option(options: list[str]) -> str | None:
     if len(found) != 1 or not _says_only_here(found[0]):
         return None
     return found[0]
+
+
+def _says_not_here(before: str) -> bool:
+    # A bare "No, but open to relocating" says nothing about where he is, which is fine.
+    rest = " ".join(before.split()[1:])
+    return not rest or _NOT_HERE.fullmatch(rest) is not None
 
 
 def _away_option(options: list[str]) -> str | None:
@@ -934,7 +974,7 @@ def _away_option(options: list[str]) -> str | None:
             text.split()[:1] == ["no"]
             and "relocat" in text
             and but
-            and set(before.split()) <= _AWAY_WORDS
+            and _says_not_here(before)
             and set(after.split()) <= _WILLING_WORDS
             and not _refuses(after)
         ):

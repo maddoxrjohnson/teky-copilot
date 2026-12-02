@@ -3859,6 +3859,52 @@ def test_based_in_job_location_wont_pick_a_relocate_line_that_claims_more(
     assert NOT_OURS in result.reason
 
 
+def test_based_in_job_location_wont_pick_an_away_line_that_says_he_is_here(
+    profile: Profile,
+) -> None:
+    lives = onsite_yes(with_city(profile, "Columbus", "OH")).model_copy(
+        update={"willing_to_relocate": True}
+    )
+    options = [HERE, "No, I am in the area but willing to relocate", REMOTE_ONLY]
+    f = field(HARVEY_LABEL, "radio", options)
+    result = based_in_job_location_answer(f, lives, based_in_job("Austin, TX"))
+    assert isinstance(result, Unanswered)
+    assert NOT_OURS in result.reason
+
+
+def test_based_in_job_location_picks_an_away_line_that_says_he_no_longer_lives_here(
+    profile: Profile,
+) -> None:
+    lives = onsite_yes(with_city(profile, "Columbus", "OH")).model_copy(
+        update={"willing_to_relocate": True}
+    )
+    away = "No, I\u2019m no longer based here but willing to relocate"
+    f = field(HARVEY_LABEL, "radio", [HERE, away, REMOTE_ONLY])
+    result = based_in_job_location_answer(f, lives, based_in_job("Austin, TX"))
+    assert isinstance(result, Answer)
+    assert result.value == away
+
+
+@pytest.mark.parametrize(
+    "here",
+    [
+        "Yes, I\u2019m based here and a US citizen able to work in the office",
+        "Yes, I\u2019m based here and need accommodations in the office",
+        "Yes, I\u2019m based here and require sponsorship",
+    ],
+)
+def test_based_in_job_location_wont_pick_a_here_line_that_claims_more(
+    profile: Profile, here: str
+) -> None:
+    lives = onsite_yes(with_city(profile, "Columbus", "OH")).model_copy(
+        update={"willing_to_relocate": True}
+    )
+    f = field(HARVEY_LABEL, "radio", [here, RELOCATE])
+    result = based_in_job_location_answer(f, lives, based_in_job("Columbus, OH"))
+    assert isinstance(result, Unanswered)
+    assert NOT_OURS in result.reason
+
+
 @pytest.mark.parametrize(
     ("location", "expected"),
     [("Columbus, OH", "Yes"), ("Austin, TX", "No, but open to relocating")],
