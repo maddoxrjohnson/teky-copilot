@@ -1,2 +1,5 @@
 allowBuilds:
   esbuild: true
+overrides:
+  # Reached only through eslint; the Windows batch-file command injection is fixed in 7.1.0.
+  cross-spawn@7: ^7.1.0
