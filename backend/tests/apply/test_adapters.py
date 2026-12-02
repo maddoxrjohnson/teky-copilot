@@ -350,6 +350,31 @@ async def test_greenhouse_attestation_dropdown_is_not_answered_with_skills(
 
 
 @pytest.mark.browser
+async def test_greenhouse_whatsapp_optin_combobox_capture(
+    page: Page, ats: MockATS, profile: Profile
+) -> None:
+    await page.goto(ats.capture_pages("greenhouse-whatsapp-optin-combobox")[0])
+    await page.add_script_tag(path=str(PAGES / "select.js"))
+    fields = await GenericAdapter(pace=no_pause, settle_ms=500).fields(page)
+    optin = next(f for f in fields if f.key == "#question_67930281")
+    assert optin.kind == "combobox"
+    assert optin.options == ["Yes", "No"]
+    saved = BankAnswer(
+        patterns=list(BY_ID["sms_opt_in"].patterns),
+        answer="No",
+        kind="choice",
+        question="sms_opt_in",
+    )
+    banked = profile.model_copy(update={"answer_bank": [saved]})
+    sheet = await map_answers(
+        [optin], banked, job=JobContext(title="Engineer", company="Acme", description="")
+    )
+    (answer,) = sheet.answers
+    assert answer.value == "No"
+    assert answer.source == "answer_bank"
+
+
+@pytest.mark.browser
 async def test_greenhouse_education_years_take_just_the_year(
     page: Page, ats: MockATS, profile: Profile, master: MasterResume, documents: Documents
 ) -> None:

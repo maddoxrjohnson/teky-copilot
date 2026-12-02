@@ -133,9 +133,9 @@ def _system_field_answer(field: FormField, bank: Sequence[BankAnswer], path: str
 
 
 def yes_no_pair(field: FormField) -> bool:
-    """A single pick between exactly Yes and No, as the form spells them."""
+    """A single pick between exactly Yes and No, as the form spells them, in any kind of pick."""
     return (
-        field.kind in {"radio", "select"}
+        field.kind in {"radio", "select", "combobox"}
         and len(field.options) == 2
         and all(equal_option(field.options, [name]) for name in ("Yes", "No"))
     )

@@ -13,7 +13,7 @@ from teky.apply.answers.questionnaire import (
 )
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import BankAnswer, Profile, SalaryRange
-from teky.apply.sheet import Answer, JobContext
+from teky.apply.sheet import Answer, JobContext, Unanswered
 from teky.llm.fake import FakeLLM
 
 
@@ -569,6 +569,39 @@ async def test_sms_opt_in_fills_his_saved_answer_past_carrier_disclosure(
     assert isinstance(result, Answer)
     assert result.value == value
     assert result.source == "answer_bank"
+
+
+# The real react-select shape: the scan sees a combobox, and the probe reads Yes and No from it.
+async def test_sms_opt_in_fills_a_saved_no_on_a_react_select_combobox(profile: Profile) -> None:
+    answered = with_answers(profile, saved("sms_opt_in", "No"))
+    whatsapp = FormField(
+        key="#question_1",
+        label="Do you opt-in to receive WhatsApp messages from Acme Recruiting?",
+        kind="combobox",
+        options=list(YES_NO),
+        help_text="Messages will only be sent regarding your candidacy with Acme.",
+    )
+    disclosure = field(SMS_WHATSAPP_DISCLOSURE, "combobox", list(YES_NO))
+    for f in (whatsapp, disclosure):
+        result = await mapped(answered, f, job_at("Acme"))
+        assert isinstance(result, Answer)
+        assert result.value == "No"
+        assert result.source == "answer_bank"
+
+
+@pytest.mark.parametrize("options", [[], ["Yes", "No", "Maybe"], ["Yes", "No, but email me"]])
+async def test_sms_opt_in_combobox_without_plain_yes_no_still_stops(
+    profile: Profile, options: list[str]
+) -> None:
+    result = await mapped(
+        with_answers(profile, saved("sms_opt_in", "No")),
+        field(
+            "Do you opt-in to receive WhatsApp messages from Acme Recruiting?", "combobox", options
+        ),
+        job_at("Acme"),
+    )
+    assert isinstance(result, Unanswered)
+    assert "can't answer" in result.reason
 
 
 # His yes covers updates about his applications, not texts about other topics.
