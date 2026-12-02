@@ -37,6 +37,8 @@ class Question:
     choice_only: bool = False
     # The label must pass this too, or nothing saved fills it.
     requires: Callable[[str], bool] | None = None
+    # Standard boilerplate sentences after the question are left out before matching it.
+    ignore_disclosures: bool = False
 
 
 SALARY = "salary_range"
@@ -109,6 +111,16 @@ _SMS_BLOCKED = (
     "third part",
     "marketing",
     "promot",
+    # Topics beyond updates on his applications; long patterns still score 90 with them added.
+    "role",
+    "job",
+    "position",
+    "opening",
+    "opportunit",
+    "alert",
+    "event",
+    "newsletter",
+    "survey",
     "no text",
     "no sms",
     "zero",
@@ -123,6 +135,35 @@ _SMS_BLOCKED = (
     "cant",
     "wouldnt",
 )
+
+
+# Whole sentences of the usual texting disclosure that forms append to an opt-in question; they
+# only describe what Yes and No mean. Matched on norm() text, so "and/or" reads "and or".
+_SMS_DISCLOSURES = tuple(
+    re.compile(p)
+    for p in (
+        r"message (?:and )?data rates may apply(?: and message frequency (?:may )?var(?:y|ies))?",
+        r"if you select no we will only communicate with you via email and or "
+        r"(?:tele)?phone calls?",
+        r"if you select yes and change your mind you can (?:always )?reply stop to opt out",
+        r"reply stop to (?:opt out|unsubscribe)(?: at any time)?",
+        r"reply help for help",
+    )
+)
+
+
+def _without_disclosures(label: str) -> str:
+    """The label minus recognised disclosure sentences that come after a question; any other
+    sentence stays, so what it says still counts."""
+    sentences = re.split(r"(?<=[?!])\s+|(?<=[a-z]{2}\.)\s+", label.strip())
+    kept = []
+    after_question = False
+    for sentence in sentences:
+        words = norm(sentence)
+        if not (after_question and any(d.fullmatch(words) for d in _SMS_DISCLOSURES)):
+            kept.append(sentence)
+        after_question = after_question or sentence.endswith("?")
+    return " ".join(kept)
 
 
 def sms_opt_in_label(label: str) -> bool:
@@ -377,11 +418,14 @@ QUESTIONS: tuple[Question, ...] = (
             "Would you like to opt in to text messages?",
             "Do you opt-in to receive WhatsApp messages?",
             "Do you opt-in to receive WhatsApp messages from this company?",
+            "Would you like to receive communications via SMS and/or WhatsApp to the number "
+            "provided on your application?",
         ),
         added=3,
         blocked=_SMS_BLOCKED,
         choice_only=True,
         requires=_plain_sms_label,
+        ignore_disclosures=True,
     ),
 )
 
@@ -431,6 +475,8 @@ def strict_score(label: str, patterns: Sequence[str], company: str | None) -> fl
 
 def question_score(label: str, question: Question, company: str | None) -> float:
     """strict_score against a question's patterns, zero when the label has a blocked word."""
+    if question.ignore_disclosures:
+        label = _without_disclosures(label)
     words = norm(label)
     if any(re.search(rf"\b{re.escape(b)}", words) for b in question.blocked):
         return 0

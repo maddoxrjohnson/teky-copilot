@@ -547,6 +547,101 @@ async def test_sms_opt_in_fills_a_saved_no_on_whatsapp(
     assert result.source == "answer_bank"
 
 
+# The real Greenhouse label: a plain opt-in question, then the carrier's standard disclosure.
+SMS_WHATSAPP_QUESTION = (
+    "Would you like to receive communications via SMS and/or WhatsApp to the number provided "
+    "on your application?"
+)
+SMS_WHATSAPP_DISCLOSURE = (
+    f"{SMS_WHATSAPP_QUESTION} Message & data rates may apply and message frequency may vary. "
+    "If you select no, we will only communicate with you via email and/or telephone calls. "
+    "If you select yes and change your mind, you can always reply STOP to opt out."
+)
+
+
+@pytest.mark.parametrize("kind", ["radio", "select"])
+@pytest.mark.parametrize("value", ["No", "Yes"])
+async def test_sms_opt_in_fills_his_saved_answer_past_carrier_disclosure(
+    profile: Profile, kind: FieldKind, value: str
+) -> None:
+    answered = with_answers(profile, saved("sms_opt_in", value))
+    result = await mapped(answered, field(SMS_WHATSAPP_DISCLOSURE, kind, list(YES_NO)))
+    assert isinstance(result, Answer)
+    assert result.value == value
+    assert result.source == "answer_bank"
+
+
+# His yes covers updates about his applications, not texts about other topics.
+@pytest.mark.parametrize(
+    "topic",
+    [
+        "about new roles",
+        "and job alerts",
+        "about other positions",
+        "about new jobs",
+        "about job openings",
+        "about events",
+        "about career opportunities",
+        "and our newsletter",
+    ],
+)
+async def test_sms_opt_in_saved_yes_stops_when_disclosure_question_adds_a_topic(
+    profile: Profile, topic: str
+) -> None:
+    label = SMS_WHATSAPP_DISCLOSURE.replace(
+        "receive communications via", f"receive communications {topic} via"
+    )
+    assert label != SMS_WHATSAPP_DISCLOSURE
+    sheet = await map_answers(
+        [field(label, "select", list(YES_NO))],
+        with_answers(profile, saved("sms_opt_in", "Yes")),
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert len(sheet.unanswered) == 1
+    assert "can't answer" in sheet.unanswered[0].reason
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        f"{SMS_WHATSAPP_DISCLOSURE} We may also share your number with our partners.",
+        f"{SMS_WHATSAPP_DISCLOSURE} Is this a mobile phone number?",
+        "Would you like to stop receiving SMS and/or WhatsApp updates? "
+        "Message & data rates may apply.",
+        # A disclosure before the question doesn't count; only what follows one.
+        "Reply STOP to opt out. Can we text you about your application?",
+    ],
+)
+async def test_sms_opt_in_disclosure_with_extra_sentence_still_stops(
+    profile: Profile, label: str
+) -> None:
+    sheet = await map_answers(
+        [field(label, "radio", list(YES_NO))],
+        with_answers(profile, saved("sms_opt_in", "No")),
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert len(sheet.unanswered) == 1
+    assert "can't answer" in sheet.unanswered[0].reason
+
+
+async def test_sms_opt_in_disclosure_without_saved_answer_asks_under_your_answers(
+    profile: Profile,
+) -> None:
+    sheet = await map_answers(
+        [field(SMS_WHATSAPP_DISCLOSURE, "select", list(YES_NO))],
+        with_answers(profile),
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert len(sheet.unanswered) == 1
+    assert "Your answers" in sheet.unanswered[0].reason
+
+
 @pytest.mark.parametrize(
     "label",
     [
