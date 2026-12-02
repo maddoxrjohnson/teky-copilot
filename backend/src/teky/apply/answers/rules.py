@@ -2,6 +2,7 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date
+from typing import NamedTuple
 
 from teky.apply.answers.bank import bank_answer
 from teky.apply.answers.eeo import _eeo_answer
@@ -845,21 +846,122 @@ def _where_he_is_based_asked(label: str, original: str) -> str | None:
     return None
 
 
-def _plain_yes_no(field: FormField) -> tuple[str, str] | None:
+def office_town(location: str | None) -> tuple[str, str | None, str | None] | None:
+    """one_city, plus a bare "New York", which here means the city: a posting that gives only
+    that for an office question almost always means Manhattan."""
+    if location and norm(location) == "new york":
+        return "new york", "new york", "us"
+    return one_city(location)
+
+
+class _BasedChoices(NamedTuple):
+    here: str | None
+    away: str | None
+    # Only a Yes/No pair needs no saved onsite answer when the label never mentions the office.
+    plain: bool
+
+
+# Words that say only where he is: anything else in the clause is a further claim.
+_BASED_WORDS = frozenset(
+    [
+        "i",
+        "m",
+        "am",
+        "currently",
+        "based",
+        "located",
+        "living",
+        "in",
+        "near",
+        "this",
+        "the",
+        "listed",
+        "location",
+        "area",
+        "city",
+        "here",
+    ]
+)
+_AWAY_WORDS = _BASED_WORDS | {"no", "not", "that"}
+# What may follow "but": only that he'd move, nothing like sponsorship or a visa.
+_WILLING_WORDS = frozenset(
+    [
+        "i",
+        "m",
+        "am",
+        "would",
+        "be",
+        "willing",
+        "open",
+        "happy",
+        "to",
+        "relocate",
+        "relocating",
+        "for",
+        "this",
+        "the",
+        "role",
+    ]
+)
+_LIMITING_WORDS = ("but", "only", "however", "except")
+_MORE_CLAIMS = ("relocat", "sponsor", "visa")
+
+
+def _says_only_here(option: str) -> bool:
+    rest = norm(option).removeprefix("yes").strip()
+    if _refuses(rest) or _has(rest, _LIMITING_WORDS) or any(w in rest for w in _MORE_CLAIMS):
+        return False
+    first, *more = rest.split(" and ")
+    if not set(first.split()) <= _BASED_WORDS:
+        return False
+    # "...and authorized to work without sponsorship" would claim more than place and office.
+    return all(_has(part, _ONSITE_WORDS) for part in more)
+
+
+def _here_option(options: list[str]) -> str | None:
+    found = [o for o in options if norm(o).split()[:1] == ["yes"]]
+    if len(found) != 1 or not _says_only_here(found[0]):
+        return None
+    return found[0]
+
+
+def _away_option(options: list[str]) -> str | None:
+    found = []
+    for option in options:
+        text = norm(option)
+        before, but, after = text.partition(" but ")
+        if (
+            text.split()[:1] == ["no"]
+            and "relocat" in text
+            and but
+            and set(before.split()) <= _AWAY_WORDS
+            and set(after.split()) <= _WILLING_WORDS
+            and not _refuses(after)
+        ):
+            found.append(option)
+    return found[0] if len(found) == 1 else None
+
+
+def _based_choices(field: FormField) -> _BasedChoices | None:
+    if not field.is_choice:
+        return None
     yes = next((o for o in field.options if norm(o) == "yes"), None)
     no = next((o for o in field.options if norm(o) == "no"), None)
-    return (yes, no) if field.is_choice and len(field.options) == 2 and yes and no else None
+    if len(field.options) == 2 and yes and no:
+        return _BasedChoices(yes, no, True)
+    here, away = _here_option(field.options), _away_option(field.options)
+    return _BasedChoices(here, away, False) if here or away else None
 
 
 def _why_not_compared(field: FormField, profile: Profile, job: JobContext | None) -> str | None:
     company = job.company if job else None
     if "onsite" in profile.ask_each_time or asked_each_time(field.label, profile, company):
         return "you asked to answer this yourself each time"
-    if _plain_yes_no(field) is None:
-        return "its choices aren't a plain Yes or No"
+    if _based_choices(field) is None:
+        return "its choices aren't Yes/No or a based-here / willing-to-relocate pair"
     if us_state(profile.address.state) is None or norm(profile.address.country) not in _US_NAMES:
         return "your profile has no US state to compare the job's with"
-    if job is None or one_city(job.location) is None:
+    if job is None or office_town(job.location) is None:
         return _TOO_BROAD
     return None
 
@@ -875,8 +977,8 @@ def based_in_job_location_answer(
     if rest is None:
         return None
     unknown = _why_not_compared(field, profile, job)
-    place = one_city(job.location) if job else None
-    options = _plain_yes_no(field)
+    place = office_town(job.location) if job else None
+    options = _based_choices(field)
     my_state = us_state(profile.address.state)
     if unknown or job is None or place is None or options is None or my_state is None:
         return Unanswered(field_key=field.key, reason=unknown or _TOO_BROAD)
@@ -899,21 +1001,33 @@ def based_in_job_location_answer(
             field_key=field.key, reason="it asks more than whether he's based in that town"
         )
     in_person = _has(label.replace("office location", " "), _ONSITE_WORDS)
-    if local and in_person and saved_answer(profile, "onsite") != "Yes":
-        return Unanswered(
-            field_key=field.key,
-            reason="whether you can be in the office those days is yours to answer",
-        )
-    value = options[0] if local else options[1]
+    value = options.here if local else options.away
+    # A sentence choice like "...able to work from the office" claims attendance itself.
+    needs_onsite = local and (in_person or not options.plain)
+    onsite = saved_answer(profile, "onsite")
+    stop = None
+    if needs_onsite and onsite != "Yes":
+        stop = "whether you can be in the office those days is yours to answer"
+    elif value is None:
+        stop = "none of its choices says only what the profile does"
+    elif not local and not options.plain and not profile.willing_to_relocate:
+        stop = "you haven't said you'd relocate, and the other choices aren't yours to pick"
+    elif not local and in_person and onsite == "No":
+        # Offering to move for an office he said he can't come in to would read as a yes.
+        stop = "you said you can't work from the office, so moving for it is yours to answer"
+    if stop or value is None:
+        return Unanswered(field_key=field.key, reason=stop or _TOO_BROAD)
+    rationale = (
+        f"job location {job.location!r} vs his city {profile.address.city}, {profile.address.state}"
+    )
+    if not local and not options.plain:
+        rationale += "; willing_to_relocate in the profile"
     return Answer(
         field_key=field.key,
         value=[value] if field.kind == "checkbox" else value,
         source="profile",
         confidence=DETERMINISTIC_CONFIDENCE,
-        rationale=(
-            f"job location {job.location!r} vs his city "
-            f"{profile.address.city}, {profile.address.state}"
-        ),
+        rationale=rationale,
     )
 
 

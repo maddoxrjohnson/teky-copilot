@@ -3,6 +3,7 @@ import time
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -21,7 +22,12 @@ from teky.apply.answers.agreements import terms_box_answer
 from teky.apply.answers.experience import experience_months
 from teky.apply.answers.llm import NEEDS_HUMAN
 from teky.apply.answers.questionnaire import BY_ID
-from teky.apply.answers.rules import asks_county, based_in_job_location_answer, travel_answer
+from teky.apply.answers.rules import (
+    asks_county,
+    based_in_job_location_answer,
+    office_town,
+    travel_answer,
+)
 from teky.apply.answers.source import asks_source, own_site_choice
 from teky.apply.entries import major_aliases
 from teky.apply.form import FieldKind, FormField
@@ -3387,6 +3393,7 @@ def based_in_job(location: str | None) -> JobContext:
         ("San Francisco", "No"),
         ("Cleveland, Texas", "No"),
         ("London, United Kingdom", "No"),
+        ("New York", "No"),
     ],
 )
 async def test_based_in_job_location_answers_from_a_specific_city(
@@ -3411,7 +3418,6 @@ async def test_based_in_job_location_answers_from_a_specific_city(
         ("Remote - Columbus, OH", False, True),
         ("United States", False, True),
         ("Ohio", False, True),
-        ("New York", False, True),
         ("San Francisco, CA; New York, NY", False, True),
         ("San Francisco, CA, New York, NY", False, True),
         ("Columbus, OH", False, False),
@@ -3485,6 +3491,25 @@ def test_one_city_reads_a_single_place(
     location: str, expected: tuple[str, str | None, str | None]
 ) -> None:
     assert one_city(location) == expected
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("New York", ("new york", "new york", "us")),
+        ("new york", ("new york", "new york", "us")),
+        ("New York, NY", ("new york", "new york", "us")),
+        ("Columbus, OH", ("columbus", "ohio", "us")),
+        ("Washington", None),
+        ("New York, USA", None),
+        ("San Francisco, CA; New York, NY", None),
+        (None, None),
+    ],
+)
+def test_office_town_reads_bare_new_york_as_the_city(
+    location: str | None, expected: tuple[str, str | None, str | None] | None
+) -> None:
+    assert office_town(location) == expected
 
 
 def with_city(profile: Profile, city: str, state: str) -> Profile:
@@ -3652,14 +3677,203 @@ def test_based_in_job_location_checks_only_the_place_of_a_joined_question(
         assert result.value == expected
 
 
-@pytest.mark.parametrize(
-    ("kind", "options"),
-    [("radio", ["Yes", "No", "No, but open to relocating"]), ("text", None)],
+HERE = "Yes, I\u2019m based in this location and able to work from the office 3 days per week"
+RELOCATE = "No, I\u2019m not based in this location but willing to relocate"
+REMOTE_ONLY = "No, I\u2019m only able to work remotely"
+OTHER = "Other (optional context)"
+HARVEY_LABEL = (
+    "This role is tied to the office location listed in the job posting. Team members are "
+    "expected to work from the office 3 days per week as part of Harvey\u2019s hybrid work model. "
+    "Are you currently based in the listed location and able to work in person 3 days per week?"
 )
-def test_based_in_job_location_says_why_it_left_odd_choices(
-    profile: Profile, kind: FieldKind, options: list[str] | None
+HARVEY_OPTIONS = [HERE, RELOCATE, REMOTE_ONLY, OTHER]
+
+
+async def test_based_in_job_location_picks_relocate_line_from_sentence_choices(
+    profile: Profile, master: MasterResume
 ) -> None:
-    f = field(HYBRID_LABEL, kind, options)
+    llm = FakeLLM()
+    f = field(HARVEY_LABEL, "radio", HARVEY_OPTIONS)
+    sheet = await map_answers(
+        [f], onsite_yes(profile), master=master, job=based_in_job("New York"), llm=llm
+    )
+    assert llm.calls == []
+    [answer] = sheet.answers
+    assert (answer.value, answer.source) == (RELOCATE, "profile")
+    assert "willing_to_relocate" in answer.rationale
+
+
+class Seat(NamedTuple):
+    city: str
+    state: str
+    onsite: bool
+    relocates: bool
+    location: str
+    options: list[str]
+    expected: str | None
+    # Part of the stop reason, so a stop for the wrong reason fails.
+    reason: str = ""
+    label: str = HARVEY_LABEL
+
+
+NEEDS_HELP = "No, I\u2019m not based here but I would need relocation assistance"
+AND_MORE = "Yes, I\u2019m based here and authorized to work without sponsorship"
+NOT_ONLY = "its choices aren't"
+NOT_OURS = "none of its choices"
+
+
+@pytest.mark.parametrize(
+    "seat",
+    [
+        Seat("New York", "NY", True, True, "New York", HARVEY_OPTIONS, HERE),
+        Seat("New York", "NY", False, True, "New York", HARVEY_OPTIONS, None, "in the office"),
+        Seat("Columbus", "OH", True, False, "Austin, TX", HARVEY_OPTIONS, None, "relocate"),
+        Seat("Jersey City", "NJ", True, True, "New York", HARVEY_OPTIONS, None, "may or may not"),
+        Seat(
+            "Columbus", "OH", True, True, "Austin, TX", [HERE, REMOTE_ONLY, OTHER], None, NOT_OURS
+        ),
+        Seat(
+            "Columbus",
+            "OH",
+            True,
+            True,
+            "Austin, TX",
+            [HERE, "Yes, in the office", OTHER],
+            None,
+            NOT_ONLY,
+        ),
+        Seat("Columbus", "OH", True, True, "Columbus, OH", [HERE, RELOCATE, REMOTE_ONLY], HERE),
+        Seat("Columbus", "OH", True, True, "Austin, TX", [HERE, RELOCATE, REMOTE_ONLY], RELOCATE),
+        Seat("Columbus", "OH", True, True, "Austin, TX", [HERE, NEEDS_HELP, OTHER], None, NOT_OURS),
+        Seat("Columbus", "OH", True, True, "Columbus, OH", [AND_MORE, RELOCATE], None, NOT_OURS),
+        Seat("Columbus", "OH", True, True, "Austin, TX", [REMOTE_ONLY, OTHER], None, NOT_ONLY),
+        # A "but", a limit or an extra claim after the Yes says more than that he's based there.
+        Seat(
+            "Columbus",
+            "OH",
+            True,
+            True,
+            "Columbus, OH",
+            [
+                "Yes, I\u2019m based in this location but unable to work from the office 3 days "
+                "per week",
+                RELOCATE,
+                REMOTE_ONLY,
+            ],
+            None,
+            NOT_OURS,
+        ),
+        Seat(
+            "Columbus",
+            "OH",
+            True,
+            True,
+            "Columbus, OH",
+            ["Yes, but only 1-2 days per week", "No"],
+            None,
+            NOT_ONLY,
+        ),
+        Seat(
+            "Columbus",
+            "OH",
+            True,
+            True,
+            "Columbus, OH",
+            ["Yes, I\u2019m based here; I will need visa sponsorship", "No"],
+            None,
+            NOT_ONLY,
+        ),
+        Seat(
+            "Columbus",
+            "OH",
+            True,
+            False,
+            "Columbus, OH",
+            ["Yes, I\u2019m willing to relocate", "No"],
+            None,
+            NOT_ONLY,
+        ),
+        # Whatever comes before the "but" is a claim too.
+        Seat(
+            "Columbus",
+            "OH",
+            True,
+            True,
+            "Austin, TX",
+            ["Yes", "No, I live outside the US but am willing to relocate", "Other"],
+            None,
+            NOT_OURS,
+            "Are you based in the listed location?",
+        ),
+        Seat("Columbus", "OH", True, False, "Austin, TX", ["Yes", "No", "Other"], None, NOT_OURS),
+    ],
+)
+def test_based_in_job_location_sentence_choices_stop_or_say_here(
+    profile: Profile, seat: Seat
+) -> None:
+    lives = with_city(profile, seat.city, seat.state).model_copy(
+        update={"willing_to_relocate": seat.relocates}
+    )
+    if seat.onsite:
+        lives = onsite_yes(lives)
+    f = field(seat.label, "radio", seat.options)
+    result = based_in_job_location_answer(f, lives, based_in_job(seat.location))
+    if seat.expected is None:
+        assert isinstance(result, Unanswered)
+        assert seat.reason in result.reason
+    else:
+        assert isinstance(result, Answer)
+        assert result.value == seat.expected
+
+
+def test_based_in_job_location_wont_offer_a_move_for_an_office_he_said_no_to(
+    profile: Profile,
+) -> None:
+    saved = BankAnswer(
+        patterns=list(BY_ID["onsite"].patterns), answer="No", kind="choice", question="onsite"
+    )
+    lives = with_bank(with_city(profile, "Austin", "TX"), saved)
+    f = field(HARVEY_LABEL, "radio", HARVEY_OPTIONS)
+    result = based_in_job_location_answer(f, lives, based_in_job("New York"))
+    assert isinstance(result, Unanswered)
+    assert "office" in result.reason
+
+
+def test_based_in_job_location_wont_pick_a_relocate_line_that_claims_more(
+    profile: Profile,
+) -> None:
+    saved = BankAnswer(
+        patterns=list(BY_ID["onsite"].patterns), answer="No", kind="choice", question="onsite"
+    )
+    lives = with_bank(with_city(profile, "Austin", "TX"), saved).model_copy(
+        update={"willing_to_relocate": True}
+    )
+    options = [
+        "Yes",
+        "No, I\u2019m not based here but willing to relocate and require visa sponsorship",
+        "Other",
+    ]
+    f = field("Are you based in the listed location?", "radio", options)
+    result = based_in_job_location_answer(f, lives, based_in_job("New York"))
+    assert isinstance(result, Unanswered)
+    assert NOT_OURS in result.reason
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [("Columbus, OH", "Yes"), ("Austin, TX", "No, but open to relocating")],
+)
+def test_based_in_job_location_reads_a_plain_yes_with_a_relocating_no(
+    profile: Profile, location: str, expected: str
+) -> None:
+    f = field(HYBRID_LABEL, "radio", ["Yes", "No", "No, but open to relocating"])
+    result = based_in_job_location_answer(f, onsite_yes(profile), based_in_job(location))
+    assert isinstance(result, Answer)
+    assert result.value == expected
+
+
+def test_based_in_job_location_says_why_it_left_a_text_field(profile: Profile) -> None:
+    f = field(HYBRID_LABEL, "text", None)
     result = based_in_job_location_answer(f, onsite_yes(profile), based_in_job("Columbus, OH"))
     assert isinstance(result, Unanswered)
     assert "too broad" not in result.reason
