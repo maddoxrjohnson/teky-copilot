@@ -98,8 +98,9 @@ class Preferences(Schema):
     # Fill the essay answers the model drafts and leave them flagged in review, rather than
     # stopping the application on them. Factual answers still stop below the bar.
     fill_essay_drafts: bool = False
-    # Tick plain accept-the-terms and privacy-policy boxes; SMS, recording, background-check,
-    # arbitration, authorization, liability-release and certification boxes still stop.
+    # Tick plain accept-the-terms and privacy-policy boxes and agree to plain "the information
+    # is true" warranties; SMS, recording, background-check, arbitration, authorization,
+    # liability-release and other certification boxes still stop.
     tick_terms_boxes: bool = False
 
     @field_validator("timezone")

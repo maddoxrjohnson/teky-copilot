@@ -18,7 +18,7 @@ from teky.apply.answers import (
     relocation_option_answer,
     source_answer,
 )
-from teky.apply.answers.agreements import terms_box_answer
+from teky.apply.answers.agreements import accuracy_warranty_answer, terms_box_answer
 from teky.apply.answers.experience import experience_months
 from teky.apply.answers.llm import NEEDS_HUMAN
 from teky.apply.answers.questionnaire import BY_ID
@@ -34,6 +34,7 @@ from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import EEO, BankAnswer, Clearance, Profile, SalaryRange, WorkPeriod
 from teky.apply.sheet import (
     Answer,
+    AnswerSheet,
     Documents,
     FileRef,
     JobContext,
@@ -4420,3 +4421,141 @@ async def test_saved_answer_beats_terms_box(
     )
     assert sheet.answers == []
     assert "answer this yourself" in sheet.unanswered[0].reason
+
+
+WARRANTY = (
+    "By submitting my application, I represent and warrant, under penalty of law, that all "
+    "information provided in this application (and in any follow-up information requests "
+    "throughout my engagement with Northwind) is true, complete, and accurate and does not "
+    "misrepresent or omit any material facts. I understand that using AI to fabricate or "
+    "misrepresent my identity, work experience, skills, or qualifications will result in "
+    "immediate disqualification from consideration.*"
+)
+AGREE_OPTIONS = ["Select...", "I Agree", "I Disagree"]
+
+
+def warranty_field(
+    label: str = WARRANTY,
+    kind: FieldKind = "combobox",
+    options: list[str] | None = None,
+    help_text: str | None = None,
+) -> FormField:
+    return FormField(
+        key="#warranty",
+        label=label,
+        kind=kind,
+        options=AGREE_OPTIONS if options is None else options,
+        required=True,
+        help_text=help_text,
+    )
+
+
+async def warranty_sheet(
+    f: FormField, profile: Profile, master: MasterResume, switch: bool
+) -> tuple[AnswerSheet, FakeLLM]:
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers(
+        [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=switch
+    )
+    return sheet, llm
+
+
+@pytest.mark.parametrize(
+    ("f", "value"),
+    [
+        (warranty_field(), "I Agree"),
+        (
+            warranty_field(
+                "I certify that the information I have provided in this application is true "
+                "and accurate.",
+                "radio",
+                ["Yes, I agree", "No, I disagree"],
+            ),
+            "Yes, I agree",
+        ),
+        (
+            warranty_field(
+                "By submitting this application, I represent and warrant that all information "
+                "provided is true, complete and accurate.",
+                "select",
+                ["I Agree"],
+            ),
+            "I Agree",
+        ),
+    ],
+    ids=["karat-wording", "radio-certify", "lone-agree-option"],
+)
+async def test_accuracy_warranty_is_agreed(
+    profile: Profile, master: MasterResume, f: FormField, value: str
+) -> None:
+    assert terms_box_answer(f, "Northwind") is None
+    sheet, llm = await warranty_sheet(f, profile, master, switch=True)
+    assert [(a.value, a.source) for a in sheet.answers] == [(value, "default")]
+    assert llm.calls == []
+
+
+async def test_accuracy_warranty_stops_when_switch_off(
+    profile: Profile, master: MasterResume
+) -> None:
+    f = warranty_field()
+    sheet, _ = await warranty_sheet(f, profile, master, switch=False)
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
+
+
+@pytest.mark.parametrize(
+    "f",
+    [
+        warranty_field(
+            "I represent and warrant that I am at least 18 and that all information is true"
+        ),
+        warranty_field("I certify I did not use AI to write my answers"),
+        warranty_field(
+            "I represent and warrant that all information provided is true and that I am "
+            "authorized to work in the US"
+        ),
+        warranty_field(
+            "I represent that all information provided is accurate and I authorize Northwind "
+            "to verify it with my former employers"
+        ),
+        warranty_field(
+            WARRANTY.replace(
+                "will result in immediate disqualification",
+                "I have not used AI and meet all requirements",
+            )
+        ),
+        warranty_field(
+            "I represent and warrant, under penalty of perjury, that all information provided "
+            "is true"
+        ),
+        warranty_field(help_text="I consent to a background check."),
+        warranty_field(options=["Select...", "Yes", "No"]),
+        warranty_field(WARRANTY.replace("Northwind", "Acme")),
+        warranty_field(
+            "I consent to the release of all information provided, which is true and accurate"
+        ),
+        warranty_field(
+            "I represent and warrant that all information is true. I understand that using AI "
+            "will result in immediate disqualification."
+        ),
+        warranty_field(
+            "I represent and warrant that all information is true. I understand that use of AI "
+            "in this application will result in disqualification."
+        ),
+        warranty_field(
+            "I represent and warrant that all information is true. I understand that any use "
+            "of AI will result in disqualification."
+        ),
+    ],
+    ids=range(13),
+)
+async def test_accuracy_warranty_stops_on_other_claims(
+    profile: Profile, master: MasterResume, f: FormField
+) -> None:
+    assert accuracy_warranty_answer(f, "Northwind") is None
+    sheet, _ = await warranty_sheet(f, profile, master, switch=True)
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key

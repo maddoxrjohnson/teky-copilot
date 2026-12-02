@@ -33,7 +33,7 @@ describe("TermsBoxesCard", () => {
     serve();
     const { user } = renderWithProviders(<TermsBoxesCard />);
     const box = await screen.findByRole("checkbox", {
-      name: "Tick plain terms and privacy-policy boxes for me",
+      name: "Tick plain terms and privacy-policy boxes, and agree that my application is true",
     });
     expect(box).not.toBeChecked();
     expect(screen.getByText(/Teky stops on each terms box/)).toBeVisible();
@@ -52,7 +52,7 @@ describe("TermsBoxesCard", () => {
     const puts = serve({ preferences: makePreferences({ tick_terms_boxes: true }) });
     const { user } = renderWithProviders(<TermsBoxesCard />);
     const box = await screen.findByRole("checkbox", {
-      name: "Tick plain terms and privacy-policy boxes for me",
+      name: "Tick plain terms and privacy-policy boxes, and agree that my application is true",
     });
     await waitFor(() => expect(box).toBeChecked());
 
@@ -67,7 +67,7 @@ describe("TermsBoxesCard", () => {
     server.use(mockApi.put("/api/preferences", () => apiError(500, "internal_error", "disk full")));
     const { user } = renderWithProviders(<TermsBoxesCard />);
     const box = await screen.findByRole("checkbox", {
-      name: "Tick plain terms and privacy-policy boxes for me",
+      name: "Tick plain terms and privacy-policy boxes, and agree that my application is true",
     });
 
     await user.click(box);

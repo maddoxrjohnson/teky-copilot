@@ -233,3 +233,68 @@ def terms_box_answer(field: FormField, company: str | None) -> Answer | None:
             "Teky tick these"
         ),
     )
+
+
+_AGREE_OPTIONS = frozenset(("i agree", "agree", "yes i agree"))
+_DISAGREE_OPTIONS = frozenset(
+    ("i disagree", "disagree", "no i disagree", "i do not agree", "no i do not agree")
+)
+_TRUTH = r"(?:true|complete|accurate|correct)"
+# The whole label must be this: that the information in the application is true. Anything
+# else (age, authorization, "I did not use AI", a release) is a claim or consent of his own.
+_ACCURACY_WARRANTY = re.compile(
+    r"(?:by submitting (?:this|my|an) application )?"
+    r"i (?:hereby )?(?:represent and warrant|represent|warrant|certify|attest|declare|confirm)"
+    r"(?: under penalty of law)?(?: that)?"
+    r" (?:all )?(?:the )?information"
+    r"(?: (?:i have provided|i provided|provided|submitted|contained))?"
+    r"(?: by me)?"
+    r"(?: (?:in|on|with) (?:this|my) application(?: form)?)?"
+    r"(?: and in any follow up (?:information )?requests"
+    r"(?: throughout my engagement with (?P<co>[a-z0-9 ]+?))?)?"
+    rf" (?:is|are) {_TRUTH}(?: (?:and )?{_TRUTH}){{0,3}}"
+    r"(?: to the best of my knowledge)?"
+    r"(?: and does not (?:misrepresent|omit)(?: or (?:misrepresent|omit))? any material facts?)?"
+    r"(?: i (?:understand|acknowledge) that (?P<cons>[a-z0-9 ]+?) (?:will|may) "
+    r"(?:result in|lead to) (?:my )?(?:immediate )?disqualification(?: from consideration)?)?"
+)
+_MISREPRESENT = r"(?:fabricat(?:e|ing)|misrepresent(?:ing)?|omit(?:ting)?)"
+_FACT = r"(?:identity|work experience|experience|skills|education|qualifications|information)"
+# A consequence clause may only name misrepresenting; "using AI will disqualify you" alone
+# commits him to more than the information being true.
+_CONSEQUENCE = re.compile(
+    r"(?:(?:any )?(?:using|use of) ai to |providing (?:false|misleading)"
+    r"(?: or (?:false|misleading))? |)"
+    rf"{_MISREPRESENT}(?: or {_MISREPRESENT})?"
+    rf"(?: (?:my|any|the) {_FACT}(?:(?: or| and)? {_FACT})*)?"
+)
+
+
+def accuracy_warranty_answer(field: FormField, company: str | None) -> Answer | None:
+    """Agreeing to a warranty that the application's information is true, nothing more."""
+    if norm(field.help_text or "") or field.kind not in ("select", "combobox", "radio"):
+        return None
+    real = [o for o in field.options if not is_placeholder(o)]
+    agreeing = [o for o in real if norm(o) in _AGREE_OPTIONS]
+    if len(agreeing) != 1 or any(
+        o is not agreeing[0] and norm(o) not in _DISAGREE_OPTIONS for o in real
+    ):
+        return None
+    match = _ACCURACY_WARRANTY.fullmatch(norm(field.label))
+    if not match:
+        return None
+    own = (set(norm(company).split()) | _COMPANY_SUFFIXES) if company else set()
+    if not all(w in own for w in (match.group("co") or "").split()):
+        return None
+    if match.group("cons") is not None and not _CONSEQUENCE.fullmatch(match.group("cons")):
+        return None
+    return Answer(
+        field_key=field.key,
+        value=agreeing[0],
+        source="default",
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale=(
+            "an accuracy warranty that this application's information is true; your Settings "
+            "let Teky answer these"
+        ),
+    )
