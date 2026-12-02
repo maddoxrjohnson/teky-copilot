@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+import structlog
 import structlog.testing
 from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
@@ -389,6 +390,9 @@ async def test_lapsed_access_is_recorded_once_and_stops_further_calls(
     )
 
     with structlog.testing.capture_logs() as logs:
+        # An earlier test may have cached the module's logger and then reconfigured logging,
+        # leaving it on a processor list capture_logs no longer sees.
+        monkeypatch.setattr("teky.ingest.service.log", structlog.get_logger())
         async with open_gmail(committed, keyed) as gmail:
             # Swallowed, the way ingest carries on past one message it couldn't fetch.
             with pytest.raises(GmailAccessLapsed):
