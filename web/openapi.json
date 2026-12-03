@@ -6732,6 +6732,13 @@
             "type": "boolean",
             "title": "Exact Name",
             "default": false
+          },
+          "only_among": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Only Among"
           }
         },
         "additionalProperties": false,
@@ -6743,7 +6750,8 @@
           "confidence",
           "rationale",
           "aliases",
-          "exact_name"
+          "exact_name",
+          "only_among"
         ],
         "title": "Answer"
       },

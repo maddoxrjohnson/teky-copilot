@@ -1602,6 +1602,8 @@ export interface components {
        * @default false
        */
       exact_name: boolean;
+      /** Only Among */
+      only_among: string[];
     };
     /** AnswerEdit */
     AnswerEdit: {

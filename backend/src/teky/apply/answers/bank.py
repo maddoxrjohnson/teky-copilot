@@ -7,6 +7,7 @@ from teky.apply.answers.llm import is_essay
 from teky.apply.answers.questionnaire import (
     BY_ID,
     STRICT_SCORE,
+    YES_NO,
     asked_wordings,
     current_patterns,
     question_score,
@@ -133,7 +134,11 @@ def _system_field_answer(field: FormField, bank: Sequence[BankAnswer], path: str
 
 
 def yes_no_pair(field: FormField) -> bool:
-    """A single pick between exactly Yes and No, as the form spells them, in any kind of pick."""
+    """A single pick between exactly Yes and No, as the form spells them. A combobox whose rows
+    haven't been read (a lazy menu) counts: at fill time it is opened and filled only if Yes and
+    No are its only rows."""
+    if field.kind == "combobox" and not field.options:
+        return True
     return (
         field.kind in {"radio", "select", "combobox"}
         and len(field.options) == 2
@@ -141,10 +146,16 @@ def yes_no_pair(field: FormField) -> bool:
     )
 
 
-def _pick(field: FormField, entry: BankAnswer, name: str) -> str | None:
+def _choice_only(entry: BankAnswer) -> bool:
     question = BY_ID.get(entry.question or "")
-    if question is not None and question.choice_only:
-        return equal_option(field.options, [name])
+    return question is not None and question.choice_only
+
+
+def _pick(field: FormField, entry: BankAnswer, name: str) -> str | None:
+    if _choice_only(entry):
+        # A lazy combobox has no rows to match against yet; only Yes or No itself is carried
+        # over, and filling checks the opened menu offers nothing else.
+        return equal_option(field.options or list(YES_NO), [name])
     return pick_option(field.options, [name])
 
 
@@ -188,17 +199,23 @@ def bank_answer(
     # Every quoted wording scores 100, so the closer whole-label match wins a tie.
     score, _, entry = max(scored, key=lambda item: item[:2])
     value: str | list[str] = entry.answer
-    if field.is_choice:
+    exact = False
+    if field.is_choice or (_choice_only(entry) and field.kind == "combobox"):
         # "Job Boards > LinkedIn" for a menu whose choice opens another list.
         first, *rest = entry.answer.split(PATH)
         option = _pick(field, entry, first)
         if option is None:
             return None
         value = [option] if field.kind == "checkbox" else PATH.join([option, *rest])
+        exact = _choice_only(entry)
+    # Only Yes or No was matched, so the menu must turn out to offer just those once opened.
+    only = list(YES_NO) if exact and not field.options else []
     return Answer(
         field_key=field.key,
         value=value,
         source="answer_bank",
         confidence=min(score / 100, DETERMINISTIC_CONFIDENCE),
         rationale=f"saved answer for {current_patterns(entry)[0]!r}",
+        exact_name=exact,
+        only_among=only,
     )

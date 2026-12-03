@@ -37,6 +37,9 @@ class Answer(Schema):
     aliases: list[str] = Field(default_factory=list)
     # A name (a school's) that is only taken where a row is it or an alias word for word.
     exact_name: bool = False
+    # A menu whose rows weren't read when scanned is filled only if, opened, these are all it
+    # offers: a typed search would hide any others.
+    only_among: list[str] = Field(default_factory=list)
 
 
 class Unanswered(Schema):

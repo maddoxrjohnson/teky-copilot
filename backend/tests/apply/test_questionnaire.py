@@ -589,7 +589,22 @@ async def test_sms_opt_in_fills_a_saved_no_on_a_react_select_combobox(profile: P
         assert result.source == "answer_bank"
 
 
-@pytest.mark.parametrize("options", [[], ["Yes", "No", "Maybe"], ["Yes", "No, but email me"]])
+# Its rows unread when scanned, it is filled only if opening it shows just Yes and No.
+async def test_sms_opt_in_whatsapp_question_on_a_lazy_combobox_waits_to_check_its_rows(
+    profile: Profile,
+) -> None:
+    result = await mapped(
+        with_answers(profile, saved("sms_opt_in", "No")),
+        field("Do you opt-in to receive WhatsApp messages from Acme Recruiting?", "combobox", []),
+        job_at("Acme"),
+    )
+    assert isinstance(result, Answer)
+    assert result.value == "No"
+    assert result.exact_name
+    assert result.only_among == ["Yes", "No"]
+
+
+@pytest.mark.parametrize("options", [["Yes", "No", "Maybe"], ["Yes", "No, but email me"]])
 async def test_sms_opt_in_combobox_without_plain_yes_no_still_stops(
     profile: Profile, options: list[str]
 ) -> None:
@@ -602,6 +617,39 @@ async def test_sms_opt_in_combobox_without_plain_yes_no_still_stops(
     )
     assert isinstance(result, Unanswered)
     assert "can't answer" in result.reason
+
+
+# The real Greenhouse react-select scans as a combobox, its rows unread until opened.
+@pytest.mark.parametrize("options", [[], ["Yes", "No"]])
+@pytest.mark.parametrize("value", ["No", "Yes"])
+async def test_sms_opt_in_fills_his_saved_answer_on_a_lazy_combobox(
+    profile: Profile, options: list[str], value: str
+) -> None:
+    answered = with_answers(profile, saved("sms_opt_in", value))
+    result = await mapped(answered, field(SMS_WHATSAPP_DISCLOSURE + "*", "combobox", options))
+    assert isinstance(result, Answer)
+    assert result.value == value
+    assert result.source == "answer_bank"
+    assert result.exact_name
+    # Unread rows are checked when the menu is opened to fill it.
+    assert result.only_among == ([] if options else ["Yes", "No"])
+
+
+async def test_sms_opt_in_combobox_with_other_choices_still_stops(profile: Profile) -> None:
+    options = ["Yes", "No", "Only about this application"]
+    answered = with_answers(profile, saved("sms_opt_in", "No"))
+    result = await mapped(answered, field(SMS_WHATSAPP_DISCLOSURE, "combobox", options))
+    assert not isinstance(result, Answer)
+    assert "can't answer" in result.reason  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("options", [[], ["Yes", "No"]])
+async def test_sms_opt_in_lazy_combobox_without_saved_answer_asks_under_your_answers(
+    profile: Profile, options: list[str]
+) -> None:
+    result = await mapped(profile, field(SMS_WHATSAPP_DISCLOSURE, "combobox", options))
+    assert not isinstance(result, Answer)
+    assert "answer it under Your answers" in result.reason  # type: ignore[attr-defined]
 
 
 # His yes covers updates about his applications, not texts about other topics.

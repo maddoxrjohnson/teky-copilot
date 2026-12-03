@@ -1,6 +1,6 @@
 import contextlib
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import ClassVar, Protocol
@@ -13,13 +13,13 @@ from playwright.async_api import Error as PlaywrightError
 
 from teky.apply.adapters.base import EmailCheck, FillError, host
 from teky.apply.adapters.choices import first_choice, option_for
-from teky.apply.adapters.generic import FILLABLE, GenericAdapter
+from teky.apply.adapters.generic import FILLABLE, GenericAdapter, check_only_among
 from teky.apply.adapters.waiting import moved_on, until
 from teky.apply.answers import US_STATES
 from teky.apply.browser import untraced
 from teky.apply.escalation import CONFIRMATION
 from teky.apply.form import FormField, clean
-from teky.apply.sheet import PATH, Answer, Documents, FileRef, pick_option
+from teky.apply.sheet import PATH, Answer, Documents, FileRef, equal_option, pick_option
 from teky.apply.sign_in import google_cookie
 
 log = structlog.get_logger()
@@ -360,6 +360,8 @@ class IbmAdapter(GenericAdapter):
         # The profile can say "VA" where the list says "Virginia".
         value = first_choice(answer.value)
         value = US_STATES.get(value.strip().upper(), value)
+        if answer.only_among:
+            return await self._only_among(page, field, value, answer.only_among)
         # A menu path is never what a flat list says word for word, reviewed or not.
         exact = exact and PATH not in value
         if field.options and PATH not in value:
@@ -390,6 +392,23 @@ class IbmAdapter(GenericAdapter):
         seen = seen or texts
         shown = f"; it offers {', '.join(seen[:15])}" if seen else ""
         raise FillError(f"IBM's list has nothing for {value!r}{shown}")
+
+    async def _only_among(
+        self, page: Page, field: FormField, value: str, allowed: Sequence[str]
+    ) -> str:
+        """Picks a row equal to `value` from a list that offers only `allowed`. A search for
+        "Yes" would hide every row but the ones starting with it."""
+        texts = await self._search_select2(page, field, "")
+        try:
+            check_only_among(texts, allowed)
+            choice = equal_option(texts, [value])
+            if choice is None:
+                raise FillError(f"IBM's list has no {value!r} row")
+        except FillError:
+            await page.keyboard.press("Escape")
+            raise
+        await page.locator(_SELECT2_RESULTS).nth(texts.index(choice)).click()
+        return choice
 
     async def _search_select2(self, page: Page, field: FormField, term: str) -> list[str]:
         """Opens a dropdown, types `term` into its search if it has one, and reads what's left."""

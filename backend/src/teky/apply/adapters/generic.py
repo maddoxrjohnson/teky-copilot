@@ -664,6 +664,10 @@ class GenericAdapter:
             return await self._fill_text(control, text, answer.aliases)
         if field.kind == "checkbox":
             return await self._check(page, field, value, current, exact=exact)
+        if answer.only_among:
+            # A refill reads the menu afresh, and it may have rows now that it lacked before.
+            rows = field.options or await self._menu_rows(page, field)
+            check_only_among(rows, answer.only_among)
         several = isinstance(value, list) and len(value) > 1
         if field.kind == "combobox" and (not field.options or several):
             # A school is taken only by a name it is known by, never a near spelling.
@@ -675,6 +679,22 @@ class GenericAdapter:
             return await self._type_ahead(page, field, value, current, names=names)
 
         return await self._fill_choice(page, field, answer, current, exact=exact)
+
+    async def _menu_rows(self, page: Page, field: FormField) -> list[str]:
+        """Opens the menu unsearched and reads every row: typing the answer to pick it would
+        filter away rows it mustn't be chosen among."""
+        control = page.locator(field.key)
+        await close_menus(page, self.settle_ms)
+        try:
+            await self._open_menu(page, control)
+            # Looked up again: react-select points at its list only once it's open.
+            menu = await menu_for(page, control)
+            await menu.locator("[role=option]").first.wait_for(timeout=self.settle_ms)
+            return await all_choices(menu)
+        except PlaywrightError:
+            return []
+        finally:
+            await close_menus(page, self.settle_ms)
 
     async def _fill_text(self, control: Locator, text: str, aliases: Sequence[str]) -> str:
         """Types into a text box and returns what it should then show. A box that takes only a
@@ -1115,6 +1135,16 @@ class GenericAdapter:
 
 # How long a search box gets to suggest something for each of several answers.
 _SEARCH_MS = 2500
+
+
+def check_only_among(rows: Sequence[str], allowed: Sequence[str]) -> None:
+    """Stops unless a menu's rows are exactly `allowed`, so an answer meant only for a plain
+    pick is never matched to a longer row like "Yes, including marketing"."""
+    named = " and ".join(allowed)
+    if not rows:
+        raise FillError(f"its rows couldn't be read to check it offers only {named}")
+    if len(rows) != len(allowed) or not all(equal_option(rows, [n]) for n in allowed):
+        raise FillError(f"this menu offers something other than just {named}: answer it here")
 
 
 def _ticked(label: str | None) -> bool:

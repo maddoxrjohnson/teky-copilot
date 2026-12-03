@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
+import yaml
 from asgi_lifespan import LifespanManager
 from pydantic import BaseModel, SecretStr
 from sqlalchemy import func, select, text
@@ -21,6 +22,8 @@ from teky.api.routes import copilot as copilot_routes
 from teky.api.schemas.copilot import PageField
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT
 from teky.apply.answers import DraftAnswer, DraftAnswers
+from teky.apply.form import FormField
+from teky.apply.sheet import Answer, AnswerSheet
 from teky.config import REPO_ROOT, Settings
 from teky.db.models import (
     Application,
@@ -58,7 +61,7 @@ from teky.services.applying import (
     submit_application,
     submitting,
 )
-from teky.services.copilot import connection_code, valid_version
+from teky.services.copilot import OnFile, _approved_sheet, connection_code, valid_version
 from teky.services.events import record_event
 from teky.services.jobs import upsert_company, upsert_job_from_source
 from teky.services.workflow import resolve_review, transition_application
@@ -1501,6 +1504,75 @@ class TestTermsBoxSetting:
         assert resp.status_code == 200
         body = (await client.get(f"/api/applications/{app.id}/prepared")).json()
         assert [a for a in body["answers"] if a["field_key"] == "#terms"] == []
+
+
+SMS_OPT_IN = (
+    "Would you like to receive communications via SMS and/or WhatsApp to the number provided "
+    "on your application?"
+)
+
+
+# The extension types an answer into a menu to pick it, which hides any row that isn't Yes or
+# No, so a menu whose rows weren't read is left to him.
+class TestLazyYesNoMenu:
+    @pytest.fixture
+    def api_settings(self, api_settings: Settings, tmp_path: Path) -> Settings:
+        profile = yaml.safe_load((FIXTURES / "profile.yaml").read_text())
+        profile["answer_bank"].append(
+            {
+                "patterns": [SMS_OPT_IN],
+                "answer": "Yes",
+                "kind": "choice",
+                "question": "sms_opt_in",
+            }
+        )
+        path = tmp_path / "profile.yaml"
+        path.write_text(yaml.safe_dump(profile))
+        return api_settings.model_copy(update={"profile_path": path})
+
+    async def test_a_drafted_opt_in_on_an_unread_menu_is_left_to_him(
+        self,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        tmp_path: Path,
+        llm: FakeLLM,
+    ) -> None:
+        app = await approved(db, tmp_path)
+        llm.add(DraftAnswers, DraftAnswers(answers=[]))
+        menu = {"key": "#sms", "label": SMS_OPT_IN, "kind": "combobox", "options": []}
+
+        resp = await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": [menu]},
+        )
+
+        assert resp.status_code == 200
+        body = (await client.get(f"/api/applications/{app.id}/prepared")).json()
+        assert [a for a in body["answers"] if a["field_key"] == "#sms"] == []
+        [left] = [u for u in body["unanswered"] if u["field_key"] == "#sms"]
+        assert "answer it here" in left["reason"]
+
+    def test_an_approved_answer_that_needs_its_menu_checked_is_left_to_him(self) -> None:
+        menu = FormField(key="#sms", label=SMS_OPT_IN, kind="combobox")
+        answer = Answer(
+            field_key="#sms",
+            value="Yes",
+            source="answer_bank",
+            confidence=0.9,
+            rationale="saved",
+            exact_name=True,
+            only_among=["Yes", "No"],
+        )
+        on_file = OnFile([menu], AnswerSheet(answers=[answer], unanswered=[]))
+
+        sheet = _approved_sheet(on_file, [menu])
+
+        assert sheet.answers == []
+        [left] = sheet.unanswered
+        assert left.field_key == "#sms"
+        assert "answer it here" in left.reason
 
 
 async def test_the_approved_resume_pdf_downloads_with_the_token(

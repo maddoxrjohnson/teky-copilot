@@ -377,6 +377,28 @@ def _same_field(on_file: OnFile, field: FormField) -> FormField | None:
     return alike[0] if len(alike) == 1 and field.label.strip() else None
 
 
+def _for_the_extension(sheet: AnswerSheet) -> AnswerSheet:
+    """The extension picks a menu row by typing the answer, which hides every row that doesn't
+    match, so it can't check a menu offers only what an answer must be among."""
+    checked = [a for a in sheet.answers if a.only_among]
+    if not checked:
+        return sheet
+    return AnswerSheet(
+        answers=[a for a in sheet.answers if not a.only_among],
+        unanswered=[
+            *sheet.unanswered,
+            *(
+                Unanswered(
+                    field_key=a.field_key,
+                    reason=f"this menu has to offer only {' and '.join(a.only_among)}, "
+                    "which the extension can't check: answer it here",
+                )
+                for a in checked
+            ),
+        ],
+    )
+
+
 def _approved_sheet(on_file: OnFile, fields: Sequence[FormField]) -> AnswerSheet:
     answers: list[Answer] = []
     unanswered: list[Unanswered] = []
@@ -388,7 +410,7 @@ def _approved_sheet(on_file: OnFile, fields: Sequence[FormField]) -> AnswerSheet
             answers.append(answer.model_copy(update={"field_key": field.key}))
         else:
             unanswered.append(Unanswered(field_key=field.key, reason="left blank on the dashboard"))
-    return AnswerSheet(answers=answers, unanswered=unanswered)
+    return _for_the_extension(AnswerSheet(answers=answers, unanswered=unanswered))
 
 
 async def answer_fields(
@@ -445,6 +467,7 @@ async def answer_fields(
     except LLMError:
         log.exception("copilot.llm_failed", application_id=str(queued.app.id))
         drafted = await answer(None)
+    drafted = _for_the_extension(drafted)
 
     app = queued.app
     await session.refresh(app, with_for_update=True)

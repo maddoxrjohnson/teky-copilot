@@ -296,6 +296,101 @@ async def test_greenhouse_location_opens_on_a_key_press_capture(
     assert outcome(report) == {"#candidate-location": ("Columbus, Ohio, United States", True)}
 
 
+async def _lazy_sms_opt_in(
+    page: Page,
+    ats: MockATS,
+    documents: Documents,
+    profile: Profile,
+    *,
+    rows: list[str],
+    value: str,
+    refilled: bool = False,
+) -> FillReport:
+    await page.goto(ats.capture_pages("greenhouse-sms-whatsapp-disclosure")[0])
+    await page.evaluate(
+        """(rows) => {
+            const shell = document.querySelector("#question_13389721007").closest(".select-shell");
+            shell.dataset.name = "question_13389721007";
+            shell.dataset.options = JSON.stringify(rows);
+        }""",
+        rows,
+    )
+    await page.add_script_tag(path=str(PAGES / "select.js"))
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    (scanned,) = [f for f in await extract_fields(page) if f.key == "#question_13389721007"]
+    assert scanned.kind == "combobox"
+    # The real scan read no rows (the menu is empty until opened), though this mock lists them.
+    opt_in = scanned.model_copy(update={"options": []})
+    saved = BankAnswer(
+        patterns=list(BY_ID["sms_opt_in"].patterns),
+        answer=value,
+        kind="choice",
+        question="sms_opt_in",
+    )
+    sheet = await map_answers(
+        [opt_in], profile.model_copy(update={"answer_bank": [saved]}), documents=documents
+    )
+    (picked,) = sheet.answers
+    # A refill scans the page afresh, and this time the rows were read.
+    return await adapter.fill(page, [picked], documents, fields=[scanned if refilled else opt_in])
+
+
+@pytest.mark.browser
+async def test_greenhouse_sms_whatsapp_opt_in_picks_a_saved_no_capture(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile
+) -> None:
+    report = await _lazy_sms_opt_in(page, ats, documents, profile, rows=["Yes", "No"], value="No")
+    assert outcome(report) == {"#question_13389721007": ("No", True)}
+
+
+# Typing "Yes" would leave only the Yes row, so the whole menu is read before anything is picked.
+@pytest.mark.browser
+async def test_greenhouse_sms_whatsapp_opt_in_stops_where_the_menu_offers_more_capture(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile
+) -> None:
+    rows = ["Yes", "No", "Only about this application"]
+    report = await _lazy_sms_opt_in(page, ats, documents, profile, rows=rows, value="Yes")
+    (fill,) = report.fields
+    assert not fill.ok
+    assert "other than just Yes and No" in (fill.error or "")
+    assert await page.locator("input[name=question_13389721007]").input_value() == ""
+
+
+@pytest.mark.browser
+async def test_greenhouse_sms_whatsapp_opt_in_refill_stops_where_the_rows_read_offer_more_capture(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile
+) -> None:
+    rows = ["Yes", "No", "Maybe"]
+    report = await _lazy_sms_opt_in(
+        page, ats, documents, profile, rows=rows, value="No", refilled=True
+    )
+    (fill,) = report.fields
+    assert not fill.ok
+    assert "other than just Yes and No" in (fill.error or "")
+    assert await page.locator("input[name=question_13389721007]").input_value() == ""
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("rows", "error"),
+    [([], "couldn't be read"), (["Yes"], "other than just Yes and No")],
+)
+async def test_greenhouse_sms_whatsapp_opt_in_stops_unless_both_rows_are_seen_capture(
+    *,
+    page: Page,
+    ats: MockATS,
+    documents: Documents,
+    profile: Profile,
+    rows: list[str],
+    error: str,
+) -> None:
+    report = await _lazy_sms_opt_in(page, ats, documents, profile, rows=rows, value="Yes")
+    (fill,) = report.fields
+    assert not fill.ok
+    assert error in (fill.error or "")
+    assert await page.locator("input[name=question_13389721007]").input_value() == ""
+
+
 @pytest.mark.browser
 async def test_greenhouse_location_picks_the_profiles_state_capture(
     page: Page, ats: MockATS, documents: Documents

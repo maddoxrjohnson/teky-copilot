@@ -33,7 +33,8 @@ class Question:
     # you sign a non-compete?" asks about the future, not what he has signed. Each is matched
     # from the start of a word, so "violat" covers "violated".
     blocked: tuple[str, ...] = ()
-    # Fills only a plain Yes/No pair, never a prefix or close pick among other options.
+    # Fills only a plain Yes/No pair, never a prefix or close pick among other options. A combobox
+    # whose rows aren't read yet is opened at fill time and filled only if it offers just those.
     choice_only: bool = False
     # The label must pass this too, or nothing saved fills it.
     requires: Callable[[str], bool] | None = None

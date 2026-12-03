@@ -7,7 +7,7 @@ from playwright._impl._api_structures import SetCookieParam
 from playwright.async_api import Cookie, Page, Route
 
 from teky.apply.adapters import IbmAdapter, adapter_for
-from teky.apply.adapters.base import StepError
+from teky.apply.adapters.base import FillReport, StepError
 from teky.apply.adapters.ibm import CODE_MISSING, GOOGLE_SIGN_IN
 from teky.apply.sheet import Answer, Documents
 from tests.fakes import no_pause
@@ -303,6 +303,46 @@ async def test_select2_dropdowns_are_read_and_filled(page: Page, tmp_path: Path)
         "Do you have past working experience?": ("Yes", True),
         "How did you hear about this opportunity?": ("Job Board", True),
     }
+
+
+async def _only_yes_or_no(page: Page, tmp_path: Path, rows: list[str], value: str) -> FillReport:
+    await page.route(exactly(APPLICATION), html(APPLICATION_HTML))
+    await page.goto(APPLICATION)
+    await page.evaluate("(rows) => { lists['9016'] = rows; }", rows)
+    adapter = IbmAdapter(pace=no_pause)
+    fields = {f.label: f for f in await adapter.fields(page)}
+    # As if the list had loaded too slowly to be read when the page was scanned.
+    menu = fields["Do you have past working experience?"].model_copy(update={"options": []})
+    answer = Answer(
+        field_key=menu.key,
+        value=value,
+        source="answer_bank",
+        confidence=0.95,
+        exact_name=True,
+        only_among=["Yes", "No"],
+    )
+    return await adapter.fill(page, [answer], Documents(resume=tmp_path / "r.pdf"), fields=[menu])
+
+
+async def test_a_yes_or_no_answer_fills_a_list_of_just_yes_and_no(
+    page: Page, tmp_path: Path
+) -> None:
+    report = await _only_yes_or_no(page, tmp_path, ["Yes", "No"], "No")
+
+    assert [(f.actual, f.ok) for f in report.fields] == [("No", True)]
+
+
+# Searching "Yes" would leave the longer row as the only near match.
+async def test_a_yes_or_no_answer_stops_on_a_list_offering_other_rows(
+    page: Page, tmp_path: Path
+) -> None:
+    rows = ["Yes, including marketing messages", "No"]
+    report = await _only_yes_or_no(page, tmp_path, rows, "Yes")
+
+    [fill] = report.fields
+    assert not fill.ok
+    assert "other than just Yes and No" in (fill.error or "")
+    assert await page.locator("#select2-9016-container").inner_text() == "Select an option"
 
 
 async def test_questions_written_above_a_field_reach_it(page: Page) -> None:
