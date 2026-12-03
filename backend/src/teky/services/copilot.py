@@ -390,8 +390,13 @@ def _for_the_extension(sheet: AnswerSheet) -> AnswerSheet:
             *(
                 Unanswered(
                     field_key=a.field_key,
-                    reason=f"this menu has to offer only {' and '.join(a.only_among)}, "
-                    "which the extension can't check: answer it here",
+                    reason=(
+                        "this menu has to offer just one row to accept, which the extension "
+                        "can't check: answer it here"
+                        if a.sole_row
+                        else f"this menu has to offer only {' and '.join(a.only_among)}, "
+                        "which the extension can't check: answer it here"
+                    ),
                 )
                 for a in checked
             ),

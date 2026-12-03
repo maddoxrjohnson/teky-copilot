@@ -1574,6 +1574,25 @@ class TestLazyYesNoMenu:
         assert left.field_key == "#sms"
         assert "answer it here" in left.reason
 
+    def test_an_approved_acknowledgement_whose_one_row_is_unread_is_left_to_him(self) -> None:
+        menu = FormField(key="#ack", label="I have read the notice", kind="combobox")
+        answer = Answer(
+            field_key="#ack",
+            value="Acknowledge",
+            source="default",
+            confidence=0.9,
+            only_among=["acknowledge", "i accept"],
+            sole_row=True,
+        )
+        on_file = OnFile([menu], AnswerSheet(answers=[answer], unanswered=[]))
+
+        sheet = _approved_sheet(on_file, [menu])
+
+        assert sheet.answers == []
+        [left] = sheet.unanswered
+        assert left.field_key == "#ack"
+        assert "just one row to accept" in left.reason
+
 
 async def test_the_approved_resume_pdf_downloads_with_the_token(
     client: httpx.AsyncClient, db: AsyncSession, token: str, tmp_path: Path

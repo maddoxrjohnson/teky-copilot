@@ -40,6 +40,9 @@ class Answer(Schema):
     # A menu whose rows weren't read when scanned is filled only if, opened, these are all it
     # offers: a typed search would hide any others.
     only_among: list[str] = Field(default_factory=list)
+    # With only_among: the menu must offer exactly one row, one of those, and that row is picked
+    # (the value is only a stand-in, as the row's own wording isn't known before it's opened).
+    sole_row: bool = False
 
 
 class Unanswered(Schema):

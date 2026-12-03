@@ -1604,6 +1604,11 @@ export interface components {
       exact_name: boolean;
       /** Only Among */
       only_among: string[];
+      /**
+       * Sole Row
+       * @default false
+       */
+      sole_row: boolean;
     };
     /** AnswerEdit */
     AnswerEdit: {

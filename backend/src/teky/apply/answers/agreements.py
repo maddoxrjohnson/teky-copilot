@@ -185,6 +185,10 @@ def _privacy_read_ack(label: str, company: str | None) -> bool:
     return all(w in own for w in named)
 
 
+def _lazy_ack(field: FormField, ack: bool) -> bool:
+    return ack and field.kind == "combobox" and all(is_placeholder(o) for o in field.options)
+
+
 def _ticked_value(field: FormField, ack: bool) -> str | list[str] | None:
     accepted = _ACK_OPTIONS if ack else _PLAIN_YES_OPTIONS
     real = [o for o in field.options if not is_placeholder(o)]
@@ -194,6 +198,10 @@ def _ticked_value(field: FormField, ack: bool) -> str | list[str] | None:
         return [option] if ok else None
     if ack and field.kind in ("select", "combobox", "radio") and len(real) == 1:
         return real[0] if norm(real[0]) in _ACK_OPTIONS else None
+    if _lazy_ack(field, ack):
+        # A react-select keeps its rows out of the page until opened: the fill reads them, so
+        # this is only a stand-in for the row it will pick.
+        return "Acknowledge"
     if _yes_or_no(field):
         yes = pick_option(field.options, ["Yes"], close=False)
         if yes is None:
@@ -220,11 +228,14 @@ def terms_box_answer(field: FormField, company: str | None) -> Answer | None:
     value = _ticked_value(field, ack)
     if value is None:
         return None
+    lazy = _lazy_ack(field, ack)
     return Answer(
         field_key=field.key,
         value=value,
         source="default",
         confidence=DETERMINISTIC_CONFIDENCE,
+        only_among=sorted(_ACK_OPTIONS) if lazy else [],
+        sole_row=lazy,
         rationale=(
             "a privacy-notice read-acknowledgement for this application; your Settings let "
             "Teky tick these"

@@ -360,6 +360,8 @@ class IbmAdapter(GenericAdapter):
         # The profile can say "VA" where the list says "Virginia".
         value = first_choice(answer.value)
         value = US_STATES.get(value.strip().upper(), value)
+        if answer.sole_row:
+            raise FillError("IBM's list can't be checked to offer just one row to accept")
         if answer.only_among:
             return await self._only_among(page, field, value, answer.only_among)
         # A menu path is never what a flat list says word for word, reviewed or not.

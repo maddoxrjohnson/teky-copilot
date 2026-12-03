@@ -52,7 +52,16 @@ from teky.apply.form import (
     close_menus,
     extract_fields,
 )
-from teky.apply.sheet import PATH, Answer, Documents, FileRef, equal_option, norm, pick_option
+from teky.apply.sheet import (
+    PATH,
+    Answer,
+    Documents,
+    FileRef,
+    equal_option,
+    is_placeholder,
+    norm,
+    pick_option,
+)
 
 log = structlog.get_logger()
 
@@ -712,6 +721,10 @@ class GenericAdapter:
             return await self._fill_text(control, text, answer.aliases)
         if field.kind == "checkbox":
             return await self._check(page, field, value, current, exact=exact)
+        if answer.sole_row:
+            rows = field.options or await self._menu_rows(page, field)
+            row = check_sole_row(rows, answer.only_among)
+            return await self._type_ahead(page, field, row, current, names=[row])
         if answer.only_among:
             # A refill reads the menu afresh, and it may have rows now that it lacked before.
             rows = field.options or await self._menu_rows(page, field)
@@ -1193,6 +1206,17 @@ def check_only_among(rows: Sequence[str], allowed: Sequence[str]) -> None:
         raise FillError(f"its rows couldn't be read to check it offers only {named}")
     if len(rows) != len(allowed) or not all(equal_option(rows, [n]) for n in allowed):
         raise FillError(f"this menu offers something other than just {named}: answer it here")
+
+
+def check_sole_row(rows: Sequence[str], allowed: Sequence[str]) -> str:
+    """The one row a menu may offer, which is then picked word for word: stops if it has none
+    read, any other row, or a row that isn't one of `allowed`."""
+    real = [r for r in rows if not is_placeholder(r)]
+    if not real:
+        raise FillError("its rows couldn't be read to check it offers just one to accept")
+    if len(real) != 1 or norm(real[0]) not in {norm(a) for a in allowed}:
+        raise FillError("this menu doesn't offer just one row to accept: answer it here")
+    return real[0]
 
 
 def _ticked(label: str | None) -> bool:

@@ -6739,6 +6739,11 @@
             },
             "type": "array",
             "title": "Only Among"
+          },
+          "sole_row": {
+            "type": "boolean",
+            "title": "Sole Row",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -6751,7 +6756,8 @@
           "rationale",
           "aliases",
           "exact_name",
-          "only_among"
+          "only_among",
+          "sole_row"
         ],
         "title": "Answer"
       },

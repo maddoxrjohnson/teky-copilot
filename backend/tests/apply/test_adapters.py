@@ -391,6 +391,56 @@ async def test_greenhouse_sms_whatsapp_opt_in_stops_unless_both_rows_are_seen_ca
     assert await page.locator("input[name=question_13389721007]").input_value() == ""
 
 
+async def _lazy_privacy_ack(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile, *, rows: list[str]
+) -> FillReport:
+    await page.goto(ats.capture_pages("greenhouse-privacy-notice-ack")[0])
+    await page.evaluate(
+        """(rows) => {
+            const shell = document.querySelector("#question_70490791").closest(".select-shell");
+            shell.dataset.name = "question_70490791";
+            shell.dataset.options = JSON.stringify(rows);
+        }""",
+        rows,
+    )
+    await page.add_script_tag(path=str(PAGES / "select.js"))
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    (scanned,) = [f for f in await extract_fields(page) if f.key == "#question_70490791"]
+    assert scanned.kind == "combobox"
+    # The real scan read no rows (the menu is empty until opened), though this mock lists them.
+    ack = scanned.model_copy(update={"options": []})
+    sheet = await map_answers(
+        [ack],
+        profile,
+        documents=documents,
+        job=JobContext(title="Engineer", company="Acme", description=""),
+        tick_terms_boxes=True,
+    )
+    (picked,) = sheet.answers
+    return await adapter.fill(page, [picked], documents, fields=[ack])
+
+
+@pytest.mark.browser
+async def test_greenhouse_privacy_ack_picks_its_only_row_capture(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile
+) -> None:
+    report = await _lazy_privacy_ack(page, ats, documents, profile, rows=["I Accept / I Agree"])
+    assert outcome(report) == {"#question_70490791": ("I Accept / I Agree", True)}
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    "rows", [[], ["I Accept", "I Decline"], ["I Decline"], ["I Accept", "I Accept / I Agree"]]
+)
+async def test_greenhouse_privacy_ack_stops_unless_one_ack_row_capture(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile, rows: list[str]
+) -> None:
+    report = await _lazy_privacy_ack(page, ats, documents, profile, rows=rows)
+    (fill,) = report.fields
+    assert not fill.ok
+    assert await page.locator("input[name=question_70490791]").input_value() == ""
+
+
 @pytest.mark.browser
 async def test_greenhouse_location_picks_the_profiles_state_capture(
     page: Page, ats: MockATS, documents: Documents

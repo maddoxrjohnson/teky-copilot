@@ -18,7 +18,7 @@ from teky.apply.answers import (
     relocation_option_answer,
     source_answer,
 )
-from teky.apply.answers.agreements import accuracy_warranty_answer, terms_box_answer
+from teky.apply.answers.agreements import _ACK_OPTIONS, accuracy_warranty_answer, terms_box_answer
 from teky.apply.answers.experience import experience_months
 from teky.apply.answers.llm import NEEDS_HUMAN
 from teky.apply.answers.questionnaire import BY_ID
@@ -4211,6 +4211,37 @@ async def test_privacy_read_ack_is_ticked(
     assert llm.calls == []
     assert result.source == "default"
     assert result.value == ([f.options[-1]] if f.kind == "checkbox" else f.options[-1])
+
+
+async def test_privacy_read_ack_on_a_lazy_dropdown_is_answered(
+    profile: Profile, master: MasterResume
+) -> None:
+    # The real scan reads this react-select with no rows: they're only there once it's opened.
+    f = FormField(key="#ack", label=PRIVACY_ACK, kind="combobox", options=[], required=True)
+    answer = terms_box_answer(f, "Northwind")
+    assert answer is not None
+    assert answer.sole_row
+    assert answer.only_among == sorted(_ACK_OPTIONS)
+    llm = FakeLLM()
+    sheet = await map_answers(
+        [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=True
+    )
+    assert sheet.unanswered == []
+    [result] = sheet.answers
+    assert llm.calls == []
+    assert result.sole_row
+    assert result.source == "default"
+
+
+def test_plain_terms_box_on_a_lazy_dropdown_stays_unanswered() -> None:
+    f = FormField(
+        key="#terms",
+        label="I accept the Northwind terms and conditions",
+        kind="combobox",
+        options=[],
+        required=True,
+    )
+    assert terms_box_answer(f, "Northwind") is None
 
 
 PRIVACY_ACK_STOPS = [
