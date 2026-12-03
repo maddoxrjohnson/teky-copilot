@@ -2232,6 +2232,100 @@ async def test_filter_menus_on_a_careers_search_capture_are_no_questions(
 
 
 @pytest.mark.browser
+async def test_a_job_link_landing_on_the_careers_search_list_is_closed(
+    page: Page, ats: MockATS
+) -> None:
+    # Stripe: a taken-down posting's link ends on the role search, which links to other postings.
+    url = ats.url("capture/stripe-careers-search-posting-closed/page-1?gh_jid=8043052")
+    adapter = adapter_for(url, pace=no_pause)
+    await adapter.open(page, url)
+    assert await adapter.detect_blockers(page) == [POSTING_CLOSED]
+
+
+@pytest.mark.browser
+async def test_a_careers_list_that_links_the_asked_posting_is_not_closed(
+    page: Page, ats: MockATS
+) -> None:
+    url = ats.url("capture/stripe-careers-search-posting-closed/page-1?gh_jid=8144196")
+    adapter = adapter_for(url, pace=no_pause)
+    await adapter.open(page, url)
+    assert await adapter.detect_blockers(page) == []
+
+
+_SIMILAR_JOBS = (
+    "<aside><h2>Similar jobs</h2>"
+    '<a href="/careers/jobs/123457">Data Analyst</a>'
+    '<a href="/careers/jobs/123458">Data Scientist</a>'
+    '<a href="/careers/jobs/123459">ML Engineer</a></aside>'
+)
+
+
+@pytest.mark.browser
+async def test_a_live_posting_with_a_similar_jobs_list_is_not_closed(page: Page) -> None:
+    url = "https://careers.example.test/careers/jobs/123456/data-engineer"
+    body = (
+        "<main><h1>Data Engineer</h1><p>Build our pipelines.</p>"
+        "<button aria-haspopup=menu>Apply</button></main>" + _SIMILAR_JOBS
+    )
+
+    async def job_page(route: Route) -> None:
+        await route.fulfill(content_type="text/html", body=body)
+
+    await page.route(url, job_page)
+    adapter = adapter_for(url, pace=no_pause)
+    await adapter.open(page, url)
+    assert await adapter.detect_blockers(page) == []
+
+
+@pytest.mark.browser
+async def test_ids_in_links_to_other_sites_are_no_job_list(page: Page) -> None:
+    url = "https://careers.example.test/careers/search?gh_jid=123456"
+    body = (
+        "<main><h1>Careers</h1><button aria-haspopup=menu>Apply</button>"
+        '<a href="https://reviews.example.test/Reviews/Example-E1635431.htm">Reviews</a>'
+        '<a href="https://social.example.test/example/status/1035385821">News</a>'
+        '<a href="https://press.example.test/2026/story-4402211">Press</a></main>'
+    )
+
+    async def job_page(route: Route) -> None:
+        await route.fulfill(content_type="text/html", body=body)
+
+    await page.route(url, job_page)
+    adapter = adapter_for(url, pace=no_pause)
+    await adapter.open(page, url)
+    assert await adapter.detect_blockers(page) == []
+
+
+@pytest.mark.browser
+async def test_a_posting_reached_through_apply_on_another_site_is_not_closed(
+    page: Page,
+) -> None:
+    url = "https://careers.example.test/careers/jobs/123456"
+    ats_url = "https://jobs.ats.test/example/job/98765"
+    careers = f'<main><h1>Data Engineer</h1><a href="{ats_url}">Apply</a></main>'
+    posting = (
+        "<main><h1>Data Engineer</h1><button>Continue</button></main>"
+        "<aside><h2>Other jobs at Example</h2>"
+        '<a href="/example/job/98766">Data Analyst</a>'
+        '<a href="/example/job/98767">Data Scientist</a>'
+        '<a href="/example/job/98768">ML Engineer</a></aside>'
+    )
+
+    def serve_body(body: str) -> Callable[[Route], Awaitable[None]]:
+        async def handler(route: Route) -> None:
+            await route.fulfill(content_type="text/html", body=body)
+
+        return handler
+
+    await page.route(url, serve_body(careers))
+    await page.route(ats_url, serve_body(posting))
+    adapter = adapter_for(url, pace=no_pause)
+    await adapter.open(page, url)
+    assert page.url == ats_url
+    assert await adapter.detect_blockers(page) == []
+
+
+@pytest.mark.browser
 async def test_a_listbox_button_in_the_site_footer_is_no_question(page: Page) -> None:
     await page.set_content(
         "<main><input name=first></main>"

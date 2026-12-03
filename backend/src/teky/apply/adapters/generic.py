@@ -2,11 +2,11 @@ import asyncio
 import contextlib
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import ClassVar
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import structlog
 from playwright.async_api import Error as PlaywrightError
@@ -150,6 +150,35 @@ _NOT_ALL_SITE_WIDGETS_JS = """(els) => {
   const siteWidget = __SITE_WIDGET__;
   return els.some((el) => !siteWidget(el));
 }""".replace("__SITE_WIDGET__", SITE_WIDGET_JS)
+# The posting ids of the page's links, outside its header, footer and menus: `gh_jid`, or the last
+# run of five or more digits in the path. [whether any link names the asked id, how many distinct
+# ids the page's links to its own site name]; review or social links elsewhere carry ids too.
+_LINKED_POSTING_IDS_JS = """(links, asked) => {
+  const chrome = "header, footer, nav, [role=banner], [role=contentinfo], [role=navigation]";
+  const ids = new Set();
+  let linked = false;
+  for (const a of links) {
+    if (a.closest(chrome)) continue;
+    try {
+      const url = new URL(a.href, location.href);
+      const id = url.searchParams.get("gh_jid") || (url.pathname.match(/\\d{5,}/g) || []).pop();
+      if (id === asked) linked = true;
+      else if (id && url.host === location.host) ids.add(id);
+    } catch (_) {}
+  }
+  return [linked, ids.size];
+}"""
+_POSTING_ID = re.compile(r"\d{5,}")
+
+
+def _id_in_url(url: str) -> str | None:
+    parts = urlsplit(url)
+    if ids := parse_qs(parts.query).get("gh_jid"):
+        return ids[0]
+    found = _POSTING_ID.findall(parts.path)
+    return found[-1] if found else None
+
+
 # A notice laid over the page ("Welcome to our new careers site!") takes every click meant for
 # what's under it. Only a dialog with nothing to fill in is closed, and only by its own close
 # control, so no choice is ever made for the user.
@@ -260,6 +289,10 @@ class GenericAdapter:
     # How long a form gets to draw after a down sign ended the wait without one.
     down_grace_ms: ClassVar[float] = 3_000
 
+    # The posting id in the link that was opened, if it names one, and where that link landed.
+    _posting_id: str | None = field(default=None, init=False, repr=False)
+    _landed: str | None = field(default=None, init=False, repr=False)
+
     @classmethod
     def matches(cls, url: str) -> bool:
         return True
@@ -305,7 +338,10 @@ class GenericAdapter:
         # The URL came from an email or a scraped page; file: or javascript: must never load.
         if urlsplit(url).scheme not in ("http", "https"):
             raise ValueError(f"refusing to open {url!r}: not an http(s) URL")
-        return await page.goto(url, wait_until="domcontentloaded")
+        self._posting_id = _id_in_url(url)
+        response = await page.goto(url, wait_until="domcontentloaded")
+        self._landed = page.url
+        return response
 
     async def _follow_apply(self, page: Page) -> None:
         """A careers page that hides the form behind a single "Apply" link or button. Opening
@@ -407,7 +443,19 @@ class GenericAdapter:
             return False
         if await status(page) in GONE:
             return True
-        return bool(CLOSED_POSTING.search(await page.locator("body").inner_text()))
+        if CLOSED_POSTING.search(await page.locator("body").inner_text()):
+            return True
+        # A dead job link lands on the site's job list: it links other postings, never this one.
+        # A page reached past that landing (Apply, often onto another site) has ids of its own,
+        # and a page whose path still names the id is the posting itself.
+        if self._posting_id is None or page.url != self._landed:
+            return False
+        if self._posting_id in _POSTING_ID.findall(urlsplit(page.url).path):
+            return False
+        linked, others = await page.locator("a[href]").evaluate_all(
+            _LINKED_POSTING_IDS_JS, self._posting_id
+        )
+        return not linked and others >= 3
 
     async def _form_shown(self, page: Page) -> bool:
         return bool(await page.locator(FILLABLE).evaluate_all(_NOT_ALL_SITE_WIDGETS_JS))
