@@ -2673,6 +2673,33 @@ def test_education_questions_ibm_asks(profile: Profile, master: MasterResume) ->
     ).value == ("Computer Science")
 
 
+@pytest.mark.parametrize(
+    "label",
+    [
+        "How did you perform in your native language at high school?",
+        "How did you perform in mathematics at high school?",
+        "What was your secondary school grade average?",
+    ],
+)
+def test_a_high_school_question_is_not_answered_with_the_bachelor_university(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    ratings = [
+        "Cannot recall",
+        "Not a strength",
+        "Top 50% at school",
+        "Top 20% at school",
+        "Top 10% at school",
+        "Top 5% at school",
+        "Top 1% in the region",
+        "Top 0.1% in the region",
+        "Top 0.01% in the region",
+    ]
+    assert deterministic_answer(field(label, "combobox", ratings), profile, master=master) is None
+    school = field("School", "select", ["Abbott College", "Northfield State University"])
+    assert answer(school, profile, master).value == "Northfield State University"
+
+
 def test_a_standalone_school_question_takes_his_other_names(
     profile: Profile, master: MasterResume
 ) -> None:

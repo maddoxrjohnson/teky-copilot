@@ -321,7 +321,13 @@ RULES: tuple[_Rule, ...] = (
         choices=True,
     ),
     _Rule(("degree",), _education("degree"), choices=True),
-    _Rule(("school", "university", "college", "institution"), _education("school"), choices=True),
+    # His high school isn't in the profile, so these never get his university's name.
+    _Rule(
+        ("school", "university", "college", "institution"),
+        _education("school"),
+        choices=True,
+        unless=("high school", "secondary school", "highschool"),
+    ),
     # These wordings allow a job that has ended, so the newest one answers when none is current.
     # Whole label only: "Why are you leaving your most recent role?" asks something else.
     _Rule(
