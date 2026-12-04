@@ -154,7 +154,14 @@ _YOU_HELP_WORDS = _PLAIN_WORDS | frozenset(("by", "checking", "clicking", "box",
 _TERMS_TEXT = ("terms", "conditions", "policy", "agreement")
 _PLAIN_YES_OPTIONS = frozenset(("yes", "i agree", "agree", "i accept", "accept"))
 _ACK_OPTIONS = _PLAIN_YES_OPTIONS | frozenset(
-    ("acknowledge", "i acknowledge", "acknowledged", "i accept i agree", "i agree i accept")
+    (
+        "acknowledge",
+        "i acknowledge",
+        "acknowledged",
+        "i accept i agree",
+        "i agree i accept",
+        "acknowledge confirm",
+    )
 )
 # The whole label must be this read-acknowledgement; it speaks as him ("I have read"), so it
 # can't pass the plain-terms checks and gets its own, with no room for any other words.
@@ -163,6 +170,12 @@ _PRIVACY_READ_ACK = re.compile(
     r"(?:i (?:acknowledge|confirm)(?: that)? )?"
     r"i have read and (?:understand|agree to) (?:the )?(?P<owner>(?:[a-z0-9]+ ){0,4}?)(?:s )?"
     r"(?:candidate |applicant )?privacy (?:notice|policy)$"
+)
+# The same acknowledgement worded as a request to him; it names nothing else about him.
+_PRIVACY_READ_ACK_YOU = re.compile(
+    r"^(?:please )?confirm(?: that)? you have read and (?:understand|agree to) (?:the )?"
+    r"(?P<owner>(?:[a-z0-9]+ ){0,4}?)(?:s )?(?:recruitment |candidate |applicant )?"
+    r"privacy (?:notice|policy)(?: and (?:the )?privacy (?:notice|policy))?$"
 )
 
 
@@ -186,11 +199,11 @@ def _you_claim(help_text: str, company: str | None) -> bool:
 
 
 def _privacy_read_ack(label: str, company: str | None) -> bool:
-    match = _PRIVACY_READ_ACK.match(label)
+    match = _PRIVACY_READ_ACK.match(label) or _PRIVACY_READ_ACK_YOU.match(label)
     if not match:
         return False
     own = (set(norm(company).split()) | _COMPANY_SUFFIXES) if company else set()
-    named = f"{match.group('to') or ''} {match.group('owner')}".split()
+    named = f"{match.groupdict().get('to') or ''} {match.group('owner')}".split()
     return all(w in own for w in named)
 
 
@@ -223,12 +236,14 @@ def terms_box_answer(field: FormField, company: str | None) -> Answer | None:
     """A plain accept-the-terms or privacy-policy box for the application itself."""
     label, help_text = norm(field.label), norm(field.help_text or "")
     ack = _privacy_read_ack(label, company)
+    # An acknowledgement label is fully matched, so only its help text can carry a claim.
+    scanned = help_text if ack else f"{label} {help_text}"
     if (
         (not ack and _FIRST_PERSON.search(label))
         or _ANY_FIRST_PERSON.search(help_text)
         or any(w in (help_text if ack else f"{label} {help_text}") for w in _HELP_BLOCKERS)
-        or _SECOND_PERSON.search(f"{label} {help_text}")
-        or _REQUIREMENT.search(f"{label} {help_text}")
+        or _SECOND_PERSON.search(scanned)
+        or _REQUIREMENT.search(scanned)
         or _you_claim(help_text, company)
     ):
         return None

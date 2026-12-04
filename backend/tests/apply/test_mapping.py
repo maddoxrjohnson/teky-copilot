@@ -4301,8 +4301,29 @@ PRIVACY_ACK = (
     "By submitting an application, I acknowledge that I have read and understand the Northwind "
     "Candidate Privacy Notice."
 )
+PRIVACY_ACK_YOU = (
+    "Please confirm that you have read and agree to Northwind's Recruitment Privacy Notice and "
+    "Privacy Policy."
+)
+PRIVACY_ACK_YOU_HELP = "Recruitment Privacy Notice Privacy Policy"
 PRIVACY_ACK_TICKED = [
     lone_box(PRIVACY_ACK),
+    lone_box(PRIVACY_ACK_YOU, help_text=PRIVACY_ACK_YOU_HELP),
+    FormField(
+        key="#ack",
+        label=PRIVACY_ACK_YOU,
+        kind="select",
+        options=["Select...", "Acknowledge/Confirm"],
+        help_text=PRIVACY_ACK_YOU_HELP,
+        required=True,
+    ),
+    FormField(
+        key="#ack",
+        label=PRIVACY_ACK,
+        kind="select",
+        options=["Select...", "Acknowledge/Confirm"],
+        required=True,
+    ),
     lone_box("I confirm I have read and agree to the Northwind Privacy Policy"),
     lone_box("I have read and agree to the Privacy Policy"),
     FormField(
@@ -4352,6 +4373,47 @@ async def test_privacy_read_ack_on_a_lazy_dropdown_is_answered(
     assert llm.calls == []
     assert result.sole_row
     assert result.source == "default"
+
+
+def _you_ack_combobox() -> FormField:
+    return FormField(
+        key="#ack",
+        label=PRIVACY_ACK_YOU,
+        kind="combobox",
+        options=[],
+        help_text=PRIVACY_ACK_YOU_HELP,
+        required=True,
+    )
+
+
+async def test_second_person_privacy_read_ack_on_a_lazy_dropdown_is_answered(
+    profile: Profile, master: MasterResume
+) -> None:
+    f = _you_ack_combobox()
+    answer = terms_box_answer(f, "Northwind")
+    assert answer is not None
+    assert answer.sole_row
+    assert "acknowledge confirm" in answer.only_among
+    llm = FakeLLM()
+    sheet = await map_answers(
+        [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=True
+    )
+    assert sheet.unanswered == []
+    [result] = sheet.answers
+    assert llm.calls == []
+    assert result.source == "default"
+
+
+async def test_second_person_privacy_read_ack_stops_when_switch_off(
+    profile: Profile, master: MasterResume
+) -> None:
+    f = _you_ack_combobox()
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers([f], profile, master=master, llm=llm, job=NORTHWIND)
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
 
 
 def test_plain_terms_box_on_a_lazy_dropdown_stays_unanswered() -> None:
@@ -4555,6 +4617,17 @@ PRIVACY_ACK_STOPS = [
     ),
     lone_box("I have read and understand the Acme privacy notice"),
     lone_box("I have read and agree to the privacy notice and arbitration agreement"),
+    lone_box("Please confirm you have read the privacy notice and that you meet all requirements"),
+    lone_box(PRIVACY_ACK_YOU, help_text="you consent to Northwind sharing your data"),
+    lone_box(PRIVACY_ACK_YOU, help_text="Applicants must be at least 18."),
+    lone_box("Please confirm that you have read and agree to Acme's Recruitment Privacy Notice"),
+    FormField(
+        key="#ack",
+        label=PRIVACY_ACK_YOU,
+        kind="select",
+        options=["Select...", "Acknowledge/Confirm", "Decline"],
+        required=True,
+    ),
     FormField(
         key="#ack",
         label=PRIVACY_ACK,
