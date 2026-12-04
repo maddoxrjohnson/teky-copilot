@@ -1,8 +1,17 @@
 import re
 
+from teky.apply.answers.bank import yes_no_pair
 from teky.apply.answers.facts import _yes_or_no
+from teky.apply.answers.questionnaire import YES_NO
 from teky.apply.form import FormField
-from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, Answer, is_placeholder, norm, pick_option
+from teky.apply.sheet import (
+    DETERMINISTIC_CONFIDENCE,
+    Answer,
+    equal_option,
+    is_placeholder,
+    norm,
+    pick_option,
+)
 from teky.apply.sheet import has as _has
 
 _AGREEING = ("accept", "agree", "acknowledge")
@@ -308,4 +317,100 @@ def accuracy_warranty_answer(field: FormField, company: str | None) -> Answer | 
             "an accuracy warranty that this application's information is true; your Settings "
             "let Teky answer these"
         ),
+    )
+
+
+_NEWSLETTER_TOPIC = re.compile(
+    r"\bnewsletters?\b"
+    r"|\b(?:marketing|promotional) (?:e ?mails?|communications?|messages?)\b"
+    r"|\btalent (?:community|network) (?:e ?mails?|communications?|newsletters?)\b"
+)
+_NEWSLETTER_ASK = re.compile(
+    r"\b(?:would you like|do you want|receive|subscribe|sign up|opt in|join)\b"
+)
+# Allowlist, like _PLAIN_WORDS: any other word (terms, privacy, share, jobs, text, not,
+# unsubscribe, did, removed, recruiters, team...) means the question is more than a plain
+# opt-in, or one where No would mean something else, so it stays with him.
+_NEWSLETTER_WORDS = frozenset(
+    (
+        "would",
+        "you",
+        "like",
+        "do",
+        "want",
+        "to",
+        "receive",
+        "subscribe",
+        "sign",
+        "up",
+        "opt",
+        "in",
+        "into",
+        "join",
+        "get",
+        "our",
+        "the",
+        "a",
+        "an",
+        "from",
+        "us",
+        "we",
+        "ll",
+        "will",
+        "send",
+        "and",
+        "your",
+        "inbox",
+        "directly",
+        "occasional",
+        "periodic",
+        "updates",
+        "news",
+        "exclusive",
+        "content",
+        "newsletter",
+        "newsletters",
+        "marketing",
+        "promotional",
+        "e",
+        "email",
+        "emails",
+        "mail",
+        "mails",
+        "communication",
+        "communications",
+        "message",
+        "messages",
+        "talent",
+        "community",
+        "network",
+    )
+)
+
+
+def newsletter_answer(field: FormField, company: str | None) -> Answer | None:
+    """He always answers No to a plain newsletter or marketing-email opt-in: it grants nothing
+    and claims no fact, so it needs no Settings switch."""
+    text = norm(f"{field.label} {field.help_text or ''}")
+    own = (set(norm(company).split()) | _COMPANY_SUFFIXES) if company else set()
+    if (
+        not yes_no_pair(field)
+        or not _NEWSLETTER_TOPIC.search(norm(field.label))
+        or not _NEWSLETTER_ASK.search(norm(field.label))
+        or not all(w in _NEWSLETTER_WORDS or w in own for w in text.split())
+    ):
+        return None
+    lazy = not field.options
+    no = "No" if lazy else equal_option(field.options, ["No"])
+    if no is None:
+        return None
+    return Answer(
+        field_key=field.key,
+        value=no,
+        source="default",
+        confidence=DETERMINISTIC_CONFIDENCE,
+        # Only No was matched, so a menu that wasn't read must turn out to offer just Yes and No.
+        exact_name=True,
+        only_among=list(YES_NO) if lazy else [],
+        rationale="you always answer No to a plain newsletter or marketing-email opt-in",
     )

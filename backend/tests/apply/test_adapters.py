@@ -441,6 +441,54 @@ async def test_greenhouse_privacy_ack_stops_unless_one_ack_row_capture(
     assert await page.locator("input[name=question_70490791]").input_value() == ""
 
 
+async def _lazy_newsletter_opt_in(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile, *, rows: list[str]
+) -> FillReport:
+    await page.goto(ats.capture_pages("greenhouse-newsletter-optin-combobox")[0])
+    await page.evaluate(
+        """(rows) => {
+            const shell = document.querySelector("#question_20238893004").closest(".select-shell");
+            shell.dataset.name = "question_20238893004";
+            shell.dataset.options = JSON.stringify(rows);
+        }""",
+        rows,
+    )
+    await page.add_script_tag(path=str(PAGES / "select.js"))
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    (scanned,) = [f for f in await extract_fields(page) if f.key == "#question_20238893004"]
+    assert scanned.kind == "combobox"
+    # The real scan read no rows (the menu is empty until opened), though this mock lists them.
+    news = scanned.model_copy(update={"options": []})
+    sheet = await map_answers(
+        [news],
+        profile,
+        documents=documents,
+        job=JobContext(title="Engineer", company="Acme", description=""),
+    )
+    (picked,) = sheet.answers
+    return await adapter.fill(page, [picked], documents, fields=[news])
+
+
+@pytest.mark.browser
+async def test_greenhouse_newsletter_opt_in_picks_no_capture(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile
+) -> None:
+    report = await _lazy_newsletter_opt_in(page, ats, documents, profile, rows=["Yes", "No"])
+    assert outcome(report) == {"#question_20238893004": ("No", True)}
+
+
+@pytest.mark.browser
+async def test_greenhouse_newsletter_opt_in_stops_where_the_menu_offers_more_capture(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile
+) -> None:
+    rows = ["Yes", "No", "Monthly only"]
+    report = await _lazy_newsletter_opt_in(page, ats, documents, profile, rows=rows)
+    (fill,) = report.fields
+    assert not fill.ok
+    assert "other than just Yes and No" in (fill.error or "")
+    assert await page.locator("input[name=question_20238893004]").input_value() == ""
+
+
 @pytest.mark.browser
 async def test_greenhouse_location_picks_the_profiles_state_capture(
     page: Page, ats: MockATS, documents: Documents

@@ -18,7 +18,12 @@ from teky.apply.answers import (
     relocation_option_answer,
     source_answer,
 )
-from teky.apply.answers.agreements import _ACK_OPTIONS, accuracy_warranty_answer, terms_box_answer
+from teky.apply.answers.agreements import (
+    _ACK_OPTIONS,
+    accuracy_warranty_answer,
+    newsletter_answer,
+    terms_box_answer,
+)
 from teky.apply.answers.experience import experience_months
 from teky.apply.answers.llm import NEEDS_HUMAN
 from teky.apply.answers.questionnaire import BY_ID
@@ -4358,6 +4363,187 @@ def test_plain_terms_box_on_a_lazy_dropdown_stays_unanswered() -> None:
         required=True,
     )
     assert terms_box_answer(f, "Northwind") is None
+
+
+NEWSLETTER = (
+    "Would you like to receive our newsletter? We'll send you updates, news, and exclusive "
+    "content directly to your inbox."
+)
+
+
+async def test_newsletter_opt_in_on_a_lazy_dropdown_is_answered_no(
+    profile: Profile, master: MasterResume
+) -> None:
+    # The real scan reads this react-select with no rows: they're only there once it's opened.
+    f = FormField(key="#news", label=NEWSLETTER, kind="combobox", options=[], required=True)
+    llm = FakeLLM()
+    sheet = await map_answers(
+        [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=False
+    )
+    assert sheet.unanswered == []
+    [result] = sheet.answers
+    assert llm.calls == []
+    assert result.value == "No"
+    assert result.only_among == ["Yes", "No"]
+    assert result.exact_name
+    assert result.source == "default"
+
+
+@pytest.mark.parametrize("kind", ["radio", "select"])
+def test_newsletter_opt_in_picks_no_among_yes_no(kind: FieldKind) -> None:
+    f = FormField(key="#news", label=NEWSLETTER, kind=kind, options=["Yes", "No"], required=True)
+    answer = newsletter_answer(f, "Acme")
+    assert answer is not None
+    assert answer.value == "No"
+    assert answer.only_among == []
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Subscribe to our newsletter",
+        "Do you want to receive marketing emails from Acme?",
+        "Would you like to receive talent community emails from us?",
+    ],
+)
+def test_other_plain_newsletter_wordings_are_answered_no(label: str) -> None:
+    f = FormField(key="#n", label=label, kind="radio", options=["Yes", "No"])
+    answer = newsletter_answer(f, "Acme")
+    assert answer is not None
+    assert answer.value == "No"
+
+
+NEWSLETTER_OWN_RULE = [
+    FormField(
+        key="#n",
+        label="Would you like to receive our newsletter and text message updates?",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Would you like to receive our newsletter and allow us to share your data "
+        "with partners?",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Do you consent to us processing your personal data and sending our newsletter?",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Would you like to receive job alerts and our newsletter?",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Would you like email updates on your application status?",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Would you like to receive our newsletter? Opt out any time.",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Would you like to receive our newsletter?",
+        help_text="We won't share your details with anyone.",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Would you like to receive our newsletter? You can unsubscribe at any time.",
+        kind="combobox",
+        options=[],
+    ),
+    FormField(
+        key="#n",
+        label="Would you like to receive our newsletter?",
+        kind="radio",
+        options=["Yes", "No", "Maybe later"],
+    ),
+    FormField(
+        key="#n",
+        label="Would you like to receive our newsletter?",
+        kind="checkbox",
+        options=["Would you like to receive our newsletter?"],
+    ),
+    FormField(
+        key="#n",
+        label="Check if you do not want our newsletter",
+        kind="checkbox",
+        options=["Check if you do not want our newsletter"],
+    ),
+    FormField(key="#n", label="Newsletter", kind="radio", options=["Yes", "No"]),
+    FormField(
+        key="#n",
+        label="Do you accept the terms and conditions and agree to receive our newsletter?",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Do you agree to the Terms of Use and to receive marketing emails?",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="I acknowledge the code of conduct and would like to receive the newsletter",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Would you like to receive our newsletter and be contacted by recruiters "
+        "about this team?",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Do you want to be considered for our Marketing Communications team?",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Did you receive our newsletter?",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Did you receive one of our marketing emails?",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Would you like to be removed from our newsletter?",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+    FormField(
+        key="#n",
+        label="Would you like to be excluded from marketing emails?",
+        kind="radio",
+        options=["Yes", "No"],
+    ),
+]
+
+
+@pytest.mark.parametrize("f", NEWSLETTER_OWN_RULE, ids=range(len(NEWSLETTER_OWN_RULE)))
+def test_newsletter_like_questions_keep_their_own_rule(f: FormField) -> None:
+    assert newsletter_answer(f, "Acme") is None
 
 
 PRIVACY_ACK_STOPS = [
