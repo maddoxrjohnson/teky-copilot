@@ -25,7 +25,7 @@ from teky.apply.answers.facts import (
     _work_authorization,
     _yes_or_no,
 )
-from teky.apply.answers.questionnaire import asked_each_time, saved_answer
+from teky.apply.answers.questionnaire import YES_NO, asked_each_time, saved_answer
 from teky.apply.answers.salary import PAY_WORDS, _salary
 from teky.apply.entries import entry_answer
 from teky.apply.form import TEXT_KINDS, FormField
@@ -1128,6 +1128,17 @@ def _fact_answer(
         )
     text = _as_text(value, field)
     chosen: str | list[str] = text
+    if fact.lazy_yes_no:
+        # The rows are unread until the menu opens, so the fill checks they are just Yes and No.
+        return Answer(
+            field_key=field.key,
+            value=text,
+            source=fact.source,
+            confidence=DETERMINISTIC_CONFIDENCE,
+            rationale=f"matched {rule.phrases[0]!r}",
+            exact_name=True,
+            only_among=list(YES_NO),
+        )
     if field.is_choice:
         # A yes/no fact only answers a plain Yes or No. "No, but I will need sponsorship later"
         # says something else, and which one fits is the person's call.

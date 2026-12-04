@@ -565,6 +565,59 @@ async def test_greenhouse_clearance_level_checkbox_group_answers_none(
     assert checked == [False, False, False, False, True]
 
 
+async def _lazy_clearance_held(
+    page: Page,
+    ats: MockATS,
+    documents: Documents,
+    profile: Profile,
+    master: MasterResume,
+    *,
+    rows: list[str],
+) -> FillReport:
+    await page.goto(ats.capture_pages("greenhouse-clearance-held-fraud-note")[0])
+    await page.evaluate(
+        """(rows) => {
+            const shell = document.querySelector("#question_13396805007").closest(".select-shell");
+            shell.dataset.name = "question_13396805007";
+            shell.dataset.options = JSON.stringify(rows);
+        }""",
+        rows,
+    )
+    await page.add_script_tag(path=str(PAGES / "select.js"))
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    (scanned,) = [f for f in await extract_fields(page) if f.key == "#question_13396805007"]
+    assert scanned.kind == "combobox"
+    # The real scan read no rows (the menu is empty until opened), though this mock lists them.
+    held = scanned.model_copy(update={"options": []})
+    auth = profile.work_authorization.model_copy(update={"clearance": "none"})
+    picked = deterministic_answer(
+        held, profile.model_copy(update={"work_authorization": auth}), master=master
+    )
+    assert isinstance(picked, Answer)
+    assert picked.value == "No"
+    return await adapter.fill(page, [picked], documents, fields=[held])
+
+
+@pytest.mark.browser
+async def test_greenhouse_clearance_held_with_fraud_note_picks_no_capture(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile, master: MasterResume
+) -> None:
+    report = await _lazy_clearance_held(page, ats, documents, profile, master, rows=["Yes", "No"])
+    assert outcome(report) == {"#question_13396805007": ("No", True)}
+
+
+@pytest.mark.browser
+async def test_greenhouse_clearance_held_stops_where_the_menu_offers_more_capture(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile, master: MasterResume
+) -> None:
+    rows = ["Yes", "No", "Interim Secret"]
+    report = await _lazy_clearance_held(page, ats, documents, profile, master, rows=rows)
+    (fill,) = report.fields
+    assert not fill.ok
+    assert "other than just Yes and No" in (fill.error or "")
+    assert await page.locator("input[name=question_13396805007]").input_value() == ""
+
+
 @pytest.mark.browser
 async def test_greenhouse_whatsapp_optin_combobox_capture(
     page: Page, ats: MockATS, profile: Profile

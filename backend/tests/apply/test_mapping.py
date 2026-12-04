@@ -685,6 +685,12 @@ def with_clearance(profile: Profile, clearance: Clearance | None) -> Profile:
         "Do you hold a US Security Clearance?",
         "Do you currently hold an active Secret clearance?",
         "Do you possess any type of Government Clearance?",
+        "Do you hold a current, active DoD or IC security clearance?",
+        "Do you hold a current, active DoD or IC security clearance? \n\nNote: Misrepresentation "
+        "of security clearance status is fraud. False statements made in connection with a "
+        "federal security clearance investigation are a violation of 18 U.S.C. § 1001 and may "
+        "result in criminal penalties, in addition to immediate disqualification from "
+        "consideration for this position.",
     ],
 )
 def test_holding_a_clearance_is_no_when_the_profile_has_none(
@@ -693,6 +699,20 @@ def test_holding_a_clearance_is_no_when_the_profile_has_none(
     held = with_clearance(profile, clearance)
     result = answer(field(label, "radio", YES_NO), held, master)
     assert (result.value, result.source) == ("No", "profile")
+
+
+@pytest.mark.parametrize("clearance", ["none", "willing"])
+def test_clearance_held_on_an_unread_combobox_is_no_among_yes_and_no(
+    profile: Profile, master: MasterResume, clearance: Clearance
+) -> None:
+    label = (
+        "Do you hold a current, active DoD or IC security clearance? \n\nNote: Misrepresentation "
+        "of security clearance status is fraud."
+    )
+    result = answer(field(label, "combobox", []), with_clearance(profile, clearance), master)
+    assert (result.value, result.source) == ("No", "profile")
+    assert result.only_among == ["Yes", "No"]
+    assert result.exact_name
 
 
 LEVEL_QUESTION = "If you hold an active DOD or IC security clearance, what level?"
@@ -749,6 +769,11 @@ NOT_HELD_NOW = [
     "Have you previously held a security clearance?",
     "Do you have experience working on programs that require a security clearance?",
     "Do you have any dual citizenship or foreign contacts that could affect a clearance?",
+    "Do you hold an active clearance? Note: this position requires one.",
+    "Do you hold an active clearance? Would you be willing to obtain one?",
+    "Do you hold an active security clearance? Clearances inactive for less than 24 months count.",
+    "Do you have an active or current clearance? (Current means inactive for less than 24 months.)",
+    "Do you hold an active clearance? Answer Yes if yours lapsed within the last two years.",
 ]
 
 
@@ -762,7 +787,12 @@ NOT_HELD_NOW = [
         ("Do you have a TS SCI w/ Poly Clearance?", "radio", "secret"),
         ("Do you have a TS SCI w/ Poly Clearance?", "radio", "top_secret"),
         ("Describe your security clearance", "textarea", "willing"),
-        *[(label, "radio", c) for label in NOT_HELD_NOW for c in ("none", "willing")],
+        *[
+            (label, kind, c)
+            for label in NOT_HELD_NOW
+            for kind in ("radio", "combobox")
+            for c in ("none", "willing")
+        ],
     ],
 )
 def test_a_clearance_question_the_profile_cant_answer_is_left_alone(
@@ -774,6 +804,21 @@ def test_a_clearance_question_the_profile_cant_answer_is_left_alone(
 ) -> None:
     f = field(label, kind, YES_NO if kind == "radio" else None)
     assert deterministic_answer(f, with_clearance(profile, clearance), master=master) is None
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("Are you legally authorized to work in the United States?", "Yes"),
+        ("Will you now or in the future require visa sponsorship?", "No"),
+        ("Are you willing to relocate?", "Yes"),
+    ],
+)
+def test_other_yes_no_facts_on_an_unread_combobox_are_typed_without_a_menu_check(
+    profile: Profile, master: MasterResume, label: str, expected: str
+) -> None:
+    result = answer(field(label, "combobox", []), profile, master)
+    assert (result.value, result.only_among) == (expected, [])
 
 
 @pytest.mark.parametrize(

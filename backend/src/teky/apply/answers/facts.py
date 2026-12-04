@@ -44,6 +44,8 @@ class _Fact:
     aliases: tuple[str, ...] = ()
     # The value must match an option word for word, never by a near spelling.
     exact: bool = False
+    # A dropdown with unread rows: the fill checks the menu is just Yes and No before picking.
+    lazy_yes_no: bool = False
 
 
 _US = ("United States", "United States of America", "USA", "US")
@@ -288,7 +290,7 @@ def _yes_or_no(field: FormField) -> bool:
 # Only the direct "do you hold one now" question, with a few words for the level between.
 _CLEARANCE_HELD = re.compile(
     r"^(?:do|does) you (?:currently )?(?:have|hold|possess)(?: an?| any(?: type of)?)?"
-    r" (?:active |current )?(?:\S+ ){0,4}clearance$"
+    r" (?:(?:active|current) ){0,2}(?:\S+ ){0,4}clearance$"
 )
 # Wordings that ask about citizenship, eligibility, the past or the job's requirement.
 _CLEARANCE_OTHER = (
@@ -296,6 +298,14 @@ _CLEARANCE_OTHER = (
     "previously",
     "past",
     "had",
+    "held",
+    "inactive",
+    "lapsed",
+    "expired",
+    "reinstated",
+    "within",
+    "months",
+    "years",
     "citizen",
     "citizenship",
     "understand",
@@ -366,8 +376,15 @@ def _clearance_held(ctx: _Context, field: FormField) -> _Fact:
         label, _CLEARANCE_OTHER
     ):
         return _Fact(None)
-    if _yes_or_no(field) and _CLEARANCE_HELD.match(label):
-        return _Fact(False)
+    # A note after the question ("...? Note: giving false information is fraud") isn't part of it.
+    question, _, rest = field.label.partition("?")
+    asked = label if "?" in rest else norm(question)
+    if _CLEARANCE_HELD.match(asked):
+        if _yes_or_no(field):
+            return _Fact(False)
+        # A dropdown with unread rows is filled only if its menu turns out to be Yes and No.
+        if field.kind == "combobox" and not field.options:
+            return _Fact(False, lazy_yes_no=True)
     if (
         field.is_choice
         and "clearance" in label
