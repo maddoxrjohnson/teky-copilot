@@ -690,6 +690,46 @@ def test_holding_a_clearance_is_no_when_the_profile_has_none(
     assert (result.value, result.source) == ("No", "profile")
 
 
+LEVEL_QUESTION = "If you hold an active DOD or IC security clearance, what level?"
+LEVELS = ["Secret", "Top Secret", "Top Secret/SCI", "TS/SCI Poly", "None"]
+STATUSES = ["None", "Confidential", "Secret", "Top Secret", "Top Secret/SCI"]
+
+
+@pytest.mark.parametrize("clearance", ["none", "willing"])
+@pytest.mark.parametrize(
+    ("label", "kind", "options", "expected"),
+    [
+        (
+            "If you hold an active DOD or IC security clearance, what level?",
+            "checkbox",
+            LEVELS,
+            ["None"],
+        ),
+        (
+            "What is your current U.S. security clearance status?",
+            "checkbox",
+            STATUSES,
+            ["None"],
+        ),
+        ("What is your current U.S. security clearance status?", "select", STATUSES, "None"),
+        ("What is your current U.S. security clearance status?", "radio", STATUSES, "None"),
+        ("Security clearance level", "select", STATUSES, "None"),
+    ],
+)
+def test_clearance_level_question_is_none_when_the_profile_has_none(
+    profile: Profile,
+    master: MasterResume,
+    *,
+    clearance: Clearance,
+    label: str,
+    kind: FieldKind,
+    options: list[str],
+    expected: str | list[str],
+) -> None:
+    result = answer(field(label, kind, options), with_clearance(profile, clearance), master)
+    assert (result.value, result.source) == (expected, "profile")
+
+
 # Clearance questions that aren't "do you hold one now", which "none" doesn't answer.
 NOT_HELD_NOW = [
     "Are you currently a U.S. citizen, as required for clearance?",
@@ -728,6 +768,55 @@ def test_a_clearance_question_the_profile_cant_answer_is_left_alone(
     clearance: Clearance | None,
 ) -> None:
     f = field(label, kind, YES_NO if kind == "radio" else None)
+    assert deterministic_answer(f, with_clearance(profile, clearance), master=master) is None
+
+
+@pytest.mark.parametrize(
+    ("label", "kind", "clearance", "options"),
+    [
+        *[(LEVEL_QUESTION, "checkbox", c, LEVELS) for c in ("secret", "top_secret", None)],
+        (LEVEL_QUESTION, "checkbox", "willing", LEVELS[:-1]),
+        (LEVEL_QUESTION, "checkbox", "none", [*LEVELS[:-1], "None, but willing to obtain"]),
+        (LEVEL_QUESTION, "checkbox", "none", [*LEVELS, "No clearance"]),
+        ("What is the highest level of clearance you have held?", "select", "none", LEVELS),
+        ("What level of clearance are you willing to obtain?", "select", "willing", LEVELS),
+        *[
+            (label, "select", "willing", STATUSES)
+            for label in (
+                "Which clearance level would you be able to attain?",
+                "What level of clearance could you get?",
+                "If selected, which clearance level would you need sponsored?",
+                "What clearance level does this role need?",
+                "What level of clearance did you have at your last job?",
+            )
+        ],
+        ("Which clearance levels are you interested in?", "checkbox", "willing", STATUSES),
+        (
+            "What is your visa status? A security clearance may be needed.",
+            "select",
+            "willing",
+            ["None", "H-1B", "F-1"],
+        ),
+        *[
+            ("What is your clearance status?", "radio", "willing", options)
+            for options in (
+                ["None", "None, but willing to obtain", "Active Secret"],
+                ["None", "Willing to obtain", "Active Secret"],
+            )
+        ],
+        (LEVEL_QUESTION, "checkbox", "willing", [*LEVELS, "None, but willing to obtain"]),
+    ],
+)
+def test_a_clearance_level_question_the_profile_cant_answer_is_left_alone(
+    profile: Profile,
+    master: MasterResume,
+    *,
+    label: str,
+    kind: FieldKind,
+    clearance: Clearance | None,
+    options: list[str],
+) -> None:
+    f = field(label, kind, options)
     assert deterministic_answer(f, with_clearance(profile, clearance), master=master) is None
 
 

@@ -495,6 +495,29 @@ async def test_greenhouse_attestation_dropdown_is_not_answered_with_skills(
 
 
 @pytest.mark.browser
+async def test_greenhouse_clearance_level_checkbox_group_answers_none(
+    page: Page, ats: MockATS, profile: Profile, master: MasterResume, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("greenhouse-clearance-level-checkbox")[0])
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    (level,) = [f for f in await adapter.fields(page) if "what level" in f.label]
+    assert (level.kind, level.required) == ("checkbox", True)
+    assert level.options == ["Secret", "Top Secret", "Top Secret/SCI", "TS/SCI Poly", "None"]
+
+    auth = profile.work_authorization.model_copy(update={"clearance": "willing"})
+    mapped = deterministic_answer(
+        level, profile.model_copy(update={"work_authorization": auth}), master=master
+    )
+    assert isinstance(mapped, Answer)
+    assert mapped.value == ["None"]
+
+    report = await adapter.fill(page, [mapped], documents)
+    assert report.ok, report.mismatches
+    checked = await page.locator(level.key).evaluate_all("boxes => boxes.map(b => b.checked)")
+    assert checked == [False, False, False, False, True]
+
+
+@pytest.mark.browser
 async def test_greenhouse_whatsapp_optin_combobox_capture(
     page: Page, ats: MockATS, profile: Profile
 ) -> None:

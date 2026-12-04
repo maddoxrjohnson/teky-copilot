@@ -316,17 +316,71 @@ _CLEARANCE_OTHER = (
 )
 
 
+# Asks which level or status he holds now; "highest ... held", the future, a role's need
+# and willingness stay out.
+_CLEARANCE_LEVEL_ASK = ("level", "status", "which", "what type", "what kind")
+_CLEARANCE_LEVEL_NOW = ("hold", "have", "possess", "current", "currently", "active")
+_CLEARANCE_LEVEL_BARE = re.compile(
+    r"^(?:what is your )?(?:u s |us )?(?:security )?clearance (?:level|status)$"
+)
+_CLEARANCE_LEVEL_OTHER = (
+    "held",
+    "highest",
+    "could",
+    "would",
+    "can",
+    "able",
+    "will",
+    "attain",
+    "get",
+    "interested",
+    "need",
+    "sponsor",
+    "sponsored",
+    "role",
+    "position",
+    "did",
+    "last",
+)
+_CLEARANCE_LEVELS = ("confidential", "secret", "top secret", "ts", "sci", "public trust")
+_CLEARANCE_WILLING = ("willing", "obtain", "eligible", "able", "pursue")
+# The only options that plainly say he holds none; "None, but willing to obtain" is not one.
+_NO_CLEARANCE = frozenset(
+    {
+        "none",
+        "no clearance",
+        "none held",
+        "n a",
+        "not applicable",
+        "i do not hold a clearance",
+        "i do not have a clearance",
+    }
+)
+
+
 def _clearance_held(ctx: _Context, field: FormField) -> _Fact:
-    # Only "No" is a fact the profile gives: a held clearance's level doesn't say which
+    # "No" and "None" are the facts the profile gives: a held clearance's level doesn't say which
     # levels a question accepts, so those are left to the saved answers, the model or a human.
     label = norm(field.label)
-    if (
-        _yes_or_no(field)
-        and _CLEARANCE_HELD.match(label)
-        and not _has(label, _CLEARANCE_OTHER)
-        and ctx.profile.work_authorization.clearance in ("none", "willing")
+    if ctx.profile.work_authorization.clearance not in ("none", "willing") or _has(
+        label, _CLEARANCE_OTHER
     ):
+        return _Fact(None)
+    if _yes_or_no(field) and _CLEARANCE_HELD.match(label):
         return _Fact(False)
+    if (
+        field.is_choice
+        and "clearance" in label
+        and _has(label, _CLEARANCE_LEVEL_ASK)
+        and (_has(label, _CLEARANCE_LEVEL_NOW) or _CLEARANCE_LEVEL_BARE.match(label))
+        and not _has(label, _CLEARANCE_LEVEL_OTHER)
+        # Plain "None" beside "None, but willing to obtain" would say he isn't willing.
+        and not any(_has(norm(o), _CLEARANCE_WILLING) for o in field.options)
+    ):
+        nones = [o for o in field.options if norm(o) in _NO_CLEARANCE]
+        levels = [o for o in field.options if _has(norm(o), _CLEARANCE_LEVELS)]
+        if len(nones) == 1 and levels:
+            return _Fact(nones[0], exact=True)
     return _Fact(None)
 
 
