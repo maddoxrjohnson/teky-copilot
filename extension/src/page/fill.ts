@@ -6,7 +6,9 @@ import {
   cleanValue,
   currentValue,
   optionLabel,
+  byIdNear,
   shown,
+  within,
   type Extraction,
 } from "./extract";
 import { clearHighlights, mark, summarize, type Tone } from "./highlight";
@@ -38,12 +40,13 @@ const sameValue = (current: FormField["current_value"], wanted: Answer["value"])
 
 // The same calls a keystroke-driven edit ends in, so framework-managed inputs see the change:
 // React and friends shadow `value` on the instance, so the prototype's setter is the real one.
+// Composed like a keystroke's, so a page listening outside a web component's shadow root hears it.
 function setValue(el: TextControl, value: string, { blur = true } = {}) {
   const proto = Object.getPrototypeOf(el) as object;
   el.focus({ preventScroll: true });
   Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(el, value);
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-  el.dispatchEvent(new Event("change", { bubbles: true }));
+  el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
   if (blur) el.blur();
 }
 
@@ -109,7 +112,7 @@ function menuFor(input: HTMLInputElement, before: Set<Element>): Element | null 
   for (const owner of new Set([input, input.closest("[role=combobox]")])) {
     const ids = owner?.getAttribute("aria-controls") || owner?.getAttribute("aria-owns") || "";
     for (const id of ids.split(/\s+/).filter(Boolean)) {
-      const menu = document.getElementById(id);
+      const menu = byIdNear(input, id);
       if (menu) return menu;
     }
   }
@@ -166,7 +169,7 @@ function chosenText(input: HTMLInputElement): string {
   if (!box) return "";
   const notes = ["aria-labelledby", "aria-describedby", "aria-errormessage"]
     .flatMap((a) => (input.getAttribute(a) ?? "").split(/\s+/))
-    .map((id) => (id ? document.getElementById(id) : null));
+    .map((id) => (id ? byIdNear(input, id) : null));
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
   const parts: string[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -241,13 +244,25 @@ async function pick(input: HTMLInputElement, wanted: string): Promise<Picked> {
   return "missed";
 }
 
+// The resume only goes to a box that asks for one, the way the backend's own rule reads its label,
+// and that takes a PDF: never to a profile photo or an "Easy Apply" box. \b fails next to é
+// without the u flag, so the edges are spelled out.
+const RESUME_BOX = /(?<![a-z])(?:r[eé]sum[eé]|cv|curriculum vitae)(?![a-z])/i;
+const takesPdf = (input: HTMLInputElement) => {
+  const types = input.accept.split(",").map((t) => t.trim().toLowerCase());
+  return (
+    !input.accept.trim() ||
+    types.some((t) => [".pdf", "application/pdf", "application/*", "*/*"].includes(t))
+  );
+};
+
 function attach(input: HTMLInputElement, resume: Resume) {
   const bytes = Uint8Array.from(atob(resume.base64), (c) => c.charCodeAt(0));
   const transfer = new DataTransfer();
   transfer.items.add(new File([bytes], resume.name, { type: "application/pdf" }));
   input.files = transfer.files;
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  input.dispatchEvent(new Event("change", { bubbles: true }));
+  input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
 }
 
 // The element whose outline says "this question": the group's box for a set of options, the
@@ -324,6 +339,7 @@ async function apply(
       if (!isFileRef(answer.value) || answer.value.kind !== "resume" || !resume) {
         return skip("Attach this yourself");
       }
+      if (!RESUME_BOX.test(field.label) || !takesPdf(first)) return skip("Attach this yourself");
       attach(first, resume);
       return done();
     }
@@ -393,7 +409,7 @@ export async function fill(
   // user opened counts.
   const live = (key: string) =>
     scan.root.isConnected
-      ? (scan.elements.get(key) ?? []).filter((e) => e.isConnected && scan.root.contains(e))
+      ? (scan.elements.get(key) ?? []).filter((e) => e.isConnected && within(scan.root, e))
       : [];
   for (const field of [...fields].sort((a, b) => order(a) - order(b))) {
     const elements = live(field.key);

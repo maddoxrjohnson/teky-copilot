@@ -1,0 +1,1771 @@
+<!-- A SmartRecruiters one-click apply page (12-04), trimmed: every control sits in an open shadow
+     root of a Spotlight web component, serialized as <template shadowrootmode="open">, with no
+     <form> anywhere. The closed dropdown menus get display: none, which the real page sets from
+     a shadow stylesheet that is not serialized. -->
+<div class="topbar flex flex-row flex-jc-center" data-test="topbar">
+  <div class="oneclick-wrapper">
+    <div class="flex flex-row flex-jc-space-between flex-ai-center">
+      <div></div>
+      <div class="topbar-job-details">
+        <p class="font--x-bold spl-text-sm md:spl-text-lg" data-test="topbar-job-title">
+          Example Role
+        </p>
+        <p
+          class="spl-my-05 flex flex-ai-center spl-text-sm md:spl-text-lg"
+          data-test="topbar-location"
+        >
+          Springfield, United States
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
+<oc-app-root class="oc-content" ng-version="21.2.27">
+  <spl-wrapper>
+    <template shadowrootmode="open">
+      <spl-context-provider id="a47bcd93-9e1f-4972-8091-cb32a73993f8">
+        <template shadowrootmode="open">
+          <slot></slot>
+        </template>
+        <slot></slot>
+      </spl-context-provider>
+    </template>
+    <router-outlet></router-outlet>
+    <oc-oneclick-form-root>
+      <div class="spl-flex spl-flex-col">
+        <div class="spl-flex spl-flex-col spl-items-center">
+          <div class="spl-max-w-[1170px] spl-py-0 spl-px-2 spl-w-full">
+            <header>
+              <h1 class="spl-text-h3 visually-hidden">Example Role</h1>
+            </header>
+            <main>
+              <router-outlet></router-outlet>
+              <oc-oneclick-form>
+                <div>
+                  <oc-easy-apply>
+                    <div data-test="easy-apply-container" class="form-section">
+                      <spl-typography-title data-test="section-title" variant="lg">
+                        <template shadowrootmode="open">
+                          <h3 class="c-spl-typography-title c-spl-typography-title--lg">
+                            <slot></slot>
+                          </h3>
+                        </template>
+                        Easy Apply
+                      </spl-typography-title>
+                      <spl-typography-body class="spl-mt-1" variant="md">
+                        <template shadowrootmode="open">
+                          <p class="c-spl-typography-body c-spl-typography-body--md">
+                            <slot></slot>
+                          </p>
+                        </template>
+                        Choose an option to autocomplete your application. You can still fill your
+                        profile manually.
+                      </spl-typography-body>
+                      <div
+                        class="spl-flex spl-flex-col sm:spl-flex-row spl-items-center spl-gap-y-1 spl-gap-x-3 spl-mt-2"
+                      >
+                        <oc-apply-with-resume class="spl-w-full">
+                          <spl-form-field reserveerrormsgspacing="true" variant="vertical">
+                            <template shadowrootmode="open">
+                              <spl-internal-form-field variant="vertical">
+                                <template shadowrootmode="open">
+                                  <div class="c-spl-form-field c-spl-form-field--vertical">
+                                    <slot name="label"></slot>
+                                    <slot name="description"></slot>
+                                    <slot class="c-spl-form-field-slot"></slot>
+                                    <spl-typography-body variant="sm" class="  ">
+                                      <template shadowrootmode="open">
+                                        <p class="c-spl-typography-body c-spl-typography-body--sm">
+                                          <slot></slot>
+                                        </p>
+                                      </template>
+                                      <slot name="error-msg"></slot>
+                                    </spl-typography-body>
+                                  </div>
+                                </template>
+                                <slot></slot>
+                                <slot name="label-content" slot="label-content"></slot>
+                                <slot name="label-suffix" slot="label-suffix"></slot>
+                              </spl-internal-form-field>
+                            </template>
+                            <spl-dropzone
+                              data-test="apply-with-resume-container"
+                              hidefilelist=""
+                              label=""
+                              browselabel=""
+                              enablefiledeletions=""
+                            >
+                              <template shadowrootmode="open">
+                                <div class="c-spl-dropzone-wrapper c-spl-dropzone">
+                                  <slot name="icon"></slot>
+                                  <label for="spl-dropzone-file-input-2">
+                                    <span class="c-spl-dropzone-label c-spl-dropzone-label-browse"
+                                      >Choose a file</span
+                                    >
+                                    <span class="c-spl-dropzone-label">or drop it here</span>
+                                  </label>
+                                  <input
+                                    type="file"
+                                    id="spl-dropzone-file-input-2"
+                                    accept=".doc, .dot, .rmr, .rsm, .resume, .oxps, .pdf, .p7s, .ai, .rtf, .pages, .gdoc, .gslides, .xls, .xlsm, .pub, .msg, .ppt, .wps, .ods, .odt, .pptx, .ppsx, .xlsx, .docx, .dotx, .sxw, .wpd, .abw, .mp3, .m4a, .wav, .psd, .eml, .ical, .ics, .ifb, .icalendar, .ics_response, .csv, .txt, .text, .vcf, .mp4, .mo"
+                                    aria-describedby="spl-dropzone-restriction-label-2"
+                                  />
+                                  <span
+                                    class="c-spl-dropzone-label c-spl-dropzone-label-restriction"
+                                    id="spl-dropzone-restriction-label-2"
+                                    >10MB size limit</span
+                                  >
+                                </div>
+                              </template>
+                            </spl-dropzone>
+                          </spl-form-field>
+                        </oc-apply-with-resume>
+                        <div
+                          class="spl-flex spl-flex-col spl-items-center spl-self-stretch spl-mx-2"
+                        >
+                          <div class="spl-flex-1 spl-flex"></div>
+                          <spl-typography-body variant="md" fontweight="regular" class="spl-py-1">
+                            <template shadowrootmode="open">
+                              <p class="c-spl-typography-body c-spl-typography-body--md">
+                                <slot></slot>
+                              </p>
+                            </template>
+                            or
+                          </spl-typography-body>
+                          <div class="spl-flex-1 spl-flex"></div>
+                        </div>
+                      </div>
+                    </div>
+                  </oc-easy-apply>
+                  <oc-personal-information>
+                    <div
+                      data-test="personal-information"
+                      class="form-section ng-untouched ng-pristine ng-invalid"
+                    >
+                      <spl-typography-title data-test="section-title" variant="lg">
+                        <template shadowrootmode="open">
+                          <h3 class="c-spl-typography-title c-spl-typography-title--lg">
+                            <slot></slot>
+                          </h3>
+                        </template>
+                        Personal information
+                      </spl-typography-title>
+                      <spl-typography-body class="spl-my-1" variant="md">
+                        <template shadowrootmode="open">
+                          <p class="c-spl-typography-body c-spl-typography-body--md">
+                            <slot></slot>
+                          </p>
+                        </template>
+                        Fields marked with * are required.
+                      </spl-typography-body>
+                      <oc-avatar>
+                        <div data-test="avatar" class="spl-my-2">
+                          <div class="avatar-container">
+                            <spl-form-field reserveerrormsgspacing="true" variant="vertical">
+                              <template shadowrootmode="open">
+                                <spl-internal-form-field variant="vertical">
+                                  <template shadowrootmode="open">
+                                    <div class="c-spl-form-field c-spl-form-field--vertical">
+                                      <slot name="label"></slot>
+                                      <slot name="description"></slot>
+                                      <slot class="c-spl-form-field-slot"></slot>
+                                      <spl-typography-body variant="sm" class="  ">
+                                        <template shadowrootmode="open">
+                                          <p
+                                            class="c-spl-typography-body c-spl-typography-body--sm"
+                                          >
+                                            <slot></slot>
+                                          </p>
+                                        </template>
+                                        <slot name="error-msg"></slot>
+                                      </spl-typography-body>
+                                    </div>
+                                  </template>
+                                  <slot></slot>
+                                  <slot name="label-content" slot="label-content"></slot>
+                                  <slot name="label-suffix" slot="label-suffix"></slot>
+                                </spl-internal-form-field>
+                              </template>
+                              <div ocappdrag=""></div>
+                              <oc-file-upload-button>
+                                <div>
+                                  <spl-tooltip
+                                    basic=""
+                                    position="top"
+                                    variant="dark"
+                                    positionstrategy="fixed"
+                                    pointervisibility=""
+                                    shouldflip=""
+                                    preferredflippositions='["top","bottom","left","right","top-start","top-end","bottom-start","bottom-end"]'
+                                    showdelay="0"
+                                    trigger="hover"
+                                    content="Upload profile image"
+                                  >
+                                    <template shadowrootmode="open">
+                                      <span class="c-spl-tooltip">
+                                        <span class="c-spl-tooltip-slot">
+                                          <slot></slot>
+                                        </span>
+                                        <div
+                                          role="tooltip"
+                                          id="tooltip-0"
+                                          aria-label="Tooltip"
+                                          class="c-spl-tooltip-wrapper c-spl-tooltip-wrapper--basic c-spl-tooltip-wrapper--dark"
+                                          data-tooltip-position="top"
+                                          data-tooltip-type="basic"
+                                        >
+                                          <div class="c-spl-tooltip-wrapper-content">
+                                            <div class="c-spl-tooltip-wrapper-content-text">
+                                              <spl-typography-body variant="b2">
+                                                <template shadowrootmode="open">
+                                                  <p
+                                                    class="c-spl-typography-body c-spl-typography-body--b2"
+                                                  >
+                                                    <slot></slot>
+                                                  </p>
+                                                </template>
+                                                Upload profile image
+                                              </spl-typography-body>
+                                            </div>
+                                          </div>
+                                          <div class="c-spl-tooltip-wrapper-bar"></div>
+                                        </div>
+                                      </span>
+                                    </template>
+                                    <button
+                                      type="button"
+                                      class="avatar-action-button"
+                                      data-sr-id="fileUpload-uploadButton"
+                                      data-test="avatar-browse"
+                                      aria-label="Upload profile image"
+                                    ></button>
+                                  </spl-tooltip>
+                                  <input
+                                    type="file"
+                                    class="file-upload-input"
+                                    name="file-upload-13bda470-ef7a-41ef-88c8-d7e11e38ac75"
+                                    accept=".bmp,.gif,.jfif,.jpeg,.jpg,.png,.tif,.tiff,.webp"
+                                    aria-label="Upload profile image"
+                                  />
+                                </div>
+                              </oc-file-upload-button>
+                            </spl-form-field>
+                          </div>
+                        </div>
+                      </oc-avatar>
+                      <div class="spl-flex spl-flex-col sm:spl-flex-row sm:spl-gap-3">
+                        <div data-test="personal-info-first-name" class="spl-w-full">
+                          <oc-input
+                            formcontrolname="firstName"
+                            attrid="first-name-input"
+                            data-test="personal-info-first-name-input"
+                            autocomplete="given-name"
+                            customrequiredmessagekey="oneclick-ui.common.validation.personal_info.first_name"
+                            class="ng-untouched ng-pristine ng-invalid"
+                          >
+                            <spl-input
+                              reserveerrormsgspacing=""
+                              type="text"
+                              data-test=""
+                              class="ng-untouched ng-pristine ng-invalid"
+                              required=""
+                              id="first-name-input"
+                              label="First name"
+                              autocomplete="given-name"
+                            >
+                              <template shadowrootmode="open">
+                                <spl-internal-form-field
+                                  reserveerrormsgspacing=""
+                                  variant="vertical"
+                                >
+                                  <template shadowrootmode="open">
+                                    <div class="c-spl-form-field c-spl-form-field--vertical">
+                                      <slot name="label"></slot>
+                                      <slot name="description"></slot>
+                                      <slot class="c-spl-form-field-slot"></slot>
+                                      <spl-typography-body
+                                        variant="sm"
+                                        class="c-spl-form-field-error c-spl-form-field-error--spaced"
+                                      >
+                                        <template shadowrootmode="open">
+                                          <p
+                                            class="c-spl-typography-body c-spl-typography-body--sm"
+                                          >
+                                            <slot></slot>
+                                          </p>
+                                        </template>
+                                        <slot name="error-msg"></slot>
+                                      </spl-typography-body>
+                                    </div>
+                                  </template>
+                                  <label
+                                    slot="label"
+                                    class="c-spl-form-field-label"
+                                    for="first-name-input"
+                                    id="first-name-input-label"
+                                  >
+                                    <spl-typography-label variant="md">
+                                      <template shadowrootmode="open">
+                                        <span
+                                          class="c-spl-typography-label c-spl-typography-label--md"
+                                        >
+                                          <slot></slot>
+                                        </span>
+                                      </template>
+                                      <span class="c-spl-form-field-label-wrapper">
+                                        <span class="c-spl-form-field-label-required-group">
+                                          First name
+                                          <span
+                                            class="c-spl-form-field-required-mark"
+                                            aria-hidden="true"
+                                            >*</span
+                                          >
+                                        </span>
+                                        <span class="c-spl-form-field-label-suffix">
+                                          <slot name="label-suffix"></slot>
+                                        </span>
+                                      </span>
+                                    </spl-typography-label>
+                                  </label>
+                                  <div class="c-spl-input-grid">
+                                    <div class="c-spl-input-slot c-spl-input-slot-hidden">
+                                      <slot name="before"></slot>
+                                    </div>
+                                    <div class="c-spl-input-wrapper">
+                                      <slot name="inner-prefix" class="  "></slot>
+                                      <input
+                                        autocomplete="given-name"
+                                        class="c-spl-input"
+                                        id="first-name-input"
+                                        type="text"
+                                        placeholder=""
+                                        aria-invalid="false"
+                                        aria-required="true"
+                                      />
+                                      <slot name="inner-suffix" class="  "></slot>
+                                    </div>
+                                    <div class="c-spl-input-slot">
+                                      <slot name="after"></slot>
+                                    </div>
+                                  </div>
+                                </spl-internal-form-field>
+                              </template>
+                            </spl-input>
+                          </oc-input>
+                        </div>
+                        <div data-test="personal-info-last-name" class="spl-w-full">
+                          <oc-input
+                            formcontrolname="lastName"
+                            attrid="last-name-input"
+                            data-test="personal-info-last-name-input"
+                            autocomplete="family-name"
+                            customrequiredmessagekey="oneclick-ui.common.validation.personal_info.last_name"
+                            class="ng-untouched ng-pristine ng-invalid"
+                          >
+                            <spl-input
+                              reserveerrormsgspacing=""
+                              type="text"
+                              data-test=""
+                              class="ng-untouched ng-pristine ng-invalid"
+                              required=""
+                              id="last-name-input"
+                              label="Last name"
+                              autocomplete="family-name"
+                            >
+                              <template shadowrootmode="open">
+                                <spl-internal-form-field
+                                  reserveerrormsgspacing=""
+                                  variant="vertical"
+                                >
+                                  <template shadowrootmode="open">
+                                    <div class="c-spl-form-field c-spl-form-field--vertical">
+                                      <slot name="label"></slot>
+                                      <slot name="description"></slot>
+                                      <slot class="c-spl-form-field-slot"></slot>
+                                      <spl-typography-body
+                                        variant="sm"
+                                        class="c-spl-form-field-error c-spl-form-field-error--spaced"
+                                      >
+                                        <template shadowrootmode="open">
+                                          <p
+                                            class="c-spl-typography-body c-spl-typography-body--sm"
+                                          >
+                                            <slot></slot>
+                                          </p>
+                                        </template>
+                                        <slot name="error-msg"></slot>
+                                      </spl-typography-body>
+                                    </div>
+                                  </template>
+                                  <label
+                                    slot="label"
+                                    class="c-spl-form-field-label"
+                                    for="last-name-input"
+                                    id="last-name-input-label"
+                                  >
+                                    <spl-typography-label variant="md">
+                                      <template shadowrootmode="open">
+                                        <span
+                                          class="c-spl-typography-label c-spl-typography-label--md"
+                                        >
+                                          <slot></slot>
+                                        </span>
+                                      </template>
+                                      <span class="c-spl-form-field-label-wrapper">
+                                        <span class="c-spl-form-field-label-required-group">
+                                          Last name
+                                          <span
+                                            class="c-spl-form-field-required-mark"
+                                            aria-hidden="true"
+                                            >*</span
+                                          >
+                                        </span>
+                                        <span class="c-spl-form-field-label-suffix">
+                                          <slot name="label-suffix"></slot>
+                                        </span>
+                                      </span>
+                                    </spl-typography-label>
+                                  </label>
+                                  <div class="c-spl-input-grid">
+                                    <div class="c-spl-input-slot c-spl-input-slot-hidden">
+                                      <slot name="before"></slot>
+                                    </div>
+                                    <div class="c-spl-input-wrapper">
+                                      <slot name="inner-prefix" class="  "></slot>
+                                      <input
+                                        autocomplete="family-name"
+                                        class="c-spl-input"
+                                        id="last-name-input"
+                                        type="text"
+                                        placeholder=""
+                                        aria-invalid="false"
+                                        aria-required="true"
+                                      />
+                                      <slot name="inner-suffix" class="  "></slot>
+                                    </div>
+                                    <div class="c-spl-input-slot">
+                                      <slot name="after"></slot>
+                                    </div>
+                                  </div>
+                                </spl-internal-form-field>
+                              </template>
+                            </spl-input>
+                          </oc-input>
+                        </div>
+                      </div>
+                      <div class="spl-flex spl-flex-col sm:spl-flex-row sm:spl-gap-3">
+                        <div data-test="personal-info-email" class="spl-w-full">
+                          <oc-input
+                            formcontrolname="email"
+                            type="email"
+                            attrid="email-input"
+                            data-test="personal-info-email-input"
+                            autocomplete="email"
+                            customrequiredmessagekey="oneclick-ui.common.validation.personal_info.email"
+                            class="ng-untouched ng-pristine ng-invalid"
+                          >
+                            <spl-input
+                              reserveerrormsgspacing=""
+                              type="email"
+                              data-test=""
+                              class="ng-untouched ng-pristine ng-invalid"
+                              required=""
+                              id="email-input"
+                              label="Email"
+                              autocomplete="email"
+                            >
+                              <template shadowrootmode="open">
+                                <spl-internal-form-field
+                                  reserveerrormsgspacing=""
+                                  variant="vertical"
+                                >
+                                  <template shadowrootmode="open">
+                                    <div class="c-spl-form-field c-spl-form-field--vertical">
+                                      <slot name="label"></slot>
+                                      <slot name="description"></slot>
+                                      <slot class="c-spl-form-field-slot"></slot>
+                                      <spl-typography-body
+                                        variant="sm"
+                                        class="c-spl-form-field-error c-spl-form-field-error--spaced"
+                                      >
+                                        <template shadowrootmode="open">
+                                          <p
+                                            class="c-spl-typography-body c-spl-typography-body--sm"
+                                          >
+                                            <slot></slot>
+                                          </p>
+                                        </template>
+                                        <slot name="error-msg"></slot>
+                                      </spl-typography-body>
+                                    </div>
+                                  </template>
+                                  <label
+                                    slot="label"
+                                    class="c-spl-form-field-label"
+                                    for="email-input"
+                                    id="email-input-label"
+                                  >
+                                    <spl-typography-label variant="md">
+                                      <template shadowrootmode="open">
+                                        <span
+                                          class="c-spl-typography-label c-spl-typography-label--md"
+                                        >
+                                          <slot></slot>
+                                        </span>
+                                      </template>
+                                      <span class="c-spl-form-field-label-wrapper">
+                                        <span class="c-spl-form-field-label-required-group">
+                                          Email
+                                          <span
+                                            class="c-spl-form-field-required-mark"
+                                            aria-hidden="true"
+                                            >*</span
+                                          >
+                                        </span>
+                                        <span class="c-spl-form-field-label-suffix">
+                                          <slot name="label-suffix"></slot>
+                                        </span>
+                                      </span>
+                                    </spl-typography-label>
+                                  </label>
+                                  <div class="c-spl-input-grid">
+                                    <div class="c-spl-input-slot c-spl-input-slot-hidden">
+                                      <slot name="before"></slot>
+                                    </div>
+                                    <div class="c-spl-input-wrapper">
+                                      <slot name="inner-prefix" class="  "></slot>
+                                      <input
+                                        autocomplete="email"
+                                        class="c-spl-input"
+                                        id="email-input"
+                                        type="email"
+                                        placeholder=""
+                                        aria-invalid="false"
+                                        aria-required="true"
+                                      />
+                                      <slot name="inner-suffix" class="  "></slot>
+                                    </div>
+                                    <div class="c-spl-input-slot">
+                                      <slot name="after"></slot>
+                                    </div>
+                                  </div>
+                                </spl-internal-form-field>
+                              </template>
+                            </spl-input>
+                          </oc-input>
+                        </div>
+                        <div data-test="personal-info-email-confirm" class="spl-w-full">
+                          <oc-input
+                            formcontrolname="emailConfirmation"
+                            type="email"
+                            attrid="confirm-email-input"
+                            data-test="personal-info-email-confirm-input"
+                            autocomplete="email"
+                            customrequiredmessagekey="oneclick-ui.common.validation.personal_info.email"
+                            class="ng-untouched ng-pristine ng-invalid"
+                          >
+                            <spl-input
+                              reserveerrormsgspacing=""
+                              type="email"
+                              data-test=""
+                              class="ng-untouched ng-pristine ng-invalid"
+                              required=""
+                              id="confirm-email-input"
+                              label="Confirm your email"
+                              autocomplete="email"
+                            >
+                              <template shadowrootmode="open">
+                                <spl-internal-form-field
+                                  reserveerrormsgspacing=""
+                                  variant="vertical"
+                                >
+                                  <template shadowrootmode="open">
+                                    <div class="c-spl-form-field c-spl-form-field--vertical">
+                                      <slot name="label"></slot>
+                                      <slot name="description"></slot>
+                                      <slot class="c-spl-form-field-slot"></slot>
+                                      <spl-typography-body
+                                        variant="sm"
+                                        class="c-spl-form-field-error c-spl-form-field-error--spaced"
+                                      >
+                                        <template shadowrootmode="open">
+                                          <p
+                                            class="c-spl-typography-body c-spl-typography-body--sm"
+                                          >
+                                            <slot></slot>
+                                          </p>
+                                        </template>
+                                        <slot name="error-msg"></slot>
+                                      </spl-typography-body>
+                                    </div>
+                                  </template>
+                                  <label
+                                    slot="label"
+                                    class="c-spl-form-field-label"
+                                    for="confirm-email-input"
+                                    id="confirm-email-input-label"
+                                  >
+                                    <spl-typography-label variant="md">
+                                      <template shadowrootmode="open">
+                                        <span
+                                          class="c-spl-typography-label c-spl-typography-label--md"
+                                        >
+                                          <slot></slot>
+                                        </span>
+                                      </template>
+                                      <span class="c-spl-form-field-label-wrapper">
+                                        <span class="c-spl-form-field-label-required-group">
+                                          Confirm your email
+                                          <span
+                                            class="c-spl-form-field-required-mark"
+                                            aria-hidden="true"
+                                            >*</span
+                                          >
+                                        </span>
+                                        <span class="c-spl-form-field-label-suffix">
+                                          <slot name="label-suffix"></slot>
+                                        </span>
+                                      </span>
+                                    </spl-typography-label>
+                                  </label>
+                                  <div class="c-spl-input-grid">
+                                    <div class="c-spl-input-slot c-spl-input-slot-hidden">
+                                      <slot name="before"></slot>
+                                    </div>
+                                    <div class="c-spl-input-wrapper">
+                                      <slot name="inner-prefix" class="  "></slot>
+                                      <input
+                                        autocomplete="email"
+                                        class="c-spl-input"
+                                        id="confirm-email-input"
+                                        type="email"
+                                        placeholder=""
+                                        aria-invalid="false"
+                                        aria-required="true"
+                                      />
+                                      <slot name="inner-suffix" class="  "></slot>
+                                    </div>
+                                    <div class="c-spl-input-slot">
+                                      <slot name="after"></slot>
+                                    </div>
+                                  </div>
+                                </spl-internal-form-field>
+                              </template>
+                            </spl-input>
+                          </oc-input>
+                        </div>
+                      </div>
+                      <div class="spl-flex spl-flex-col sm:spl-flex-row sm:spl-gap-3 spl-items-end">
+                        <div data-test="personal-info-location" class="spl-w-full">
+                          <oc-location-autocomplete-wrapper
+                            customrequiredmessagekey="oneclick-ui.common.validation.personal_info.place-of-residence"
+                            class="ng-untouched ng-pristine ng-valid"
+                          >
+                            <oc-location-autocomplete class="ng-untouched ng-pristine ng-valid">
+                              <spl-autocomplete
+                                minquerylength="3"
+                                data-test="location-autocomplete"
+                                data-sr-id="location-autocomplete-search"
+                                reserveerrormsgspacing=""
+                                class="ng-untouched ng-pristine ng-valid"
+                                id="spl-form-element_10"
+                                label="City"
+                                nomatcheslabel="No matches found"
+                              >
+                                <template shadowrootmode="open">
+                                  <div data-sr-id="location-autocomplete-search-root">
+                                    <spl-internal-form-field
+                                      reserveerrormsgspacing=""
+                                      variant="vertical"
+                                    >
+                                      <template shadowrootmode="open">
+                                        <div class="c-spl-form-field c-spl-form-field--vertical">
+                                          <slot name="label"></slot>
+                                          <slot name="description"></slot>
+                                          <slot class="c-spl-form-field-slot"></slot>
+                                          <spl-typography-body
+                                            variant="sm"
+                                            class="c-spl-form-field-error c-spl-form-field-error--spaced"
+                                          >
+                                            <template shadowrootmode="open">
+                                              <p
+                                                class="c-spl-typography-body c-spl-typography-body--sm"
+                                              >
+                                                <slot></slot>
+                                              </p>
+                                            </template>
+                                            <slot name="error-msg"></slot>
+                                          </spl-typography-body>
+                                        </div>
+                                      </template>
+                                      <div
+                                        class="c-spl-autocomplete-status"
+                                        role="status"
+                                        aria-live="polite"
+                                        aria-atomic="true"
+                                        data-sr-id="location-autocomplete-search-clearStatus"
+                                      ></div>
+                                      <spl-dropdown
+                                        class="c-spl-autocomplete-dropdown"
+                                        menustretch=""
+                                        preventfocusonshow=""
+                                      >
+                                        <template shadowrootmode="open">
+                                          <div class="c-spl-dropdown c-spl-dropdown--close">
+                                            <span class="c-spl-dropdown-trigger" id="spl-1">
+                                              <slot name="trigger"></slot>
+                                            </span>
+                                            <div
+                                              class="c-spl-dropdown-menu-wrapper"
+                                              style="display: none"
+                                            >
+                                              <div class="c-spl-dropdown-menu" aria-hidden="true">
+                                                <spl-keyboard-list-navigator>
+                                                  <template shadowrootmode="open">
+                                                    <slot></slot>
+                                                  </template>
+                                                  <slot name="search"></slot>
+                                                  <slot
+                                                    name="prefix"
+                                                    class="c-spl-dropdown-prefix-slot"
+                                                  ></slot>
+                                                  <slot
+                                                    name="menu"
+                                                    class="c-spl-dropdown-menu-slot"
+                                                  ></slot>
+                                                  <slot name="suffix"></slot>
+                                                </spl-keyboard-list-navigator>
+                                              </div>
+                                            </div>
+                                            <div
+                                              class="c-spl-dropdown__status"
+                                              role="status"
+                                              aria-live="polite"
+                                              aria-atomic="true"
+                                            ></div>
+                                          </div>
+                                        </template>
+                                        <div slot="trigger" class="c-spl-autocomplete-trigger">
+                                          <div
+                                            class=""
+                                            data-sr-id="location-autocomplete-search-prefixIcon"
+                                          >
+                                            <slot name="prefixIcon"></slot>
+                                          </div>
+                                          <spl-input
+                                            type="text"
+                                            preventerrormsgrender=""
+                                            autocomplete="off"
+                                            label="City"
+                                            id="spl-form-element_10"
+                                            data-sr-id="location-autocomplete-search-search"
+                                            ariacontrols="menu-spl-form-element_10"
+                                            ariaautocomplete="list"
+                                            ariarole="combobox"
+                                            ariahaspopup="listbox"
+                                            ariaexpanded="false"
+                                          >
+                                            <template shadowrootmode="open">
+                                              <spl-internal-form-field
+                                                preventerrormsgrender=""
+                                                variant="vertical"
+                                              >
+                                                <template shadowrootmode="open">
+                                                  <div
+                                                    class="c-spl-form-field c-spl-form-field--vertical"
+                                                  >
+                                                    <slot name="label"></slot>
+                                                    <slot name="description"></slot>
+                                                    <slot class="c-spl-form-field-slot"></slot>
+                                                    <div class="c-spl-form-field-error-sr-only">
+                                                      <slot name="error-msg"></slot>
+                                                    </div>
+                                                  </div>
+                                                </template>
+                                                <label
+                                                  slot="label"
+                                                  class="c-spl-form-field-label"
+                                                  for="spl-form-element_10"
+                                                  id="spl-form-element_10-label"
+                                                  data-sr-id="location-autocomplete-search-search-fieldLabelWrapper"
+                                                >
+                                                  <spl-typography-label variant="md">
+                                                    <template shadowrootmode="open">
+                                                      <span
+                                                        class="c-spl-typography-label c-spl-typography-label--md"
+                                                      >
+                                                        <slot></slot>
+                                                      </span>
+                                                    </template>
+                                                    <span
+                                                      class="c-spl-form-field-label-wrapper"
+                                                      data-sr-id="location-autocomplete-search-search-fieldLabel"
+                                                    >
+                                                      <span
+                                                        class="c-spl-form-field-label-required-group"
+                                                        >City</span
+                                                      >
+                                                      <span class="c-spl-form-field-label-suffix">
+                                                        <slot name="label-suffix"></slot>
+                                                      </span>
+                                                    </span>
+                                                  </spl-typography-label>
+                                                </label>
+                                                <div class="c-spl-input-grid">
+                                                  <div
+                                                    class="c-spl-input-slot c-spl-input-slot-hidden"
+                                                  >
+                                                    <slot name="before"></slot>
+                                                  </div>
+                                                  <div class="c-spl-input-wrapper">
+                                                    <slot name="inner-prefix" class="  "></slot>
+                                                    <input
+                                                      autocomplete="off"
+                                                      class="c-spl-input"
+                                                      id="spl-form-element_10"
+                                                      type="text"
+                                                      placeholder=""
+                                                      aria-controls="menu-spl-form-element_10"
+                                                      aria-autocomplete="list"
+                                                      aria-invalid="false"
+                                                      aria-required="false"
+                                                      data-sr-id="location-autocomplete-search-search-input"
+                                                      aria-expanded="false"
+                                                      aria-haspopup="listbox"
+                                                      role="combobox"
+                                                    />
+                                                    <slot name="inner-suffix" class="  "></slot>
+                                                  </div>
+                                                  <div class="c-spl-input-slot">
+                                                    <slot name="after"></slot>
+                                                  </div>
+                                                </div>
+                                              </spl-internal-form-field>
+                                            </template>
+                                            <slot name="label-suffix" slot="label-suffix"></slot>
+                                            <slot name="label-content" slot="label-content"></slot>
+                                          </spl-input>
+                                          <div
+                                            class="c-spl-autocomplete-icon"
+                                            data-sr-id="location-autocomplete-search-suffixIcon"
+                                          >
+                                            <slot name="suffixIcon"></slot>
+                                          </div>
+                                        </div>
+                                        <div
+                                          slot="menu"
+                                          id="menu-spl-form-element_10"
+                                          data-sr-id="location-autocomplete-search-menu"
+                                          role="listbox"
+                                          aria-labelledby="spl-1"
+                                        ></div>
+                                      </spl-dropdown>
+                                    </spl-internal-form-field>
+                                  </div>
+                                </template>
+                              </spl-autocomplete>
+                            </oc-location-autocomplete>
+                          </oc-location-autocomplete-wrapper>
+                        </div>
+                        <div data-test="personal-info-phone" class="spl-w-full">
+                          <oc-phone-number>
+                            <spl-phone-field
+                              customrequiredmessagekey="oneclick-ui.common.validation.personal_info.phone"
+                              autocomplete="tel"
+                              reserveerrormsgspacing=""
+                              class="ng-untouched ng-pristine ng-valid"
+                              id="spl-form-element_5"
+                              label="Phone number"
+                            >
+                              <template shadowrootmode="open">
+                                <div>
+                                  <div class="c-spl-phone-field">
+                                    <spl-internal-form-field
+                                      reserveerrormsgspacing=""
+                                      variant="vertical"
+                                    >
+                                      <template shadowrootmode="open">
+                                        <div class="c-spl-form-field c-spl-form-field--vertical">
+                                          <slot name="label"></slot>
+                                          <slot name="description"></slot>
+                                          <slot class="c-spl-form-field-slot"></slot>
+                                          <spl-typography-body
+                                            variant="sm"
+                                            class="c-spl-form-field-error c-spl-form-field-error--spaced"
+                                          >
+                                            <template shadowrootmode="open">
+                                              <p
+                                                class="c-spl-typography-body c-spl-typography-body--sm"
+                                              >
+                                                <slot></slot>
+                                              </p>
+                                            </template>
+                                            <slot name="error-msg"></slot>
+                                          </spl-typography-body>
+                                        </div>
+                                      </template>
+                                      <label
+                                        slot="label"
+                                        class="c-spl-form-field-label"
+                                        for="spl-form-element_5"
+                                        id="spl-form-element_5-label"
+                                      >
+                                        <spl-typography-label variant="md">
+                                          <template shadowrootmode="open">
+                                            <span
+                                              class="c-spl-typography-label c-spl-typography-label--md"
+                                            >
+                                              <slot></slot>
+                                            </span>
+                                          </template>
+                                          <span class="c-spl-form-field-label-wrapper">
+                                            <span class="c-spl-form-field-label-required-group"
+                                              >Phone number</span
+                                            >
+                                            <span class="c-spl-form-field-label-suffix">
+                                              <slot name="label-suffix"></slot>
+                                            </span>
+                                          </span>
+                                        </spl-typography-label>
+                                      </label>
+                                      <div
+                                        class="c-spl-phone-field-content"
+                                        role="group"
+                                        aria-labelledby="spl-form-element_5-label"
+                                      >
+                                        <spl-tooltip
+                                          class="c-spl-phone-field-select-tooltip"
+                                          basic=""
+                                          position="bottom"
+                                          variant="dark"
+                                          positionstrategy="fixed"
+                                          pointervisibility=""
+                                          shouldflip=""
+                                          preferredflippositions='["top","bottom","left","right","top-start","top-end","bottom-start","bottom-end"]'
+                                          showdelay="0"
+                                          trigger="hover"
+                                          content="Country code"
+                                        >
+                                          <template shadowrootmode="open">
+                                            <span class="c-spl-tooltip">
+                                              <span class="c-spl-tooltip-slot">
+                                                <slot></slot>
+                                              </span>
+                                              <div
+                                                role="tooltip"
+                                                id="tooltip-2"
+                                                aria-label="Tooltip"
+                                                class="c-spl-tooltip-wrapper c-spl-tooltip-wrapper--basic c-spl-tooltip-wrapper--dark"
+                                                data-tooltip-position="top"
+                                                data-tooltip-type="basic"
+                                              >
+                                                <div class="c-spl-tooltip-wrapper-content">
+                                                  <div class="c-spl-tooltip-wrapper-content-text">
+                                                    <spl-typography-body variant="b2">
+                                                      <template shadowrootmode="open">
+                                                        <p
+                                                          class="c-spl-typography-body c-spl-typography-body--b2"
+                                                        >
+                                                          <slot></slot>
+                                                        </p>
+                                                      </template>
+                                                      Country code
+                                                    </spl-typography-body>
+                                                  </div>
+                                                </div>
+                                                <div class="c-spl-tooltip-wrapper-bar"></div>
+                                              </div>
+                                            </span>
+                                          </template>
+                                          <spl-select
+                                            class="c-spl-phone-field-select"
+                                            maxheight="300"
+                                            preventerrormsgrender=""
+                                            id="spl-form-element_12"
+                                            splarialabel="Country code"
+                                          >
+                                            <template shadowrootmode="open">
+                                              <spl-internal-form-field
+                                                preventerrormsgrender=""
+                                                variant="vertical"
+                                              >
+                                                <template shadowrootmode="open">
+                                                  <div
+                                                    class="c-spl-form-field c-spl-form-field--vertical"
+                                                  >
+                                                    <slot name="label"></slot>
+                                                    <slot name="description"></slot>
+                                                    <slot class="c-spl-form-field-slot"></slot>
+                                                    <div class="c-spl-form-field-error-sr-only">
+                                                      <slot name="error-msg"></slot>
+                                                    </div>
+                                                  </div>
+                                                </template>
+                                                <spl-dropdown class="c-spl-select">
+                                                  <template shadowrootmode="open">
+                                                    <div
+                                                      class="c-spl-dropdown c-spl-dropdown--close"
+                                                    >
+                                                      <span
+                                                        class="c-spl-dropdown-trigger"
+                                                        id="spl-4"
+                                                      >
+                                                        <slot name="trigger"></slot>
+                                                      </span>
+                                                      <div
+                                                        class="c-spl-dropdown-menu-wrapper"
+                                                        style="display: none"
+                                                      >
+                                                        <div
+                                                          class="c-spl-dropdown-menu"
+                                                          aria-hidden="true"
+                                                        >
+                                                          <spl-keyboard-list-navigator>
+                                                            <template shadowrootmode="open">
+                                                              <slot></slot>
+                                                            </template>
+                                                            <slot name="search"></slot>
+                                                            <slot
+                                                              name="prefix"
+                                                              class="c-spl-dropdown-prefix-slot"
+                                                            ></slot>
+                                                            <slot
+                                                              name="menu"
+                                                              class="c-spl-dropdown-menu-slot c-spl-dropdown-menu-slot--non-empty"
+                                                            ></slot>
+                                                            <slot name="suffix"></slot>
+                                                          </spl-keyboard-list-navigator>
+                                                        </div>
+                                                      </div>
+                                                      <div
+                                                        class="c-spl-dropdown__status"
+                                                        role="status"
+                                                        aria-live="polite"
+                                                        aria-atomic="true"
+                                                      ></div>
+                                                    </div>
+                                                  </template>
+                                                  <button
+                                                    class="c-spl-select-field"
+                                                    slot="trigger"
+                                                    role="combobox"
+                                                    aria-haspopup="listbox"
+                                                    aria-autocomplete="none"
+                                                    aria-label="Country code"
+                                                    id="spl-form-element_12"
+                                                    aria-expanded="false"
+                                                    aria-controls="spl-form-element_12-menu"
+                                                    aria-required="false"
+                                                  >
+                                                    <div class="c-spl-select-content">
+                                                      <slot name="triggerPrefix"></slot>
+                                                    </div>
+                                                  </button>
+                                                  <div
+                                                    slot="menu"
+                                                    id="spl-form-element_12-menu"
+                                                    role="listbox"
+                                                    aria-labelledby="spl-4"
+                                                  >
+                                                    <slot></slot>
+                                                  </div>
+                                                  <slot name="search" slot="search"></slot>
+                                                </spl-dropdown>
+                                              </spl-internal-form-field>
+                                            </template>
+                                            <spl-dropdown-search
+                                              slot="search"
+                                              placeholder="Search by country/region or code"
+                                              arialabel="Search by country/region or code"
+                                            >
+                                              <template shadowrootmode="open">
+                                                <div class="c-spl-dropdown-search">
+                                                  <input
+                                                    autocomplete="off"
+                                                    class="c-spl-dropdown-search__input"
+                                                    type="text"
+                                                    placeholder="Search by country/region or code"
+                                                    aria-label="Search by country/region or code"
+                                                    role="combobox"
+                                                    aria-haspopup="listbox"
+                                                    aria-expanded="false"
+                                                    aria-controls="spl-form-element_12-menu"
+                                                    aria-autocomplete="list"
+                                                  />
+                                                </div>
+                                              </template>
+                                            </spl-dropdown-search>
+                                            <spl-select-option
+                                              class="c-spl-phone-field-select-option"
+                                              label="Canada"
+                                            >
+                                              <template shadowrootmode="open">
+                                                <spl-dropdown-item>
+                                                  <template shadowrootmode="open">
+                                                    <div
+                                                      class="c-spl-dropdown-item"
+                                                      role="option"
+                                                      aria-disabled="false"
+                                                      aria-selected="false"
+                                                    >
+                                                      <slot
+                                                        name="prefix"
+                                                        class="c-spl-dropdown-item__prefix"
+                                                      ></slot>
+                                                      <spl-typography-body
+                                                        variant="b2"
+                                                        class="c-spl-dropdown-item__content"
+                                                      >
+                                                        <template shadowrootmode="open">
+                                                          <p
+                                                            class="c-spl-typography-body c-spl-typography-body--b2"
+                                                          >
+                                                            <slot></slot>
+                                                          </p>
+                                                        </template>
+                                                        <slot></slot>
+                                                      </spl-typography-body>
+                                                      <slot
+                                                        name="suffix"
+                                                        class="c-spl-dropdown-item__suffix"
+                                                      ></slot>
+                                                    </div>
+                                                  </template>
+                                                  <slot></slot>
+                                                </spl-dropdown-item>
+                                              </template>
+                                              <div
+                                                class="c-spl-phone-field-select-option-container"
+                                              >
+                                                <span
+                                                  class="c-spl-phone-field-select-option-container-country"
+                                                  >Canada</span
+                                                >
+                                                <span
+                                                  class="c-spl-phone-field-select-option-container-code"
+                                                >
+                                                  <span dir="ltr">+1</span>
+                                                </span>
+                                              </div>
+                                            </spl-select-option>
+                                            <spl-select-option
+                                              class="c-spl-phone-field-select-option"
+                                              label="United Kingdom"
+                                            >
+                                              <template shadowrootmode="open">
+                                                <spl-dropdown-item>
+                                                  <template shadowrootmode="open">
+                                                    <div
+                                                      class="c-spl-dropdown-item"
+                                                      role="option"
+                                                      aria-disabled="false"
+                                                      aria-selected="false"
+                                                    >
+                                                      <slot
+                                                        name="prefix"
+                                                        class="c-spl-dropdown-item__prefix"
+                                                      ></slot>
+                                                      <spl-typography-body
+                                                        variant="b2"
+                                                        class="c-spl-dropdown-item__content"
+                                                      >
+                                                        <template shadowrootmode="open">
+                                                          <p
+                                                            class="c-spl-typography-body c-spl-typography-body--b2"
+                                                          >
+                                                            <slot></slot>
+                                                          </p>
+                                                        </template>
+                                                        <slot></slot>
+                                                      </spl-typography-body>
+                                                      <slot
+                                                        name="suffix"
+                                                        class="c-spl-dropdown-item__suffix"
+                                                      ></slot>
+                                                    </div>
+                                                  </template>
+                                                  <slot></slot>
+                                                </spl-dropdown-item>
+                                              </template>
+                                              <div
+                                                class="c-spl-phone-field-select-option-container"
+                                              >
+                                                <span
+                                                  class="c-spl-phone-field-select-option-container-country"
+                                                  >United Kingdom</span
+                                                >
+                                                <span
+                                                  class="c-spl-phone-field-select-option-container-code"
+                                                >
+                                                  <span dir="ltr">+44</span>
+                                                </span>
+                                              </div>
+                                            </spl-select-option>
+                                            <spl-select-option
+                                              class="c-spl-phone-field-select-option"
+                                              label="United States"
+                                            >
+                                              <template shadowrootmode="open">
+                                                <spl-dropdown-item selected="">
+                                                  <template shadowrootmode="open">
+                                                    <div
+                                                      class="c-spl-dropdown-item c-spl-dropdown-item--with-suffix"
+                                                      role="option"
+                                                      aria-disabled="false"
+                                                      aria-selected="true"
+                                                    >
+                                                      <slot
+                                                        name="prefix"
+                                                        class="c-spl-dropdown-item__prefix"
+                                                      ></slot>
+                                                      <spl-typography-body
+                                                        variant="b2"
+                                                        class="c-spl-dropdown-item__content"
+                                                      >
+                                                        <template shadowrootmode="open">
+                                                          <p
+                                                            class="c-spl-typography-body c-spl-typography-body--b2"
+                                                          >
+                                                            <slot></slot>
+                                                          </p>
+                                                        </template>
+                                                        <slot></slot>
+                                                      </spl-typography-body>
+                                                      <slot
+                                                        name="suffix"
+                                                        class="c-spl-dropdown-item__suffix"
+                                                      ></slot>
+                                                    </div>
+                                                  </template>
+                                                  <slot></slot>
+                                                </spl-dropdown-item>
+                                              </template>
+                                              <div
+                                                class="c-spl-phone-field-select-option-container"
+                                              >
+                                                <span
+                                                  class="c-spl-phone-field-select-option-container-country"
+                                                  >United States</span
+                                                >
+                                                <span
+                                                  class="c-spl-phone-field-select-option-container-code"
+                                                >
+                                                  <span dir="ltr">+1</span>
+                                                </span>
+                                              </div>
+                                            </spl-select-option>
+                                            <div
+                                              slot="triggerPrefix"
+                                              class="c-spl-phone-field-selected"
+                                            >
+                                              <div class="c-spl-phone-field-selected-wrapper">
+                                                <spl-typography-body
+                                                  variant="md"
+                                                  class="c-spl-phone-field-selected-value"
+                                                >
+                                                  <template shadowrootmode="open">
+                                                    <p
+                                                      class="c-spl-typography-body c-spl-typography-body--md"
+                                                    >
+                                                      <slot></slot>
+                                                    </p>
+                                                  </template>
+                                                  <span dir="ltr">+1</span>
+                                                </spl-typography-body>
+                                              </div>
+                                            </div>
+                                          </spl-select>
+                                        </spl-tooltip>
+                                        <spl-tooltip
+                                          class="c-spl-phone-field-input-tooltip"
+                                          basic=""
+                                          position="bottom"
+                                          variant="dark"
+                                          positionstrategy="fixed"
+                                          pointervisibility=""
+                                          shouldflip=""
+                                          preferredflippositions='["top","bottom","left","right","top-start","top-end","bottom-start","bottom-end"]'
+                                          showdelay="0"
+                                          trigger="hover"
+                                          content="Phone number"
+                                        >
+                                          <template shadowrootmode="open">
+                                            <span class="c-spl-tooltip">
+                                              <span class="c-spl-tooltip-slot">
+                                                <slot></slot>
+                                              </span>
+                                              <div
+                                                role="tooltip"
+                                                id="tooltip-3"
+                                                aria-label="Tooltip"
+                                                class="c-spl-tooltip-wrapper c-spl-tooltip-wrapper--basic c-spl-tooltip-wrapper--dark"
+                                                data-tooltip-position="top"
+                                                data-tooltip-type="basic"
+                                              >
+                                                <div class="c-spl-tooltip-wrapper-content">
+                                                  <div class="c-spl-tooltip-wrapper-content-text">
+                                                    <spl-typography-body variant="b2">
+                                                      <template shadowrootmode="open">
+                                                        <p
+                                                          class="c-spl-typography-body c-spl-typography-body--b2"
+                                                        >
+                                                          <slot></slot>
+                                                        </p>
+                                                      </template>
+                                                      Phone number
+                                                    </spl-typography-body>
+                                                  </div>
+                                                </div>
+                                                <div class="c-spl-tooltip-wrapper-bar"></div>
+                                              </div>
+                                            </span>
+                                          </template>
+                                          <spl-input
+                                            class="c-spl-phone-field-input"
+                                            autocomplete="off"
+                                            preventerrormsgrender=""
+                                            id="spl-form-element_5"
+                                            type="tel"
+                                            placeholder=""
+                                            splarialabel="Phone number"
+                                          >
+                                            <template shadowrootmode="open">
+                                              <spl-internal-form-field
+                                                preventerrormsgrender=""
+                                                variant="vertical"
+                                              >
+                                                <template shadowrootmode="open">
+                                                  <div
+                                                    class="c-spl-form-field c-spl-form-field--vertical"
+                                                  >
+                                                    <slot name="label"></slot>
+                                                    <slot name="description"></slot>
+                                                    <slot class="c-spl-form-field-slot"></slot>
+                                                    <div class="c-spl-form-field-error-sr-only">
+                                                      <slot name="error-msg"></slot>
+                                                    </div>
+                                                  </div>
+                                                </template>
+                                                <div class="c-spl-input-grid">
+                                                  <div
+                                                    class="c-spl-input-slot c-spl-input-slot-hidden"
+                                                  >
+                                                    <slot name="before"></slot>
+                                                  </div>
+                                                  <div class="c-spl-input-wrapper">
+                                                    <slot name="inner-prefix" class="  "></slot>
+                                                    <input
+                                                      autocomplete="off"
+                                                      class="c-spl-input"
+                                                      id="spl-form-element_5"
+                                                      type="tel"
+                                                      placeholder=""
+                                                      aria-label="Phone number"
+                                                      aria-invalid="false"
+                                                      aria-required="false"
+                                                    />
+                                                    <slot name="inner-suffix" class="  "></slot>
+                                                  </div>
+                                                  <div class="c-spl-input-slot">
+                                                    <slot name="after"></slot>
+                                                  </div>
+                                                </div>
+                                              </spl-internal-form-field>
+                                            </template>
+                                          </spl-input>
+                                        </spl-tooltip>
+                                      </div>
+                                    </spl-internal-form-field>
+                                  </div>
+                                </div>
+                              </template>
+                            </spl-phone-field>
+                          </oc-phone-number>
+                        </div>
+                      </div>
+                    </div>
+                  </oc-personal-information>
+                  <oc-web>
+                    <div data-test="web" class="form-section ng-untouched ng-pristine ng-valid">
+                      <spl-typography-title variant="lg">
+                        <template shadowrootmode="open">
+                          <h3 class="c-spl-typography-title c-spl-typography-title--lg">
+                            <slot></slot>
+                          </h3>
+                        </template>
+                        Your Profiles
+                      </spl-typography-title>
+                      <spl-typography-body class="spl-mt-1" variant="md">
+                        <template shadowrootmode="open">
+                          <p class="c-spl-typography-body c-spl-typography-body--md">
+                            <slot></slot>
+                          </p>
+                        </template>
+                        Fields marked with * are required.
+                      </spl-typography-body>
+                      <div
+                        class="spl-flex spl-flex-col sm:spl-gap-x-3 sm:spl-grid sm:spl-grid-cols-2 spl-mt-2"
+                      >
+                        <oc-input
+                          formcontrolname="linkedIn"
+                          attrid="linkedin-input"
+                          data-test="web-profiles-linkedin"
+                          class="ng-untouched ng-pristine ng-valid"
+                        >
+                          <spl-input
+                            reserveerrormsgspacing=""
+                            type="text"
+                            data-test=""
+                            class="ng-untouched ng-pristine ng-valid"
+                            id="linkedin-input"
+                            label="LinkedIn"
+                          >
+                            <template shadowrootmode="open">
+                              <spl-internal-form-field reserveerrormsgspacing="" variant="vertical">
+                                <template shadowrootmode="open">
+                                  <div class="c-spl-form-field c-spl-form-field--vertical">
+                                    <slot name="label"></slot>
+                                    <slot name="description"></slot>
+                                    <slot class="c-spl-form-field-slot"></slot>
+                                    <spl-typography-body
+                                      variant="sm"
+                                      class="c-spl-form-field-error c-spl-form-field-error--spaced"
+                                    >
+                                      <template shadowrootmode="open">
+                                        <p class="c-spl-typography-body c-spl-typography-body--sm">
+                                          <slot></slot>
+                                        </p>
+                                      </template>
+                                      <slot name="error-msg"></slot>
+                                    </spl-typography-body>
+                                  </div>
+                                </template>
+                                <label
+                                  slot="label"
+                                  class="c-spl-form-field-label"
+                                  for="linkedin-input"
+                                  id="linkedin-input-label"
+                                >
+                                  <spl-typography-label variant="md">
+                                    <template shadowrootmode="open">
+                                      <span
+                                        class="c-spl-typography-label c-spl-typography-label--md"
+                                      >
+                                        <slot></slot>
+                                      </span>
+                                    </template>
+                                    <span class="c-spl-form-field-label-wrapper">
+                                      <span class="c-spl-form-field-label-required-group"
+                                        >LinkedIn</span
+                                      >
+                                      <span class="c-spl-form-field-label-suffix">
+                                        <slot name="label-suffix"></slot>
+                                      </span>
+                                    </span>
+                                  </spl-typography-label>
+                                </label>
+                                <div class="c-spl-input-grid">
+                                  <div class="c-spl-input-slot c-spl-input-slot-hidden">
+                                    <slot name="before"></slot>
+                                  </div>
+                                  <div class="c-spl-input-wrapper">
+                                    <slot name="inner-prefix" class="  "></slot>
+                                    <input
+                                      class="c-spl-input"
+                                      id="linkedin-input"
+                                      type="text"
+                                      placeholder=""
+                                      aria-invalid="false"
+                                      aria-required="false"
+                                    />
+                                    <slot name="inner-suffix" class="  "></slot>
+                                  </div>
+                                  <div class="c-spl-input-slot">
+                                    <slot name="after"></slot>
+                                  </div>
+                                </div>
+                              </spl-internal-form-field>
+                            </template>
+                          </spl-input>
+                        </oc-input>
+                        <oc-input
+                          formcontrolname="website"
+                          attrid="website-input"
+                          data-test="web-profiles-website"
+                          class="ng-untouched ng-pristine ng-valid"
+                        >
+                          <spl-input
+                            reserveerrormsgspacing=""
+                            type="text"
+                            data-test=""
+                            class="ng-untouched ng-pristine ng-valid"
+                            id="website-input"
+                            label="Website"
+                          >
+                            <template shadowrootmode="open">
+                              <spl-internal-form-field reserveerrormsgspacing="" variant="vertical">
+                                <template shadowrootmode="open">
+                                  <div class="c-spl-form-field c-spl-form-field--vertical">
+                                    <slot name="label"></slot>
+                                    <slot name="description"></slot>
+                                    <slot class="c-spl-form-field-slot"></slot>
+                                    <spl-typography-body
+                                      variant="sm"
+                                      class="c-spl-form-field-error c-spl-form-field-error--spaced"
+                                    >
+                                      <template shadowrootmode="open">
+                                        <p class="c-spl-typography-body c-spl-typography-body--sm">
+                                          <slot></slot>
+                                        </p>
+                                      </template>
+                                      <slot name="error-msg"></slot>
+                                    </spl-typography-body>
+                                  </div>
+                                </template>
+                                <label
+                                  slot="label"
+                                  class="c-spl-form-field-label"
+                                  for="website-input"
+                                  id="website-input-label"
+                                >
+                                  <spl-typography-label variant="md">
+                                    <template shadowrootmode="open">
+                                      <span
+                                        class="c-spl-typography-label c-spl-typography-label--md"
+                                      >
+                                        <slot></slot>
+                                      </span>
+                                    </template>
+                                    <span class="c-spl-form-field-label-wrapper">
+                                      <span class="c-spl-form-field-label-required-group"
+                                        >Website</span
+                                      >
+                                      <span class="c-spl-form-field-label-suffix">
+                                        <slot name="label-suffix"></slot>
+                                      </span>
+                                    </span>
+                                  </spl-typography-label>
+                                </label>
+                                <div class="c-spl-input-grid">
+                                  <div class="c-spl-input-slot c-spl-input-slot-hidden">
+                                    <slot name="before"></slot>
+                                  </div>
+                                  <div class="c-spl-input-wrapper">
+                                    <slot name="inner-prefix" class="  "></slot>
+                                    <input
+                                      class="c-spl-input"
+                                      id="website-input"
+                                      type="text"
+                                      placeholder=""
+                                      aria-invalid="false"
+                                      aria-required="false"
+                                    />
+                                    <slot name="inner-suffix" class="  "></slot>
+                                  </div>
+                                  <div class="c-spl-input-slot">
+                                    <slot name="after"></slot>
+                                  </div>
+                                </div>
+                              </spl-internal-form-field>
+                            </template>
+                          </spl-input>
+                        </oc-input>
+                      </div>
+                    </div>
+                  </oc-web>
+                  <oc-resume-upload>
+                    <div data-test="resume-upload-container" class="form-section">
+                      <spl-typography-title variant="lg" data-test="section-title" class="spl-mb-2">
+                        <template shadowrootmode="open">
+                          <h3 class="c-spl-typography-title c-spl-typography-title--lg">
+                            <slot></slot>
+                          </h3>
+                        </template>
+                        Resume
+                      </spl-typography-title>
+                      <spl-form-field reserveerrormsgspacing="true" variant="vertical">
+                        <template shadowrootmode="open">
+                          <spl-internal-form-field variant="vertical">
+                            <template shadowrootmode="open">
+                              <div class="c-spl-form-field c-spl-form-field--vertical">
+                                <slot name="label"></slot>
+                                <slot name="description"></slot>
+                                <slot class="c-spl-form-field-slot"></slot>
+                                <spl-typography-body variant="sm" class="  ">
+                                  <template shadowrootmode="open">
+                                    <p class="c-spl-typography-body c-spl-typography-body--sm">
+                                      <slot></slot>
+                                    </p>
+                                  </template>
+                                  <slot name="error-msg"></slot>
+                                </spl-typography-body>
+                              </div>
+                            </template>
+                            <slot></slot>
+                            <slot name="label-content" slot="label-content"></slot>
+                            <slot name="label-suffix" slot="label-suffix"></slot>
+                          </spl-internal-form-field>
+                        </template>
+                        <spl-dropzone
+                          data-test="resume-upload"
+                          label=""
+                          browselabel=""
+                          enablefiledeletions=""
+                        >
+                          <template shadowrootmode="open">
+                            <div class="c-spl-dropzone-wrapper c-spl-dropzone">
+                              <slot name="icon"></slot>
+                              <label for="spl-dropzone-file-input-1">
+                                <span class="c-spl-dropzone-label c-spl-dropzone-label-browse"
+                                  >Choose a file</span
+                                >
+                                <span class="c-spl-dropzone-label">or drop it here</span>
+                              </label>
+                              <input
+                                type="file"
+                                id="spl-dropzone-file-input-1"
+                                accept=".doc, .dot, .rmr, .rsm, .resume, .oxps, .pdf, .p7s, .ai, .rtf, .pages, .gdoc, .gslides, .xls, .xlsm, .pub, .msg, .ppt, .wps, .ods, .odt, .pptx, .ppsx, .xlsx, .docx, .dotx, .sxw, .wpd, .abw, .mp3, .m4a, .wav, .psd, .eml, .ical, .ics, .ifb, .icalendar, .ics_response, .csv, .txt, .text, .vcf, .mp4, .mo"
+                                aria-describedby="spl-dropzone-restriction-label-1"
+                              />
+                              <span
+                                class="c-spl-dropzone-label c-spl-dropzone-label-restriction"
+                                id="spl-dropzone-restriction-label-1"
+                                >10MB size limit</span
+                              >
+                            </div>
+                            <ul class="c-spl-file-list"></ul>
+                          </template>
+                        </spl-dropzone>
+                      </spl-form-field>
+                    </div>
+                  </oc-resume-upload>
+                  <oc-hiring-manager-message>
+                    <div
+                      data-test="hiring-manager-message-container"
+                      class="form-section ng-untouched ng-pristine ng-valid"
+                    >
+                      <spl-typography-title variant="lg" data-test="section-title" class="spl-mb-2">
+                        <template shadowrootmode="open">
+                          <h3 class="c-spl-typography-title c-spl-typography-title--lg">
+                            <slot></slot>
+                          </h3>
+                        </template>
+                        Message to the Hiring Team
+                      </spl-typography-title>
+                      <div class="spl-mb-2">
+                        <oc-textarea
+                          attrid="hiring-manager-message-input"
+                          rows="10"
+                          formcontrolname="message"
+                          data-test="hiring-manager-message-text"
+                          class="ng-untouched ng-pristine ng-valid"
+                        >
+                          <spl-textarea
+                            reserveerrormsgspacing=""
+                            rows="10"
+                            data-test=""
+                            class="ng-untouched ng-pristine ng-valid"
+                            id="hiring-manager-message-input"
+                            label="Let the company know about your interest working there"
+                          >
+                            <template shadowrootmode="open">
+                              <spl-internal-form-field reserveerrormsgspacing="" variant="vertical">
+                                <template shadowrootmode="open">
+                                  <div class="c-spl-form-field c-spl-form-field--vertical">
+                                    <slot name="label"></slot>
+                                    <slot name="description"></slot>
+                                    <slot class="c-spl-form-field-slot"></slot>
+                                    <spl-typography-body
+                                      variant="sm"
+                                      class="c-spl-form-field-error c-spl-form-field-error--spaced"
+                                    >
+                                      <template shadowrootmode="open">
+                                        <p class="c-spl-typography-body c-spl-typography-body--sm">
+                                          <slot></slot>
+                                        </p>
+                                      </template>
+                                      <slot name="error-msg"></slot>
+                                    </spl-typography-body>
+                                  </div>
+                                </template>
+                                <label
+                                  slot="label"
+                                  class="c-spl-form-field-label"
+                                  for="hiring-manager-message-input"
+                                  id="hiring-manager-message-input-label"
+                                >
+                                  <spl-typography-label variant="md">
+                                    <template shadowrootmode="open">
+                                      <span
+                                        class="c-spl-typography-label c-spl-typography-label--md"
+                                      >
+                                        <slot></slot>
+                                      </span>
+                                    </template>
+                                    <span class="c-spl-form-field-label-wrapper">
+                                      <span class="c-spl-form-field-label-required-group"
+                                        >Let the company know about your interest working
+                                        there</span
+                                      >
+                                      <span class="c-spl-form-field-label-suffix">
+                                        <slot name="label-suffix"></slot>
+                                      </span>
+                                    </span>
+                                  </spl-typography-label>
+                                </label>
+                                <div class="c-spl-textarea-wrapper">
+                                  <textarea
+                                    rows="10"
+                                    class="c-spl-textarea c-spl-textarea--none c-spl-textarea--default"
+                                    id="hiring-manager-message-input"
+                                    placeholder=""
+                                    aria-required="false"
+                                  ></textarea>
+                                  <div class="c-spl-textarea-auto-resizer" hidden=""></div>
+                                </div>
+                              </spl-internal-form-field>
+                            </template>
+                          </spl-textarea>
+                        </oc-textarea>
+                      </div>
+                    </div>
+                  </oc-hiring-manager-message>
+                </div>
+                <oc-nav-first-page>
+                  <footer data-test="footer" class="form-section form-section--clean">
+                    <div class="spl-flex flex-row spl-justify-between">
+                      <div></div>
+                      <div>
+                        <oc-button type="primary" data-test="footer-next">
+                          <spl-button data-test="" aria-label="" type="primary" stretch="no">
+                            <template shadowrootmode="open">
+                              <button
+                                class="c-spl-button-wrapper c-spl-button c-spl-button--primary"
+                                type="button"
+                                aria-expanded="false"
+                                data-spl-button-type-description="Emphasized"
+                                aria-description="Emphasized"
+                              >
+                                <div class="c-spl-button__content">
+                                  <slot name="prefixIcon"></slot>
+                                  <slot></slot>
+                                  <slot name="suffixIcon"></slot>
+                                </div>
+                              </button>
+                            </template>
+                            <span>Next</span>
+                          </spl-button>
+                        </oc-button>
+                      </div>
+                    </div>
+                  </footer>
+                </oc-nav-first-page>
+              </oc-oneclick-form>
+            </main>
+            <div class="spl-p-2"></div>
+          </div>
+        </div>
+      </div>
+    </oc-oneclick-form-root>
+  </spl-wrapper>
+</oc-app-root>

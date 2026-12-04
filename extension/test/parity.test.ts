@@ -48,6 +48,8 @@ const shape = (fields: FormField[]) =>
   }));
 
 describe("extract.ts and the backend's extract_fields.js", () => {
+  // Not smartrecruiters-oneclick: SmartRecruiters goes only through the extension, and the
+  // backend script doesn't read through shadow roots.
   it.each(["linkedin-easy-apply", "handshake-apply-modal", "indeed-apply"])(
     "read %s the same way",
     (fixture) => {

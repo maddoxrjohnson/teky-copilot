@@ -21,13 +21,84 @@ type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 export const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 const quote = (s: string) => `"${s.replace(/["\\]/g, "\\$&")}"`;
 
+// The element around this one, stepping out of a shadow root to its host.
+const parentOf = (node: Element): Element | null =>
+  node.parentElement ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null);
+
+// Where an element's ids and label[for] resolve: its own shadow root, else the page.
+const rootOf = (node: Node): Document | ShadowRoot => {
+  const root = node.getRootNode();
+  return root instanceof ShadowRoot ? root : document;
+};
+
+// Matches under node, open shadow roots included; a host's shadow content comes right after it.
+export function deepAll(node: ParentNode, selector: string): Element[] {
+  const found: Element[] = [];
+  if (node instanceof Element && node.shadowRoot) found.push(...deepAll(node.shadowRoot, selector));
+  for (const el of node.querySelectorAll("*")) {
+    if (el.matches(selector)) found.push(el);
+    if (el.shadowRoot) found.push(...deepAll(el.shadowRoot, selector));
+  }
+  return found;
+}
+
+// Only a scope with a usable control in an open shadow root is read through them; an icon or an
+// editor's overlay with a shadow root of its own changes nothing.
+const shadowControls = (root: Element) =>
+  [root, ...root.querySelectorAll("*")].some(
+    (el) => el.shadowRoot && deepAll(el.shadowRoot, CONTROLS).some((c) => usable(c)),
+  );
+
+const query = (node: ParentNode, selector: string, deep: boolean) =>
+  deep ? deepAll(node, selector) : [...node.querySelectorAll(selector)];
+
+// An id as the element's own root resolves it, else as each root further out does: a component's
+// input may point at a menu its outer component draws.
+export function byIdNear(el: Element, id: string): Element | null {
+  for (let scope = rootOf(el); ; scope = rootOf(scope.host)) {
+    const found = scope.getElementById(id);
+    if (found || !(scope instanceof ShadowRoot)) return found;
+  }
+}
+
+// contains(), but also for an element in a shadow root somewhere under root.
+export function within(root: Element, el: Element): boolean {
+  for (let node: Element | null = el; node;) {
+    if (root.contains(node)) return true;
+    const outer = node.getRootNode();
+    node = outer instanceof ShadowRoot ? outer.host : null;
+  }
+  return false;
+}
+
+// Document order across shadow roots, with a host's shadow content before its own children.
+function precedes(a: Element, b: Element): boolean {
+  const chain = (el: Element) => {
+    const hosts = [el];
+    for (let root = el.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
+      hosts.push(root.host);
+    }
+    return hosts;
+  };
+  const ours = chain(a);
+  const theirs = chain(b);
+  for (const [i, x] of ours.entries()) {
+    const j = theirs.findIndex((y) => y.getRootNode() === x.getRootNode());
+    if (j < 0) continue;
+    const y = theirs[j] as Element;
+    if (x === y) return i < j;
+    return !!(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+  return false;
+}
+
 export function shown(el: Element | null): boolean {
   if (!el) return false;
   if (typeof el.checkVisibility === "function") {
     return el.checkVisibility({ visibilityProperty: true });
   }
-  // jsdom has no checkVisibility.
-  for (let node: Element | null = el; node; node = node.parentElement) {
+  // jsdom has no checkVisibility. A slotted element shows where its slot does.
+  for (let node: Element | null = el; node; node = node.assignedSlot ?? parentOf(node)) {
     if (node instanceof HTMLElement && node.hidden) return false;
     const style = getComputedStyle(node);
     if (style.display === "none") return false;
@@ -66,48 +137,66 @@ const textOf = (node: Element | null): string => {
   copy
     .querySelectorAll(`${CONTROLS}, button, [role=listbox], [role=option], script, style`)
     .forEach((n) => n.remove());
-  return clean(copy.textContent);
+  const text = clean(copy.textContent);
+  if (text || !node.querySelector("slot")) return text;
+  // A component's heading may hold nothing but a slot for its host's text.
+  return clean(
+    [...node.querySelectorAll("slot")]
+      .flatMap((slot) => slot.assignedNodes({ flatten: true }))
+      .map((n) => (n instanceof Element ? textOf(n) : n.textContent))
+      .join(" "),
+  );
 };
 
-const byIds = (ids: string | null) =>
+const byIds = (ids: string | null, scope: Document | ShadowRoot = document) =>
   clean(
     (ids ?? "")
       .split(/\s+/)
       .filter(Boolean)
-      .map((id) => textOf(document.getElementById(id)))
+      .map((id) => textOf(scope.getElementById(id)))
       .join(" "),
   );
 
-const isUnique = (selector: string) => {
+const isUnique = (selector: string, scope: ParentNode = document) => {
   try {
-    return document.querySelectorAll(selector).length === 1;
+    return scope.querySelectorAll(selector).length === 1;
   } catch {
     return false;
   }
 };
 
-const cssPath = (el: Element) => {
+const cssPath = (el: Element, scope: Document | ShadowRoot) => {
   const parts: string[] = [];
   for (let node: Element | null = el; node && node !== document.body; node = node.parentElement) {
-    if (node.id && isUnique(`#${CSS.escape(node.id)}`)) {
+    if (node.id && isUnique(`#${CSS.escape(node.id)}`, scope)) {
       parts.unshift(`#${CSS.escape(node.id)}`);
       return parts.join(" > ");
     }
     const tag = node.tagName.toLowerCase();
-    const siblings = node.parentElement ? [...node.parentElement.children] : [node];
+    const parent = node.parentElement ?? node.parentNode;
+    const siblings = parent ? [...parent.children] : [node];
     const same = siblings.filter((c) => c.tagName === node?.tagName);
     parts.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(node) + 1})` : tag);
   }
-  return `body > ${parts.join(" > ")}`;
+  return scope === document ? `body > ${parts.join(" > ")}` : parts.join(" > ");
 };
 
-export const keyFor = (el: Element) => {
-  if (el.id && isUnique(`#${CSS.escape(el.id)}`)) return `#${CSS.escape(el.id)}`;
+// An element in a shadow root is named by its host's key, then by its own within that root.
+const hostPrefix = (el: Element) => {
+  const scope = rootOf(el);
+  return scope instanceof ShadowRoot ? `${keyFor(scope.host)} >>> ` : "";
+};
+
+const localKey = (el: Element) => {
+  const scope = rootOf(el);
+  if (el.id && isUnique(`#${CSS.escape(el.id)}`, scope)) return `#${CSS.escape(el.id)}`;
   const name = el.getAttribute("name");
   const byName = name && `${el.tagName.toLowerCase()}[name=${quote(name)}]`;
-  if (byName && isUnique(byName)) return byName;
-  return cssPath(el);
+  if (byName && isUnique(byName, scope)) return byName;
+  return cssPath(el, scope);
 };
+
+export const keyFor = (el: Element): string => `${hostPrefix(el)}${localKey(el)}`;
 
 interface LabelRef {
   text: string;
@@ -129,12 +218,13 @@ const ariaLabel = (el: Element): string => {
 };
 
 const ownLabel = (el: Element): LabelRef => {
+  const scope = rootOf(el);
   const labelledBy = el.getAttribute("aria-labelledby");
-  if (labelledBy && byIds(labelledBy)) {
+  if (labelledBy && byIds(labelledBy, scope)) {
     const first = labelledBy.split(/\s+/).find(Boolean) ?? "";
-    return { text: byIds(labelledBy), node: document.getElementById(first) };
+    return { text: byIds(labelledBy, scope), node: scope.getElementById(first) };
   }
-  const forLabel = el.id ? document.querySelector(`label[for=${quote(el.id)}]`) : null;
+  const forLabel = el.id ? scope.querySelector(`label[for=${quote(el.id)}]`) : null;
   if (forLabel && textOf(forLabel)) return { text: textOf(forLabel), node: forLabel };
   const wrapping = el.closest("label");
   if (wrapping) {
@@ -145,19 +235,28 @@ const ownLabel = (el: Element): LabelRef => {
   return { text: ariaLabel(el), node: null };
 };
 
+const DROP_PROMPT = /^(?:choose|select|browse for) (?:a )?files? or drop (?:it|them|files?) here$/i;
+
 const LABELISH = "label, legend, [class*=label], [class*=Label], [class*=question], [class*=title]";
 const HELPISH = "[class*=description], [class*=help], [class*=hint], [class*=instruction], small";
 
-const questionContainer = (members: Element[], root: Element) => {
-  const all = (node: Element) => [...node.querySelectorAll(CONTROLS)].filter(usable);
-  let node = members[0]?.parentElement ?? null;
+// `skip` leaves out label-like text that only belongs to the control's widget.
+const questionContainer = (
+  members: Element[],
+  root: Element,
+  deep = false,
+  skip: (n: Element) => boolean = () => false,
+) => {
+  const all = (node: Element) => query(node, CONTROLS, deep).filter(usable);
+  let node = members[0] ? parentOf(members[0]) : null;
   for (let depth = 0; node && node !== document.body && depth < 6; depth++) {
     const controls = all(node).filter((c) => !members.some((m) => m === c || m.contains(c)));
     if (controls.length) return null;
-    const label = [...node.querySelectorAll(LABELISH)].find(
+    const label = query(node, LABELISH, deep).find(
       (n) =>
         !n.querySelector(CONTROLS) &&
-        !members.some((m) => n.contains(m)) &&
+        !members.some((m) => within(n, m)) &&
+        !skip(n) &&
         // In a group, a label tied to one input names that option, not the question.
         !(
           members.length > 1 &&
@@ -169,14 +268,19 @@ const questionContainer = (members: Element[], root: Element) => {
     );
     if (label) return { node, label };
     if (node === root) return null;
-    node = node.parentElement;
+    node = parentOf(node);
   }
   return null;
 };
 
 const REQUIRED_MARK = ".required, [class*=required], abbr[title=required]";
+// Inside a label, the mark is an asterisk, "required" or an icon; an element with more words in it
+// only wraps the label's text (Spotlight's "required-group" sits on every field, required or not).
+const isMark = (el: Element) => !/[a-z]/i.test(textOf(el).replace(/required/gi, ""));
 const markedRequired = (node: Element | null) =>
-  !!node && (node.matches(REQUIRED_MARK) || !!node.querySelector(REQUIRED_MARK));
+  !!node &&
+  (node.matches(REQUIRED_MARK) ||
+    [...node.querySelectorAll(REQUIRED_MARK)].some((m) => rootOf(m) === document || isMark(m)));
 
 const helpFor = (
   members: Element[],
@@ -187,10 +291,12 @@ const helpFor = (
   const notPlaceholder = (id: string) => !/placeholder/i.test(id);
   const describedIds = (m: Element) =>
     (m.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(notPlaceholder).join(" ");
-  const described = members.map((m) => byIds(describedIds(m))).join(" ");
+  const described = members.map((m) => byIds(describedIds(m), rootOf(m))).join(" ");
   if (clean(described)) return clean(described);
   // Greenhouse's convention, which sits outside the select's own container.
-  const byConvention = members.map((m) => (m.id ? byIds(`${m.id}-description`) : "")).join(" ");
+  const byConvention = members
+    .map((m) => (m.id ? byIds(`${m.id}-description`, rootOf(m)) : ""))
+    .join(" ");
   if (clean(byConvention)) return clean(byConvention);
   if (!container) return null;
   const help = [...container.node.querySelectorAll(HELPISH)].find(
@@ -213,7 +319,7 @@ const comboValue = (el: Control): FieldValue => {
 
 const comboOptions = (el: Element) => {
   const id = el.getAttribute("aria-controls") ?? el.getAttribute("aria-owns");
-  const box = id ? document.getElementById(id) : null;
+  const box = id ? byIdNear(el, id) : null;
   return box ? [...box.querySelectorAll("[role=option]")].map(textOf).filter(Boolean) : [];
 };
 
@@ -227,9 +333,9 @@ const POPUP = "[role=listbox], [role=menu], [role=dialog]";
 const APPLICATION_SIGN =
   'input[type=email], input[type=tel], input[type=file], textarea, [autocomplete~=email i], [autocomplete^=tel i], [autocomplete*=" tel" i]';
 
-const searchBoxes = (root: Element) => [
-  ...root.querySelectorAll(SEARCHY),
-  ...[...root.querySelectorAll("[role=combobox]")].filter((c) =>
+const searchBoxes = (root: Element, deep = false) => [
+  ...query(root, SEARCHY, deep),
+  ...query(root, "[role=combobox]", deep).filter((c) =>
     /search/i.test(`${ownLabel(c).text} ${c.getAttribute("placeholder") ?? ""}`),
   ),
 ];
@@ -238,15 +344,15 @@ const isFillable = (c: Element) => usable(c) && !SKIPPED_TYPES.has((c as HTMLInp
 
 // A form with a search box is a search form unless it also asks for an email, phone, file or free text;
 // a picker's search box inside a popup in the form doesn't count.
-const isSearch = (form: Element) => {
+const isSearch = (form: Element, deep = false) => {
   if (form.matches(SEARCHY)) return true;
-  const boxes = searchBoxes(form);
+  const boxes = searchBoxes(form, deep);
   const real = boxes.filter((c) => {
     const popup = c.closest(POPUP);
     return !(popup && popup !== form && form.contains(popup));
   });
   if (!real.length) return false;
-  const others = [...form.querySelectorAll(CONTROLS)].filter(
+  const others = query(form, CONTROLS, deep).filter(
     (c) => isFillable(c) && !boxes.some((b) => b === c || b.contains(c)),
   );
   return !others.some((c) => c.matches(APPLICATION_SIGN));
@@ -267,12 +373,12 @@ const isPickerPopup = (d: Element) => {
     .every((c) => boxes.some((b) => b === c || b.contains(c)));
 };
 
-const busiest = (candidates: Iterable<Element>) => {
+const busiest = (candidates: Iterable<Element>, deep = false) => {
   let best: Element | null = null;
   let most = 0;
   for (const el of candidates) {
-    if (isSearch(el)) continue;
-    const count = [...el.querySelectorAll(CONTROLS)].filter(usable).length;
+    if (isSearch(el, deep)) continue;
+    const count = query(el, CONTROLS, deep).filter(usable).length;
     if (count > most) [best, most] = [el, count];
   }
   return best;
@@ -289,7 +395,22 @@ export function findScope(): Element | null {
   if (top) return top;
   const typing = document.activeElement?.closest("form");
   if (typing && !isSearch(typing)) return typing;
-  return busiest(document.querySelectorAll("form")) ?? busiest(document.querySelectorAll(FORMLESS));
+  const found =
+    busiest(document.querySelectorAll("form")) ?? busiest(document.querySelectorAll(FORMLESS));
+  return shadowControls(document.body) ? findShadowScope() : found;
+}
+
+// A form built from web components may hold its controls in open shadow roots, or sit in one,
+// where the light DOM can't count them. On a page with such controls, forms are looked for
+// through the shadow roots too, plus a custom element that names itself a form
+// (<x-application-form>), since these often have no <form> at all. The most controls wins, so a
+// footer's job-alert form doesn't beat the application; on a tie a <form> does.
+function findShadowScope(): Element | null {
+  const everything = deepAll(document.body, "*");
+  const forms = everything.filter((el) => el.matches("form"));
+  const formless = everything.filter((el) => el.matches(FORMLESS));
+  const named = everything.filter((el) => /-form$/.test(el.localName));
+  return busiest([...forms, ...formless, ...named], true);
 }
 
 // LinkedIn's "Select an option" carries itself as its value, so an empty value isn't enough.
@@ -364,7 +485,7 @@ function legendFor(members: Element[], { outward }: { outward: boolean }): Eleme
 // fieldset: two questions may each offer "None".
 const lonelyName = (c: Element, root: Element) => {
   const name = c.getAttribute("name");
-  const scope = c.closest("fieldset") ?? root;
+  const scope = c.closest("fieldset") ?? (rootOf(c) === rootOf(root) ? root : rootOf(c));
   return !name || scope.querySelectorAll(`input[type=checkbox][name=${quote(name)}]`).length === 1;
 };
 
@@ -383,11 +504,16 @@ function groupKey(node: Element, boxes: Element[]): string {
 }
 
 // The name selector under the nearest element around all the boxes, if that finds only them.
+// In a shadow root the selector is checked there, and the host's key goes in front.
 function scopedKey(boxes: Element[], exact: string): string | null {
-  let node = boxes[0]?.parentElement ?? null;
+  const first = boxes[0];
+  if (!first) return null;
+  let node = first.parentElement;
   while (node && !boxes.every((b) => node?.contains(b))) node = node.parentElement;
-  const key = node && `${keyFor(node)} ${exact}`;
-  return key && document.querySelectorAll(key).length === boxes.length ? key : null;
+  const key = node && `${localKey(node)} ${exact}`;
+  return key && rootOf(first).querySelectorAll(key).length === boxes.length
+    ? `${hostPrefix(first)}${key}`
+    : null;
 }
 
 function unnamedGroup(el: Element, root: Element): { node: Element; boxes: Element[] } | null {
@@ -417,14 +543,24 @@ export interface Extraction {
 }
 
 export function extractFields(root: Element): Extraction {
-  const headings = [...root.querySelectorAll("h1, h2, h3, h4, [role=heading]")];
-  const sectionFor = (el: Element) => {
+  const deep = shadowControls(root);
+  const $$ = (node: ParentNode, selector: string) => query(node, selector, deep);
+  const headings = $$(root, "h1, h2, h3, h4, [role=heading]");
+  const headingFor = (el: Element) => {
     let found: Element | null = null;
     for (const h of headings) {
-      if (h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) found = h;
+      if (precedes(h, el)) found = h;
     }
-    return found ? textOf(found) || null : null;
+    return found;
   };
+  let fileBoxes: Element[] | null = null;
+  // A dropzone's own prompt, and the help it points at, say nothing of which file it wants.
+  const widgetText = (el: Element, own: LabelRef) => (n: Element) =>
+    DROP_PROMPT.test(textOf(n)) ||
+    !!own.node?.contains(n) ||
+    (el.getAttribute("aria-describedby") ?? "")
+      .split(/\s+/)
+      .some((id) => id && byIdNear(el, id) === n);
 
   const raw: { anchor: Element; field: FormField }[] = [];
   const elements = new Map<string, Element[]>();
@@ -433,14 +569,25 @@ export function extractFields(root: Element): Extraction {
     if (!el) return;
     if (!elements.has(key)) elements.set(key, members);
     const own = labelOverride ?? ownLabel(el);
-    const container = questionContainer(members, root);
+    const container = questionContainer(members, root, deep);
     let label = own.text;
     let labelNode = own.node;
+    const heading = headingFor(el);
+    const section = heading ? textOf(heading) || null : null;
+    // A dropzone labels its file input with its own prompt. The question around it names the
+    // file instead, else the section heading over it, when that heads no other file box.
+    if (kind === "file" && DROP_PROMPT.test(label)) {
+      const asked = questionContainer(members, root, deep, widgetText(el, own));
+      fileBoxes ??= $$(root, "input[type=file]").filter(usable);
+      const alone = fileBoxes.filter((f) => headingFor(f) === heading).length === 1;
+      if (asked) [label, labelNode] = [textOf(asked.label), asked.label];
+      else if (section && alone) [label, labelNode] = [section, null];
+    }
     if (!label || members.length > 1) {
       const group = el.closest("[role=radiogroup], [role=group]");
       const groupLabel =
         (group &&
-          (byIds(group.getAttribute("aria-labelledby")) ||
+          (byIds(group.getAttribute("aria-labelledby"), rootOf(group)) ||
             clean(group.getAttribute("aria-label")))) ||
         "";
       // A group's own label beats a section's legend further out.
@@ -462,7 +609,7 @@ export function extractFields(root: Element): Extraction {
         options: options ?? [],
         option_keys: optionKeys ?? [],
         current_value: value,
-        section: sectionFor(el),
+        section,
         help_text: helpFor(members, container, labelNode),
       },
     });
@@ -470,7 +617,7 @@ export function extractFields(root: Element): Extraction {
 
   const seenGroups = new Set<string>();
   const seenBoxes = new Set<Element>();
-  for (const el of root.querySelectorAll<Control>(CONTROLS)) {
+  for (const el of $$(root, CONTROLS) as Control[]) {
     const type = (el.getAttribute("type") ?? "text").toLowerCase();
     if (el instanceof HTMLInputElement && SKIPPED_TYPES.has(type)) continue;
     if (!usable(el) || siteWidget(el)) continue;
@@ -495,13 +642,18 @@ export function extractFields(root: Element): Extraction {
       const claimed = el.getAttribute("name");
       // Before the name check: another group may have claimed a box with this one's name.
       const unnamed = type === "checkbox" && lonelyName(el, root) ? unnamedGroup(el, root) : null;
-      if (!unnamed && type === "radio" && claimed && seenGroups.has(`radio:${claimed}`)) continue;
+      // Names group boxes only within one tree, so a component's boxes are its own.
+      const tree = rootOf(el) === rootOf(root) ? root : rootOf(el);
+      const host = hostPrefix(el);
+      if (!unnamed && type === "radio" && claimed && seenGroups.has(`radio:${host}${claimed}`)) {
+        continue;
+      }
       const name = unnamed ? null : claimed;
-      if (name && type === "radio") seenGroups.add(`radio:${name}`);
+      if (name && type === "radio") seenGroups.add(`radio:${host}${name}`);
       // A checkbox name may repeat across questions ("None"), so a named checkbox group is the
       // boxes of that name that no group held together by its fieldset has taken.
       const members = name
-        ? [...root.querySelectorAll(`input[type=${type}][name=${quote(name)}]`)].filter(
+        ? [...tree.querySelectorAll(`input[type=${type}][name=${quote(name)}]`)].filter(
             (m) =>
               usable(m) &&
               (type === "radio" ||
@@ -514,14 +666,14 @@ export function extractFields(root: Element): Extraction {
       const exact = `input[type=${type}][name=${quote(name ?? "")}]`;
       // The name may also sit on boxes another group took; then no name selector is ours alone.
       const shared =
-        type === "checkbox" && !!name && root.querySelectorAll(exact).length !== members.length;
+        type === "checkbox" && !!name && tree.querySelectorAll(exact).length !== members.length;
       const scoped = shared && members.length > 1 ? scopedKey(members, exact) : null;
       const key = unnamed
         ? `${groupKey(unnamed.node, unnamed.boxes)} input[type=checkbox]`
         : scoped
           ? scoped
           : name && (members.length > 1 || (!el.id && !shared))
-            ? exact
+            ? `${host}${exact}`
             : keyFor(el);
       // A lone checkbox ("I agree...") is its own question, with itself as the one option.
       push({
@@ -557,7 +709,7 @@ export function extractFields(root: Element): Extraction {
   // Yes/No and other choices drawn as plain buttons. Picking one takes a click, which is the
   // user's to make, but the question still belongs on the sheet so it gets flagged.
   const groups = new Set<Element>();
-  for (const button of root.querySelectorAll("button, [role=radio]")) {
+  for (const button of $$(root, "button, [role=radio]")) {
     if (!shown(button) || button.closest("[role=listbox], form[role=search]")) continue;
     const parent = button.parentElement;
     if (!parent || groups.has(parent)) continue;
@@ -583,9 +735,7 @@ export function extractFields(root: Element): Extraction {
     });
   }
 
-  raw.sort((a, b) =>
-    a.anchor.compareDocumentPosition(b.anchor) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
-  );
+  raw.sort((a, b) => (precedes(a.anchor, b.anchor) ? -1 : 1));
   return { root, fields: normalizeFields(raw.map((r) => r.field)), elements };
 }
 
