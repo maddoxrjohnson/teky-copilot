@@ -2,6 +2,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from teky.apply.answers.agreements import (
     accuracy_warranty_answer,
+    demographic_consent_answer,
     newsletter_answer,
     terms_box_answer,
 )
@@ -270,6 +271,7 @@ async def map_answers(
                         (
                             terms_box_answer(field, company)
                             or accuracy_warranty_answer(field, company)
+                            or demographic_consent_answer(field, company)
                         )
                         if tick_terms_boxes
                         else None

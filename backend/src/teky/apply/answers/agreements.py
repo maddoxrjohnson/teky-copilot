@@ -270,6 +270,42 @@ def terms_box_answer(field: FormField, company: str | None) -> Answer | None:
     )
 
 
+# The whole label must be this: consent for the company alone to handle his demographic
+# survey answers. Sharing, retention, marketing and any claim fall outside the anchors.
+_DEMOGRAPHIC_CONSENT = re.compile(
+    r"^(?:by checking this box )?i (?:hereby )?consent to (?P<owner>(?:[a-z0-9]+ ){1,4}?)(?:s )?"
+    r"(?:(?:collecting|storing|processing|using)(?: and| or| and or)? ){1,4}"
+    r"my responses to (?:the |these )?demographic (?:data )?"
+    r"(?:surveys?|questions?|questionnaires?)(?: (?:above|below))?$"
+)
+
+
+def demographic_consent_answer(field: FormField, company: str | None) -> Answer | None:
+    """A lone box consenting only to the company processing his demographic survey answers."""
+    match = _DEMOGRAPHIC_CONSENT.match(norm(field.label))
+    if not match or not company or norm(field.help_text or ""):
+        return None
+    words = match.group("owner").split()
+    name = set(norm(company).split())
+    if not any(w in name for w in words) or not all(w in name | _COMPANY_SUFFIXES for w in words):
+        return None
+    if field.kind != "checkbox" or len(field.options) != 1:
+        return None
+    value = _ticked_value(field, ack=False)
+    if value is None:
+        return None
+    return Answer(
+        field_key=field.key,
+        value=value,
+        source="default",
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale=(
+            f"a consent for {company} to process your demographic survey answers; your "
+            "Settings let Teky tick these"
+        ),
+    )
+
+
 _AGREE_OPTIONS = frozenset(("i agree", "agree", "yes i agree"))
 _DISAGREE_OPTIONS = frozenset(
     ("i disagree", "disagree", "no i disagree", "i do not agree", "no i do not agree")

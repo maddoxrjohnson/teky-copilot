@@ -21,6 +21,7 @@ from teky.apply.answers import (
 from teky.apply.answers.agreements import (
     _ACK_OPTIONS,
     accuracy_warranty_answer,
+    demographic_consent_answer,
     newsletter_answer,
     terms_box_answer,
 )
@@ -4225,6 +4226,123 @@ async def test_terms_box_stops_when_switch_off(
     assert sheet.answers == []
     [missing] = sheet.unanswered
     assert missing.field_key == f.key
+
+
+DEMOGRAPHIC_CONSENT = (
+    "By checking this box, I consent to Northwind collecting, storing, and processing my "
+    "responses to the demographic data surveys above.*"
+)
+
+
+def demographic_box(label: str = DEMOGRAPHIC_CONSENT) -> FormField:
+    return lone_box(label).model_copy(
+        update={
+            "key": "#gdpr_demographic_data_consent_given_1",
+            "section": "US Demographic Questions",
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "f",
+    [
+        demographic_box(),
+        demographic_box(
+            "I consent to Northwind Inc collecting and processing my responses to the "
+            "demographic questions below"
+        ),
+    ],
+    ids=["greenhouse", "inc_questions_below"],
+)
+async def test_demographic_consent_is_ticked(
+    profile: Profile, master: MasterResume, f: FormField
+) -> None:
+    llm = FakeLLM()
+    sheet = await map_answers(
+        [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=True
+    )
+    assert sheet.unanswered == []
+    [result] = sheet.answers
+    assert llm.calls == []
+    assert result.source == "default"
+    assert result.value == [f.options[0]]
+
+
+async def test_demographic_consent_stops_when_switch_off(
+    profile: Profile, master: MasterResume
+) -> None:
+    f = demographic_box()
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers([f], profile, master=master, llm=llm, job=NORTHWIND)
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
+
+
+_DEMOGRAPHIC_BASE = (
+    "By checking this box, I consent to Northwind collecting, storing, and processing my "
+    "responses to the demographic data surveys above"
+)
+
+
+@pytest.mark.parametrize(
+    "f",
+    [
+        demographic_box(
+            "I consent to Northwind processing my demographic responses and sharing them with "
+            "third-party partners"
+        ),
+        demographic_box("I consent to Northwind keeping my data for future opportunities"),
+        demographic_box(
+            "By checking this box, I agree to allow Northwind to retain my data for future "
+            "opportunities for employment for up to 365 days after the conclusion of "
+            "consideration of my current application for employment."
+        ),
+        demographic_box(
+            "By checking this box, I consent to Northwind and its affiliates collecting, "
+            "storing, and processing my responses to the demographic data surveys above."
+        ),
+        demographic_box(f"{_DEMOGRAPHIC_BASE} for marketing purposes."),
+        demographic_box(f"{_DEMOGRAPHIC_BASE} and to a background check."),
+        demographic_box(f"{_DEMOGRAPHIC_BASE} and I certify my answers are true."),
+        demographic_box(DEMOGRAPHIC_CONSENT.replace("Northwind", "Acme")),
+        demographic_box().model_copy(update={"help_text": "Your answers may be shared."}),
+        field(DEMOGRAPHIC_CONSENT, "radio", YES_NO),
+        demographic_box().model_copy(update={"options": [DEMOGRAPHIC_CONSENT, "Send me alerts"]}),
+        demographic_box().model_copy(update={"options": ["Yes", "No"]}),
+    ],
+    ids=[
+        "third_party",
+        "future_opportunities",
+        "retention_consent",
+        "affiliates",
+        "marketing",
+        "background_check",
+        "certify",
+        "other_company",
+        "help_text",
+        "radio",
+        "two_options",
+        "yes_no_checkboxes",
+    ],
+)
+async def test_demographic_consent_stops_on_bundled_terms(
+    profile: Profile, master: MasterResume, f: FormField
+) -> None:
+    assert demographic_consent_answer(f, "Northwind") is None
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers(
+        [f], profile, master=master, llm=llm, job=NORTHWIND, tick_terms_boxes=True
+    )
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
+
+
+def test_demographic_consent_needs_a_company() -> None:
+    assert demographic_consent_answer(demographic_box(), None) is None
 
 
 OTHER_AGREEMENTS = [

@@ -40,8 +40,8 @@ export function TermsBoxesCard() {
         </CardTitle>
         <CardDescription>
           Boxes like “I accept the terms and conditions for submitting an application” or “I accept
-          the privacy policy”, and plain statements that the information in your application is
-          true.
+          the privacy policy”, plain statements that the information in your application is true,
+          and the box letting the company process your answers to its demographic survey.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
@@ -49,7 +49,7 @@ export function TermsBoxesCard() {
           <>
             <p className="text-muted-foreground">
               {on
-                ? "Teky ticks these plain boxes, agrees that the information in your application is true, and you review them before you submit. Boxes about text messages, recordings, background checks, arbitration, authorizations or liability releases, or certifying anything else about you still stop."
+                ? "Teky ticks these plain boxes, agrees that the information in your application is true, consents to the company alone processing your demographic survey answers, and you review them before you submit. Boxes about text messages, recordings, background checks, arbitration, authorizations or liability releases, or certifying anything else about you still stop."
                 : "Teky stops on each terms box and asks you to answer it before it goes on with the form."}{" "}
               Applications already prepared keep what they had.
             </p>
