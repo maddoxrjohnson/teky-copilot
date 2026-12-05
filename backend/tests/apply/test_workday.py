@@ -19,8 +19,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.adapters import workday as workday_module
-from teky.apply.adapters.base import Pace
-from teky.apply.adapters.workday import WorkdayAdapter
+from teky.apply.adapters.base import SERVER_ERROR, Pace
+from teky.apply.adapters.workday import WORKDAY_BUSY, WorkdayAdapter
 from teky.apply.adapters.workday_account import (
     ALREADY_APPLIED,
     SIGN_IN_FAILED,
@@ -911,6 +911,45 @@ async def test_a_page_that_never_finishes_drawing_goes_to_a_person(tenant: Tenan
     assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
     assert tenant.app.failure_reason == "Workday never finished drawing My Information"
     assert tenant.ats.workday.submitted == []
+
+
+@pytest.mark.parametrize("where", ["config", "page"])
+async def test_a_rate_limited_workday_is_said_so_not_called_unopened(
+    tenant: Tenant, where: str
+) -> None:
+    if where == "config":
+        tenant.ats.workday.rate_limited = 429
+    else:
+        tenant.ats.workday.page_limited = 429
+    tenant.page_timeout_ms = 3000
+    await tenant.prepare()
+
+    reason = tenant.app.failure_reason or ""
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert f"{WORKDAY_BUSY} (HTTP 429)" in reason
+    assert "didn't open its application form" not in reason
+    assert tenant.ats.workday.submitted == []
+
+
+async def test_a_workday_unavailable_on_startup_is_a_server_error_not_rate_limiting(
+    tenant: Tenant,
+) -> None:
+    tenant.ats.workday.rate_limited = 503
+    tenant.page_timeout_ms = 3000
+    await tenant.prepare()
+
+    reason = tenant.app.failure_reason or ""
+    assert tenant.app.status is ApplicationStatus.NEEDS_HUMAN
+    assert SERVER_ERROR.format(status=503) in reason
+    assert WORKDAY_BUSY not in reason
+
+
+async def test_a_stray_rate_limit_on_a_form_that_opened_blocks_nothing(tenant: Tenant) -> None:
+    tenant.ats.workday.stray_limited = 429
+    await tenant.prepare()
+
+    assert tenant.app.status is ApplicationStatus.PENDING_REVIEW, tenant.app.failure_reason
+    assert WORKDAY_BUSY not in (tenant.app.failure_reason or "")
 
 
 async def test_an_emailed_link_slow_to_verify_is_waited_for(tenant: Tenant) -> None:

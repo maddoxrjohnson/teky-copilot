@@ -15,7 +15,7 @@ from teky.apply.adapters.base import SERVER_ERROR, SITE_DOWN
 from teky.apply.adapters.ibm import CODE_MISSING, GOOGLE_SIGN_IN
 from teky.apply.adapters.icims import ICIMS_SIGN_IN
 from teky.apply.adapters.oracle import ORACLE_EMAIL_GATE
-from teky.apply.adapters.workday import STEP_SEPARATOR
+from teky.apply.adapters.workday import STEP_SEPARATOR, WORKDAY_BUSY
 from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
 from teky.db.models import Event, JobSourceRecord, PreparedForm
 from teky.domain.applications import ApplicationStatus
@@ -97,6 +97,7 @@ WHEN = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
         ("page", CODE_MISSING, "", Kind.POLICY),
         ("page", SITE_DOWN, "", Kind.POLICY),
         ("page", SERVER_ERROR.format(status=503), "", Kind.POLICY),
+        ("page", f"{WORKDAY_BUSY} (HTTP 429)", "", Kind.POLICY),
         # Answerable keywords are for questions; a page error about one is a breakage.
         ("page", "Please enter a valid location", "", Kind.MECHANICAL),
         # Words inside other words don't count.

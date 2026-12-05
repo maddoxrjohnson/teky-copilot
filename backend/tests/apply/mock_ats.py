@@ -99,6 +99,13 @@ class WorkdayTenant:
     # Times the first page shows Workday's "Something went wrong" before it draws, as CVS once
     # did right after signing in.
     went_wrong: int = 0
+    # The tenant's first call answers with this status instead of its config, as Allegion's and
+    # Family Dollar's approot did (429).
+    rate_limited: int = 0
+    # The tenant's pages themselves answer with this status, as Workday's edge can.
+    page_limited: int = 0
+    # A call the page makes after it has drawn answers with this status; the form still opens.
+    stray_limited: int = 0
     # Seconds the emailed link's page takes to hear back that the account is verified; the
     # page loads first and asks after, as Workday's own app does.
     slow_verify: float = 0
@@ -176,42 +183,48 @@ class WorkdayTenant:
         for name in self.__dataclass_fields__:
             setattr(self, name, getattr(fresh, name))
 
+    def _config(self) -> tuple[int, dict[str, Any]]:
+        if self.rate_limited:
+            return self.rate_limited, {"error": "Too Many Requests"}
+        return 200, {
+            "captcha": self.captcha,
+            "extra_question": self.extra_question,
+            "slow_sign_in": self.slow_sign_in,
+            "redraw_while_signing_in": self.redraw_while_signing_in,
+            "own_sign_in_page": self.own_sign_in_page,
+            "forgot_captcha": self.forgot_captcha,
+            "forgot_silent": self.forgot_silent,
+            "resend_captcha": self.resend_captcha,
+            "resend_captcha_first": self.resend_captcha_first,
+            "resend_sent_as_error": self.resend_sent_as_error,
+            "resend_no_button": self.resend_no_button,
+            "resend_no_email_box": self.resend_no_email_box,
+            "resend_hint": self.resend_hint,
+            "quiet_exists": self.quiet_exists,
+            "slow_step": self.slow_step,
+            "late_questions": self.late_questions,
+            "slow_levels": self.slow_levels,
+            "popup_searches": self.popup_searches,
+            "ticks_lone_match": self.ticks_lone_match,
+            "field_categories": self.field_categories,
+            "field_list_busy": self.field_list_busy,
+            "field_flat_list": self.field_flat_list,
+            "fields_of_study": _fields_of_study() if self.field_flat_list else [],
+            "went_wrong": self.went_wrong,
+            "parses_resume": self.parses_resume,
+            "source_boards": self.source_boards,
+            "source_options": self.source_options,
+            "source_more": self.source_more,
+            "review_title": self.review_title,
+            "submit_text": self.submit_text,
+            "review_note": self.review_note,
+            "stray_limited": self.stray_limited,
+        }
+
     def handle(self, method: str, path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         route = path.removeprefix("/workday/api/")
         if method == "GET" and route == "config":
-            return 200, {
-                "captcha": self.captcha,
-                "extra_question": self.extra_question,
-                "slow_sign_in": self.slow_sign_in,
-                "redraw_while_signing_in": self.redraw_while_signing_in,
-                "own_sign_in_page": self.own_sign_in_page,
-                "forgot_captcha": self.forgot_captcha,
-                "forgot_silent": self.forgot_silent,
-                "resend_captcha": self.resend_captcha,
-                "resend_captcha_first": self.resend_captcha_first,
-                "resend_sent_as_error": self.resend_sent_as_error,
-                "resend_no_button": self.resend_no_button,
-                "resend_no_email_box": self.resend_no_email_box,
-                "resend_hint": self.resend_hint,
-                "quiet_exists": self.quiet_exists,
-                "slow_step": self.slow_step,
-                "late_questions": self.late_questions,
-                "slow_levels": self.slow_levels,
-                "popup_searches": self.popup_searches,
-                "ticks_lone_match": self.ticks_lone_match,
-                "field_categories": self.field_categories,
-                "field_list_busy": self.field_list_busy,
-                "field_flat_list": self.field_flat_list,
-                "fields_of_study": _fields_of_study() if self.field_flat_list else [],
-                "went_wrong": self.went_wrong,
-                "parses_resume": self.parses_resume,
-                "source_boards": self.source_boards,
-                "source_options": self.source_options,
-                "source_more": self.source_more,
-                "review_title": self.review_title,
-                "submit_text": self.submit_text,
-                "review_note": self.review_note,
-            }
+            return self._config()
         if route == "settings":
             self.settings_clicks += 1
             return 200, {"ok": True}
@@ -222,6 +235,7 @@ class WorkdayTenant:
             "forgot": self._forgot,
             "resend": self._resend,
             "newpassword": self._new_password,
+            "stray": self._stray,
         }
         if route in open_routes:
             return open_routes[route](body)
@@ -232,6 +246,9 @@ class WorkdayTenant:
         if route not in routes:
             return 404, {"error": "no such route"}
         return routes[route](email, body)
+
+    def _stray(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        return self.stray_limited or 200, {"ok": not self.stray_limited}
 
     def _draft(self, email: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         return 200, {"values": self.drafts.get(email, {})}
@@ -427,6 +444,9 @@ def _handler(ats: MockATS) -> type[BaseHTTPRequestHandler]:
                 return
             # Like Workday, one app answers every path on the tenant's site.
             name = "workday" if url.path.startswith("/workday/") else url.path.strip("/") or "index"
+            if name == "workday" and ats.workday.page_limited:
+                self.send_error(ats.workday.page_limited)
+                return
             path = ats.root / (name if Path(name).suffix else f"{name}.html")
             if path.parent != ats.root or not path.is_file():
                 self.send_error(404)

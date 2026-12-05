@@ -17,14 +17,16 @@ from urllib.parse import urlsplit
 
 import structlog
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Locator, Page
+from playwright.async_api import Locator, Page, Response
 
 from teky.apply.adapters.base import (
+    SERVER_ERROR,
     EmailCheck,
     FillError,
     FillReport,
     StepError,
     SubmitResult,
+    host,
 )
 from teky.apply.adapters.choices import (
     all_choices,
@@ -87,6 +89,7 @@ log = structlog.get_logger()
 WORKDAY_HOSTS = ("myworkdayjobs.com", "myworkdaysite.com", "myworkday.com")
 # Between a page's title and the field's selector in a key: "My Information :: #input-3".
 STEP_SEPARATOR = " :: "
+WORKDAY_BUSY = "Workday is rate-limiting us right now; try again later"
 NOT_AT_REVIEW = "not on Workday's review page, so there's nothing to submit yet"
 
 
@@ -357,6 +360,7 @@ class WorkdayAdapter(WorkdaySignIn):
     _kept: set[str] = field(default_factory=set, init=False, repr=False)
     _refreshed: bool = field(default=False, init=False, repr=False)
     _page_error_retried: set[str] = field(default_factory=set, init=False, repr=False)
+    _throttled: int | None = field(default=None, init=False, repr=False)
 
     @classmethod
     def matches(cls, url: str) -> bool:
@@ -367,9 +371,25 @@ class WorkdayAdapter(WorkdaySignIn):
         self._entry, self._waiting, self._problem = url, None, None
         self._refreshed = False
         self._page_error_retried = set()
+        self._throttled = None
         self._create_clicked, self._no_mail_help = None, VERIFY_EMAIL_SENT_HELP
-        if await self._enter(page):
-            await self._sign_in(page)
+
+        def heard(response: Response) -> None:
+            # A refused bootstrap call leaves the app on its splash, which looks like a page
+            # that never opened. page.url is still the page before while a document arrives.
+            if (
+                response.status in (429, 503)
+                and response.request.resource_type in ("document", "xhr", "fetch")
+                and host(response.url) in {host(page.url), host(self._entry)}
+            ):
+                self._throttled = response.status
+
+        page.on("response", heard)
+        try:
+            if await self._enter(page):
+                await self._sign_in(page)
+        finally:
+            page.remove_listener("response", heard)
 
     async def _enter(self, page: Page) -> bool:
         """From the posting to the application's first page, whether that asks to sign in or
@@ -528,6 +548,8 @@ class WorkdayAdapter(WorkdaySignIn):
         return not await self._form_shown(page) and bool(await gone.count())
 
     async def detect_blockers(self, page: Page) -> list[str]:
+        # Only about opening: a later stop off a step is not this refusal's doing.
+        throttled, self._throttled = self._throttled, None
         signals = await read_signals(page)
         blockers = await self._common_blockers(page, signals)
         if await page.evaluate(_SAYS_JS, _APPLIED_WORDS.pattern):
@@ -542,7 +564,12 @@ class WorkdayAdapter(WorkdaySignIn):
             elif not signals.captcha:
                 blockers.append(self._problem or SIGN_IN_FAILED)
         elif not blockers and not await self._on_step(page):
-            blockers.append("Workday didn't open its application form")
+            if throttled == 429:
+                blockers.append(f"{WORKDAY_BUSY} (HTTP 429)")
+            elif throttled:
+                blockers.append(SERVER_ERROR.format(status=throttled))
+            else:
+                blockers.append("Workday didn't open its application form")
         return blockers
 
     async def new_fields(self, page: Page, known: Collection[str]) -> list[FormField]:

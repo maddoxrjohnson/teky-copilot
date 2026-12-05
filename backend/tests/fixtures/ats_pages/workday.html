@@ -1081,6 +1081,9 @@
 
       async function start() {
         state.config = await api("config");
+        // A refused config leaves the app on its splash, as Workday's does.
+        if (state.config.error) return;
+        if (state.config.stray_limited) api("stray");
         if (state.config.source_boards.length) QUESTIONS[1][0].more["Job Boards"] = state.config.source_boards;
         if (state.config.source_options.length) QUESTIONS[1][0].options = state.config.source_options;
         Object.assign(QUESTIONS[1][0].more, state.config.source_more);
