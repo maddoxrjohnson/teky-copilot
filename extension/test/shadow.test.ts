@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { findScope } from "../src/page/extract";
-import { fill } from "../src/page/fill";
+import { byIdNear, findScope, type Extraction } from "../src/page/extract";
+import { fill, readClosedMenus } from "../src/page/fill";
 import type { Answer, FormField } from "../src/types";
 import { load, loadShadow, scan } from "./load";
 
@@ -119,6 +119,16 @@ describe("controls inside open shadow roots", () => {
     if (root) root.innerHTML = '<label for="n">Full name</label><input id="n" required>';
     expect(findScope()?.localName).toBe("form");
     expect(scan().fields).toMatchObject([{ label: "Full name", kind: "text", required: true }]);
+  });
+
+  it("reads ARIA radios that wrap a hidden native radio once, through the ARIA radios", () => {
+    document.body.innerHTML = `<form><label for="c">City</label><input id="c"><div role="radiogroup" aria-label="Willing to relocate?">
+      <div role="radio" aria-checked="false">Yes<input type="radio" name="r" value="y" style="display:none"></div>
+      <div role="radio" aria-checked="false">No<input type="radio" name="r" value="n" style="display:none"></div>
+    </div></form>`;
+    const fields = scan().fields.filter((f) => f.label === "Willing to relocate?");
+    expect(fields).toHaveLength(1);
+    expect(fields[0]?.kind).toBe("radio");
   });
 
   it("never attaches the resume to the Easy Apply dropzone or the profile image", async () => {
@@ -269,5 +279,323 @@ describe("the resume guard", () => {
     );
     expect(summary.filled).toBe(1);
     expect(document.querySelector<HTMLInputElement>("#r")?.files?.length).toBe(1);
+  });
+});
+
+const SCREENING = "smartrecruiters-oneclick-screening";
+const EDUCATION = "What is your highest level of education?";
+const AUTHORIZED =
+  "Are you legally authorized or have the legal right to work in the country you have selected?";
+const HISPANIC = "Are you Hispanic or Latino?";
+const DEGREES = ["High School", "Bachelor's Degree", "Master's Degree"];
+
+const fieldFor = (found: Extraction, label: string) => {
+  const field = found.fields.find((f) => f.label === label);
+  if (!field) throw new Error(`no field ${label}`);
+  return field;
+};
+
+const inputFor = (found: Extraction, label: string) =>
+  found.elements.get(fieldFor(found, label).key)?.[0] as HTMLInputElement;
+
+// The page's script, which a capture doesn't carry: a click or typing in the box fills its menu
+// with rows whose role=option sits in each row's shadow root, a pressed row is chosen and the menu
+// empties, and only Escape closes it otherwise.
+function liveDropdown(input: HTMLInputElement, choices: string[]) {
+  const menu = byIdNear(input, input.getAttribute("aria-controls") ?? "");
+  if (!menu) throw new Error("no menu");
+  const heard: string[] = [];
+  const open = () =>
+    setTimeout(() => {
+      const typed = input.value.toLowerCase();
+      menu.replaceChildren(
+        ...choices
+          .filter((c) => c.toLowerCase().includes(typed))
+          .map((choice) => {
+            const row = document.createElement("x-option");
+            row.attachShadow({ mode: "open" }).innerHTML =
+              '<div role="option" aria-selected="false"><span><slot></slot></span></div>';
+            row.textContent = choice;
+            const option = row.shadowRoot?.firstElementChild;
+            option?.addEventListener("click", () => {
+              option.setAttribute("aria-selected", "true");
+              input.value = choice;
+              menu.replaceChildren();
+            });
+            return row;
+          }),
+      );
+      input.setAttribute("aria-expanded", "true");
+    }, 30);
+  input.addEventListener("click", () => {
+    heard.push("click");
+    open();
+  });
+  input.addEventListener("input", open);
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    heard.push("escape");
+    menu.replaceChildren();
+    input.setAttribute("aria-expanded", "false");
+  });
+  return { menu, heard };
+}
+
+let pageScript = new AbortController();
+
+// A radio the page marks checked when clicked, the way its own script would.
+function liveRadios() {
+  document.body.addEventListener(
+    "click",
+    (event) => {
+      const radio = event
+        .composedPath()
+        .find((n) => n instanceof Element && n.matches("[role=radio]"));
+      if (!(radio instanceof Element)) return;
+      for (const other of radio.parentElement?.querySelectorAll("[role=radio]") ?? []) {
+        other.setAttribute("aria-checked", String(other === radio));
+      }
+    },
+    { signal: pageScript.signal },
+  );
+}
+
+describe("SmartRecruiters' screening step", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    pageScript.abort();
+    pageScript = new AbortController();
+  });
+
+  it("names each dropdown by its question, never a selector path", () => {
+    loadShadow(SCREENING);
+    const fields = scan().fields;
+    expect(fields.filter((f) => /^body >| > /.test(f.label))).toEqual([]);
+    expect(fieldFor(scan(), EDUCATION)).toMatchObject({ kind: "combobox", required: true });
+    expect(fields.filter((f) => f.kind === "combobox" && f.required)).toHaveLength(8);
+  });
+
+  it("reads the open graduation-month dropdown's rows", () => {
+    loadShadow(SCREENING);
+    const month = fieldFor(scan(), "What is your expected (or actual) graduation month?");
+    expect(month.options.slice(0, 3)).toEqual(["January", "February", "March"]);
+    expect(month.options).toHaveLength(12);
+  });
+
+  it("reads the Yes/No questions drawn as ARIA radios in slots", () => {
+    loadShadow(SCREENING);
+    const radios = scan().fields.filter((f) => f.kind === "radio");
+    expect(radios).toHaveLength(15);
+    expect(radios[0]).toMatchObject({
+      label: AUTHORIZED,
+      options: ["Yes", "No"],
+      required: false,
+      current_value: null,
+    });
+    expect(radios[1]).toMatchObject({ required: true });
+    expect(radios[1]?.label).toMatch(/^Will you now or in the future require support/);
+    expect(radios.find((f) => f.label === HISPANIC)).toMatchObject({ required: true });
+    expect(radios.at(-1)?.options).toEqual(["Yes", "No", "Prefer not to answer"]);
+    expect(radios.filter((f) => f.required)).toHaveLength(11);
+    expect(new Set(radios.map((f) => f.key)).size).toBe(15);
+  });
+
+  it("clicks the matching ARIA radio and checks it took", async () => {
+    loadShadow(SCREENING);
+    liveRadios();
+    const found = scan();
+    const key = fieldFor(found, HISPANIC).key;
+    const summary = await fill(
+      found.fields,
+      { answers: [answer(key, "No")], unanswered: [] },
+      null,
+      found,
+    );
+    expect(summary.filled).toBe(1);
+    const [yes, no] = found.elements.get(key) ?? [];
+    expect(no?.getAttribute("aria-checked")).toBe("true");
+    expect(yes?.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("doesn't count an ARIA radio the page didn't check", async () => {
+    loadShadow(SCREENING);
+    const found = scan();
+    const key = fieldFor(found, HISPANIC).key;
+    const summary = await fill(
+      found.fields,
+      { answers: [answer(key, "No")], unanswered: [] },
+      null,
+      found,
+    );
+    expect(summary.filled).toBe(0);
+  });
+
+  it("opens a dropdown whose menu is empty to read its rows, then closes it", async () => {
+    loadShadow(SCREENING);
+    const outside = document.createElement("input");
+    document.body.append(outside);
+    outside.focus();
+    const found = scan();
+    for (const field of found.fields.filter((f) => f.kind === "combobox" && !f.options.length)) {
+      if (field.label !== EDUCATION) liveDropdown(inputFor(found, field.label), ["Other"]);
+    }
+    const box = liveDropdown(inputFor(found, EDUCATION), DEGREES);
+    const read = await readClosedMenus(found);
+    expect(fieldFor(read, EDUCATION).options).toEqual(DEGREES);
+    expect(read.fields.filter((f) => f.kind === "combobox" && !f.options.length)).toEqual([]);
+    expect(box.heard).toEqual(["click", "escape"]);
+    expect(box.menu.children).toHaveLength(0);
+    expect(document.activeElement).toBe(outside);
+    // The month's menu was already open, so it keeps the rows it showed.
+    expect(
+      fieldFor(read, "What is your expected (or actual) graduation month?").options,
+    ).toHaveLength(12);
+  });
+
+  it("never opens a dropdown on a job board", async () => {
+    vi.stubGlobal("location", new URL("https://www.linkedin.com/jobs/view/1"));
+    loadShadow(SCREENING);
+    const found = scan();
+    const box = liveDropdown(inputFor(found, EDUCATION), DEGREES);
+    const read = await readClosedMenus(found);
+    expect(fieldFor(read, EDUCATION).options).toEqual([]);
+    expect(box.heard).toEqual([]);
+  });
+
+  it("picks a dropdown's row from a menu drawn in shadow roots", async () => {
+    loadShadow(SCREENING);
+    const found = scan();
+    const input = inputFor(found, EDUCATION);
+    liveDropdown(input, DEGREES);
+    const summary = await fill(
+      found.fields,
+      { answers: [answer(fieldFor(found, EDUCATION).key, "Bachelor's Degree")], unanswered: [] },
+      null,
+      found,
+    );
+    expect(summary.filled).toBe(1);
+    expect(input.value).toBe("Bachelor's Degree");
+  });
+});
+
+// Boxes in a light-DOM form, each with `id`, a label and the menu its aria-controls names.
+function boxes(count: number, { dialog = false, menuRole = "listbox" } = {}) {
+  const html = Array.from(
+    { length: count },
+    (_, i) =>
+      `<label for=c${i}>Box ${i}</label><input id=c${i} role=combobox aria-controls=m${i}>` +
+      `<div id=m${i} role=${menuRole}></div>`,
+  ).join("");
+  const form = `<form>${html}<input type=email aria-label=Email></form>`;
+  document.body.innerHTML = dialog ? `<div role=dialog aria-modal=true>${form}</div>` : form;
+}
+
+describe("reading closed dropdowns", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    pageScript.abort();
+    pageScript = new AbortController();
+  });
+
+  const escapes = () => {
+    const heard: string[] = [];
+    document.addEventListener("keydown", (e) => heard.push(e.key), {
+      signal: pageScript.signal,
+    });
+    return heard;
+  };
+
+  it("leaves a box alone whose aria-controls names no listbox, or nothing", async () => {
+    document.body.innerHTML =
+      "<form><label for=a>A</label><input id=a role=combobox>" +
+      "<label for=b>B</label><input id=b role=combobox aria-controls=mb><div id=mb></div>" +
+      "<input type=email aria-label=Email></form>";
+    const clicks: string[] = [];
+    document.addEventListener("click", (e) => clicks.push((e.target as Element).id), {
+      signal: pageScript.signal,
+    });
+    const keys = escapes();
+    const found = scan();
+    expect(await readClosedMenus(found)).toEqual(found);
+    expect(clicks).toEqual([]);
+    expect(keys).toEqual([]);
+  });
+
+  it("reads a box in a dialog but never sends Escape there", async () => {
+    boxes(1, { dialog: true });
+    const keys = escapes();
+    const found = scan();
+    const box = liveDropdown(inputFor(found, "Box 0"), ["Red", "Blue"]);
+    const read = await readClosedMenus(found);
+    expect(fieldFor(read, "Box 0").options).toEqual(["Red", "Blue"]);
+    expect(box.heard).toEqual(["click"]);
+    expect(keys).toEqual([]);
+  });
+
+  it("opens at most 15 boxes", async () => {
+    boxes(17);
+    const found = scan();
+    const heard = found.fields
+      .filter((f) => f.kind === "combobox")
+      .map((f) => liveDropdown(inputFor(found, f.label), ["Yes"]).heard);
+    await readClosedMenus(found);
+    expect(heard.filter((h) => h.includes("click"))).toHaveLength(15);
+  });
+
+  it("moves on when a box's rows never come", async () => {
+    vi.useFakeTimers();
+    boxes(2);
+    const found = scan();
+    const read = readClosedMenus(found);
+    await vi.runAllTimersAsync();
+    expect((await read).fields.filter((f) => f.options.length)).toEqual([]);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("presses no ARIA radio on a job board", async () => {
+    vi.stubGlobal("location", new URL("https://www.linkedin.com/jobs/view/1"));
+    loadShadow(SCREENING);
+    liveRadios();
+    const found = scan();
+    const key = fieldFor(found, HISPANIC).key;
+    const summary = await fill(
+      found.fields,
+      { answers: [answer(key, "No")], unanswered: [] },
+      null,
+      found,
+    );
+    expect(summary.filled).toBe(0);
+    expect((found.elements.get(key) ?? []).map((r) => r.getAttribute("aria-checked"))).toEqual([
+      "false",
+      "false",
+    ]);
+  });
+
+  it("never presses a radio drawn inside a submit button or one that is a button", async () => {
+    document.body.innerHTML =
+      "<form><div role=radiogroup aria-label=Slotted><x-b><span>Pick</span>" +
+      "<div role=radio aria-checked=false>Yes</div><div role=radio aria-checked=false>No</div>" +
+      "</x-b></div><div role=radiogroup aria-label=Buttons>" +
+      "<button type=button role=radio aria-checked=false>Yes</button>" +
+      "<button type=button role=radio aria-checked=false>No</button></div>" +
+      "<input type=email aria-label=Email></form>";
+    attach(document.querySelector("x-b"), "<button type=submit><slot></slot></button>");
+    liveRadios();
+    const pressed: EventTarget[] = [];
+    document.addEventListener("click", (e) => e.target && pressed.push(e.target), {
+      signal: pageScript.signal,
+    });
+    const found = scan();
+    const radios = found.fields.filter((f) => f.kind === "radio");
+    expect(radios.map((f) => f.label)).toEqual(["Slotted", "Buttons"]);
+    const summary = await fill(
+      found.fields,
+      { answers: radios.map((f) => answer(f.key, "No")), unanswered: [] },
+      null,
+      found,
+    );
+    expect(summary.filled).toBe(0);
+    expect(pressed).toEqual([]);
   });
 });

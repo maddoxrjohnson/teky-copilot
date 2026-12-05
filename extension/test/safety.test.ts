@@ -20,22 +20,25 @@ const bodyOf = (source: string, name: string) => {
 const setCheckedBody = (source: string) => bodyOf(source, "setChecked");
 const pressOptionBody = (source: string) => bodyOf(source, "pressOption");
 
-// The only two places fill.ts may press anything.
+// The only places fill.ts may press anything.
+const PRESSES = ["setChecked", "pressOption", "clickLike", "pressRadio", "openMenu", "closeMenu"];
 const withoutPresses = (source: string) =>
-  source.replace(setCheckedBody(source), "").replace(pressOptionBody(source), "");
+  PRESSES.reduce((rest, name) => rest.replace(bodyOf(source, name), ""), source);
+
+const BANNED = [
+  /\.click\(/,
+  /\.submit\(/,
+  /requestSubmit/,
+  /scrollIntoView|scrollTo|scrollBy/,
+  /location\.(assign|replace|href\s*=)/,
+  /\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket/,
+  /setInterval|MutationObserver/,
+];
+const EVENTS = /new MouseEvent|new PointerEvent|KeyboardEvent/;
 
 describe("what the extension's code can do", () => {
   it("keeps code that runs in the page from clicking, navigating, scrolling or calling out", () => {
-    const banned = [
-      /\.click\(/,
-      /\.submit\(/,
-      /requestSubmit/,
-      /scrollIntoView|scrollTo|scrollBy/,
-      /location\.(assign|replace|href\s*=)/,
-      /\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket/,
-      /setInterval|MutationObserver/,
-      /new MouseEvent|new PointerEvent|KeyboardEvent/,
-    ];
+    const banned = [...BANNED, EVENTS];
     for (const { name, source } of sources("../src/page")) {
       const checked = name === "fill.ts" ? withoutPresses(source) : source;
       for (const pattern of banned) expect(checked, `${name} uses ${pattern}`).not.toMatch(pattern);
@@ -62,18 +65,46 @@ describe("what the extension's code can do", () => {
         "(option instanceof HTMLButtonElement",
         '      ? option.type !== "button"',
         '      : option.matches("a[href], input, label, select, summary")) ||',
-        '    option.parentElement?.closest("button, a[href], input, label, select, summary")',
+        '    around(option, "button, a[href], input, label, select, summary")',
       ].join("\n"),
     );
-    expect(body.match(/\.closest\(/g)).toHaveLength(1);
+    expect(body.match(/around\(/g)).toHaveLength(1);
     expect(body.match(/\.matches\(/g)).toHaveLength(1);
     // The only walk away from the option is up, to see what's around it.
-    expect(body.match(/parentElement/g)).toHaveLength(1);
+    expect(body).not.toMatch(/parentElement|\.closest\(/);
     expect(body).not.toMatch(
       /\.click\(|\.submit\(|KeyboardEvent|querySelector|parentNode|offsetParent/,
     );
     expect(body.match(/option\.dispatchEvent\(/g)).toHaveLength(5);
     expect(body.match(/dispatchEvent\(/g)).toHaveLength(5);
+  });
+
+  it("presses only an ARIA radio or a dropdown's text box, besides a menu's option", () => {
+    const source = read("../src/page/fill.ts");
+    // clickLike is only for these two.
+    expect(source.match(/clickLike\(/g)).toHaveLength(3);
+    const radio = bodyOf(source, "pressRadio");
+    expect(radio).toMatch(/^\(radio: Element\): boolean \{/);
+    expect(radio).toContain('radio.getAttribute("role") !== "radio" ||');
+    expect(radio).toContain('radio.matches("button, a[href], input, label, select, summary") ||');
+    expect(radio).toContain('around(radio, "button, a[href], input, label, select, summary")');
+    expect(radio.match(/clickLike\(radio\)/g)).toHaveLength(1);
+    const open = bodyOf(source, "openMenu");
+    expect(open).toMatch(/^\(input: HTMLInputElement\): boolean \{/);
+    expect(open).toContain('!["text", "search"].includes(input.type) ||');
+    expect(open).toContain('around(input, "button, a[href], label, summary")');
+    expect(open.match(/clickLike\(input\)/g)).toHaveLength(1);
+    const close = bodyOf(source, "closeMenu");
+    expect(close).toContain('key: "Escape"');
+    expect(close.match(/dispatchEvent\(/g)).toHaveLength(1);
+    expect(close).not.toMatch(/MouseEvent|PointerEvent|\.click\(/);
+    // Nor do these do anything else the rest of the page code mustn't.
+    const dispatches = { clickLike: 5, pressRadio: 0, openMenu: 0, closeMenu: 1 };
+    for (const [name, count] of Object.entries(dispatches)) {
+      const body = bodyOf(source, name);
+      for (const pattern of BANNED) expect(body, `${name} uses ${pattern}`).not.toMatch(pattern);
+      expect(body.match(/dispatchEvent\(/g) ?? [], name).toHaveLength(count);
+    }
   });
 
   it("reads a listing's description and nothing else off the page", () => {

@@ -283,6 +283,7 @@ async function fillForm() {
     queueSelect.value = applicationId;
   }
   const app = queue.find((a) => a.application_id === applicationId);
+  say("Reading the form…");
   const fields = await inPage(() => window.tekyCopilot?.extract());
   if (!fields) throw new Error("Open the application form first, then click Fill again.");
   if (!fields.length) throw new Error("The open form has no fields Teky can fill.");

@@ -1,12 +1,17 @@
 import type { Answer, AnswerSheet, FileRef, FillSummary, FormField, Resume } from "../types";
 import {
   CONTROLS,
+  DIALOGS,
   PLACEHOLDER,
+  around,
   clean,
   cleanValue,
   currentValue,
   optionLabel,
   byIdNear,
+  choiceText,
+  menuRows,
+  rowText,
   shown,
   within,
   type Extraction,
@@ -19,6 +24,10 @@ const REVIEW_BELOW = 0.75;
 const MENU_MS = 1500;
 const PICKED_MS = 750;
 const POLL_MS = 100;
+// How long a closed dropdown gets to show its rows when opened only to read them, and how many
+// get opened.
+const ROWS_MS = 1000;
+const MAX_OPENED = 15;
 
 type TextControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
@@ -61,8 +70,8 @@ function setChecked(input: HTMLInputElement, checked: boolean) {
 }
 
 // A person's click on a menu's choice, in the order a browser sends it: many menus commit on
-// mousedown and never wait for the click. Besides setChecked, this is the one press Teky makes,
-// and only ever on an option, never a button.
+// mousedown and never wait for the click. Besides setChecked, pressRadio and openMenu, this is the
+// one press Teky makes, and only ever on an option, never a button.
 function pressOption(option: Element): boolean {
   // A click also does what the element, or one around it, does by default: a button sends its
   // form, a link opens, a label clicks its control. Eightfold draws every choice as a
@@ -72,7 +81,7 @@ function pressOption(option: Element): boolean {
     (option instanceof HTMLButtonElement
       ? option.type !== "button"
       : option.matches("a[href], input, label, select, summary")) ||
-    option.parentElement?.closest("button, a[href], input, label, select, summary")
+    around(option, "button, a[href], input, label, select, summary")
   ) {
     return false;
   }
@@ -92,6 +101,61 @@ function pressOption(option: Element): boolean {
   return true;
 }
 
+// The same click, for pressRadio and openMenu only.
+function clickLike(el: Element) {
+  const mouse = {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    button: 0,
+    detail: 1,
+  };
+  const pointer = { ...mouse, pointerId: 1, pointerType: "mouse", isPrimary: true };
+  el.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, buttons: 1 }));
+  el.dispatchEvent(new MouseEvent("mousedown", { ...mouse, buttons: 1 }));
+  el.dispatchEvent(new PointerEvent("pointerup", pointer));
+  el.dispatchEvent(new MouseEvent("mouseup", mouse));
+  el.dispatchEvent(new MouseEvent("click", mouse));
+}
+
+// An ARIA radio drawn as a plain element takes the same press as a menu's choice; never a button
+// or anything else a click does more to.
+function pressRadio(radio: Element): boolean {
+  if (
+    radio.getAttribute("role") !== "radio" ||
+    radio.matches("button, a[href], input, label, select, summary") ||
+    around(radio, "button, a[href], input, label, select, summary")
+  ) {
+    return false;
+  }
+  clickLike(radio);
+  return true;
+}
+
+// Opens a dropdown the way a person's click on its box does. Only ever a text box, where a click
+// does nothing else.
+function openMenu(input: HTMLInputElement): boolean {
+  if (
+    !["text", "search"].includes(input.type) ||
+    around(input, "button, a[href], label, summary")
+  ) {
+    return false;
+  }
+  input.focus({ preventScroll: true });
+  clickLike(input);
+  return true;
+}
+
+// Escape, which closes a menu that stays open when its box loses focus.
+function closeMenu(input: HTMLInputElement) {
+  input.focus({ preventScroll: true });
+  for (const type of ["keydown", "keyup"]) {
+    const key = { key: "Escape", bubbles: true, cancelable: true, composed: true };
+    input.dispatchEvent(new KeyboardEvent(type, key));
+  }
+  input.blur();
+}
+
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function until<T>(read: () => T | null | undefined | false, ms: number): Promise<T | null> {
@@ -106,9 +170,7 @@ async function until<T>(read: () => T | null | undefined | false, ms: number): P
 
 const LISTBOX = "[role=listbox]";
 
-// The menu the input points at, else one that opened with the typing; a menu drawn in a portal
-// sits last on the page.
-function menuFor(input: HTMLInputElement, before: Set<Element>): Element | null {
+function ownMenu(input: HTMLInputElement): Element | null {
   for (const owner of new Set([input, input.closest("[role=combobox]")])) {
     const ids = owner?.getAttribute("aria-controls") || owner?.getAttribute("aria-owns") || "";
     for (const id of ids.split(/\s+/).filter(Boolean)) {
@@ -116,13 +178,23 @@ function menuFor(input: HTMLInputElement, before: Set<Element>): Element | null 
       if (menu) return menu;
     }
   }
+  return null;
+}
+
+// The menu the input points at, else one that opened with the typing; a menu drawn in a portal
+// sits last on the page.
+function menuFor(input: HTMLInputElement, before: Set<Element>): Element | null {
   return (
-    [...document.querySelectorAll(LISTBOX)].filter((m) => shown(m) && !before.has(m)).at(-1) ?? null
+    ownMenu(input) ??
+    [...document.querySelectorAll(LISTBOX)].filter((m) => shown(m) && !before.has(m)).at(-1) ??
+    null
   );
 }
 
 const choicesIn = (menu: Element | null) =>
-  menu && shown(menu) ? [...menu.querySelectorAll("[role=option]")].filter(shown) : [];
+  menu && shown(menu)
+    ? menuRows(menu).filter((o) => o.getAttribute("role") === "option" && shown(o))
+    : [];
 
 const words = (s: string | null) =>
   (s ?? "")
@@ -133,11 +205,11 @@ const words = (s: string | null) =>
     .filter(Boolean);
 
 function matching(options: Element[], wanted: string): Element | null {
-  const exact = options.find((o) => clean(o.textContent).toLowerCase() === wanted.toLowerCase());
+  const exact = options.find((o) => rowText(o).toLowerCase() === wanted.toLowerCase());
   if (exact) return exact;
   const start = words(wanted);
   const hits = options.filter((o) => {
-    const said = words(o.textContent);
+    const said = words(rowText(o));
     return start.length > 0 && start.every((w, i) => said[i] === w);
   });
   // "No" starts both "No, I won't need sponsorship" and "No, but I will later".
@@ -232,7 +304,7 @@ async function pick(input: HTMLInputElement, wanted: string): Promise<Picked> {
     if (!option) return "missed";
     // A multi-select keeps its menu open, and a second press on a picked option unpicks it.
     if (selected(option)) return "taken";
-    const text = clean(option.textContent);
+    const text = rowText(option);
     const signs = commitSigns(input);
     const took = () => selected(option) || signs(text);
     if (!pressOption(option)) return "missed";
@@ -354,7 +426,13 @@ async function apply(
     case "radio":
     case "checkbox": {
       const inputs = elements.filter((e): e is HTMLInputElement => e instanceof HTMLInputElement);
-      // Button-style choices only change on a click, and clicking is the user's job.
+      if (!inputs.length && picks && field.kind === "radio" && typeof answer.value === "string") {
+        const wanted = clean(answer.value).toLowerCase();
+        const radio = elements.find((e) => clean(choiceText(e)).toLowerCase() === wanted);
+        const checked = () => radio?.getAttribute("aria-checked") === "true";
+        if (radio && pressRadio(radio) && (await until(checked, PICKED_MS))) return done();
+      }
+      // Choices drawn as buttons only change on a click, and clicking those is the user's job.
       if (!inputs.length) return skip(`Pick "${asText(answer.value)}" yourself`);
       const wanted = (Array.isArray(answer.value) ? answer.value : [asText(answer.value)]).map(
         clean,
@@ -390,6 +468,61 @@ async function apply(
       return done();
     }
   }
+}
+
+// The element that has focus, inside shadow roots too.
+function focused(): Element | null {
+  let el = document.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  return el;
+}
+
+// Some dropdowns only draw their rows once opened, which leaves the answers nothing to choose
+// from. Each one whose menu is there but empty is opened the way a person would, read and closed
+// again, one at a time. Never on a job board, where Teky only types.
+export async function readClosedMenus(scan: Extraction): Promise<Extraction> {
+  if (isPlatform(location.href)) return scan;
+  const back = focused();
+  let opened = 0;
+  const fields: FormField[] = [];
+  for (const field of scan.fields) {
+    const input = scan.elements.get(field.key)?.[0];
+    const menu =
+      field.kind === "combobox" &&
+      !field.options.length &&
+      !hasValue(field.current_value) &&
+      input instanceof HTMLInputElement
+        ? ownMenu(input)
+        : null;
+    if (
+      !(input instanceof HTMLInputElement) ||
+      !menu?.matches("[role=listbox]") ||
+      menuRows(menu).length
+    ) {
+      fields.push(field);
+      continue;
+    }
+    if (opened++ >= MAX_OPENED || !openMenu(input)) {
+      fields.push(field);
+      continue;
+    }
+    const rows = await until(() => {
+      const now = ownMenu(input);
+      const found = now ? menuRows(now) : [];
+      return found.length ? found : null;
+    }, ROWS_MS);
+    const options = [...new Set((rows ?? []).map(rowText).filter(Boolean))];
+    fields.push(options.length ? { ...field, options } : field);
+    // Most menus close when their box loses focus. Escape is only for one that stays open, and
+    // never in a dialog, which may close on it too.
+    input.blur();
+    await wait(POLL_MS);
+    if (input.getAttribute("aria-expanded") === "true" && !around(input, DIALOGS)) {
+      closeMenu(input);
+    }
+  }
+  if (back instanceof HTMLElement && back !== document.body) back.focus({ preventScroll: true });
+  return { ...scan, fields };
 }
 
 // Comboboxes go last so the typed text is still in focus when the user looks.

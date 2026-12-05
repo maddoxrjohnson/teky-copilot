@@ -4,7 +4,7 @@
 import type { AnswerSheet, FillSummary, FormField, Resume } from "../types";
 import { extractDescription } from "./description";
 import { extractFields, findScope, pageContext, type Extraction } from "./extract";
-import { fill } from "./fill";
+import { fill, readClosedMenus } from "./fill";
 import { applyButton, listingLocation, listingTitleCompany } from "./listing";
 import { insertNote } from "./note";
 
@@ -14,9 +14,11 @@ let filling: Promise<FillSummary> | null = null;
 const copilot = {
   pageContext,
   // null when no application form or dialog is open, so nothing else on the page is read.
-  extract: (): FormField[] | null => {
+  extract: async (): Promise<FormField[] | null> => {
     const root = findScope();
-    last = root ? extractFields(root) : null;
+    const found = root ? extractFields(root) : null;
+    // Opening menus to read them mustn't cut into a fill that's still picking from them.
+    last = found && !filling ? await readClosedMenus(found) : found;
     return last?.fields ?? null;
   },
   // Picking from menus takes a while; a second Fill meanwhile waits on the one running rather

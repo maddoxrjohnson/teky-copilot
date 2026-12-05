@@ -71,6 +71,19 @@ export function within(root: Element, el: Element): boolean {
   return false;
 }
 
+// The nearest element around this one that matches, following slots and out of shadow roots: what
+// a click on it also reaches, or a radiogroup a component draws around the radios it slots in.
+export function around(el: Element, selector: string): Element | null {
+  for (
+    let node = el.assignedSlot ?? parentOf(el);
+    node;
+    node = node.assignedSlot ?? parentOf(node)
+  ) {
+    if (node.matches(selector)) return node;
+  }
+  return null;
+}
+
 // Document order across shadow roots, with a host's shadow content before its own children.
 function precedes(a: Element, b: Element): boolean {
   const chain = (el: Element) => {
@@ -131,21 +144,34 @@ function siteWidget(el: Element): boolean {
   return false;
 }
 
+// What a slot shows: the host's children given to it, else its own fallback content.
+function slotted(slot: HTMLSlotElement): Node[] {
+  const root = slot.getRootNode();
+  if (!(root instanceof ShadowRoot)) return [...slot.childNodes];
+  if (typeof slot.assignedNodes === "function") return slot.assignedNodes({ flatten: true });
+  const given = [...root.host.childNodes].filter((n) =>
+    n instanceof Element ? (n.getAttribute("slot") ?? "") === slot.name : !slot.name,
+  );
+  return given.length ? given : [...slot.childNodes];
+}
+
+const NOT_TEXT = `${CONTROLS}, button, [role=listbox], [role=option], script, style`;
+
 const textOf = (node: Element | null): string => {
   if (!node) return "";
   const copy = node.cloneNode(true) as Element;
-  copy
-    .querySelectorAll(`${CONTROLS}, button, [role=listbox], [role=option], script, style`)
-    .forEach((n) => n.remove());
-  const text = clean(copy.textContent);
-  if (text || !node.querySelector("slot")) return text;
-  // A component's heading may hold nothing but a slot for its host's text.
-  return clean(
-    [...node.querySelectorAll("slot")]
-      .flatMap((slot) => slot.assignedNodes({ flatten: true }))
-      .map((n) => (n instanceof Element ? textOf(n) : n.textContent))
-      .join(" "),
-  );
+  // A component's label may hold a slot for its host's text, which the copy doesn't carry.
+  const slots = [...node.querySelectorAll("slot")];
+  copy.querySelectorAll("slot").forEach((slot, i) => {
+    const real = slots[i];
+    if (!real) return;
+    const text = slotted(real)
+      .map((n) => (n instanceof Element ? (n.matches(NOT_TEXT) ? "" : textOf(n)) : n.textContent))
+      .join(" ");
+    slot.replaceWith(` ${text} `);
+  });
+  copy.querySelectorAll(NOT_TEXT).forEach((n) => n.remove());
+  return clean(copy.textContent);
 };
 
 const byIds = (ids: string | null, scope: Document | ShadowRoot = document) =>
@@ -235,6 +261,20 @@ const ownLabel = (el: Element): LabelRef => {
   return { text: ariaLabel(el), node: null };
 };
 
+// A component may carry its control's name on itself rather than on the control in its shadow root.
+const hostLabel = (el: Element): string => {
+  const root = el.getRootNode();
+  return root instanceof ShadowRoot ? clean(root.host.getAttribute("aria-label")) : "";
+};
+
+// An option drawn as a button or an ARIA radio: its text, else what it's named; a component's
+// radio may keep its text in its own shadow root and name itself with a label attribute.
+export const choiceText = (el: Element): string =>
+  textOf(el) ||
+  clean(el.getAttribute("aria-label")) ||
+  clean(el.getAttribute("label")) ||
+  byIds(el.getAttribute("aria-labelledby"), rootOf(el));
+
 const DROP_PROMPT = /^(?:choose|select|browse for) (?:a )?files? or drop (?:it|them|files?) here$/i;
 
 const LABELISH = "label, legend, [class*=label], [class*=Label], [class*=question], [class*=title]";
@@ -317,10 +357,21 @@ const comboValue = (el: Control): FieldValue => {
   return single ? textOf(single) : el.value || null;
 };
 
+// A menu's rows, also when each is a component that draws its role=option in its own shadow root,
+// or one with no role at all.
+export function menuRows(menu: Element): Element[] {
+  const rows = deepAll(menu, "[role=option]");
+  if (rows.length) return rows;
+  return [...menu.children].filter((c) => c.localName.includes("-") && textOf(c));
+}
+
+// A row's text, which a component's row may only show through its slots.
+export const rowText = (row: Element) => clean(row.textContent) || textOf(row);
+
 const comboOptions = (el: Element) => {
   const id = el.getAttribute("aria-controls") ?? el.getAttribute("aria-owns");
   const box = id ? byIdNear(el, id) : null;
-  return box ? [...box.querySelectorAll("[role=option]")].map(textOf).filter(Boolean) : [];
+  return box ? menuRows(box).map(textOf).filter(Boolean) : [];
 };
 
 const SEARCHY = "input[type=search], [role=search]";
@@ -440,7 +491,7 @@ export function currentValue(kind: FieldKind, members: Element[]): FieldValue {
   if (kind === "radio" || kind === "checkbox") {
     if (!(el instanceof HTMLInputElement)) {
       const picked = members.find(isPicked);
-      return picked ? textOf(picked) : null;
+      return picked ? choiceText(picked) : null;
     }
     const checked = members.filter((m) => (m as HTMLInputElement).checked).map(optionLabel);
     return kind === "radio" ? (checked[0] ?? null) : checked;
@@ -461,6 +512,7 @@ interface Pending {
   optionKeys?: string[];
   value: FieldValue;
   labelOverride?: LabelRef;
+  required?: boolean;
 }
 
 // The legend naming these controls: the closest fieldset's, or with `outward`, the first one
@@ -564,7 +616,16 @@ export function extractFields(root: Element): Extraction {
 
   const raw: { anchor: Element; field: FormField }[] = [];
   const elements = new Map<string, Element[]>();
-  const push = ({ members, key, kind, options, optionKeys, value, labelOverride }: Pending) => {
+  const push = ({
+    members,
+    key,
+    kind,
+    options,
+    optionKeys,
+    value,
+    labelOverride,
+    required,
+  }: Pending) => {
     const el = members[0];
     if (!el) return;
     if (!elements.has(key)) elements.set(key, members);
@@ -583,7 +644,7 @@ export function extractFields(root: Element): Extraction {
       if (asked) [label, labelNode] = [textOf(asked.label), asked.label];
       else if (section && alone) [label, labelNode] = [section, null];
     }
-    if (!label || members.length > 1) {
+    if (!label || (members.length > 1 && !labelOverride?.text)) {
       const group = el.closest("[role=radiogroup], [role=group]");
       const groupLabel =
         (group &&
@@ -600,12 +661,19 @@ export function extractFields(root: Element): Extraction {
       anchor: el,
       field: {
         key,
-        label: label || clean(el.getAttribute("placeholder")) || el.getAttribute("name") || "",
+        label:
+          label ||
+          clean(el.getAttribute("placeholder")) ||
+          hostLabel(el) ||
+          el.getAttribute("name") ||
+          "",
         kind,
         required:
+          !!required ||
           members.some(
             (m) => (m as Control).required || m.getAttribute("aria-required") === "true",
-          ) || markedRequired(labelNode),
+          ) ||
+          markedRequired(labelNode),
         options: options ?? [],
         option_keys: optionKeys ?? [],
         current_value: value,
@@ -732,6 +800,39 @@ export function extractFields(root: Element): Extraction {
       optionKeys: choices.map(keyFor),
       value: currentValue("radio", choices),
       labelOverride: { text: "", node: null },
+    });
+  }
+
+  // ARIA radios whose group sits further out than their parent, as when a component slots them
+  // into a radiogroup in its shadow root.
+  const ariaGroups = new Map<Element, Element[]>();
+  for (const radio of $$(root, "[role=radio]")) {
+    if (radio.matches(CONTROLS) || radio.querySelector(CONTROLS)) continue;
+    if (!shown(radio) || radio.closest("[role=listbox]")) continue;
+    if (radio.parentElement && groups.has(radio.parentElement)) continue;
+    const group = around(radio, "[role=radiogroup]");
+    // A group that also holds native radios is read through those.
+    if (group && within(root, group) && !group.querySelector("input[type=radio]"))
+      ariaGroups.set(group, [...(ariaGroups.get(group) ?? []), radio]);
+  }
+  for (const [group, choices] of ariaGroups) {
+    const scope = rootOf(group);
+    const asks = (n: Element | null) =>
+      !!n && (n.hasAttribute("required") || n.getAttribute("aria-required") === "true");
+    const ids = group.getAttribute("aria-labelledby");
+    const first = ids?.split(/\s+/).find(Boolean);
+    push({
+      members: choices,
+      key: keyFor(group),
+      kind: "radio",
+      options: choices.map(choiceText),
+      optionKeys: choices.map(keyFor),
+      value: currentValue("radio", choices),
+      labelOverride: {
+        text: byIds(ids, scope) || clean(group.getAttribute("aria-label")),
+        node: first ? byIdNear(group, first) : null,
+      },
+      required: asks(group) || (scope instanceof ShadowRoot && asks(scope.host)),
     });
   }
 

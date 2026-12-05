@@ -23,7 +23,9 @@ describe("inject", () => {
 
     await inject();
     expect(typeof window.tekyCopilot?.extract).toBe("function");
-    expect(window.tekyCopilot?.extract()).toEqual([expect.objectContaining({ kind: "text" })]);
+    expect(await window.tekyCopilot?.extract()).toEqual([
+      expect.objectContaining({ kind: "text" }),
+    ]);
   });
 
   it("keeps the first injection on a second click", async () => {
@@ -38,7 +40,7 @@ describe("inject", () => {
   it("hands a second Fill the one already running instead of starting another", async () => {
     document.body.innerHTML = `<form><label for="city">City</label><input id="city" /></form>`;
     await inject();
-    const fields = window.tekyCopilot?.extract() ?? [];
+    const fields = (await window.tekyCopilot?.extract()) ?? [];
     const sheet: AnswerSheet = {
       answers: [
         {
@@ -60,5 +62,39 @@ describe("inject", () => {
     const third = window.tekyCopilot?.fill(fields, sheet, null);
     expect(third).not.toBe(first);
     await third;
+  });
+});
+
+describe("extract during a fill", () => {
+  it("doesn't open menus to read them while a fill is still running", async () => {
+    document.body.innerHTML =
+      `<form><label for="city">City</label><input id="city" />` +
+      `<label for="c">Color</label><input id="c" role="combobox" aria-controls="m" />` +
+      `<div id="m" role="listbox"></div></form>`;
+    const clicks: string[] = [];
+    const page = new AbortController();
+    document.addEventListener("click", (e) => clicks.push((e.target as Element).id), {
+      signal: page.signal,
+    });
+    await inject();
+    const fields = (await window.tekyCopilot?.extract()) ?? [];
+    expect(clicks).toEqual(["c"]);
+    const sheet: AnswerSheet = {
+      answers: [
+        {
+          field_key: "#city",
+          value: "Northfield",
+          source: "profile",
+          confidence: 0.95,
+          rationale: "",
+        },
+      ],
+      unanswered: [],
+    };
+    const filling = window.tekyCopilot?.fill(fields, sheet, null);
+    await window.tekyCopilot?.extract();
+    await filling;
+    expect(clicks).toEqual(["c"]);
+    page.abort();
   });
 });
