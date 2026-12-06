@@ -14,7 +14,7 @@ from teky.apply.sheet import (
 )
 from teky.apply.sheet import has as _has
 
-_AGREEING = ("accept", "agree", "acknowledge")
+AGREEING = ("accept", "agree", "acknowledge")
 _POLICY_WORDS = ("policy", "notice", "statement")
 # Allowlist: any other word (not, SMS, recording, background, arbitration, certify, true...)
 # means the box says more than a plain terms box, so it stays with him.
@@ -79,7 +79,7 @@ _COMPANY_SUFFIXES = frozenset(
 )
 # Wordings in the help text that point at a consent he keeps for himself, a fact he'd be
 # certifying, or a job requirement his profile may contradict.
-_HELP_BLOCKERS = (
+HELP_BLOCKERS = (
     "sms",
     "text",
     "message",
@@ -182,7 +182,7 @@ _PRIVACY_READ_ACK_YOU = re.compile(
 def _plain_terms_wording(label: str, company: str | None, terms_in_help: bool) -> bool:
     words = norm(label).split()
     text = " ".join(words)
-    if not _has(text, _AGREEING):
+    if not _has(text, AGREEING):
         return False
     if not (_has(text, ("terms",)) or (_has(text, ("privacy",)) and _has(text, _POLICY_WORDS))):
         return False
@@ -241,7 +241,7 @@ def terms_box_answer(field: FormField, company: str | None) -> Answer | None:
     if (
         (not ack and _FIRST_PERSON.search(label))
         or _ANY_FIRST_PERSON.search(help_text)
-        or any(w in (help_text if ack else f"{label} {help_text}") for w in _HELP_BLOCKERS)
+        or any(w in (help_text if ack else f"{label} {help_text}") for w in HELP_BLOCKERS)
         or _SECOND_PERSON.search(scanned)
         or _REQUIREMENT.search(scanned)
         or _you_claim(help_text, company)

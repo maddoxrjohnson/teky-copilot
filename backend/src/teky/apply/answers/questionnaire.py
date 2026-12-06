@@ -63,7 +63,7 @@ _NON_COMPETE_BLOCKED = (
 
 # Words that make a label look like a text-message question (WhatsApp counts as one). They decide
 # both what stops for him and whether his saved answer may fill at all.
-_TEXT_WORDS = re.compile(r"\b(text me|text you|a text|texts|text messages?|texting|sms|whatsapp)\b")
+TEXT_WORDS = re.compile(r"\b(text me|text you|a text|texts|text messages?|texting|sms|whatsapp)\b")
 _PERMISSION_WORDS = re.compile(
     r"\b(ok|okay|consent|agree|opt|receive|may we|can we|permission|subscribe|updates)\b"
 )
@@ -169,7 +169,7 @@ def _without_disclosures(label: str) -> str:
 
 def sms_opt_in_label(label: str) -> bool:
     words = norm(label)
-    return bool(_TEXT_WORDS.search(words) and _PERMISSION_WORDS.search(words))
+    return bool(TEXT_WORDS.search(words) and _PERMISSION_WORDS.search(words))
 
 
 # norm turns "didn't" into "didn t";
