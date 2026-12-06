@@ -17,7 +17,7 @@ from teky.apply.adapters.workday_sign_in import tenant_key
 from teky.db.models import Application, Company, Event, Job, JobSourceRecord, in_flight
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType
-from teky.http import is_blocked_host
+from teky.http import is_blocked_host, is_workday_host
 from teky.services.descriptions import described
 from teky.services.events import record_event
 from teky.services.workflow import (
@@ -30,6 +30,8 @@ from teky.services.workflow import (
 log = structlog.get_logger()
 
 PER_HOST_PER_HOUR = 4
+# 12-05: eight Workday picks from one IP in ~20 min got Turnstile challenges and HTTP 429s.
+WORKDAY_PER_HOUR = 2
 # Refills of the same application a day, to confirm fixes, on top of its first fill.
 RECHECKS_PER_DAY = 2
 FILLS = ("form_prepared", "prepare_failed")
@@ -149,8 +151,37 @@ def _ats(provider: AtsProvider | None) -> str:
 
 def _group(provider: AtsProvider | None, url: str) -> tuple[str, str]:
     # Workday tenants sharing a myworkdaysite.com host are different companies' forms; any
-    # other URL's tenant is its host.
-    return (_ats(provider), tenant_key(url))
+    # other URL's tenant is its host. A Workday link with no ATS linked yet still gets the
+    # Workday adapter, which goes by the host.
+    ats = AtsProvider.WORKDAY.value if is_workday_host(_host(url)) else _ats(provider)
+    return (ats, tenant_key(url))
+
+
+class _WorkdayCap:
+    """Workday picks and fills in the last hour: at most WORKDAY_PER_HOUR, and one per tenant.
+    The harness runs each application as its own `--n 1` process, so this comes from the
+    database rather than one pick() call."""
+
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+        # (application, tenant, when, filled)
+        self.marks: list[tuple[uuid.UUID, str, datetime, bool]] = []
+
+    def add(self, app_id: uuid.UUID, group: tuple[str, str], when: datetime, filled: bool) -> None:
+        if group[0] == AtsProvider.WORKDAY.value:
+            self.marks.append((app_id, group[1], when, filled))
+
+    def blocks(self, group: tuple[str, str], *, own: uuid.UUID | None = None) -> bool:
+        if group[0] != AtsProvider.WORKDAY.value:
+            return False
+        hour = self.now - timedelta(hours=1)
+        # As with the host limit, an application's own unfilled pick is the place it will use.
+        marks = [m for m in self.marks if m[2] >= hour and (m[3] or m[0] != own)]
+        return len({m[0] for m in marks}) >= WORKDAY_PER_HOUR or group[1] in {m[1] for m in marks}
+
+    def take(self, app_id: uuid.UUID, group: tuple[str, str]) -> None:
+        self.marks = [m for m in self.marks if m[3] or m[0] != app_id]
+        self.add(app_id, group, self.now, True)
 
 
 class _Limits:
@@ -161,6 +192,7 @@ class _Limits:
         self.now = now
         # (application, company, host, when, filled)
         self.marks: list[tuple[uuid.UUID, uuid.UUID, str, datetime, bool]] = []
+        self.workday = _WorkdayCap(now)
 
     def allows(self, company_id: uuid.UUID, host: str, *, own: uuid.UUID | None = None) -> bool:
         day = self.now - timedelta(days=1)
@@ -190,7 +222,12 @@ async def _limits(session: AsyncSession, now: datetime) -> _Limits:
     since = now - timedelta(days=1)
     rows = await session.execute(
         select(
-            Application.id, Job.company_id, Job.apply_url, Application.created_at, Event.created_at
+            Application.id,
+            Job.company_id,
+            Job.ats_provider,
+            Job.apply_url,
+            Application.created_at,
+            Event.created_at,
         )
         .join(Job, Job.id == Application.job_id)
         .outerjoin(
@@ -207,11 +244,11 @@ async def _limits(session: AsyncSession, now: datetime) -> _Limits:
             or_(Application.created_at >= since, Event.id.is_not(None)),
         )
     )
-    for app_id, company_id, url, created_at, filled_at in rows:
-        if filled_at is not None:
-            limits.marks.append((app_id, company_id, _host(url), filled_at, True))
-        else:
-            limits.marks.append((app_id, company_id, _host(url), created_at, False))
+    for app_id, company_id, provider, url, created_at, filled_at in rows:
+        filled = filled_at is not None
+        when = filled_at if filled_at is not None else created_at
+        limits.marks.append((app_id, company_id, _host(url), when, filled))
+        limits.workday.add(app_id, _group(provider, url), when, filled)
     return limits
 
 
@@ -228,6 +265,7 @@ async def pick(
     a run cut short) are taken first, so none stays in flight for good."""
     limits = await _limits(session, now)
     picks: list[Pick] = []
+    workday = limits.workday
     if resume:
         picks = await _waiting(session, n, limits, uploaded_pdf=uploaded_pdf)
 
@@ -281,7 +319,8 @@ async def pick(
             for group in list(order):
                 if len(picks) >= upto:
                     break
-                candidate = _next_allowed(groups[group], limits)
+                # Checked first, so a capped Workday group pops no candidates.
+                candidate = None if workday.blocks(group) else _next_allowed(groups[group], limits)
                 if candidate is None:
                     order.remove(group)
                     continue
@@ -294,6 +333,7 @@ async def pick(
                 )
                 record_event(session, EntityType.APPLICATION, app.id, POOL_PICKED, {"pool": pool})
                 limits.pick(app.id, candidate.company_id, candidate.host)
+                workday.take(app.id, group)
                 picks.append(
                     Pick(app.id, candidate.company, candidate.ats, candidate.host, pool=pool)
                 )
@@ -346,10 +386,14 @@ async def _waiting(
         # It would wait for an upload again, taking every pick of the run.
         if not uploaded_pdf and not has_description:
             continue
+        group = _group(provider, url)
+        if limits.workday.blocks(group, own=app_id):
+            continue
         host = _host(url)
         if not limits.allows(company_id, host, own=app_id):
             continue
         limits.fill(app_id, company_id, host)
+        limits.workday.take(app_id, group)
         picks.append(Pick(app_id, company, _ats(provider), host, resumed=True, pool=_pool(quinn)))
     return picks
 

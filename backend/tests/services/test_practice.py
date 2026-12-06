@@ -582,7 +582,7 @@ async def pools_of(db: AsyncSession, maddox: int, quinn: int) -> None:
     for i in range(maddox):
         await job_at(db, f"https://careers.dev{i}.com/jobs/1", company=f"Dev {i}")
     for i in range(quinn):
-        job = await job_at(db, f"https://ba{i}.wd1.myworkdayjobs.com/x/job/1", company=f"Ba {i}")
+        job = await job_at(db, f"https://careers.ba{i}.com/jobs/1", company=f"Ba {i}")
         await quinn_type(db, job)
 
 
@@ -593,7 +593,7 @@ async def test_about_three_in_ten_picks_are_quinn_type(db: AsyncSession) -> None
 
     assert sorted(p.pool for p in picked.picks).count(practice.QUINN_POOL) == 3
     assert all(
-        p.host.endswith("myworkdayjobs.com") for p in picked.picks if p.pool == practice.QUINN_POOL
+        p.host.startswith("careers.ba") for p in picked.picks if p.pool == practice.QUINN_POOL
     )
 
 
@@ -633,5 +633,120 @@ async def test_one_company_is_picked_once_a_day_across_both_pools(db: AsyncSessi
     await quinn_type(db, await job_at(db, "https://acme.wd1.myworkdayjobs.com/x/1", company="Acme"))
 
     picked = await practice.pick(db, 2, now=NOW)
+
+    assert len(picked.picks) == 1
+
+
+async def test_pick_takes_at_most_two_workday_jobs_a_run(db: AsyncSession) -> None:
+    for i in range(4):
+        await job_at(
+            db,
+            f"https://wd{i}co.wd1.myworkdayjobs.com/x/job/1",
+            company=f"Wd {i}",
+            ats=AtsProvider.WORKDAY,
+        )
+    for i in range(3):
+        await job_at(db, f"https://boards.greenhouse.io/gh{i}/jobs/1", company=f"Green {i}")
+
+    picked = await practice.pick(db, 7, now=NOW)
+
+    assert len(picked.picks) == 5
+    assert [p.ats for p in picked.picks].count("workday") == 2
+
+
+async def test_pick_takes_one_job_per_workday_tenant_a_run(db: AsyncSession) -> None:
+    for i, company in enumerate(("Acme", "Acme Labs"), start=1):
+        await job_at(
+            db,
+            f"https://acme.wd1.myworkdayjobs.com/x/job/{i}",
+            company=company,
+            ats=AtsProvider.WORKDAY,
+        )
+    await job_at(db, "https://jobs.lever.co/beta/1", company="Beta", ats=AtsProvider.LEVER)
+
+    picked = await practice.pick(db, 3, now=NOW)
+
+    assert len(picked.picks) == 2
+    assert [p.ats for p in picked.picks].count("workday") == 1
+
+
+async def test_resumed_workday_runs_count_toward_the_workday_cap(db: AsyncSession) -> None:
+    lefts = []
+    for i in range(3):
+        job = await job_at(
+            db,
+            f"https://wd{i}co.wd1.myworkdayjobs.com/x/job/1",
+            company=f"Wd {i}",
+            ats=AtsProvider.WORKDAY,
+        )
+        left = await make_application(db, job, S.MATCHED, practice=True)
+        left.created_at = NOW - timedelta(hours=3) + timedelta(minutes=i)
+        lefts.append(left)
+    await job_at(
+        db, "https://wd9co.wd1.myworkdayjobs.com/x/job/1", company="Wd 9", ats=AtsProvider.WORKDAY
+    )
+    await job_at(db, "https://jobs.lever.co/beta/1", company="Beta", ats=AtsProvider.LEVER)
+    await db.flush()
+
+    picked = await practice.pick(db, 5, now=NOW, resume=True)
+
+    assert [(p.ats, p.resumed) for p in picked.picks] == [
+        ("workday", True),
+        ("workday", True),
+        ("lever", False),
+    ]
+    assert lefts[2].id not in [p.application_id for p in picked.picks]
+
+
+async def test_picks_one_at_a_time_still_reach_the_workday_cap(db: AsyncSession) -> None:
+    for i in range(4):
+        for j, company in enumerate((f"Wd {i}", f"Wd {i} Labs"), start=1):
+            await job_at(
+                db,
+                f"https://wd{i}co.wd1.myworkdayjobs.com/x/job/{j}",
+                company=company,
+                ats=AtsProvider.WORKDAY,
+            )
+
+    picks = [p for _ in range(5) for p in (await practice.pick(db, 1, now=NOW)).picks]
+
+    assert len(picks) == 2
+    assert len({p.host for p in picks}) == 2
+
+
+async def test_workday_cap_counts_workday_links_with_no_ats_linked(db: AsyncSession) -> None:
+    for i in range(3):
+        await job_at(
+            db, f"https://wd{i}co.wd1.myworkdayjobs.com/x/job/1", company=f"Wd {i}", ats=None
+        )
+    for i in range(2):
+        await job_at(
+            db,
+            f"https://wd{i}co.wd1.myworkdayjobs.com/x/job/2",
+            company=f"Wd {i} Labs",
+            ats=AtsProvider.WORKDAY,
+        )
+
+    picked = await practice.pick(db, 5, now=NOW)
+
+    assert len(picked.picks) == 2
+    assert len({p.host for p in picked.picks}) == 2
+
+
+async def test_workday_cap_frees_up_an_hour_later(db: AsyncSession) -> None:
+    for i in range(3):
+        job = await job_at(
+            db,
+            f"https://wd{i}co.wd1.myworkdayjobs.com/x/job/1",
+            company=f"Wd {i}",
+            ats=AtsProvider.WORKDAY,
+        )
+        if i < 2:
+            await practised(db, job, ago=timedelta(minutes=50 + 20 * i))
+    await job_at(
+        db, "https://wd9co.wd1.myworkdayjobs.com/x/job/1", company="Wd 9", ats=AtsProvider.WORKDAY
+    )
+
+    picked = await practice.pick(db, 3, now=NOW)
 
     assert len(picked.picks) == 1
