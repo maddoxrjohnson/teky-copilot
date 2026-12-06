@@ -39,6 +39,11 @@ _KEY = re.compile(r"\b(workExperience|education|language)-(\d+)-", re.IGNORECASE
 _GREENHOUSE_EDU = re.compile(
     r"#(?:school|degree|discipline|start-month|start-year|end-month|end-year)--(\d+)$"
 )
+# Its employment block uses one dash: "#company-name-0", "#start-date-year-0", "#current-role-0_1".
+_GREENHOUSE_WORK = re.compile(
+    r"#(?:company-name|title|start-date-month|start-date-year|end-date-month|end-date-year"
+    r"|current-role)-(\d+)(?:_\d+)?$"
+)
 _KINDS: dict[str, Kind] = {
     "work experience": "work",
     "workexperience": "work",
@@ -265,6 +270,8 @@ def entry_of(field: FormField) -> tuple[Kind, int] | None:
         return _KINDS[found.group(1).lower()], int(found.group(2))
     if found := _GREENHOUSE_EDU.match(field.key):
         return "education", int(found.group(1)) + 1
+    if found := _GREENHOUSE_WORK.match(field.key):
+        return "work", int(found.group(1)) + 1
     return None
 
 
@@ -382,17 +389,17 @@ def _job_answer(field: FormField, label: str, number: int, held: list[Job]) -> A
         return _answer(field, "Yes" if job.current else "No", source="resume", why=why)
     if job.current and _is(label, "to", "end date", "end"):
         return Unanswered(field_key=field.key, reason="it's the current job")
-    parts: list[tuple[tuple[str, ...], str | None]] = [
-        (("job title", "title", "position"), job.role),
-        (("company", "employer", "organization"), job.org),
-        (("location",), job.location),
-        (("from", "start date", "start"), _ym(job.start, label)),
-        (("to", "end date", "end"), _ym(job.end, label)),
-        (("role description", "description", "responsibilities"), job.description),
+    parts: list[tuple[tuple[str, ...], str | None, tuple[str, ...]]] = [
+        (("job title", "title", "position"), job.role, ()),
+        (("company", "employer", "organization"), job.org, ()),
+        (("location",), job.location, ()),
+        (("from", "start date", "start"), _ym(job.start, label), _month_aliases(job.start, label)),
+        (("to", "end date", "end"), _ym(job.end, label), _month_aliases(job.end, label)),
+        (("role description", "description", "responsibilities"), job.description, ()),
     ]
-    for phrases, value in parts:
+    for phrases, value, aliases in parts:
         if _is(label, *phrases):
-            return _answer(field, value, source="resume", why=why)
+            return _answer(field, value, source="resume", why=why, aliases=aliases)
     return Unanswered(field_key=field.key, reason=f"no part of a job answers {field.label!r}")
 
 

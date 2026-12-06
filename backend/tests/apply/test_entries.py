@@ -245,6 +245,33 @@ def test_greenhouses_education_keys_are_education_one() -> None:
     assert entry_of(FormField(key="#start-year", label="Start year", kind="text")) is None
 
 
+def test_greenhouses_employment_keys_are_work_one(profile: Profile, master: MasterResume) -> None:
+    def gh(key: str, label: str, kind: FieldKind = "text") -> FormField:
+        return FormField(key=key, label=label, kind=kind, section="Apply for this job")
+
+    assert entry_of(gh("#start-date-year-0", "Start date year")) == ("work", 1)
+    assert entry_of(gh("#company-name-1", "Company name")) == ("work", 2)
+    assert entry_of(gh("#current-role-0_1", "Current role", "checkbox")) == ("work", 1)
+    assert entry_of(gh("#title", "Title")) is None
+    assert entry_of(gh("#start-date-year", "Start date year")) is None
+
+    # The availability date must not leak into a job's dates.
+    available = profile.model_copy(update={"earliest_start": date(2026, 6, 1)})
+    first = jobs(available, master)[0]
+    month = gh("#start-date-month-0", "Start date month", "combobox")
+    assert value(month, available, master) == "May"
+    assert value(gh("#start-date-year-0", "Start date year"), available, master) == "2025"
+    assert value(gh("#end-date-year-0", "End date year"), available, master) == "2025"
+    end_month = gh("#end-date-month-0", "End date month", "combobox")
+    assert value(end_month, available, master) == "August"
+    assert (
+        value(gh("#company-name-0", "Company name"), available, master)
+        == first.org
+        == ("Cobalt Labs")
+    )
+    assert value(gh("#title-0", "Title"), available, master) == first.role
+
+
 def test_greenhouses_year_and_month_boxes_get_just_the_year_or_month(
     profile: Profile, master: MasterResume
 ) -> None:

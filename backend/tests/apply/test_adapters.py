@@ -666,6 +666,27 @@ async def test_greenhouse_education_years_take_just_the_year(
 
 
 @pytest.mark.browser
+async def test_greenhouse_employment_years_take_just_the_year(
+    page: Page, ats: MockATS, profile: Profile, master: MasterResume, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("greenhouse-employment-dates")[0])
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    wanted = [f for f in fields if f.key in ("#start-date-year-0", "#end-date-year-0")]
+    available = profile.model_copy(update={"earliest_start": date(2026, 6, 1)})
+    answers = []
+    for f in wanted:
+        mapped = deterministic_answer(f, available, master=master)
+        assert isinstance(mapped, Answer)
+        answers.append(mapped)
+    report = await adapter.fill(page, answers, documents, fields=wanted)
+    assert outcome(report) == {
+        "#start-date-year-0": ("2025", True),
+        "#end-date-year-0": ("2025", True),
+    }
+
+
+@pytest.mark.browser
 async def test_greenhouse_school_past_the_first_page_is_typed_capture(
     page: Page, ats: MockATS, documents: Documents
 ) -> None:
