@@ -3,7 +3,12 @@
 import { type FormEvent, useId, useState } from "react";
 
 import { ErrorState } from "@/components/error-state";
-import { browserZone, DEFAULT_PREFERENCES, toList } from "@/components/settings/preferences-form";
+import {
+  browserZone,
+  DEFAULT_PREFERENCES,
+  toList,
+  toTitles,
+} from "@/components/settings/preferences-form";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
@@ -72,7 +77,7 @@ function PreferencesStepForm({
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const list = toList(titles);
+    const list = toTitles(titles);
     if (list.length === 0) {
       setTitlesError("Add at least one job title.");
       return;
@@ -120,7 +125,7 @@ function PreferencesStepForm({
           aria-describedby={`${ids}-titles-hint${titlesError ? ` ${ids}-titles-error` : ""}`}
         />
         <p id={`${ids}-titles-hint`} className="text-muted-foreground text-xs">
-          For example, Business Analyst. Add at least one.
+          One per line or separated by commas, like Business Analyst. Add at least one.
         </p>
         <FieldError id={`${ids}-titles-error`}>{titlesError}</FieldError>
       </div>
@@ -134,7 +139,7 @@ function PreferencesStepForm({
           aria-describedby={`${ids}-locations-hint`}
         />
         <p id={`${ids}-locations-hint`} className="text-muted-foreground text-xs">
-          Cities you’d work in, like Chicago, IL. Leave blank to look anywhere.
+          Cities you’d work in, one per line, like Chicago, IL. Leave blank to look anywhere.
         </p>
       </div>
 

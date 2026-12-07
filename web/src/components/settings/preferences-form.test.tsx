@@ -66,7 +66,7 @@ describe("editing search preferences", () => {
     const titles = screen.getByRole("textbox", { name: "Titles" });
     await user.clear(titles);
     // Pasted, not typed: typing this key by key ran past the 5 s timeout under the pre-push load.
-    await user.paste("Data Engineer\n Data Engineer \n\nML Engineer");
+    await user.paste("Data Engineer\n Data Engineer \n\nML Engineer, Data Engineer,");
     const percent = screen.getByRole("spinbutton", { name: "Minimum fit (%)" });
     await user.clear(percent);
     await user.type(percent, "75");
@@ -162,7 +162,7 @@ describe("editing search preferences", () => {
     expect(screen.getByText("Use a whole number from 0 to 100.")).toBeVisible();
     expect(screen.getByText("Use a whole number, 0 or more.")).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Titles" })).toHaveAccessibleDescription(
-      "Put each entry on its own line. Add at least one job title.",
+      "Put each entry on its own line; titles can also be split by commas. Add at least one job title.",
     );
     expect(saved).toEqual([]);
   });
@@ -260,7 +260,7 @@ describe("editing search preferences", () => {
 
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     expect(screen.getByRole("textbox", { name: "Locations" })).toHaveAccessibleDescription(
-      "Put each entry on its own line.",
+      "Put each entry on its own line; titles can also be split by commas.",
     );
   });
 

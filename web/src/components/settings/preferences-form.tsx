@@ -51,12 +51,18 @@ export function browserZone() {
   }
 }
 
+// Titles split on commas too: people list them on one line, and a search title rarely holds one.
+// Locations can't ("Chicago, IL").
+export function toTitles(text: string): string[] {
+  return toList(text, /[\n,]/);
+}
+
 /** One entry per line: trimmed, blank lines and repeats dropped. */
-export function toList(text: string): string[] {
+export function toList(text: string, separator: RegExp = /\n/): string[] {
   return [
     ...new Set(
       text
-        .split("\n")
+        .split(separator)
         .map((line) => line.trim())
         .filter(Boolean),
     ),
@@ -126,7 +132,7 @@ export function PreferencesForm({
     const fit = wholeNumber(minFit);
     const apps = wholeNumber(applications);
     const mail = wholeNumber(outreach);
-    if (toList(titles).length === 0) found.titles = "Add at least one job title.";
+    if (toTitles(titles).length === 0) found.titles = "Add at least one job title.";
     if (fit === null || fit > 100) found.minFit = "Use a whole number from 0 to 100.";
     if (apps === null) found.applications = "Use a whole number, 0 or more.";
     if (mail === null) found.outreach = "Use a whole number, 0 or more.";
@@ -138,7 +144,7 @@ export function PreferencesForm({
     save.mutate(
       {
         ...base,
-        titles: toList(titles),
+        titles: toTitles(titles),
         keywords: toList(keywords),
         excluded_keywords: { title: toList(excludedTitle), anywhere: toList(excludedAnywhere) },
         locations: toList(locations),
@@ -161,7 +167,7 @@ export function PreferencesForm({
         </p>
       )}
       <p id={`${ids}-lines-hint`} className="text-muted-foreground text-xs">
-        Put each entry on its own line.
+        Put each entry on its own line; titles can also be split by commas.
       </p>
 
       <ListField

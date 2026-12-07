@@ -65,6 +65,21 @@ describe("what he's looking for", () => {
     expect(queryClient.getQueryData(queryKeys.preferences)).toEqual(puts[0]);
   });
 
+  it("reads titles typed on one line with commas as separate titles", async () => {
+    const puts = serve(null);
+    const { user, props } = renderStep();
+
+    await user.click(await screen.findByRole("textbox", { name: "Job titles" }));
+    await user.paste("Business Analyst, IT Analyst,Analyst, Consultant,\nIT Analyst");
+    await user.click(screen.getByRole("textbox", { name: "Locations" }));
+    await user.paste("New York, NY");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    await vi.waitFor(() => expect(props.onNext).toHaveBeenCalled());
+    expect(puts[0]?.titles).toEqual(["Business Analyst", "IT Analyst", "Analyst", "Consultant"]);
+    expect(puts[0]?.locations).toEqual(["New York, NY"]);
+  });
+
   it("keeps what it doesn't show when editing saved preferences", async () => {
     const original = makePreferences({
       timezone: "America/Denver",
