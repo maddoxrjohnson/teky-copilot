@@ -1,9 +1,10 @@
 """A plain "how many years of experience do you have?" is answered from the work the profile
-records, when exactly one option plainly covers that many months. Any question that names a tool
-or a field, free text, or a count no single option covers is his to word."""
+records: the one option that plainly covers that many months, or whole years rounded down in a
+box. Any question that names a tool or a field, or a count no single option covers, is his to
+word."""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date
 
 from teky.apply.answers.bank import bank_answer
@@ -144,6 +145,42 @@ def _lower_end(option: str) -> int:
     return 0
 
 
+# A typed number is a sharper claim than a picked range: work outside the role isn't relevant.
+_NARROWER = frozenset(["relevant", "related", "role", "position", "job", "opportunity", "paid"])
+
+
+def _typed_years(
+    field: FormField,
+    total: int,
+    *,
+    saved: Callable[[], Answer | None],
+    stop: Callable[[str], Answer | Unanswered],
+) -> Answer | Unanswered:
+    # A dropdown whose rows weren't read, a date or a file isn't a box for a count.
+    if field.kind not in ("text", "textarea"):
+        return stop("years of experience needs an option to pick from the resume's dates")
+    note = norm(field.help_text or "")
+    if extra := set(note.split()) - _PLAIN_WORDS:
+        return stop(f"the box's note asks something narrower: {' '.join(sorted(extra))}")
+    words = f"{norm(field.label)} {note}"
+    # Whole years rounded down, so a typed count never overstates the resume.
+    years = total // 12
+    # Internship or unrelated months may be in the count, so only zero is safe.
+    if years > 0 and (_NARROWER & set(words.split()) or "full time" in words):
+        return stop(
+            f"the question asks for full-time, paid or relevant work; {years} years from "
+            f"{total} months is his to say"
+        )
+    # What he typed in review for this exact wording is his own way of putting it.
+    return saved() or Answer(
+        field_key=field.key,
+        value=str(years),
+        source="resume",
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale=f"about {total} months of work on his profile, in whole years",
+    )
+
+
 def years_answer(
     field: FormField,
     master: MasterResume | None,
@@ -168,7 +205,9 @@ def years_answer(
     if isinstance(total, str):
         return stop(total)
     if not field.is_choice:
-        return stop("years of experience needs an option to pick from the resume's dates")
+        return _typed_years(
+            field, total, saved=lambda: bank_answer(field, remembered(bank), company), stop=stop
+        )
     fitting = [o for o in field.options if not is_placeholder(o) and _covers(o, total)]
     if len(fitting) != 1:
         return stop(f"{len(fitting)} options fit the {total} months on the resume")

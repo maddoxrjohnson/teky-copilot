@@ -25,7 +25,7 @@ from teky.apply.answers.agreements import (
     newsletter_answer,
     terms_box_answer,
 )
-from teky.apply.answers.experience import experience_months
+from teky.apply.answers.experience import experience_months, years_answer
 from teky.apply.answers.llm import NEEDS_HUMAN
 from teky.apply.answers.questionnaire import BY_ID
 from teky.apply.answers.rules import (
@@ -2711,16 +2711,108 @@ def test_years_of_experience_stops_on_an_unreadable_date(
     assert "Summer 2025" in result.reason
 
 
+@pytest.mark.parametrize("kind", ["text", "textarea"])
+def test_years_of_experience_types_whole_years_rounded_down_in_a_box(
+    profile: Profile, master: MasterResume, kind: FieldKind
+) -> None:
+    # Oct 2018 to Nov 2026 is 8 years and 2 months: 8, never 9.
+    long = master.model_copy(update={"experience": worked(("Oct 2018", "Nov 2026"))})
+    result = deterministic_answer(field("Years of Work Experience", kind), profile, master=long)
+    assert isinstance(result, Answer), result
+    assert result.value == "8"
+    assert result.source == "resume"
+    nine = master.model_copy(update={"experience": worked(("Jan 2025", "Sep 2025"))})
+    short = deterministic_answer(field(YEARS_LABEL), profile, master=nine)
+    assert isinstance(short, Answer), short
+    assert short.value == "0"
+
+
+@pytest.mark.parametrize("label", FULL_TIME_PAID_LABELS)
+def test_years_of_experience_full_time_paid_wording_stops_in_a_box_above_zero(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    resume = master.model_copy(update={"experience": worked(("Jan 2025", "Feb 2026"))})
+    result = deterministic_answer(field(label), profile, master=resume)
+    assert isinstance(result, Unanswered), result
+    assert "full-time, paid or relevant" in result.reason
+    summer = master.model_copy(update={"experience": worked(("May 2025", "Aug 2025"))})
+    zero = deterministic_answer(field(label), profile, master=summer)
+    assert isinstance(zero, Answer), zero
+    assert zero.value == "0"
+
+
+LONG_SPANS = (("Oct 2018", "Nov 2026"),)
+
+
 @pytest.mark.parametrize(
     "asked",
     [
-        field(YEARS_LABEL),
+        field("Years of Work Experience", "combobox"),
+        field("Years of Work Experience", "select"),
+        field("Years of Work Experience", "date"),
+        field("Years of Work Experience", "file"),
+        field("Years of Work Experience").model_copy(
+            update={"help_text": "Full-time, post-graduation experience only"}
+        ),
+        field("Years of Work Experience").model_copy(
+            update={"help_text": "Please enter in months"}
+        ),
+        field("How many years of relevant experience do you have for this role?"),
+        field("Total years of professional experience in this position"),
+        field("Years of experience related to this job"),
+        field("How many years of experience do you have for this opportunity?"),
+    ],
+)
+def test_years_of_experience_types_a_count_only_in_a_plain_box(
+    profile: Profile, master: MasterResume, asked: FormField
+) -> None:
+    long = master.model_copy(update={"experience": worked(*LONG_SPANS)})
+    result = deterministic_answer(asked, profile, master=long)
+    assert isinstance(result, Unanswered), result
+
+
+def test_years_of_experience_box_keeps_plain_help_text(
+    profile: Profile, master: MasterResume
+) -> None:
+    long = master.model_copy(update={"experience": worked(*LONG_SPANS)})
+    asked = field("Years of Work Experience").model_copy(
+        update={"help_text": "Total years of professional experience"}
+    )
+    result = deterministic_answer(asked, profile, master=long)
+    assert isinstance(result, Answer), result
+    assert result.value == "8"
+
+
+async def test_a_remembered_answer_beats_the_typed_count(
+    profile: Profile, master: MasterResume
+) -> None:
+    label = "How many years of work experience do you have?"
+    long = master.model_copy(update={"experience": worked(*LONG_SPANS)})
+    kept = BankAnswer(patterns=[label], answer="7", strict=True)
+    banked = profile.model_copy(update={"answer_bank": [*profile.answer_bank, kept]})
+    sheet = await map_answers([field(label)], banked, master=long, llm=FakeLLM())
+    assert [(a.value, a.source) for a in sheet.answers] == [("7", "answer_bank")]
+
+
+def test_years_of_experience_box_stops_on_an_unreadable_date_or_a_named_skill(
+    profile: Profile, master: MasterResume
+) -> None:
+    vague = master.model_copy(update={"experience": worked(("Summer 2025", "Aug 2025"))})
+    result = deterministic_answer(field(YEARS_LABEL), profile, master=vague)
+    assert isinstance(result, Unanswered), result
+    long = master.model_copy(update={"experience": worked(("Oct 2018", "Nov 2026"))})
+    assert years_answer(field("How many years of experience do you have with SQL?"), long) is None
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
         years_field(["0-6 months", "10-12 months"]),
         years_field(["Less than 1 year", "0-2 years"]),
         years_field(["2-3 years", "4+ years"]),
     ],
 )
-def test_years_of_experience_stops_on_free_text_or_no_clear_option(
+def test_years_of_experience_stops_on_no_clear_option(
     profile: Profile, master: MasterResume, asked: FormField
 ) -> None:
     nine = master.model_copy(update={"experience": worked(("Jan 2025", "Sep 2025"))})
