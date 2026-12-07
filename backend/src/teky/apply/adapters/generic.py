@@ -61,6 +61,7 @@ from teky.apply.sheet import (
     is_placeholder,
     norm,
     pick_option,
+    school_option,
 )
 
 log = structlog.get_logger()
@@ -1090,10 +1091,11 @@ class GenericAdapter:
         """A list that is searched as you type, where the rows read are only its first page: type
         each known name and take the row that is that name, never a near one."""
 
-        def same(texts: list[str], name: str) -> str | None:
+        def same(texts: list[str], name: str, *, searched: bool = False) -> str | None:
             if strict:
                 return name if name in texts else None
-            return equal_option(texts, [name])
+            # Every row a search brought back is seen, so a campus's tagged twin would be too.
+            return (school_option if searched else equal_option)(texts, [name])
 
         if isinstance(current, str) and any(same([current], name) for name in names):
             return current
@@ -1110,7 +1112,7 @@ class GenericAdapter:
                 await control.press_sequentially(name, delay=120)
                 menu = await self._settled_menu(page, control)
                 texts = [clean(t) for t in await menu.get_by_role("option").all_inner_texts()]
-                if (hit := same(texts, name)) is not None:
+                if (hit := same(texts, name, searched=True)) is not None:
                     # By name: the list may have been redrawn since it was read.
                     await (await scrolled_to(menu, hit)).click()
                     await close_menus(page, self.settle_ms)

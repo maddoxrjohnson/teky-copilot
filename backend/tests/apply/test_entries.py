@@ -362,6 +362,80 @@ def test_school_other_names_apply_only_to_the_matching_current_school(
     assert typed.value == "Northfield State University"
 
 
+def _school_named(
+    profile: Profile, master: MasterResume, school: str, degree: str = "B.S. in Biology"
+) -> tuple[Profile, MasterResume]:
+    edu = master.education[0].model_copy(update={"school": school, "degree": degree})
+    return (
+        profile.model_copy(update={"education": None}),
+        master.model_copy(update={"education": [edu]}),
+    )
+
+
+def test_a_school_written_with_its_business_school_is_also_the_university(
+    profile: Profile, master: MasterResume
+) -> None:
+    mine, wexley = _school_named(profile, master, "University at Wexley, School of Business")
+    mine = mine.model_copy(
+        update={"school_other_names": {"University at Wexley, School of Business": ["SUNY Wexley"]}}
+    )
+    # The saved names first, then the university the business school is part of.
+    assert schools(mine, wexley)[0].other_names == ("SUNY Wexley", "University at Wexley")
+    school = field("School", "Education 1", "combobox", ["Abbott College"])
+    typed = entry_answer(school, mine, wexley)
+    assert isinstance(typed, Answer)
+    assert typed.aliases == ["SUNY Wexley", "University at Wexley"]
+    # The last part is the unit: what's before it, campus and all, is the university.
+    for name, whole in [
+        ("Lakemont University - College of Engineering", ("Lakemont University",)),
+        (
+            "University of Northfield, Westbrook, School of Business",
+            ("University of Northfield, Westbrook",),
+        ),
+        # A named unit may follow a campus with no comma: "Northfield" alone is the system.
+        ("University of Northfield, Westbrook Pike School of Business", ()),
+        ("SUNY, College of Forestry", ()),
+        ("University of Northfield, Westbrook", ()),
+        ("Queen Anne, University of Lakemont", ()),
+        ("Teachers College, Lakemont University", ()),
+        ("Lakemont Business School", ()),
+        # A system's own college is a school of its own, not the system.
+        ("City University of New York, College of Staten Island", ()),
+        ("State University of New York, College of Optometry", ()),
+        ("University of California, College of the Law", ()),
+        ("Lakemont State University System, College of Northfield", ()),
+    ]:
+        assert schools(*_school_named(profile, master, name))[0].other_names == whole, name
+
+
+def test_a_major_with_its_concentration_takes_the_lists_field(
+    profile: Profile, master: MasterResume
+) -> None:
+    degree = "Bachelor of Science in International Relations — Governance"
+    mine, wexley = _school_named(profile, master, "Lakemont University", degree)
+    rows = ["Governance", "International", "International Relations", "History"]
+    discipline = field("Discipline", "Education 1", "combobox", rows)
+    # The degree's field, not its concentration, though the list has both.
+    assert value(discipline, mine, wexley) == "International Relations"
+    # A list read only in part: typed after the major, as it's past the rows read.
+    partial = entry_answer(discipline.model_copy(update={"options": ["Governance"]}), mine, wexley)
+    assert isinstance(partial, Answer)
+    assert partial.value == "International Relations — Governance"
+    assert partial.aliases == ["International Relations"]
+    assert not partial.exact_name
+    # The field alone is only ever a row's whole name, never the start of another's.
+    for rows in (
+        ["Governance", "International Relations - Marketing", "History"],
+        ["Governance", "International Relations HR", "History"],
+    ):
+        decoy = discipline.model_copy(update={"options": rows})
+        assert value(decoy, mine, wexley) == "International Relations — Governance", rows
+    # A box takes the major as the resume writes it.
+    assert value(field("Major", "Education 1"), mine, wexley) == (
+        "International Relations — Governance"
+    )
+
+
 def test_workdays_year_attended_stays_year_and_month(
     profile: Profile, master: MasterResume
 ) -> None:

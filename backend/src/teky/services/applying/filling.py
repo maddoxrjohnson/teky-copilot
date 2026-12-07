@@ -43,6 +43,7 @@ from teky.apply.sheet import (
     equal_option,
     norm,
     pick_option,
+    tagged_school,
 )
 from teky.db.models import Application, Event, PreparedForm
 from teky.domain.applications import ApplicationStatus
@@ -536,10 +537,12 @@ def _renamed(value: str, went: str, aliases: Sequence[str]) -> str:
     # equal_option takes '&' for 'and'; a search box may not, so keep the page's spelling.
     if norm(went) == norm(value) and equal_option([went], [value]) is not None:
         return ""
-    if equal_option([went], aliases) is not None:
-        return f"the list names {value!r} as {went!r}"
+    # A major's family names are among its aliases too, but they aren't the major.
     if norm(went) in {norm(a) for a in major_aliases(value)}:
         return f"{value!r} isn't in this list; its family name, {went}"
+    # The row was taken over the whole list already, so a tag beside one of the names is it.
+    if equal_option([went], aliases) is not None or any(tagged_school(went, a) for a in aliases):
+        return f"the list names {value!r} as {went!r}"
     return ""
 
 

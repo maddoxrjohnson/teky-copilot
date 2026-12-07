@@ -27,9 +27,13 @@
   const SCHOOLS = first.flatMap((f) => kinds.map((k) => `${f} ${k}`)).concat([
     "Northfield State University", "Northfield State College", "North Field State University",
     "Northfield University", "Lakemont Tech", "Lakemont State University",
+    // The real list's way with a state system's campuses, and a different school whose name
+    // holds a campus's short name.
+    "University at Wexley - SUNY", "SUNY Wexley State",
   ]).sort((a, b) => a.localeCompare(b));
-  const DISCIPLINES = ["Accounting", "Biology", "Chemistry", "Computer Science", "Economics",
-    "Finance", "General Communications", "Mathematics", "Physics", "Statistics"];
+  const DISCIPLINES = ["Biology", "Business", "International Relations", "Governance",
+    "Chemistry", "Computer Science", "Economics", "Finance", "General Communications",
+    "Mathematics", "Physics", "Statistics"];
   const DATA = { school: SCHOOLS, degree: DEGREES, discipline: DISCIPLINES };
   const PER_PAGE = 100;
   window.__educationRequests = [];

@@ -20,6 +20,7 @@ from teky.apply.sheet import (
     equal_option,
     has,
     name_key,
+    names_a_school,
     norm,
     pick_option,
 )
@@ -195,11 +196,43 @@ def _other_names(
     resume_school: str, mine: ProfileEducation | None, keyed: Sequence[str]
 ) -> tuple[str, ...]:
     candidates = [*([mine.school, *mine.other_names] if mine else []), *keyed]
+    candidates += [w for n in (resume_school, *candidates) if (w := _whole_school(n))]
     # Keyed by spelling, so "NSU" and "nsu" are searched for once.
     names = {name_key(resume_school): resume_school}
     for n in candidates:
         names.setdefault(name_key(n), n)
     return tuple(names.values())[1:]
+
+
+# "Lakemont University, School of Business": only a last part that is a "School of" or the
+# like, so a campus before it stays. A named one ("Westbrook Pike School") could be a campus.
+_UNIT_OF = re.compile(
+    r"^(?P<whole>.+)(?:\s*,\s*|\s+[-\u2013\u2014]\s+)(?:the\s+)?(?:graduate\s+)?"
+    r"(?:school|college|faculty|department|division)\s+of\s[^,\u2013\u2014]+$",
+    re.IGNORECASE,
+)
+
+
+# A system's colleges are schools of their own: "City University of New York, College of X" is X.
+_SYSTEMS = frozenset(
+    {
+        "city university of new york",
+        "state university of new york",
+        "university of california",
+        "california state university",
+    }
+)
+
+
+def _whole_school(name: str) -> str | None:
+    """The university a school or college within it is part of, as a list may name only that."""
+    found = _UNIT_OF.match(name.strip())
+    if not found or not names_a_school(found["whole"]):
+        return None
+    whole = name_key(found["whole"])
+    if whole in _SYSTEMS or whole.endswith(" system"):
+        return None
+    return found["whole"]
 
 
 def first_school_names(
@@ -302,6 +335,7 @@ def _answer(
     aliases: Sequence[str] = (),
     missing: str = "",
     exact: bool = False,
+    near: Sequence[str] | None = None,
 ) -> Answer | Unanswered:
     if value is None or value == "":
         return Unanswered(field_key=field.key, reason=missing or f"nothing on record for {why}")
@@ -311,11 +345,18 @@ def _answer(
         # A name must be the list's word for word: a near one is another school.
         if exact:
             option = equal_option(field.options, [value, *aliases])
+        elif near is not None:
+            # Only these may start a row or be near one; the rest must be its whole name.
+            option = equal_option(field.options, [value, *aliases]) or pick_option(
+                field.options, [value, *near]
+            )
         else:
             option = pick_option(field.options, [value, *aliases])
         if option is None and field.kind != "combobox":
             return Unanswered(field_key=field.key, reason=f"{value!r} isn't one of {field.options}")
-        # A long dropdown's rows past those read are looked for when it's filled.
+        # A long dropdown's rows past those read are looked for when it's filled, by every name.
+        if option is None:
+            other_names = [a for a in aliases if a != value]
         option = option or value
         value = [option] if field.kind == "checkbox" else option
     return Answer(
@@ -455,11 +496,25 @@ _MAJOR_ALIASES = {
 }
 
 
+# "International Relations — Governance": the field, then its concentration.
+_CONCENTRATION = re.compile(r"\s*[\u2013\u2014:]\s*|\s+-\s+")
+
+
 def major_aliases(major: str) -> tuple[str, ...]:
     return _MAJOR_ALIASES.get(norm(major), ())
 
 
+def major_names(major: str) -> tuple[str, ...]:
+    """Names a list may give the major by: for one written with its concentration, its field
+    (never the concentration alone), then the CIP family of either."""
+    field = _CONCENTRATION.split(major.strip(), maxsplit=1)[0].strip()
+    if not field or norm(field) == norm(major):
+        return major_aliases(major)
+    return (field, *major_aliases(major), *major_aliases(field))
+
+
 _SCHOOL_PHRASES = ("school or university", "school", "university", "institution", "college")
+_MAJOR_PHRASES = ("field of study", "major", "discipline")
 
 
 def _school_answer(
@@ -486,9 +541,9 @@ def _school_answer(
             (school.degree, *degree),
         ),
         (
-            ("field of study", "major", "discipline"),
+            _MAJOR_PHRASES,
             school.major,
-            major_aliases(school.major) if school.major else (),
+            major_names(school.major) if school.major else (),
         ),
         (("gpa", "overall result", "grade average", "grade point average"), school.gpa, ()),
         (
@@ -511,6 +566,10 @@ def _school_answer(
                 why=why,
                 aliases=aliases,
                 exact=phrases is _SCHOOL_PHRASES,
+                # "International Relations" for "... — Governance" starts "... - Marketing" too.
+                near=major_aliases(school.major)
+                if phrases is _MAJOR_PHRASES and school.major
+                else None,
             )
     return Unanswered(field_key=field.key, reason=f"no part of a school answers {field.label!r}")
 

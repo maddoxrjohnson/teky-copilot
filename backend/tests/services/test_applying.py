@@ -2086,6 +2086,25 @@ def test_taken_alias_with_an_ampersand_is_saved_as_shown() -> None:
     assert "the list names" in renamed.rationale
 
 
+def test_taken_school_row_with_its_system_tag_is_saved_as_shown() -> None:
+    answer = Answer(
+        field_key="k",
+        value="University at Wexley, School of Business",
+        aliases=["University at Wexley"],
+        exact_name=True,
+        source="profile",
+        confidence=0.9,
+    )
+    taken = _taken(answer, "University at Wexley - SUNY")
+    assert taken.value == "University at Wexley - SUNY"
+    assert "the list names" in taken.rationale
+    # A state's code beside the name is another school.
+    college = answer.model_copy(
+        update={"value": "Northfield College", "aliases": ["Northfield College"]}
+    )
+    assert _taken(college, "Northfield College (MO)") is college
+
+
 @pytest.mark.parametrize(
     ("saved", "went", "value"),
     [

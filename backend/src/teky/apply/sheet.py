@@ -111,6 +111,59 @@ def equal_option(options: Sequence[str], names: Sequence[str]) -> str | None:
     return None
 
 
+def school_option(rows: Sequence[str], names: Sequence[str]) -> str | None:
+    """equal_option, or a school's row with its state system or its own initials beside the
+    name ("University at Wexley - SUNY"). Only for all the rows a search for the name brought
+    back: another campus is told apart only by seeing it."""
+    if hit := equal_option(rows, names):
+        return hit
+    for name in names:
+        tagged = [row for row in rows if tagged_school(row, name)]
+        key = name_key(name)
+        others = [row for row in rows if row not in tagged and name_key(row).startswith(key)]
+        if len(tagged) == 1 and not others:
+            return tagged[0]
+    return None
+
+
+# "Lakemont College - SUNY", "CUNY - Lakemont College", "Lakemont University (LU)". Two letters
+# in brackets are a state's: "Lakemont College (MO)" is another school.
+_TAG = re.compile(
+    r"^(?P<before>[A-Z]{2,8})\s+[-\u2013\u2014]\s+(?P<a>.+)$"
+    r"|^(?P<b>.+?)\s+[-\u2013\u2014]\s+(?P<after>[A-Z]{2,8})$"
+    r"|^(?P<c>.+?)\s*\((?P<own>[A-Z]{3,8})\)$"
+)
+# Systems that are no campus of their own, so the tag doesn't say which campus it is.
+_SYSTEM_TAGS = frozenset({"SUNY", "CUNY"})
+_SMALL_WORDS = frozenset({"of", "at", "the", "and", "in", "for"})
+
+
+def tagged_school(row: str, name: str) -> bool:
+    """Whether a row is the named school with its system's or its own initials beside it. Alone
+    it can't tell another campus apart: school_option checks the rest of the list for one."""
+    name = name_key(name)
+    found = _TAG.match(row.strip())
+    if not names_a_school(name) or not found:
+        return False
+    if name_key(found["a"] or found["b"] or found["c"]) != name:
+        return False
+    tag = found["before"] or found["after"] or found["own"]
+    words = name.split()
+    initials = {
+        "".join(w[0] for w in words).upper(),
+        "".join(w[0] for w in words if w not in _SMALL_WORDS).upper(),
+    }
+    return tag in _SYSTEM_TAGS or tag in initials
+
+
+_SCHOOL_WORD = re.compile(r"\b(?:universi|college|institut|school|academy|polytechnic|tech\b)")
+
+
+def names_a_school(text: str) -> bool:
+    """Whether a name is an institution's, not a system's alone like "SUNY"."""
+    return bool(_SCHOOL_WORD.search(name_key(text)))
+
+
 def pick_option(
     options: Sequence[str], candidates: Sequence[str], close: bool = True
 ) -> str | None:

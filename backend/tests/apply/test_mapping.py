@@ -35,7 +35,7 @@ from teky.apply.answers.rules import (
     travel_answer,
 )
 from teky.apply.answers.source import asks_source, own_site_choice
-from teky.apply.entries import major_aliases
+from teky.apply.entries import major_aliases, major_names
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import EEO, BankAnswer, Clearance, Profile, SalaryRange, WorkPeriod
 from teky.apply.sheet import (
@@ -3624,6 +3624,22 @@ def test_a_major_is_given_the_family_name_a_list_may_use_and_nothing_wider() -> 
     )
     assert major_aliases("computer  science") == major_aliases("Computer Science")
     assert major_aliases("Economics") == ()
+
+
+def test_a_major_with_its_concentration_is_also_its_field() -> None:
+    assert major_names("International Relations — Governance") == ("International Relations",)
+    assert major_names("International Relations\u2013Governance") == ("International Relations",)
+    assert major_names("International Relations: Governance") == ("International Relations",)
+    assert major_names("Computer Science - Machine Learning") == (
+        "Computer Science",
+        "Computer and Information Science",
+        "Computer and Information Sciences",
+    )
+    assert major_names("Computer Science") == major_aliases("Computer Science")
+    # A hyphen inside a word joins it; it doesn't start a concentration.
+    assert major_names("Bio-Chemistry") == ()
+    # Any value a search box holds may meet major_aliases: it never splits one.
+    assert major_aliases("Columbus, OH - Remote") == ()
 
 
 def test_onsite_question_with_a_relocation_option_gets_that_option(profile: Profile) -> None:

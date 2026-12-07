@@ -46,7 +46,7 @@ from teky.apply.answers import deterministic_answer, map_answers
 from teky.apply.answers.agreements import terms_box_answer
 from teky.apply.answers.questionnaire import BY_ID
 from teky.apply.answers.source import FALLBACK_SOURCES, covered_pick, source_answer
-from teky.apply.browser import application_session
+from teky.apply.browser import ACTION_TIMEOUT_MS, application_session
 from teky.apply.entries import entry_answer
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField, close_menus, extract_fields
@@ -799,6 +799,67 @@ async def test_greenhouse_major_typed_at_prepare_refills_exactly_capture(
         page, [answer("#discipline--0", "Mathematics")], documents, fields=[major], exact=True
     )
     assert outcome(report) == {"#discipline--0": ("Mathematics", True)}
+
+
+def _studied(
+    profile: Profile, master: MasterResume, school: str, degree: str
+) -> tuple[Profile, MasterResume]:
+    edu = master.education[0].model_copy(update={"school": school, "degree": degree})
+    return (
+        profile.model_copy(update={"education": None, "school_other_names": {}}),
+        master.model_copy(update={"education": [edu]}),
+    )
+
+
+@pytest.mark.browser
+async def test_greenhouse_business_school_and_concentration_as_the_list_names_them_capture(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile, master: MasterResume
+) -> None:
+    # The list has neither the resume's names nor the saved short name, which brings back
+    # only a different school: the university, as the list writes it, and the degree's field.
+    school = "University at Wexley, School of Business"
+    mine, wexley = _studied(
+        profile, master, school, "Bachelor of Science in International Relations — Governance"
+    )
+    mine = mine.model_copy(update={"school_other_names": {school: ["SUNY Wexley"]}})
+    # The real browser's: the resume's name alone takes about five seconds to type.
+    page.set_default_timeout(ACTION_TIMEOUT_MS)
+    await page.goto(ats.capture_pages("greenhouse-school-search")[0])
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    wanted = [f for f in fields if f.key in ("#school--0", "#discipline--0")]
+    answers = []
+    for f in wanted:
+        mapped = deterministic_answer(f, mine, master=wexley)
+        assert isinstance(mapped, Answer)
+        answers.append(mapped)
+    report = await adapter.fill(page, answers, documents, fields=wanted)
+    assert outcome(report) == {
+        "#school--0": ("University at Wexley - SUNY", True),
+        "#discipline--0": ("International Relations", True),
+    }
+    requests = await page.evaluate("window.__educationRequests")
+    assert {"type": "school", "term": "University at Wexley", "page": 1} in requests
+
+
+@pytest.mark.browser
+async def test_greenhouse_discipline_past_the_rows_read_is_typed_as_its_field_capture(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile, master: MasterResume
+) -> None:
+    mine, stats = _studied(
+        profile, master, "Lakemont Tech", "Bachelor of Science in Statistics — Data Science"
+    )
+    await page.goto(ats.capture_pages("greenhouse-school-search")[0])
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    major = next(f for f in fields if f.key == "#discipline--0")
+    # The real list's first page ends at "General ...".
+    cut = major.options[: major.options.index("General Communications") + 1]
+    major = major.model_copy(update={"options": cut})
+    mapped = deterministic_answer(major, mine, master=stats)
+    assert isinstance(mapped, Answer)
+    report = await adapter.fill(page, [mapped], documents, fields=[major])
+    assert outcome(report) == {"#discipline--0": ("Statistics", True)}
 
 
 @pytest.mark.browser
