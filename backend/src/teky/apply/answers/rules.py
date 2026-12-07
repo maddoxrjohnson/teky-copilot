@@ -8,6 +8,8 @@ from teky.apply.answers.bank import bank_answer
 from teky.apply.answers.eeo import _eeo_answer
 from teky.apply.answers.experience import years_answer
 from teky.apply.answers.facts import (
+    _AGREEMENT_LIMITS,
+    _UNRESTRICTED,
     _clearance_held,
     _Context,
     _country,
@@ -22,6 +24,7 @@ from teky.apply.answers.facts import (
     _sponsorship,
     _start_lead,
     _state,
+    _without,
     _work_authorization,
     _yes_or_no,
 )
@@ -167,41 +170,6 @@ _NEW_EMPLOYER = (
     "new employer",
     "future employer",
     "prospective employer",
-)
-
-# A non-compete asks whether an agreement "restricts your right to work for" the company, which
-# is his saved non_compete answer, not his work authorization; so is "any restrictions on your
-# right to work", which a Yes would answer backwards. Leave such questions to a human.
-_AGREEMENT_LIMITS = (
-    "agreement",
-    "agreements",
-    "restrict",
-    "restricts",
-    "restricted",
-    "restricting",
-    "restriction",
-    "restrictions",
-    "restrictive",
-    "limit",
-    "limits",
-    "prevent",
-    "prevents",
-    "obligation",
-    "obligations",
-    "covenant",
-    "covenants",
-    "non compete",
-    "noncompete",
-    "non competition",
-    "non solicit",
-    "non solicitation",
-)
-# Genuine authorization questions ask whether he may work "without restriction".
-_UNRESTRICTED = (
-    "without restriction",
-    "without restrictions",
-    "without any restriction",
-    "without any restrictions",
 )
 
 # First match wins, so the more specific phrasings come before the ones they contain.
@@ -454,13 +422,6 @@ def _rules_for(field: FormField) -> Iterator[_Rule]:
             continue
         if (whole in rule.phrases) if rule.exact else _has(label, rule.phrases):
             yield rule
-
-
-def _without(label: str, phrases: tuple[str, ...]) -> str:
-    padded = f" {label} "
-    for phrase in phrases:
-        padded = padded.replace(f" {phrase} ", " ")
-    return padded.strip()
 
 
 _AUXILIARIES = ("can", "do", "does", "are", "is", "will", "would", "have", "has", "did", "were")

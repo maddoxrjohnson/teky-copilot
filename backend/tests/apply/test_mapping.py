@@ -458,6 +458,141 @@ def test_sponsorship_reads_the_tense_of_the_question(
     assert answer(field(label, "radio", YES_NO), sponsored, master).value == expected
 
 
+def with_auth(profile: Profile, **update: bool) -> Profile:
+    auth = profile.work_authorization.model_copy(update=update)
+    return profile.model_copy(update={"work_authorization": auth})
+
+
+WITHOUT_SPONSORSHIP = [
+    "Are you legally authorized to work in the United States without requiring visa "
+    "sponsorship now or in the future?",
+    "Are you currently authorized to work in the United States without the need for "
+    "sponsorship now or in the future?",
+    "Are you authorized to work lawfully in the United States for Blend without company "
+    "sponsorship?",
+    "Are you legally authorized to work in United States without sponsorship?",
+    "Are you eligible to work in the US for any employer without restriction or sponsorship?",
+]
+
+
+@pytest.mark.parametrize("label", WITHOUT_SPONSORSHIP)
+@pytest.mark.parametrize(
+    ("update", "expected"),
+    [
+        ({"authorized_us": True, "needs_sponsorship_now": False}, "Yes"),
+        ({"authorized_us": True, "needs_sponsorship_now": True}, "No"),
+        ({"authorized_us": True, "needs_sponsorship_future": True}, "No"),
+        ({"authorized_us": False}, "No"),
+    ],
+)
+def test_authorized_without_sponsorship_asks_whether_he_needs_none(
+    profile: Profile, master: MasterResume, label: str, update: dict[str, bool], expected: str
+) -> None:
+    result = answer(field(label, "radio", YES_NO), with_auth(profile, **update), master)
+    assert (result.value, result.source) == (expected, "profile")
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("Are you authorized to work in the US without sponsorship now?", "Yes"),
+        ("Are you authorized to work in the US without sponsorship in the future?", "No"),
+    ],
+)
+def test_authorized_without_sponsorship_reads_the_tense_of_the_question(
+    profile: Profile, master: MasterResume, label: str, expected: str
+) -> None:
+    later = with_auth(profile, needs_sponsorship_now=False, needs_sponsorship_future=True)
+    assert answer(field(label, "radio", YES_NO), later, master).value == expected
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Are you authorized to work in the US without sponsorship, and will you continue to be?",
+        "Will you remain authorized to work in the US without sponsorship?",
+    ],
+)
+def test_authorized_without_sponsorship_is_no_while_he_needs_it_today(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    today = with_auth(profile, needs_sponsorship_now=True, needs_sponsorship_future=False)
+    assert answer(field(label, "radio", YES_NO), today, master).value == "No"
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("Are you authorized to work in the US, or will you require sponsorship?", "Yes"),
+        ("If authorized to work, will you require sponsorship in the future?", "Yes"),
+    ],
+)
+def test_asking_whether_he_requires_sponsorship_is_not_inverted(
+    profile: Profile, master: MasterResume, label: str, expected: str
+) -> None:
+    later = with_auth(profile, needs_sponsorship_now=False, needs_sponsorship_future=True)
+    assert answer(field(label, "radio", YES_NO), later, master).value == expected
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Are you authorized to work in the US without sponsorship, or will you require it?",
+        "Are you authorized to work in the US without Blend sponsorship?",
+        "Is there anything that would prevent you from being authorized to work in the United "
+        "States without sponsorship?",
+        "Is there anything preventing you from being eligible to work in the US without "
+        "sponsorship?",
+        "Are you subject to any agreement that restricts your right to work for Acme without "
+        "sponsorship?",
+        "Are you eligible to work in Canada without sponsorship?",
+        "Are you legally authorized to work in the US without restriction, or require sponsorship?",
+        "Are you legally authorized to work in the US without restrictions or need sponsorship?",
+        "Do you have any limitations on being authorized to work in the US without sponsorship?",
+        "Are you authorized to work in the US without sponsorship, or are you limited to one "
+        "employer?",
+    ],
+)
+def test_an_unclear_without_sponsorship_question_waits_for_him(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    result = deterministic_answer(field(label, "radio", YES_NO), profile, master=master)
+    assert isinstance(result, Unanswered), result
+
+
+def test_a_without_sponsorship_question_naming_a_status_waits_unless_none_is_ever_needed(
+    profile: Profile, master: MasterResume
+) -> None:
+    label = (
+        "Are you currently authorized to work in the US without sponsorship? Candidates on OPT "
+        "should answer No."
+    )
+    later = with_auth(profile, needs_sponsorship_future=True)
+    result = deterministic_answer(field(label, "radio", YES_NO), later, master=master)
+    assert isinstance(result, Unanswered), result
+    assert answer(field(label, "radio", YES_NO), profile, master).value == "Yes"
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("Are you authorized to work in the US without sponsorship now or at any time?", "No"),
+        ("Are you authorized to work in the US without sponsorship now or ever?", "No"),
+        (
+            "Are you currently authorized to work in the US without sponsorship, and will you "
+            "continue to be?",
+            "No",
+        ),
+        ("Do you require sponsorship now or at any time?", "Yes"),
+    ],
+)
+def test_sponsorship_at_any_time_counts_the_future(
+    profile: Profile, master: MasterResume, label: str, expected: str
+) -> None:
+    later = with_auth(profile, needs_sponsorship_now=False, needs_sponsorship_future=True)
+    assert answer(field(label, "radio", YES_NO), later, master).value == expected
+
+
 SPONSORSHIP_QUESTION = "Will you now or will you in the future require employment visa sponsorship?"
 SPONSORSHIP_PAIRS = [
     [

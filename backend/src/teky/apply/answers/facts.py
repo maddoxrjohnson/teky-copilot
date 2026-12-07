@@ -107,12 +107,108 @@ def _sponsorship(ctx: _Context, field: FormField) -> _Fact:
         return _sponsorship_statement(auth, field)
     label = norm(field.label)
     now = _has(label, ("now", "currently", "today", "at this time"))
-    future = _has(label, ("future", "later", "eventually"))
+    future = _has(label, _LATER)
     if future and not now:
-        return _Fact(auth.needs_sponsorship_future)
-    if now and not future:
-        return _Fact(auth.needs_sponsorship_now)
-    return _Fact(auth.needs_sponsorship_now or auth.needs_sponsorship_future)
+        needs = auth.needs_sponsorship_future
+    elif now and not future:
+        needs = auth.needs_sponsorship_now
+    else:
+        needs = auth.needs_sponsorship_now or auth.needs_sponsorship_future
+    if _has(label, _AUTHORIZED_WORDS) and re.search(r"\bwithout\b.*\bsponsor", label):
+        # "Authorized to work without sponsorship?" asks the inverse: Yes means none is needed.
+        clause = _WITHOUT_SPONSORSHIP.search(label)
+        rest = _WITHOUT_SPONSORSHIP.sub(" ", label)
+        free = auth.authorized_us and not (
+            auth.needs_sponsorship_now or auth.needs_sponsorship_future
+        )
+        if (
+            not clause
+            or _ASKS_NEED & set(rest.split())
+            or _has(_without(rest, _UNRESTRICTED), _NOT_FREE_WORDS)
+            or _has(rest, _OTHER_COUNTRIES)
+            # "Candidates on OPT should answer No" is about a status the profile doesn't state.
+            or (_names_status(rest) and not free)
+        ):
+            return _Fact(None, missing="whether this asks if you need sponsorship is unclear")
+        # Needing sponsorship today rules out "will you remain authorized without it" too.
+        return _Fact(auth.authorized_us and not (needs or auth.needs_sponsorship_now))
+    return _Fact(needs)
+
+
+# "Now or at any time" and "will you continue to be" ask about later too.
+_LATER = (
+    "future",
+    "later",
+    "eventually",
+    "ever",
+    "any time",
+    "going forward",
+    "continue",
+    "remain",
+    "ongoing",
+)
+# "Need" only as "the need for", never "or need sponsorship", which asks the other way round.
+_WITHOUT_SPONSORSHIP = re.compile(
+    r"\bwithout(?: (?:(?:the|a|any) need|need for|the|a|any|needing|for|requiring|visa|company"
+    r"|employer|employment|immigration|restriction|restrictions|or))* sponsorship\b"
+)
+# Outside the "without ... sponsorship" clause, these turn it back into "will you need it?".
+_ASKS_NEED = frozenset(
+    ["require", "requiring", "need", "needs", "needing", "sponsor", "sponsorship", "visa", "not"]
+)
+
+
+# A non-compete asks whether an agreement "restricts your right to work for" the company, which
+# is his saved non_compete answer, not his work authorization; so is "any restrictions on your
+# right to work", which a Yes would answer backwards. Leave such questions to a human.
+_AGREEMENT_LIMITS = (
+    "agreement",
+    "agreements",
+    "restrict",
+    "restricts",
+    "restricted",
+    "restricting",
+    "restriction",
+    "restrictions",
+    "restrictive",
+    "limit",
+    "limits",
+    "prevent",
+    "prevents",
+    "obligation",
+    "obligations",
+    "covenant",
+    "covenants",
+    "non compete",
+    "noncompete",
+    "non competition",
+    "non solicit",
+    "non solicitation",
+)
+# Limits on working "without sponsorship" turn the inverse question around again; a person reads
+# those. "Limited" stays out of the work-auth rule: "not on a time-limited visa" is a real ask.
+_NOT_FREE_WORDS = (
+    *_AGREEMENT_LIMITS,
+    "limited",
+    "limitation",
+    "limitations",
+    "preventing",
+    "anything",
+)
+# Genuine authorization questions ask whether he may work "without restriction".
+_UNRESTRICTED = (
+    "without restriction",
+    "without restrictions",
+    "without any restriction",
+    "without any restrictions",
+)
+
+
+def _without(label: str, phrases: tuple[str, ...]) -> str:
+    padded = f" {label} "
+    for phrase in phrases:
+        padded = padded.replace(f" {phrase} ", " ")
+    return padded.strip()
 
 
 # What "No, I do not require sponsorship to work in the country where this role is located"
