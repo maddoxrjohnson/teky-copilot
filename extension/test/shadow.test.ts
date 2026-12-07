@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { byIdNear, findScope, type Extraction } from "../src/page/extract";
+import { byIdNear, deepAll, findScope, type Extraction } from "../src/page/extract";
 import { fill, readClosedMenus } from "../src/page/fill";
 import type { Answer, FormField } from "../src/types";
 import { load, loadShadow, scan } from "./load";
@@ -373,6 +373,26 @@ describe("SmartRecruiters' screening step", () => {
     expect(fields.filter((f) => /^body >| > /.test(f.label))).toEqual([]);
     expect(fieldFor(scan(), EDUCATION)).toMatchObject({ kind: "combobox", required: true });
     expect(fields.filter((f) => f.kind === "combobox" && f.required)).toHaveLength(8);
+  });
+
+  // Live in Chrome the slotted question text didn't come through, so the required dropdowns'
+  // labels read as a bare "*" and the question on the outer component's aria-label went unused.
+  it("names a dropdown from its outer component when the slotted question is missing", () => {
+    loadShadow(SCREENING);
+    deepAll(document, "[aria-label] > [slot=label-content]").forEach((n) => n.remove());
+    const fields = scan().fields.filter((f) => f.kind === "combobox");
+    expect(fields.map((f) => [f.label, f.required])).toEqual([
+      ["What is your major?", false],
+      [EDUCATION, true],
+      ["What is your current cumulative GPA?", true],
+      ["What is your expected (or actual) graduation month?", true],
+      ["What is your expected graduation year?", true],
+      ["Select your desired work locations in the U.S.:", true],
+      ["Please select your area of interest(s):", true],
+      ["Gender", true],
+      ["What race do you most closely associate with?", true],
+      ["Do you have (or have a history/record of having) a disability?", false],
+    ]);
   });
 
   it("reads the open graduation-month dropdown's rows", () => {

@@ -157,22 +157,22 @@ function slotted(slot: HTMLSlotElement): Node[] {
 
 const NOT_TEXT = `${CONTROLS}, button, [role=listbox], [role=option], script, style`;
 
-const textOf = (node: Element | null): string => {
-  if (!node) return "";
-  const copy = node.cloneNode(true) as Element;
-  // A component's label may hold a slot for its host's text, which the copy doesn't carry.
-  const slots = [...node.querySelectorAll("slot")];
-  copy.querySelectorAll("slot").forEach((slot, i) => {
-    const real = slots[i];
-    if (!real) return;
-    const text = slotted(real)
-      .map((n) => (n instanceof Element ? (n.matches(NOT_TEXT) ? "" : textOf(n)) : n.textContent))
-      .join(" ");
-    slot.replaceWith(` ${text} `);
-  });
-  copy.querySelectorAll(NOT_TEXT).forEach((n) => n.remove());
-  return clean(copy.textContent);
+// The text a node shows, read in place: a component's label may hold a slot for its host's text,
+// and cloning a page's custom elements would run the page's own code.
+const shownText = (node: Node, top = false): string => {
+  if (node instanceof HTMLSlotElement) {
+    return ` ${slotted(node)
+      .map((n) => shownText(n))
+      .join(" ")} `;
+  }
+  if (node instanceof Element) {
+    if (!top && node.matches(NOT_TEXT)) return "";
+    return [...node.childNodes].map((n) => shownText(n)).join("");
+  }
+  return node.nodeType === Node.TEXT_NODE ? (node.textContent ?? "") : "";
 };
+
+const textOf = (node: Element | null): string => (node ? clean(shownText(node, true)) : "");
 
 const byIds = (ids: string | null, scope: Document | ShadowRoot = document) =>
   clean(
@@ -261,11 +261,25 @@ const ownLabel = (el: Element): LabelRef => {
   return { text: ariaLabel(el), node: null };
 };
 
-// A component may carry its control's name on itself rather than on the control in its shadow root.
+// "Select Gender" names a dropdown by asking for it.
+const PROMPT_VERB = /^(?:[Ss]elect|[Cc]hoose|[Pp]ick)\s+(?=\p{Lu})/u;
+
+// A component may carry its control's name on itself rather than on the control in its shadow
+// root, or on a component further out that wraps the one holding the control. Further out, a
+// host holding any other control is a group or a form, whose name isn't this control's.
 const hostLabel = (el: Element): string => {
-  const root = el.getRootNode();
-  return root instanceof ShadowRoot ? clean(root.host.getAttribute("aria-label")) : "";
+  for (let root = el.getRootNode(), first = true; root instanceof ShadowRoot; first = false) {
+    const host = root.host;
+    if (!first && deepAll(host, CONTROLS).some((c) => c !== el && usable(c))) return "";
+    const name = clean(host.getAttribute("aria-label")).replace(PROMPT_VERB, "");
+    if (name) return name;
+    root = host.getRootNode();
+  }
+  return "";
 };
+
+// A required mark alone, left when a label's own text didn't come through, names nothing.
+const worded = (label: string) => (/[\p{L}\p{N}]/u.test(label) ? label : "");
 
 // An option drawn as a button or an ARIA radio: its text, else what it's named; a component's
 // radio may keep its text in its own shadow root and name itself with a label attribute.
@@ -662,7 +676,7 @@ export function extractFields(root: Element): Extraction {
       field: {
         key,
         label:
-          label ||
+          worded(label) ||
           clean(el.getAttribute("placeholder")) ||
           hostLabel(el) ||
           el.getAttribute("name") ||
