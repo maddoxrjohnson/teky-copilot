@@ -169,6 +169,41 @@ _NEW_EMPLOYER = (
     "prospective employer",
 )
 
+# A non-compete asks whether an agreement "restricts your right to work for" the company, which
+# is his saved non_compete answer, not his work authorization; so is "any restrictions on your
+# right to work", which a Yes would answer backwards. Leave such questions to a human.
+_AGREEMENT_LIMITS = (
+    "agreement",
+    "agreements",
+    "restrict",
+    "restricts",
+    "restricted",
+    "restricting",
+    "restriction",
+    "restrictions",
+    "restrictive",
+    "limit",
+    "limits",
+    "prevent",
+    "prevents",
+    "obligation",
+    "obligations",
+    "covenant",
+    "covenants",
+    "non compete",
+    "noncompete",
+    "non competition",
+    "non solicit",
+    "non solicitation",
+)
+# Genuine authorization questions ask whether he may work "without restriction".
+_UNRESTRICTED = (
+    "without restriction",
+    "without restrictions",
+    "without any restriction",
+    "without any restrictions",
+)
+
 # First match wins, so the more specific phrasings come before the ones they contain.
 RULES: tuple[_Rule, ...] = (
     _Rule(("cover letter",), _file("cover_letter"), kinds=frozenset({"file"})),
@@ -252,6 +287,8 @@ RULES: tuple[_Rule, ...] = (
         ),
         _work_authorization,
         choices=True,
+        unless=_AGREEMENT_LIMITS,
+        his_side=_UNRESTRICTED,
     ),
     _Rule(("relocate", "relocation"), _profile(lambda p: p.willing_to_relocate, ""), choices=True),
     _Rule(

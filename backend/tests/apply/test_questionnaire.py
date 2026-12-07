@@ -173,6 +173,13 @@ def job_at(company: str = "Acme", *platforms: str) -> JobContext:
             "certification?",
         ),
         (
+            "non_compete",
+            "WD",
+            "Are you currently party to any employment, consulting or personal services "
+            "agreement that (i) restricts your right to terminate such agreements or (ii) "
+            "restricts your right to work for WD immediately upon hire?",
+        ),
+        (
             "military_support",
             "Shield AI",
             "Shield AI provides technology, services, and support to the United States military "

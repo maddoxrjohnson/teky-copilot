@@ -358,6 +358,9 @@ QUESTIONS: tuple[Question, ...] = (
             "Are you subject to any continuing employment restrictions or obligations with your "
             "current or former employer? These restrictions (for example, non-competition or "
             "non-solicitation) may affect your ability to work for this company.",
+            "Are you currently party to any employment, consulting or personal services "
+            "agreement that (i) restricts your right to terminate such agreements or (ii) "
+            "restricts your right to work for this company immediately upon hire?",
         ),
         blocked=_NON_COMPETE_BLOCKED,
     ),

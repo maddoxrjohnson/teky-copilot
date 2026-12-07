@@ -651,6 +651,53 @@ def test_a_plain_yes_still_answers_authorization_beside_sponsorship_options(
     assert answer(f, profile, master).value == "Yes"
 
 
+WD_AGREEMENT = (
+    "Are you currently party to any employment, consulting or personal services agreement that "
+    "(i) restricts your right to terminate such agreements or (ii) restricts your right to work "
+    "for WD immediately upon hire?"
+)
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        WD_AGREEMENT,
+        "Are you subject to any obligation that would restrict your right to work for this "
+        "company?",
+        "Are you restricted in your right to work for Acme immediately upon hire?",
+        "Do you have any obligations to a current or former employer that would limit your right "
+        "to work here?",
+        "Is there anything that would prevent you from being eligible to work for Acme "
+        "immediately?",
+        "Do you have any restrictions on your right to work in the US?",
+        "Is your right to work in the US restricted in any way?",
+    ],
+)
+def test_an_agreement_restricting_the_right_to_work_is_not_work_authorization(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    f = field(label, "radio", ["Yes", "No"])
+    assert not isinstance(deterministic_answer(f, profile, master=master), Answer)
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Are you legally authorized or have the legal right to work in the country you have "
+        "selected?",
+        "Do you have the right to work in the UK?",
+        "Are you legally authorized to work in the United States without restriction?",
+        "Are you authorized to work in the US without any restrictions?",
+    ],
+)
+def test_right_to_work_questions_still_answer_from_work_authorization(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    result = answer(field(label, "radio", ["Yes", "No"]), profile, master)
+    assert result.value == ("Yes" if profile.work_authorization.authorized_us else "No")
+    assert result.source == "profile"
+
+
 @pytest.mark.parametrize(
     ("label", "options"),
     [
