@@ -1,6 +1,7 @@
 """Practice runs: dry-run fills of real job forms, spread over many form systems and
 companies, to find where filling breaks."""
 
+import hashlib
 import uuid
 from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable, Iterable
@@ -9,18 +10,23 @@ from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 import structlog
+from pydantic import BaseModel, Field
 from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from teky.apply.adapters.workday_sign_in import tenant_key
+from teky.ats.discovery.detection import ats_board
 from teky.db.models import Application, Company, Event, Job, JobSourceRecord, in_flight
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType
+from teky.domain.enums import ApplicationChannel, AtsProvider, EntityType, JobSource
+from teky.domain.jobs import JobPosting, same_url
 from teky.http import is_blocked_host, is_workday_host
 from teky.services.descriptions import described
 from teky.services.events import record_event
+from teky.services.jobs import find_job, upsert_job_from_source
 from teky.services.workflow import (
+    company_page,
     create_application,
     fills_in_chrome_only,
     has_form_link,
@@ -518,3 +524,75 @@ async def _result(sessionmaker: async_sessionmaker[AsyncSession], app_id: uuid.U
         return Ran(app_id, "unknown", None, "no such application")
     status, reason, provider = row
     return Ran(app_id, _ats(provider), status, reason)
+
+
+class SeedEntry(BaseModel):
+    """A job a hosted Teky's real application got stuck on, as `practice report --real --json`
+    lists it."""
+
+    apply_url: str = Field(min_length=1)
+    company: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    # Part of the key that tells one job from another, so same-titled jobs elsewhere stay apart.
+    location: str | None = None
+    hosted_app_id: uuid.UUID | None = None
+    closed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Seeded:
+    seeded: int
+    existing: int
+    # Taken for a job already there under another link, so that link isn't practised on.
+    merged: int
+    closed: int
+    # Hosts only: a board's link can carry the person's own search or tracking ids.
+    unfillable: list[str]
+
+
+def _plain_host(url: str) -> bool:
+    # A browser may read a host with these differently from urlsplit, past the blocked-host check.
+    netloc = urlsplit(url).netloc
+    return netloc.isascii() and not any(c in netloc for c in "\\%@")
+
+
+async def seed(
+    session: AsyncSession, entries: Iterable[SeedEntry], *, persona: str | None = None
+) -> Seeded:
+    """Add the jobs as Teky's own, for a harness whose jobs come only from someone else's stuck
+    applications. Nothing here fetches a page: the link is checked by its host alone."""
+    seeded = existing = merged = closed = 0
+    unfillable: list[str] = []
+    for entry in entries:
+        if entry.closed:
+            closed += 1
+            continue
+        if not (_plain_host(entry.apply_url) and company_page(entry.apply_url)):
+            unfillable.append(_host(entry.apply_url) or "(no host)")
+            continue
+        board = ats_board(entry.apply_url)
+        raw: dict[str, str] = {"via": "practice_seed"}
+        if entry.hosted_app_id is not None:
+            raw["hosted_app_id"] = str(entry.hosted_app_id)
+        if persona == QUINN_POOL:
+            raw["practice_pool"] = QUINN_POOL
+        posting = JobPosting(
+            company_name=entry.company,
+            title=entry.title,
+            apply_url=entry.apply_url,
+            source=JobSource.MANUAL,
+            external_id=f"seed-{hashlib.sha256(entry.apply_url.encode()).hexdigest()[:40]}",
+            url=entry.apply_url,
+            location=entry.location,
+            ats_provider=board[0] if board else None,
+            raw=raw,
+        )
+        known = await find_job(session, posting)
+        job = await upsert_job_from_source(session, posting)
+        if not same_url(job.apply_url, entry.apply_url):
+            merged += 1
+        elif known is None or known.id != job.id:
+            seeded += 1
+        else:
+            existing += 1
+    return Seeded(seeded, existing, merged, closed, unfillable)

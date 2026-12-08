@@ -701,18 +701,26 @@ def backlog_json(report: Report, artifacts_dir: Path) -> list[dict[str, Any]]:
 
 
 async def jobs_for(session: AsyncSession, report: Report) -> dict[uuid.UUID, dict[str, Any]]:
-    """The job (link, company, title, whether it's gone) of each application in the report's
-    clusters."""
+    """The job (link, company, title, place, whether it's gone) of each application in the
+    report's clusters."""
     ids = {i for c in report.clusters for i in c.application_ids}
     rows = await session.execute(
-        select(Application.id, Job.apply_url, Company.name, Job.title, Job.closed_at)
+        select(Application.id, Job.apply_url, Company.name, Job.title, Job.location, Job.closed_at)
         .join(Job, Job.id == Application.job_id)
         .join(Company, Company.id == Job.company_id)
         .where(Application.id.in_(ids))
     )
+    # Shaped as `practice seed` input, so the lists can be fed to a persona harness as they are.
     return {
-        app_id: {"apply_url": url, "company": company, "title": title, "closed": closed is not None}
-        for app_id, url, company, title, closed in rows.all()
+        app_id: {
+            "apply_url": url,
+            "company": company,
+            "title": title,
+            "location": location,
+            "closed": closed is not None,
+            "hosted_app_id": str(app_id),
+        }
+        for app_id, url, company, title, location, closed in rows.all()
     }
 
 

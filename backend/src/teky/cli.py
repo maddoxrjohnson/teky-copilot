@@ -19,6 +19,7 @@ from alembic.config import Config
 from arq.connections import ArqRedis, RedisSettings, create_pool
 from arq.constants import in_progress_key_prefix, job_key_prefix
 from playwright.async_api import async_playwright
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 
@@ -192,6 +193,7 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         steps = {
             "capture": lambda: _capture(settings, args.id),
             "ingest": lambda: _practice_ingest(settings),
+            "seed": lambda: _practice_seed(settings),
         }
         if args.step == "report" and (args.real or args.json):
             if not (args.real and args.json):
@@ -247,6 +249,11 @@ def _add_practice(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") ->
         "ingest",
         help="read the job lists and Adzuna once, plus Quinn-type Adzuna queries, and link the "
         "new jobs to their ATS; for a harness with no worker",
+    )
+    steps.add_parser(
+        "seed",
+        help="on a persona harness: add the jobs (JSON on stdin) where that person's hosted "
+        "applications got stuck",
     )
     capture = steps.add_parser(
         "capture", help="save a practice run's pages, scrubbed of personal details, as a fixture"
@@ -789,10 +796,53 @@ async def _practice(settings: Settings, args: argparse.Namespace) -> None:
         sys.stdout.write(f"{r.application_id}  {r.ats}  {status}{reason}\n")
 
 
+async def _practice_seed(settings: Settings) -> None:
+    # Someone else's stuck jobs must never land in a hosted Teky's own list.
+    missing = [
+        name
+        for name, ok in (
+            ("TEKY_GMAIL_READONLY=true", settings.gmail_readonly),
+            ("TEKY_APPLY_DRY_RUN=true", settings.apply_dry_run),
+            ("TEKY_PRACTICE_PERSONA", settings.practice_persona),
+            ("no demo mode", not settings.demo),
+        )
+        if not ok
+    ]
+    if missing:
+        sys.exit(f"teky: practice seed runs only on a persona harness; needs {', '.join(missing)}")
+    try:
+        entries = TypeAdapter(list[practice.SeedEntry]).validate_json(sys.stdin.read())
+    except ValidationError as exc:
+        sys.exit(f"teky: bad seed input, nothing written: {exc}")
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session, session.begin():
+            got = await practice.seed(session, entries, persona=settings.practice_persona)
+    finally:
+        await engine.dispose()
+    hosts = f" ({', '.join(got.unfillable)})" if got.unfillable else ""
+    sys.stdout.write(
+        f"Seeded {got.seeded} for {settings.practice_persona}.\n"
+        f"already there: {got.existing}\n"
+        f"merged into an existing job: {got.merged}\n"
+        f"skipped closed: {got.closed}\n"
+        f"skipped unfillable: {len(got.unfillable)}{hosts}\n"
+    )
+    if not original_pdf(settings).exists():
+        sys.stdout.write(
+            "Warning: no uploaded resume PDF, so practice pick skips these jobs (they have no "
+            "description to tailor from).\n"
+        )
+
+
 async def _practice_ingest(settings: Settings) -> None:
     # Its Quinn-type jobs would land among Maddox's own; only a harness's database takes them.
     if not settings.gmail_readonly:
         sys.exit("teky: practice ingest runs only on a practice harness (TEKY_GMAIL_READONLY=true)")
+    if settings.practice_persona:
+        sys.exit(
+            "teky: a persona harness (TEKY_PRACTICE_PERSONA) takes jobs only from practice seed"
+        )
     try:
         prefs = load_preferences(settings.preferences_path)
     except PreferencesError as exc:

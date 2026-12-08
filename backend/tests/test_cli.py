@@ -904,3 +904,126 @@ async def test_ratings_eval_examples_print_middle_band_and_one_line_flags(
     assert "scored: Right stack" in yes_part
     assert not any(line.startswith("role") for line in out.splitlines())
     assert "(none)" in no_part
+
+
+def _harness(settings: Settings, **changes: object) -> Settings:
+    update = {"gmail_readonly": True, "apply_dry_run": True, "practice_persona": "sam", **changes}
+    return settings.model_copy(update=update)
+
+
+SEED_JSON = json.dumps(
+    [
+        {
+            "apply_url": "https://boards.greenhouse.io/seedco/jobs/7",
+            "company": "Seedco",
+            "title": "Analyst",
+            "hosted_app_id": "00000000-0000-0000-0000-000000000007",
+            "closed": False,
+            "extra": "ignored",
+        },
+        {
+            "apply_url": "https://jobs.lever.co/gone/1",
+            "company": "Gone",
+            "title": "Analyst",
+            "closed": True,
+        },
+        {"apply_url": "https://www.linkedin.com/jobs/view/1", "company": "Linked", "title": "X"},
+    ]
+)
+
+
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [
+        ({"gmail_readonly": False}, "TEKY_GMAIL_READONLY"),
+        ({"apply_dry_run": False}, "TEKY_APPLY_DRY_RUN"),
+        ({"practice_persona": None}, "TEKY_PRACTICE_PERSONA"),
+        ({"demo": True}, "demo"),
+    ],
+)
+def test_practice_seed_refuses_off_a_practice_harness(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, change: dict[str, object], says: str
+) -> None:
+    async def never(*_: object, **__: object) -> None:
+        raise AssertionError("nothing may be seeded off a practice harness")
+
+    monkeypatch.setattr("teky.cli.get_settings", lambda: _harness(settings, **change))
+    monkeypatch.setattr("teky.cli.practice.seed", never)
+    monkeypatch.setattr("sys.stdin", io.StringIO(SEED_JSON))
+    monkeypatch.setattr("sys.argv", ["teky", "practice", "seed"])
+    with pytest.raises(SystemExit, match=says):
+        main()
+
+
+@pytest.mark.parametrize(
+    "stdin", ["not json", '{"apply_url": "https://x.example.com"}', '[{"company": "Seedco"}]']
+)
+def test_practice_seed_rejects_bad_input_before_writing(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, stdin: str
+) -> None:
+    async def never(*_: object, **__: object) -> None:
+        raise AssertionError("bad input must not be seeded")
+
+    monkeypatch.setattr("teky.cli.get_settings", lambda: _harness(settings))
+    monkeypatch.setattr("teky.cli.practice.seed", never)
+    monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
+    monkeypatch.setattr("sys.argv", ["teky", "practice", "seed"])
+    with pytest.raises(SystemExit, match="seed input"):
+        main()
+
+
+@pytest.mark.db
+async def test_practice_seed_writes_jobs_and_reports_each_outcome(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("teky.cli.get_settings", lambda: _harness(settings))
+    monkeypatch.setattr("teky.cli.original_pdf", lambda _: settings.profile_path)
+    monkeypatch.setattr("sys.argv", ["teky", "practice", "seed"])
+    for _ in range(2):
+        monkeypatch.setattr("sys.stdin", io.StringIO(SEED_JSON))
+        await asyncio.to_thread(main)
+
+    out = capsys.readouterr().out
+    assert "resume PDF" not in out
+    first, second = out.split("Seeded")[1:]
+    assert " 1 " in first.splitlines()[0]
+    assert "skipped closed: 1" in first
+    assert "skipped unfillable: 1 (www.linkedin.com)" in first
+    assert "already there: 1" in second
+    async with committed() as session:
+        urls = list(await session.scalars(select(Job.apply_url)))
+    assert urls == ["https://boards.greenhouse.io/seedco/jobs/7"]
+
+
+@pytest.mark.db
+async def test_practice_seed_warns_without_an_uploaded_resume_pdf(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr("teky.cli.get_settings", lambda: _harness(settings))
+    monkeypatch.setattr("teky.cli.original_pdf", lambda _: tmp_path / "missing.pdf")
+    monkeypatch.setattr("sys.stdin", io.StringIO(SEED_JSON))
+    monkeypatch.setattr("sys.argv", ["teky", "practice", "seed"])
+
+    await asyncio.to_thread(main)
+
+    assert "no uploaded resume PDF" in capsys.readouterr().out
+
+
+def test_practice_ingest_refuses_on_a_persona_harness(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    async def never(*_: object, **__: object) -> None:
+        raise AssertionError("a persona harness takes jobs only from practice seed")
+
+    monkeypatch.setattr("teky.cli.get_settings", lambda: _harness(settings))
+    monkeypatch.setattr("teky.cli.practice_ingest.ingest", never)
+    monkeypatch.setattr("sys.argv", ["teky", "practice", "ingest"])
+    with pytest.raises(SystemExit, match="TEKY_PRACTICE_PERSONA"):
+        main()

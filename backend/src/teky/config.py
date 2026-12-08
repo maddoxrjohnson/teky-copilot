@@ -70,6 +70,9 @@ class Settings(BaseSettings):
     # When set, ATS accounts are made and signed into with this email instead of the profile's;
     # application forms still get the profile's.
     ats_account_email: str | None = None
+    # Names the person a harness practises as when it isn't the hosted Teky's owner; its jobs
+    # come only from `teky practice seed`, which refuses to run without it.
+    practice_persona: str | None = None
     # With both set, every request but /health needs a valid Access token, so a gap in the Access
     # apps can't leave the API open. The team's own host, like myteam.cloudflareaccess.com, and
     # the AUD tag of each Access app for this hostname.

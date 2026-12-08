@@ -906,6 +906,8 @@ async def test_real_json_names_clusters_and_jobs_without_typed_values(db: AsyncS
         2,
     )
     assert set(first) == {"key", "kind", "count", "app_ids", "jobs"}
+    # The factory makes each job's location unique.
+    assert all(j.pop("location").startswith("Remote ") for j in first["jobs"])
     # Created in one transaction, so the order between the two isn't fixed.
     assert dict(zip(first["app_ids"], first["jobs"], strict=True)) == {
         str(ids["asked"]): {
@@ -913,12 +915,14 @@ async def test_real_json_names_clusters_and_jobs_without_typed_values(db: AsyncS
             "company": "Quillfeather Labs",
             "title": "Platform Engineer",
             "closed": False,
+            "hosted_app_id": str(ids["asked"]),
         },
         str(ids["broke"]): {
             "apply_url": "https://jobs.lever.co/brindle/2",
             "company": "Brindle Works",
             "title": "Data Engineer",
             "closed": True,
+            "hosted_app_id": str(ids["broke"]),
         },
     }
     text = json.dumps(out).lower()

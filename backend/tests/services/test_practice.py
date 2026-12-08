@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.db.models import Application, Event, Job, JobSourceRecord
@@ -750,3 +750,116 @@ async def test_workday_cap_frees_up_an_hour_later(db: AsyncSession) -> None:
     picked = await practice.pick(db, 3, now=NOW)
 
     assert len(picked.picks) == 1
+
+
+def seed_entry(url: str, company: str = "Seedco", **extra: object) -> practice.SeedEntry:
+    return practice.SeedEntry.model_validate(
+        {"apply_url": url, "company": company, "title": "Business Analyst", **extra}
+    )
+
+
+async def test_seed_writes_fillable_jobs_and_skips_closed_ones(db: AsyncSession) -> None:
+    hosted = uuid.uuid4()
+    entries = [
+        seed_entry("https://boards.greenhouse.io/seedco/jobs/123", hosted_app_id=str(hosted)),
+        seed_entry("https://careers.example.com/apply/9", company="Example Corp"),
+        seed_entry("https://jobs.lever.co/gone/1", company="Gone Inc", closed=True),
+    ]
+
+    got = await practice.seed(db, entries)
+
+    assert (got.seeded, got.existing, got.merged, got.closed, got.unfillable) == (2, 0, 0, 1, [])
+    jobs = {j.apply_url: j for j in await db.scalars(select(Job))}
+    assert set(jobs) == {
+        "https://boards.greenhouse.io/seedco/jobs/123",
+        "https://careers.example.com/apply/9",
+    }
+    assert jobs["https://boards.greenhouse.io/seedco/jobs/123"].ats_provider is (
+        AtsProvider.GREENHOUSE
+    )
+    assert jobs["https://careers.example.com/apply/9"].ats_provider is None
+    raws = [r.raw for r in await db.scalars(select(JobSourceRecord))]
+    assert {"hosted_app_id": str(hosted), "via": "practice_seed"} in raws
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.linkedin.com/jobs/view/1",
+        "https://ca.indeed.com/viewjob?jk=abc",
+        "HTTP://WWW.LINKEDIN.COM/jobs/view/1",
+        "https://lnkd.in/abc123",
+        "https://app.joinhandshake.com/jobs/1",
+        "https://hiring.cafe/viewjob/abc",
+        "https://mail.google.com/mail/u/0/#inbox/abc",
+        "mailto:jobs@example.com",
+        "https://www.adzuna.com/land/ad/123",
+        "https://linkedin.com\\@careers.example.com/",
+        "https://www.linked%69n.com/jobs/view/1",
+        "https://user@careers.example.com/apply/1",
+        "https://www.linkedín.com/jobs/view/1",
+    ],
+)
+async def test_seed_never_writes_a_link_teky_must_not_open(db: AsyncSession, url: str) -> None:
+    got = await practice.seed(db, [seed_entry(url)])
+
+    assert (got.seeded, len(got.unfillable)) == (0, 1)
+    assert await db.scalar(select(func.count()).select_from(Job)) == 0
+
+
+async def test_seed_keeps_same_titled_jobs_in_different_places_apart(db: AsyncSession) -> None:
+    got = await practice.seed(
+        db,
+        [
+            seed_entry("https://careers.example.com/job/R1", location="Austin, TX"),
+            seed_entry("https://careers.example.com/job/R2", location="Denver, CO"),
+        ],
+    )
+
+    assert got.seeded == 2
+    assert await db.scalar(select(func.count()).select_from(Job)) == 2
+
+
+async def test_seed_reports_a_link_merged_into_another_job(db: AsyncSession) -> None:
+    got = await practice.seed(
+        db,
+        [
+            seed_entry("https://careers.example.com/job/R1", location="Austin, TX"),
+            seed_entry("https://careers.example.com/job/R2", location="Austin, TX"),
+        ],
+    )
+
+    assert (got.seeded, got.existing, got.merged) == (1, 0, 1)
+
+
+async def test_seed_puts_quinns_jobs_in_the_quinn_pool(db: AsyncSession) -> None:
+    await practice.seed(db, [seed_entry("https://jobs.lever.co/seedco/1")], persona="quinn")
+    await practice.seed(db, [seed_entry("https://jobs.lever.co/seedco/2")], persona="sam")
+
+    pools = {r.url: r.raw.get("practice_pool") for r in await db.scalars(select(JobSourceRecord))}
+    assert pools == {
+        "https://jobs.lever.co/seedco/1": "quinn",
+        "https://jobs.lever.co/seedco/2": None,
+    }
+
+
+async def test_seed_twice_creates_no_duplicate_jobs(db: AsyncSession) -> None:
+    entries = [
+        seed_entry("https://boards.greenhouse.io/seedco/jobs/123"),
+        seed_entry("https://careers.example.com/apply/9", company="Example Corp"),
+    ]
+    await practice.seed(db, entries)
+
+    again = await practice.seed(db, entries)
+
+    assert (again.seeded, again.existing) == (0, 2)
+    assert await db.scalar(select(func.count()).select_from(Job)) == 2
+    assert await db.scalar(select(func.count()).select_from(JobSourceRecord)) == 2
+
+
+async def test_seeded_job_is_picked_on_an_empty_database(db: AsyncSession) -> None:
+    await practice.seed(db, [seed_entry("https://jobs.ashbyhq.com/seedco/abc-123")])
+
+    picked = await practice.pick(db, 1, now=NOW, uploaded_pdf=True)
+
+    assert [(p.company, p.host) for p in picked.picks] == [("Seedco", "jobs.ashbyhq.com")]
