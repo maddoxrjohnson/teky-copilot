@@ -37,7 +37,7 @@ ACTIONS = (
 KEYS = {
     "ts", "action", "item", "land", "land_pid", "main_run_id", "recheck_ids", "metric_before",
     "metric_after", "tokens", "agents", "sha", "tier", "outcome", "why", "land_log", "land_exit",
-    "pick", "targets",
+    "pick", "targets", "persona",
 }  # fmt: skip
 # Seconds a just-started land.sh gets to fail on its own checks (dirty tree, not on a branch).
 GRACE_S = float(os.environ.get("TEKY_LANE_GRACE_S") or 3)
@@ -70,6 +70,9 @@ def entry_of(lane: str, text: str) -> dict[str, Any]:
         raise Refused(f"unknown keys: {', '.join(unknown)}")
     if entry["action"] == "fix-main" and entry.get("main_run_id") in (None, ""):
         raise Refused("a fix-main line needs main_run_id (the inputs' run_id)")
+    # Maddox's harness is the default and never written.
+    if "persona" in entry and entry["persona"] != "quinn":
+        raise Refused('persona must be "quinn" (leave it out for Maddox)')
     ids = entry.get("recheck_ids")
     if ids is not None and not (
         isinstance(ids, list) and all(isinstance(i, str) and APP_ID.fullmatch(i) for i in ids)

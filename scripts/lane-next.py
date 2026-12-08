@@ -21,11 +21,14 @@ Stdlib only, like land-status.py. Prints one JSON object {lane, action, why, inp
   idle          nothing to do
 
 usage: scripts/lane-next.py [--status FILE] [--lanes DIR] [--prs FILE] [--now ISO]
+                           [--persona quinn]
   --status FILE   scripts/land-status.sh --json output (default: run it)
   --lanes DIR     the lane ledgers (default: .notes/lanes)
   --prs FILE      the open Dependabot PRs as gh pr list --json prints them, - for stdin (default:
                   ask gh; when that fails there are none)
   --now ISO       the time to decide at (default: now), for tests
+  --persona quinn  lane A's new work, other than [direct] items, is on Quinn's practice harness
+                  (persona "quinn" in its inputs)
 
 A lane's ledger is DIR/<lane>.jsonl, one JSON object per cycle that ran, oldest first (wait and
 idle run nothing and get no line):
@@ -43,6 +46,8 @@ idle run nothing and get no line):
   targets        S and C: the numbers a recheck reads, [{"metric", "before", "sha", ...}], an S
                  one with "not_before" (ISO UTC), the earliest its recheck may run
   pick           true on a self-picked new cycle's line
+  persona        "quinn" when the cycle worked Quinn's practice harness (none: Maddox's); each
+                 persona's landed changes are rechecked on its own harness
   outcome        how the cycle ended ("needs_ratings", "nothing_fixable", "no_item", "decision"
                  after a self-pick back the lane's next self-pick off for BACKOFF)
   metric_before, metric_after   the lane metric around the change (a recheck fills them)
@@ -254,8 +259,22 @@ def last_cycle_ts(ledger: list[Entry]) -> str:
     return max((str(line.get("ts") or "") for line in ledger), default="")
 
 
-def pending_recheck(ledger: list[Entry]) -> list[Entry] | None:
+def persona_of(lines: list[Entry]) -> list[str | None]:
+    found, last_new = [], None
+    for line in lines:
+        if line.get("action") == "new":
+            last_new = line.get("persona")
+        # A reland or fix-failure lands the new work before it, so it is that work's harness's.
+        if "persona" not in line and line.get("action") in ("reland", "fix-failure"):
+            found.append(last_new)
+        else:
+            found.append(line.get("persona"))
+    return found
+
+
+def pending_recheck(ledger: list[Entry], persona: str | None = None) -> list[Entry] | None:
     lines = since_resume(ledger)
+    lines = [line for line, p in zip(lines, persona_of(lines), strict=True) if p == persona]
     started = [i for i, line in enumerate(lines) if line.get("land") == "started"]
     if not started:
         return None
@@ -337,6 +356,7 @@ class Lanes:
     not_landed: dict[str, Entry]
     prs: list[Entry]
     now: datetime = field(default_factory=lambda: datetime.now(UTC))
+    persona: str | None = None
 
     @property
     def open(self) -> list[str]:
@@ -524,7 +544,9 @@ def recheck(c: Lanes) -> Entry | None:
             # S and C measure only through numbers recorded at land time; a change without any
             # has nothing a recheck could read.
             continue
-        lines = pending_recheck(c.ledger[lane])
+        for persona in (None, "quinn"):
+            if (lines := pending_recheck(c.ledger[lane], persona)) is not None:
+                break
         if lines is None:
             continue
         ids: list[str] = []
@@ -532,7 +554,8 @@ def recheck(c: Lanes) -> Entry | None:
             ids += [i for i in line.get("recheck_ids") or [] if i not in ids]
         cmd = None
         if ids:
-            cmd = "scripts/practice.sh --remote run --n 0 " + " ".join(
+            harness = "--remote --persona quinn" if persona else "--remote"
+            cmd = f"scripts/practice.sh {harness} run --n 0 " + " ".join(
                 f"--recheck {i}" for i in ids
             )
         # The stops the landed new work went after: the lane's metric is how many of them are gone.
@@ -552,6 +575,7 @@ def recheck(c: Lanes) -> Entry | None:
             command=cmd,
             targets=targets,
             shas=shas,
+            **({"persona": persona} if persona else {}),
         )
     return None
 
@@ -673,7 +697,9 @@ def new_work(c: Lanes) -> Entry | None:
         if items and lane == "access" and items[0].startswith(DIRECT):
             decision = out(lane, "new", "round-robin: its turn", item=items[0], direct=True)
         elif items or lane not in SELF_PICK:
-            decision = out(lane, "new", "round-robin: its turn", item=items[0] if items else None)
+            extra = {"persona": c.persona} if lane == "access" and c.persona else {}
+            item = items[0] if items else None
+            decision = out(lane, "new", "round-robin: its turn", item=item, **extra)
         else:
             before = [line["item"] for line in self_picks(c.ledger[lane]) if line.get("item")]
             why = "round-robin: its turn, self-pick"
@@ -734,6 +760,8 @@ def decide(
     queues: dict[str, list[str]],
     prs: Any = None,
     now: datetime | None = None,
+    *,
+    persona: str | None = None,
 ) -> Entry:
     def by_lane(section: str) -> dict[str, Entry]:
         found: dict[str, Entry] = {}
@@ -757,7 +785,9 @@ def decide(
         for lane in set(sections[name]) & set(sections["running"]):
             del sections[name][lane]
     held = {lane for lane in lanes if paused(ledger[lane])}
-    c = Lanes(status, lanes, ledger, queues, held, **sections, prs=dependabot_prs(prs))
+    c = Lanes(
+        status, lanes, ledger, queues, held, **sections, prs=dependabot_prs(prs), persona=persona
+    )
     if now is not None:
         c.now = now
     for rule in RULES:
@@ -808,6 +838,7 @@ def load_prs(path: str | None) -> Any:
 
 def main(argv: list[str]) -> int:
     status_path, lanes_dir, prs_path, now = None, HERE.parent / ".notes" / "lanes", None, None
+    persona = None
     args = iter(argv)
     for arg in args:
         if arg == "--status":
@@ -818,10 +849,12 @@ def main(argv: list[str]) -> int:
             prs_path = next(args, None)
         elif arg == "--now" and (now := parse_ts(next(args, ""))):
             continue
+        elif arg == "--persona" and next(args, None) == "quinn":
+            persona = "quinn"
         else:
             print(
                 "usage: scripts/lane-next.py [--status FILE] [--lanes DIR] [--prs FILE] "
-                "[--now ISO]",
+                "[--now ISO] [--persona quinn]",
                 file=sys.stderr,
             )
             return 2
@@ -835,7 +868,8 @@ def main(argv: list[str]) -> int:
         p.name.removesuffix("-queue.md"): queue_items(p)
         for p in sorted(lanes_dir.glob("*-queue.md"))
     }
-    print(json.dumps(decide(status, ledgers, queues, load_prs(prs_path), now), indent=1))
+    decision = decide(status, ledgers, queues, load_prs(prs_path), now, persona=persona)
+    print(json.dumps(decision, indent=1))
     return 0
 
 

@@ -508,6 +508,8 @@ lanes=$tmp/lanes
 mkdir -p "$lanes"
 status_base='{"ok": true, "failures": [], "resolved": [], "interrupted": [], "running": [], "not_landed": [],
   "main": {"state": "green", "failing_tests": []}, "flaky": []}'
+# persona=quinn routes ...: lane-next as run for Quinn's practice harness.
+persona=
 # The open Dependabot PRs lane-next sees instead of asking gh; prs_file="" makes it ask (the stub).
 prs_file=$tmp/prs.json
 echo '[]' >"$prs_file"
@@ -527,7 +529,7 @@ json.dump(out, open(sys.argv[1], "w"))
 routes() {
   python3 -c 'import json, sys; b = json.loads(sys.argv[1]); b.update(json.loads(sys.argv[2])); print(json.dumps(b))' \
     "$status_base" "$1" >"$tmp/status.json"
-  "$src/scripts/lane-next.py" --status "$tmp/status.json" --lanes "$lanes" ${prs_file:+--prs "$prs_file"} --now "$now" \
+  "$src/scripts/lane-next.py" --status "$tmp/status.json" --lanes "$lanes" ${prs_file:+--prs "$prs_file"} ${persona:+--persona "$persona"} --now "$now" \
     >"$tmp/out" 2>"$tmp/route.err" || fail "lane-next exited $?: $(cat "$tmp/route.err")"
   python3 -c '
 import json, sys
@@ -628,6 +630,25 @@ routes '{}' access new 'assert i == {"item": "[direct] Show the stop reason on t
 ledger access '{"ts": "1", "action": "new", "item": "[direct] Show the stop reason on the card", "land": null}'
 routes '{}' access new 'assert i == {"item": "workday | x | y"}, i'
 reset_lanes
+
+echo "lane-next: --persona quinn puts Quinn's harness on lane A's own pick and plain items, not on a [direct] item"
+persona=quinn routes '{}' access new 'assert i == {"item": None, "persona": "quinn"}, i'
+routes '{}' access new 'assert "persona" not in i, i'
+printf -- '- [direct] Show the stop reason on the card\n- workday | x | y\n' >"$lanes/access-queue.md"
+persona=quinn routes '{}' access new 'assert i == {"item": "[direct] Show the stop reason on the card", "direct": True}, i'
+ledger access '{"ts": "1", "action": "new", "item": "[direct] Show the stop reason on the card", "land": null}'
+persona=quinn routes '{}' access new 'assert i == {"item": "workday | x | y", "persona": "quinn"}, i'
+reset_lanes
+echo "lane-next: --persona quinn leaves other lanes' new work alone"
+ledger access '{"ts": "2026-11-21T01:00:00Z", "action": "new", "land": null}'
+printf -- '- Greenhouse boards\n' >"$lanes/sources-queue.md"
+persona=quinn routes '{}' sources new 'assert i == {"item": "Greenhouse boards"}, i'
+reset_lanes
+echo "lane-next: a --persona other than quinn is refused"
+rc=0
+"$src/scripts/lane-next.py" --status "$tmp/status.json" --lanes "$lanes" --prs "$prs_file" --persona maddox 2>"$tmp/err" >/dev/null || rc=$?
+[[ $rc == 2 ]] || fail "--persona maddox exited $rc, not 2"
+grep -q -- "--persona quinn" "$tmp/err" || fail "usage doesn't name --persona"
 
 echo "lane-next: only the three lanes and lanes with a ledger are the loop's"
 routes '{"not_landed": [{"branch": "lane/fix-workday", "worktree": "/wt/f", "ahead": 1, "subjects": ["wip"]}]}' access new
@@ -738,6 +759,33 @@ routes '{}' access recheck 'assert i["recheck_ids"] == ["a1", "a2"] and i["comma
 routes '{"running": [{"branch": "lane/access", "sha": "s"}]}' access wait
 ledger access '{"ts": "1", "action": "new", "land": "started", "recheck_ids": ["a1"]}' '{"ts": "2", "action": "recheck", "land": null}'
 routes '{}' access new
+echo "lane-next: Quinn's landed change is rechecked on his harness; Maddox's recheck doesn't settle it"
+quinn_new='{"ts": "1", "action": "new", "item": "workday | a | b", "land": "started", "recheck_ids": ["a1"], "persona": "quinn"}'
+ledger access "$quinn_new"
+routes '{}' access recheck 'assert i["persona"] == "quinn" and i["recheck_ids"] == ["a1"] and i["command"] == "scripts/practice.sh --remote --persona quinn run --n 0 --recheck a1" and i["targets"] == [{"item": "workday | a | b", "recheck_ids": ["a1"]}], i'
+ledger access "$quinn_new" '{"ts": "2", "action": "recheck", "land": null}'
+routes '{}' access recheck 'assert i["persona"] == "quinn" and i["recheck_ids"] == ["a1"], i'
+echo "lane-next: Quinn's recheck settles his, and Maddox's pending one still comes out, first"
+maddox_new='{"ts": "0", "action": "new", "item": "workday | c | d", "land": "started", "recheck_ids": ["a2"]}'
+ledger access "$maddox_new" "$quinn_new"
+routes '{}' access recheck 'assert "persona" not in i and i["recheck_ids"] == ["a2"], i'
+ledger access "$maddox_new" "$quinn_new" '{"ts": "2", "action": "recheck", "land": null, "persona": "quinn"}'
+routes '{}' access recheck 'assert "persona" not in i and i["recheck_ids"] == ["a2"] and i["command"] == "scripts/practice.sh --remote run --n 0 --recheck a2", i'
+ledger access "$maddox_new" "$quinn_new" '{"ts": "2", "action": "recheck", "land": null, "persona": "quinn"}' '{"ts": "3", "action": "recheck", "land": null}'
+routes '{}' access new
+echo "lane-next: a reland or fix-failure after Quinn's new work lands it for his recheck"
+ledger access '{"ts": "1", "action": "new", "item": "workday | a | b", "land": null, "sha": "m1", "recheck_ids": ["a1"], "persona": "quinn"}' \
+  '{"ts": "2", "action": "reland", "item": "k", "land": "started", "sha": "m1"}'
+routes '{}' access recheck 'assert i["persona"] == "quinn" and i["command"] == "scripts/practice.sh --remote --persona quinn run --n 0 --recheck a1" and i["shas"] == ["m1", "m1"], i'
+ledger access '{"ts": "1", "action": "new", "item": "workday | a | b", "land": "started", "sha": "m1", "recheck_ids": ["a1"], "persona": "quinn"}' \
+  '{"ts": "2", "action": "fix-failure", "item": "tests:x", "land": "started", "sha": "f1"}'
+routes '{}' access recheck 'assert i["persona"] == "quinn" and i["shas"] == ["m1", "f1"], i'
+ledger access '{"ts": "1", "action": "new", "item": "workday | a | b", "land": "started", "sha": "m1", "recheck_ids": ["a1"], "persona": "quinn"}' \
+  '{"ts": "2", "action": "fix-failure", "item": "tests:x", "land": "started", "sha": "f1"}' '{"ts": "3", "action": "recheck", "land": null, "persona": "quinn"}'
+routes '{}' access new
+echo "lane-next: Quinn's recheck with no apps to rerun has no command"
+ledger access '{"ts": "1", "action": "new", "item": "workday | a | b", "land": "started", "sha": "m1", "persona": "quinn"}'
+routes '{}' access recheck 'assert i["persona"] == "quinn" and i["command"] is None and i["recheck_ids"] == [], i'
 echo "lane-next: a recheck names the stops the landed new work went after"
 ledger access '{"ts": "1", "action": "new", "item": "workday | a | b", "land": "started", "recheck_ids": ["a1"]}' \
   '{"ts": "2", "action": "new", "item": "workday | c | d", "land": null, "recheck_ids": ["a3"]}' \
@@ -948,7 +996,12 @@ ll append access '{"action": "fix-main", "item": "main:t"}' 2>"$tmp/err" && fail
 grep -q main_run_id "$tmp/err" || fail "fix-main message"
 ll append access '{"action": "new", "recheck_ids": "a1"}' 2>/dev/null && fail "recheck_ids not a list"
 ll append access '{"action": "new", "recheck_ids": ["a1; rm -rf x"]}' 2>/dev/null && fail "recheck id that isn't a UUID"
+ll append access '{"action": "new", "persona": "maddox"}' 2>"$tmp/err" && fail "persona maddox taken"
+grep -q persona "$tmp/err" || fail "persona message"
+ll append access '{"action": "new", "persona": 1}' 2>/dev/null && fail "persona 1 taken"
 ll append access '{"action": "fix-main", "item": "main:t", "main_run_id": 77, "land": null}' || fail "a fix-main line that didn't land"
+sed -i '$d' "$lanes/access.jsonl"
+ll append access '{"action": "new", "persona": "quinn", "land": null}' || fail "persona quinn refused"
 sed -i '$d' "$lanes/access.jsonl"
 ll append ../x '{"action": "new"}' 2>/dev/null && fail "lane name with a slash"
 ll append access '[1]' 2>/dev/null && fail "not an object"
