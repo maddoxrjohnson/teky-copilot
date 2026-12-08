@@ -18,6 +18,7 @@ class JobSummary(ORMModel):
     title: str
     company_id: uuid.UUID
     company_name: str = Field(validation_alias=AliasPath("company", "name"))
+    location: str | None
     apply_url: str
     fit_score: float | None
 

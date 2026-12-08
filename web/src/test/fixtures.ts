@@ -146,6 +146,7 @@ export function makeApplication(overrides: Partial<Application> = {}): Applicati
       title: "Software Engineer",
       company_id: COMPANY_ID,
       company_name: "Acme",
+      location: "Remote",
       apply_url: "https://example.com/jobs/1",
       fit_score: 0.8,
     },

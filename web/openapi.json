@@ -10210,6 +10210,17 @@
             "type": "string",
             "title": "Company Name"
           },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
           "apply_url": {
             "type": "string",
             "title": "Apply Url"
@@ -10227,7 +10238,15 @@
           }
         },
         "type": "object",
-        "required": ["id", "title", "company_id", "company_name", "apply_url", "fit_score"],
+        "required": [
+          "id",
+          "title",
+          "company_id",
+          "company_name",
+          "location",
+          "apply_url",
+          "fit_score"
+        ],
         "title": "JobSummary"
       },
       "Kpis": {

@@ -112,6 +112,7 @@ export function ApplicationsBrowser() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Job</TableHead>
+                  <TableHead className="hidden sm:table-cell">Location</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="hidden sm:table-cell">Channel</TableHead>
                   <TableHead className="hidden md:table-cell">Updated</TableHead>
@@ -121,14 +122,14 @@ export function ApplicationsBrowser() {
                 {applications.isPending ? (
                   [0, 1, 2].map((i) => (
                     <TableRow key={i}>
-                      <TableCell colSpan={4}>
+                      <TableCell colSpan={5}>
                         <Skeleton className="h-5 w-full" />
                       </TableCell>
                     </TableRow>
                   ))
                 ) : applications.data.items.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={4} className="text-muted-foreground py-10 text-center">
+                    <TableCell colSpan={5} className="text-muted-foreground py-10 text-center">
                       {practice
                         ? `No ${status ? `${humanize(status)} ` : ""}practice runs.`
                         : status
@@ -172,6 +173,12 @@ function ApplicationRow({ application }: { application: Application }) {
           {job.title}
         </Link>
         <span className="text-muted-foreground block truncate text-xs">{job.company_name}</span>
+      </TableCell>
+      <TableCell
+        className="hidden max-w-48 truncate sm:table-cell"
+        title={job.location ?? undefined}
+      >
+        {job.location ?? <span className="text-muted-foreground">—</span>}
       </TableCell>
       <TableCell>
         <ApplicationStatusBadge status={application.status} />

@@ -61,6 +61,24 @@ describe("ApplicationsBrowser", () => {
     expect(screen.getByRole("cell", { name: "Copilot" })).toBeInTheDocument();
   });
 
+  it("shows where each job is, or a dash when the job names no place", async () => {
+    const somewhere = makeApplication();
+    const nowhere = makeApplication();
+    server.use(
+      mockApi.get("/api/applications", () =>
+        page([
+          { ...somewhere, job: { ...somewhere.job, location: "Madison, WI" } },
+          { ...nowhere, job: { ...nowhere.job, location: null } },
+        ]),
+      ),
+    );
+    renderWithProviders(<ApplicationsBrowser />);
+
+    expect(await screen.findByRole("cell", { name: "Madison, WI" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Location" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "—" })).toBeInTheDocument();
+  });
+
   it("filters by status through the URL and goes back to page 1", async () => {
     memoryRouter.reset("/applications?page=2");
     const applications = serveApplications(30);

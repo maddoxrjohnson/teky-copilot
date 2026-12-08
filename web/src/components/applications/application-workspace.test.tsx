@@ -41,6 +41,7 @@ function seed(overrides: Partial<Application> = {}, { tailored = true } = {}) {
       title: job.title,
       company_id: job.company.id,
       company_name: job.company.name,
+      location: job.location,
       apply_url: job.apply_url,
       fit_score: job.fit_score,
     },

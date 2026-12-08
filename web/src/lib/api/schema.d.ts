@@ -2999,6 +2999,8 @@ export interface components {
       company_id: string;
       /** Company Name */
       company_name: string;
+      /** Location */
+      location: string | null;
       /** Apply Url */
       apply_url: string;
       /** Fit Score */
