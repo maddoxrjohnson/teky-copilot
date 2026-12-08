@@ -7,7 +7,8 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: scripts/harness-setup.sh [--dump FILE [--replace] [--pdfs DIR]] [--original FILE]   (on WSL)
+usage: scripts/harness-setup.sh [--dump FILE [--replace] [--pdfs DIR]] [--original FILE | --from-hosted]   (on WSL)
+       scripts/harness-setup.sh --persona quinn --from-hosted   (on WSL)
        scripts/harness-setup.sh --secret                    (on WSL, in your own terminal)
 
 The first form sends this machine's API keys, TEKY_SECRET_KEY (the dump's ATS passwords are
@@ -17,23 +18,91 @@ token, extension pairings and outreach drafts; --replace drops a teky_practice t
 The dump's tailored resume PDFs go along from DIR (default: this machine's var/artifacts/resumes)
 and their paths are pointed at the VM's copies. --original is the resume PDF he uploaded (default
 resume/original.pdf next to the master resume); without it every as-is application stops on upload.
+--from-hosted takes the profile, preferences and resumes from his hosted Teky instead.
 --secret asks for the harness Access token's secret, stores it in the VM's .env, and checks it
 against the hosted Teky.
+
+--persona quinn sets up a second checkout, ~/teky-practice-quinn on a new empty teky_practice_quinn,
+with Quinn's files from his hosted Teky (refused until he has onboarded). It never syncs with a
+hosted Teky and reads no jobs of its own; its ATS accounts log in as Maddox's hosted email with
++quinn added, so practice runs never touch Maddox's real accounts or mail Quinn.
 
   TEKY_HARNESS_SSH         the Mac (default host alias teky-harness, from ~/.ssh/config)
   TEKY_HARNESS_REMOTE_URL  the hosted Teky to sync with (needed on the first setup)
   TEKY_HARNESS_CLIENT_ID   the harness Access token's id (needed on the first setup)
+  TEKY_DEPLOY_SSH          the hosted Tekys' server (default PROMOTE_SSH in deploy/.env.promote)
 EOF
 }
 
 self=$(realpath "$0")
 checkout=teky-practice
 db=teky_practice
+persona=maddox
 pg=teky-ci-postgres
 # What the harness needs from this machine's .env; never the Gmail client or anything else.
 send_keys='TEKY_SECRET_KEY|TEKY_ANTHROPIC_API_KEY|TEKY_ADZUNA_APP_ID|TEKY_ADZUNA_APP_KEY|TEKY_BRAVE_API_KEY|TEKY_RESUME_TEMPLATE|TEKY_APPLY_DEADLINE'
 
 # ---- On WSL: stage what the VM needs and run this script there. ----
+
+# The server both hosted Tekys run on, found as scripts/hosted-stops.sh finds it.
+deploy_host() {
+  local config=${TEKY_PROMOTE_CONFIG:-deploy/.env.promote} host=${TEKY_DEPLOY_SSH:-} line
+  if [[ -z $host && -f "$config" ]]; then
+    # Read, never sourced: a line in the file must not run.
+    while IFS= read -r line || [[ -n $line ]]; do
+      if [[ $line =~ ^[[:space:]]*(export[[:space:]]+)?PROMOTE_SSH=(.*)$ ]]; then
+        host=${BASH_REMATCH[2]}
+        host=${host%"${host##*[![:space:]]}"}
+        host=${host//[\'\"]/}
+      fi
+    done <"$config"
+  fi
+  if [[ -z $host ]] || ! [[ $host =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ || $host =~ ^[A-Za-z0-9._-]+$ ]] || [[ $host == -* ]]; then
+    echo "harness-setup: set PROMOTE_SSH in $config or TEKY_DEPLOY_SSH to reach the hosted Tekys" >&2
+    exit 2
+  fi
+  echo "$host"
+}
+
+# Runs a fixed command in a hosted Teky's api container: hosted quinn|maddox COMMAND.
+hosted() {
+  local dir=teky project=teky-prod
+  [[ $1 == quinn ]] || { dir=teky-maddox; project=teky-maddox; }
+  local host
+  host=$(deploy_host) || return 2
+  ssh -o BatchMode=yes -o ConnectTimeout=15 -- "$host" \
+    "cd ~/$dir && timeout 120 docker compose -p $project --env-file deploy/.env -f compose.prod.yaml exec -T api $2" </dev/null
+}
+
+# Streams a persona's profile, preferences and resumes from its hosted Teky into $2.
+stage_hosted() {
+  local persona=$1 to=$2 status=0
+  # Exits 3 when he hasn't onboarded: all three files are needed for any application.
+  local pick='cd /data && for f in profile.yaml preferences.yaml resume/master.yaml; do [ -f "$f" ] || exit 3; done; set -- profile.yaml preferences.yaml resume/master.yaml; [ ! -f resume/original.pdf ] || set -- "$@" resume/original.pdf; tar -c "$@"'
+  mkdir -p "$to"
+  hosted "$persona" "sh -c '$pick'" >"$to.tar" || status=$?
+  if ((status == 3)); then
+    echo "harness-setup: $persona's hosted Teky has no profile, preferences or master resume yet; he has to onboard first" >&2
+    exit 2
+  fi
+  ((status == 0)) || { echo "harness-setup: couldn't read $persona's files from his hosted Teky (exit $status)" >&2; exit 2; }
+  tar -x -C "$to" -f "$to.tar"
+  rm -f "$to.tar"
+  [[ -f $to/resume/original.pdf ]] ||
+    echo "harness-setup: $persona's hosted Teky has no resume/original.pdf; as-is applications will stop at the resume upload" >&2
+}
+
+# Maddox's hosted email with +quinn before the @, so the address is never written into the repo.
+quinn_login_email() {
+  local email
+  email=$(hosted maddox "sed -n 's/^email:[[:space:]]*//p' /data/profile.yaml") ||
+    { echo "harness-setup: couldn't read Maddox's hosted profile" >&2; exit 2; }
+  email=$(head -1 <<<"$email" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')
+  [[ -n $email ]] || { echo "harness-setup: no email in Maddox's hosted profile" >&2; exit 2; }
+  [[ $email != *+* ]] || { echo "harness-setup: the email in Maddox's hosted profile already has a +" >&2; exit 2; }
+  [[ $email =~ ^[^@[:space:]]+@[^@[:space:]]+$ ]] || { echo "harness-setup: the email in Maddox's hosted profile doesn't look like one" >&2; exit 2; }
+  echo "${email%@*}+quinn@${email#*@}"
+}
 
 send() {
   local stage=$1
@@ -46,9 +115,11 @@ send() {
 }
 
 from_wsl() {
-  local dump="" replace=0 secret=0 pdfs="" original=""
+  local dump="" replace=0 secret=0 pdfs="" original="" from_hosted=0
   while (($#)); do
     case "$1" in
+      --persona) [[ ${2:-} == quinn || ${2:-} == maddox ]] || { usage >&2; exit 2; }; persona=$2; shift 2 ;;
+      --from-hosted) from_hosted=1; shift ;;
       --dump) [[ -f ${2:-} ]] || { echo "harness-setup: no dump at '${2:-}'" >&2; exit 2; }; dump=$(realpath "$2"); shift 2 ;;
       --replace) replace=1; shift ;;
       --pdfs) [[ -d ${2:-} ]] || { echo "harness-setup: no folder at '${2:-}'" >&2; exit 2; }; pdfs=$(realpath "$2"); shift 2 ;;
@@ -58,6 +129,18 @@ from_wsl() {
       *) usage >&2; exit 2 ;;
     esac
   done
+  if [[ $persona == quinn ]] && ! ((from_hosted)); then
+    echo "harness-setup: Quinn's files come only from his hosted Teky; add --from-hosted" >&2
+    exit 2
+  fi
+  if [[ $persona == quinn ]] && [[ -n $dump$pdfs || $secret == 1 ]]; then
+    echo "harness-setup: Quinn's harness starts empty and never syncs; no --dump, --pdfs or --secret" >&2
+    exit 2
+  fi
+  if ((from_hosted)) && [[ -n $original ]]; then
+    echo "harness-setup: --from-hosted takes the original resume from the hosted Teky; drop --original" >&2
+    exit 2
+  fi
   cd "$(dirname "$self")/.."
   stage=$(mktemp -d)
   trap 'rm -rf "$stage"' EXIT
@@ -75,29 +158,42 @@ from_wsl() {
     return
   fi
 
-  grep -E "^($send_keys)=" .env >"$stage/env" || true
-  local key
-  for key in TEKY_HARNESS_REMOTE_URL TEKY_HARNESS_CLIENT_ID; do
-    [[ -z ${!key:-} ]] || printf '%s=%s\n' "$key" "${!key}" >>"$stage/env"
-  done
-  # Same paths and defaults as config.py; each lands at the same place in the VM's checkout.
-  local name path
-  for name in PROFILE_PATH:profile.yaml PREFERENCES_PATH:preferences.yaml RESUME_PATH:resume/master.yaml; do
-    path=$(sed -n "s/^TEKY_${name%%:*}=//p" .env | tail -1)
-    path=${path:-${name#*:}}
-    [[ -f $path ]] || { echo "harness-setup: no $path" >&2; exit 2; }
-    [[ $path != /* && $path != *..* ]] || { echo "harness-setup: $path is outside the repo" >&2; exit 2; }
-    mkdir -p "$stage/files/$(dirname "$path")"
-    cp "$path" "$stage/files/$path"
-  done
-  # The VM keeps it where config.py's original_pdf looks: beside the master resume.
-  local resume_dir
-  resume_dir=$(dirname "$path")
-  original=${original:-$resume_dir/original.pdf}
-  if [[ -f $original ]]; then
-    cp "$original" "$stage/files/$resume_dir/original.pdf"
+  local keys=$send_keys key login
+  # Maddox's own choices stay his; Quinn's checkout runs on the defaults.
+  [[ $persona != quinn ]] || keys=$(tr '|' '\n' <<<"$send_keys" | grep -vxE 'TEKY_RESUME_TEMPLATE|TEKY_APPLY_DEADLINE' | paste -sd'|')
+  grep -E "^($keys)=" .env >"$stage/env" || true
+  if [[ $persona == quinn ]]; then
+    login=$(quinn_login_email)
+    # Quinn's checkout never syncs, so it gets no hosted Teky to sync with.
+    printf 'TEKY_ATS_ACCOUNT_EMAIL=%s\n' "$login" >"$stage/persona.env"
+    echo "--persona quinn" >>"$stage/args"
   else
-    echo "harness-setup: no $original; as-is applications will stop at the resume upload" >&2
+    for key in TEKY_HARNESS_REMOTE_URL TEKY_HARNESS_CLIENT_ID; do
+      [[ -z ${!key:-} ]] || printf '%s=%s\n' "$key" "${!key}" >>"$stage/env"
+    done
+  fi
+  if ((from_hosted)); then
+    stage_hosted "$persona" "$stage/files"
+  else
+    # Same paths and defaults as config.py; each lands at the same place in the VM's checkout.
+    local name path
+    for name in PROFILE_PATH:profile.yaml PREFERENCES_PATH:preferences.yaml RESUME_PATH:resume/master.yaml; do
+      path=$(sed -n "s/^TEKY_${name%%:*}=//p" .env | tail -1)
+      path=${path:-${name#*:}}
+      [[ -f $path ]] || { echo "harness-setup: no $path" >&2; exit 2; }
+      [[ $path != /* && $path != *..* ]] || { echo "harness-setup: $path is outside the repo" >&2; exit 2; }
+      mkdir -p "$stage/files/$(dirname "$path")"
+      cp "$path" "$stage/files/$path"
+    done
+    # The VM keeps it where config.py's original_pdf looks: beside the master resume.
+    local resume_dir
+    resume_dir=$(dirname "$path")
+    original=${original:-$resume_dir/original.pdf}
+    if [[ -f $original ]]; then
+      cp "$original" "$stage/files/$resume_dir/original.pdf"
+    else
+      echo "harness-setup: no $original; as-is applications will stop at the resume upload" >&2
+    fi
   fi
   local repo
   repo=$(git remote get-url origin | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')
@@ -182,6 +278,21 @@ check_secret() {
   fi
 }
 
+# What every setup puts back in the VM's .env, whatever was edited by hand. $1: persona.env.
+forced_env() {
+  cat <<EOF
+TEKY_DATABASE_URL=postgresql+asyncpg://teky:teky@localhost:5432/$db
+TEKY_APPLY_DRY_RUN=true
+TEKY_APPLY_HEADLESS=true
+TEKY_GMAIL_READONLY=true
+TEKY_OUTREACH_ENABLED=false
+EOF
+  [[ $persona == quinn ]] || return 0
+  # His answers stay his own: nothing pulls Maddox's answer bank into his checkout.
+  printf 'TEKY_PRACTICE_PERSONA=quinn\nTEKY_HARNESS_PULL_ANSWERS=false\n'
+  grep '^TEKY_ATS_ACCOUNT_EMAIL=' "$1"
+}
+
 # A daily read of new jobs into teky_practice, so the Quinn-type pool doesn't go stale between
 # practice runs. Adzuna's max_days_old=3 means a daily run misses nothing. 10:00 UTC is about
 # 05:00 ET, before the morning digest. System units (passwordless sudo, like the runner's service);
@@ -229,9 +340,17 @@ in_vm() {
       --repo) repo=$2; shift 2 ;;
       --replace) replace=1; shift ;;
       --env-only) env_only=1; shift ;;
+      --persona) persona=$2; shift 2 ;;
       *) echo "harness-setup: unknown $1" >&2; exit 2 ;;
     esac
   done
+  if [[ $persona == quinn ]]; then
+    checkout=teky-practice-quinn
+    db=teky_practice_quinn
+    grep -qE '^TEKY_ATS_ACCOUNT_EMAIL=[^@+[:space:]]+\+quinn@[^@[:space:]]+$' "$dir/persona.env" 2>/dev/null ||
+      { echo "harness-setup: no +quinn login email came along" >&2; exit 2; }
+    [[ ! -e $dir/$db.dump ]] || { echo "harness-setup: Quinn's database never comes from a dump" >&2; exit 2; }
+  fi
   export PATH="$HOME/.local/bin:$PATH"
   umask 077
 
@@ -273,14 +392,7 @@ in_vm() {
   [[ -f .env ]] || touch .env
   chmod 600 .env
   merge_env "$dir/env"
-  # Every setup puts these back, whatever was edited by hand.
-  cat >"$dir/forced" <<EOF
-TEKY_DATABASE_URL=postgresql+asyncpg://teky:teky@localhost:5432/$db
-TEKY_APPLY_DRY_RUN=true
-TEKY_APPLY_HEADLESS=true
-TEKY_GMAIL_READONLY=true
-TEKY_OUTREACH_ENABLED=false
-EOF
+  forced_env "$dir/persona.env" >"$dir/forced"
   merge_env "$dir/forced"
 
   local exists tables=0
@@ -320,17 +432,19 @@ SQL
   fi
   (cd backend && uv run --frozen alembic upgrade head)
 
-  install_ingest_timer
+  # Quinn's checkout works only on the jobs seeded into it.
+  [[ $persona == quinn ]] || install_ingest_timer
 
   echo "harness at ~/$checkout $(git rev-parse --short HEAD), $db $(psql_in -d "$db" -c 'select count(*) from jobs') jobs"
-  local missing
-  missing=$(for k in TEKY_SECRET_KEY TEKY_ANTHROPIC_API_KEY TEKY_HARNESS_REMOTE_URL TEKY_HARNESS_CLIENT_ID TEKY_HARNESS_CLIENT_SECRET; do
+  local missing keys="TEKY_SECRET_KEY TEKY_ANTHROPIC_API_KEY"
+  [[ $persona == quinn ]] || keys+=" TEKY_HARNESS_REMOTE_URL TEKY_HARNESS_CLIENT_ID TEKY_HARNESS_CLIENT_SECRET"
+  missing=$(for k in $keys; do
     grep -qE "^$k=.+" .env || echo "$k"
   done)
   if [[ -n $missing ]]; then
     echo "still unset in .env: $(echo $missing)"
     [[ $missing != *TEKY_HARNESS_CLIENT_SECRET* ]] || echo "  type the secret in with: scripts/harness-setup.sh --secret (on WSL)"
-  else
+  elif [[ $persona != quinn ]]; then
     check_secret || true
   fi
 }

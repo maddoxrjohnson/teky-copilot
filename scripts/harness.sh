@@ -9,6 +9,7 @@ usage() {
   cat <<'EOF'
 usage: scripts/harness.sh run [--n N] [--recheck APP_ID]...
        scripts/harness.sh ingest
+       scripts/harness.sh seed <JOBS_JSON
 
 Fast-forwards this checkout to origin/main, migrates teky_practice, pulls ATS accounts and
 answers from the hosted Teky, reads new jobs once (skipped with --n 0), then fills N practice
@@ -21,6 +22,10 @@ running harness run instead of refusing, then fast-forwards, migrates and ingest
 A run started while an ingest is going waits for it, but gives up if another run gets the lock
 first; a run started during another run is refused.
 
+Quinn's checkout (~/teky-practice-quinn, teky_practice_quinn, TEKY_PRACTICE_PERSONA=quinn) never
+syncs with a hosted Teky and reads no jobs: its runs fill only what `seed` put there. `seed` hands
+stdin to `teky practice seed` after the same fast-forward and migration, under the harness lock.
+
   TEKY_HARNESS_INGEST_WAIT_S  longest an ingest waits for a harness run (default 7200)
   TEKY_HARNESS_RUN_WAIT_S     longest a run waits for the daily ingest (default 3600)
   TEKY_VM_LOCK            lock shared with CI (default ~/.cache/teky/vm.lock)
@@ -30,7 +35,7 @@ EOF
 }
 
 cmd=${1:-}
-[[ $cmd == run || $cmd == ingest ]] || { usage >&2; exit 2; }
+[[ $cmd == run || $cmd == ingest || $cmd == seed ]] || { usage >&2; exit 2; }
 shift
 args=("$@")
 n=8
@@ -51,25 +56,50 @@ poll=${TEKY_HARNESS_POLL_S:-30}
 app_timeout=${TEKY_HARNESS_APP_TIMEOUT:-30m}
 export PATH="$HOME/.local/bin:$PATH"
 export TEKY_APPLY_DRY_RUN=true TEKY_GMAIL_READONLY=true
+# A key's last value in .env, the one the backend's settings use.
+env_value() { { sed -n "s/^$1=//p" .env 2>/dev/null || true; } | tail -1; }
 # Only ever the practice database: a checkout pointed at a real Teky must not run this.
 unset TEKY_DATABASE_URL
-grep -qE '^TEKY_DATABASE_URL=[^#]*/teky_practice$' .env 2>/dev/null ||
+db_url=$(env_value TEKY_DATABASE_URL)
+[[ $db_url =~ ^[^#]*/teky_practice(_quinn)?$ ]] ||
   { echo "harness: .env's TEKY_DATABASE_URL isn't teky_practice; run scripts/harness-setup.sh" >&2; exit 2; }
+# Quinn's persona and his database go together, so neither checkout ever writes into the other's.
+quinn=0 persona=0
+[[ $db_url != */teky_practice_quinn ]] || quinn=1
+[[ $(env_value TEKY_PRACTICE_PERSONA) != quinn ]] || persona=1
+((quinn == persona)) ||
+  { echo "harness: .env's TEKY_PRACTICE_PERSONA and database don't match; run scripts/harness-setup.sh" >&2; exit 2; }
+# Without these the worker would make ATS accounts in Quinn's own email, or his answers would be
+# Maddox's.
+if ((quinn)) && ! [[ $(env_value TEKY_ATS_ACCOUNT_EMAIL) =~ ^[^@+[:space:]]+\+quinn@[^@[:space:]]+$ &&
+  $(env_value TEKY_HARNESS_PULL_ANSWERS) == false ]]; then
+  echo "harness: Quinn's .env needs its +quinn TEKY_ATS_ACCOUNT_EMAIL and TEKY_HARNESS_PULL_ANSWERS=false; run scripts/harness-setup.sh --persona quinn --from-hosted" >&2
+  exit 2
+fi
+if ((quinn)) && [[ $cmd == ingest ]]; then
+  echo "harness: Quinn's checkout reads no jobs of its own; seed it" >&2
+  exit 2
+fi
+if ((!quinn)) && [[ $cmd == seed ]]; then
+  echo "harness: only Quinn's checkout takes seeded jobs" >&2
+  exit 2
+fi
 
 mkdir -p "${lock%/*}"
 # A rerun after the fast-forward below already holds the harness lock on fd 7.
 if [[ -z ${TEKY_HARNESS_REEXEC:-} ]]; then
   exec 7<>"${lock%/*}/harness.lock"
   hlock=${lock%/*}/harness.lock
-  # An ingest waits its turn so a --n 0 recheck run doesn't cost that day's ingest.
-  if [[ $cmd == ingest ]]; then
+  # An ingest waits its turn so a --n 0 recheck run doesn't cost that day's ingest; a seed too.
+  if [[ $cmd == ingest || $cmd == seed ]]; then
     flock -n 7 || {
       echo "harness: waiting for a harness run to finish"
       flock -w "${TEKY_HARNESS_INGEST_WAIT_S:-7200}" 7 ||
         { echo "harness: another harness run is going" >&2; exit 1; }
     }
   else
-    # A run started while the daily ingest is going waits for that short job; another run is refused.
+    # A run started while the daily ingest or a seed is going waits for that short job; another run
+    # is refused.
     # It re-reads the holder between short waits so it gives up if another run takes the lock first.
     flock -n 7 || {
       now_ms() { local t=${EPOCHREALTIME/[.,]/}; echo $((t / 1000)); }
@@ -79,9 +109,16 @@ if [[ -z ${TEKY_HARNESS_REEXEC:-} ]]; then
       while :; do
         holder=$(cut -d' ' -f1 "$hlock")
         now=$(now_ms)
-        if [[ $holder == ingest ]]; then
+        if [[ $holder == ingest || $holder == seed ]]; then
           empty_deadline=
-          [[ -n $announced ]] || { echo "harness: waiting for the daily ingest to finish"; announced=1; }
+          if [[ -z $announced ]]; then
+            if [[ $holder == ingest ]]; then
+              echo "harness: waiting for the daily ingest to finish"
+            else
+              echo "harness: waiting for a seed to finish"
+            fi
+            announced=1
+          fi
           step=1000
         elif [[ -z $holder ]]; then
           # A new holder truncates the file before it writes its line.
@@ -137,7 +174,8 @@ teky() { (cd backend && uv run --frozen teky "$@"); }
 
 if [[ -z ${TEKY_HARNESS_REEXEC:-} ]]; then
   before=$(git rev-parse HEAD)
-  git fetch -q origin main
+  # Nothing here may read a seed's stdin.
+  git fetch -q origin main </dev/null
   git merge -q --ff-only origin/main
   say "checkout at $(git rev-parse --short HEAD)"
   # Bash goes on reading the file it started with, so a new harness.sh would only count next run.
@@ -146,8 +184,13 @@ if [[ -z ${TEKY_HARNESS_REEXEC:-} ]]; then
   fi
 fi
 (cd backend && uv sync --frozen --quiet &&
-  { [[ $cmd == ingest ]] || uv run --frozen playwright install chromium >/dev/null; } &&
-  uv run --frozen alembic upgrade head)
+  { [[ $cmd != run ]] || uv run --frozen playwright install chromium >/dev/null; } &&
+  uv run --frozen alembic upgrade head) </dev/null
+
+if [[ $cmd == seed ]]; then
+  teky practice seed || { say "seed failed"; exit 1; }
+  exit 0
+fi
 
 # Touches neither accounts nor answers, so no sync and no report.
 if [[ $cmd == ingest ]]; then
@@ -156,15 +199,19 @@ if [[ $cmd == ingest ]]; then
 fi
 
 conflict=0
-# Without the hosted Teky's accounts the harness could make a second account on some tenant.
-teky harness sync --pull || {
-  status=$?
-  ((status == 4)) || { say "pull failed; nothing run"; exit 1; }
-  conflict=1
-}
-# A recheck re-prepares applications already here; new jobs only matter to the picks.
-if ((n > 0)); then
-  teky practice ingest || say "ingest failed; picking from the jobs already here"
+# Quinn's accounts live only in his database: a pull would hand him Maddox's real accounts, a push
+# would mix his into Maddox's. His jobs come only from seed.
+if ((!quinn)); then
+  # Without the hosted Teky's accounts the harness could make a second account on some tenant.
+  teky harness sync --pull || {
+    status=$?
+    ((status == 4)) || { say "pull failed; nothing run"; exit 1; }
+    conflict=1
+  }
+  # A recheck re-prepares applications already here; new jobs only matter to the picks.
+  if ((n > 0)); then
+    teky practice ingest || say "ingest failed; picking from the jobs already here"
+  fi
 fi
 
 for ((i = 1; i <= n; i++)); do
@@ -190,6 +237,7 @@ if teky practice report >/dev/null; then
 else
   say "report failed"
 fi
+((quinn)) && exit 0
 teky harness sync --push || {
   status=$?
   ((status == 4)) || { say "push failed; the next run pushes these accounts"; exit 1; }

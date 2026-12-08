@@ -158,7 +158,7 @@ while IFS= read -r f; do
     scripts/check-openapi.sh) note openapi "$f" ;;
     scripts/e2e-api.sh) note e2e "$f" ;;
     scripts/land.sh | scripts/ci-local.sh | scripts/land-ledger.py | scripts/test-land.sh | scripts/land-status.sh | scripts/land-status.py | scripts/test-land-status.sh | scripts/lane-next.py | scripts/lane-ledger.py | scripts/review-tier.py | scripts/ci-lost-jobs.py | scripts/test-ci-lost-jobs.sh | scripts/test-ci-local.sh) note land "$f" ;;
-    scripts/harness.sh | scripts/test-harness.sh) note harness "$f" ;;
+    scripts/harness.sh | scripts/test-harness.sh | scripts/practice.sh) note harness "$f" ;;
     scripts/land-dependabot.sh | scripts/test-land-dependabot.sh) note land_dependabot "$f" ;;
     scripts/harness-setup.sh | scripts/test-harness-setup.sh) note harness_setup "$f" ;;
     compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh | scripts/hosted-stops.sh | scripts/test-hosted-stops.sh | scripts/soak-check.py | scripts/test-soak-check.sh | scripts/lane-digest.py | scripts/test-lane-digest.sh | scripts/test-fresh-start.sh | scripts/test-restore.sh) note images "$f" ;;

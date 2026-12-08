@@ -31,6 +31,7 @@ flock -n "${TEKY_VM_LOCK%/*}/harness.lock" true || run_lock=held
 echo "teky $* [$held run_lock=$run_lock dry_run=$TEKY_APPLY_DRY_RUN readonly=$TEKY_GMAIL_READONLY]" >>"$STUB_LOG"
 case "$*" in
   "harness sync --pull") exit "${STUB_PULL_EXIT:-0}" ;;
+  "practice seed") cat >"$STUB_LOG.seed" ;;
   "practice ingest")
     if [[ -n ${STUB_INGEST_HOLD:-} ]]; then until [[ -e $STUB_INGEST_HOLD ]]; do sleep 0.05; done; fi
     exit "${STUB_INGEST_EXIT:-0}"
@@ -153,7 +154,7 @@ git -C "$sh" push -q origin main
 cp "$h/.env" "$sh/.env"
 printf '.env\n' >"$sh/.git/info/exclude"
 git -C "$work" pull -q origin main
-sed -i 's/^teky harness sync --pull || {$/say "new harness"\n&/' "$work/scripts/harness.sh"
+sed -i 's/^  teky harness sync --pull || {$/  say "new harness"\n&/' "$work/scripts/harness.sh"
 grep -q 'say "new harness"' "$work/scripts/harness.sh" || fail "test setup: marker not added"
 git -C "$work" commit -qam "new harness"
 git -C "$work" push -q origin main
@@ -399,6 +400,159 @@ echo "ingest refuses extra arguments"
 ingest_run --n 1
 ((status == 2)) || fail "exit $status, expected 2"
 [[ ! -e $STUB_LOG ]] || fail "ran something with extra arguments"
+
+echo "Quinn's checkout never syncs accounts and reads no jobs of its own"
+quinn_env='TEKY_DATABASE_URL=postgresql+asyncpg://teky:teky@localhost:5432/teky_practice_quinn
+TEKY_PRACTICE_PERSONA=quinn
+TEKY_HARNESS_PULL_ANSWERS=false
+TEKY_ATS_ACCOUNT_EMAIL=casey+quinn@example.com'
+echo "$quinn_env" >"$h/.env"
+run --n 1 --recheck "$id"
+((status == 0)) || fail "exit $status"
+expected="teky practice run --n 1
+app 1 start
+app 1 end
+teky practice prepare --after-fix $id
+teky practice report"
+[[ $(calls) == "$expected" ]] || fail "Quinn's steps: $(calls)"
+grep '^teky practice \(run\|prepare\)' "$STUB_LOG" | grep -qv '\[locked run_lock=held dry_run=true readonly=true\]' &&
+  fail "a Quinn application ran without the VM lock or outside dry run"
+STUB_PULL_EXIT=4 run --n 1
+((status == 0)) || fail "exit $status: a conflict from a sync that never runs"
+ingest_run
+((status == 2)) || fail "exit $status, expected 2"
+[[ ! -e $STUB_LOG ]] || fail "Quinn's checkout ingested"
+
+echo "seed passes its input through to practice seed, under the harness lock"
+seed_in='[{"apply_url": "https://jobs.example.com/1", "company": "Example Co", "title": "Engineer", "hosted_app_id": "x"}]'
+seed() {
+  rm -f "$STUB_LOG" "$STUB_LOG.seed"
+  status=0
+  printf '%s' "$seed_in" | "$h/scripts/harness.sh" seed "$@" >"$tmp/out" 2>&1 || status=$?
+}
+seed
+((status == 0)) || fail "exit $status"
+[[ $(calls) == "teky practice seed" ]] || fail "seed steps: $(calls)"
+[[ $(cat "$STUB_LOG.seed") == "$seed_in" ]] || fail "seed got '$(cat "$STUB_LOG.seed" 2>/dev/null)'"
+grep -qF 'run_lock=held' "$STUB_LOG" || fail "seeded without the harness lock"
+grep -q '^playwright' "$STUB_LOG" && fail "installed a browser for a seed"
+seed --n 1
+((status == 2)) || fail "exit $status, expected 2"
+[[ ! -e $STUB_LOG ]] || fail "seeded with extra arguments"
+
+echo "a seed waits for a harness run, and gives up on one that takes too long"
+hold_lock run
+TEKY_HARNESS_INGEST_WAIT_S=0.2 seed
+((status == 1)) || fail "exit $status, expected 1"
+grep -q "another harness run" "$tmp/out" || fail "no refusal note"
+rm -f "$STUB_LOG"
+TEKY_HARNESS_INGEST_WAIT_S=5 seed &
+seeder=$!
+wait_for_out "waiting for a harness run"
+grep -q '^teky practice seed' "$STUB_LOG" 2>/dev/null && fail "seeded while a run held the harness lock"
+touch "$tmp/release"
+wait "$holder"
+wait "$seeder" || fail "seed exit $?"
+grep -q '^teky practice seed' "$STUB_LOG" || fail "the seed never went after the run ended"
+
+echo "a run waits for a seed instead of refusing"
+hold_lock seed
+rm -f "$STUB_LOG" "$STUB_LOG.runs"
+TEKY_HARNESS_RUN_WAIT_S=5 "$h/scripts/harness.sh" run --n 1 >"$tmp/out" 2>&1 &
+harness=$!
+wait_for_out "waiting for a seed"
+grep -q '^teky practice run' "$STUB_LOG" 2>/dev/null && fail "ran while a seed held the harness lock"
+touch "$tmp/release"
+wait "$holder"
+wait "$harness" || fail "harness exit $?"
+grep -q '^app 1 end' "$STUB_LOG" || fail "the run never went after the seed ended"
+
+echo "a persona and database that don't match are refused, by the values that count (the last)"
+maddox_db=TEKY_DATABASE_URL=postgresql+asyncpg://teky:teky@localhost:5432/teky_practice
+for env in 'TEKY_DATABASE_URL=postgresql+asyncpg://teky:teky@localhost:5432/teky_practice_quinn' \
+  "$maddox_db
+TEKY_PRACTICE_PERSONA=quinn" \
+  "$quinn_env
+$maddox_db"; do
+  echo "$env" >"$h/.env"
+  run --n 1
+  ((status == 2)) || fail "exit $status, expected 2, for: $env"
+  [[ ! -e $STUB_LOG ]] || fail "ran with a persona on the wrong database"
+done
+echo "$maddox_db
+TEKY_PRACTICE_PERSONA=quinn
+TEKY_PRACTICE_PERSONA=" >"$h/.env"
+run --n 0
+((status == 0)) || fail "exit $status: a persona cleared later still counted"
+grep -q '^teky harness sync --pull' "$STUB_LOG" || fail "Maddox's checkout didn't sync"
+
+echo "Quinn's checkout refuses without its +quinn login email or with Maddox's answers pulled"
+for drop in TEKY_ATS_ACCOUNT_EMAIL TEKY_HARNESS_PULL_ANSWERS; do
+  grep -v "^$drop=" <<<"$quinn_env" >"$h/.env"
+  run --n 1
+  ((status == 2)) || fail "exit $status, expected 2, without $drop"
+  [[ ! -e $STUB_LOG ]] || fail "ran without $drop"
+  seed
+  ((status == 2)) || fail "seed exit $status, expected 2, without $drop"
+done
+for bad in 'TEKY_ATS_ACCOUNT_EMAIL=casey@example.com' 'TEKY_HARNESS_PULL_ANSWERS=true'; do
+  printf '%s\n%s\n' "$quinn_env" "$bad" >"$h/.env"
+  run --n 1
+  ((status == 2)) || fail "exit $status, expected 2, with a later $bad"
+  [[ ! -e $STUB_LOG ]] || fail "ran with a later $bad"
+done
+echo 'TEKY_DATABASE_URL=postgresql+asyncpg://teky:teky@localhost:5432/teky_practice' >"$h/.env"
+seed
+((status == 2)) || fail "exit $status, expected 2: seeded Maddox's checkout"
+[[ ! -e $STUB_LOG ]] || fail "seeded Maddox's checkout"
+
+echo "practice.sh --remote runs Quinn's checkout and copies its results to var/practice-quinn"
+loc=$tmp/local
+mkdir -p "$loc/scripts" "$tmp/sshbin" "$tmp/vm/teky-practice/var/practice" "$tmp/vm/teky-practice-quinn/var/practice"
+cp "$src/scripts/practice.sh" "$loc/scripts/"
+echo maddox >"$tmp/vm/teky-practice/var/practice/which"
+echo quinn >"$tmp/vm/teky-practice-quinn/var/practice/which"
+# The VM's side: logs each command, keeps what a seed sends, and tars var/practice from $tmp/vm.
+cat >"$tmp/sshbin/ssh" <<'EOF'
+#!/usr/bin/env bash
+cmd=${!#}
+cmd=${cmd#*lima-colima \'}
+cmd=${cmd%\'}
+echo "$cmd" >>"$STUB_LOG"
+case "$cmd" in
+  *"harness.sh seed"*) cat >"$STUB_LOG.seed" ;;
+  "cd "*"/var/practice && tar -cz .")
+    d=${cmd#cd }
+    tar -cz -C "$STUB_VM/${d%% *}" .
+    ;;
+esac
+EOF
+chmod +x "$tmp/sshbin/ssh"
+remote() {
+  rm -f "$STUB_LOG" "$STUB_LOG.seed"
+  rm -rf "$loc/var"
+  status=0
+  printf '%s' "$seed_in" | PATH="$tmp/sshbin:$PATH" STUB_VM=$tmp/vm "$loc/scripts/practice.sh" --remote "$@" >"$tmp/out" 2>&1 || status=$?
+}
+remote --persona quinn run --n 2
+((status == 0)) || fail "exit $status"
+[[ $(head -1 "$STUB_LOG") == "teky-practice-quinn/scripts/harness.sh run --n 2" ]] || fail "ran: $(head -1 "$STUB_LOG")"
+[[ $(cat "$loc/var/practice-quinn/which" 2>/dev/null) == quinn ]] || fail "Quinn's results not in var/practice-quinn"
+[[ ! -e $loc/var/practice ]] || fail "Quinn's results went into Maddox's var/practice"
+remote run --n 2
+((status == 0)) || fail "exit $status"
+[[ $(head -1 "$STUB_LOG") == "teky-practice/scripts/harness.sh run --n 2" ]] || fail "ran: $(head -1 "$STUB_LOG")"
+[[ $(cat "$loc/var/practice/which" 2>/dev/null) == maddox ]] || fail "Maddox's results not in var/practice"
+remote --persona quinn seed
+((status == 0)) || fail "exit $status"
+[[ $(cat "$STUB_LOG") == "teky-practice-quinn/scripts/harness.sh seed" ]] || fail "seed ran: $(cat "$STUB_LOG")"
+[[ $(cat "$STUB_LOG.seed") == "$seed_in" ]] || fail "the seed input didn't reach the VM"
+for bad in "--persona someone run" "--persona quinn ingest" "seed" "--persona quinn seed --n 1" "--persona quinn run --n 1;x"; do
+  # shellcheck disable=SC2086
+  remote $bad
+  ((status == 2)) || fail "exit $status, expected 2, for $bad"
+  [[ ! -e $STUB_LOG ]] || fail "'$bad' reached the VM"
+done
 
 echo "a checkout that isn't on teky_practice is refused"
 echo 'TEKY_DATABASE_URL=postgresql+asyncpg://teky:teky@localhost:5432/teky_real' >"$h/.env"
