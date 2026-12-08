@@ -472,6 +472,11 @@ WITHOUT_SPONSORSHIP = [
     "sponsorship?",
     "Are you legally authorized to work in United States without sponsorship?",
     "Are you eligible to work in the US for any employer without restriction or sponsorship?",
+    "Can you work in the US without visa sponsorship?",
+    "Do you have US work authorization without the need for sponsorship?",
+    "Are you able to work in the US without sponsorship now or at any time in the future?",
+    "Are you legally allowed to work in the United States without sponsorship?",
+    "Are you eligible to work in the US and will not require sponsorship?",
 ]
 
 
@@ -525,6 +530,15 @@ def test_authorized_without_sponsorship_is_no_while_he_needs_it_today(
     [
         ("Are you authorized to work in the US, or will you require sponsorship?", "Yes"),
         ("If authorized to work, will you require sponsorship in the future?", "Yes"),
+        ("Will you now or in the future require sponsorship?", "Yes"),
+        ("Are you able to work in the US, or do you need sponsorship?", "Yes"),
+        ("Do you need sponsorship for work authorization?", "Yes"),
+        ("Will you require sponsorship to obtain work authorization?", "Yes"),
+        (
+            "Will you require sponsorship to maintain your work authorization without "
+            "interruption?",
+            "Yes",
+        ),
     ],
 )
 def test_asking_whether_he_requires_sponsorship_is_not_inverted(
@@ -551,6 +565,25 @@ def test_asking_whether_he_requires_sponsorship_is_not_inverted(
         "Do you have any limitations on being authorized to work in the US without sponsorship?",
         "Are you authorized to work in the US without sponsorship, or are you limited to one "
         "employer?",
+        "Can you work without restrictions, or will you require sponsorship?",
+        "Will you be able to work without sponsorship, or need it later?",
+        "Is there any reason you wouldn't be able to work in the US without sponsorship?",
+        "Is there any reason you wouldn't be allowed to work in the US without sponsorship?",
+        "Is there any reason you wouldn't be authorized to work in the US without sponsorship?",
+        "Do you foresee a time when you won't be able to work in the US without sponsorship?",
+        "Will you never be able to work in the US without sponsorship?",
+        "Are you authorized to work in the US and do not require sponsorship at this time, but "
+        "will later?",
+        "Are you authorized to work in the US and do not need sponsorship now, but will in the "
+        "future?",
+        "If you are legally authorized to work in the US and do not require sponsorship, select "
+        "No.",
+        "If you are legally authorized to work in the US without sponsorship, select No.",
+        "Are you authorized to work in the US and will not now or in the future require "
+        "sponsorship?",
+        "Are you authorized to work in the US and will not require H-1B sponsorship?",
+        "Are you authorized to work in the US without any form of sponsorship?",
+        "Are you authorized to work in the US and will you not need sponsorship?",
     ],
 )
 def test_an_unclear_without_sponsorship_question_waits_for_him(
@@ -560,17 +593,25 @@ def test_an_unclear_without_sponsorship_question_waits_for_him(
     assert isinstance(result, Unanswered), result
 
 
-def test_a_without_sponsorship_question_naming_a_status_waits_unless_none_is_ever_needed(
-    profile: Profile, master: MasterResume
-) -> None:
-    label = (
+@pytest.mark.parametrize(
+    "label",
+    [
         "Are you currently authorized to work in the US without sponsorship? Candidates on OPT "
-        "should answer No."
+        "should answer No.",
+        "Are you able to continue working without sponsorship after your OPT ends?",
+        "Are you able to continue working without sponsorship after OPT ends?",
+    ],
+)
+@pytest.mark.parametrize(
+    "update", [{}, {"needs_sponsorship_now": True}, {"needs_sponsorship_future": True}]
+)
+def test_a_without_sponsorship_question_naming_a_status_waits_for_him(
+    profile: Profile, master: MasterResume, label: str, update: dict[str, bool]
+) -> None:
+    result = deterministic_answer(
+        field(label, "radio", YES_NO), with_auth(profile, **update), master=master
     )
-    later = with_auth(profile, needs_sponsorship_future=True)
-    result = deterministic_answer(field(label, "radio", YES_NO), later, master=master)
     assert isinstance(result, Unanswered), result
-    assert answer(field(label, "radio", YES_NO), profile, master).value == "Yes"
 
 
 @pytest.mark.parametrize(

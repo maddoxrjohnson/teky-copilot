@@ -114,20 +114,22 @@ def _sponsorship(ctx: _Context, field: FormField) -> _Fact:
         needs = auth.needs_sponsorship_now
     else:
         needs = auth.needs_sponsorship_now or auth.needs_sponsorship_future
-    if _has(label, _AUTHORIZED_WORDS) and re.search(r"\bwithout\b.*\bsponsor", label):
+    # A negation the clauses below can't read ("will not now or in the future require") stops
+    # rather than fall to the plain answer, which would read it backwards.
+    if _has(label, _AUTHORIZED_WORDS + _ABLE_WORDS) and _NEGATED_SPONSORSHIP.search(label):
         # "Authorized to work without sponsorship?" asks the inverse: Yes means none is needed.
-        clause = _WITHOUT_SPONSORSHIP.search(label)
-        rest = _WITHOUT_SPONSORSHIP.sub(" ", label)
-        free = auth.authorized_us and not (
-            auth.needs_sponsorship_now or auth.needs_sponsorship_future
-        )
+        clause = _WITHOUT_SPONSORSHIP.search(label) or _AND_NO_SPONSORSHIP.search(label)
+        rest = _AND_NO_SPONSORSHIP.sub(" ", _WITHOUT_SPONSORSHIP.sub(" ", label))
         if (
             not clause
             or _ASKS_NEED & set(rest.split())
             or _has(_without(rest, _UNRESTRICTED), _NOT_FREE_WORDS)
             or _has(rest, _OTHER_COUNTRIES)
-            # "Candidates on OPT should answer No" is about a status the profile doesn't state.
-            or (_names_status(rest) and not free)
+            # "Candidates on OPT should answer No" or "after OPT ends" is about a status the
+            # profile doesn't state.
+            or _names_status(rest)
+            # "If you are authorized and don't require sponsorship, select No" flips the answer.
+            or _PICKS_ANSWER.search(rest)
         ):
             return _Fact(None, missing="whether this asks if you need sponsorship is unclear")
         # Needing sponsorship today rules out "will you remain authorized without it" too.
@@ -152,9 +154,35 @@ _WITHOUT_SPONSORSHIP = re.compile(
     r"\bwithout(?: (?:(?:the|a|any) need|need for|the|a|any|needing|for|requiring|visa|company"
     r"|employer|employment|immigration|restriction|restrictions|or))* sponsorship\b"
 )
-# Outside the "without ... sponsorship" clause, these turn it back into "will you need it?".
+# "Eligible to work and will not require sponsorship?" asks the same inverse as "without".
+_AND_NO_SPONSORSHIP = re.compile(
+    r"\band (?:will not|won t|do not|don t|does not|will never|never) (?:require|need)"
+    r"(?: (?:any|visa|company|employer|employment|immigration))* sponsorship\b"
+)
+_NEGATED_SPONSORSHIP = re.compile(r"\b(?:without|not|t|never|no|cannot|unable)\b.*\bsponsor")
+_PICKS_ANSWER = re.compile(r"\b(?:select|answer|choose|pick|mark|check)\b.*\b(?:yes|no)\b")
+# Ways to ask "may you work" that aren't the authorization words; the guards below still apply.
+_ABLE_WORDS = ("authorization", "authorisation", "able to", "allowed to", "can you work")
+# Outside the "without ... sponsorship" clause, these turn it back into "will you need it?" or
+# "wouldn't you be able to?"; "t" is what norm() leaves of "won't" and "wouldn't".
 _ASKS_NEED = frozenset(
-    ["require", "requiring", "need", "needs", "needing", "sponsor", "sponsorship", "visa", "not"]
+    [
+        "require",
+        "requiring",
+        "need",
+        "needs",
+        "needing",
+        "sponsor",
+        "sponsorship",
+        "visa",
+        "not",
+        "t",
+        "never",
+        "cannot",
+        "unable",
+        "longer",
+        "but",
+    ]
 )
 
 
