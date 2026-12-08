@@ -1196,6 +1196,15 @@ FIELDS = [
     {"key": "#why", "label": "Why do you want to work here?", "kind": "textarea"},
     {"key": "#clearance", "label": "Do you hold a security clearance?", "kind": "text"},
 ]
+# An older extension read a screening question's label as its selector.
+MENU_KEY = "body > div >>> #question_32e5 >>> input"
+MENU_LABEL = "Do you have experience with NAND flash firmware?"
+SCREENING = {
+    "key": MENU_KEY,
+    "label": MENU_LABEL,
+    "kind": "combobox",
+    "options": ["Yes", "No"],
+}
 
 
 class StalledLLM(FakeLLM):
@@ -1377,6 +1386,148 @@ class TestAnswers:
         assert by_key["#why-2"]["value"] == "My own words."
         assert by_key["#first-2"]["value"] == "Jordan"
         assert {u["field_key"] for u in body["unanswered"]} == {"#clearance-2"}
+        assert len(llm.calls_for(DraftAnswers)) == 1
+
+    async def _approved_with_menu(
+        self,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        llm: FakeLLM,
+        *,
+        tmp_path: Path,
+        label: str,
+    ) -> Application:
+        """An approved form whose screening menu was read with `label`, and #why and the menu
+        answered by hand."""
+        app = await approved(db, tmp_path)
+        llm.add(DraftAnswers, DraftAnswers(answers=[]))
+        await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": [*FIELDS, {**SCREENING, "label": label}]},
+        )
+        await client.patch(
+            f"/api/applications/{app.id}/answers",
+            json={
+                "answers": [
+                    {"field_key": "#why", "value": "My own words."},
+                    {"field_key": MENU_KEY, "value": "No"},
+                ]
+            },
+        )
+        [item] = await reviews_for(db, app.id, ReviewStatus.PENDING)
+        await resolve_review(db, item, ReviewStatus.APPROVED)
+        return app
+
+    async def test_a_question_read_only_as_its_selector_is_read_again_once_it_has_a_label(
+        self,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        llm: FakeLLM,
+        tmp_path: Path,
+    ) -> None:
+        app = await self._approved_with_menu(
+            client, db, token, llm, tmp_path=tmp_path, label=MENU_KEY
+        )
+        llm.add(
+            DraftAnswers,
+            DraftAnswers(
+                answers=[
+                    DraftAnswer(field_key=MENU_KEY, value="Yes", confidence=0.9, rationale="resume")
+                ]
+            ),
+        )
+
+        resp = await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": [*FIELDS, SCREENING]},
+        )
+
+        assert resp.json()["needs_review"] is True
+        await db.refresh(app)
+        assert app.status is ApplicationStatus.PENDING_REVIEW
+        body = (await client.get(f"/api/applications/{app.id}/prepared")).json()
+        assert [f["label"] for f in body["fields"] if f["key"] == MENU_KEY] == [MENU_LABEL]
+        by_key = {a["field_key"]: a for a in body["answers"]}
+        assert [a["field_key"] for a in body["answers"]].count(MENU_KEY) == 1
+        assert by_key[MENU_KEY]["value"] == "Yes"
+        assert by_key["#why"]["value"] == "My own words."
+        assert {u["field_key"] for u in body["unanswered"]} == {"#clearance"}
+        [_, call] = llm.calls_for(DraftAnswers)
+        assert MENU_LABEL in call.messages[0]["content"]
+        assert "Why do you want" not in call.messages[0]["content"]
+
+        [item] = await reviews_for(db, app.id, ReviewStatus.PENDING)
+        await resolve_review(db, item, ReviewStatus.APPROVED)
+        again = await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": [*FIELDS, SCREENING]},
+        )
+
+        assert again.json()["needs_review"] is False
+        assert {a["field_key"]: a["value"] for a in again.json()["answers"]}[MENU_KEY] == "Yes"
+        assert len(llm.calls_for(DraftAnswers)) == 2
+
+    async def test_two_unread_questions_never_match_by_their_selectors(
+        self,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        llm: FakeLLM,
+        tmp_path: Path,
+    ) -> None:
+        app = await self._approved_with_menu(
+            client, db, token, llm, tmp_path=tmp_path, label=MENU_KEY
+        )
+        llm.add(DraftAnswers, DraftAnswers(answers=[]))
+        other = "body > div > #question-32e5 > input"
+
+        resp = await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": [*FIELDS, {**SCREENING, "key": other, "label": other}]},
+        )
+
+        assert resp.json()["needs_review"] is True
+
+    @pytest.mark.parametrize(
+        ("stored", "sent"),
+        [
+            # A label that changes wording isn't a new question.
+            ("Any experience with NAND flash firmware?", MENU_LABEL),
+            # Still unreadable: nothing new to answer from.
+            (MENU_KEY, MENU_KEY),
+            (MENU_KEY, " "),
+        ],
+    )
+    async def test_a_known_menu_is_reused_unless_its_question_was_never_read(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        db: AsyncSession,
+        token: str,
+        llm: FakeLLM,
+        tmp_path: Path,
+        stored: str,
+        sent: str,
+    ) -> None:
+        app = await self._approved_with_menu(
+            client, db, token, llm, tmp_path=tmp_path, label=stored
+        )
+
+        resp = await client.post(
+            f"/api/copilot/applications/{app.id}/answers",
+            headers=auth(token),
+            json={"fields": [*FIELDS, {**SCREENING, "label": sent}]},
+        )
+
+        assert resp.json()["needs_review"] is False
+        await db.refresh(app)
+        assert app.status is ApplicationStatus.APPROVED
         assert len(llm.calls_for(DraftAnswers)) == 1
 
     async def test_an_llm_outage_still_saves_the_profile_answers(

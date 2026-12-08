@@ -363,18 +363,27 @@ async def form_on_file(session: AsyncSession, application_id: uuid.UUID) -> OnFi
     return OnFile(form_fields(form), form_sheet(form)) if form else None
 
 
+def _unread(field: FormField) -> bool:
+    # The extension falls back to the selector when it can't find a field's question.
+    return not field.label.strip() or field.label == field.key
+
+
 def _same_field(on_file: OnFile, field: FormField) -> FormField | None:
     """The approved field the page's one is, by its selector, or else by a question asked only
-    once: a page that makes up its ids anew on each load still has the same questions."""
+    once: a page that makes up its ids anew on each load still has the same questions. A field
+    stored before its question could be read is new once the page shows the question."""
     for known in on_file.fields:
         if known.key == field.key:
-            return known
+            return None if _unread(known) and not _unread(field) else known
     alike = [
         known
         for known in on_file.fields
-        if known.kind == field.kind and norm(known.label) == norm(field.label)
+        if known.kind == field.kind
+        and not _unread(known)
+        and not _unread(field)
+        and norm(known.label) == norm(field.label)
     ]
-    return alike[0] if len(alike) == 1 and field.label.strip() else None
+    return alike[0] if len(alike) == 1 else None
 
 
 def _for_the_extension(sheet: AnswerSheet) -> AnswerSheet:
@@ -487,11 +496,16 @@ async def answer_fields(
         session.add(form)
         form.resume_version_id = app.resume_version_id
     kept = on_file or OnFile([], AnswerSheet(answers=[], unanswered=[]))
+    redrafted = {f.key for f in fresh}
     form.adapter = "extension"
     form.form_url = page_url or form.form_url or job.apply_url
-    form.fields = dump_items([*kept.fields, *fresh])
-    form.answers = dump_items([*kept.sheet.answers, *drafted.answers])
-    form.unanswered = dump_items([*kept.sheet.unanswered, *drafted.unanswered])
+    form.fields = dump_items([*(f for f in kept.fields if f.key not in redrafted), *fresh])
+    form.answers = dump_items(
+        [*(a for a in kept.sheet.answers if a.field_key not in redrafted), *drafted.answers]
+    )
+    form.unanswered = dump_items(
+        [*(u for u in kept.sheet.unanswered if u.field_key not in redrafted), *drafted.unanswered]
+    )
     form.prepared_at = datetime.now(UTC)
     _record_answers(session, app.id, fields, drafted, pairing_id, review=True)
     await transition_application(
