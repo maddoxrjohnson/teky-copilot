@@ -17,11 +17,11 @@ from teky.apply.adapters.icims import ICIMS_SIGN_IN
 from teky.apply.adapters.oracle import ORACLE_EMAIL_GATE
 from teky.apply.adapters.workday import STEP_SEPARATOR, WORKDAY_BUSY
 from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
-from teky.db.models import Event, JobSourceRecord, PreparedForm
+from teky.db.models import Application, Event, JobSourceRecord, PreparedForm
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import AtsProvider, EntityType
 from teky.services import practice_report as pr
-from teky.services.applying import NO_COMPANY_LINK
+from teky.services.applying import DRY_RUN_REASON, NO_COMPANY_LINK
 from teky.services.harness_sync import STATE_FILE
 from teky.services.practice import POOL_PICKED
 from teky.services.practice_report import Kind, PracticeApp, RawStop
@@ -742,3 +742,190 @@ async def test_collect_tells_quinn_type_runs_apart(db: AsyncSession) -> None:
     apps, _, _ = await pr.collect(db)
 
     assert {a.id: a.pool for a in apps} == {ba.id: "quinn", dev.id: "maddox"}
+
+
+def _moved(
+    db: AsyncSession,
+    app_id: uuid.UUID,
+    to: ApplicationStatus,
+    reason: str,
+    at: datetime | None = None,
+) -> None:
+    payload = {"from": "approved", "to": to.value, "reason": reason, "actor": "system"}
+    event = Event(
+        entity_type=EntityType.APPLICATION, entity_id=app_id, kind="status_changed", payload=payload
+    )
+    if at is not None:
+        event.created_at = at
+    db.add(event)
+
+
+def _filled_at(db: AsyncSession, app_id: uuid.UUID, blockers: list[dict[str, str]]) -> None:
+    payload = {"adapter": "greenhouse", "blockers": blockers}
+    db.add(
+        Event(
+            entity_type=EntityType.APPLICATION,
+            entity_id=app_id,
+            kind="form_prepared",
+            payload=payload,
+            created_at=WHEN,
+        )
+    )
+
+
+async def _stuck_real_apps(db: AsyncSession) -> dict[str, uuid.UUID]:
+    question = {"reason": "required_unanswered", "detail": "Pronouns: no answer", "field_key": "p"}
+    job = await make_job(db, "Platform Engineer", company="Quillfeather Labs")
+    job.apply_url = "https://jobs.lever.co/quillfeather/1"
+    asked = await make_application(db, job, S.NEEDS_HUMAN)
+    asked.failure_reason = "Pronouns: no answer"
+    _fill(db, asked.id, "form_prepared", {"adapter": "lever", "blockers": [question]})
+    _moved(db, asked.id, S.NEEDS_HUMAN, "Pronouns: no answer")
+    db.add(
+        PreparedForm(
+            application_id=asked.id,
+            adapter="lever",
+            form_url="https://x.test",
+            fields=[{"key": "p", "label": "Pronouns"}, {"key": "n", "label": "Nickname"}],
+            answers=[{"field_key": "n", "value": "Marmalade Otter"}],
+            fill_report=[{"field_key": "n", "value": "Marmalade Otter", "ok": True}],
+            prepared_at=WHEN,
+        )
+    )
+    other = await make_job(db, "Data Engineer", company="Brindle Works", closed=True)
+    other.apply_url = "https://jobs.lever.co/brindle/2"
+    broke = await make_application(db, other, S.FAILED)
+    _fill(db, broke.id, "form_prepared", {"adapter": "lever", "blockers": [question]})
+    # Prepared clean and approved, then the submit stopped.
+    clean = await make_application(db, await make_job(db), S.NEEDS_HUMAN)
+    clean.failure_reason = "couldn't submit: CAPTCHA on the last page"
+    _filled_at(db, clean.id, [])
+    _moved(db, clean.id, S.NEEDS_HUMAN, clean.failure_reason, WHEN + timedelta(hours=1))
+    # Stopped on a question, answered and approved without a new fill, then the submit failed.
+    answered = await make_application(db, await make_job(db), S.FAILED)
+    answered.failure_reason = "submitting failed: TimeoutError"
+    _filled_at(db, answered.id, [question])
+    _moved(db, answered.id, S.FAILED, answered.failure_reason, WHEN + timedelta(hours=1))
+    never = await make_application(db, await make_job(db), S.FAILED)
+    ids = {
+        "asked": asked.id,
+        "broke": broke.id,
+        "clean": clean.id,
+        "answered": answered.id,
+        "never": never.id,
+    }
+    for name, status, practice in (
+        ("practice", S.NEEDS_HUMAN, True),
+        ("pending", S.PENDING_REVIEW, False),
+        ("submitted", S.SUBMITTED, False),
+        ("dry_run", S.NEEDS_HUMAN, False),
+    ):
+        skipped = await make_application(db, await make_job(db), status, practice=practice)
+        _fill(db, skipped.id, "form_prepared", {"adapter": "greenhouse", "blockers": []})
+        ids[name] = skipped.id
+    dry_run = await db.get_one(Application, ids["dry_run"])
+    dry_run.failure_reason = DRY_RUN_REASON
+    await db.flush()
+    return ids
+
+
+@pytest.mark.db
+async def test_collect_real_reads_only_stuck_real_applications(db: AsyncSession) -> None:
+    ids = await _stuck_real_apps(db)
+
+    real, _, _ = await pr.collect(db, real=True)
+    practice, _, _ = await pr.collect(db)
+
+    stuck = {ids[n] for n in ("asked", "broke", "clean", "answered", "never")}
+    assert {a.id for a in real} == stuck
+    assert {a.id for a in practice} == {ids["practice"]}
+    clustered = {
+        i
+        for c in pr.build_report(real, open_jobs=0, copilot_only=0).clusters
+        for i in c.application_ids
+    }
+    assert clustered == stuck
+
+
+@pytest.mark.db
+async def test_collect_real_files_a_stop_after_the_fill_under_its_reason(db: AsyncSession) -> None:
+    ids = await _stuck_real_apps(db)
+
+    real, _, _ = await pr.collect(db, real=True)
+
+    report = pr.build_report(real, open_jobs=0, copilot_only=0)
+    by_app: dict[uuid.UUID, set[str]] = {}
+    for c in report.clusters:
+        for i in c.application_ids:
+            by_app.setdefault(i, set()).add(c.reason)
+    assert by_app[ids["clean"]] == {"couldn't submit: captcha on the last page"}
+    assert by_app[ids["answered"]] == {"submitting failed: timeouterror"}
+    assert by_app[ids["asked"]] == by_app[ids["broke"]] == {"required_unanswered: no answer"}
+    assert len(by_app[ids["never"]]) == 1
+
+
+@pytest.mark.db
+async def test_a_real_application_with_no_company_link_keeps_its_cluster(
+    db: AsyncSession,
+) -> None:
+    a = await make_application(db, await make_job(db), S.NEEDS_HUMAN)
+    a.failure_reason = NO_COMPANY_LINK
+    _moved(db, a.id, S.NEEDS_HUMAN, NO_COMPANY_LINK)
+    await db.flush()
+
+    real, _, _ = await pr.collect(db, real=True)
+    practice_like = await make_application(db, await make_job(db), S.NEEDS_HUMAN, practice=True)
+    practice_like.failure_reason = NO_COMPANY_LINK
+    await db.flush()
+    practice, _, _ = await pr.collect(db)
+
+    [mine] = pr.build_report(real, open_jobs=0, copilot_only=0).clusters
+    [theirs] = pr.build_report(practice, open_jobs=0, copilot_only=0).clusters
+    assert (mine.kind, mine.reason) == (theirs.kind, theirs.reason)
+
+
+@pytest.mark.db
+async def test_real_json_names_clusters_and_jobs_without_typed_values(db: AsyncSession) -> None:
+    ids = await _stuck_real_apps(db)
+    apps, open_jobs, copilot_only = await pr.collect(db, real=True)
+    report = pr.build_report(apps, open_jobs=open_jobs, copilot_only=copilot_only)
+
+    jobs = await pr.jobs_for(db, report)
+    out = pr.real_json(report, jobs, profile=True, apps=len(apps))
+
+    assert out["profile"] is True
+    assert out["apps"] == 5
+    counts = [c["count"] for c in out["clusters"]]
+    assert counts == sorted(counts, reverse=True)
+    first = out["clusters"][0]
+    assert (first["key"], first["kind"], first["count"]) == (
+        "lever | required_unanswered: no answer | pronouns",
+        "answerable",
+        2,
+    )
+    assert set(first) == {"key", "kind", "count", "app_ids", "jobs"}
+    # Created in one transaction, so the order between the two isn't fixed.
+    assert dict(zip(first["app_ids"], first["jobs"], strict=True)) == {
+        str(ids["asked"]): {
+            "apply_url": "https://jobs.lever.co/quillfeather/1",
+            "company": "Quillfeather Labs",
+            "title": "Platform Engineer",
+            "closed": False,
+        },
+        str(ids["broke"]): {
+            "apply_url": "https://jobs.lever.co/brindle/2",
+            "company": "Brindle Works",
+            "title": "Data Engineer",
+            "closed": True,
+        },
+    }
+    text = json.dumps(out).lower()
+    for private in ("marmalade", "otter", "trace", "screenshot"):
+        assert private not in text
+
+
+def test_real_json_with_nothing_stuck_is_empty() -> None:
+    report = pr.build_report([], open_jobs=0, copilot_only=0)
+
+    out = pr.real_json(report, {}, profile=False, apps=0)
+    assert out == {"profile": False, "apps": 0, "clusters": []}

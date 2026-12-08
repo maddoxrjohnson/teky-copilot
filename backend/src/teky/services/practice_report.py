@@ -5,7 +5,7 @@ import json
 import re
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -25,10 +25,10 @@ from teky.apply.adapters.oracle import ORACLE_EMAIL_GATE
 from teky.apply.adapters.workday import STEP_SEPARATOR, WORKDAY_BUSY
 from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
 from teky.apply.browser import artifacts_for
-from teky.db.models import Application, Event, Job, PreparedForm
+from teky.db.models import Application, Company, Event, Job, PreparedForm
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import EntityType
-from teky.services.applying import NO_COMPANY_LINK
+from teky.services.applying import DRY_RUN_REASON, NO_COMPANY_LINK
 from teky.services.harness_sync import STATE_FILE, HarnessSyncError, read_state
 from teky.services.practice import FILLS, QUINN_POOL, fillable, picked_quinn
 
@@ -340,9 +340,19 @@ def _kind(reason: str, label: str) -> Kind:
     return classify(code, reason.removeprefix(f"{code}: "), label)
 
 
-async def collect(session: AsyncSession) -> tuple[list[PracticeApp], int, int]:
-    """Practice applications as they stand, and (open jobs, those with no link to fill).
-    Only reads."""
+async def collect(
+    session: AsyncSession, *, real: bool = False
+) -> tuple[list[PracticeApp], int, int]:
+    """Practice applications as they stand, and (open jobs, those with no link to fill); with
+    `real`, the real applications that stopped for a person or failed instead. Only reads."""
+    which = (
+        Application.practice.is_(False)
+        & Application.status.in_(STUCK)
+        # On a dry-run stack every approved application parks here; it isn't stuck.
+        & Application.failure_reason.is_distinct_from(DRY_RUN_REASON)
+        if real
+        else Application.practice.is_(True)
+    )
     rows = (
         await session.execute(
             select(
@@ -353,7 +363,7 @@ async def collect(session: AsyncSession) -> tuple[list[PracticeApp], int, int]:
                 picked_quinn(),
             )
             .join(Job, Job.id == Application.job_id)
-            .where(Application.practice.is_(True))
+            .where(which)
             .order_by(Application.created_at, Application.id)
         )
     ).all()
@@ -371,6 +381,19 @@ async def collect(session: AsyncSession) -> tuple[list[PracticeApp], int, int]:
     ):
         latest[event.entity_id] = event
         first.setdefault(event.entity_id, event)
+    moved: dict[uuid.UUID, Event] = {}
+    if real:
+        for event in await session.scalars(
+            select(Event)
+            .where(
+                Event.entity_type == EntityType.APPLICATION,
+                Event.entity_id.in_(ids),
+                Event.kind == "status_changed",
+            )
+            .order_by(Event.created_at, Event.id)
+        ):
+            if event.payload.get("to") in STUCK:
+                moved[event.entity_id] = event
     forms = {
         form.application_id: form
         for form in await session.scalars(
@@ -395,6 +418,8 @@ async def collect(session: AsyncSession) -> tuple[list[PracticeApp], int, int]:
             fields=fields,
             read=read,
         )
+        if real:
+            app = _stuck_after_fill(app, failure, latest.get(app_id), moved.get(app_id))
         apps.append(replace(app, pool=QUINN_POOL) if quinn else app)
     jobs = list(
         await session.scalars(
@@ -402,6 +427,24 @@ async def collect(session: AsyncSession) -> tuple[list[PracticeApp], int, int]:
         )
     )
     return apps, len(jobs), sum(1 for j in jobs if not fillable(j))
+
+
+STUCK = (ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.FAILED)
+
+
+def _stuck_after_fill(
+    app: PracticeApp, failure: str | None, fill: Event | None, moved: Event | None
+) -> PracticeApp:
+    """A real application can stop after its form was filled clean or its questions were
+    answered (at submit, say); its own reason says why then, not the fill's stops."""
+    # A fill and the move it caused share a transaction, so they share a timestamp; a move in a
+    # later transaction (a submit, or answering the questions) is strictly later.
+    after = moved is not None and (fill is None or moved.created_at > fill.created_at)
+    # With no fill, _app already filed the stop under the application's own reason.
+    if app.stops and (fill is None or not after):
+        return app
+    stop = RawStop("page", failure or "stopped with no reason recorded")
+    return replace(app, tried=True, filled=False, stops=(stop,))
 
 
 def _app(
@@ -652,6 +695,43 @@ def backlog_json(report: Report, artifacts_dir: Path) -> list[dict[str, Any]]:
         }
         for c in report.clusters
     ]
+
+
+async def jobs_for(session: AsyncSession, report: Report) -> dict[uuid.UUID, dict[str, Any]]:
+    """The job (link, company, title, whether it's gone) of each application in the report's
+    clusters."""
+    ids = {i for c in report.clusters for i in c.application_ids}
+    rows = await session.execute(
+        select(Application.id, Job.apply_url, Company.name, Job.title, Job.closed_at)
+        .join(Job, Job.id == Application.job_id)
+        .join(Company, Company.id == Job.company_id)
+        .where(Application.id.in_(ids))
+    )
+    return {
+        app_id: {"apply_url": url, "company": company, "title": title, "closed": closed is not None}
+        for app_id, url, company, title, closed in rows.all()
+    }
+
+
+def real_json(
+    report: Report, jobs: Mapping[uuid.UUID, dict[str, Any]], *, profile: bool, apps: int
+) -> dict[str, Any]:
+    # Read by agents helping someone else: what got stuck and where, never what was typed,
+    # failure text beyond the cluster key, or trace paths.
+    return {
+        "profile": profile,
+        "apps": apps,
+        "clusters": [
+            {
+                "key": c.key,
+                "kind": c.kind.value,
+                "count": c.count,
+                "app_ids": [str(i) for i in c.application_ids],
+                "jobs": [jobs[i] for i in c.application_ids if i in jobs],
+            }
+            for c in report.clusters
+        ],
+    }
 
 
 def _baseline(saved: dict[str, Any] | None, report: Report) -> dict[str, Any] | None:
