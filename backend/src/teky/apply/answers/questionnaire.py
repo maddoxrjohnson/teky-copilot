@@ -477,12 +477,16 @@ def strict_score(label: str, patterns: Sequence[str], company: str | None) -> fl
     return max((fuzz.token_sort_ratio(norm(p), a) for p in patterns for a in asked), default=0)
 
 
+def blocked(label: str, question: Question) -> bool:
+    words = norm(label)
+    return any(re.search(rf"\b{re.escape(b)}", words) for b in question.blocked)
+
+
 def question_score(label: str, question: Question, company: str | None) -> float:
     """strict_score against a question's patterns, zero when the label has a blocked word."""
     if question.ignore_disclosures:
         label = _without_disclosures(label)
-    words = norm(label)
-    if any(re.search(rf"\b{re.escape(b)}", words) for b in question.blocked):
+    if blocked(label, question):
         return 0
     if question.requires is not None and not question.requires(label):
         return 0

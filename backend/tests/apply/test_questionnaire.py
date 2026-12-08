@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from teky.apply.answers import answer_system, bank_answer, map_answers
+from teky.apply.answers import DraftAnswer, DraftAnswers, answer_system, bank_answer, map_answers
 from teky.apply.answers.questionnaire import (
     BY_ID,
     QUESTIONS,
@@ -417,6 +417,117 @@ async def test_nothing_is_answered_without_a_saved_answer(profile: Profile, ques
         f = field(pattern, "radio", list(YES_NO))
         result = await mapped(with_answers(profile), f, job_at("Acme"))
         assert not isinstance(result, Answer), pattern
+
+
+NON_COMPETE = (
+    "Have you entered into a non-disclosure or non-compete agreement or understanding of any kind?"
+)
+
+
+async def test_an_unsaved_question_stops_without_the_model(profile: Profile) -> None:
+    sheet = await map_answers(
+        [field(NON_COMPETE, "radio", list(YES_NO))],
+        with_answers(profile),
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert "Your answers" in sheet.unanswered[0].reason
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Are you party to any non-compete agreement with a current employer?",
+        "Do you have a non-compete?",
+    ],
+)
+async def test_a_reworded_non_compete_stops_without_the_model(profile: Profile, label: str) -> None:
+    sheet = await map_answers(
+        [field(label, "radio", list(YES_NO))],
+        with_answers(profile),
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert sheet.answers == []
+    assert "Your answers" in sheet.unanswered[0].reason
+
+
+async def test_a_saved_non_compete_fills_without_the_model(profile: Profile) -> None:
+    sheet = await map_answers(
+        [field(NON_COMPETE, "radio", list(YES_NO))],
+        with_answers(profile, saved("non_compete", "No")),
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert [(a.value, a.source) for a in sheet.answers] == [("No", "answer_bank")]
+
+
+async def test_a_question_the_profile_answers_needs_no_saved_answer(profile: Profile) -> None:
+    authorization = profile.work_authorization.model_copy(update={"clearance": "none"})
+    sheet = await map_answers(
+        [field("Do you hold a US Security Clearance?", "radio", list(YES_NO))],
+        with_answers(profile, work_authorization=authorization),
+        job=job_at(),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    assert [(a.value, a.source) for a in sheet.answers] == [("No", "profile")]
+
+
+async def stopped(profile: Profile, f: FormField) -> str:
+    sheet = await map_answers([f], profile, job=job_at(), llm=NoLLM())  # type: ignore[arg-type]
+    assert sheet.answers == []
+    return sheet.unanswered[0].reason
+
+
+async def test_a_pattern_wording_with_nothing_saved_stops_without_the_model(
+    profile: Profile,
+) -> None:
+    label = BY_ID["relatives"].patterns[0]
+    reason = await stopped(with_answers(profile), field(label, "radio", list(YES_NO)))
+    assert "Your answers" in reason
+
+
+async def test_a_saved_non_compete_that_cant_fill_the_wording_stops(profile: Profile) -> None:
+    answered = with_answers(profile, saved("non_compete", "No"))
+    f = field("Do you have a non-compete?", "radio", list(YES_NO))
+    assert "doesn't fit" in await stopped(answered, f)
+
+
+async def test_a_saved_notice_period_that_fits_no_choice_stops(profile: Profile) -> None:
+    answered = with_answers(profile, saved("notice_period", "2 weeks"))
+    f = field("Notice period", "select", ["Immediately", "1-2 weeks", "1 month+"])
+    assert "doesn't fit" in await stopped(answered, f)
+
+
+async def test_a_held_clearance_still_goes_to_the_model(profile: Profile) -> None:
+    authorization = profile.work_authorization.model_copy(update={"clearance": "secret"})
+    f = field("Do you hold a US Security Clearance?", "radio", list(YES_NO))
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft_yes(f.key)])]})
+    sheet = await map_answers(
+        [f], with_answers(profile, work_authorization=authorization), job=job_at(), llm=llm
+    )
+    assert [a.value for a in sheet.answers] == ["Yes"]
+
+
+def draft_yes(key: str) -> DraftAnswer:
+    return DraftAnswer(field_key=key, value="Yes", confidence=0.9, rationale="profile")
+
+
+async def test_a_non_compete_in_the_help_text_stops(profile: Profile) -> None:
+    f = FormField(
+        key="#q1",
+        label="Question 1",
+        kind="radio",
+        options=list(YES_NO),
+        help_text="Are you bound by a non-compete agreement?",
+    )
+    assert "Your answers" in await stopped(with_answers(profile), f)
+
+
+async def test_a_blocked_non_compete_wording_stops_plainly(profile: Profile) -> None:
+    f = field("Would you be willing to sign a non-compete agreement?", "radio", list(YES_NO))
+    assert await stopped(with_answers(profile), f) == "this is yours to answer"
 
 
 def test_the_new_questions_bring_the_banner_back() -> None:

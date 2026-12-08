@@ -1,3 +1,4 @@
+import re
 from collections.abc import Iterable, Mapping, Sequence
 
 from teky.apply.answers.agreements import (
@@ -24,10 +25,14 @@ from teky.apply.answers.llm import (
 from teky.apply.answers.questionnaire import (
     BY_ID,
     HOW_FOUND,
+    PROFILE_QUESTIONS,
+    QUESTIONS,
     SMS_OPT_IN,
     STRICT_SCORE,
+    Question,
     asked_each_time,
     asks_sms_opt_in,
+    blocked,
     question_score,
     saved_answer,
 )
@@ -42,7 +47,15 @@ from teky.apply.answers.source import asks_source, covered_pick, kept_pick, sour
 from teky.apply.answers.system_fields import system_field
 from teky.apply.form import TEXT_KINDS, FormField
 from teky.apply.profile import BankAnswer, Profile
-from teky.apply.sheet import PATH, Answer, AnswerSheet, Documents, JobContext, Unanswered
+from teky.apply.sheet import (
+    PATH,
+    Answer,
+    AnswerSheet,
+    Documents,
+    JobContext,
+    Unanswered,
+    norm,
+)
 from teky.llm.base import LLM
 from teky.resume.models import MasterResume
 
@@ -205,6 +218,53 @@ def _sms_stop(field: FormField, profile: Profile, company: str | None) -> Unansw
     return Unanswered(field_key=field.key, reason=reason)
 
 
+# Non-compete questions are worded too many ways for its patterns to catch, and the model must
+# never claim one. NDAs and non-solicits are left out: they're a separate question.
+_NON_COMPETE_WORDS = re.compile(
+    r"\b(?:non compete|noncompete|non competition|restrictive covenants?)\b"
+)
+# Nothing depends on these, so the usual guess beats a stop.
+_GUESSED = frozenset({HOW_FOUND, SMS_OPT_IN, "alert_frequency"})
+
+
+def _question_stop(field: FormField, question: Question, profile: Profile) -> Unanswered:
+    if saved_answer(profile, question.id) is None:
+        reason = f"this is yours to answer: save {question.prompt!r} under Your answers"
+    else:
+        # bank_answer already had its chance, so the saved answer didn't fit here.
+        reason = (
+            f"your saved answer to {question.prompt!r} doesn't fit this wording or its "
+            "choices; answer it here"
+        )
+    return Unanswered(field_key=field.key, reason=reason)
+
+
+def _your_answers_stop(
+    field: FormField, profile: Profile, company: str | None
+) -> Unanswered | None:
+    """A Your answers question that nothing saved or ruled on has filled: his to say, not the
+    model's, which never sees his saved answers. Profile questions are the rules' to stop on."""
+    non_compete = BY_ID["non_compete"]
+    asked = f"{field.label} {field.help_text or ''}"
+    if _NON_COMPETE_WORDS.search(norm(asked)):
+        # A wording the question itself excludes can never be filled from it.
+        if blocked(asked, non_compete):
+            return Unanswered(field_key=field.key, reason="this is yours to answer")
+        return _question_stop(field, non_compete, profile)
+    # A held clearance's level is in the profile, which the model sees.
+    held = profile.work_authorization.clearance is not None
+    for question in QUESTIONS:
+        if (
+            question.id in PROFILE_QUESTIONS
+            or question.id in _GUESSED
+            or (question.id == "clearance" and held)
+        ):
+            continue
+        if question_score(field.label, question, company) >= STRICT_SCORE:
+            return _question_stop(field, question, profile)
+    return None
+
+
 async def map_answers(
     fields: Sequence[FormField],
     profile: Profile,
@@ -279,6 +339,7 @@ async def map_answers(
                     or relocation_option_answer(field, profile)
                     or source_answer(field, job, how_found)
                     or _sms_stop(field, profile, company)
+                    or _your_answers_stop(field, profile, company)
                 )
         if result is not None:
             results[field.key] = result

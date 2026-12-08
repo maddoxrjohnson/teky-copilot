@@ -60,7 +60,9 @@ the value is a list of the options to tick.
 - Use only facts the profile or resume states, or that follow directly from them. If an \
 answer would need a fact they don't give (years with a tool the resume doesn't show, a \
 certification, a referral, a past salary, a desired or expected salary or pay \
-rate, a security clearance, a county), set value to "{NEEDS_HUMAN}". Never guess at those.
+rate, a security clearance, a county, relatives or family working at the company, having \
+worked for the company before, conflicts of interest, agreements or non-competes that \
+restrict where they can work), set value to "{NEEDS_HUMAN}". Never guess at those.
 - Only the resume's experience section is employment. Projects, even ones still under way, \
 are not employers or jobs: never give a project as a current or past company or job title.
 - Agreements, attestations and consent checkboxes are the candidate's to make: answer \
