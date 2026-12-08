@@ -305,3 +305,50 @@ async def test_a_reply_that_isnt_json_is_a_sync_error(
 
     with pytest.raises(HarnessSyncError, match="isn't JSON"):
         await harness_sync.sync(committed, harness, transport=httpx.MockTransport(html))
+
+
+async def test_a_pull_leaves_the_profiles_answers_alone_when_told_not_to_pull_them(
+    committed: async_sessionmaker[AsyncSession], harness: Settings, hosted: Hosted
+) -> None:
+    hosted.add("acme.wd1.myworkdayjobs.com", "hosted-pw")
+    # Fetching these would fail the sync.
+    hosted.answers = [{"not": "an answer"}]
+    before = load_profile(harness.profile_path).answer_bank
+    own = harness.model_copy(update={"harness_pull_answers": False})
+
+    report = await sync(committed, own, hosted, pushing=False)
+
+    assert report.pulled == {"created": 1}
+    assert load_profile(harness.profile_path).answer_bank == before
+    assert report.answers is None
+    assert report.lines() == ["Pulled accounts: 1 created; answers not pulled"]
+
+
+@pytest.mark.parametrize(
+    ("report", "expected"),
+    [
+        (
+            harness_sync.SyncReport(pulled={"created": 1}, answers=2, pulled_any=True),
+            ["Pulled accounts: 1 created; answers: 2"],
+        ),
+        (
+            harness_sync.SyncReport(pushed={"created": 1}),
+            ["Pushed accounts: 1 created"],
+        ),
+        (
+            harness_sync.SyncReport(
+                pulled={"kept": 1}, pushed={"created": 1}, answers=0, pulled_any=True
+            ),
+            ["Pulled accounts: 1 kept; answers: 0", "Pushed accounts: 1 created"],
+        ),
+        (
+            harness_sync.SyncReport(pulled={}, answers=0, pulled_any=True),
+            ["Pulled accounts: none; answers: 0"],
+        ),
+        (harness_sync.SyncReport(), ["Pushed accounts: none"]),
+    ],
+)
+def test_the_report_lines_say_what_each_direction_did(
+    report: harness_sync.SyncReport, expected: list[str]
+) -> None:
+    assert report.lines() == expected

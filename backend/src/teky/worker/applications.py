@@ -153,7 +153,8 @@ def _verify_source(ctx: dict[str, Any]) -> applying.VerifySource:
 
 def _adapters(ctx: dict[str, Any]) -> AdapterFor:
     """Adapters that can make and use Workday accounts and kept sign-ins (IBM's Google login),
-    when there's a key to keep them with and, for Workday, a profile email to make them for."""
+    when there's a key to keep them with and, for Workday, an email to make them for
+    (TEKY_ATS_ACCOUNT_EMAIL, else the profile's)."""
     settings = ctx["settings"]
     accounts: Accounts | None
     try:
@@ -163,9 +164,8 @@ def _adapters(ctx: dict[str, Any]) -> AdapterFor:
         return functools.partial(adapter_for, accounts=None)
     sign_ins = SignInStore(settings.sign_ins_dir, cipher)
     try:
-        accounts = AccountStore(
-            ctx["sessionmaker"], cipher, load_profile(settings.profile_path).email
-        )
+        email = settings.ats_account_email or load_profile(settings.profile_path).email
+        accounts = AccountStore(ctx["sessionmaker"], cipher, email)
     except ProfileError as exc:
         log.warning("worker.no_ats_accounts", error=str(exc))
         accounts = None

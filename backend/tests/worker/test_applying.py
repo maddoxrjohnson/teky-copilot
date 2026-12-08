@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -157,3 +158,31 @@ async def test_a_hand_off_window_is_sized_by_the_users_screen(
 
     assert await application_jobs.handoff_application(ctx, str(uuid.uuid4())) == "closed"
     assert sessions == [{"trace": False, "shown": True}]
+
+
+def account_store(ctx: dict[str, Any]) -> Any:
+    return application_jobs._adapters(ctx).keywords["accounts"]
+
+
+def test_workday_accounts_are_made_with_the_profile_email(settings: Settings) -> None:
+    keyed = settings.model_copy(update={"secret_key": SecretStr("a long enough test key")})
+
+    store = account_store({"settings": keyed, "sessionmaker": None})
+
+    assert store.email == "jordan.rivera@example.com"
+
+
+def test_a_set_ats_account_email_replaces_the_profile_email_even_without_a_profile(
+    settings: Settings, tmp_path: Path
+) -> None:
+    keyed = settings.model_copy(
+        update={
+            "secret_key": SecretStr("a long enough test key"),
+            "ats_account_email": "pat@example.com",
+            "profile_path": tmp_path / "missing.yaml",
+        }
+    )
+
+    store = account_store({"settings": keyed, "sessionmaker": None})
+
+    assert store.email == "pat@example.com"

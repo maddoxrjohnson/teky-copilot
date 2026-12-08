@@ -302,7 +302,7 @@ class AccountStore:
 
     sessionmaker: async_sessionmaker[AsyncSession]
     cipher: TokenCipher
-    # The profile's email, which new accounts are made with.
+    # The email new accounts are made with: TEKY_ATS_ACCOUNT_EMAIL, else the profile's.
     email: str
 
     async def login(self, tenant: str) -> Login:

@@ -79,12 +79,14 @@ class SyncReport:
     # None when answers weren't pulled; otherwise how many the hosted Teky has.
     answers: int | None = None
     conflicts: list[Conflict] = field(default_factory=list)
+    pulled_any: bool = False
 
     def lines(self) -> list[str]:
         out: list[str] = []
-        if self.pulled or self.answers is not None:
-            out.append(f"Pulled accounts: {_counts(self.pulled)}; answers: {self.answers}")
-        if self.pushed or self.answers is None:
+        if self.pulled_any:
+            answers = "answers not pulled" if self.answers is None else f"answers: {self.answers}"
+            out.append(f"Pulled accounts: {_counts(self.pulled)}; {answers}")
+        if self.pushed or not self.pulled_any:
             out.append(f"Pushed accounts: {_counts(self.pushed)}")
         out.extend(
             f"CONFLICT {c.tenant} ({c.direction}): kept {c.kept}, not {c.other}"
@@ -151,7 +153,11 @@ async def pull(
 ) -> None:
     try:
         accounts = _ACCOUNTS.validate_python(await _get(http, "/accounts"))
-        answers = _ANSWERS.validate_python(await _get(http, "/answers"))
+        answers = (
+            _ANSWERS.validate_python(await _get(http, "/answers"))
+            if settings.harness_pull_answers
+            else None
+        )
     except ValidationError as exc:
         raise HarnessSyncError(f"the hosted Teky sent something unexpected: {exc}") from exc
     cipher = TokenCipher(settings)
@@ -161,8 +167,10 @@ async def pull(
         report.pulled[result] = report.pulled.get(result, 0) + 1
         if result == "conflict":
             report.conflicts.append(Conflict(account.tenant, "pull", row.email, account.email))
-    _save_answers(settings.profile_path, answers)
-    report.answers = len(answers)
+    report.pulled_any = True
+    if answers is not None:
+        _save_answers(settings.profile_path, answers)
+        report.answers = len(answers)
 
 
 def _save_answers(path: Path, answers: list[BankAnswer]) -> None:
@@ -233,7 +241,8 @@ async def sync(
     pushing: bool = True,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> SyncReport:
-    # The pull replaces the profile's answers, and the push sends this database's passwords.
+    # The pull replaces the profile's answers (unless harness_pull_answers is off), and the push
+    # sends this database's passwords.
     if not settings.gmail_readonly or settings.demo:
         raise HarnessSyncError(
             "harness sync runs only on a practice harness (TEKY_GMAIL_READONLY=true)"
