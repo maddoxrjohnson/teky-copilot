@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -10,7 +11,7 @@ from typing import Any
 import pytest
 from google.oauth2.credentials import Credentials
 from pydantic import SecretStr
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.cli import demo_database_url, main, running_job_ids
@@ -26,6 +27,7 @@ from teky.domain.enums import (
 )
 from teky.ingest.gmail import SCOPES, load_credentials
 from teky.ingest.tokens import TokenCipher, load_token, save_token
+from teky.services import practice_report
 from teky.services.ats_accounts import get_or_create, reveal_password
 from teky.services.descriptions import LEGACY_NO_DESCRIPTION
 from teky.services.events import record_event
@@ -502,6 +504,86 @@ def test_practice_refuses_to_prepare_unless_dry_run_is_on(
     monkeypatch.setattr("sys.argv", ["teky", "practice", *step])
     with pytest.raises(SystemExit, match="TEKY_APPLY_DRY_RUN"):
         main()
+
+
+@pytest.mark.parametrize("flags", [["--real"], ["--json"]])
+def test_practice_report_refuses_real_or_json_alone(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, flags: list[str]
+) -> None:
+    monkeypatch.setattr("teky.cli.get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["teky", "practice", "report", *flags])
+    with pytest.raises(SystemExit, match="--real --json"):
+        main()
+
+
+@pytest.mark.db
+async def test_practice_report_real_json_prints_stuck_real_apps_read_only(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    async with committed() as session, session.begin():
+        stuck = await make_application(session, status=ApplicationStatus.FAILED)
+        stuck.failure_reason = "submitting failed: TimeoutError"
+        await make_application(session, status=ApplicationStatus.SUBMITTED)
+    hosted = settings.model_copy(
+        update={"practice_dir": tmp_path / "practice", "apply_dry_run": False}
+    )
+    read_only: list[str] = []
+    collect = practice_report.collect
+
+    async def watched(session: AsyncSession, **kw: bool) -> Any:
+        read_only.append(str(await session.scalar(text("show transaction_read_only"))))
+        return await collect(session, **kw)
+
+    monkeypatch.setattr("teky.cli.get_settings", lambda: hosted)
+    monkeypatch.setattr("teky.cli.practice_report.collect", watched)
+    monkeypatch.setattr("sys.argv", ["teky", "practice", "report", "--real", "--json"])
+
+    await asyncio.to_thread(main)
+
+    out = json.loads(capsys.readouterr().out)
+    assert (out["profile"], out["apps"]) == (True, 1)
+    [cluster] = out["clusters"]
+    assert cluster["app_ids"] == [str(stuck.id)]
+    assert cluster["jobs"][0]["company"] == "Acme"
+    assert read_only == ["on"]
+    assert not (tmp_path / "practice").exists()
+
+
+@pytest.mark.db
+async def test_practice_report_real_json_says_when_there_is_no_profile(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    fresh = settings.model_copy(update={"profile_path": tmp_path / "profile.yaml"})
+    monkeypatch.setattr("teky.cli.get_settings", lambda: fresh)
+    monkeypatch.setattr("sys.argv", ["teky", "practice", "report", "--real", "--json"])
+
+    await asyncio.to_thread(main)
+
+    assert json.loads(capsys.readouterr().out) == {"profile": False, "apps": 0, "clusters": []}
+
+
+@pytest.mark.db
+async def test_practice_report_without_flags_still_writes_the_scoreboard(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    committed: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    practising = settings.model_copy(update={"practice_dir": tmp_path / "practice"})
+    monkeypatch.setattr("teky.cli.get_settings", lambda: practising)
+    monkeypatch.setattr("sys.argv", ["teky", "practice", "report"])
+
+    await asyncio.to_thread(main)
+
+    assert (tmp_path / "practice" / "scoreboard.json").exists()
 
 
 @pytest.mark.db

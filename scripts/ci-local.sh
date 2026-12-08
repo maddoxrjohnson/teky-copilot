@@ -161,7 +161,7 @@ while IFS= read -r f; do
     scripts/harness.sh | scripts/test-harness.sh) note harness "$f" ;;
     scripts/land-dependabot.sh | scripts/test-land-dependabot.sh) note land_dependabot "$f" ;;
     scripts/harness-setup.sh | scripts/test-harness-setup.sh) note harness_setup "$f" ;;
-    compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh | scripts/soak-check.py | scripts/test-soak-check.sh | scripts/lane-digest.py | scripts/test-lane-digest.sh | scripts/test-fresh-start.sh | scripts/test-restore.sh) note images "$f" ;;
+    compose.prod.yaml | deploy/* | scripts/check-image-files.sh | scripts/test-backup.sh | scripts/test-auto-update.sh | scripts/promote-live.sh | scripts/test-promote-live.sh | scripts/hosted-stops.sh | scripts/test-hosted-stops.sh | scripts/soak-check.py | scripts/test-soak-check.sh | scripts/lane-digest.py | scripts/test-lane-digest.sh | scripts/test-fresh-start.sh | scripts/test-restore.sh) note images "$f" ;;
   esac
 done <<<"$files"
 
@@ -448,6 +448,7 @@ if [[ -n "${why[images]:-}" ]]; then
   step "images: backup round trip" scripts/test-backup.sh
   step "images: auto-update" scripts/test-auto-update.sh
   step "images: promote-live" scripts/test-promote-live.sh
+  step "images: hosted-stops" scripts/test-hosted-stops.sh
   step "images: soak check" scripts/test-soak-check.sh
   step "images: lane digest" scripts/test-lane-digest.sh
   step "images: fresh start" scripts/test-fresh-start.sh

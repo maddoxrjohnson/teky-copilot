@@ -833,12 +833,14 @@ async def _stuck_real_apps(db: AsyncSession) -> dict[str, uuid.UUID]:
 async def test_collect_real_reads_only_stuck_real_applications(db: AsyncSession) -> None:
     ids = await _stuck_real_apps(db)
 
-    real, _, _ = await pr.collect(db, real=True)
+    real, open_jobs, copilot_only = await pr.collect(db, real=True)
     practice, _, _ = await pr.collect(db)
 
     stuck = {ids[n] for n in ("asked", "broke", "clean", "answered", "never")}
     assert {a.id for a in real} == stuck
     assert {a.id for a in practice} == {ids["practice"]}
+    # Only the practice scoreboard counts open jobs.
+    assert (open_jobs, copilot_only) == (0, 0)
     clustered = {
         i
         for c in pr.build_report(real, open_jobs=0, copilot_only=0).clusters

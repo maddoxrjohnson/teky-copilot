@@ -344,7 +344,8 @@ async def collect(
     session: AsyncSession, *, real: bool = False
 ) -> tuple[list[PracticeApp], int, int]:
     """Practice applications as they stand, and (open jobs, those with no link to fill); with
-    `real`, the real applications that stopped for a person or failed instead. Only reads."""
+    `real`, the real applications that stopped for a person or failed instead, and (0, 0).
+    Only reads."""
     which = (
         Application.practice.is_(False)
         & Application.status.in_(STUCK)
@@ -421,6 +422,8 @@ async def collect(
         if real:
             app = _stuck_after_fill(app, failure, latest.get(app_id), moved.get(app_id))
         apps.append(replace(app, pool=QUINN_POOL) if quinn else app)
+    if real:
+        return apps, 0, 0
     jobs = list(
         await session.scalars(
             select(Job).options(selectinload(Job.sources)).where(Job.closed_at.is_(None))

@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import html
+import json
 import os
 import subprocess
 import sys
@@ -192,6 +193,10 @@ def main() -> None:  # noqa: PLR0912, PLR0915
             "capture": lambda: _capture(settings, args.id),
             "ingest": lambda: _practice_ingest(settings),
         }
+        if args.step == "report" and (args.real or args.json):
+            if not (args.real and args.json):
+                sys.exit("teky: use practice report --real --json together")
+            steps["report"] = lambda: _real_stops(settings)
         asyncio.run(steps.get(args.step, lambda: _practice(settings, args))())
     elif args.command == "harness":
         asyncio.run(_harness_sync(settings, pulling=not args.push, pushing=not args.pull))
@@ -229,7 +234,15 @@ def _add_practice(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") ->
         help="recheck each once per HEAD commit, past the day limits, after a fix shipped",
     )
     again.add_argument("ids", nargs="+", type=uuid.UUID)
-    steps.add_parser("report", help="write the practice scoreboard and backlog under var/practice")
+    report = steps.add_parser(
+        "report", help="write the practice scoreboard and backlog under var/practice"
+    )
+    report.add_argument(
+        "--real",
+        action="store_true",
+        help="with --json: where real applications got stuck, printed and not written",
+    )
+    report.add_argument("--json", action="store_true", help="with --real")
     steps.add_parser(
         "ingest",
         help="read the job lists and Adzuna once, plus Quinn-type Adzuna queries, and link the "
@@ -673,6 +686,24 @@ def head_sha() -> str:
         text=True,
         check=True,
     ).stdout.strip()
+
+
+async def _real_stops(settings: Settings) -> None:
+    """Where real applications stopped, as JSON on stdout. Run against a hosted Teky's
+    database, so it reads only and writes no file."""
+    engine = create_engine(str(settings.database_url))
+    try:
+        async with create_sessionmaker(engine)() as session, session.begin():
+            await session.execute(text("SET TRANSACTION READ ONLY"))
+            apps, _, _ = await practice_report.collect(session, real=True)
+            report = practice_report.build_report(apps, open_jobs=0, copilot_only=0)
+            jobs = await practice_report.jobs_for(session, report)
+    finally:
+        await engine.dispose()
+    out = practice_report.real_json(
+        report, jobs, profile=settings.profile_path.exists(), apps=len(apps)
+    )
+    sys.stdout.write(json.dumps(out) + "\n")
 
 
 async def _practice(settings: Settings, args: argparse.Namespace) -> None:
