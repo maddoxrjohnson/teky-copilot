@@ -1,0 +1,405 @@
+"""Which questions may take his saved answer to a differently worded question that means the same:
+only facts and preferences. Consents, pay, essays and anything about one company or job stay
+with the rules that already stop on them, or with him."""
+
+import re
+
+from teky.apply.answers.agreements import HELP_BLOCKERS
+from teky.apply.answers.eeo import asks_eeo
+from teky.apply.answers.llm import is_essay
+from teky.apply.answers.questionnaire import (
+    BY_ID,
+    EARLIEST_START,
+    HOW_FOUND,
+    PROFILE_QUESTIONS,
+    RELOCATE,
+    SMS_OPT_IN,
+    TEXT_WORDS,
+    asked_each_time,
+    asks_sms_opt_in,
+    question_score,
+)
+from teky.apply.answers.remember import unrememberable
+from teky.apply.answers.salary import PAY_WORDS
+from teky.apply.answers.source import asks_where_found
+from teky.apply.answers.system_fields import system_field
+from teky.apply.form import CHOICE_KINDS, FormField
+from teky.apply.profile import BankAnswer, Profile
+from teky.apply.sheet import PLACEHOLDERS, has, norm
+
+# Help-text blockers that name the very facts and preferences reuse is for: on a question
+# rather than a terms box they ask about him, not for his consent. "authoriz" would bar
+# "authorized to work"; the consent verb is caught below instead.
+_FACTS = frozenset(
+    (
+        "travel",
+        "relocat",
+        "citizen",
+        "clearance",
+        "eligib",
+        "sponsor",
+        "requir",
+        "shift",
+        "manager",
+        "supervisor",
+        "responsib",
+        "authoriz",
+        "authoris",
+    )
+)
+# "background" alone would bar "What is your educational background?"; checks are caught here.
+_KEPT_WORDS = re.compile(
+    r"\b(?:"
+    + "|".join(re.escape(w) for w in HELP_BLOCKERS if w not in _FACTS | {"background"})
+    + r"|background (?:check|screen|investigat)|transcri|note ?taker|otter|metaview|brighthire"
+    + r"|terms|conditions|privacy|polic(?:y|ies))"
+)
+# By prefix, so "agreeing" and "acknowledgement" count but "acceptable" doesn't.
+_AGREEING_VERBS = re.compile(
+    r"\b(?:accept(?!abl)|agree|acknowledg|consent|authori[sz]es?\b|certif(?:y|ies)\b|attest)"
+)
+_MORE_TEXT_WORDS = re.compile(r"\b(?:txt|imessage)\b")
+_PAY = re.compile(r"[$€£¥]|\b\d+k\b|\b(?:base|equity|bonus\w*|ote|per (?:hour|year|annum))\b")
+# Wordings that ask about this job's requirements or this employer without naming either, which
+# remember() writes as "this company" too.
+_ABOUT_THIS_JOB = re.compile(
+    r"\b(?:qualif|the (?:position|role|job)\b|job description|posting"
+    r"|(?:described|listed|outlined|stated) (?:above|below)|essential functions"
+    r"|this (?:company|organi[sz]ation|employer|opening|role|position|opportunity|job|team)\b"
+    r"|our\b(?! offices?\b)|(?:for|by|with|join) us\b|here\b|referr"
+    r"|interested in|excites you)"
+)
+# Words that ask a question he answers on each form, however it's worded.
+_EACH_TIME_WORDS = {
+    "clearance": ("clearance",),
+    "former_employee": (
+        "worked here",
+        "employed here",
+        "worked for",
+        "worked at",
+        "employed by",
+        "employed with",
+        "employed at",
+        "previously employ",
+        "former employee",
+        "past employee",
+        "rehire",
+    ),
+    "relatives": ("relative", "family"),
+    "onsite": ("onsite", "on site", "office", "in person", "commut", "hybrid"),
+    "notice_period": ("notice",),
+    "outside_us": ("outside", "other than the united states", "abroad", "international"),
+    "alert_frequency": ("alert",),
+    "non_compete": ("compet", "solicit", "restrictive", "non disclosure"),
+    "military_support": ("military", "defense", "defence"),
+    "conflict_of_interest": ("conflict",),
+    "disciplinary_action": ("disciplin",),
+    RELOCATE: ("relocat",),
+    EARLIEST_START: ("start",),
+}
+# Below STRICT_SCORE: a looser match to a question he answers himself is still his to answer.
+_EACH_TIME_SCORE = 70
+_SHORT_ANSWER_WORDS = 20
+
+_NUMBER_WORDS = (
+    {
+        w: str(n)
+        for n, w in enumerate(
+            [
+                "zero",
+                "one",
+                "two",
+                "three",
+                "four",
+                "five",
+                "six",
+                "seven",
+                "eight",
+                "nine",
+                "ten",
+                "eleven",
+                "twelve",
+                "thirteen",
+                "fourteen",
+                "fifteen",
+                "sixteen",
+                "seventeen",
+                "eighteen",
+                "nineteen",
+                "twenty",
+            ]
+        )
+    }
+    | {
+        w: str(n * 10)
+        for n, w in enumerate(
+            ["thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"], 3
+        )
+    }
+    | {"hundred": "100"}
+)
+_ORDINALS = {
+    w: f"{n}th"
+    for n, w in enumerate(
+        ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth"], 1
+    )
+}
+_ORDINAL = re.compile(r"(\d+)(?:st|nd|rd|th)")
+# "one of our offices", "which one": a pronoun, not a count.
+_NOT_A_COUNT_BEFORE = frozenset({"which", "any", "each", "every", "no", "the", "this", "that"})
+_SENTENCE_END = re.compile(r"[.?!:;]\s+|^\s*\d+[.)]\s*")
+
+_NUMBER = rf"(?:\d+|(?:{'|'.join(_NUMBER_WORDS)})(?: (?:{'|'.join(_NUMBER_WORDS)}))?)"
+_NOT_A_PLACE = (
+    "and|or|if|but|not|nor|our|your|their|my|the|a|an|this|that|these|those|one|any|each|every"
+    "|some|all|of|in|at|on|to|from|near|with|for|by|as|is|are|be|being|been|do|does|currently"
+    "|requir\\w*|offices?|site|locations?|headquarters|hq|city|area|region|today|now|time|weeks?"
+    "|days?|months?|years?|percent|remote|hybrid|onsite|person|please|you|we|they|company|team"
+    "|clients?|customers?|other|than|another|countr\\w*|where|within|distance|home|"
+    + "|".join(_NUMBER_WORDS)
+)
+_PLACE_WORD = rf"(?!(?:{_NOT_A_PLACE})\b)[a-z]+"
+_PLACE = rf"(?P<detail>{_PLACE_WORD}(?: {_PLACE_WORD}){{0,2}})"
+_WILLING = (
+    r"(?:(?:are you|would you be|will you be|(?:please )?confirm (?:that )?you are"
+    r"|please indicate (?:if|whether) you are) )?"
+    r"(?:willing|able|open|comfortable|available|prepared)(?: to)?"
+)
+_SUBJECT = rf"(?:{_WILLING}|(?:can|could|would|will) you)"
+_DAYS = rf"(?: {_NUMBER} days? (?:a|per|each) week)?"
+_ARRANGEMENT = (
+    r"(?:on site|onsite|hybrid|in person|in (?:an |the )?office|from (?:an |the )?office)"
+)
+_AI_KIND = (
+    r"(?:ai|llm|genai|generative ai)(?: (?:coding|code|programming|developer))?"
+    r" (?:tools?|assistants?|agents?|pair programmers?)"
+)
+_AI_NAMED = r"(?:github copilot|copilot|chatgpt|claude code|claude|cursor|gemini|codex)"
+_AI_NAMES = rf"(?P<detail>{_AI_NAMED}(?: (?:or|and) {_AI_NAMED})?)"
+_AI_USED = (
+    r"(?:have you (?:ever )?used|do you (?:have (?:any )?)?experience (?:using|with)"
+    r"|are you familiar with|do you use)"
+)
+_AI_WHERE = r"(?: (?:in your (?:daily |day to day |everyday )?work|at work|professionally))?"
+# The only questions whose saved answer may fill another wording: plain facts and preferences
+# that read the same on every form. The whole label must fit, so nothing can be tacked on ("and
+# share your data", "to write your application", "required"); the detail group is a place or a
+# tool that must match too.
+_TEMPLATES = {
+    family: [re.compile(t) for t in templates]
+    for family, templates in {
+        "travel": [
+            rf"{_SUBJECT} travel(?:ing)?(?: (?:up to )?{_NUMBER}(?: percent)?(?: of the time)?)?"
+            r"(?: for (?:work|business|client visits))?",
+            rf"is (?:{_NUMBER} (?:percent )?)?travel(?: of up to {_NUMBER}(?: percent)?)?"
+            r" acceptable(?: to you)?",
+            r"(?:how much|what (?:percentage|percent) of) travel (?:are you|would you be)"
+            r" (?:willing to do|comfortable with|open to)",
+        ],
+        "relocation": [
+            rf"{_SUBJECT} (?:consider )?relocat(?:e|ing|ion)(?: to {_PLACE})?(?: for work)?",
+        ],
+        "onsite": [
+            rf"{_SUBJECT} (?:work|working|be|being) {_ARRANGEMENT}"
+            rf"(?: (?:in|at|from|near|out of) {_PLACE})?{_DAYS}",
+            rf"{_SUBJECT} commut(?:e|ing)(?: to (?:the |an )?office| to {_PLACE})?{_DAYS}",
+            r"do you live within (?:a )?(?:reasonable )?commut(?:ing|able) distance (?:of|to|from)"
+            rf" (?:the office|{_PLACE})",
+            r"how many days (?:a|per) week (?:are you|would you be)"
+            r" (?:willing|able|open|comfortable) to work (?:on site|onsite|in person"
+            r"|in (?:the |an )?office)",
+        ],
+        "notice_period": [
+            r"(?:what is |what s )?(?:your )?(?:current )?notice period",
+            r"how much notice (?:do|would|will) you (?:need to give|need|have to give|require)"
+            r"(?: (?:to )?your (?:current )?employer)?",
+        ],
+        "education_level": [
+            r"(?:what is )?(?:(?:your|the) )?highest (?:level of education|degree|education level"
+            r"|level of schooling|educational attainment)(?: (?:(?:you have|you ve|you) )?"
+            r"(?:completed|earned|attained|achieved|obtained|received))?",
+            r"(?:what is )?(?:your )?(?:level of education|education level"
+            r"|educational attainment)(?: completed)?",
+        ],
+        "programming_language": [
+            r"(?:what is )?your (?:preferred|favorite|favourite|strongest|primary)"
+            r" (?:programming|coding) language",
+            r"(?:which|what) (?:programming|coding) language (?:are you (?:most comfortable"
+            r"|strongest|most proficient)(?: (?:coding|programming|working))?(?: in)?"
+            r"|do you prefer(?: to use)?"
+            r"|is your (?:strongest|preferred|favorite|favourite|primary))",
+            r"(?:preferred|primary) (?:programming|coding) language",
+        ],
+        # His own experience with the tools; "are you using" could mean on this application.
+        "ai_tools": [
+            rf"{_AI_USED} {_AI_KIND}(?: (?:such as|like|e g|including) {_AI_NAMES})?{_AI_WHERE}",
+            rf"{_AI_USED} {_AI_NAMES}{_AI_WHERE}",
+        ],
+        "citizenship": [
+            rf"are you an? {_PLACE} citizen(?: or national)?",
+            rf"are you a citizen of (?:the )?{_PLACE}",
+            r"(?:what is )?your (?:country of )?citizenship",
+            r"(?:what is your )?country of citizenship",
+        ],
+    }.items()
+}
+_CONFIRM = re.compile(r"^\W*(?:please\s+)?confirm\s+(?:that\s+)?", re.IGNORECASE)
+
+
+def _fit(text: str) -> tuple[str, str] | None:
+    """The family whose template the whole wording fits, and its place or tool, if any."""
+    words = norm(text)
+    for family, templates in _TEMPLATES.items():
+        for template in templates:
+            if found := template.fullmatch(words):
+                return family, (found.groupdict().get("detail") or "").replace(" ", "")
+    return None
+
+
+def _unconfirmed(label: str) -> str:
+    # Confirming he's willing to travel or move states a preference; only a label that fits a
+    # family whole may drop its "confirm" before the consent words are looked for.
+    return _CONFIRM.sub("", label) if _fit(label) else label
+
+
+def _kept_wording(text: str) -> str | None:
+    words = norm(text)
+    if TEXT_WORDS.search(words) or _MORE_TEXT_WORDS.search(words):
+        return "texting him is his own consent to give"
+    if _AGREEING_VERBS.search(words) or _KEPT_WORDS.search(words):
+        return "it asks for a consent or a statement he keeps for himself"
+    if has(words, PAY_WORDS) or _PAY.search(text.lower()):
+        return "pay is answered by the salary rules or by him"
+    if has(words, ("cover letter",)):
+        return "a cover letter is written for each job"
+    return None
+
+
+def _wording_barred(label: str) -> str | None:
+    """Why a question worded so mustn't take a saved answer by meaning, from its words alone."""
+    asked = FormField(key="#wording", label=label, kind="text")
+    refusals = (
+        (asks_eeo(asked), "equal opportunity answers aren't saved for next time"),
+        (asks_where_found(asked), "where you saw the job is answered for each job"),
+        (
+            bool(_ABOUT_THIS_JOB.search(norm(label))),
+            "it asks about this job or employer, so the answer wouldn't fit another",
+        ),
+        (is_essay(asked), "an essay is written for each job"),
+    )
+    return _kept_wording(_unconfirmed(label)) or next(
+        (why for refused, why in refusals if refused), None
+    )
+
+
+def _each_time(label: str, profile: Profile, company: str | None) -> bool:
+    words = f" {norm(label)}"
+    for question_id in profile.ask_each_time:
+        if any(f" {w}" in words for w in _EACH_TIME_WORDS.get(question_id, ())):
+            return True
+        question = BY_ID.get(question_id)
+        if question and question_score(label, question, company) >= _EACH_TIME_SCORE:
+            return True
+    return False
+
+
+def reuse_barred(field: FormField, company: str | None, profile: Profile) -> str | None:
+    """Why this field mustn't take a saved answer to a question that only means the same, or
+    None when it may."""
+    if system_field(field) is not None:
+        return "a system field is answered from its own saved answer"
+    real_options = [o for o in field.options if norm(o) not in PLACEHOLDERS]
+    refusals = (
+        (
+            _names_part_of(field.label, company),
+            "it asks about this company, so the answer wouldn't fit another",
+        ),
+        (
+            asked_each_time(field.label, profile, company) is not None
+            or _each_time(field.label, profile, company),
+            "he answers this one himself on each form",
+        ),
+        (asks_sms_opt_in(field), "texting him is his own consent to give"),
+        # A lone box or option is picked to agree to something, whatever its label says.
+        (
+            field.kind in CHOICE_KINDS and len(real_options) <= 1,
+            "a lone option is a consent he keeps for himself",
+        ),
+        (is_essay(field), "an essay is written for each job"),
+    )
+    return (
+        unrememberable(field, company)
+        or _kept_wording(
+            " ".join([_unconfirmed(field.label), field.help_text or "", *field.options])
+        )
+        or _wording_barred(field.label)
+        or next((why for refused, why in refusals if refused), None)
+    )
+
+
+def reuse_allowed(field: FormField, company: str | None, profile: Profile) -> bool:
+    """Whether this field may take a saved answer to a question that only means the same: its
+    whole label fits a family and nothing bars it. The caller must also check reusable()."""
+    return _fit(field.label) is not None and reuse_barred(field, company, profile) is None
+
+
+def _names_part_of(label: str, company: str | None) -> bool:
+    # "Have you interviewed with Northwind?" from Northwind Traders: names_company wants the whole
+    # name, less a legal suffix.
+    words = {w for w in norm(company or "").split() if len(w) >= 4}
+    return bool(words & _names(label))
+
+
+def reusable(entry: BankAnswer, field: FormField, profile: Profile) -> bool:
+    """Whether a saved answer may fill this field, worded differently from its own: both fit the
+    same family, with the same numbers and places. The caller must also check reuse_allowed()."""
+    if entry.field is not None or entry.question in (SMS_OPT_IN, HOW_FOUND):
+        return False
+    if entry.question in PROFILE_QUESTIONS or entry.question in profile.ask_each_time:
+        return False
+    if len(entry.answer.split()) > _SHORT_ANSWER_WORDS:
+        return False
+    wording = entry.patterns[0]
+    fit = _fit(wording)
+    if fit is None or fit != _fit(field.label) or plainly_different(wording, field.label):
+        return False
+    return _wording_barred(wording) is None and not _each_time(wording, profile, None)
+
+
+def _numbers(text: str) -> set[str]:
+    words = [_ORDINAL.sub(r"\1th", w) for w in norm(text.replace(",", "")).split()]
+    numbers = set()
+    for i, word in enumerate(words):
+        if word == "one" and (
+            i + 1 == len(words)
+            or words[i + 1] == "of"
+            or (i > 0 and words[i - 1] in _NOT_A_COUNT_BEFORE)
+        ):
+            continue
+        if word.isdigit() or _ORDINAL.fullmatch(word):
+            numbers.add(word)
+        elif word in _NUMBER_WORDS or word in _ORDINALS:
+            numbers.add(_NUMBER_WORDS.get(word) or _ORDINALS[word])
+    return numbers
+
+
+def _names(text: str) -> set[str]:
+    """Capitalised words that don't start a sentence: places, mostly, and tools or employers."""
+    names = set()
+    for sentence in _SENTENCE_END.split(text):
+        for word in re.findall(r"[A-Za-z][A-Za-z.'&-]*", sentence)[1:]:
+            if word[0].isupper() and word.split("'")[0] != "I":
+                names.add(norm(word).replace(" ", ""))
+    return names
+
+
+def plainly_different(a: str, b: str) -> bool:
+    """Two wordings that differ in a number or a name, so no model is asked whether they mean
+    the same. A name capitalised in one and written in the other in lower case, as Title Case
+    labels do, isn't a difference."""
+    if _numbers(a) != _numbers(b):
+        return True
+    words_a, words_b = set(norm(a).split()), set(norm(b).split())
+    only_a = {n for n in _names(a) if n not in words_b and n not in _names(b)}
+    only_b = {n for n in _names(b) if n not in words_a and n not in _names(a)}
+    return bool(only_a or only_b)
