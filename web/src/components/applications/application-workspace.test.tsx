@@ -571,12 +571,69 @@ describe("ApplicationWorkspace", () => {
         };
       }),
     );
+    const tab = { opener: window as unknown, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
     const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
 
     await user.click(await screen.findByRole("button", { name: "Finish in my Chrome" }));
 
     await waitFor(() => expect(sent).toBe(application.id));
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    await waitFor(() => expect(tab.location.href).toBe(application.job.apply_url));
+    expect(tab.opener).toBeNull();
+    expect(tab.close).not.toHaveBeenCalled();
+    expect(await screen.findByText("Opened the posting in a new tab")).toBeInTheDocument();
+    open.mockRestore();
+  });
+
+  it("closes the tab it opened when the form can't be sent to Chrome", async () => {
+    const { application } = seed({
+      status: "needs_human",
+      failure_reason: "a CAPTCHA came up after clicking submit, so it didn't go through",
+    });
+    server.use(
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        makePreparedForm({ application_id: application.id }),
+      ),
+      mockApi.post("/api/applications/{application_id}/chrome", () =>
+        apiError(409, "conflict", "Already submitted"),
+      ),
+    );
+    const tab = { opener: window as unknown, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Finish in my Chrome" }));
+
+    await waitFor(() => expect(tab.close).toHaveBeenCalled());
+    expect(tab.location.href).toBe("");
+    expect(await screen.findByText("Could not send it to Chrome")).toBeInTheDocument();
+    open.mockRestore();
+  });
+
+  it("asks him to open the posting himself when the browser blocks the new tab", async () => {
+    const { application } = seed({
+      status: "needs_human",
+      failure_reason: "a CAPTCHA came up after clicking submit, so it didn't go through",
+    });
+    server.use(
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        makePreparedForm({ application_id: application.id }),
+      ),
+      mockApi.post("/api/applications/{application_id}/chrome", () => ({
+        ...application,
+        status: "approved" as const,
+        channel: "copilot" as const,
+        failure_reason: null,
+      })),
+    );
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    await user.click(await screen.findByRole("button", { name: "Finish in my Chrome" }));
+
     expect(await screen.findByText("Ready in your Chrome")).toBeInTheDocument();
+    open.mockRestore();
   });
 
   it("offers only Chrome for a stuck SmartRecruiters form with nothing prepared", async () => {

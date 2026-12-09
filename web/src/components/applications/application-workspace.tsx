@@ -74,8 +74,14 @@ function StuckPreparedFormAction({ application }: { application: Application }) 
  * Chrome instead. */
 function ChromeButton({ application }: { application: Application }) {
   const chrome = useFinishInChrome(application.id);
+  const finish = () => {
+    const tab = window.open("", "_blank");
+    // Cut the posting's link back to Teky's tab, as noopener would.
+    if (tab) tab.opener = null;
+    chrome.mutate(tab);
+  };
   return (
-    <Button size="sm" variant="outline" onClick={() => chrome.mutate()} disabled={chrome.isPending}>
+    <Button size="sm" variant="outline" onClick={finish} disabled={chrome.isPending}>
       <GlobeIcon aria-hidden />
       Finish in my Chrome
     </Button>

@@ -368,25 +368,39 @@ export function useHandoffApplication() {
   );
 }
 
-/** Hand a stuck form to the Chrome extension, to finish in the user's own browser. */
+/** Hand a stuck form to the Chrome extension, to finish in the user's own browser. The caller
+ * opens a blank tab in the click itself (a tab opened after the request returns is blocked as a
+ * popup); it's pointed at the posting once the form is handed over, or closed if that fails. */
 export function useFinishInChrome(id: string) {
   const queryClient = useQueryClient();
 
-  return useMutation({
+  // The tab rides along as the mutation's variables for onSuccess and onError.
+  return useMutation<Application, Error, Window | null>({
     mutationFn: () =>
       unwrap(
         api.POST("/api/applications/{application_id}/chrome", {
           params: { path: { application_id: id } },
         }),
       ),
-    onSuccess: (application) => {
+    onSuccess: (application, tab) => {
       queryClient.setQueryData(queryKeys.applications.detail(id), application);
+      if (tab) {
+        tab.location.href = application.job.apply_url;
+        toast.success("Opened the posting in a new tab", {
+          description:
+            "Click the Teky extension there to fill it. Solve the CAPTCHA and submit there yourself.",
+        });
+        return;
+      }
       toast.success("Ready in your Chrome", {
         description:
           "Open the posting in Chrome and click the Teky extension to fill it. Solve the CAPTCHA and submit there yourself.",
       });
     },
-    onError: (error) => toast.error("Could not send it to Chrome", { description: error.message }),
+    onError: (error, tab) => {
+      tab?.close();
+      toast.error("Could not send it to Chrome", { description: error.message });
+    },
     onSettled: () => invalidateApplication(queryClient, id),
   });
 }
