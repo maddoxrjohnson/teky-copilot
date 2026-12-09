@@ -525,3 +525,48 @@ async def test_ratings_downgrade_keeps_hand_labels_unless_told_to_drop_them(
     finally:
         await engine.dispose()
         await drop_database(scratch)
+
+
+async def test_question_meanings_upgrade_defaults_and_downgrade(settings: Settings) -> None:
+    url = make_url(str(settings.database_url))
+    scratch = url.set(database=f"{url.database}_migrations").render_as_string(hide_password=False)
+    config = alembic_config(scratch)
+    await recreate_database(scratch)
+    engine = create_engine(scratch)
+    try:
+        await asyncio.to_thread(command.upgrade, config, "0033")
+        async with engine.connect() as conn:
+            assert await conn.scalar(text("select to_regclass('question_meanings')")) is None
+
+        await asyncio.to_thread(command.upgrade, config, "0034")
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "insert into question_meanings (wording, group_id, decided_by) "
+                    "values ('are you open to relocating', gen_random_uuid(), 'human')"
+                )
+            )
+        async with engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "select decided_by::text, model, prompt_version, "
+                        "created_at is not null, updated_at is not null from question_meanings"
+                    )
+                )
+            ).one()
+            assert tuple(row) == ("human", None, None, True, True)
+            labels = await conn.scalar(text("select enum_range(null::meaning_decider)::text[]"))
+            assert labels == ["exact", "model", "human"]
+
+        await asyncio.to_thread(command.downgrade, config, "0033")
+        async with engine.connect() as conn:
+            assert await conn.scalar(text("select to_regclass('question_meanings')")) is None
+            assert await conn.scalar(text("select to_regtype('meaning_decider')")) is None
+
+        await asyncio.to_thread(command.upgrade, config, "0034")
+        async with engine.connect() as conn:
+            assert await conn.scalar(text("select count(*) from question_meanings")) == 0
+    finally:
+        await engine.dispose()
+        await drop_database(scratch)

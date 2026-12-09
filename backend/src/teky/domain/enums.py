@@ -123,6 +123,12 @@ class EntityType(StrEnum):
     CONTACT = "contact"
 
 
+class MeaningDecider(StrEnum):
+    EXACT = "exact"
+    MODEL = "model"
+    HUMAN = "human"
+
+
 class NotificationKind(StrEnum):
     NEEDS_HUMAN = "needs_human"
     DIGEST = "digest"

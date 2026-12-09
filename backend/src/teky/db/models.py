@@ -37,6 +37,7 @@ from teky.domain.enums import (
     DescriptionSource,
     EmailStatus,
     JobSource,
+    MeaningDecider,
     NotificationKind,
     NotificationStatus,
     OutreachChannel,
@@ -511,3 +512,17 @@ class AtsAccount(UUIDPrimaryKey, TimestampMixin, Base):
     verify_resent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # A reset that still didn't get Teky signed in: no more tries there until it's cleared.
     reset_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class QuestionMeaning(TimestampMixin, Base):
+    """Which group of wordings one normalised question wording belongs to; wordings sharing a
+    group_id ask the same thing, so one saved answer can serve them all."""
+
+    __tablename__ = "question_meanings"
+
+    wording: Mapped[str] = mapped_column(Text, primary_key=True)
+    group_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    decided_by: Mapped[MeaningDecider] = mapped_column(pg_enum(MeaningDecider, "meaning_decider"))
+    # The LLM model id and prompt version behind a model verdict; null for exact and human.
+    model: Mapped[str | None] = mapped_column(String(100))
+    prompt_version: Mapped[int | None] = mapped_column(Integer)
