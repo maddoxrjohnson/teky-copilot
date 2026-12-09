@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply.adapters import POSTING_CLOSED, adapter_for
 from teky.apply.adapters.base import SERVER_ERROR, SITE_DOWN
+from teky.apply.adapters.generic import SUCCESSFACTORS_SIGN_IN
 from teky.apply.adapters.ibm import CODE_MISSING, GOOGLE_SIGN_IN
 from teky.apply.adapters.icims import ICIMS_SIGN_IN
 from teky.apply.adapters.oracle import ORACLE_EMAIL_GATE
@@ -93,6 +94,7 @@ WHEN = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
         ("page", POSTING_CLOSED, "", Kind.POLICY),
         ("page", ICIMS_SIGN_IN, "", Kind.POLICY),
         ("page", ORACLE_EMAIL_GATE, "", Kind.POLICY),
+        ("page", SUCCESSFACTORS_SIGN_IN, "", Kind.POLICY),
         ("page", GOOGLE_SIGN_IN, "", Kind.POLICY),
         ("page", CODE_MISSING, "", Kind.POLICY),
         ("page", SITE_DOWN, "", Kind.POLICY),

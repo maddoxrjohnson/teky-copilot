@@ -63,6 +63,7 @@ from teky.apply.sheet import (
     pick_option,
     school_option,
 )
+from teky.ats import successfactors
 
 log = structlog.get_logger()
 
@@ -232,6 +233,10 @@ _CLOSE_NOTICE_JS = """(mark) => {
   }
   return false;
 }"""
+SUCCESSFACTORS_SIGN_IN = (
+    "SuccessFactors asks for a sign-in or a new account before its form, which Teky doesn't "
+    "make; finish this one in your own browser"
+)
 # What boards show in place of the form once a posting is taken down or filled: a short line
 # of its own, not a sentence in a description like "not accepting applications from agencies".
 CLOSED_POSTING = re.compile(
@@ -395,7 +400,18 @@ class GenericAdapter:
             blockers.append(workday_account.WORKDAY_ACCOUNT)
         elif signals.login_wall and POSTING_CLOSED not in blockers:
             blockers.append("the form wants a login or a new account")
+        elif not blockers and await self._successfactors_posting(page):
+            blockers.append(SUCCESSFACTORS_SIGN_IN)
         return blockers
+
+    async def _successfactors_posting(self, page: Page) -> bool:
+        # A SuccessFactors career site on the employer's own domain shows only the posting;
+        # its Apply leads to the SuccessFactors candidate sign-in.
+        if await self._form_shown(page):
+            return False
+        with contextlib.suppress(PlaywrightError):
+            return successfactors.site_host(page.url, await page.content()) is not None
+        return False
 
     async def _common_blockers(self, page: Page, signals: PageSignals) -> list[str]:
         """What stops any site's form: a CAPTCHA to solve, the posting closed, a server error,

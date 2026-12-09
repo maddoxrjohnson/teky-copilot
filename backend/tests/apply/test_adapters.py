@@ -39,7 +39,7 @@ from teky.apply.adapters.base import (
 )
 from teky.apply.adapters.boards import redirected_to_closed_board
 from teky.apply.adapters.choices import same_value, scrolled_to
-from teky.apply.adapters.generic import CLOSED_POSTING, _pick_place
+from teky.apply.adapters.generic import CLOSED_POSTING, SUCCESSFACTORS_SIGN_IN, _pick_place
 from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.adapters.workday_sign_in import _RESEND
 from teky.apply.answers import deterministic_answer, map_answers
@@ -1230,6 +1230,36 @@ async def test_blockers(
 ) -> None:
     await page.goto(ats.url(name))
     assert await adapter.detect_blockers(page) == blockers
+
+
+SF_JOB = Path(__file__).parents[1] / "fixtures/ats/successfactors/ornl-detail.html"
+
+
+async def _employer_page(page: Page, body: str) -> None:
+    async def own(route: Route) -> None:
+        await route.fulfill(content_type="text/html", body=body)
+
+    await page.route("**/*", lambda route: route.abort())
+    await page.route("https://careers.example-lab.org/**", own)
+    await page.goto("https://careers.example-lab.org/job/Oak-Ridge-Analyst/1413663100/")
+
+
+@pytest.mark.browser
+async def test_a_successfactors_career_site_with_no_form_names_its_sign_in(page: Page) -> None:
+    # Career Site Builder pages on an employer's own domain show the posting; Apply leads to
+    # SuccessFactors's candidate sign-in, so "found no form" would send someone hunting a bug.
+    await _employer_page(page, SF_JOB.read_text())
+    assert await GenericAdapter().detect_blockers(page) == [SUCCESSFACTORS_SIGN_IN]
+
+
+@pytest.mark.browser
+async def test_a_form_on_a_successfactors_career_site_is_not_called_a_sign_in(page: Page) -> None:
+    body = SF_JOB.read_text().replace(
+        "</body>",
+        '<form><label for="q">Why this role?</label><textarea id="q"></textarea></form></body>',
+    )
+    await _employer_page(page, body)
+    assert await GenericAdapter().detect_blockers(page) == []
 
 
 @pytest.mark.browser

@@ -19,6 +19,7 @@ from sqlalchemy.orm import selectinload
 
 from teky.apply.adapters import POSTING_CLOSED, WORKDAY_ACCOUNT, adapter_for
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED, SITE_DOWN
+from teky.apply.adapters.generic import SUCCESSFACTORS_SIGN_IN
 from teky.apply.adapters.ibm import CODE_MISSING, GOOGLE_SIGN_IN
 from teky.apply.adapters.icims import ICIMS_SIGN_IN
 from teky.apply.adapters.oracle import ORACLE_EMAIL_GATE
@@ -64,6 +65,7 @@ POLICY_WORDS = tuple(
         ALREADY_APPLIED,
         ICIMS_SIGN_IN,
         ORACLE_EMAIL_GATE,
+        SUCCESSFACTORS_SIGN_IN,
         GOOGLE_SIGN_IN,
         CODE_MISSING,
         SITE_DOWN,
