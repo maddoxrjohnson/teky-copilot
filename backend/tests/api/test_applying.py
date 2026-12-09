@@ -89,6 +89,7 @@ async def test_the_prepared_form_shows_fields_answers_and_gaps(
         "exact_name": False,
         "only_among": [],
         "sole_row": False,
+        "reused": None,
     }
     assert body["answers"][2]["value"] == {
         "kind": "resume",
