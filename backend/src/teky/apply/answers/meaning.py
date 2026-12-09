@@ -3,6 +3,10 @@ only facts and preferences. Consents, pay, essays and anything about one company
 with the rules that already stop on them, or with him."""
 
 import re
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+
+from pydantic import BaseModel
 
 from teky.apply.answers.agreements import HELP_BLOCKERS
 from teky.apply.answers.eeo import asks_eeo
@@ -26,6 +30,7 @@ from teky.apply.answers.system_fields import system_field
 from teky.apply.form import CHOICE_KINDS, FormField
 from teky.apply.profile import BankAnswer, Profile
 from teky.apply.sheet import PLACEHOLDERS, has, norm
+from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 
 # Help-text blockers that name the very facts and preferences reuse is for: on a question
 # rather than a terms box they ask about him, not for his consent. "authoriz" would bar
@@ -168,8 +173,12 @@ _WILLING = (
 _SUBJECT = rf"(?:{_WILLING}|(?:can|could|would|will) you)"
 _DAYS = rf"(?: {_NUMBER} days? (?:a|per|each) week)?"
 _ARRANGEMENT = (
-    r"(?:on site|onsite|hybrid|in person|in (?:an |the )?office|from (?:an |the )?office)"
+    r"(?:(?P<hybrid>hybrid)"
+    r"|(?P<onsite>on site|onsite|in person|in (?:an |the )?office|from (?:an |the )?office))"
 )
+# Hybrid isn't on site, and neither is how many days a week: each office template names its kind
+# with a group, and only the same kind matches.
+_OFFICE_KINDS = ("hybrid", "onsite", "days")
 _AI_KIND = (
     r"(?:ai|llm|genai|generative ai)(?: (?:coding|code|programming|developer))?"
     r" (?:tools?|assistants?|agents?|pair programmers?)"
@@ -202,10 +211,8 @@ _TEMPLATES = {
         "onsite": [
             rf"{_SUBJECT} (?:work|working|be|being) {_ARRANGEMENT}"
             rf"(?: (?:in|at|from|near|out of) {_PLACE})?{_DAYS}",
-            rf"{_SUBJECT} commut(?:e|ing)(?: to (?:the |an )?office| to {_PLACE})?{_DAYS}",
-            r"do you live within (?:a )?(?:reasonable )?commut(?:ing|able) distance (?:of|to|from)"
-            rf" (?:the office|{_PLACE})",
-            r"how many days (?:a|per) week (?:are you|would you be)"
+            # No commuting or living-nearby template: those hinge on where each job is.
+            r"(?P<days>)how many days (?:a|per) week (?:are you|would you be)"
             r" (?:willing|able|open|comfortable) to work (?:on site|onsite|in person"
             r"|in (?:the |an )?office)",
         ],
@@ -247,12 +254,16 @@ _CONFIRM = re.compile(r"^\W*(?:please\s+)?confirm\s+(?:that\s+)?", re.IGNORECASE
 
 
 def _fit(text: str) -> tuple[str, str] | None:
-    """The family whose template the whole wording fits, and its place or tool, if any."""
+    """The family whose template the whole wording fits, and its place or tool, if any (after the
+    kind of office work, for that family)."""
     words = norm(text)
     for family, templates in _TEMPLATES.items():
         for template in templates:
             if found := template.fullmatch(words):
-                return family, (found.groupdict().get("detail") or "").replace(" ", "")
+                groups = found.groupdict()
+                detail = (groups.get("detail") or "").replace(" ", "")
+                kind = next((k for k in _OFFICE_KINDS if groups.get(k) is not None), None)
+                return family, detail if kind is None else f"{kind}:{detail}"
     return None
 
 
@@ -403,3 +414,73 @@ def plainly_different(a: str, b: str) -> bool:
     only_a = {n for n in _names(a) if n not in words_b and n not in _names(b)}
     only_b = {n for n in _names(b) if n not in words_a and n not in _names(a)}
     return bool(only_a or only_b)
+
+
+def same_fit(a: str, b: str) -> bool:
+    """Whether two wordings fit the same family with the same place, tool and numbers: the only
+    pairs the model is ever asked about."""
+    fit = _fit(a)
+    return fit is not None and fit == _fit(b) and not plainly_different(a, b)
+
+
+# Bumping it re-asks every wording the model has placed; his own splits stay.
+MEANING_PROMPT_VERSION = 1
+
+MEANING_SYSTEM = f"""\
+You compare questions from job application forms. A candidate saved answers to the known \
+questions; a new question may take one of those answers only if it asks exactly the same thing, \
+so the same answer is true for both.
+
+For each numbered new question, reply with the id of the known question it asks the same \
+thing as, choosing only from the ids listed after it, or "none". These make it a different \
+question: a different number, time window, place, company, employer or degree; a different \
+work arrangement, where hybrid, on site, commuting, living nearby and days a week are each \
+their own (on site, in office and in person are one arrangement); or asking more or less \
+than the known question. When in doubt, reply "none". Give one verdict per new question.
+
+{UNTRUSTED_NOTE}"""
+
+
+class MeaningVerdict(BaseModel):
+    number: int
+    same_as: str
+
+
+class MeaningVerdicts(BaseModel):
+    verdicts: list[MeaningVerdict]
+
+
+@dataclass(frozen=True, slots=True)
+class Classification:
+    system: str
+    content: str
+    choices: tuple[frozenset[str], ...]
+
+    def read(self, reply: MeaningVerdicts) -> list[str | None]:
+        """Per new wording, the known id the model placed it with, or None: for "none", an id
+        not offered for it, no verdict or two different ones."""
+        said: dict[int, set[str]] = {}
+        for verdict in reply.verdicts:
+            said.setdefault(verdict.number, set()).add(verdict.same_as.strip())
+        placed: list[str | None] = []
+        for number, choices in enumerate(self.choices, 1):
+            ids = said.get(number, set())
+            only = next(iter(ids)) if len(ids) == 1 else None
+            placed.append(only if only in choices else None)
+        return placed
+
+
+def classify(
+    new: Sequence[tuple[str, Collection[str]]], known: Mapping[str, str]
+) -> Classification:
+    """The request asking which known wording (by id) each new wording means, each offered only
+    the ids its saved-answer pairs allow."""
+    lines = ["Known questions:", *(f"{i}: {wording}" for i, wording in known.items()), ""]
+    lines.append("New questions:")
+    for number, (wording, ids) in enumerate(new, 1):
+        lines.append(f"{number}. {wording} ({' or '.join(sorted(ids))} or none)")
+    return Classification(
+        system=MEANING_SYSTEM,
+        content=untrusted("\n".join(lines), source="application form questions"),
+        choices=tuple(frozenset(ids) for _, ids in new),
+    )

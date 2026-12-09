@@ -179,6 +179,9 @@ class Settings(BaseSettings):
     profile_path: Path = REPO_ROOT / "profile.yaml"
     # Any answer less certain than this sends the application to a human before submitting.
     apply_min_confidence: float = Field(0.75, ge=0.0, le=1.0)
+    # Lets a saved answer fill a differently worded question that means the same, once the fast
+    # model agrees; off, only the saved wording itself is matched.
+    reuse_by_meaning: bool = True
     apply_headless: bool = True
     # While on, a submit refills and checks the form, then stops short of clicking the button.
     apply_dry_run: bool = True

@@ -1,6 +1,14 @@
 import pytest
 
-from teky.apply.answers.meaning import plainly_different, reusable, reuse_allowed, reuse_barred
+from teky.apply.answers.meaning import (
+    MeaningVerdicts,
+    classify,
+    plainly_different,
+    reusable,
+    reuse_allowed,
+    reuse_barred,
+    same_fit,
+)
 from teky.apply.answers.questionnaire import HOW_FOUND, RELOCATE, SALARY, SMS_OPT_IN
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer, Profile
@@ -587,10 +595,6 @@ def test_a_saved_answer_must_itself_fit_the_family_and_place(
 @pytest.mark.parametrize(
     ("saved", "label"),
     [
-        (
-            "do you live within commuting distance of the office",
-            "Do you live within commuting distance of the office?",
-        ),
         ("are you willing to relocate to austin", "Would you be willing to relocate to Austin?"),
         ("please confirm you are willing to travel", "Are you willing to travel?"),
     ],
@@ -609,3 +613,108 @@ def test_the_wiring_must_check_both_the_field_and_the_saved_answer(profile: Prof
 
     assert reusable(entry, lone_box, profile)
     assert not reuse_allowed(lone_box, COMPANY, profile)
+
+
+@pytest.mark.parametrize(
+    ("saved", "label"),
+    [
+        ("are you willing to work in the office", "Are you willing to work hybrid?"),
+        ("are you willing to work hybrid", "Are you willing to work on-site?"),
+        ("are you willing to work hybrid in austin", "Can you work on-site in Austin?"),
+        (
+            "are you willing to work on site",
+            "How many days a week are you willing to work on-site?",
+        ),
+    ],
+)
+def test_a_saved_answer_about_another_kind_of_office_work_is_not_reusable(
+    saved: str, label: str, profile: Profile
+) -> None:
+    assert not reusable(remembered(saved), field(label), profile)
+
+
+@pytest.mark.parametrize(
+    ("saved", "label"),
+    [
+        ("are you willing to work in the office in austin", "Can you work on-site in Austin?"),
+        ("are you willing to work in person", "Would you be comfortable working onsite?"),
+        ("are you willing to work hybrid", "Would you be open to working hybrid?"),
+    ],
+)
+def test_the_same_kind_of_office_work_in_other_words_is_reusable(
+    saved: str, label: str, profile: Profile
+) -> None:
+    assert reusable(remembered(saved), field(label), profile)
+
+
+def test_the_same_kind_of_office_work_somewhere_else_is_not_reusable(profile: Profile) -> None:
+    entry = remembered("are you willing to work hybrid in austin")
+
+    assert not reusable(entry, field("Are you willing to work hybrid in Boston?"), profile)
+
+
+def verdicts(*pairs: tuple[int, str]) -> MeaningVerdicts:
+    return MeaningVerdicts.model_validate(
+        {"verdicts": [{"number": n, "same_as": i} for n, i in pairs]}
+    )
+
+
+def test_classify_wraps_the_wordings_as_untrusted_and_lists_each_ones_choices() -> None:
+    asked = classify(
+        [("would you be open to traveling for work", {"k1"})],
+        {"k1": "are you willing to travel"},
+    )
+
+    assert asked.content.startswith("<untrusted")
+    assert "k1: are you willing to travel" in asked.content
+    assert "1. would you be open to traveling for work (k1 or none)" in asked.content
+    assert "when in doubt" in asked.system.lower()
+
+
+def test_classify_keeps_only_an_id_offered_for_that_wording() -> None:
+    asked = classify(
+        [("would you consider relocating", {"k1"}), ("can you travel for work", {"k2"})],
+        {"k1": "are you willing to relocate", "k2": "are you willing to travel"},
+    )
+
+    assert asked.read(verdicts((1, "k1"), (2, "k1"))) == ["k1", None]
+    assert asked.read(verdicts((1, "k7"), (2, "none"))) == [None, None]
+    # A wording given two answers has none.
+    assert asked.read(verdicts((1, "k1"), (1, "none"), (2, "k2"))) == [None, "k2"]
+    assert asked.read(verdicts()) == [None, None]
+
+
+def test_same_fit_needs_the_same_family_detail_and_numbers() -> None:
+    assert same_fit("are you willing to travel", "would you be open to traveling for work")
+    assert not same_fit("are you willing to travel", "are you willing to relocate")
+    assert not same_fit("are you willing to work on site", "are you willing to work hybrid")
+    assert not same_fit("are you willing to travel up to 25", "are you willing to travel up to 50")
+    assert not same_fit("may we text you", "may we text you")
+
+
+COMMUTING = [
+    "Do you live within commuting distance of us?",
+    "Do you live within commuting distance of Arlington, VA?",
+    "Are you willing to commute to work?",
+    "Are you willing to commute to campus?",
+    "Are you willing to commute to downtown?",
+    "Are you willing to commute to our Austin office?",
+    "Do you live within a reasonable commuting distance of the office?",
+    "Would you be able to commute to Austin?",
+]
+
+
+@pytest.mark.parametrize("label", COMMUTING)
+def test_commuting_and_living_nearby_never_reuse(label: str, profile: Profile) -> None:
+    # Each hinges on where that job is, so "Yes" for one employer says nothing about another.
+    assert not reuse_allowed(field(label), COMPANY, profile)
+    for saved in COMMUTING:
+        assert not reusable(remembered(norm(saved)), field(label), profile)
+        assert not same_fit(norm(saved), norm(label))
+
+
+def test_the_prompt_counts_on_site_in_office_and_in_person_as_one_arrangement() -> None:
+    system = classify([], {}).system
+
+    assert "on site, in office and in person are one arrangement" in system
+    assert "hybrid, on site, commuting, living nearby and days a week" in system
