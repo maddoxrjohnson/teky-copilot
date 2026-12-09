@@ -1514,6 +1514,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/questions/open": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Open Questions */
+    get: operations["list_open_questions_api_questions_open_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1928,6 +1945,28 @@ export interface components {
       strict: boolean;
       /** Field */
       field: string | null;
+    };
+    /** BarredField */
+    BarredField: {
+      /**
+       * Application Id
+       * Format: uuid
+       */
+      application_id: string;
+      /** Company */
+      company: string;
+      /** Job Title */
+      job_title: string;
+      /** Field Key */
+      field_key: string;
+      /** Label */
+      label: string;
+      /** Answer */
+      answer: string | string[] | null;
+      /** Source */
+      source: ("profile" | "resume" | "answer_bank" | "llm" | "default" | "human") | null;
+      /** Reason */
+      reason: string;
     };
     /** Blocker */
     Blocker: {
@@ -3210,6 +3249,60 @@ export interface components {
       extension: boolean;
       /** Resume Pdf */
       resume_pdf: boolean;
+    };
+    /** OpenField */
+    OpenField: {
+      /**
+       * Application Id
+       * Format: uuid
+       */
+      application_id: string;
+      /** Company */
+      company: string;
+      /** Job Title */
+      job_title: string;
+      /** Field Key */
+      field_key: string;
+      /** Label */
+      label: string;
+      /** Answer */
+      answer: string | string[] | null;
+      /** Source */
+      source: ("profile" | "resume" | "answer_bank" | "llm" | "default" | "human") | null;
+    };
+    /** OpenGroup */
+    OpenGroup: {
+      /** Id */
+      id: string;
+      /** Label */
+      label: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind:
+        | "text"
+        | "textarea"
+        | "email"
+        | "tel"
+        | "url"
+        | "select"
+        | "radio"
+        | "checkbox"
+        | "file"
+        | "date"
+        | "combobox";
+      /** Options */
+      options: string[];
+      /** Fields */
+      fields: components["schemas"]["OpenField"][];
+    };
+    /** OpenQuestions */
+    OpenQuestions: {
+      /** Groups */
+      groups: components["schemas"]["OpenGroup"][];
+      /** Barred */
+      barred: components["schemas"]["BarredField"][];
     };
     /** OutcomePatch */
     OutcomePatch: {
@@ -9768,6 +9861,62 @@ export interface operations {
       };
       /** @description Unprocessable Content */
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_open_questions_api_questions_open_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OpenQuestions"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
         headers: {
           [name: string]: unknown;
         };

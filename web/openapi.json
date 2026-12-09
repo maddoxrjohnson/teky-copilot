@@ -6516,6 +6516,65 @@
           }
         }
       }
+    },
+    "/api/questions/open": {
+      "get": {
+        "tags": ["questions"],
+        "summary": "List Open Questions",
+        "operationId": "list_open_questions_api_questions_open_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestions"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7553,6 +7612,77 @@
         "type": "object",
         "required": ["patterns", "answer", "kind", "question", "strict", "field"],
         "title": "BankAnswer"
+      },
+      "BarredField": {
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Application Id"
+          },
+          "company": {
+            "type": "string",
+            "title": "Company"
+          },
+          "job_title": {
+            "type": "string",
+            "title": "Job Title"
+          },
+          "field_key": {
+            "type": "string",
+            "title": "Field Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["profile", "resume", "answer_bank", "llm", "default", "human"]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "application_id",
+          "company",
+          "job_title",
+          "field_key",
+          "label",
+          "answer",
+          "source",
+          "reason"
+        ],
+        "title": "BarredField"
       },
       "Blocker": {
         "properties": {
@@ -10755,6 +10885,141 @@
         "required": ["resume", "profile", "preferences", "gmail", "extension", "resume_pdf"],
         "title": "OnboardingOut",
         "description": "Which setup steps are done; a file that is there but invalid counts as not done."
+      },
+      "OpenField": {
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Application Id"
+          },
+          "company": {
+            "type": "string",
+            "title": "Company"
+          },
+          "job_title": {
+            "type": "string",
+            "title": "Job Title"
+          },
+          "field_key": {
+            "type": "string",
+            "title": "Field Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["profile", "resume", "answer_bank", "llm", "default", "human"]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "application_id",
+          "company",
+          "job_title",
+          "field_key",
+          "label",
+          "answer",
+          "source"
+        ],
+        "title": "OpenField"
+      },
+      "OpenGroup": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "textarea",
+              "email",
+              "tel",
+              "url",
+              "select",
+              "radio",
+              "checkbox",
+              "file",
+              "date",
+              "combobox"
+            ],
+            "title": "Kind"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/OpenField"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["id", "label", "kind", "options", "fields"],
+        "title": "OpenGroup"
+      },
+      "OpenQuestions": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/OpenGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "barred": {
+            "items": {
+              "$ref": "#/components/schemas/BarredField"
+            },
+            "type": "array",
+            "title": "Barred"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["groups", "barred"],
+        "title": "OpenQuestions"
       },
       "OutcomePatch": {
         "properties": {

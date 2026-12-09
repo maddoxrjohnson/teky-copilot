@@ -44,6 +44,7 @@ from teky.services.applying.types import (
 from teky.services.events import record_event
 from teky.services.jobs import lacks_company_link
 from teky.services.meanings import MeaningIndex
+from teky.services.open_questions import place_open_wordings
 from teky.services.workflow import fills_in_chrome_only, transition_application
 
 log = structlog.get_logger()
@@ -98,6 +99,8 @@ async def prepare_application(
         made = await _source_picks(session, app.id)
         prepared_before = await _prepared_before(session, app.id)
 
+    # One per prepare, so its cap on model calls covers every page of the form.
+    meanings = MeaningIndex(sessionmaker, llm, settings) if llm is not None else None
     run = _Run(
         settings=settings,
         open_workspace=open_workspace,
@@ -107,8 +110,7 @@ async def prepare_application(
         verify_source=verify_source,
         fill_essay_drafts=_fills_essay_drafts(settings),
         tick_terms_boxes=ticks_terms_boxes(settings),
-        # One per prepare, so its cap on model calls covers every page of the form.
-        meanings=MeaningIndex(sessionmaker, llm, settings) if llm is not None else None,
+        meanings=meanings,
     )
     reached = False
 
@@ -146,6 +148,19 @@ async def prepare_application(
         await _prepare_failed(sessionmaker, application_id, target, earlier, reason)
         return None
 
+    stored = await _finish(sessionmaker, application_id, target, prepared)
+    if meanings is not None:
+        # After the form is committed, so the list sees it; the index's caps cover this too.
+        await place_open_wordings(sessionmaker, application_id, meanings, settings)
+    return stored
+
+
+async def _finish(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    application_id: uuid.UUID,
+    target: _Target,
+    prepared: _Prepared,
+) -> PreparedForm | None:
     async with sessionmaker() as session, session.begin():
         app = await session.get_one(Application, application_id, with_for_update=True)
         if await _moved_on(session, app, target):

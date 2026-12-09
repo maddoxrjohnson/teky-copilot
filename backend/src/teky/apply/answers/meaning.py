@@ -430,6 +430,13 @@ def plainly_different(a: str, b: str) -> bool:
     return bool(only_a or only_b)
 
 
+def fit_key(text: str) -> tuple[str, str, tuple[str, ...]] | None:
+    """The family, place or tool, and numbers of the template a wording fits, or None: two
+    wordings with different keys never mean the same."""
+    fit = _fit(text)
+    return None if fit is None else (*fit, tuple(sorted(_numbers(text))))
+
+
 def same_fit(a: str, b: str) -> bool:
     """Whether two wordings fit the same family with the same place, tool and numbers: the only
     pairs the model is ever asked about."""

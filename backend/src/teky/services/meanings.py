@@ -71,6 +71,37 @@ class MeaningIndex:
             if (group := self._groups.get(asked)) is not None and group == self._groups.get(saved)
         }
 
+    async def place(self, wordings: Iterable[str], others: Iterable[str]) -> None:
+        """Gives each of these wordings without a group one: the group of another wording it fits,
+        when the model agrees, else its own. One that fits another but wasn't asked about (the
+        caps, a failed call, or both new) stays without, to be tried at a later prepare."""
+        if not self._settings.reuse_by_meaning:
+            return
+        new = {w for w in wordings if len(w) <= MAX_WORDING}
+        known = {w for w in others if len(w) <= MAX_WORDING} | new
+        try:
+            await self._look_up(known)
+        except SQLAlchemyError:
+            log.warning("meanings.load_failed", exc_info=True)
+            return
+        unplaced = {w for w in new if w not in self._groups}
+        # Nothing joins a wording he split, so it's no partner.
+        partners = {
+            w: {p for p in known - {w} if p not in self._human and same_fit(w, p)} for w in unplaced
+        }
+        pairs = {(w, p) for w, found in partners.items() for p in found if p not in unplaced}
+        if pairs:
+            await self._classify(pairs)
+        alone = {
+            w: uuid.uuid4()
+            for w, found in partners.items()
+            if not found and w not in self._groups and w not in self._stale
+        }
+        if alone:
+            self._groups |= alone
+            for wording in await self._save(alone, {}):
+                self._groups.pop(wording, None)
+
     async def _look_up(self, wordings: set[str]) -> None:
         missing = wordings - self._looked_up
         if not missing:

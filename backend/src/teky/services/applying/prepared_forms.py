@@ -33,6 +33,9 @@ from teky.storage.yaml_files import locked, write_yaml
 
 log = structlog.get_logger()
 
+# Why a field he emptied himself is unanswered: left so on purpose, not waiting for an answer.
+CLEARED = "cleared by a person"
+
 
 def form_fields(form: PreparedForm) -> list[FormField]:
     return [FormField.model_validate(f) for f in form.fields]
@@ -183,7 +186,7 @@ async def edit_answers(
             old = answers.pop(field.key, None)
             if old is not None and cleared_letters is not None and (path := _drafted_letter(old)):
                 cleared_letters.append(path)
-            unanswered[field.key] = Unanswered(field_key=field.key, reason="cleared by a person")
+            unanswered[field.key] = Unanswered(field_key=field.key, reason=CLEARED)
             continue
         value = _check_edit(field, edit.value)
         if edit.remember:
