@@ -10,6 +10,7 @@ from typing import Protocol
 from playwright.async_api import Page
 
 from teky.apply.adapters.base import Adapter
+from teky.apply.answers.meaning import Meanings
 from teky.apply.profile import Schema
 from teky.config import Settings
 from teky.db.models import Application
@@ -94,6 +95,7 @@ class _Run:
     verify_source: VerifySource | None = None
     fill_essay_drafts: bool = False
     tick_terms_boxes: bool = False
+    meanings: Meanings | None = None
 
 
 class WrongChannel(Exception):

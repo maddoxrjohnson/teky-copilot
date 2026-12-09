@@ -1609,6 +1609,7 @@ export interface components {
        * @default false
        */
       sole_row: boolean;
+      reused: components["schemas"]["Reused"] | null;
     };
     /** AnswerEdit */
     AnswerEdit: {
@@ -4324,6 +4325,22 @@ export interface components {
        * Format: date-time
        */
       updated_at: string;
+    };
+    /**
+     * Reused
+     * @description Where an answer taken from another question came from: a saved answer to a wording that
+     *     means the same, or his answer copied from another application.
+     */
+    Reused: {
+      /** Wording */
+      wording: string;
+      /**
+       * How
+       * @enum {string}
+       */
+      how: "meaning" | "copied";
+      /** From Application */
+      from_application: string | null;
     };
     /** ReviewDecision */
     ReviewDecision: {

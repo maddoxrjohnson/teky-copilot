@@ -43,6 +43,7 @@ from teky.services.applying.types import (
 )
 from teky.services.events import record_event
 from teky.services.jobs import lacks_company_link
+from teky.services.meanings import MeaningIndex
 from teky.services.workflow import fills_in_chrome_only, transition_application
 
 log = structlog.get_logger()
@@ -106,6 +107,8 @@ async def prepare_application(
         verify_source=verify_source,
         fill_essay_drafts=_fills_essay_drafts(settings),
         tick_terms_boxes=ticks_terms_boxes(settings),
+        # One per prepare, so its cap on model calls covers every page of the form.
+        meanings=MeaningIndex(sessionmaker, llm, settings) if llm is not None else None,
     )
     reached = False
 

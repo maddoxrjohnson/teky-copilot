@@ -1,6 +1,7 @@
 """What a form's answers are made of, and how a value is matched to one of a field's options."""
 
 import re
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +27,15 @@ class FileRef(Schema):
     text: str | None = None
 
 
+class Reused(Schema):
+    """Where an answer taken from another question came from: a saved answer to a wording that
+    means the same, or his answer copied from another application."""
+
+    wording: str
+    how: Literal["meaning", "copied"]
+    from_application: uuid.UUID | None = None
+
+
 class Answer(Schema):
     field_key: str
     value: str | list[str] | FileRef
@@ -43,6 +53,7 @@ class Answer(Schema):
     # With only_among: the menu must offer exactly one row, one of those, and that row is picked
     # (the value is only a stand-in, as the row's own wording isn't known before it's opened).
     sole_row: bool = False
+    reused: Reused | None = None
 
 
 class Unanswered(Schema):

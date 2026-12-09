@@ -488,6 +488,7 @@ export function makeFormAnswer(overrides: Partial<FormAnswer> = {}): FormAnswer 
     exact_name: false,
     only_among: [],
     sole_row: false,
+    reused: null,
     ...overrides,
   };
 }

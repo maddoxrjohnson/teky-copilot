@@ -402,6 +402,11 @@ function AnswerRow({
             )}
           </span>
         )}
+        {answer?.reused && (
+          <span className="text-muted-foreground mt-1 block text-xs">
+            {`From your saved answer: '${answer.reused.wording}'`}
+          </span>
+        )}
       </TableCell>
       <TableCell className="align-top">
         {answer && (

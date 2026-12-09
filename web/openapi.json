@@ -6744,6 +6744,16 @@
             "type": "boolean",
             "title": "Sole Row",
             "default": false
+          },
+          "reused": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reused"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -6757,7 +6767,8 @@
           "aliases",
           "exact_name",
           "only_among",
-          "sole_row"
+          "sole_row",
+          "reused"
         ],
         "title": "Answer"
       },
@@ -13626,6 +13637,36 @@
           "updated_at"
         ],
         "title": "ResumeVersionOut"
+      },
+      "Reused": {
+        "properties": {
+          "wording": {
+            "type": "string",
+            "title": "Wording"
+          },
+          "how": {
+            "type": "string",
+            "enum": ["meaning", "copied"],
+            "title": "How"
+          },
+          "from_application": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Application"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["wording", "how", "from_application"],
+        "title": "Reused",
+        "description": "Where an answer taken from another question came from: a saved answer to a wording that\nmeans the same, or his answer copied from another application."
       },
       "ReviewDecision": {
         "properties": {

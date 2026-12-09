@@ -3,12 +3,14 @@ only facts and preferences. Consents, pay, essays and anything about one company
 with the rules that already stop on them, or with him."""
 
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 from pydantic import BaseModel
 
 from teky.apply.answers.agreements import HELP_BLOCKERS
+from teky.apply.answers.bank import yes_no_pair
 from teky.apply.answers.eeo import asks_eeo
 from teky.apply.answers.llm import is_essay
 from teky.apply.answers.questionnaire import (
@@ -20,16 +22,28 @@ from teky.apply.answers.questionnaire import (
     SMS_OPT_IN,
     TEXT_WORDS,
     asked_each_time,
+    asked_wordings,
     asks_sms_opt_in,
     question_score,
+    saved_answer,
 )
 from teky.apply.answers.remember import unrememberable
+from teky.apply.answers.rules import TRAVEL_AMOUNT
 from teky.apply.answers.salary import PAY_WORDS
 from teky.apply.answers.source import asks_where_found
 from teky.apply.answers.system_fields import system_field
 from teky.apply.form import CHOICE_KINDS, FormField
 from teky.apply.profile import BankAnswer, Profile
-from teky.apply.sheet import PLACEHOLDERS, has, norm
+from teky.apply.sheet import (
+    PATH,
+    PLACEHOLDERS,
+    Answer,
+    Reused,
+    equal_option,
+    has,
+    norm,
+    pick_option,
+)
 from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 
 # Help-text blockers that name the very facts and preferences reuse is for: on a question
@@ -483,4 +497,126 @@ def classify(
         system=MEANING_SYSTEM,
         content=untrusted("\n".join(lines), source="application form questions"),
         choices=tuple(frozenset(ids) for _, ids in new),
+    )
+
+
+REUSED_CONFIDENCE = 0.8
+
+
+class Meanings(Protocol):
+    async def same(self, pairs: Iterable[tuple[str, str]]) -> set[tuple[str, str]]: ...
+
+
+async def meaning_answers(
+    fields: Sequence[FormField],
+    profile: Profile,
+    company: str | None,
+    meanings: Meanings,
+    *,
+    travel_ok: bool | None = None,
+    educated: bool = False,
+) -> dict[str, Answer]:
+    """Saved answers to differently worded questions that mean the same, by field key. Only pairs
+    that pass reuse_allowed() and reusable() are offered, so the check can veto a match but never
+    make one; all of a page's pairs go in one batch."""
+    offered: dict[tuple[str, str], list[tuple[FormField, BankAnswer]]] = {}
+    for field in fields:
+        if not reuse_allowed(field, company, profile):
+            continue
+        entries = [e for e in profile.answer_bank if reusable(e, field, profile)]
+        # Saved answers that disagree are never offered: the check agreeing with only one of them
+        # mustn't pick which wins.
+        if not entries or len({norm(e.answer) for e in entries}) > 1:
+            continue
+        if not _agrees(field, entries[0].answer, profile, travel_ok=travel_ok, educated=educated):
+            continue
+        asked = asked_wordings(field.label, company)[0]
+        for entry in entries:
+            pair = (asked, asked_wordings(entry.patterns[0], company)[0])
+            offered.setdefault(pair, []).append((field, entry))
+    if not offered:
+        return {}
+    agreed = await meanings.same(list(offered))
+    answers: dict[str, Answer] = {}
+    for pair, found in offered.items():
+        if pair not in agreed:
+            continue
+        for field, entry in found:
+            if field.key not in answers and (answer := _reused_answer(field, entry)):
+                answers[field.key] = answer
+    return answers
+
+
+_US = frozenset({"us", "usa", "unitedstates", "unitedstatesofamerica", "america", "american"})
+
+
+def _agrees(
+    field: FormField, answer: str, profile: Profile, *, travel_ok: bool | None, educated: bool
+) -> bool:
+    """Whether a saved answer agrees with what his Settings or profile already say on the field's
+    topic, which the rules answer the same form from; False where that can't be told."""
+    fit = _fit(field.label)
+    if fit is None:
+        return False
+    family, detail = fit
+    said: bool | str | None = None
+    if family == "travel":
+        # Plain travel comes from his Settings switch alone, as travel_answer has it, and an amount
+        # only in the help text asks more than the label the saved answer was matched on.
+        in_label = TRAVEL_AMOUNT.search(field.label.lower())
+        in_help = TRAVEL_AMOUNT.search((field.help_text or "").lower())
+        if (travel_ok is None and not in_label and not in_help) or (in_help and not in_label):
+            return False
+        said = travel_ok
+    elif family == "relocation":
+        said = profile.willing_to_relocate
+    elif family == "onsite":
+        said = saved_answer(profile, "onsite")
+    elif family == "notice_period":
+        said = saved_answer(profile, "notice_period")
+    elif family == "education_level":
+        # His degree is in the profile, but no level a form names can be told from its wording.
+        return not educated
+    elif family == "citizenship":
+        said = profile.work_authorization.us_citizen
+        if said is not None and detail not in _US:
+            # Another country is free; "your country of citizenship" can't be told from a yes or
+            # no about the US.
+            return bool(detail)
+    if said is None:
+        return True
+    if isinstance(said, bool):
+        said = "yes" if said else "no"
+    return norm(answer) == norm(said)
+
+
+def _reused_answer(field: FormField, entry: BankAnswer) -> Answer | None:
+    value: str | list[str] = entry.answer
+    exact = False
+    if field.kind in CHOICE_KINDS:
+        first, *rest = entry.answer.split(PATH)
+        question = BY_ID.get(entry.question or "")
+        if (
+            entry.kind == "yes_no"
+            or norm(first) in {"yes", "no"}
+            or yes_no_pair(field)
+            or (question is not None and question.choice_only)
+        ):
+            # Never loosely: "Yes, with sponsorship" says more than the saved "Yes".
+            option = equal_option(field.options, [first])
+            exact = True
+        else:
+            option = pick_option(field.options, [first])
+        if option is None:
+            return None
+        value = [option] if field.kind == "checkbox" else PATH.join([option, *rest])
+    wording = entry.patterns[0]
+    return Answer(
+        field_key=field.key,
+        value=value,
+        source="answer_bank",
+        confidence=REUSED_CONFIDENCE,
+        rationale=f"means the same as your saved answer for {wording!r}",
+        exact_name=exact,
+        reused=Reused(wording=wording, how="meaning"),
     )

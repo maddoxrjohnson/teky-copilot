@@ -196,6 +196,42 @@ describe("FormPanel", () => {
     expect(screen.getByRole("region", { name: "Blockers" })).not.toHaveTextContent("still stopped");
   });
 
+  it("names the saved answer a reworded question took, but leaves its blocker open", async () => {
+    const reused = makeFormAnswer({
+      field_key: "#sponsorship",
+      value: "No",
+      source: "answer_bank",
+      confidence: 0.8,
+      rationale: "means the same as your saved answer for 'do you need visa sponsorship'",
+      reused: { wording: "do you need visa sponsorship", how: "meaning", from_application: null },
+    });
+    const { app } = seed({ form: { answers: [reused], unanswered: [], missing_required: [] } });
+    renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("Will you require visa sponsorship?");
+    expect(row("Will you require visa sponsorship?")).toHaveTextContent(
+      "From your saved answer: 'do you need visa sponsorship'",
+    );
+    // Reused in the same prepare that raised the blocker, so the blocker still stands.
+    const blockers = screen.getByRole("region", { name: "Blockers" });
+    expect(blockers).not.toHaveTextContent("Every blocker has been answered");
+    expect(within(blockers).queryByText("(answered)", { exact: false })).not.toBeInTheDocument();
+  });
+
+  it("names no saved answer for one that wasn't reworded", async () => {
+    const banked = makeFormAnswer({
+      field_key: "#sponsorship",
+      value: "No",
+      source: "answer_bank",
+      confidence: 0.8,
+    });
+    const { app } = seed({ form: { answers: [banked], unanswered: [], missing_required: [] } });
+    renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("Will you require visa sponsorship?");
+    expect(row("Will you require visa sponsorship?")).not.toHaveTextContent("From your saved");
+  });
+
   it("doesn't call the blockers just answered, or the dry run, a reason it's still stuck", async () => {
     const answered = {
       answers: [

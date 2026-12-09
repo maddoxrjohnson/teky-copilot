@@ -1082,13 +1082,13 @@ _PLAIN_TRAVEL = re.compile(
     r"travel(ing|ling)?( for (work|business|this role))?( if (needed|required))?"
 )
 # "Yes" to travelling says nothing about 50% of the time.
-_TRAVEL_AMOUNT = re.compile(r"\d|%|percent|how much|how often|up to")
+TRAVEL_AMOUNT = re.compile(r"\d|%|percent|how much|how often|up to")
 
 
 def travel_answer(field: FormField, travel_ok: bool | None) -> Answer | Unanswered | None:
     """A plain "are you open to travel?" is answered from the stance he set in Settings and
     from nothing else: unset stops it rather than leaving it to saved answers or the model."""
-    if not _PLAIN_TRAVEL.fullmatch(norm(field.label)) or _TRAVEL_AMOUNT.search(
+    if not _PLAIN_TRAVEL.fullmatch(norm(field.label)) or TRAVEL_AMOUNT.search(
         f"{field.label} {field.help_text or ''}".lower()
     ):
         return None

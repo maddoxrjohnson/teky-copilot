@@ -22,6 +22,7 @@ from teky.apply.answers.llm import (
     is_essay,
     llm_answers,
 )
+from teky.apply.answers.meaning import Meanings, meaning_answers
 from teky.apply.answers.questionnaire import (
     BY_ID,
     HOW_FOUND,
@@ -46,7 +47,7 @@ from teky.apply.answers.salary import posted_pay_range
 from teky.apply.answers.source import asks_source, covered_pick, kept_pick, source_answer
 from teky.apply.answers.system_fields import system_field
 from teky.apply.form import TEXT_KINDS, FormField
-from teky.apply.profile import BankAnswer, Profile
+from teky.apply.profile import BankAnswer, Profile, resolve_education
 from teky.apply.sheet import (
     PATH,
     Answer,
@@ -277,10 +278,12 @@ async def map_answers(
     made_before: Mapping[str, tuple[FormField, Answer]] | None = None,
     travel_ok: bool | None = None,
     tick_terms_boxes: bool = False,
+    meanings: Meanings | None = None,
 ) -> AnswerSheet:
     """Profile and resume facts first, then saved answers, then an onsite question's relocation
-    option, then where the job was found, and the LLM only for what's left. `made_before` holds
-    what Teky itself answered on the form prepared before, with the field it answered."""
+    option, then where the job was found, then a saved answer to a question `meanings` agrees
+    means the same, and the LLM only for what's left. `made_before` holds what Teky itself
+    answered on the form prepared before, with the field it answered."""
     settled, leftover = await _settle_letters(
         fields, documents, profile.full_name, can_draft=llm is not None
     )
@@ -348,6 +351,20 @@ async def map_answers(
         else:
             leftover.append(field)
 
+    reused = (
+        await meaning_answers(
+            [f for f in leftover if f.key not in letters],
+            profile,
+            job.company if job else None,
+            meanings,
+            travel_ok=travel_ok,
+            educated=resolve_education(profile, master) is not None,
+        )
+        if meanings is not None
+        else {}
+    )
+    results.update(reused)
+    leftover = [f for f in leftover if f.key not in reused]
     if leftover and llm is not None:
         drafted = await llm_answers(
             llm, leftover, profile=profile, master=master, job=job, model=model
