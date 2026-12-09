@@ -19,5 +19,5 @@ jobs:
     runs-on: [self-hosted, "${{ inputs.label }}"]
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: scripts/ci-runner-setup.sh

@@ -60,7 +60,7 @@ jobs:
           mkdir -p ~/.cache/teky
           flock -w 2400 ~/.cache/teky/vm.lock true ||
             { echo "the practice harness held the VM for 40 minutes: $(cat ~/.cache/teky/vm.lock)"; exit 1; }
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         if: steps.queue.outputs.passed != 'true'
         with:
           fetch-depth: 0
