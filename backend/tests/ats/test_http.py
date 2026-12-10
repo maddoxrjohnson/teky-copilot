@@ -554,3 +554,55 @@ async def test_the_workday_pacer_accepts_again_once_the_cooldown_is_over(
         assert not pacer.accepting()
         clock.now += 60
         assert pacer.accepting()
+
+
+WD_HOST = "acme.wd5.myworkdayjobs.com"
+
+
+async def test_a_short_cooldown_is_waited_out_through_the_pacers_sleep() -> None:
+    clock = Clock()
+    pacer = WorkdayPacer(3.0, clock=clock, sleep=clock.sleep)
+    assert await pacer.wait_out_short_cooldown()
+    assert clock.sleeps == []
+
+    await pacer.rate_limited(WD_HOST, None)
+    clock.now += 10
+    assert await pacer.wait_out_short_cooldown()
+
+    assert clock.sleeps == [50.0]
+    # The wait took no slot, so the next request is not spaced behind it.
+    clock.now += 50
+    await pacer.wait_turn(WD_HOST)
+    assert clock.sleeps == [50.0]
+
+
+async def test_a_short_cooldown_at_the_120_second_bound_is_waited_out() -> None:
+    clock = Clock()
+    pacer = WorkdayPacer(3.0, clock=clock, sleep=clock.sleep)
+    await pacer.rate_limited(WD_HOST, None)
+    await pacer.rate_limited(WD_HOST, None)
+
+    assert await pacer.wait_out_short_cooldown()
+
+    assert clock.sleeps == [120.0]
+
+
+async def test_a_cooldown_past_the_short_cooldown_bound_is_not_waited_out() -> None:
+    clock = Clock()
+    pacer = WorkdayPacer(3.0, clock=clock, sleep=clock.sleep)
+    await pacer.rate_limited(WD_HOST, 600.0)
+
+    assert not await pacer.wait_out_short_cooldown()
+
+    assert clock.sleeps == []
+
+
+async def test_a_short_cooldown_after_the_third_strike_is_not_waited_out() -> None:
+    clock = Clock()
+    pacer = WorkdayPacer(3.0, clock=clock, sleep=clock.sleep)
+    for _ in range(3):
+        await pacer.rate_limited(WD_HOST, None)
+
+    assert not await pacer.wait_out_short_cooldown(max_wait=10_000.0)
+
+    assert clock.sleeps == []

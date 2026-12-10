@@ -224,6 +224,23 @@ class WorkdayPacer:
         with self._locked() as state:
             return state["cooldown_until"] <= self._clock()
 
+    async def wait_out_short_cooldown(
+        self, *, max_wait: float = 120.0, max_strikes: int = 2
+    ) -> bool:
+        """Sleeps until a short cooldown is over and says whether requests may go again. A long
+        one, or one after more strikes, is left for a later run. Reserves no slot."""
+        remaining, strikes = await asyncio.to_thread(self._cooldown_left)
+        if remaining <= 0:
+            return True
+        if remaining > max_wait or strikes > max_strikes:
+            return False
+        await self._sleep(remaining)
+        return True
+
+    def _cooldown_left(self) -> tuple[float, int]:
+        with self._locked() as state:
+            return state["cooldown_until"] - self._clock(), int(state["strikes"])
+
     def _reserve(self, host: str) -> float:
         with self._locked() as state:
             now = self._clock()

@@ -85,6 +85,9 @@ class AtsLinker:
         self.rate_limited: set[BoardKey] = set()
         # Boards that had a retried lookup this run: each gets one, the rest wait for a later run.
         self.retried_boards: set[Found] = set()
+        # Jobs whose known Workday board refused them this run, in order, for a second try once
+        # a short cooldown is over.
+        self.refused: list[uuid.UUID] = []
         # A client with no pacer to read means no retry ever runs, which is worth saying once.
         self.no_pacer_logged = False
         self.visits = Visits(http)
@@ -217,15 +220,21 @@ class AtsLinker:
         match = self._resolve(job, candidates).job
         return match is None or not _fetches_details(match)
 
-    async def lookup(self, job: Job, *, retry: bool = False) -> Lookup:
+    async def lookup(self, job: Job, *, retry: bool = False, again: bool = False) -> Lookup:
         """With retry, only a known Workday board is searched again after a rate limit, and a
-        company with no board known is discovered again."""
+        company with no board known is discovered again. With again, a retry that follows this
+        run's own rate limit, which the board's one retry per run doesn't count."""
         # Without a pacer there is no telling when Workday accepts again, so the retry is over.
         if retry and not self._paced():
             return Lookup()
-        return await self._lookup(job, retry=retry)
+        return await self._lookup(job, retry=retry, again=again)
 
-    async def _lookup(self, job: Job, *, retry: bool) -> Lookup:
+    async def ready_to_retry(self, max_wait: float = 120.0) -> bool:
+        """Waits out a short Workday cooldown, for a second try at the jobs it refused."""
+        pacer = pacer_of(self.http)
+        return pacer is not None and await pacer.wait_out_short_cooldown(max_wait=max_wait)
+
+    async def _lookup(self, job: Job, *, retry: bool, again: bool = False) -> Lookup:
         lookup = Lookup()
         now = datetime.now(UTC)
         company = job.company
@@ -241,7 +250,12 @@ class AtsLinker:
         # No Workday board to retry any more, so the retry is over with nothing found.
         if retry and (found is None or found[0] != AtsProvider.WORKDAY):
             return lookup
-        if retry and not await self._retryable(found):
+        if again and found is not None:
+            # Else the board would answer from this run's failure without sending anything.
+            key = self._board_key(*found, job.title)
+            self.failed.discard(key)
+            self.rate_limited.discard(key)
+        elif retry and not await self._retryable(found):
             lookup.skipped = True
             return lookup
         if found is None or found[0] in UNSUPPORTED:
@@ -251,6 +265,8 @@ class AtsLinker:
         if not candidates:
             key = self._board_key(provider, slug, job.title)
             lookup.rate_limited = key in self.rate_limited
+            if lookup.rate_limited:
+                self.refused.append(job.id)
             # A board that failed to load says nothing about this title, so it is tried again.
             if key not in self.failed:
                 lookup.payload = {
@@ -409,6 +425,12 @@ class AtsLinker:
         """Whether a board at this company failed to load this run, for any title: a searched
         board that failed for one title (often a rate limit or robots.txt) fails for the rest."""
         return any(key[:2] == found and key not in self.boards for key in self.failed)
+
+    def board_refused_only(self, found: Found) -> bool:
+        """Whether a board failed to load this run only from Workday's rate limit, which a
+        short wait can undo."""
+        failed = [key for key in self.failed if key[:2] == found and key not in self.boards]
+        return bool(failed) and all(key in self.rate_limited for key in failed)
 
     @staticmethod
     def _board_key(provider: AtsProvider, slug: str, title: str) -> BoardKey:

@@ -336,6 +336,8 @@ class _Run:
         self.report = report
         self.counts = report.counts
         self.ats = AtsLinker(sessionmaker, http=http, settings=settings)
+        # Set for the second try at the jobs a Workday rate limit held back this run.
+        self.second_try = False
 
     async def emails(self, gmail: Mailbox) -> None:
         try:
@@ -408,9 +410,32 @@ class _Run:
                 log.info("ingest.budget_spent", deferred=self.counts.deferred)
                 break
             await self.job(job_id)
+        await self._second_try(deadline)
+
+    async def _second_try(self, deadline: float) -> None:
+        # What a short cooldown held back is worth another go now; the rest keeps its rate-limit
+        # event, so a later run retries it.
+        refused = list(self.ats.refused)
+        # Only the ones that recorded the rate limit, which a job past the link window doesn't.
+        async with self.sessionmaker() as session:
+            due = set(
+                await session.scalars(
+                    select(Job.id).where(
+                        Job.id.in_(refused), rate_limit_retry_due(datetime.now(UTC))
+                    )
+                )
+            )
+        self.second_try = True
+        for job_id in (j for j in refused if j in due):
+            # The wait counts against the budget, which keeps the margin for apply and the record.
+            left = deadline - monotonic()
+            if left < 0 or not await self.ats.ready_to_retry(max_wait=min(120.0, left)):
+                break
+            await self.job(job_id)
 
     async def job(self, job_id: uuid.UUID) -> None:
-        self.counts.jobs_considered += 1
+        # The second try is a job's second turn, not another job.
+        self.counts.jobs_considered += not self.second_try
         try:
             await self._process(job_id)
         except Exception as exc:
@@ -445,9 +470,10 @@ class _Run:
         # Checked before the ATS lookup as well, so a role ruled out by its title costs no
         # requests; the description the ATS adds can still rule it out afterwards.
         rejection = prefilter(self.prefs, job, internship=intern)
+        retrying = retry is not None and relink is None
         # The lookup is rate-limited and retried, so it runs with no transaction open.
         lookup = (
-            await self.ats.lookup(job, retry=retry is not None and relink is None)
+            await self.ats.lookup(job, retry=retrying, again=retrying and self.second_try)
             if rejection is None
             and job.ats_job_id is None
             and (previous is None or relink is not None or retry is not None)

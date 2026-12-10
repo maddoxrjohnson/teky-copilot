@@ -1605,7 +1605,7 @@ async def test_a_workday_lookup_that_hit_a_429_is_retried_once_workday_accepts_a
     master: MasterResume,
 ) -> None:
     clock = PacerClock()
-    pacer = WorkdayPacer(0, clock=clock)
+    pacer = WorkdayPacer(0, clock=clock, sleep=no_sleep)
     tenant = WorkdayTenant(respx_mock)
     tenant.titles = WORKDAY_TITLES[:1]
     [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
@@ -1619,6 +1619,9 @@ async def test_a_workday_lookup_that_hit_a_429_is_retried_once_workday_accepts_a
         "discovered",
         "ats_lookup_rate_limited",
         "fit_scored",
+        # Waited for, but the cooldown wasn't over (this pacer's sleep doesn't move its clock).
+        "ats_lookup_retried",
+        "ats_lookup_rate_limited",
     ]
 
     # Still cooling down: Workday isn't asked.
@@ -1636,6 +1639,71 @@ async def test_a_workday_lookup_that_hit_a_429_is_retried_once_workday_accepts_a
     assert tenant.search.call_count == 2
 
 
+class SleepingPacerClock(PacerClock):
+    """Its sleep moves it forward, as waiting out a cooldown does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sleeps: list[float] = []
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+async def test_ingest_retries_a_refused_workday_lookup_in_the_same_run(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+) -> None:
+    clock = SleepingPacerClock()
+    pacer = WorkdayPacer(0, clock=clock, sleep=clock.sleep)
+    tenant = WorkdayTenant(respx_mock)
+    tenant.titles = WORKDAY_TITLES[:1]
+    [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
+
+    report = await workday_run(committed, settings, master, pacer, scoring_llm())
+
+    assert tenant.search.call_count == 2
+    assert await linked_ids(committed) == {job_id}
+    (waited,) = clock.sleeps
+    assert 60 <= waited <= 120
+    assert (report.counts.platform_only, report.counts.rescored) == (1, 1)
+    events = await job_events(committed, job_id)
+    assert events.index("ats_lookup_rate_limited") < events.index("ats_lookup_retried")
+    # Linked, so nothing is left for a later run to retry.
+    await workday_run(committed, settings, master, pacer, scoring_llm())
+    assert tenant.search.call_count == 2
+
+
+async def test_the_same_run_retry_waits_no_longer_than_the_budget_left(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    master: MasterResume,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = SleepingPacerClock()
+    pacer = WorkdayPacer(0, clock=clock, sleep=clock.sleep)
+    tenant = WorkdayTenant(respx_mock)
+    tenant.titles = WORKDAY_TITLES[:1]
+    await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
+    # The run's clock stands still, so 30 s of budget are left when the 60 s cooldown starts.
+    monkeypatch.setattr("teky.services.ingestion.monotonic", lambda: 0.0)
+
+    await workday_run(
+        committed,
+        settings.model_copy(update={"ingest_budget_seconds": 30.0}),
+        master,
+        pacer,
+        scoring_llm(),
+    )
+
+    assert (clock.sleeps, tenant.search.call_count) == ([], 1)
+    assert await linked_ids(committed) == set()
+
+
 async def test_a_429_retry_goes_to_one_job_per_workday_board_per_run(
     committed: async_sessionmaker[AsyncSession],
     respx_mock: respx.MockRouter,
@@ -1643,7 +1711,7 @@ async def test_a_429_retry_goes_to_one_job_per_workday_board_per_run(
     master: MasterResume,
 ) -> None:
     clock = PacerClock()
-    pacer = WorkdayPacer(0, clock=clock)
+    pacer = WorkdayPacer(0, clock=clock, sleep=no_sleep)
     tenant = WorkdayTenant(respx_mock)
     await seed_workday_jobs(committed, WORKDAY_TITLES)
     llm = scoring_llm()
@@ -1668,7 +1736,7 @@ async def test_a_429_on_the_retry_stops_the_run_and_lengthens_the_cooldown(
 ) -> None:
     clock = PacerClock()
     path = tmp_path / "workday.json"
-    pacer = WorkdayPacer(0, path=path, clock=clock)
+    pacer = WorkdayPacer(0, path=path, clock=clock, sleep=no_sleep)
     tenant = WorkdayTenant(respx_mock)
     await seed_workday_jobs(committed, WORKDAY_TITLES)
     llm = scoring_llm()
@@ -1699,7 +1767,7 @@ async def test_a_job_over_a_week_old_records_no_rate_limit(
     master: MasterResume,
 ) -> None:
     clock = PacerClock()
-    pacer = WorkdayPacer(0, clock=clock)
+    pacer = WorkdayPacer(0, clock=clock, sleep=no_sleep)
     tenant = WorkdayTenant(respx_mock)
     [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
     async with committed() as session, session.begin():
@@ -1725,7 +1793,7 @@ async def test_a_429_on_one_boards_retry_holds_back_the_other_boards_retry(
     master: MasterResume,
 ) -> None:
     clock = PacerClock()
-    pacer = WorkdayPacer(0, clock=clock)
+    pacer = WorkdayPacer(0, clock=clock, sleep=no_sleep)
     other_api = "https://globex.wd1.myworkdayjobs.com/wday/cxs/globex/External"
     first, second = WorkdayTenant(respx_mock), WorkdayTenant(respx_mock, other_api)
     [first_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
@@ -1811,7 +1879,11 @@ async def test_a_job_due_only_for_a_429_retry_is_not_planned_for_a_web_search(
     monkeypatch.setattr(AtsLinker, "plan_searches", recording)
 
     report = await workday_run(
-        committed, settings, master, WorkdayPacer(0, clock=PacerClock()), scoring_llm()
+        committed,
+        settings,
+        master,
+        WorkdayPacer(0, clock=PacerClock(), sleep=no_sleep),
+        scoring_llm(),
     )
 
     assert report.counts.jobs_considered == 1
@@ -1825,7 +1897,7 @@ async def test_a_429_retry_that_finds_no_listing_costs_no_llm_call(
     master: MasterResume,
 ) -> None:
     clock = PacerClock()
-    pacer = WorkdayPacer(0, clock=clock)
+    pacer = WorkdayPacer(0, clock=clock, sleep=no_sleep)
     tenant = WorkdayTenant(respx_mock)
     tenant.titles = []
     [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
@@ -1850,7 +1922,7 @@ async def test_a_description_for_a_job_waiting_on_a_429_retry_is_scored_without_
     settings: Settings,
     master: MasterResume,
 ) -> None:
-    pacer = WorkdayPacer(0, clock=PacerClock())
+    pacer = WorkdayPacer(0, clock=PacerClock(), sleep=no_sleep)
     tenant = WorkdayTenant(respx_mock)
     [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
     await workday_run(committed, settings, master, pacer, scoring_llm())
@@ -1885,7 +1957,7 @@ async def test_a_retry_that_hits_another_429_comes_due_again(
     master: MasterResume,
 ) -> None:
     clock = PacerClock()
-    pacer = WorkdayPacer(0, clock=clock)
+    pacer = WorkdayPacer(0, clock=clock, sleep=no_sleep)
     tenant = WorkdayTenant(respx_mock)
     tenant.titles = WORKDAY_TITLES[:1]
     [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
@@ -1914,7 +1986,7 @@ async def test_a_429_retry_ends_once_the_board_is_no_longer_workday(
     master: MasterResume,
 ) -> None:
     clock = PacerClock()
-    pacer = WorkdayPacer(0, clock=clock)
+    pacer = WorkdayPacer(0, clock=clock, sleep=no_sleep)
     tenant = WorkdayTenant(respx_mock)
     [job_id] = await seed_workday_jobs(committed, WORKDAY_TITLES[:1])
     llm = scoring_llm()

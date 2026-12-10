@@ -28,7 +28,7 @@ from teky.ingest import adzuna
 from teky.llm.base import LLM
 from teky.preferences import Preferences
 from teky.services import company_lists, feed_ingest
-from teky.services.ats_linking import JOB_WITH_SOURCES, AtsLinker, Linked
+from teky.services.ats_linking import JOB_WITH_SOURCES, AtsLinker, Linked, Lookup
 from teky.services.board_polling import _FETCH_ERRORS, posting_from_ats
 from teky.services.company_lists import ListedFirm
 from teky.services.jobs import upsert_job_from_source
@@ -136,6 +136,11 @@ async def _quinn_boards(
         if monotonic() > deadline:
             break
         workday_firm = firm.provider == AtsProvider.WORKDAY
+        if workday_firm and limited and pacer is not None:
+            # A short cooldown is waited out; only a long one ends the Workday boards.
+            limited = not await pacer.wait_out_short_cooldown(
+                max_wait=min(120.0, deadline - monotonic())
+            )
         if workday_firm and (limited or not can_pace or not await asyncio.to_thread(accepting)):
             if not counts["workday_skipped"]:
                 log.info("practice.quinn_boards_workday_skipped", paced=can_pace, limited=limited)
@@ -144,7 +149,8 @@ async def _quinn_boards(
         try:
             listed = await _partner_jobs(http, firm, now=now)
         except _FETCH_ERRORS as exc:
-            # A Workday 429 is the cooldown's doing, not this board's; no Workday board goes on.
+            # A Workday 429 is the cooldown's doing, not this board's; the next Workday board
+            # waits for it to end.
             limited = limited or (workday_firm and is_workday_rate_limit(exc))
             log.warning("practice.quinn_board_failed", company=firm.name, error=str(exc))
             continue
@@ -282,10 +288,15 @@ async def _link(
             # Discovery for an earlier job may have just ruled this company out, or its board
             # failed earlier this run and would only be skipped again, sending nothing.
             found = await linker.known(job.company)
-            if not await _needs_lookup(job, linker, datetime.now(UTC)) or (
-                found is not None and linker.board_failed(found)
-            ):
+            if not await _needs_lookup(job, linker, datetime.now(UTC)):
                 moot += 1
+                continue
+            if found is not None and linker.board_failed(found):
+                # A rate limit only holds the board back for a while: kept for a second try.
+                if linker.board_refused_only(found):
+                    linker.refused.append(job_id)
+                else:
+                    moot += 1
                 continue
             # The cap bounds requests and time, so past it only a lookup that the board fetched
             # earlier this run answers with no request still goes ahead, and takes no turn.
@@ -303,16 +314,57 @@ async def _link(
                 charged = lookup.checked_at is not None or linker.requests != before
             finally:
                 looked_up += charged
-            async with sessionmaker() as session, session.begin():
-                job = await session.get_one(
-                    Job, job_id, options=JOB_WITH_SOURCES, with_for_update=True
-                )
-                outcome, _ = await linker.link(session, job, lookup)
+            outcome = await _save_lookup(sessionmaker, linker, job_id, lookup)
         except Exception:
             log.exception("practice.link_failed", job_id=str(job_id))
             continue
         linked += outcome is Linked.LINKED
-    return len(unfillable), linked, skipped
+    retried, unreached = await _retry_refused(sessionmaker, linker, settings, looked_up)
+    return len(unfillable), linked + retried, skipped + unreached
+
+
+async def _retry_refused(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    linker: AtsLinker,
+    settings: Settings,
+    looked_up: int,
+) -> tuple[int, int]:
+    """Tries the jobs a rate limit held back again, through the same pacer, once a short
+    cooldown is over. They count against the same cap, and those not reached stay candidates
+    for the next run."""
+    linked = 0
+    refused = list(linker.refused)
+    for n, job_id in enumerate(refused):
+        if looked_up >= settings.practice_link_lookups_per_run or not await linker.ready_to_retry():
+            return linked, len(refused) - n
+        try:
+            async with sessionmaker() as session:
+                job = await session.get_one(Job, job_id, options=JOB_WITH_SOURCES)
+            before = linker.requests
+            charged = True
+            try:
+                lookup = await linker.lookup(job, retry=True, again=True)
+                charged = lookup.checked_at is not None or linker.requests != before
+            finally:
+                looked_up += charged
+            outcome = await _save_lookup(sessionmaker, linker, job_id, lookup)
+        except Exception:
+            log.exception("practice.link_failed", job_id=str(job_id))
+            continue
+        linked += outcome is Linked.LINKED
+    return linked, 0
+
+
+async def _save_lookup(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    linker: AtsLinker,
+    job_id: uuid.UUID,
+    lookup: Lookup,
+) -> Linked:
+    async with sessionmaker() as session, session.begin():
+        job = await session.get_one(Job, job_id, options=JOB_WITH_SOURCES, with_for_update=True)
+        outcome, _ = await linker.link(session, job, lookup)
+    return outcome
 
 
 async def _needs_lookup(job: Job, linker: AtsLinker, now: datetime) -> bool:

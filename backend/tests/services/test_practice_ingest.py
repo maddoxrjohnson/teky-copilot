@@ -671,7 +671,135 @@ async def test_quinn_board_pass_caps_workday_at_two_one_page_searches_and_five_d
     assert got.boards == {"boards": 1, "new": 5, "workday_skipped": 0}
 
 
-async def test_a_workday_429_stops_the_other_workday_boards_this_run(
+class SleepingClock:
+    """A clock the pacer's sleep moves forward, so a recorded wait also ends its cooldown."""
+
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+        self.sleeps: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def timed_http(settings: Settings, tmp_path: Path, clock: SleepingClock) -> httpx.AsyncClient:
+    fast = settings.model_copy(update={"http_requests_per_second": 1000.0, "http_burst": 100})
+    pacer = WorkdayPacer(0, path=tmp_path / "workday.json", clock=clock, sleep=clock.sleep)
+    return create_http_client(fast, pacer=pacer, sleep=no_sleep)
+
+
+def wd_search_refusing(
+    respx_mock: respx.MockRouter,
+    api: str,
+    titles: list[str],
+    *,
+    refusals: int,
+    retry_after: str | None = None,
+) -> respx.Route:
+    """Workday searches that answer 429 the first `refusals` times and the listing after."""
+    answers = {"sent": 0}
+    headers = {"Retry-After": retry_after} if retry_after else {}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        answers["sent"] += 1
+        if answers["sent"] <= refusals:
+            return httpx.Response(429, headers=headers)
+        return httpx.Response(200, json={"total": len(titles), "jobPostings": wd_titles(titles)})
+
+    respx_mock.get(url__regex=rf"{api}/job/.*").respond(
+        200, json={"jobPostingInfo": {"jobDescription": "<p>Work on the numbers.</p>"}}
+    )
+    return respx_mock.post(f"{api}/jobs").mock(side_effect=answer)
+
+
+async def seed_workday_company(
+    committed: async_sessionmaker[AsyncSession], titles: list[str]
+) -> None:
+    async with committed() as session, session.begin():
+        company = Company(
+            name="Acme",
+            normalized_name="acme",
+            ats_provider=AtsProvider.WORKDAY,
+            ats_slug="acme|wd5|External",
+        )
+        session.add_all(
+            unfillable_job(company, title, hours_ago=n + 1) for n, title in enumerate(titles)
+        )
+
+
+async def test_link_retries_a_workday_board_the_pacer_refused_later_in_the_same_run(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    titles = ["Data Analyst", "Business Analyst"]
+    search = wd_search_refusing(respx_mock, WD_API, titles, refusals=1)
+    await seed_workday_company(committed, titles)
+    clock = SleepingClock()
+
+    async with timed_http(settings, tmp_path, clock) as http:
+        got = await practice_ingest.ingest(
+            committed, http, FakeLLM(), settings, PREFS, now=datetime.now(UTC)
+        )
+
+    async with committed() as session:
+        linked = {j.title: j.ats_job_id for j in await session.scalars(select(Job))}
+    assert len(linked) == 2
+    assert all(linked.values())
+    assert (got.candidates, got.linked) == (2, 2)
+    (waited,) = clock.sleeps
+    assert 60 <= waited <= 120
+    # The refused one and one search per title; the other job's first try sent nothing.
+    assert search.call_count == len(titles) + 1
+
+
+async def test_link_stops_retrying_at_the_third_strike(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    titles = ["Data Analyst", "Business Analyst", "Planner"]
+    search = wd_search_refusing(respx_mock, WD_API, titles, refusals=100)
+    await seed_workday_company(committed, titles)
+    clock = SleepingClock()
+
+    async with timed_http(settings, tmp_path, clock) as http:
+        got = await practice_ingest.ingest(
+            committed, http, FakeLLM(), settings, PREFS, now=datetime.now(UTC)
+        )
+
+    # The first try, then a retry after each of the first two cooldowns; the third 429 ends it.
+    assert search.call_count == 3
+    assert clock.sleeps == [60.0, 120.0]
+    assert got.linked == 0
+
+
+async def test_link_does_not_wait_out_a_long_retry_after(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    titles = ["Data Analyst", "Business Analyst"]
+    search = wd_search_refusing(respx_mock, WD_API, titles, refusals=1, retry_after="600")
+    await seed_workday_company(committed, titles)
+    clock = SleepingClock()
+
+    async with timed_http(settings, tmp_path, clock) as http:
+        got = await practice_ingest.ingest(
+            committed, http, FakeLLM(), settings, PREFS, now=datetime.now(UTC)
+        )
+
+    assert (search.call_count, clock.sleeps, got.linked) == (1, [], 0)
+
+
+async def test_a_short_workday_429_waits_then_reads_the_other_workday_boards(
     committed: async_sessionmaker[AsyncSession],
     respx_mock: respx.MockRouter,
     settings: Settings,
@@ -679,8 +807,67 @@ async def test_a_workday_429_stops_the_other_workday_boards_this_run(
 ) -> None:
     limited = respx_mock.post(f"{WD_API}/jobs").respond(429)
     beta = wd_search(respx_mock, WD_BETA_API, wd_titles(["Business Analyst"]), total=1)
+    clock = SleepingClock()
 
-    async with paced_http(settings, tmp_path) as http:
+    async with timed_http(settings, tmp_path, clock) as http:
+        got = await practice_ingest.ingest(
+            committed,
+            http,
+            FakeLLM(),
+            settings,
+            PREFS,
+            now=datetime.now(UTC),
+            partners=[WD_ACME, WD_BETA],
+        )
+
+    assert limited.call_count == 1
+    # Both of its queries, after one wait.
+    assert beta.call_count == 2
+    (waited,) = clock.sleeps
+    assert 60 <= waited <= 120
+    assert got.boards == {"boards": 1, "new": 1, "workday_skipped": 0}
+
+
+async def test_the_board_pass_waits_no_longer_than_its_time_left(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    limited = respx_mock.post(f"{WD_API}/jobs").respond(429)
+    beta = wd_search(respx_mock, WD_BETA_API, wd_titles(["Business Analyst"]), total=1)
+    clock = SleepingClock()
+    # The pass's clock stands still with 30 s left, less than the 60 s cooldown.
+    monkeypatch.setattr("teky.services.practice_ingest.monotonic", lambda: 0.0)
+    monkeypatch.setattr(practice_ingest, "BOARDS_SECONDS", 30)
+
+    async with timed_http(settings, tmp_path, clock) as http:
+        got = await practice_ingest.ingest(
+            committed,
+            http,
+            FakeLLM(),
+            settings,
+            PREFS,
+            now=datetime.now(UTC),
+            partners=[WD_ACME, WD_BETA],
+        )
+
+    assert (limited.call_count, beta.call_count, clock.sleeps) == (1, 0, [])
+    assert got.boards["workday_skipped"] == 1
+
+
+async def test_a_long_workday_cooldown_still_skips_the_other_workday_boards(
+    committed: async_sessionmaker[AsyncSession],
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    limited = respx_mock.post(f"{WD_API}/jobs").respond(429, headers={"Retry-After": "600"})
+    beta = wd_search(respx_mock, WD_BETA_API, wd_titles(["Business Analyst"]), total=1)
+    clock = SleepingClock()
+
+    async with timed_http(settings, tmp_path, clock) as http:
         got = await practice_ingest.ingest(
             committed,
             http,
@@ -693,6 +880,7 @@ async def test_a_workday_429_stops_the_other_workday_boards_this_run(
 
     assert limited.call_count == 1
     assert not beta.called
+    assert clock.sleeps == []
     assert got.boards["new"] == 0
     assert got.boards["workday_skipped"] == 1
 
