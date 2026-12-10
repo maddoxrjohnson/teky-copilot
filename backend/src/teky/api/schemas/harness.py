@@ -1,10 +1,12 @@
-from datetime import datetime
+import uuid
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
 
 from teky.api.schemas.common import ORMModel
-from teky.domain.enums import AtsProvider
+from teky.apply.profile import BankAnswer, SalaryRange
+from teky.domain.enums import AtsProvider, MeaningDecider
 
 
 class HarnessAccountIn(BaseModel):
@@ -43,3 +45,33 @@ class HarnessSyncOut(BaseModel):
     result: Literal["created", "updated", "kept", "conflict"]
     # The account as stored after the sync; on a conflict, the one that was kept.
     account: HarnessAccountState
+
+
+class HarnessMeaning(ORMModel):
+    wording: str
+    group_id: uuid.UUID
+    decided_by: MeaningDecider
+    model: str | None
+    prompt_version: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class HarnessPreferences(BaseModel):
+    tick_terms_boxes: bool
+    fill_essay_drafts: bool
+    travel_ok: bool | None
+
+
+class HarnessProfileAnswers(BaseModel):
+    """What a practice run needs to answer forms the way his real ones are: the profile's
+    answers, a few preferences and the question-grouping verdicts."""
+
+    answer_bank: list[BankAnswer]
+    salary_expectation: SalaryRange | None
+    willing_to_relocate: bool
+    earliest_start: date | None
+    ask_each_time: list[str]
+    # None when the preferences file is missing or broken: the harness then keeps its own.
+    preferences: HarnessPreferences | None
+    meanings: list[HarnessMeaning]

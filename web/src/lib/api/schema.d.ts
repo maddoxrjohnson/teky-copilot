@@ -1477,6 +1477,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/harness/profile-answers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Profile Answers */
+    get: operations["get_profile_answers_api_harness_profile_answers_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/ratings/next": {
     parameters: {
       query?: never;
@@ -2732,6 +2749,59 @@ export interface components {
       /** Verify Resent At */
       verify_resent_at: string | null;
     };
+    /** HarnessMeaning */
+    HarnessMeaning: {
+      /** Wording */
+      wording: string;
+      /**
+       * Group Id
+       * Format: uuid
+       */
+      group_id: string;
+      decided_by: components["schemas"]["MeaningDecider"];
+      /** Model */
+      model: string | null;
+      /** Prompt Version */
+      prompt_version: number | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
+    /** HarnessPreferences */
+    HarnessPreferences: {
+      /** Tick Terms Boxes */
+      tick_terms_boxes: boolean;
+      /** Fill Essay Drafts */
+      fill_essay_drafts: boolean;
+      /** Travel Ok */
+      travel_ok: boolean | null;
+    };
+    /**
+     * HarnessProfileAnswers
+     * @description What a practice run needs to answer forms the way his real ones are: the profile's
+     *     answers, a few preferences and the question-grouping verdicts.
+     */
+    HarnessProfileAnswers: {
+      /** Answer Bank */
+      answer_bank: components["schemas"]["BankAnswer-Output"][];
+      salary_expectation: components["schemas"]["SalaryRange-Output"] | null;
+      /** Willing To Relocate */
+      willing_to_relocate: boolean;
+      /** Earliest Start */
+      earliest_start: string | null;
+      /** Ask Each Time */
+      ask_each_time: string[];
+      preferences: components["schemas"]["HarnessPreferences"] | null;
+      /** Meanings */
+      meanings: components["schemas"]["HarnessMeaning"][];
+    };
     /** HarnessSyncOut */
     HarnessSyncOut: {
       /**
@@ -3281,6 +3351,11 @@ export interface components {
       /** Company */
       company?: string | null;
     };
+    /**
+     * MeaningDecider
+     * @enum {string}
+     */
+    MeaningDecider: "exact" | "model" | "human";
     /** NextToRate */
     NextToRate: {
       job: components["schemas"]["RateJob"] | null;
@@ -9833,6 +9908,53 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["BankAnswer-Output"][];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_profile_answers_api_harness_profile_answers_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HarnessProfileAnswers"];
         };
       };
       /** @description Not Found */

@@ -319,10 +319,15 @@ class TestOn:
         assert resp.status_code == 403
         assert refusals(logs) == ["unknown service token"]
 
+    @pytest.mark.parametrize("path", ["/api/harness/answers", "/api/harness/profile-answers"])
     async def test_the_harness_token_reaches_harness_routes(
-        self, client: httpx.AsyncClient, certs: respx.Route, logs: structlog.testing.CapturingLogger
+        self,
+        client: httpx.AsyncClient,
+        certs: respx.Route,
+        logs: structlog.testing.CapturingLogger,
+        path: str,
     ) -> None:
-        resp = await client.get("/api/harness/answers", headers=access(service_token(HARNESS_ID)))
+        resp = await client.get(path, headers=access(service_token(HARNESS_ID)))
         assert resp.status_code == 200
         assert refusals(logs) == []
 

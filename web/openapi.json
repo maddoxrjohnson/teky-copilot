@@ -6374,6 +6374,55 @@
         }
       }
     },
+    "/api/harness/profile-answers": {
+      "get": {
+        "tags": ["harness"],
+        "summary": "Get Profile Answers",
+        "operationId": "get_profile_answers_api_harness_profile_answers_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessProfileAnswers"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ratings/next": {
       "get": {
         "tags": ["ratings"],
@@ -9735,6 +9784,164 @@
         ],
         "title": "HarnessAccountState"
       },
+      "HarnessMeaning": {
+        "properties": {
+          "wording": {
+            "type": "string",
+            "title": "Wording"
+          },
+          "group_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Group Id"
+          },
+          "decided_by": {
+            "$ref": "#/components/schemas/MeaningDecider"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "wording",
+          "group_id",
+          "decided_by",
+          "model",
+          "prompt_version",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "HarnessMeaning"
+      },
+      "HarnessPreferences": {
+        "properties": {
+          "tick_terms_boxes": {
+            "type": "boolean",
+            "title": "Tick Terms Boxes"
+          },
+          "fill_essay_drafts": {
+            "type": "boolean",
+            "title": "Fill Essay Drafts"
+          },
+          "travel_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Travel Ok"
+          }
+        },
+        "type": "object",
+        "required": ["tick_terms_boxes", "fill_essay_drafts", "travel_ok"],
+        "title": "HarnessPreferences"
+      },
+      "HarnessProfileAnswers": {
+        "properties": {
+          "answer_bank": {
+            "items": {
+              "$ref": "#/components/schemas/BankAnswer-Output"
+            },
+            "type": "array",
+            "title": "Answer Bank"
+          },
+          "salary_expectation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SalaryRange-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "willing_to_relocate": {
+            "type": "boolean",
+            "title": "Willing To Relocate"
+          },
+          "earliest_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earliest Start"
+          },
+          "ask_each_time": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ask Each Time"
+          },
+          "preferences": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessPreferences"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meanings": {
+            "items": {
+              "$ref": "#/components/schemas/HarnessMeaning"
+            },
+            "type": "array",
+            "title": "Meanings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "answer_bank",
+          "salary_expectation",
+          "willing_to_relocate",
+          "earliest_start",
+          "ask_each_time",
+          "preferences",
+          "meanings"
+        ],
+        "title": "HarnessProfileAnswers",
+        "description": "What a practice run needs to answer forms the way his real ones are: the profile's\nanswers, a few preferences and the question-grouping verdicts."
+      },
       "HarnessSyncOut": {
         "properties": {
           "result": {
@@ -10987,6 +11194,11 @@
         "type": "object",
         "required": ["url"],
         "title": "MatchRequest"
+      },
+      "MeaningDecider": {
+        "type": "string",
+        "enum": ["exact", "model", "human"],
+        "title": "MeaningDecider"
       },
       "NextToRate": {
         "properties": {

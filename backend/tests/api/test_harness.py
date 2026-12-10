@@ -1,14 +1,19 @@
+import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 import structlog
+import yaml
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.apply.profile import load_profile
 from teky.config import Settings
+from teky.db.models import QuestionMeaning
+from teky.domain.enums import MeaningDecider
 from teky.ingest.tokens import TokenCipher
 from teky.services import ats_accounts
 from teky.services.ats_accounts import get_or_create, mark_used
@@ -313,3 +318,101 @@ async def test_answers_are_the_profiles_answer_bank(
 
     assert resp.status_code == 200
     assert resp.json() == [answer.model_dump(mode="json") for answer in bank]
+
+
+@pytest.fixture
+def own_files(api_settings: Settings, tmp_path: Path) -> Settings:
+    profile = yaml.safe_load(api_settings.profile_path.read_text())
+    profile |= {
+        "answer_bank": [{"patterns": ["Why this team?"], "answer": "The tooling work"}],
+        "salary_expectation": {"min": 61000, "max": 72000, "currency": "USD"},
+        "willing_to_relocate": False,
+        "earliest_start": "2027-02-01",
+        "ask_each_time": ["What motivates you?"],
+    }
+    api_settings.profile_path = tmp_path / "profile.yaml"
+    api_settings.profile_path.write_text(yaml.safe_dump(profile))
+    prefs = yaml.safe_load(api_settings.preferences_path.read_text())
+    prefs |= {"tick_terms_boxes": True, "fill_essay_drafts": False, "travel_ok": False}
+    api_settings.preferences_path = tmp_path / "preferences.yaml"
+    api_settings.preferences_path.write_text(yaml.safe_dump(prefs))
+    return api_settings
+
+
+async def test_profile_answers_carry_the_answer_settings_and_every_meaning(
+    client: httpx.AsyncClient, db: AsyncSession, own_files: Settings
+) -> None:
+    group = uuid.uuid4()
+    db.add_all(
+        [
+            QuestionMeaning(
+                wording="why this team", group_id=group, decided_by=MeaningDecider.EXACT
+            ),
+            QuestionMeaning(
+                wording="why do you want this team",
+                group_id=group,
+                decided_by=MeaningDecider.MODEL,
+                model="a-model",
+                prompt_version=3,
+            ),
+        ]
+    )
+    await db.flush()
+
+    resp = await client.get("/api/harness/profile-answers")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["cache-control"] == "no-store"
+    body = resp.json()
+    meanings = {m.pop("wording"): m for m in body.pop("meanings")}
+    assert body == {
+        "answer_bank": [
+            {
+                "patterns": ["Why this team?"],
+                "answer": "The tooling work",
+                "kind": "text",
+                "question": None,
+                "strict": False,
+                "field": None,
+            }
+        ],
+        "salary_expectation": {"min": 61000, "max": 72000, "currency": "USD"},
+        "willing_to_relocate": False,
+        "earliest_start": "2027-02-01",
+        "ask_each_time": ["What motivates you?"],
+        "preferences": {"tick_terms_boxes": True, "fill_essay_drafts": False, "travel_ok": False},
+    }
+    assert set(meanings) == {"why this team", "why do you want this team"}
+    model = meanings["why do you want this team"]
+    assert model["group_id"] == str(group)
+    assert (model["decided_by"], model["model"], model["prompt_version"]) == ("model", "a-model", 3)
+    assert model["created_at"]
+    assert model["updated_at"]
+    assert meanings["why this team"]["model"] is None
+
+
+async def test_profile_answers_from_a_broken_profile_is_a_conflict(
+    client: httpx.AsyncClient, own_files: Settings
+) -> None:
+    own_files.profile_path.write_text("legal_name: [")
+
+    resp = await client.get("/api/harness/profile-answers")
+
+    assert resp.status_code == 409
+
+
+@pytest.mark.parametrize("broken", ["invalid", "missing"])
+async def test_profile_answers_without_readable_preferences_leave_them_out(
+    client: httpx.AsyncClient, own_files: Settings, broken: str
+) -> None:
+    if broken == "invalid":
+        own_files.preferences_path.write_text("titles: []")
+    else:
+        own_files.preferences_path.unlink()
+
+    resp = await client.get("/api/harness/profile-answers")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["preferences"] is None
+    assert body["ask_each_time"] == ["What motivates you?"]
