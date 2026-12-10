@@ -12,6 +12,8 @@ class ApplicationStatus(StrEnum):
     SUBMITTING = "submitting"
     SUBMITTED = "submitted"
     NEEDS_HUMAN = "needs_human"
+    # Approved, but the submit hit a CAPTCHA; his to finish, like needs_human.
+    CAPTCHA = "captcha"
     FAILED = "failed"
     REJECTED = "rejected"
     WITHDRAWN = "withdrawn"
@@ -35,6 +37,18 @@ class InterviewKind(StrEnum):
     ONSITE = "onsite"
     OTHER = "other"
 
+
+_HUMAN_EXITS = frozenset(
+    {
+        ApplicationStatus.SUBMITTED,
+        ApplicationStatus.TAILORED,
+        ApplicationStatus.PENDING_REVIEW,
+        ApplicationStatus.APPROVED,
+        ApplicationStatus.REJECTED,
+        ApplicationStatus.FAILED,
+        ApplicationStatus.WITHDRAWN,
+    }
+)
 
 APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] = {
     ApplicationStatus.DISCOVERED: frozenset(
@@ -71,21 +85,17 @@ APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] =
         }
     ),
     ApplicationStatus.SUBMITTING: frozenset(
-        {ApplicationStatus.SUBMITTED, ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.FAILED}
+        {
+            ApplicationStatus.SUBMITTED,
+            ApplicationStatus.NEEDS_HUMAN,
+            ApplicationStatus.CAPTCHA,
+            ApplicationStatus.FAILED,
+        }
     ),
     # Straight to submitted once the ATS's own email, or its page in a window the user finished,
     # confirms a submit Teky couldn't see through itself.
-    ApplicationStatus.NEEDS_HUMAN: frozenset(
-        {
-            ApplicationStatus.SUBMITTED,
-            ApplicationStatus.TAILORED,
-            ApplicationStatus.PENDING_REVIEW,
-            ApplicationStatus.APPROVED,
-            ApplicationStatus.REJECTED,
-            ApplicationStatus.FAILED,
-            ApplicationStatus.WITHDRAWN,
-        }
-    ),
+    ApplicationStatus.NEEDS_HUMAN: _HUMAN_EXITS,
+    ApplicationStatus.CAPTCHA: _HUMAN_EXITS,
     ApplicationStatus.FAILED: frozenset(
         {ApplicationStatus.PENDING_REVIEW, ApplicationStatus.REJECTED}
     ),
@@ -98,5 +108,10 @@ application_machine = StateMachine(APPLICATION_TRANSITIONS)
 
 # A resume can be (re)made for these; needs_human included, since a failed tailoring lands there.
 TAILORABLE = frozenset(
-    {ApplicationStatus.MATCHED, ApplicationStatus.PENDING_REVIEW, ApplicationStatus.NEEDS_HUMAN}
+    {
+        ApplicationStatus.MATCHED,
+        ApplicationStatus.PENDING_REVIEW,
+        ApplicationStatus.NEEDS_HUMAN,
+        ApplicationStatus.CAPTCHA,
+    }
 )

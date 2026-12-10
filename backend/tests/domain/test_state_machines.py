@@ -144,3 +144,16 @@ def test_unknown_source_state_allows_nothing() -> None:
 def test_every_tailorable_status_can_take_a_new_resume() -> None:
     for status in TAILORABLE:
         assert application_machine.can(status, ApplicationStatus.TAILORED)
+
+
+def test_captcha_comes_only_from_submitting_and_leaves_like_needs_human() -> None:
+    assert application_machine.can(ApplicationStatus.SUBMITTING, ApplicationStatus.CAPTCHA)
+    sources = {
+        s for s, exits in APPLICATION_TRANSITIONS.items() if ApplicationStatus.CAPTCHA in exits
+    }
+    assert sources == {ApplicationStatus.SUBMITTING}
+    assert (
+        APPLICATION_TRANSITIONS[ApplicationStatus.CAPTCHA]
+        == APPLICATION_TRANSITIONS[ApplicationStatus.NEEDS_HUMAN]
+    )
+    assert ApplicationStatus.CAPTCHA in TAILORABLE

@@ -570,3 +570,44 @@ async def test_question_meanings_upgrade_defaults_and_downgrade(settings: Settin
     finally:
         await engine.dispose()
         await drop_database(scratch)
+
+
+async def test_captcha_status_upgrade_and_downgrade(settings: Settings) -> None:
+    url = make_url(str(settings.database_url))
+    scratch = url.set(database=f"{url.database}_migrations").render_as_string(hide_password=False)
+    config = alembic_config(scratch)
+    await recreate_database(scratch)
+    engine = create_engine(scratch)
+    try:
+        await asyncio.to_thread(command.upgrade, config, "0035")
+        async with engine.begin() as conn:
+            labels = await conn.scalar(text("select enum_range(null::application_status)::text[]"))
+            assert labels[labels.index("needs_human") + 1] == "captcha"
+            company = await conn.scalar(
+                text(
+                    "insert into companies (name, normalized_name) values ('Acme', 'acme') "
+                    "returning id"
+                )
+            )
+            job = await conn.scalar(
+                text(
+                    "insert into jobs (company_id, title, apply_url, dedupe_key, role_key) "
+                    "values (:company, 'Engineer', 'https://example.com/1', 'e', 'e') returning id"
+                ),
+                {"company": company},
+            )
+            await conn.execute(
+                text(
+                    "insert into applications (job_id, channel, status) "
+                    "values (:job, 'ats', 'captcha')"
+                ),
+                {"job": job},
+            )
+
+        await asyncio.to_thread(command.downgrade, config, "0034")
+        async with engine.connect() as conn:
+            status = await conn.scalar(text("select status::text from applications"))
+            assert status == "needs_human"
+    finally:
+        await engine.dispose()
+        await drop_database(scratch)

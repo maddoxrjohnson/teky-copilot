@@ -1864,6 +1864,7 @@ export interface components {
       | "submitting"
       | "submitted"
       | "needs_human"
+      | "captcha"
       | "failed"
       | "rejected"
       | "withdrawn";
