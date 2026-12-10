@@ -20,6 +20,7 @@ from teky.services.applying.propagate import UnknownGroup
 from teky.services.copilot import NotQueued
 from teky.services.descriptions import DescriptionRefused, DescriptionTooShort, NeedsDescription
 from teky.services.listings import ListingUnreadable, NoJobForPage, NotAnApplyPage
+from teky.services.open_questions import NothingToSplit, NotInGroup
 from teky.services.outreach import (
     CannotDraft,
     DraftLocked,
@@ -63,6 +64,8 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     InvalidAnswer: (status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_answer"),
     AnswersLocked: (status.HTTP_409_CONFLICT, "answers_locked"),
     UnknownGroup: (status.HTTP_404_NOT_FOUND, "not_found"),
+    NotInGroup: (status.HTTP_404_NOT_FOUND, "not_found"),
+    NothingToSplit: (status.HTTP_409_CONFLICT, "nothing_to_split"),
     PreferencesMissing: (status.HTTP_404_NOT_FOUND, "preferences_missing"),
     PreferencesError: (status.HTTP_500_INTERNAL_SERVER_ERROR, "preferences_invalid"),
     NotQueued: (status.HTTP_409_CONFLICT, "not_queued"),

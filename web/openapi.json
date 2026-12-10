@@ -6646,6 +6646,70 @@
           }
         }
       }
+    },
+    "/api/questions/{group}/split": {
+      "post": {
+        "tags": ["questions"],
+        "summary": "Post Group Split",
+        "description": "He says this one isn't the same question: its wording leaves the group for good.",
+        "operationId": "post_group_split_api_questions__group__split_post",
+        "parameters": [
+          {
+            "name": "group",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitMember"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7736,6 +7800,10 @@
             ],
             "title": "Source"
           },
+          "wording": {
+            "type": "string",
+            "title": "Wording"
+          },
           "reason": {
             "type": "string",
             "title": "Reason"
@@ -7751,6 +7819,7 @@
           "label",
           "answer",
           "source",
+          "wording",
           "reason"
         ],
         "title": "BarredField"
@@ -11064,6 +11133,10 @@
               }
             ],
             "title": "Source"
+          },
+          "wording": {
+            "type": "string",
+            "title": "Wording"
           }
         },
         "additionalProperties": false,
@@ -11075,7 +11148,8 @@
           "field_key",
           "label",
           "answer",
-          "source"
+          "source",
+          "wording"
         ],
         "title": "OpenField"
       },
@@ -14754,6 +14828,22 @@
         ],
         "title": "SettingsOut",
         "description": "An allowlist of settings safe to show; keys and secrets are never added here."
+      },
+      "SplitMember": {
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Application Id"
+          },
+          "field_key": {
+            "type": "string",
+            "title": "Field Key"
+          }
+        },
+        "type": "object",
+        "required": ["application_id", "field_key"],
+        "title": "SplitMember"
       },
       "SubmittedOut": {
         "properties": {

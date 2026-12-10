@@ -9,7 +9,8 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.answers.meaning import MEANING_PROMPT_VERSION, fit_key, reuse_barred
@@ -41,6 +42,8 @@ class OpenField(Schema):
     label: str
     answer: str | list[str] | None
     source: Source | None
+    # As asked_wordings normalises it: a split moves every field asking the same one.
+    wording: str
 
 
 class BarredField(OpenField):
@@ -114,6 +117,7 @@ def entry(
     profile: Profile,
 ) -> OpenEntry:
     value = None if answer is None or isinstance(answer.value, FileRef) else answer.value
+    wording = asked_wordings(field.label, company)[0]
     item = OpenField(
         application_id=app_id,
         company=company,
@@ -122,11 +126,12 @@ def entry(
         label=field.label,
         answer=value,
         source=None if answer is None else answer.source,
+        wording=wording,
     )
     # As reuse_allowed decides, with the cheap template check first.
     fit = fit_key(field.label)
     barred = NO_FAMILY if fit is None else reuse_barred(field, company, profile)
-    return OpenEntry(item, field, asked_wordings(field.label, company)[0], fit, barred)
+    return OpenEntry(item, field, wording, fit, barred)
 
 
 def open_fields(rows: list[FormRow], profile: Profile, min_confidence: float) -> list[OpenEntry]:
@@ -221,6 +226,68 @@ async def open_questions(
             for o in found
             if o.barred is not None
         ],
+    )
+
+
+class NotInGroup(Exception):
+    def __init__(self, group: str) -> None:
+        super().__init__(f"no such open question in group {group!r}")
+
+
+class NothingToSplit(Exception):
+    def __init__(self) -> None:
+        super().__init__("every other application in the group asks it in the same words")
+
+
+async def split_off(
+    session: AsyncSession,
+    group: str,
+    application_id: uuid.UUID,
+    field_key: str,
+    *,
+    profile: Profile,
+    min_confidence: float,
+    by_meaning: bool = True,
+) -> None:
+    """His "not the same question": the member's wording gets a group of its own, which no model
+    verdict may change. Every form asking that exact wording leaves with it. An answer already
+    copied onto it stays, but later answers to the old group no longer reach it."""
+    rows = await waiting_forms(session)
+    found = await asyncio.to_thread(open_fields, rows, profile, min_confidence)
+    members = (await grouped(session, found, by_meaning=by_meaning)).get(group, [])
+    member = next(
+        (
+            o
+            for o in members
+            if o.item.application_id == application_id and o.item.field_key == field_key
+        ),
+        None,
+    )
+    if member is None:
+        raise NotInGroup(group)
+    # Pinning a wording that leaves nothing behind would change nothing now, yet keep the
+    # model from ever grouping it again.
+    if all(o.wording == member.wording for o in members):
+        raise NothingToSplit
+    stmt = insert(QuestionMeaning).values(
+        wording=member.wording,
+        group_id=uuid.uuid4(),
+        decided_by=MeaningDecider.HUMAN,
+        model=None,
+        prompt_version=None,
+    )
+    await session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[QuestionMeaning.wording],
+            set_={
+                "group_id": stmt.excluded.group_id,
+                "decided_by": stmt.excluded.decided_by,
+                "model": None,
+                "prompt_version": None,
+                # A core upsert skips the column's onupdate.
+                "updated_at": func.now(),
+            },
+        )
     )
 
 

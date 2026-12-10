@@ -28,7 +28,12 @@ import type { AnswerSource, Application, Blocker, FormAnswer, PreparedForm } fro
 import { canEditAnswers, canPrepare } from "@/lib/application-actions";
 import { formatDateTime, humanize, plural, timeAgo } from "@/lib/format";
 import { DEFAULT_MIN_CONFIDENCE, display, rowsOf, type Row } from "@/lib/prepared-form";
-import { screenshotUrl, useEditAnswers, usePreparedForm } from "@/lib/queries/applications";
+import {
+  screenshotUrl,
+  useEditAnswers,
+  useLastPropagated,
+  usePreparedForm,
+} from "@/lib/queries/applications";
 import { useAppSettings } from "@/lib/queries/settings";
 import { cn } from "@/lib/utils";
 
@@ -72,7 +77,13 @@ export function FormPanel({ application }: { application: Application }) {
       ) : prepared.data === null ? (
         <NotPrepared application={application} />
       ) : (
-        <Prepared application={application} form={prepared.data} minConfidence={minConfidence} />
+        // A new prepare starts afresh, so a note about copies from before it goes.
+        <Prepared
+          key={prepared.data.prepared_at}
+          application={application}
+          form={prepared.data}
+          minConfidence={minConfidence}
+        />
       )}
     </div>
   );
@@ -163,6 +174,7 @@ function Prepared({
       )}
 
       <FormBlockers application={application} form={form} rows={rows} />
+      <CopiedNote applicationId={application.id} />
       {form.blockers.length === 0 && flagged === 0 && application.status === "pending_review" && (
         <p
           role="status"
@@ -414,6 +426,32 @@ function AnswerRow({
         )}
       </TableCell>
     </TableRow>
+  );
+}
+
+function CopiedNote({ applicationId }: { applicationId: string }) {
+  const [shownSince] = useState(() => Date.now());
+  const propagated = useLastPropagated(applicationId, shownSince);
+  if (!propagated || (propagated.filled.length === 0 && propagated.skipped.length === 0)) {
+    return null;
+  }
+  const { filled, skipped } = propagated;
+  return (
+    <div role="status" aria-label="Copied answers" className="rounded-lg border p-3 text-sm">
+      {filled.length > 0 && <p>Also answered on {plural(filled.length, "other application")}.</p>}
+      {skipped.length > 0 && (
+        <details>
+          <summary className="cursor-pointer">Not copied to {skipped.length}</summary>
+          <ul className="text-muted-foreground mt-1 list-disc pl-5">
+            {skipped.map((s) => (
+              <li key={`${s.application_id}${s.field_key}`}>
+                {s.company}: {s.why}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
   );
 }
 

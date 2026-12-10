@@ -407,6 +407,64 @@ describe("FormPanel", () => {
     );
   });
 
+  it("says which other applications an edit also answered, and which it didn't", async () => {
+    const { app } = seed();
+    server.use(
+      mockApi.patch("/api/applications/{application_id}/answers", () =>
+        makePreparedForm({
+          application_id: app.id,
+          propagated: {
+            filled: [
+              { application_id: "a1", company: "Globex", field_key: "#q" },
+              { application_id: "a2", company: "Initech", field_key: "#q" },
+            ],
+            skipped: [
+              { application_id: "a3", company: "Umbrella", field_key: "#q", why: "options differ" },
+            ],
+          },
+        }),
+      ),
+    );
+    const { user, rerender } = renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    const sponsorship = row("Will you require visa sponsorship?");
+    await user.selectOptions(within(sponsorship).getByRole("combobox"), "No");
+    await user.click(within(sponsorship).getByRole("button", { name: "Save" }));
+
+    const copied = await screen.findByRole("status", { name: "Copied answers" });
+    expect(copied).toHaveTextContent("Also answered on 2 other applications");
+    expect(copied).toHaveTextContent("Not copied to 1");
+    expect(copied).toHaveTextContent("Umbrella: options differ");
+
+    // Coming back to the page later, the note is gone.
+    rerender(<FormPanel key="again" application={app} />);
+    await screen.findByText("First Name");
+    expect(screen.queryByRole("status", { name: "Copied answers" })).not.toBeInTheDocument();
+  });
+
+  it("says nothing about copies when an edit answered nowhere else", async () => {
+    const { app } = seed();
+    server.use(
+      mockApi.patch("/api/applications/{application_id}/answers", () =>
+        makePreparedForm({ application_id: app.id, propagated: { filled: [], skipped: [] } }),
+      ),
+    );
+    const { user } = renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    const sponsorship = row("Will you require visa sponsorship?");
+    await user.selectOptions(within(sponsorship).getByRole("combobox"), "No");
+    await user.click(within(sponsorship).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(
+        within(row("Will you require visa sponsorship?")).queryByRole("combobox"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("status", { name: "Copied answers" })).not.toBeInTheDocument();
+  });
+
   it("closes a flagged answer's editor without changing it", async () => {
     const { app, patches } = seed();
     const { user } = renderWithProviders(<FormPanel application={app} />);

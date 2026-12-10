@@ -1,6 +1,7 @@
 import {
   skipToken,
   useMutation,
+  useMutationState,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -17,6 +18,7 @@ import type {
   ApplicationExists,
   InterviewKind,
   PreparedForm,
+  Propagated,
   QueryOf,
   ResumeMode,
 } from "@/lib/api/types";
@@ -36,6 +38,13 @@ export function invalidateApplication(queryClient: QueryClient, id: string) {
     queryClient.invalidateQueries({ queryKey: queryKeys.events.all }),
     queryClient.invalidateQueries({ queryKey: queryKeys.analytics.all }),
   ]);
+}
+
+/** The forms an answer was copied onto changed, so their pages must read them again. */
+export function invalidateCopiedTo(queryClient: QueryClient, propagated: Propagated) {
+  const ids = new Set(propagated.filled.map((f) => f.application_id));
+  for (const id of ids) void invalidateApplication(queryClient, id);
+  void queryClient.invalidateQueries({ queryKey: queryKeys.openQuestions });
 }
 
 export function useApplications(query: QueryOf<"/api/applications"> = {}) {
@@ -263,10 +272,13 @@ export function screenshotUrl(id: string, which: "prepared" | "final", version: 
   return apiUrl(`/api/applications/${id}/screenshots/${which}?v=${encodeURIComponent(version)}`);
 }
 
+const editAnswersKey = (id: string) => ["applications", "edit-answers", id] as const;
+
 export function useEditAnswers(id: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: editAnswersKey(id),
     mutationFn: (answers: AnswerEdit[]) =>
       unwrap(
         api.PATCH("/api/applications/{application_id}/answers", {
@@ -277,6 +289,7 @@ export function useEditAnswers(id: string) {
     onSuccess: (form, answers) => {
       queryClient.setQueryData(queryKeys.applications.prepared(id), form);
       toast.success("Answer saved");
+      if (form.propagated) invalidateCopiedTo(queryClient, form.propagated);
       if (answers.some((answer) => answer.remember)) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.answers });
         // The profile page saves the whole answer bank back, so it must see the new entry.
@@ -286,6 +299,20 @@ export function useEditAnswers(id: string) {
     // The queue shows how many questions are still open, and the timeline records the edit.
     onSettled: () => invalidateApplication(queryClient, id),
   });
+}
+
+/** Where the latest edit saved on this form since `since` (ms) was copied to, or null. */
+export function useLastPropagated(id: string, since: number): Propagated | null {
+  const done = useMutationState({
+    filters: {
+      mutationKey: editAnswersKey(id),
+      status: "success",
+      // Finished edits stay cached for minutes; one from an earlier visit isn't news.
+      predicate: (mutation) => mutation.state.submittedAt >= since,
+    },
+    select: (mutation) => (mutation.state.data as PreparedForm | undefined)?.propagated,
+  });
+  return done.at(-1) ?? null;
 }
 
 export function usePrepareApplication() {
