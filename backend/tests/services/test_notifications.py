@@ -12,7 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from teky.config import Settings
 from teky.db.models import Notification
 from teky.domain.applications import ApplicationStatus
-from teky.domain.enums import EntityType, NotificationKind, NotificationStatus
+from teky.domain.enums import (
+    EntityType,
+    NotificationKind,
+    NotificationStatus,
+    ReviewKind,
+    ReviewStatus,
+)
 from teky.ingest.gmail import PROVIDER, SCOPES
 from teky.ingest.tokens import TokenCipher, save_token
 from teky.services.events import record_event
@@ -32,7 +38,7 @@ from teky.services.notifications import (
     schedule_digest,
 )
 from teky.services.workflow import transition_application
-from tests.factories import make_application, make_job
+from tests.factories import make_application, make_job, reviews_for
 from tests.resume.canned import FIXTURES
 
 pytestmark = pytest.mark.db
@@ -78,6 +84,38 @@ async def test_needs_human_is_queued_in_the_same_transaction(db: AsyncSession) -
     assert note.kind is NotificationKind.NEEDS_HUMAN
     assert note.status is NotificationStatus.PENDING
     assert note.payload == {"application_id": str(app.id), "reason": "captcha", "from": "tailored"}
+
+
+async def test_a_captcha_after_submit_is_queued_like_needs_human(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    job = await make_job(db, "Platform Engineer", company="Lumen")
+    app = await make_application(db, job, ApplicationStatus.SUBMITTING)
+
+    await transition_application(db, app, ApplicationStatus.CAPTCHA, reason="solve it")
+
+    assert app.failure_reason == "solve it"
+    [item] = await reviews_for(db, app.id)
+    assert (item.kind, item.status, item.reason) == (
+        ReviewKind.NEEDS_HUMAN,
+        ReviewStatus.PENDING,
+        "solve it",
+    )
+    [note] = await pending(db)
+    assert note.kind is NotificationKind.NEEDS_HUMAN
+    assert note.payload == {
+        "application_id": str(app.id),
+        "reason": "solve it",
+        "from": "submitting",
+        "status": "captcha",
+    }
+    outbox = Outbox()
+    await dispatch_notifications(
+        sessions, outbox, settings=settings, now=note.created_at + timedelta(minutes=10)
+    )
+    [message] = outbox.sent
+    assert message.subject == "Teky needs you (Captcha): Platform Engineer at Lumen"
+    assert "Why: solve it" in message.text
 
 
 async def test_stuck_again_for_the_same_reason_sends_no_second_alert(db: AsyncSession) -> None:
@@ -229,6 +267,10 @@ async def test_the_digest_lists_what_waits_and_what_went_out(db: AsyncSession) -
         db, await make_job(db, "Data Engineer", company="Bolt"), ApplicationStatus.TAILORED
     )
     await transition_application(db, stuck, ApplicationStatus.NEEDS_HUMAN, reason="captcha")
+    held = await make_application(
+        db, await make_job(db, "QA Engineer", company="Cove"), ApplicationStatus.SUBMITTING
+    )
+    await transition_application(db, held, ApplicationStatus.CAPTCHA, reason="solve it")
     sent = await make_application(
         db, await make_job(db, "SRE", company="Core", fit_score=0.9), ApplicationStatus.SUBMITTED
     )
@@ -243,10 +285,12 @@ async def test_the_digest_lists_what_waits_and_what_went_out(db: AsyncSession) -
     assert [i["title"] for i in payload["pending_reviews"]] == ["Backend Engineer"]
     assert payload["needs_human"] == [
         {"application_id": str(stuck.id), "title": "Data Engineer", "company": "Bolt"}
-        | {"reason": "captcha"}
+        | {"reason": "captcha"},
+        {"application_id": str(held.id), "title": "QA Engineer", "company": "Cove"}
+        | {"reason": "solve it"},
     ]
     assert [i["application_id"] for i in payload["submitted_today"]] == [str(sent.id)]
-    assert payload["new_jobs"] == 4
+    assert payload["new_jobs"] == 5
     assert payload["top_new_jobs"] == [{"title": "SRE", "company": "Core", "fit_score": 0.9}]
 
 

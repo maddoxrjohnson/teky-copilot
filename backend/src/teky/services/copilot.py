@@ -38,7 +38,7 @@ from teky.db.models import (
     ResumeVersion,
     ReviewItem,
 )
-from teky.domain.applications import ApplicationStatus
+from teky.domain.applications import WITH_A_PERSON, ApplicationStatus
 from teky.domain.enums import (
     ApplicationChannel,
     EntityType,
@@ -545,7 +545,7 @@ async def send_to_chrome(session: AsyncSession, app: Application) -> Application
     """A stuck ATS application handed to the extension, for the user to finish in their own
     Chrome: for a site whose CAPTCHA keeps turning Teky's window away."""
     await session.refresh(app, with_for_update=True)
-    stuck = app.status is ApplicationStatus.NEEDS_HUMAN and app.submitted_at is None
+    stuck = app.status in WITH_A_PERSON and app.submitted_at is None
     if app.channel is not ApplicationChannel.ATS or not stuck:
         raise NotQueued(
             f"application {app.id} is a {app.status} {app.channel} one, not a stuck form"
@@ -604,19 +604,23 @@ async def take_back_from_chrome(session: AsyncSession, app: Application) -> Appl
         await session.delete(form)
     app.channel = ApplicationChannel.ATS
     record_event(session, EntityType.APPLICATION, app.id, "taken_back_from_chrome", {})
+    was, reason = await _stuck_as(session, app.id)
+    held = was is ApplicationStatus.CAPTCHA and await captcha_held(session, app)
     await transition_application(
         session,
         app,
-        ApplicationStatus.NEEDS_HUMAN,
-        reason=await _stuck_reason(session, app.id) or "taken back from Chrome to finish with Teky",
+        ApplicationStatus.CAPTCHA if held else ApplicationStatus.NEEDS_HUMAN,
+        reason=reason or "taken back from Chrome to finish with Teky",
         actor="human",
         quiet=True,
     )
     return app
 
 
-async def _stuck_reason(session: AsyncSession, application_id: uuid.UUID) -> str | None:
-    """Why the application was stuck when it was last sent to Chrome."""
+async def _stuck_as(
+    session: AsyncSession, application_id: uuid.UUID
+) -> tuple[ApplicationStatus | None, str | None]:
+    """How and why the application was stuck when it was last sent to Chrome."""
     events = await session.scalars(
         select(Event)
         .where(
@@ -626,12 +630,13 @@ async def _stuck_reason(session: AsyncSession, application_id: uuid.UUID) -> str
         )
         .order_by(Event.id)
     )
-    stuck = sent = None
+    stuck: tuple[ApplicationStatus | None, str | None] = (None, None)
+    sent = stuck
     for event in events:
         if event.kind == "sent_to_chrome":
             sent = stuck
-        elif event.payload.get("to") == ApplicationStatus.NEEDS_HUMAN:
-            stuck = event.payload.get("reason")
+        elif (to := event.payload.get("to")) in WITH_A_PERSON:
+            stuck = (ApplicationStatus(to), event.payload.get("reason"))
     return sent
 
 

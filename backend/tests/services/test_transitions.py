@@ -143,7 +143,9 @@ async def test_invalid_move_after_a_valid_one_keeps_the_valid_one(db: AsyncSessi
     assert [e.payload["to"] for e in await events_for(db, app.id)] == ["matched"]
 
 
-@pytest.mark.parametrize("dst", [ApplicationStatus.FAILED, ApplicationStatus.NEEDS_HUMAN])
+@pytest.mark.parametrize(
+    "dst", [ApplicationStatus.FAILED, ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.CAPTCHA]
+)
 async def test_failures_record_their_reason(db: AsyncSession, dst: ApplicationStatus) -> None:
     app = await make_application(db, status=ApplicationStatus.SUBMITTING)
     await transition_application(db, app, dst, reason="captcha")

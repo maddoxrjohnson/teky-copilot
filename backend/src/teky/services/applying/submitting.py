@@ -177,8 +177,11 @@ async def submit_application(
             log.info("apply.submit_skipped", application_id=str(app.id), outcome=form)
             return form
         if isinstance(form, str):
+            # Approving a form a CAPTCHA still holds doesn't click again; it stays a Captcha.
+            held = await captcha_held(session, app)
+            to = ApplicationStatus.CAPTCHA if held else ApplicationStatus.NEEDS_HUMAN
             await transition_application(session, app, ApplicationStatus.SUBMITTING)
-            await transition_application(session, app, ApplicationStatus.NEEDS_HUMAN, reason=form)
+            await transition_application(session, app, to, reason=form)
             return SubmitOutcome.NEEDS_HUMAN
         fields = form_fields(form)
         sheet = form_sheet(form)
@@ -380,6 +383,7 @@ async def _refill_and_submit(  # noqa: PLR0912, PLR0915
         reason=_unconfirmed_reason(result, unread),
         # Without its code the ATS holds the application, so it can be tried again.
         clicked=result.clicked and result.blocker != CODE_REQUESTED,
+        captcha=result.clicked and result.blocker == CAPTCHA_AFTER_SUBMIT,
     )
     return SubmitOutcome.NEEDS_HUMAN
 
@@ -449,6 +453,7 @@ async def _finish(
     reason: str | None = None,
     confirmation: str | None = None,
     clicked: bool = True,
+    captcha: bool = False,
 ) -> None:
     """Record how a submit ended: submitted when there's no reason, else with a person."""
     async with sessionmaker() as session, session.begin():
@@ -468,7 +473,12 @@ async def _finish(
             kind,
             payload | {"screenshot": str(screenshot) if screenshot else None},
         )
-        to = ApplicationStatus.SUBMITTED if reason is None else ApplicationStatus.NEEDS_HUMAN
+        if reason is None:
+            to = ApplicationStatus.SUBMITTED
+        elif captcha:
+            to = ApplicationStatus.CAPTCHA
+        else:
+            to = ApplicationStatus.NEEDS_HUMAN
         await transition_application(session, app, to, reason=reason)
 
 

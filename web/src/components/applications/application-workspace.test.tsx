@@ -447,6 +447,22 @@ describe("ApplicationWorkspace", () => {
     expect(screen.getByText("A tailoring run is waiting to start.")).toBeInTheDocument();
   });
 
+  it("opens a form a CAPTCHA stopped on the form, ready to finish in a window", async () => {
+    const { application } = seed({
+      status: "captcha",
+      failure_reason: "a CAPTCHA came up after clicking submit, so it didn't go through",
+    });
+    server.use(
+      mockApi.get("/api/applications/{application_id}/prepared", () =>
+        makePreparedForm({ application_id: application.id }),
+      ),
+    );
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(await screen.findByRole("button", { name: "Finish in a window" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Form" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("says so when a hand-off window is already open", async () => {
     const { application } = seed({
       status: "needs_human",

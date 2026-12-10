@@ -146,12 +146,13 @@ def test_every_tailorable_status_can_take_a_new_resume() -> None:
         assert application_machine.can(status, ApplicationStatus.TAILORED)
 
 
-def test_captcha_comes_only_from_submitting_and_leaves_like_needs_human() -> None:
+def test_captcha_comes_only_from_a_submit_and_leaves_like_needs_human() -> None:
     assert application_machine.can(ApplicationStatus.SUBMITTING, ApplicationStatus.CAPTCHA)
     sources = {
         s for s, exits in APPLICATION_TRANSITIONS.items() if ApplicationStatus.CAPTCHA in exits
     }
-    assert sources == {ApplicationStatus.SUBMITTING}
+    # Approved only as a held CAPTCHA form taken back from the user's Chrome.
+    assert sources == {ApplicationStatus.SUBMITTING, ApplicationStatus.APPROVED}
     assert (
         APPLICATION_TRANSITIONS[ApplicationStatus.CAPTCHA]
         == APPLICATION_TRANSITIONS[ApplicationStatus.NEEDS_HUMAN]

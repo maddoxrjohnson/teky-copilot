@@ -29,8 +29,14 @@ async def prepared(
     status: ApplicationStatus = ApplicationStatus.PENDING_REVIEW,
     channel: ApplicationChannel = ApplicationChannel.ATS,
 ) -> Application:
-    app = await make_application(db, status=ApplicationStatus.TAILORED, channel=channel)
-    if status is not ApplicationStatus.TAILORED:
+    # Only a submit stops at a CAPTCHA.
+    start = (
+        ApplicationStatus.SUBMITTING
+        if status is ApplicationStatus.CAPTCHA
+        else ApplicationStatus.TAILORED
+    )
+    app = await make_application(db, status=start, channel=channel)
+    if status is not start:
         await transition_application(db, app, status)
     shot = tmp_path / "prepared.png"
     shot.write_bytes(b"\x89PNG\r\n\x1a\nfake")
@@ -353,6 +359,7 @@ async def test_no_handoff_after_teky_clicked_submit(
     assert queue.jobs == {}
 
 
+@pytest.mark.parametrize("stuck", [ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.CAPTCHA])
 @pytest.mark.parametrize(("form_held", "status"), [(True, 202), (False, 409)])
 async def test_a_captcha_that_held_the_form_can_still_be_handed_over(
     client: httpx.AsyncClient,
@@ -361,11 +368,12 @@ async def test_a_captcha_that_held_the_form_can_still_be_handed_over(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
+    stuck: ApplicationStatus,
     form_held: bool,
     status: int,
 ) -> None:
     monkeypatch.setenv("DISPLAY", ":0")
-    app = await prepared(db, tmp_path, ApplicationStatus.NEEDS_HUMAN)
+    app = await prepared(db, tmp_path, stuck)
     app.applied_at = datetime.now(UTC)
     record_event(
         db,

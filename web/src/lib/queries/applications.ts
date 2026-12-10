@@ -22,6 +22,7 @@ import type {
   QueryOf,
   ResumeMode,
 } from "@/lib/api/types";
+import { WITH_A_PERSON } from "@/lib/application-actions";
 
 import { queryKeys } from "./keys";
 
@@ -74,7 +75,7 @@ export function isWorking(application: Application, work: QueuedWork | null) {
   if (channel === "ats" && (status === "approved" || status === "submitting")) return true;
   if (!work) return false;
   // Handing off sets handed_off_at right away; what's worth waiting for is the submit.
-  if (work.kind === "handoff") return status === "needs_human";
+  if (work.kind === "handoff") return WITH_A_PERSON.includes(status);
   // A freshly tailored ATS application has its form filled in next.
   if (channel === "ats" && status === "tailored") return true;
   return application.updated_at === work.since;

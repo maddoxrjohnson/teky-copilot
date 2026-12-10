@@ -37,7 +37,7 @@ from teky.apply.answers.remember import unrememberable
 from teky.apply.profile import ProfileError, ProfileMissing, load_profile
 from teky.config import Settings
 from teky.db.models import Application, Job, PreparedForm, ResumeVersion, in_flight
-from teky.domain.applications import TAILORABLE, ApplicationStatus
+from teky.domain.applications import TAILORABLE, WITH_A_PERSON, ApplicationStatus
 from teky.domain.enums import ApplicationChannel, EntityType, ResumeMode
 from teky.queue import enqueue_handoff, enqueue_prepare, enqueue_tailor
 from teky.services.applying import (
@@ -257,7 +257,7 @@ async def post_handoff(
     if app.channel is not ApplicationChannel.ATS:
         raise Conflict(f"application {app.id} is a {app.channel} application, with no form here")
     await _refuse_chrome_only(session, app)
-    if app.status is not ApplicationStatus.NEEDS_HUMAN or app.submitted_at is not None:
+    if app.status not in WITH_A_PERSON or app.submitted_at is not None:
         raise Conflict(f"application {app.id} is {app.status}; only a stuck one is handed over")
     if (clicked := already_clicked(app)) and not await captcha_held(session, app):
         raise Conflict(clicked)

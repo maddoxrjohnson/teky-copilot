@@ -17,7 +17,7 @@ function describe(event: Event): Line {
       return {
         title: `${humanize(text(p.from) ?? "?")} → ${humanize(to)}`,
         detail: [text(p.reason), by && `by ${by}`].filter(Boolean).join(" · ") || undefined,
-        tone: ["failed", "needs_human", "rejected"].includes(to)
+        tone: ["failed", "needs_human", "captcha", "rejected"].includes(to)
           ? "bad"
           : to === "submitted"
             ? "good"

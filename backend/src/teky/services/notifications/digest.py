@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.config import Settings
 from teky.db.models import Application, Company, Event, Job, Notification, ReviewItem
-from teky.domain.applications import ApplicationStatus
+from teky.domain.applications import WITH_A_PERSON, ApplicationStatus
 from teky.domain.clock import day_start
 from teky.domain.enums import (
     EntityType,
@@ -63,9 +63,7 @@ async def build_digest(
         with_job.where(Application.submitted_at >= day_start).order_by(Application.submitted_at)
     )
     stuck = await session.execute(
-        with_job.where(Application.status == ApplicationStatus.NEEDS_HUMAN).order_by(
-            Application.updated_at
-        )
+        with_job.where(Application.status.in_(WITH_A_PERSON)).order_by(Application.updated_at)
     )
     outreach = await session.scalar(
         select(func.count())
@@ -108,7 +106,7 @@ async def build_digest(
         "practice": {
             "total": sum(practice.values()),
             "reached_review": practice.get(ApplicationStatus.PENDING_REVIEW, 0),
-            "needs_human": practice.get(ApplicationStatus.NEEDS_HUMAN, 0),
+            "needs_human": sum(practice.get(s, 0) for s in WITH_A_PERSON),
             "failed": practice.get(ApplicationStatus.FAILED, 0),
         },
         "new_jobs": new_jobs or 0,

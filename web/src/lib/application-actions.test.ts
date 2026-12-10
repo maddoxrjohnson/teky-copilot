@@ -21,6 +21,7 @@ const STATUSES: ApplicationStatus[] = [
   "submitting",
   "submitted",
   "needs_human",
+  "captcha",
   "failed",
   "rejected",
   "withdrawn",
@@ -35,11 +36,11 @@ function allowed(
 
 describe("application actions", () => {
   it("match the statuses the API accepts", () => {
-    expect(allowed(canTailor)).toEqual(["matched", "pending_review", "needs_human"]);
-    expect(allowed(canPrepare)).toEqual(["tailored", "pending_review", "needs_human"]);
-    expect(allowed(canEditAnswers)).toEqual(["pending_review", "needs_human"]);
-    expect(allowed(canWithdraw)).toEqual(["matched", "submitted", "needs_human"]);
-    expect(allowed(canHandOff)).toEqual(["needs_human"]);
+    expect(allowed(canTailor)).toEqual(["matched", "pending_review", "needs_human", "captcha"]);
+    expect(allowed(canPrepare)).toEqual(["tailored", "pending_review", "needs_human", "captcha"]);
+    expect(allowed(canEditAnswers)).toEqual(["pending_review", "needs_human", "captcha"]);
+    expect(allowed(canWithdraw)).toEqual(["matched", "submitted", "needs_human", "captcha"]);
+    expect(allowed(canHandOff)).toEqual(["needs_human", "captcha"]);
   });
 
   it("only prepare or hand off forms Teky fills in", () => {
@@ -55,6 +56,12 @@ describe("application actions", () => {
   it("doesn't hand off a form that already went in", () => {
     const sent = makeApplication({ status: "needs_human", submitted_at: "2026-10-20T12:00:00Z" });
     expect(canHandOff(sent)).toBe(false);
+  });
+
+  it("hands off a clicked form only while a CAPTCHA holds it", () => {
+    const clicked = makeApplication({ status: "captcha", applied_at: "2026-10-20T12:00:00Z" });
+    expect(canHandOff(clicked)).toBe(false);
+    expect(canHandOff({ ...clicked, captcha_held: true })).toBe(true);
   });
 
   it("takes a form back from Chrome after Teky's click into a CAPTCHA that held it", () => {

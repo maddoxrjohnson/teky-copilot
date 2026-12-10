@@ -36,6 +36,7 @@ const PAGE_SIZE = 25;
 const STATUSES: ApplicationStatus[] = [
   "pending_review",
   "needs_human",
+  "captcha",
   "approved",
   "submitting",
   "submitted",

@@ -20,12 +20,19 @@ from teky.resume.models import MasterResume
 
 # A form can be (re)prepared from these; the stale form of one in review is replaced.
 PREPARABLE = frozenset(
-    {ApplicationStatus.TAILORED, ApplicationStatus.PENDING_REVIEW, ApplicationStatus.NEEDS_HUMAN}
+    {
+        ApplicationStatus.TAILORED,
+        ApplicationStatus.PENDING_REVIEW,
+        ApplicationStatus.NEEDS_HUMAN,
+        ApplicationStatus.CAPTCHA,
+    }
 )
 
 
 # Answers can be edited while a person still has to approve them.
-EDITABLE = frozenset({ApplicationStatus.PENDING_REVIEW, ApplicationStatus.NEEDS_HUMAN})
+EDITABLE = frozenset(
+    {ApplicationStatus.PENDING_REVIEW, ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.CAPTCHA}
+)
 
 
 DRY_RUN_REASON = "dry run: ready to submit"

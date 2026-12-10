@@ -24,7 +24,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiError, apiUrl } from "@/lib/api/client";
-import { canHandOff, canTakeBackFromChrome, canWithdraw } from "@/lib/application-actions";
+import {
+  canHandOff,
+  canTakeBackFromChrome,
+  canWithdraw,
+  WITH_A_PERSON,
+} from "@/lib/application-actions";
 import { formatDate, formatDateTime } from "@/lib/format";
 import type { Application } from "@/lib/api/types";
 import {
@@ -302,7 +307,7 @@ function Workspace({ application }: { application: Application }) {
         ) : (
           <Tabs
             // A stuck application is usually stuck on the form, so that's where to start.
-            defaultValue={application.status === "needs_human" ? "form" : "resume"}
+            defaultValue={WITH_A_PERSON.includes(application.status) ? "form" : "resume"}
             className="min-w-0 gap-4"
           >
             <TabsList aria-label="Application sections">

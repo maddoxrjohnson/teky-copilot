@@ -101,6 +101,16 @@ describe("ApplicationsBrowser", () => {
     );
   });
 
+  it("filters to forms a CAPTCHA stopped", async () => {
+    const applications = serveApplications(1);
+    const { user } = renderWithProviders(<ApplicationsBrowser />);
+
+    await user.click(await screen.findByRole("combobox", { name: "Status" }));
+    await user.click(screen.getByRole("option", { name: "captcha" }));
+
+    await waitFor(() => expect(applications.last().get("status")).toBe("captcha"));
+  });
+
   it("shows practice runs only when asked, through the URL", async () => {
     memoryRouter.reset("/applications?page=2");
     const applications = serveApplications(30);

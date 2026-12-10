@@ -1103,6 +1103,7 @@ async def test_a_captcha_after_the_click_says_so(harness: Harness) -> None:
     app = await harness.ready()
 
     assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
+    assert app.status is ApplicationStatus.CAPTCHA
     assert app.failure_reason is not None
     assert app.failure_reason.startswith("a CAPTCHA came up after clicking submit")
     assert "couldn't tell whether it went through" in app.failure_reason
@@ -1122,7 +1123,7 @@ async def held_captcha(harness: Harness) -> Application:
 async def test_a_captcha_that_holds_the_form_keeps_the_click(harness: Harness) -> None:
     app = await held_captcha(harness)
 
-    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.status is ApplicationStatus.CAPTCHA
     assert app.applied_at is not None
     assert await applying.captcha_held(harness.db, app)
     assert app.failure_reason is not None
@@ -1140,6 +1141,26 @@ async def test_a_captcha_that_let_the_page_move_on_is_not_held(harness: Harness)
     assert already_clicked(app) is not None
 
 
+async def test_a_held_captcha_taken_back_from_chrome_is_a_captcha_again(
+    harness: Harness,
+) -> None:
+    app = await held_captcha(harness)
+    reason = app.failure_reason
+
+    await send_to_chrome(harness.db, app)
+    await take_back_from_chrome(harness.db, app)
+
+    assert (app.status, app.channel) == (ApplicationStatus.CAPTCHA, ApplicationChannel.ATS)
+    assert app.failure_reason == reason
+
+
+async def test_a_captcha_after_submit_waits_in_review_as_needs_human(harness: Harness) -> None:
+    app = await held_captcha(harness)
+
+    [item] = await reviews_for(harness.db, app.id, ReviewStatus.PENDING)
+    assert item.kind is ReviewKind.NEEDS_HUMAN
+
+
 async def test_a_held_captcha_is_never_clicked_again(harness: Harness) -> None:
     app = await held_captcha(harness)
     clicked_at = app.applied_at
@@ -1149,6 +1170,7 @@ async def test_a_held_captcha_is_never_clicked_again(harness: Harness) -> None:
     assert await harness.submit(app, apply_dry_run=False) is SubmitOutcome.NEEDS_HUMAN
 
     assert harness.adapter.submits == 1
+    assert app.status is ApplicationStatus.CAPTCHA
     assert app.applied_at == clicked_at
     assert app.failure_reason is not None
     assert "won't click it again" in app.failure_reason

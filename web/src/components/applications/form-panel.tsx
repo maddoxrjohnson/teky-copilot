@@ -25,7 +25,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { AnswerSource, Application, Blocker, FormAnswer, PreparedForm } from "@/lib/api/types";
-import { canEditAnswers, canPrepare } from "@/lib/application-actions";
+import { WITH_A_PERSON, canEditAnswers, canPrepare } from "@/lib/application-actions";
 import { formatDateTime, humanize, plural, timeAgo } from "@/lib/format";
 import { DEFAULT_MIN_CONFIDENCE, display, rowsOf, type Row } from "@/lib/prepared-form";
 import {
@@ -246,7 +246,7 @@ function FormBlockers({
   // A page problem on the refill (a new field, a value that didn't stick) sends it back with
   // nothing left to answer. The reason prepare gave (the blockers themselves) and the dry run's
   // stop aren't that.
-  const reason = application.status === "needs_human" ? application.failure_reason : null;
+  const reason = WITH_A_PERSON.includes(application.status) ? application.failure_reason : null;
   const stuck =
     reason &&
     reason !== form.blockers.map((b) => b.detail).join("; ") &&

@@ -74,6 +74,22 @@ async def test_the_ats_email_marks_a_clicked_submit_as_in(
     assert event.payload["subject"] == "Thanks for applying at Runpod!"
 
 
+async def test_the_ats_email_marks_a_submit_stopped_at_a_captcha_as_in(
+    db: AsyncSession, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    app = await make_application(
+        db, await make_job(db, company="Runpod"), ApplicationStatus.CAPTCHA
+    )
+    app.applied_at = CLICKED
+    await db.flush()
+    mailbox = FakeMailbox(mail("Thanks for applying at Runpod!"))
+
+    assert await confirm_by_email(sessions, mailbox, now=NOW) == [app.id]
+
+    await db.refresh(app)
+    assert app.status is ApplicationStatus.SUBMITTED
+
+
 async def test_a_window_the_user_finished_is_confirmed_the_same_way(
     db: AsyncSession, sessions: async_sessionmaker[AsyncSession]
 ) -> None:

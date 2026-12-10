@@ -434,7 +434,7 @@ async def collect(
     return apps, len(jobs), sum(1 for j in jobs if not fillable(j))
 
 
-STUCK = (ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.FAILED)
+STUCK = (ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.CAPTCHA, ApplicationStatus.FAILED)
 
 
 def _stuck_after_fill(

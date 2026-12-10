@@ -24,7 +24,7 @@ from teky.apply.sheet import (
 )
 from teky.config import Settings
 from teky.db.models import Application
-from teky.domain.applications import ApplicationStatus
+from teky.domain.applications import WITH_A_PERSON, ApplicationStatus
 from teky.domain.enums import ApplicationChannel, EntityType
 from teky.domain.state import InvalidTransition
 from teky.services.applying.filling import _mismatch, _open_target
@@ -73,7 +73,7 @@ async def hand_off(
         app = await session.get_one(Application, application_id, with_for_update=True)
         if app.channel is not ApplicationChannel.ATS:
             raise WrongChannel(app)
-        if app.status is not ApplicationStatus.NEEDS_HUMAN or app.submitted_at is not None:
+        if app.status not in WITH_A_PERSON or app.submitted_at is not None:
             raise InvalidTransition(app.status, ApplicationStatus.SUBMITTED)
         if app.applied_at is not None and not await captcha_held(session, app):
             raise AlreadyClicked(app)
@@ -126,7 +126,7 @@ async def _stopped(
     log.warning("apply.handoff_stopped", application_id=str(application_id))
     async with sessionmaker() as session, session.begin():
         app = await session.get_one(Application, application_id, with_for_update=True)
-        if app.status is ApplicationStatus.NEEDS_HUMAN and app.submitted_at is None:
+        if app.status in WITH_A_PERSON and app.submitted_at is None:
             # Already with a human, so only the reason changes.
             await restate_needs_human(session, app, reason)
             record_event(
@@ -288,7 +288,7 @@ async def _submitted_in_window(
     async with sessionmaker() as session:
         app = await session.get_one(Application, application_id)
         # The confirmation email may have got there first.
-        if app.status is not ApplicationStatus.NEEDS_HUMAN:
+        if app.status not in WITH_A_PERSON:
             return
     await _finish(
         sessionmaker, application_id, screenshot=screenshot, event=("submitted_in_window", {})

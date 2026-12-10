@@ -75,12 +75,14 @@ APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] =
         {ApplicationStatus.APPROVED, ApplicationStatus.REJECTED, ApplicationStatus.TAILORED}
     ),
     # Back to review when the extension reads a form whose answers nobody has approved yet, and
-    # back to needs_human when a form sent to the user's Chrome is taken back for Teky to finish.
+    # back to needs_human (or captcha, for a form a CAPTCHA held) when a form sent to the user's
+    # Chrome is taken back for Teky to finish.
     ApplicationStatus.APPROVED: frozenset(
         {
             ApplicationStatus.SUBMITTING,
             ApplicationStatus.PENDING_REVIEW,
             ApplicationStatus.NEEDS_HUMAN,
+            ApplicationStatus.CAPTCHA,
             ApplicationStatus.REJECTED,
         }
     ),
@@ -105,6 +107,9 @@ APPLICATION_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] =
 }
 
 application_machine = StateMachine(APPLICATION_TRANSITIONS)
+
+# Waiting on the user to finish by hand.
+WITH_A_PERSON = frozenset({ApplicationStatus.NEEDS_HUMAN, ApplicationStatus.CAPTCHA})
 
 # A resume can be (re)made for these; needs_human included, since a failed tailoring lands there.
 TAILORABLE = frozenset(

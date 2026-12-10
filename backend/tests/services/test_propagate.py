@@ -567,6 +567,21 @@ async def test_a_form_checked_in_a_dry_run_is_left_for_him_to_change_there(
     assert await answer_on(db, checked) is None
 
 
+async def test_a_form_submitted_into_a_captcha_is_left_for_him_to_finish_there(
+    db: AsyncSession,
+) -> None:
+    source = await waiting(db, radio(TRAVEL))
+    submitted = await waiting(db, radio(TRAVEL), status=ApplicationStatus.CAPTCHA)
+
+    result = await answered(db, source, "#q", "Yes")
+
+    assert result.filled == []
+    assert [(s.application_id, s.why) for s in result.skipped] == [
+        (submitted.id, "already submitted into a CAPTCHA; finish it there")
+    ]
+    assert await answer_on(db, submitted) is None
+
+
 async def test_without_reuse_by_meaning_only_the_same_wording_is_copied(
     db: AsyncSession, profile: Profile
 ) -> None:

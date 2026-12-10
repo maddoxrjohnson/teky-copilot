@@ -167,6 +167,12 @@ describe("isWorking", () => {
     expect(isWorking({ ...stuck, status: "pending_review", updated_at: later }, work)).toBe(false);
   });
 
+  it("waits for a queued hand-off of a form a CAPTCHA stopped", () => {
+    const work = { kind: "handoff", since } as const;
+    expect(isWorking(makeApplication({ status: "captcha" }), work)).toBe(true);
+    expect(isWorking(makeApplication({ status: "submitted" }), work)).toBe(false);
+  });
+
   it("waits through tailored, since the form is filled in next", () => {
     const work = { kind: "tailor", since } as const;
     const app = makeApplication({ status: "tailored", updated_at: later });

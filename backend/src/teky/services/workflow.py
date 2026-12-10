@@ -14,6 +14,7 @@ from sqlalchemy.orm import aliased
 from teky.config import Settings
 from teky.db.models import Application, Event, Job, OutreachDraft, ReviewItem, in_flight
 from teky.domain.applications import (
+    WITH_A_PERSON,
     ApplicationOutcome,
     ApplicationStatus,
     InterviewKind,
@@ -46,6 +47,7 @@ from teky.services.ratings import save_rating
 APPLICATION_REVIEWS = {
     ApplicationStatus.PENDING_REVIEW: ReviewKind.APPLICATION,
     ApplicationStatus.NEEDS_HUMAN: ReviewKind.NEEDS_HUMAN,
+    ApplicationStatus.CAPTCHA: ReviewKind.NEEDS_HUMAN,
 }
 OUTREACH_REVIEWS = {OutreachStatus.PENDING_REVIEW: ReviewKind.OUTREACH}
 
@@ -238,7 +240,7 @@ async def transition_application(
     _check_application(app, to)
 
     app.status = to
-    failing = to in (ApplicationStatus.FAILED, ApplicationStatus.NEEDS_HUMAN)
+    failing = to is ApplicationStatus.FAILED or to in WITH_A_PERSON
     app.failure_reason = reason if failing else None
     if to is ApplicationStatus.SUBMITTED:
         app.submitted_at = datetime.now(UTC)
@@ -257,14 +259,17 @@ async def transition_application(
     )
     APPLICATION_TRANSITIONS.labels(src, to).inc()
     await _sync_review(session, app.id, APPLICATION_REVIEWS.get(to), reason, actor)
-    if to is ApplicationStatus.NEEDS_HUMAN and not quiet and not app.practice:
+    if to in WITH_A_PERSON and not quiet and not app.practice:
         # In the same transaction as the move, so the notification exists exactly when it happened.
         # Getting stuck again on the same thing, say after preparing it once more, isn't news.
         digest = hashlib.sha256((reason or "").encode()).hexdigest()[:16]
+        payload = {"application_id": str(app.id), "reason": reason, "from": src}
+        if to is ApplicationStatus.CAPTCHA:
+            payload["status"] = to
         await notify(
             session,
             NotificationKind.NEEDS_HUMAN,
-            {"application_id": str(app.id), "reason": reason, "from": src},
+            payload,
             dedupe_key=f"needs-human:{app.id}:{digest}",
         )
     await session.flush()

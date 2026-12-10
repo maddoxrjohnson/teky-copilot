@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teky.config import Settings
 from teky.db.models import Application, Company, Job, Notification
+from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import NotificationKind
 from teky.services.notifications.transport import Message
 
@@ -149,13 +150,14 @@ async def _render_needs_human(
     title, company = row if row is not None else ("an application", "unknown company")
     reason = payload.get("reason") or "no reason given"
     link = application_link(settings, app_id)
-    text = f"{title} at {company} needs you.\n\nWhy: {reason}\n\nOpen it: {link}\n"
+    label = " (Captcha)" if payload.get("status") == ApplicationStatus.CAPTCHA else ""
+    text = f"{title} at {company} needs you{label}.\n\nWhy: {reason}\n\nOpen it: {link}\n"
     body = (
-        f"<p><b>{html.escape(title)}</b> at {html.escape(company)} needs you.</p>"
+        f"<p><b>{html.escape(title)}</b> at {html.escape(company)} needs you{label}.</p>"
         f"<p>Why: {html.escape(reason)}</p>"
         f'<p><a href="{html.escape(link)}">Open the application</a></p>'
     )
-    return Message(subject=f"Teky needs you: {title} at {company}", text=text, html=body)
+    return Message(subject=f"Teky needs you{label}: {title} at {company}", text=text, html=body)
 
 
 def _lines(

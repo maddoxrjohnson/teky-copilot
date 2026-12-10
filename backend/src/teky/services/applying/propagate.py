@@ -33,6 +33,7 @@ from teky.services.open_questions import (
 LOCKED = "being edited, try again"
 OPTIONS_DIFFER = "options differ"
 DRY_RUN_CHECKED = "already checked in a dry run; change it there"
+CAPTCHA_HELD = "already submitted into a CAPTCHA; finish it there"
 
 type Value = str | list[str]
 
@@ -225,6 +226,15 @@ async def _copy(
     )
     skipped += [_not(o, DRY_RUN_CHECKED) for o in found if o.item.application_id in checked]
     locked -= checked
+    held = set(
+        await session.scalars(
+            select(Application.id).where(
+                Application.id.in_(locked), Application.status == ApplicationStatus.CAPTCHA
+            )
+        )
+    )
+    skipped += [_not(o, CAPTCHA_HELD) for o in found if o.item.application_id in held]
+    locked -= held
     # Read again under the lock: a form may have been approved, prepared again or answered since.
     fresh = (
         await _members(session, group, profile, min_confidence, only=locked, by_meaning=by_meaning)

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.escalation import CONFIRMATION
 from teky.db.models import Application, Company, Event, Job
-from teky.domain.applications import ApplicationStatus
+from teky.domain.applications import WITH_A_PERSON, ApplicationStatus
 from teky.domain.enums import ApplicationChannel, EntityType
 from teky.ingest import senders
 from teky.ingest.gmail import Mailbox
@@ -50,7 +50,7 @@ async def awaiting_confirmation(session: AsyncSession, *, now: datetime) -> list
         .join(Company, Company.id == Job.company_id)
         .where(
             Application.channel == ApplicationChannel.ATS,
-            Application.status == ApplicationStatus.NEEDS_HUMAN,
+            Application.status.in_(WITH_A_PERSON),
             Application.submitted_at.is_(None),
             or_(Application.applied_at.is_not(None), Application.handed_off_at.is_not(None)),
             started >= now - LOOKBACK,
@@ -137,7 +137,7 @@ async def _record(
         if app.channel is ApplicationChannel.COPILOT and app.status is ApplicationStatus.APPROVED:
             app.applied_at = message.date or datetime.now(UTC)
             await transition_application(session, app, ApplicationStatus.SUBMITTING, reason=reason)
-        elif app.status is not ApplicationStatus.NEEDS_HUMAN:
+        elif app.status not in WITH_A_PERSON:
             return False
         await transition_application(session, app, ApplicationStatus.SUBMITTED, reason=reason)
         record_event(

@@ -809,12 +809,18 @@ async def _stuck_real_apps(db: AsyncSession) -> dict[str, uuid.UUID]:
     _filled_at(db, answered.id, [question])
     _moved(db, answered.id, S.FAILED, answered.failure_reason, WHEN + timedelta(hours=1))
     never = await make_application(db, await make_job(db), S.FAILED)
+    # Prepared clean and approved, then the submit stopped at a CAPTCHA.
+    captcha = await make_application(db, await make_job(db), S.CAPTCHA)
+    captcha.failure_reason = "a CAPTCHA came up after clicking submit, so it didn't go through"
+    _filled_at(db, captcha.id, [])
+    _moved(db, captcha.id, S.CAPTCHA, captcha.failure_reason, WHEN + timedelta(hours=1))
     ids = {
         "asked": asked.id,
         "broke": broke.id,
         "clean": clean.id,
         "answered": answered.id,
         "never": never.id,
+        "captcha": captcha.id,
     }
     for name, status, practice in (
         ("practice", S.NEEDS_HUMAN, True),
@@ -838,7 +844,7 @@ async def test_collect_real_reads_only_stuck_real_applications(db: AsyncSession)
     real, open_jobs, copilot_only = await pr.collect(db, real=True)
     practice, _, _ = await pr.collect(db)
 
-    stuck = {ids[n] for n in ("asked", "broke", "clean", "answered", "never")}
+    stuck = {ids[n] for n in ("asked", "broke", "clean", "answered", "never", "captcha")}
     assert {a.id for a in real} == stuck
     assert {a.id for a in practice} == {ids["practice"]}
     # Only the practice scoreboard counts open jobs.
@@ -864,6 +870,9 @@ async def test_collect_real_files_a_stop_after_the_fill_under_its_reason(db: Asy
             by_app.setdefault(i, set()).add(c.reason)
     assert by_app[ids["clean"]] == {"couldn't submit: captcha on the last page"}
     assert by_app[ids["answered"]] == {"submitting failed: timeouterror"}
+    assert by_app[ids["captcha"]] == {
+        "a captcha came up after clicking submit, so it didn't go through"
+    }
     assert by_app[ids["asked"]] == by_app[ids["broke"]] == {"required_unanswered: no answer"}
     assert len(by_app[ids["never"]]) == 1
 
@@ -898,7 +907,7 @@ async def test_real_json_names_clusters_and_jobs_without_typed_values(db: AsyncS
     out = pr.real_json(report, jobs, profile=True, apps=len(apps))
 
     assert out["profile"] is True
-    assert out["apps"] == 5
+    assert out["apps"] == 6
     counts = [c["count"] for c in out["clusters"]]
     assert counts == sorted(counts, reverse=True)
     first = out["clusters"][0]
