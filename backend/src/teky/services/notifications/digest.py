@@ -100,7 +100,7 @@ async def build_digest(
         "pending_outreach": outreach or 0,
         "submitted_today": [_app_item(*row) for row in submitted],
         "needs_human": [
-            _app_item(app, title, company) | {"reason": app.failure_reason}
+            _app_item(app, title, company) | {"reason": app.failure_reason, "status": app.status}
             for app, title, company in stuck
         ],
         "practice": {

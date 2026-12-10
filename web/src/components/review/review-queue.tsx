@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { ErrorState } from "@/components/error-state";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { ReviewItem, ReviewKind } from "@/lib/api/types";
+import type { ReviewItem } from "@/lib/api/types";
 import {
   PENDING_REVIEW,
   useApproveReviewItem,
@@ -21,21 +21,46 @@ import { RejectDialog } from "./reject-dialog";
 import { approvalBlocker, hrefFor, ReviewRow } from "./review-row";
 import { useQueueKeyboard } from "./use-queue-keyboard";
 
-const GROUPS: { kind: ReviewKind; title: string; hint: string; noun: string }[] = [
+const GROUPS: {
+  id: string;
+  title: string;
+  hint: string;
+  noun: string;
+  holds: (item: ReviewItem) => boolean;
+}[] = [
   {
-    kind: "application",
+    id: "application",
     title: "Applications",
     hint: "Tailored and ready to submit.",
     noun: "this application",
+    holds: (item) => item.kind === "application",
   },
   {
-    kind: "needs_human",
+    id: "captcha",
+    title: "Captcha",
+    hint: "You approved it, but a CAPTCHA stopped the submit.",
+    noun: "this application",
+    holds: (item) => item.kind === "needs_human" && isCaptcha(item),
+  },
+  {
+    id: "needs_human",
     title: "Needs a human",
     hint: "Teky got stuck and needs you to step in.",
     noun: "this application",
+    holds: (item) => item.kind === "needs_human" && !isCaptcha(item),
   },
-  { kind: "outreach", title: "Outreach", hint: "Messages waiting to go out.", noun: "this draft" },
+  {
+    id: "outreach",
+    title: "Outreach",
+    hint: "Messages waiting to go out.",
+    noun: "this draft",
+    holds: (item) => item.kind === "outreach",
+  },
 ];
+
+function isCaptcha(item: ReviewItem) {
+  return item.subject?.type === "application" && item.subject.status === "captcha";
+}
 
 /**
  * The queue is built for speed: approving here takes one keystroke on a focused row, with no
@@ -50,7 +75,7 @@ export function ReviewQueue() {
 
   const groups = useMemo(() => {
     const items = [...(data?.items ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at));
-    return GROUPS.map((group) => ({ ...group, items: items.filter((i) => i.kind === group.kind) }));
+    return GROUPS.map((group) => ({ ...group, items: items.filter(group.holds) }));
   }, [data]);
   const ordered = useMemo(() => groups.flatMap((g) => g.items), [groups]);
 
@@ -94,9 +119,9 @@ export function ReviewQueue() {
       {groups.map(
         (group) =>
           group.items.length > 0 && (
-            <section key={group.kind} aria-labelledby={`group-${group.kind}`} className="space-y-3">
+            <section key={group.id} aria-labelledby={`group-${group.id}`} className="space-y-3">
               <div className="flex items-baseline gap-2">
-                <h2 id={`group-${group.kind}`} className="text-sm font-semibold">
+                <h2 id={`group-${group.id}`} className="text-sm font-semibold">
                   {group.title}
                 </h2>
                 <span className="text-muted-foreground text-xs">
@@ -130,7 +155,7 @@ export function ReviewQueue() {
           event.preventDefault();
           keyboard.focusSelected();
         }}
-        subject={GROUPS.find((g) => g.kind === rejecting?.kind)?.noun ?? "this item"}
+        subject={(rejecting && GROUPS.find((g) => g.holds(rejecting))?.noun) ?? "this item"}
         onReject={(notes) => rejecting && rejectItem(rejecting, notes)}
       />
     </div>

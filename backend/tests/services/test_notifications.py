@@ -285,9 +285,9 @@ async def test_the_digest_lists_what_waits_and_what_went_out(db: AsyncSession) -
     assert [i["title"] for i in payload["pending_reviews"]] == ["Backend Engineer"]
     assert payload["needs_human"] == [
         {"application_id": str(stuck.id), "title": "Data Engineer", "company": "Bolt"}
-        | {"reason": "captcha"},
+        | {"reason": "captcha", "status": "needs_human"},
         {"application_id": str(held.id), "title": "QA Engineer", "company": "Cove"}
-        | {"reason": "solve it"},
+        | {"reason": "solve it", "status": "captcha"},
     ]
     assert [i["application_id"] for i in payload["submitted_today"]] == [str(sent.id)]
     assert payload["new_jobs"] == 5
@@ -338,6 +338,19 @@ def test_the_digest_renders_practice_runs_only_when_there_were_some(settings: Se
 
     quiet = render_digest(digest_payload(), settings)
     assert "Practice" not in quiet.text
+
+
+def test_the_digest_labels_a_submit_a_captcha_stopped(settings: Settings) -> None:
+    item = {"application_id": "a1", "title": "QA Engineer", "company": "Cove", "reason": "solve it"}
+    payload = digest_payload(
+        needs_human=[item | {"status": "captcha"}, item | {"application_id": "a2"}]
+    )
+
+    message = render_digest(payload, settings)
+
+    assert "  - Captcha: QA Engineer at Cove (solve it)" in message.text
+    assert message.text.count("Captcha:") == 1
+    assert "<li>Captcha: <a" in message.html
 
 
 def test_the_digest_renders_counts_and_links(settings: Settings) -> None:

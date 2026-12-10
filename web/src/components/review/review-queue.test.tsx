@@ -92,6 +92,32 @@ describe("ReviewQueue", () => {
     expect(screen.getByText("Captcha on the application form")).toBeInTheDocument();
   });
 
+  it("lists an approved application whose submit hit a CAPTCHA under Captcha", async () => {
+    decided.clear();
+    const held = makeReviewItem({
+      kind: "needs_human",
+      reason: "A CAPTCHA came up on submit",
+      created_at: "2026-10-17T09:00:00Z",
+      subject: makeApplicationSubject({ job_title: "Data Engineer", status: "captcha" }),
+    });
+    const stuck = makeReviewItem({
+      kind: "needs_human",
+      reason: "Couldn't fill the start date",
+      created_at: "2026-10-18T09:00:00Z",
+      subject: makeApplicationSubject({ job_title: "ML Engineer", status: "needs_human" }),
+    });
+    server.use(mockApi.get("/api/review-items", () => page([stuck, held])));
+    renderWithProviders(<ReviewQueue />);
+    await screen.findByText("Data Engineer");
+
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(headings).toEqual(["Captcha", "Needs a human"]);
+    const captcha = screen.getByRole("region", { name: "Captcha" });
+    expect(within(captcha).getByText("Data Engineer")).toBeInTheDocument();
+    expect(within(captcha).queryByText("ML Engineer")).not.toBeInTheDocument();
+    expect(within(captcha).getByRole("article")).toHaveAccessibleName(/^Captcha review/);
+  });
+
   it("shows whether each application's form is ready", async () => {
     seed();
     await renderQueue();

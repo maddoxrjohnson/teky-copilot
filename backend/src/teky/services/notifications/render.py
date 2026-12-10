@@ -167,9 +167,11 @@ def _lines(
     for item in items[:_DIGEST_LIST_LIMIT]:
         link = application_link(settings, item["application_id"])
         why = f" ({item['reason']})" if reason and item.get("reason") else ""
-        text.append(f"  - {item['title']} at {item['company']}{why}: {link}")
+        # Digests queued before the Captcha status carry no status.
+        label = "Captcha: " if item.get("status") == ApplicationStatus.CAPTCHA else ""
+        text.append(f"  - {label}{item['title']} at {item['company']}{why}: {link}")
         rows.append(
-            f'<li><a href="{html.escape(link)}">{html.escape(item["title"])}</a> at '
+            f'<li>{label}<a href="{html.escape(link)}">{html.escape(item["title"])}</a> at '
             f"{html.escape(item['company'])}{html.escape(why)}</li>"
         )
     if len(items) > _DIGEST_LIST_LIMIT:
