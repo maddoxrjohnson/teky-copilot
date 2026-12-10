@@ -5,6 +5,7 @@ already in question_meanings; new wordings are placed at the end of a prepare.""
 import asyncio
 import hashlib
 import uuid
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 
 import structlog
@@ -15,7 +16,7 @@ from teky.apply.answers.meaning import MEANING_PROMPT_VERSION, fit_key, reuse_ba
 from teky.apply.answers.questionnaire import asked_wordings
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import Profile, Schema, load_profile
-from teky.apply.sheet import Answer, AnswerSheet, FileRef, Source, is_placeholder, name_key
+from teky.apply.sheet import Answer, AnswerSheet, FileRef, Source, is_placeholder
 from teky.config import Settings
 from teky.db.models import Application, Company, Job, PreparedForm, QuestionMeaning
 from teky.domain.enums import MeaningDecider
@@ -61,7 +62,7 @@ class OpenQuestions(Schema):
 
 
 @dataclass(frozen=True, slots=True)
-class _Open:
+class OpenEntry:
     item: OpenField
     field: FormField
     wording: str
@@ -79,10 +80,13 @@ def _is_open(answer: Answer | None, unanswered: str | None, min_confidence: floa
     return answer.source != "human" and answer.confidence < min_confidence
 
 
-type _Row = tuple[uuid.UUID, str, str, list[FormField], AnswerSheet]
+type FormRow = tuple[uuid.UUID, str, str, list[FormField], AnswerSheet]
 
 
-async def _forms(session: AsyncSession, application_id: uuid.UUID | None = None) -> list[_Row]:
+async def waiting_forms(
+    session: AsyncSession, only: Collection[uuid.UUID] | None = None
+) -> list[FormRow]:
+    """The prepared forms of applications still waiting for him, read afresh."""
     query = (
         select(Application.id, Company.name, Job.title, PreparedForm)
         .join(Job, Job.id == Application.job_id)
@@ -90,48 +94,64 @@ async def _forms(session: AsyncSession, application_id: uuid.UUID | None = None)
         .join(PreparedForm, PreparedForm.application_id == Application.id)
         .where(Application.status.in_(EDITABLE))
         .order_by(PreparedForm.prepared_at, Application.id)
+        .execution_options(populate_existing=True)
     )
-    if application_id is not None:
-        query = query.where(Application.id == application_id)
+    if only is not None:
+        query = query.where(Application.id.in_(only))
     return [
         (app_id, company, title, form_fields(form), form_sheet(form))
         for app_id, company, title, form in await session.execute(query)
     ]
 
 
-def _open_fields(rows: list[_Row], profile: Profile, min_confidence: float) -> list[_Open]:
+def entry(
+    app_id: uuid.UUID,
+    company: str,
+    title: str,
+    field: FormField,
+    answer: Answer | None,
+    *,
+    profile: Profile,
+) -> OpenEntry:
+    value = None if answer is None or isinstance(answer.value, FileRef) else answer.value
+    item = OpenField(
+        application_id=app_id,
+        company=company,
+        job_title=title,
+        field_key=field.key,
+        label=field.label,
+        answer=value,
+        source=None if answer is None else answer.source,
+    )
+    # As reuse_allowed decides, with the cheap template check first.
+    fit = fit_key(field.label)
+    barred = NO_FAMILY if fit is None else reuse_barred(field, company, profile)
+    return OpenEntry(item, field, asked_wordings(field.label, company)[0], fit, barred)
+
+
+def open_fields(rows: list[FormRow], profile: Profile, min_confidence: float) -> list[OpenEntry]:
     found = []
     for app_id, company, title, fields, sheet in rows:
         unanswered = {u.field_key: u.reason for u in sheet.unanswered}
         for field in fields:
             answer = sheet.answer_for(field.key)
-            if not _is_open(answer, unanswered.get(field.key), min_confidence):
-                continue
-            value = None if answer is None or isinstance(answer.value, FileRef) else answer.value
-            item = OpenField(
-                application_id=app_id,
-                company=company,
-                job_title=title,
-                field_key=field.key,
-                label=field.label,
-                answer=value,
-                source=None if answer is None else answer.source,
-            )
-            # As reuse_allowed decides, with the cheap template check first.
-            fit = fit_key(field.label)
-            barred = NO_FAMILY if fit is None else reuse_barred(field, company, profile)
-            found.append(_Open(item, field, asked_wordings(field.label, company)[0], fit, barred))
+            if _is_open(answer, unanswered.get(field.key), min_confidence):
+                found.append(entry(app_id, company, title, field, answer, profile=profile))
     return found
 
 
+def option_key(option: str) -> str:
+    # Only case and spacing: name_key drops "+" and "#", which tell C, C++ and C# apart.
+    return " ".join(option.casefold().split())
+
+
 def _options_key(field: FormField) -> tuple[str, ...]:
-    # Spelled as equal_option compares them, so a copied answer is an exact option on each form.
     if not field.is_choice:
         return ()
-    return tuple(sorted({name_key(o) for o in field.options if not is_placeholder(o)}))
+    return tuple(sorted({option_key(o) for o in field.options if not is_placeholder(o)}))
 
 
-def _group_id(meaning: uuid.UUID | None, one: _Open) -> str:
+def _group_id(meaning: uuid.UUID | None, one: OpenEntry) -> str:
     # The template fit is part of the key, so a verdict cached before the templates changed
     # can't keep two wordings together that they now tell apart.
     base = f"group:{meaning}" if meaning is not None else f"wording:{one.wording}"
@@ -162,31 +182,40 @@ async def _cached_groups(session: AsyncSession, wordings: set[str]) -> dict[str,
     }
 
 
+async def grouped(
+    session: AsyncSession, entries: Iterable[OpenEntry], *, by_meaning: bool = True
+) -> dict[str, list[OpenEntry]]:
+    """Those an answer may be copied between, by group id: their meaning and options. Without
+    by_meaning (its switch off), only the same wording groups."""
+    allowed = [o for o in entries if o.barred is None]
+    words = {o.wording for o in allowed}
+    meanings = await _cached_groups(session, words) if by_meaning else {}
+    groups: dict[str, list[OpenEntry]] = {}
+    for one in allowed:
+        groups.setdefault(_group_id(meanings.get(one.wording), one), []).append(one)
+    return groups
+
+
 async def open_questions(
-    session: AsyncSession, profile: Profile, min_confidence: float
+    session: AsyncSession, profile: Profile, min_confidence: float, *, by_meaning: bool = True
 ) -> OpenQuestions:
     """Every open field on the forms waiting for him: the ones an answer may be copied between,
     grouped by meaning and options, and the rest one per form with why not. Asks no model."""
-    rows = await _forms(session)
-    found = await asyncio.to_thread(_open_fields, rows, profile, min_confidence)
-    allowed = [o for o in found if o.barred is None]
-    meanings = await _cached_groups(session, {o.wording for o in allowed})
-    groups: dict[str, OpenGroup] = {}
-    for one in allowed:
-        key = _group_id(meanings.get(one.wording), one)
-        if key not in groups:
-            groups[key] = OpenGroup(
-                id=key,
-                label=one.field.label,
-                kind=one.field.kind,
-                options=[o for o in one.field.options if not is_placeholder(o)]
-                if one.field.is_choice
-                else [],
-                fields=[],
-            )
-        groups[key].fields.append(one.item)
+    rows = await waiting_forms(session)
+    found = await asyncio.to_thread(open_fields, rows, profile, min_confidence)
     return OpenQuestions(
-        groups=list(groups.values()),
+        groups=[
+            OpenGroup(
+                id=key,
+                label=members[0].field.label,
+                kind=members[0].field.kind,
+                options=[o for o in members[0].field.options if not is_placeholder(o)]
+                if members[0].field.is_choice
+                else [],
+                fields=[o.item for o in members],
+            )
+            for key, members in (await grouped(session, found, by_meaning=by_meaning)).items()
+        ],
         barred=[
             BarredField(**o.item.model_dump(), reason=o.barred)
             for o in found
@@ -219,14 +248,14 @@ async def _place(
 ) -> None:
     profile = await asyncio.to_thread(load_profile, settings.profile_path)
     async with sessions() as session:
-        mine = await _forms(session, application_id)
-        here = await asyncio.to_thread(_open_fields, mine, profile, settings.apply_min_confidence)
+        mine = await waiting_forms(session, [application_id])
+        here = await asyncio.to_thread(open_fields, mine, profile, settings.apply_min_confidence)
         new = {o.wording for o in here if o.barred is None}
         new -= set(await _cached_groups(session, new))
         if not new:
             return
-        rows = await _forms(session)
-    found = await asyncio.to_thread(_open_fields, rows, profile, settings.apply_min_confidence)
+        rows = await waiting_forms(session)
+    found = await asyncio.to_thread(open_fields, rows, profile, settings.apply_min_confidence)
     await meanings.place(
         new,
         {o.wording for o in found if o.barred is None and o.item.application_id != application_id},

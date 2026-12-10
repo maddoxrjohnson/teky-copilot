@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -33,12 +34,15 @@ from teky.api.schemas.common import Page
 from teky.apply import windows_chrome
 from teky.apply.adapters.base import FieldFill
 from teky.apply.answers.remember import unrememberable
+from teky.apply.profile import ProfileError, ProfileMissing, load_profile
+from teky.config import Settings
 from teky.db.models import Application, Job, PreparedForm, ResumeVersion, in_flight
 from teky.domain.applications import TAILORABLE, ApplicationStatus
 from teky.domain.enums import ApplicationChannel, EntityType, ResumeMode
 from teky.queue import enqueue_handoff, enqueue_prepare, enqueue_tailor
 from teky.services.applying import (
     PREPARABLE,
+    AnswerEdit,
     Blocker,
     already_clicked,
     captcha_held,
@@ -50,6 +54,7 @@ from teky.services.applying import (
     missing_required,
     remove_drafted_letters,
 )
+from teky.services.applying.propagate import Propagated, propagate
 from teky.services.copilot import NotQueued, in_chrome, send_to_chrome, take_back_from_chrome
 from teky.services.descriptions import NeedsDescription
 from teky.services.events import record_event
@@ -334,11 +339,39 @@ async def patch_answers(
         cleared_letters=cleared,
     )
     out = _prepared_out(form, await company_name(session, application_id))
+    out.propagated = await _propagate(session, settings, app, body.answers)
     if cleared:
         # Only once the edit is saved: if the commit fails, the form still holds the letter.
         await session.commit()
         await asyncio.to_thread(remove_drafted_letters, cleared, settings.artifacts_dir)
     return out
+
+
+async def _propagate(
+    session: AsyncSession, settings: Settings, app: Application, edits: Sequence[AnswerEdit]
+) -> Propagated:
+    if settings.demo:
+        return Propagated()
+    try:
+        profile = await asyncio.to_thread(load_profile, settings.profile_path)
+    except ProfileMissing:
+        return Propagated()
+    except ProfileError:
+        # His edit still saves; copying it waits for a profile that loads.
+        log.warning("answers.not_propagated", application_id=str(app.id), exc_info=True)
+        return Propagated()
+    result = Propagated()
+    for edit in edits:
+        if edit.value is not None:
+            result += await propagate(
+                session,
+                app,
+                edit.field_key,
+                profile,
+                settings.apply_min_confidence,
+                by_meaning=settings.reuse_by_meaning,
+            )
+    return result
 
 
 @router.get(

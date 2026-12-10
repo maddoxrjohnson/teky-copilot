@@ -6575,6 +6575,77 @@
           }
         }
       }
+    },
+    "/api/questions/{group}/answer": {
+      "post": {
+        "tags": ["questions"],
+        "summary": "Post Group Answer",
+        "description": "Answer one question on every waiting form where it's still open. A choice is copied only\nwhere it is one of that form's options.",
+        "operationId": "post_group_answer_api_questions__group__answer_post",
+        "parameters": [
+          {
+            "name": "group",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupAnswer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Propagated"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8207,6 +8278,27 @@
         "type": "object",
         "title": "ContactPatch"
       },
+      "CopiedTo": {
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Application Id"
+          },
+          "company": {
+            "type": "string",
+            "title": "Company"
+          },
+          "field_key": {
+            "type": "string",
+            "title": "Field Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["application_id", "company", "field_key"],
+        "title": "CopiedTo"
+      },
       "CopilotExtension": {
         "properties": {
           "latest_version": {
@@ -9256,6 +9348,16 @@
           "connect_url"
         ],
         "title": "GmailStatusOut"
+      },
+      "GroupAnswer": {
+        "properties": {
+          "value": {
+            "$ref": "#/components/schemas/Value"
+          }
+        },
+        "type": "object",
+        "required": ["value"],
+        "title": "GroupAnswer"
       },
       "HandoffQueued": {
         "properties": {
@@ -10854,6 +10956,31 @@
         "required": ["job", "band", "rated", "target"],
         "title": "NextToRate"
       },
+      "NotCopied": {
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Application Id"
+          },
+          "company": {
+            "type": "string",
+            "title": "Company"
+          },
+          "field_key": {
+            "type": "string",
+            "title": "Field Key"
+          },
+          "why": {
+            "type": "string",
+            "title": "Why"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["application_id", "company", "field_key", "why"],
+        "title": "NotCopied"
+      },
       "OnboardingOut": {
         "properties": {
           "resume": {
@@ -12295,6 +12422,9 @@
               }
             ],
             "title": "Confirmation Text"
+          },
+          "propagated": {
+            "$ref": "#/components/schemas/Propagated"
           }
         },
         "type": "object",
@@ -12887,6 +13017,28 @@
         "type": "object",
         "required": ["id", "name", "bullets"],
         "title": "Project"
+      },
+      "Propagated": {
+        "properties": {
+          "filled": {
+            "items": {
+              "$ref": "#/components/schemas/CopiedTo"
+            },
+            "type": "array",
+            "title": "Filled"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/NotCopied"
+            },
+            "type": "array",
+            "title": "Skipped"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["filled", "skipped"],
+        "title": "Propagated"
       },
       "QuestionOut": {
         "properties": {
@@ -13925,11 +14077,22 @@
               }
             ],
             "title": "From Application"
+          },
+          "company": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": ["wording", "how", "from_application"],
+        "required": ["wording", "how", "from_application", "company"],
         "title": "Reused",
         "description": "Where an answer taken from another question came from: a saved answer to a wording that\nmeans the same, or his answer copied from another application."
       },
@@ -14941,6 +15104,19 @@
         "type": "object",
         "required": ["field_key", "reason"],
         "title": "Unanswered"
+      },
+      "Value": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        ]
       },
       "WatchlistAdd": {
         "properties": {

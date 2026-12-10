@@ -203,7 +203,12 @@ describe("FormPanel", () => {
       source: "answer_bank",
       confidence: 0.8,
       rationale: "means the same as your saved answer for 'do you need visa sponsorship'",
-      reused: { wording: "do you need visa sponsorship", how: "meaning", from_application: null },
+      reused: {
+        wording: "do you need visa sponsorship",
+        how: "meaning",
+        from_application: null,
+        company: null,
+      },
     });
     const { app } = seed({ form: { answers: [reused], unanswered: [], missing_required: [] } });
     renderWithProviders(<FormPanel application={app} />);
@@ -216,6 +221,31 @@ describe("FormPanel", () => {
     const blockers = screen.getByRole("region", { name: "Blockers" });
     expect(blockers).not.toHaveTextContent("Every blocker has been answered");
     expect(within(blockers).queryByText("(answered)", { exact: false })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Globex", "Copied from your answer on Globex's application"],
+    [null, "Copied from your answer to 'Are you willing to travel?'"],
+  ])("says where a copied answer came from (company %s)", async (company, shown) => {
+    const copied = makeFormAnswer({
+      field_key: "#sponsorship",
+      value: "No",
+      source: "human",
+      confidence: 1,
+      reused: {
+        wording: "Are you willing to travel?",
+        how: "copied",
+        from_application: company ? "00000000-0000-4000-8000-000000000001" : null,
+        company,
+      },
+    });
+    const { app } = seed({ form: { answers: [copied], unanswered: [], missing_required: [] } });
+    renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("Will you require visa sponsorship?");
+    const shownRow = row("Will you require visa sponsorship?");
+    expect(shownRow).toHaveTextContent(shown);
+    expect(shownRow).not.toHaveTextContent("From your saved");
   });
 
   it("names no saved answer for one that wasn't reworded", async () => {

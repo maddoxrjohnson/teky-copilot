@@ -24,7 +24,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import type { AnswerSource, Application, Blocker, PreparedForm } from "@/lib/api/types";
+import type { AnswerSource, Application, Blocker, FormAnswer, PreparedForm } from "@/lib/api/types";
 import { canEditAnswers, canPrepare } from "@/lib/application-actions";
 import { formatDateTime, humanize, plural, timeAgo } from "@/lib/format";
 import { DEFAULT_MIN_CONFIDENCE, display, rowsOf, type Row } from "@/lib/prepared-form";
@@ -404,7 +404,7 @@ function AnswerRow({
         )}
         {answer?.reused && (
           <span className="text-muted-foreground mt-1 block text-xs">
-            {`From your saved answer: '${answer.reused.wording}'`}
+            {reusedFrom(answer.reused)}
           </span>
         )}
       </TableCell>
@@ -415,6 +415,13 @@ function AnswerRow({
       </TableCell>
     </TableRow>
   );
+}
+
+function reusedFrom(reused: NonNullable<FormAnswer["reused"]>): string {
+  if (reused.how !== "copied") return `From your saved answer: '${reused.wording}'`;
+  return reused.company
+    ? `Copied from your answer on ${reused.company}'s application`
+    : `Copied from your answer to '${reused.wording}'`;
 }
 
 function ConfidenceMeter({ value, low }: { value: number; low: boolean }) {

@@ -10,6 +10,7 @@ from teky.apply.sheet import Answer, Unanswered
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus, InterviewKind
 from teky.domain.enums import ApplicationChannel, ResumeMode
 from teky.services.applying import AnswerEdit, Blocker
+from teky.services.applying.propagate import Propagated
 from teky.services.workflow import fills_in_chrome_only
 
 
@@ -128,6 +129,8 @@ class PreparedFormOut(BaseModel):
     # A screenshot from the end of the last submit or dry run.
     has_final_screenshot: bool
     confirmation_text: str | None
+    # After an edit: where his answer was copied to on his other waiting forms.
+    propagated: Propagated = Field(default_factory=Propagated)
 
 
 class AnswersPatch(BaseModel):

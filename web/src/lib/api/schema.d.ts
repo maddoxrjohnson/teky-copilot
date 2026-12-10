@@ -1531,6 +1531,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/questions/{group}/answer": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Post Group Answer
+     * @description Answer one question on every waiting form where it's still open. A choice is copied only
+     *     where it is one of that form's options.
+     */
+    post: operations["post_group_answer_api_questions__group__answer_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2118,6 +2139,18 @@ export interface components {
       /** Check In Note */
       check_in_note?: string | null;
     };
+    /** CopiedTo */
+    CopiedTo: {
+      /**
+       * Application Id
+       * Format: uuid
+       */
+      application_id: string;
+      /** Company */
+      company: string;
+      /** Field Key */
+      field_key: string;
+    };
     /** CopilotExtension */
     CopilotExtension: {
       /** Latest Version */
@@ -2592,6 +2625,10 @@ export interface components {
       expires_soon: boolean;
       /** Connect Url */
       connect_url: string;
+    };
+    /** GroupAnswer */
+    GroupAnswer: {
+      value: components["schemas"]["Value"];
     };
     /** HandoffQueued */
     HandoffQueued: {
@@ -3232,6 +3269,20 @@ export interface components {
       /** Target */
       target: number;
     };
+    /** NotCopied */
+    NotCopied: {
+      /**
+       * Application Id
+       * Format: uuid
+       */
+      application_id: string;
+      /** Company */
+      company: string;
+      /** Field Key */
+      field_key: string;
+      /** Why */
+      why: string;
+    };
     /**
      * OnboardingOut
      * @description Which setup steps are done; a file that is there but invalid counts as not done.
@@ -3845,6 +3896,7 @@ export interface components {
       has_final_screenshot: boolean;
       /** Confirmation Text */
       confirmation_text: string | null;
+      propagated?: components["schemas"]["Propagated"];
     };
     /** Profile */
     "Profile-Input": {
@@ -4059,6 +4111,13 @@ export interface components {
       section: string;
       /** Bullets */
       bullets: components["schemas"]["Fact"][];
+    };
+    /** Propagated */
+    Propagated: {
+      /** Filled */
+      filled: components["schemas"]["CopiedTo"][];
+      /** Skipped */
+      skipped: components["schemas"]["NotCopied"][];
     };
     /** QuestionOut */
     QuestionOut: {
@@ -4434,6 +4493,8 @@ export interface components {
       how: "meaning" | "copied";
       /** From Application */
       from_application: string | null;
+      /** Company */
+      company: string | null;
     };
     /** ReviewDecision */
     ReviewDecision: {
@@ -4801,6 +4862,7 @@ export interface components {
       /** Reason */
       reason: string;
     };
+    Value: string | string[];
     /** WatchlistAdd */
     WatchlistAdd: {
       /** Name */
@@ -9917,6 +9979,59 @@ export interface operations {
       };
       /** @description Internal Server Error */
       500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  post_group_answer_api_questions__group__answer_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        group: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["GroupAnswer"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Propagated"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
         headers: {
           [name: string]: unknown;
         };

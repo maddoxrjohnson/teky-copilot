@@ -333,3 +333,86 @@ async def test_a_stale_saved_wording_stays_a_model_verdict_to_check_again(
     saved = (await rows(db))[SAVED]
     assert (saved.group_id, saved.decided_by) == (group, MeaningDecider.MODEL)
     assert saved.prompt_version == MEANING_PROMPT_VERSION - 1
+
+
+async def first_and_later(db: AsyncSession, first: str, later: str) -> uuid.UUID:
+    group = uuid.uuid4()
+    db.add(row(first, group, MeaningDecider.EXACT))
+    db.add(row(later, group, MeaningDecider.MODEL))
+    await db.flush()
+    started = await db.get_one(QuestionMeaning, first)
+    started.created_at = LONG_AGO
+    await db.flush()
+    return group
+
+
+async def test_a_new_wording_is_checked_against_its_groups_first_wording(
+    db: AsyncSession, index: MeaningIndex, llm: FakeLLM
+) -> None:
+    group = await first_and_later(db, SAVED, OPEN)
+    llm.add(MeaningVerdicts, placed("k1"))
+
+    assert await index.same([(COMFORTABLE, OPEN)]) == {(COMFORTABLE, OPEN)}
+
+    [call] = llm.calls
+    assert f"k1: {SAVED}" in call.messages[0]["content"]
+    assert f"k1: {OPEN}" not in call.messages[0]["content"]
+    assert (await rows(db))[COMFORTABLE].group_id == group
+
+
+async def test_placing_checks_against_the_groups_first_wording(
+    db: AsyncSession, index: MeaningIndex, llm: FakeLLM
+) -> None:
+    group = await first_and_later(db, SAVED, OPEN)
+    llm.add(MeaningVerdicts, placed("k1"))
+
+    await index.place({COMFORTABLE}, {OPEN})
+
+    [call] = llm.calls
+    assert f"k1: {SAVED}" in call.messages[0]["content"]
+    assert (await rows(db))[COMFORTABLE].group_id == group
+
+
+async def test_a_group_whose_first_wording_the_templates_keep_apart_isnt_offered(
+    db: AsyncSession, index: MeaningIndex, llm: FakeLLM
+) -> None:
+    # Saved before the templates told these apart.
+    await first_and_later(db, "are you willing to relocate", OPEN)
+    llm.add(MeaningVerdicts, placed("k1"))
+
+    assert await index.same([(COMFORTABLE, OPEN)]) == set()
+    assert llm.calls == []
+    assert COMFORTABLE not in await rows(db)
+
+
+async def test_his_split_wording_is_never_a_groups_first_wording(
+    db: AsyncSession, index: MeaningIndex, llm: FakeLLM
+) -> None:
+    group = await first_and_later(db, SAVED, OPEN)
+    split = await db.get_one(QuestionMeaning, SAVED)
+    split.decided_by = MeaningDecider.HUMAN
+    await db.flush()
+    llm.add(MeaningVerdicts, placed("k1"))
+
+    await index.same([(COMFORTABLE, OPEN)])
+
+    [call] = llm.calls
+    assert f"k1: {OPEN}" in call.messages[0]["content"]
+    assert (await rows(db))[COMFORTABLE].group_id == group
+
+
+async def test_the_exact_wording_is_first_over_one_placed_by_the_model_at_the_same_time(
+    db: AsyncSession, index: MeaningIndex, llm: FakeLLM
+) -> None:
+    # Saved together, so both have the same created_at; the model's sorts first by wording.
+    group = uuid.uuid4()
+    db.add_all(
+        [row(OPEN, group, MeaningDecider.EXACT), row(COMFORTABLE, group, MeaningDecider.MODEL)]
+    )
+    await db.flush()
+    llm.add(MeaningVerdicts, placed("k1"))
+
+    await index.same([(SAVED, COMFORTABLE)])
+
+    [call] = llm.calls
+    assert f"k1: {OPEN}" in call.messages[0]["content"]

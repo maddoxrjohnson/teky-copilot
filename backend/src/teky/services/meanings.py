@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Iterable
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -158,6 +158,20 @@ class MeaningIndex:
     async def _classify(self, pairs: set[Pair]) -> None:
         partners, choices, anchors = self._choices(pairs)
         offered = {w: g for w, g in self._groups.items() if w not in self._human}
+        try:
+            firsts = await self._firsts(
+                {g for gs in choices.values() for g in gs} - {*anchors.values()}
+            )
+        except SQLAlchemyError:
+            log.warning("meanings.load_failed", exc_info=True)
+            return
+        # Each wording is checked against where its group began, not whichever member it paired
+        # with, so a chain of near matches can't drift away from the first.
+        choices = {
+            w: kept
+            for w, groups in choices.items()
+            if (kept := {g for g in groups if g not in firsts or same_fit(w, firsts[g])})
+        }
         new = list(choices.items())[:MAX_NEW_PER_CALL]
         if not new or self.calls >= MAX_CALLS:
             return
@@ -169,7 +183,7 @@ class MeaningIndex:
             for group in sorted(groups):
                 if group not in ids:
                     ids[group] = f"k{len(ids) + 1}"
-                    example = next(
+                    example = firsts.get(group) or next(
                         p
                         for p in sorted(partners[wording])
                         if offered.get(p, anchors.get(p)) == group
@@ -198,6 +212,34 @@ class MeaningIndex:
         # A wording he split after it was looked up keeps his verdict, so not this one.
         for wording in await self._save(kept_anchors, placed):
             self._groups.pop(wording, None)
+
+    async def _firsts(self, groups: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """Each group's earliest-saved wording that is neither his split nor a verdict from an
+        older prompt."""
+        if not groups:
+            return {}
+        async with self._sessions() as session:
+            found = await session.execute(
+                select(QuestionMeaning.group_id, QuestionMeaning.wording)
+                .where(
+                    QuestionMeaning.group_id.in_(groups),
+                    QuestionMeaning.decided_by != MeaningDecider.HUMAN,
+                    or_(
+                        QuestionMeaning.decided_by != MeaningDecider.MODEL,
+                        func.coalesce(QuestionMeaning.prompt_version, 0) >= MEANING_PROMPT_VERSION,
+                    ),
+                )
+                .order_by(
+                    QuestionMeaning.group_id,
+                    # One saved in the same transaction as its model-placed partner shares its
+                    # created_at, so the exact wording that started the group goes first.
+                    QuestionMeaning.decided_by != MeaningDecider.EXACT,
+                    QuestionMeaning.created_at,
+                    QuestionMeaning.wording,
+                )
+                .distinct(QuestionMeaning.group_id)
+            )
+            return {group: wording for group, wording in found}
 
     async def _save(self, anchors: dict[str, uuid.UUID], placed: dict[str, uuid.UUID]) -> set[str]:
         """Upserts the verdicts and returns the wordings his own split kept from changing."""

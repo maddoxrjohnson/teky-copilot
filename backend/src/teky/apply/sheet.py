@@ -34,6 +34,7 @@ class Reused(Schema):
     wording: str
     how: Literal["meaning", "copied"]
     from_application: uuid.UUID | None = None
+    company: str | None = None
 
 
 class Answer(Schema):

@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -46,6 +46,19 @@ def form_sheet(form: PreparedForm) -> AnswerSheet:
         answers=[Answer.model_validate(a) for a in form.answers],
         unanswered=[Unanswered.model_validate(u) for u in form.unanswered],
     )
+
+
+def store_sheet(
+    form: PreparedForm,
+    order: Sequence[str],
+    answers: Iterable[Answer],
+    unanswered: Iterable[Unanswered],
+) -> None:
+    kept: list[Answer] = sorted(answers, key=lambda a: order.index(a.field_key))
+    left: list[Unanswered] = sorted(unanswered, key=lambda u: order.index(u.field_key))
+    form.answers = dump_items(kept)
+    form.unanswered = dump_items(left)
+    form.edited_at = datetime.now(UTC)
 
 
 def missing_required(fields: Sequence[FormField], sheet: AnswerSheet) -> list[str]:
@@ -202,12 +215,7 @@ async def edit_answers(
             rationale="set by a person in review",
         )
         unanswered.pop(field.key, None)
-    order = list(fields)
-    kept: list[Answer] = sorted(answers.values(), key=lambda a: order.index(a.field_key))
-    left: list[Unanswered] = sorted(unanswered.values(), key=lambda u: order.index(u.field_key))
-    form.answers = dump_items(kept)
-    form.unanswered = dump_items(left)
-    form.edited_at = datetime.now(UTC)
+    store_sheet(form, list(fields), answers.values(), unanswered.values())
     record_event(
         session,
         EntityType.APPLICATION,
