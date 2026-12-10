@@ -270,6 +270,62 @@ def terms_box_answer(field: FormField, company: str | None) -> Answer | None:
     )
 
 
+# A "Terms of Use & Privacy Agreement" yes/no whose help text is only these sentences. No leading
+# \b: the page's <p>s are joined without a space, so a heading's last word sticks to the
+# sentence ("policyby submitting"), and the match has to start inside that token.
+_TERMS_READ_ACK = re.compile(
+    r"(?:by submitting my application|by clicking yes below) i (?:acknowledge|confirm)(?: that)? "
+    r"i have read and understand the (?P<owner>(?:[a-z0-9]+ ){0,4}?)(?:s )?"
+    r"(?:privacy policy|privacy notice|terms of use|terms and conditions)"
+    r"(?: and agree to be bound by (?:it|them))?\b"
+)
+_TERMS_HEADING_WORDS = frozenset(
+    (
+        "terms",
+        "of",
+        "use",
+        "and",
+        "privacy",
+        "agreement",
+        "policy",
+        "notice",
+        "acceptance",
+        "conditions",
+        "the",
+    )
+)
+
+
+def terms_read_ack_answer(field: FormField, company: str | None) -> Answer | None:
+    """A required yes/no titled as terms whose help text only says he has read the terms."""
+    if not (field.required and _yes_or_no(field)):
+        return None
+    own = (set(norm(company).split()) | _COMPANY_SUFFIXES) if company else set()
+    allowed = _TERMS_HEADING_WORDS | own
+    label = norm(field.label)
+    if not _has(label, ("terms", "privacy")) or not all(w in allowed for w in label.split()):
+        return None
+    help_text = norm(field.help_text or "")
+    matches = list(_TERMS_READ_ACK.finditer(help_text))
+    if not matches or not all(all(w in own for w in m.group("owner").split()) for m in matches):
+        return None
+    if not all(w in allowed for w in _TERMS_READ_ACK.sub(" ", help_text).split()):
+        return None
+    yes = pick_option(field.options, ["Yes"], close=False)
+    if yes is None:
+        return None
+    return Answer(
+        field_key=field.key,
+        value=yes,
+        source="default",
+        confidence=DETERMINISTIC_CONFIDENCE,
+        rationale=(
+            "a terms/privacy read-acknowledgement for this application; your Settings let "
+            "Teky tick these"
+        ),
+    )
+
+
 # The whole label must be this: consent for the company alone to handle his demographic
 # survey answers. Sharing, retention, marketing and any claim fall outside the anchors.
 _DEMOGRAPHIC_CONSENT = re.compile(

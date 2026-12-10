@@ -43,7 +43,7 @@ from teky.apply.adapters.generic import CLOSED_POSTING, SUCCESSFACTORS_SIGN_IN, 
 from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.adapters.workday_sign_in import _RESEND
 from teky.apply.answers import bank_answer, deterministic_answer, map_answers
-from teky.apply.answers.agreements import terms_box_answer
+from teky.apply.answers.agreements import terms_box_answer, terms_read_ack_answer
 from teky.apply.answers.questionnaire import BY_ID
 from teky.apply.answers.source import FALLBACK_SOURCES, covered_pick, source_answer
 from teky.apply.browser import ACTION_TIMEOUT_MS, application_session
@@ -3023,6 +3023,21 @@ async def test_ashby_relative_of_current_employee_takes_the_saved_relatives_answ
     result = bank_answer(relative, [saved], "Acme")
     assert isinstance(result, Answer)
     assert (result.value, result.source) == ("No", "answer_bank")
+
+
+@pytest.mark.browser
+async def test_ashby_terms_of_use_read_ack_answers_yes_behind_the_switch(
+    page: Page, ats: MockATS
+) -> None:
+    await page.goto(ats.capture_pages("ashby-terms-of-use-read-ack")[0])
+    fields = await AshbyAdapter(pace=no_pause).fields(page)
+    (terms,) = [f for f in fields if f.label == "Terms of Use & Privacy Agreement"]
+    assert (terms.kind, terms.required) == ("radio", True)
+    assert terms.options == ["Yes", "No"]
+    assert "I confirm that I have read and understand" in (terms.help_text or "")
+    result = terms_read_ack_answer(terms, "Acme")
+    assert isinstance(result, Answer)
+    assert result.value == "Yes"
 
 
 CLEARANCE_QUESTION = "What is your current U.S. security clearance status?"

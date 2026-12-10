@@ -24,6 +24,7 @@ from teky.apply.answers.agreements import (
     demographic_consent_answer,
     newsletter_answer,
     terms_box_answer,
+    terms_read_ack_answer,
 )
 from teky.apply.answers.experience import experience_months, years_answer
 from teky.apply.answers.llm import NEEDS_HUMAN
@@ -5159,6 +5160,81 @@ async def test_privacy_read_ack_stops_when_switch_off(
     reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
     llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
     sheet = await map_answers([f], profile, master=master, llm=llm, job=NORTHWIND)
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
+
+
+TERMS_ACK_LABEL = "Terms of Use & Privacy Agreement"
+# As the Ashby adapter extracts it: the <p>s are joined with no space between them.
+TERMS_ACK_HELP = (
+    "Notice of Privacy Policy"
+    "By submitting my application, I confirm that I have read and understand the Privacy "
+    "Policy, and agree to be bound by it."
+    "Acceptance of Terms of Use"
+    "By clicking \u201cYes\u201d below, I confirm that I have read and understand the Terms "
+    "of Use, and agree to be bound by them."
+)
+ACME = JobContext(title="Engineer", company="Acme", description="")
+
+
+def terms_ack_field(
+    label: str = TERMS_ACK_LABEL,
+    help_text: str | None = TERMS_ACK_HELP,
+    options: list[str] | None = None,
+    required: bool = True,
+) -> FormField:
+    return FormField(
+        key="#terms",
+        label=label,
+        kind="radio",
+        options=["Yes", "No"] if options is None else options,
+        required=required,
+        help_text=help_text,
+    )
+
+
+async def test_terms_read_ack_help_text_answers_yes(profile: Profile, master: MasterResume) -> None:
+    f = terms_ack_field()
+    assert terms_read_ack_answer(f, "Acme") is not None
+    llm = FakeLLM()
+    sheet = await map_answers([f], profile, master=master, llm=llm, job=ACME, tick_terms_boxes=True)
+    assert sheet.unanswered == []
+    [result] = sheet.answers
+    assert (result.value, result.source) == ("Yes", "default")
+    assert llm.calls == []
+
+
+async def test_terms_read_ack_stops_when_switch_off(profile: Profile, master: MasterResume) -> None:
+    f = terms_ack_field()
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers([f], profile, master=master, llm=llm, job=ACME)
+    assert sheet.answers == []
+    [missing] = sheet.unanswered
+    assert missing.field_key == f.key
+
+
+TERMS_ACK_STOPS = [
+    terms_ack_field(help_text=TERMS_ACK_HELP + ", and that all information I provided is accurate"),
+    terms_ack_field(help_text=TERMS_ACK_HELP + " I agree to arbitration."),
+    terms_ack_field(help_text=TERMS_ACK_HELP + " You confirm you are at least 18."),
+    terms_ack_field(
+        help_text=TERMS_ACK_HELP.replace("understand the Privacy", "understand the Globex Privacy")
+    ),
+    terms_ack_field(label="Do you agree?"),
+    terms_ack_field(required=False),
+    terms_ack_field(options=["Agree", "Disagree"]),
+    terms_ack_field(help_text="Notice of Privacy Policy. Please review our terms of use."),
+]
+
+
+@pytest.mark.parametrize("f", TERMS_ACK_STOPS, ids=range(len(TERMS_ACK_STOPS)))
+async def test_terms_read_ack_stops(profile: Profile, master: MasterResume, f: FormField) -> None:
+    assert terms_read_ack_answer(f, "Acme") is None
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+    sheet = await map_answers([f], profile, master=master, llm=llm, job=ACME, tick_terms_boxes=True)
     assert sheet.answers == []
     [missing] = sheet.unanswered
     assert missing.field_key == f.key

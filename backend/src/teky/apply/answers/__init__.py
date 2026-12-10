@@ -6,6 +6,7 @@ from teky.apply.answers.agreements import (
     demographic_consent_answer,
     newsletter_answer,
     terms_box_answer,
+    terms_read_ack_answer,
 )
 from teky.apply.answers.bank import BANK_MIN_SCORE, BANK_MIN_SHAPE, bank_answer, yes_no_pair
 from teky.apply.answers.cover_letter import earlier_letter, letter_answer
@@ -333,6 +334,7 @@ async def map_answers(
                     or (
                         (
                             terms_box_answer(field, company)
+                            or terms_read_ack_answer(field, company)
                             or accuracy_warranty_answer(field, company)
                             or demographic_consent_answer(field, company)
                         )
