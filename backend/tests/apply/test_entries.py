@@ -288,6 +288,38 @@ def test_greenhouses_year_and_month_boxes_get_just_the_year_or_month(
     assert value(school, profile, master) == "Northfield State University"
 
 
+def test_a_forms_only_start_date_fills_the_schools_start(
+    profile: Profile, master: MasterResume
+) -> None:
+    def gh(key: str, label: str, kind: FieldKind = "text") -> FormField:
+        return FormField(key=key, label=label, kind=kind, section="Apply for this job")
+
+    def with_dates(start: str | None, form_start: str | None) -> MasterResume:
+        first = master.education[0].model_copy(update={"start": start, "form_start": form_start})
+        return master.model_copy(update={"education": [first, *master.education[1:]]})
+
+    mine = profile.model_copy(update={"education": None})
+    month = gh("#start-month--0", "Start date month", "combobox")
+    year = gh("#start-year--0", "Start date year")
+
+    form_only = with_dates(None, "Aug 2023")
+    assert value(month, mine, form_only) == "August"
+    assert value(year, mine, form_only) == "2023"
+
+    neither = entry_answer(year, mine, with_dates(None, None))
+    assert isinstance(neither, Unanswered)
+    assert neither.reason.startswith("nothing on record for school 1 on the resume")
+
+    both = with_dates("Sep 2021", "Aug 2023")
+    assert value(month, mine, both) == "September"
+    assert value(year, mine, both) == "2021"
+
+    # A printed start forms can't read, like "Fall 2021", leaves the boxes to the forms-only one.
+    vague = with_dates("Fall 2021", "Aug 2021")
+    assert value(month, mine, vague) == "August"
+    assert value(year, mine, vague) == "2021"
+
+
 def test_school_other_names_come_from_the_profile(profile: Profile, master: MasterResume) -> None:
     assert profile.education is not None
     named = profile.model_copy(

@@ -7,7 +7,14 @@ from pathlib import Path
 from typing import Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 # `like this` marks a code span: monospace on the page, plain text everywhere else.
 CODE_SPAN = re.compile(r"`([^`]+)`")
@@ -15,6 +22,11 @@ CODE_SPAN = re.compile(r"`([^`]+)`")
 
 def plain_text(text: str) -> str:
     return CODE_SPAN.sub(r"\1", text)
+
+
+_MONTH_YEAR = re.compile(
+    r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{4}", re.IGNORECASE
+)
 
 
 class Schema(BaseModel):
@@ -45,9 +57,19 @@ class Education(Schema):
     degree: str
     location: str | None = None
     start: str | None = None
+    # Only fills application forms' start date boxes; the resume never prints it.
+    form_start: str | None = None
     end: str
     gpa: str | None = None
     coursework: list[Fact] = []
+
+    @field_validator("form_start")
+    @classmethod
+    def _month_and_year(cls, value: str | None) -> str | None:
+        # Forms read only a month name and year, so anything else would stop them silently.
+        if value is not None and not _MONTH_YEAR.fullmatch(value.strip()):
+            raise ValueError(f"form_start must be a month and year like 'Aug 2023', not {value!r}")
+        return value
 
 
 class Experience(Schema):

@@ -268,7 +268,7 @@ def schools(profile: Profile, master: MasterResume | None) -> list[School]:
                 major=major,
                 gpa=(mine.gpa if mine else None) or e.gpa,
                 gpa_only_when_required=bool(mine and mine.gpa_only_when_required),
-                start=(mine.start if mine else None) or month_of(e.start),
+                start=(mine.start if mine else None) or month_of(e.start) or month_of(e.form_start),
                 end=(mine.graduation if mine else None) or month_of(e.end, last=True),
             )
         )

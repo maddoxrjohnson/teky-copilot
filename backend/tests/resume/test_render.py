@@ -41,6 +41,21 @@ def test_the_student_resume_renders_as_it_always_has(
 
 
 @pytest.mark.parametrize("name", ["default.tex.j2", "jake.tex.j2"])
+def test_a_forms_only_school_start_is_never_printed(
+    master: MasterResume, template: Path, name: str
+) -> None:
+    undated = master.education[0].model_copy(update={"start": None})
+    without = master.model_copy(update={"education": [undated, *master.education[1:]]})
+    form_only = undated.model_copy(update={"form_start": "Sep 2019"})
+    with_form = master.model_copy(update={"education": [form_only, *master.education[1:]]})
+
+    tex = render(with_form, None, template.with_name(name))
+
+    assert "Sep 2019" not in tex
+    assert tex == render(without, None, template.with_name(name))
+
+
+@pytest.mark.parametrize("name", ["default.tex.j2", "jake.tex.j2"])
 def test_experience_can_come_before_education(template: Path, name: str) -> None:
     master = load_master(EXPERIENCED / "master.yaml")
     assert not master.education_first

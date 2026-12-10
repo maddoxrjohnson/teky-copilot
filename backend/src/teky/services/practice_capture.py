@@ -58,6 +58,7 @@ SKIP_KEYS = frozenset(
         "tech",
         "section",
         "start",
+        "form_start",
         "end",
         "graduation",
         "earliest_start",

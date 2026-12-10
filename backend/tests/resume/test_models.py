@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from teky.config import REPO_ROOT
 from teky.resume.models import (
+    Education,
     TailoredBullet,
     TailoredEntry,
     TailoredResume,
@@ -53,6 +54,17 @@ def test_duplicate_entry_ids_are_rejected() -> None:
 def test_unknown_fields_are_rejected_to_catch_typos() -> None:
     with pytest.raises(ValidationError, match="extra"):
         small_master(skils={"Languages": ["Python"]})
+
+
+@pytest.mark.parametrize("written", ["08/2023", "2023-08", "August, 2023", "Fall 2023"])
+def test_a_forms_only_start_must_be_a_month_and_year(written: str) -> None:
+    with pytest.raises(ValidationError, match="form_start"):
+        Education(school="Example U", degree="B.S.", end="May 2027", form_start=written)
+
+
+@pytest.mark.parametrize("written", ["Aug 2023", "August 2023", "Sept 2023"])
+def test_a_forms_only_start_takes_the_month_spelled_out(written: str) -> None:
+    Education(school="Example U", degree="B.S.", end="May 2027", form_start=written)
 
 
 def test_from_master_keeps_everything_in_master_order() -> None:

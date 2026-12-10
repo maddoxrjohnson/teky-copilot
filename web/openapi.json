@@ -9005,6 +9005,17 @@
             ],
             "title": "Start"
           },
+          "form_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form Start"
+          },
           "end": {
             "type": "string",
             "title": "End"
