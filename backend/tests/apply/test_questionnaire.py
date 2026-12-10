@@ -67,6 +67,13 @@ def job_at(company: str = "Acme", *platforms: str) -> JobContext:
         ),
         ("former_employee", "IBM", "Have you ever worked at IBM before?"),
         (
+            "former_employee",
+            "Acme",
+            "Have you ever been employed by Acme in the past?",
+        ),
+        ("relatives", "Acme", "Are you a relative of a current Acme employee?"),
+        ("relatives", "Acme", "Are you related to a current Acme employee?"),
+        (
             "relatives",
             "Torc Robotics",
             "Do you have any relatives or family members currently employed at Torc Robotics?",
@@ -207,6 +214,13 @@ async def test_a_saved_answer_fills_a_real_wording(
         ("former_employee", "Have you previously been employed by a federal contractor?"),
         ("former_employee", "Have you previously been employed by a competitor?"),
         ("former_employee", "Have you ever worked at a bank before?"),
+        ("relatives", "Are you a relative of a former Acme employee?"),
+        ("relatives", "Are you a relative of a current Acme client?"),
+        ("relatives", "Are you related to a current employee of an Acme client?"),
+        ("relatives", "Are you a relative of a current employee of an Acme vendor?"),
+        ("former_employee", "Have you ever been employed by an Acme client in the past?"),
+        ("former_employee", "Have you ever been employed by a supplier of Acme in the past?"),
+        ("former_employee", "Have you ever been employed by any company in the past?"),
         (
             "onsite",
             "Are you able to work onsite in our Austin office 5 days a week and travel 50%?",

@@ -42,7 +42,7 @@ from teky.apply.adapters.choices import same_value, scrolled_to
 from teky.apply.adapters.generic import CLOSED_POSTING, SUCCESSFACTORS_SIGN_IN, _pick_place
 from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.adapters.workday_sign_in import _RESEND
-from teky.apply.answers import deterministic_answer, map_answers
+from teky.apply.answers import bank_answer, deterministic_answer, map_answers
 from teky.apply.answers.agreements import terms_box_answer
 from teky.apply.answers.questionnaire import BY_ID
 from teky.apply.answers.source import FALLBACK_SOURCES, covered_pick, source_answer
@@ -3002,6 +3002,27 @@ async def test_ashby_yes_no_clearance_question_is_a_radio_the_profile_answers(
     )
     assert isinstance(result, Answer)
     assert result.value == "No"
+
+
+@pytest.mark.browser
+async def test_ashby_relative_of_current_employee_takes_the_saved_relatives_answer(
+    page: Page, ats: MockATS
+) -> None:
+    await page.goto(ats.capture_pages("ashby-relative-of-current-employee")[0])
+    fields = await AshbyAdapter(pace=no_pause).fields(page)
+    (relative,) = [f for f in fields if f.label == "Are you a relative of a current Acme employee?"]
+    assert (relative.kind, relative.required) == ("radio", True)
+    assert relative.options == ["Yes", "No"]
+
+    saved = BankAnswer(
+        patterns=list(BY_ID["relatives"].patterns),
+        answer="No",
+        kind="choice",
+        question="relatives",
+    )
+    result = bank_answer(relative, [saved], "Acme")
+    assert isinstance(result, Answer)
+    assert (result.value, result.source) == ("No", "answer_bank")
 
 
 CLEARANCE_QUESTION = "What is your current U.S. security clearance status?"

@@ -61,6 +61,10 @@ _NON_COMPETE_BLOCKED = (
     "relocat",
 )
 
+# Relatives at, or past work for, a client or vendor of the company are conflict-of-interest
+# questions his saved answer about the company itself doesn't cover.
+_BUSINESS_PARTNER = ("client", "customer", "vendor", "supplier", "partner")
+
 # Words that make a label look like a text-message question (WhatsApp counts as one). They decide
 # both what stops for him and whether his saved answer may fill at all.
 TEXT_WORDS = re.compile(r"\b(text me|text you|a text|texts|text messages?|texting|sms|whatsapp)\b")
@@ -255,7 +259,10 @@ QUESTIONS: tuple[Question, ...] = (
             "Do you have any family members or people you have close relationships with who "
             "work for this company?",
             "Do you have any existing family members at this company?",
+            "Are you a relative of a current employee of this company?",
+            "Are you related to a current employee of this company?",
         ),
+        blocked=_BUSINESS_PARTNER,
     ),
     Question(
         id="former_employee",
@@ -273,7 +280,9 @@ QUESTIONS: tuple[Question, ...] = (
             "Have you ever been employed by this company or any of its subsidiaries?",
             "Do you now or have you previously worked for this company or any of its subsidiaries?",
             "Have you ever worked at this company before?",
+            "Have you ever been employed by this company in the past?",
         ),
+        blocked=(*_BUSINESS_PARTNER, "a company", "any company"),
     ),
     Question(
         id="outside_us",
