@@ -1,7 +1,8 @@
+import dataclasses
 import json
 import time
-from collections.abc import Callable
-from datetime import datetime
+from collections.abc import Callable, Sequence
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from teky.apply.adapters.oracle import (
     OracleAdapter,
 )
 from teky.apply.answers import map_answers
+from teky.apply.entries import Job, School
 from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer, Profile
@@ -782,3 +784,429 @@ async def test_a_box_redrawn_after_reading_is_reported_not_waited_on(
     assert time.monotonic() - started < 25
     [failed] = report.mismatches
     assert failed.label == "City"
+
+
+# Oracle's Add sub-forms on step 2, played offline: a tile draws its captured sub-form below it
+# and greys out until the form closes; the sub-form's lists behave like step 1's (Degree and
+# School draw nothing until typed into). Like Oracle, the tile also puts an active card in the
+# block's list while its form is open; Save closes the form and makes that card a saved one
+# (a moment later), unless a required box is empty or `refuse` names the tile, and `lose` names
+# tiles whose Save closes the form but keeps no card. Cancel takes the form and its card away.
+# A card's title is the Job Title or Major, as on the captured page; its subtitle (employer or
+# school) is a guess, as no filled card was captured. `cards` are cards an earlier run saved.
+STEP_2_JS = """(cfg) => {
+  window.saved = [];
+  window.cancelled = 0;
+  const forms = {};
+  for (const [qa, markup] of Object.entries(cfg.forms)) {
+    const doc = new DOMParser().parseFromString(markup, 'text/html');
+    const block = doc.querySelector(`.profile-item-container:has([data-qa=${qa}])`);
+    forms[qa] = ['.profile-item-content', '.profile-item-footer']
+      .map((part) => block.querySelector(part).outerHTML).join('');
+  }
+  const typeahead = ['contentItemId', 'educationalEstablishment'];
+  const listOf = (input) => input.id.replace(/-\\d+$/, '');
+  const blockOf = (el) => el.closest('.profile-item-container');
+  const tileOf = (block) => block.querySelector('.profile-add-item');
+  const qaOf = (block) => tileOf(block).querySelector('button').dataset.qa;
+  const card = (block, [title, subtitle], active = false) => {
+    let list = block.querySelector('.profile-item-list');
+    if (!list) {
+      list = document.createElement('div');
+      list.className = 'profile-item-list';
+      list.setAttribute('role', 'group');
+      tileOf(block).before(list);
+    }
+    const tile = document.createElement('article');
+    tile.className = 'apply-flow-profile-item-tile';
+    if (active) tile.classList.add('apply-flow-profile-item-tile--active');
+    tile.dataset.qa = qaOf(block).replace('add', 'profileItem');
+    tile.innerHTML = '<div class="apply-flow-profile-item-tile__summary">'
+      + '<div class="apply-flow-profile-item-tile__summary-content">'
+      + `<div class="apply-flow-profile-item-tile__summary-title"><span>${title}</span></div>`
+      + (subtitle ? `<div class="apply-flow-profile-item-tile__summary-subtitle">${subtitle}`
+        + '</div>' : '')
+      + (active ? '<div class="apply-flow-profile-item-tile__summary-validation">'
+        + '<span>Fields to fix: 1</span></div>' : '')
+      + '</div></div>';
+    list.append(tile);
+    return tile;
+  };
+  for (const [qa, lines] of cfg.cards || []) {
+    card(blockOf(document.querySelector(`[data-qa=${qa}]`)), lines);
+  }
+  const close = (block) => {
+    block.querySelectorAll('.profile-item-content, .profile-item-footer')
+      .forEach((el) => el.remove());
+    tileOf(block).classList.remove('profile-add-item--disabled');
+  };
+  const active = (block) => block.querySelector('.apply-flow-profile-item-tile--active');
+  const grid = (input, rows) => {
+    let holder = document.getElementById(input.id + '-mock');
+    if (!holder) {
+      holder = document.createElement('div');
+      holder.id = input.id + '-mock';
+      input.closest('.cx-select-container').append(holder);
+    }
+    holder.innerHTML = `<div role="grid" id="${input.id}-listbox">` + rows.map((row) =>
+      `<div role="row"><div role="gridcell" class="cx-select__list-item">` +
+      `<span class="cx-select__list-item--content">${row}</span></div></div>`).join('') +
+      '</div>';
+  };
+  const ungrid = (input) => document.getElementById(input.id + '-mock')?.remove();
+  const val = (block, selector) => block.querySelector(selector)?.value || '';
+  const ticked = (block, selector) => !!block.querySelector(selector)?.checked;
+  const read = (block) => qaOf(block) === 'add129' ? {
+    employer: val(block, 'input[name=employerName]'),
+    title: val(block, 'input[name=jobTitle]'),
+    start: [val(block, '[id^=month-startDate-]'), val(block, '[id^=year-startDate-]')],
+    end: [val(block, '[id^=month-endDate-]'), val(block, '[id^=year-endDate-]')],
+    current: ticked(block, '[id^=af-checkbox-currentJobFlag-]'),
+  } : {
+    school: val(block, 'input[name=educationalEstablishment]'),
+    degree: val(block, 'input[name=contentItemId]'),
+    major: val(block, 'input[name=major]'),
+    level: block.querySelector('[data-qa=educationLevel] [aria-checked=true]')
+      ?.textContent.trim() || '',
+    graduated: ticked(block, '[id^=af-checkbox-graduatedFlag-]'),
+  };
+  document.addEventListener('click', (event) => {
+    const toggle = event.target.closest('button[id$=-toggle-button]');
+    if (toggle) {
+      const input = document.getElementById(toggle.id.replace(/-toggle-button$/, ''));
+      const rows = typeahead.includes(listOf(input)) ? [] : cfg.options[listOf(input)] || [];
+      setTimeout(() => grid(input, rows), 200);
+      return;
+    }
+    const cell = event.target.closest('[role=gridcell]');
+    if (cell) {
+      const id = cell.closest('[role=grid]').id.replace(/-listbox$/, '');
+      const input = document.getElementById(id);
+      input.value = cell.textContent;
+      ungrid(input);
+      return;
+    }
+    const pill = event.target.closest('button[role=radio]');
+    if (pill) {
+      pill.closest('[role=radiogroup]').querySelectorAll('[role=radio]')
+        .forEach((p) => p.setAttribute('aria-checked', String(p === pill)));
+      return;
+    }
+    const button = event.target.closest('button');
+    const block = button && blockOf(button);
+    if (!block) return;
+    // Knockout's click binding keeps the sub-form's buttons from submitting the page.
+    event.preventDefault();
+    if (button.closest('.profile-add-item')) {
+      if (tileOf(block).classList.contains('profile-add-item--disabled')) return;
+      tileOf(block).classList.add('profile-add-item--disabled');
+      setTimeout(() => {
+        const unnamed = qaOf(block) === 'add129' ? 'Unnamed Job Title' : 'Unnamed Major';
+        card(block, [unnamed], true);
+        tileOf(block).insertAdjacentHTML('afterend', forms[qaOf(block)]);
+      }, 300);
+    } else if (button.matches('.save-btn')) {
+      const required = block.querySelector('input[aria-required=true]');
+      if (!required.value.trim() || (cfg.refuse || []).includes(qaOf(block))) {
+        required.closest('.input-row').classList.add('input-row--invalid');
+        return;
+      }
+      const entry = read(block);
+      const lines = entry.employer !== undefined
+        ? [entry.title, entry.employer] : [entry.major, entry.school];
+      const kept = !(cfg.lose || []).includes(qaOf(block));
+      if (kept) window.saved.push(entry);
+      const tile = active(block);
+      close(block);
+      setTimeout(() => {
+        tile.remove();
+        if (kept) card(block, lines);
+      }, 300);
+    } else if (button.matches('.cancel-btn')) {
+      window.cancelled += 1;
+      active(block)?.remove();
+      close(block);
+    }
+  }, true);
+  document.addEventListener('input', (event) => {
+    const input = event.target;
+    if (!input.matches('.cx-select-input')) return;
+    const typed = input.value.toLowerCase();
+    grid(input, (cfg.options[listOf(input)] || []).filter((o) => o.toLowerCase().includes(typed)));
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && event.target.matches('.cx-select-input')) ungrid(event.target);
+  });
+}"""
+MONTHS = [
+    "January", "February", "March", "April", "May", "June", "July", "August", "September",
+    "October", "November", "December",
+]  # fmt: skip
+STEP_2_OPTIONS = {
+    "month-startDate": MONTHS,
+    "month-endDate": MONTHS,
+    "year-startDate": [str(y) for y in range(date.today().year, 1949, -1)],
+    "year-endDate": [str(y) for y in range(date.today().year, 1949, -1)],
+    "contentItemId": [
+        "Associates Degree",
+        "Bachelor of Science in Nursing",
+        "Bachelors Degree",
+        "Bachelors Degree with Honours",
+        "Masters Degree",
+    ],
+    "educationalEstablishment": [
+        "Example State University",
+        "Example State University Online",
+        "Sample College of Art",
+        "Westfield Technical Institute",
+    ],
+}
+LAST_YEAR = date.today().year - 1
+NEXT_YEAR = date.today().year + 1
+JOBS = [
+    Job(
+        org="Example Labs",
+        role="Software Engineering Intern",
+        location=None,
+        start=date(LAST_YEAR, 6, 1),
+        end=None,
+        current=True,
+        description="",
+    ),
+    Job(
+        org="Sample Diner",
+        role="Line Cook",
+        location=None,
+        start=date(2022, 5, 1),
+        end=date(2024, 8, 1),
+        current=False,
+        description="",
+    ),
+]
+
+
+GRADUATES = date(NEXT_YEAR, 5, 1)
+
+
+def school(name: str = "Example State University", *, end: date | None = GRADUATES) -> School:
+    return School(
+        name=name,
+        other_names=(),
+        degree="B.S. Computer Science",
+        major="Computer Science",
+        gpa=None,
+        gpa_only_when_required=False,
+        start=date(2023, 8, 1),
+        end=end,
+    )
+
+
+async def step_two(
+    page: Page, jobs: Sequence[Job] = (), schools: Sequence[School] = ()
+) -> OracleAdapter:
+    second = f"{NW_JOB}/apply/section/2"
+    await serve_oracle(page, {second: ["lakeview-step2.html"]}, [])
+    adapter = oracle(settle_ms=1500)
+    adapter.use_resume(jobs, schools)
+    await adapter.open(page, second)
+    return adapter
+
+
+async def play_step_two(page: Page, **cfg: Any) -> None:
+    forms = {
+        qa: (FIXTURES / f"lakeview-step2-{name}-form.html").read_text()
+        for qa, name in (("add129", "experience"), ("add106", "education"))
+    }
+    await page.evaluate(STEP_2_JS, {"forms": forms, "options": STEP_2_OPTIONS, **cfg})
+
+
+async def add_step_two(adapter: OracleAdapter, page: Page, tmp_path: Path) -> FillReport:
+    assert await adapter.add_entries(page, {}) == []
+    return await adapter.fill(page, [], Documents(resume=tmp_path / "r.pdf"), fields=[])
+
+
+async def no_open_sub_form(page: Page) -> bool:
+    return not await page.locator(".profile-item-content--form").count()
+
+
+@pytest.mark.browser
+async def test_step_two_adds_each_job_from_the_resume(page: Page, tmp_path: Path) -> None:
+    adapter = await step_two(page, jobs=JOBS)
+    await play_step_two(page)
+
+    report = await add_step_two(adapter, page, tmp_path)
+
+    assert report.ok, report.mismatches
+    assert await page.evaluate("window.saved") == [
+        {
+            "employer": "Example Labs",
+            "title": "Software Engineering Intern",
+            "start": ["June", str(LAST_YEAR)],
+            "end": ["", ""],
+            "current": True,
+        },
+        {
+            "employer": "Sample Diner",
+            "title": "Line Cook",
+            "start": ["May", "2022"],
+            "end": ["August", "2024"],
+            "current": False,
+        },
+    ]
+    assert await no_open_sub_form(page)
+    # Education and the blocks on later steps are left alone.
+    assert await page.locator("article[data-qa=profileItem129]").count() == 2
+    assert not await page.locator("article[data-qa=profileItem106]").count()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("end", "graduated"), [(GRADUATES, False), (date(2021, 5, 1), True), (None, False)]
+)
+async def test_step_two_adds_his_school_with_its_degree_and_major(
+    page: Page, tmp_path: Path, end: date | None, graduated: bool
+) -> None:
+    adapter = await step_two(page, schools=[school(end=end)])
+    await play_step_two(page)
+
+    report = await add_step_two(adapter, page, tmp_path)
+
+    assert report.ok, report.mismatches
+    assert await page.evaluate("window.saved") == [
+        {
+            "school": "Example State University",
+            "degree": "Bachelors Degree",
+            "major": "Computer Science",
+            "level": "Bachelors Degree",
+            # Ticked only once the resume's graduation date has passed.
+            "graduated": graduated,
+        }
+    ]
+    assert await no_open_sub_form(page)
+
+
+@pytest.mark.browser
+async def test_a_school_oracle_does_not_list_is_cancelled_not_a_look_alike(
+    page: Page, tmp_path: Path
+) -> None:
+    adapter = await step_two(page, schools=[school("Sample College")])
+    await play_step_two(page)
+
+    report = await add_step_two(adapter, page, tmp_path)
+
+    [failed] = report.mismatches
+    assert "Sample College" in failed.label
+    assert "Sample College" in (failed.error or "")
+    assert await page.evaluate("window.saved") == []
+    assert await page.evaluate("window.cancelled") == 1
+    assert await no_open_sub_form(page)
+
+
+@pytest.mark.browser
+async def test_entries_already_saved_in_the_draft_are_not_added_again(
+    page: Page, tmp_path: Path
+) -> None:
+    adapter = await step_two(page, jobs=JOBS, schools=[school()])
+    await play_step_two(
+        page,
+        cards=[
+            ["add129", ["Line Cook", "Sample Diner"]],
+            ["add129", ["Software Engineering Intern", "Example Labs"]],
+            ["add106", ["Computer Science", "Example State University"]],
+        ],
+    )
+
+    report = await add_step_two(adapter, page, tmp_path)
+
+    assert report.ok, report.mismatches
+    assert await page.evaluate("window.saved") == []
+
+
+@pytest.mark.browser
+async def test_two_stints_at_one_employer_are_both_added(page: Page, tmp_path: Path) -> None:
+    later = dataclasses.replace(
+        JOBS[0], start=date(2023, 6, 1), end=date(2023, 8, 1), current=False
+    )
+    adapter = await step_two(page, jobs=[JOBS[0], later])
+    await play_step_two(page)
+
+    report = await add_step_two(adapter, page, tmp_path)
+
+    assert report.ok, report.mismatches
+    assert [s["start"] for s in await page.evaluate("window.saved")] == [
+        ["June", str(LAST_YEAR)],
+        ["June", "2023"],
+    ]
+
+
+@pytest.mark.browser
+async def test_an_entry_no_saved_card_matches_is_reported_not_added_or_dropped(
+    page: Page, tmp_path: Path
+) -> None:
+    later = dataclasses.replace(
+        JOBS[0], start=date(2023, 6, 1), end=date(2023, 8, 1), current=False
+    )
+    adapter = await step_two(page, jobs=[JOBS[0], later], schools=[school()])
+    # One card for two stints at the same place, and a look-alike school.
+    await play_step_two(
+        page,
+        cards=[
+            ["add129", ["Software Engineering Intern", "Example Labs"]],
+            ["add106", ["Computer Science", "Example State University Online"]],
+        ],
+    )
+
+    report = await add_step_two(adapter, page, tmp_path)
+
+    assert await page.evaluate("window.saved") == []
+    assert [(f.label, f.error) for f in report.mismatches] == [
+        (
+            "Experience: Example Labs",
+            "Oracle already lists 1 experience entries from an earlier visit; "
+            "check that Example Labs is among them",
+        ),
+        (
+            "Education: Example State University",
+            "Oracle already lists 1 education entries from an earlier visit; "
+            "check that Example State University is among them",
+        ),
+    ]
+    assert len({f.field_key for f in report.mismatches}) == 2
+
+
+@pytest.mark.browser
+async def test_a_save_that_shows_no_new_card_asks_him_to_check(page: Page, tmp_path: Path) -> None:
+    adapter = await step_two(page, jobs=JOBS[:1])
+    await play_step_two(page, lose=["add129"])
+
+    report = await add_step_two(adapter, page, tmp_path)
+
+    [failed] = report.mismatches
+    assert "check whether Oracle saved it" in (failed.error or "")
+    assert await no_open_sub_form(page)
+
+
+@pytest.mark.browser
+async def test_a_sub_form_oracle_will_not_save_is_cancelled_and_reported(
+    page: Page, tmp_path: Path
+) -> None:
+    adapter = await step_two(page, jobs=JOBS, schools=[school()])
+    await play_step_two(page, refuse=["add129"])
+
+    report = await add_step_two(adapter, page, tmp_path)
+
+    assert [f.label for f in report.mismatches] == [
+        "Experience: Example Labs",
+        "Experience: Sample Diner",
+    ]
+    # Each its own key: the review page lists them by it.
+    assert len({f.field_key for f in report.mismatches}) == 2
+    assert await page.evaluate("window.cancelled") == 2
+    assert await no_open_sub_form(page)
+    # The school still goes in after the jobs fail.
+    assert [s.get("school") for s in await page.evaluate("window.saved")] == [
+        "Example State University"
+    ]
+    # Reported once, not again on the step's next batch.
+    again = await adapter.fill(page, [], Documents(resume=tmp_path / "r.pdf"), fields=[])
+    assert again.mismatches == []

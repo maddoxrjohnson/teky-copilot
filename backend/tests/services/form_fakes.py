@@ -11,6 +11,7 @@ from playwright.async_api import Page
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.adapters.base import EmailCheck, FieldFill, FillReport, StepError, SubmitResult
+from teky.apply.entries import Job, School
 from teky.apply.form import FormField
 from teky.apply.sheet import Answer, Documents, FileRef
 from teky.config import Settings
@@ -91,6 +92,7 @@ class FakeAdapter:
     # What taking a pick off a covered menu shows, by field key; none where the site can't.
     menus: dict[str, FormField] = field(default_factory=dict)
     uncovered: list[str] = field(default_factory=list)
+    resumes: list[tuple[list[Job], list[School]]] = field(default_factory=list)
     open_delay: float = 0.0
     opened: list[str] = field(default_factory=list)
     fills: list[list[Answer]] = field(default_factory=list)
@@ -177,6 +179,9 @@ class FakeAdapter:
     async def uncover(self, page: Page, field: FormField) -> FormField | None:
         self.uncovered.append(field.key)
         return self.menus.get(field.key)
+
+    def use_resume(self, jobs: Sequence[Job], schools: Sequence[School]) -> None:
+        self.resumes.append((list(jobs), list(schools)))
 
     async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:
         return []

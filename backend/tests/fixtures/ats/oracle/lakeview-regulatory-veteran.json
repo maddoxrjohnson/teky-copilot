@@ -1,0 +1,47 @@
+{
+  "items": [
+    {
+      "RequisitionNumber": "191008",
+      "AFBlockCode": "ORA_VETERAN",
+      "LegislationCode": "US",
+      "AttributeCode": "ORA_VETERAN_STATUS",
+      "HeaderDescription": null,
+      "FooterDescription": null,
+      "DisplaySequence": 10,
+      "DisplayPrompt": "Veteran Status",
+      "DisplayTypeCode": "SingleChoiceList",
+      "ResponseTypeCode": "Text",
+      "DisabledFlag": "false",
+      "HiddenFlag": "false",
+      "RequiredFlag": "false",
+      "LookupType": "ORA_HRX_US_VETS_SELFID_STATUS",
+      "DefaultValue": null,
+      "LegislationName": "United States",
+      "Options": "{ORA_NO_SELFID=Declines to Self-Identify||ORA_NOT_PROTECT_VETS=Not a Protected Veteran||ORA_PROTECT_VETS_NO_SELFID=Protected Veteran}",
+      "Precision": null,
+      "Scale": null,
+      "DisplayWidth": null,
+      "MaximumLength": null,
+      "MinimumValue": null,
+      "MaximumValue": null,
+      "SegmentName": null,
+      "SegmentColumnName": null,
+      "CheckboxCheckedValue": null,
+      "CheckboxUncheckedValue": null,
+      "AttributeType": "STANDARD",
+      "AttributeName": null
+    }
+  ],
+  "count": 1,
+  "hasMore": false,
+  "limit": 499,
+  "offset": 0,
+  "links": [
+    {
+      "rel": "self",
+      "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCERegulatoryConfigs",
+      "name": "recruitingCERegulatoryConfigs",
+      "kind": "collection"
+    }
+  ]
+}

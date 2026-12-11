@@ -1,0 +1,205 @@
+{
+  "app" : {
+    "apiBaseUrl" : "https://edyy.fa.us2.oraclecloud.com:443",
+    "uiBaseUrl" : "https://edyy.fa.us2.oraclecloud.com:443/hcmUI",
+    "faHostUrl" : "",
+    "siteName" : "Sinclair Broadcast Group",
+    "siteCode" : "SBG_CS_MAIN (modern/dark) ALPHA (copy_1)",
+    "siteNumber" : "CX_2002",
+    "siteLang" : "en",
+    "languages" : [ {
+      "code" : "en",
+      "fusionCode" : "US",
+      "direction" : "ltr",
+      "label" : "American English"
+    } ],
+    "cdnUrl" : "https://static.oracle.com/cdn/fa/oj-hcm-ce/2610.17.262702343",
+    "cxVersion" : "2610.0.76",
+    "headerMode" : 1,
+    "footerMode" : 1,
+    "template" : {
+      "templateNumber" : "minimal",
+      "welcomeText" : "JOIN OUR TEAM",
+      "mainCallForAction" : null
+    },
+    "templates" : {
+      "SEARCH_PAGE" : {
+        "pageCode" : "106027",
+        "pageNumber" : "209685",
+        "pageUrlName" : null
+      },
+      "JOB_DETAILS" : {
+        "pageCode" : "112027",
+        "pageNumber" : "206685",
+        "pageUrlName" : null
+      },
+      "SPLASH_PAGE" : {
+        "pageCode" : "127028",
+        "pageNumber" : "285921",
+        "pageUrlName" : null
+      }
+    },
+    "talentCommunitySignUp" : {
+      "title" : "Join our Talent Community",
+      "buttonLabel" : "JOIN HERE!",
+      "showAtSearchResults" : true,
+      "showWhenNoSearchResultsFound" : true,
+      "description" : null
+    },
+    "cookieConsent" : {
+      "analyticalCategoryMessage" : null,
+      "cookiePreferencesEnabled" : false,
+      "strictCategoryMessage" : null,
+      "customCategoryDescription" : null,
+      "popUpMessage" : null,
+      "preferencesSaveButtonLabel" : null,
+      "declineButtonLabel" : null,
+      "preferencesButtonLabel" : null,
+      "declineButtonEnabled" : false,
+      "acceptButtonLabel" : null,
+      "customCategoryButtonLabel" : null,
+      "cookieMessageEnabled" : false,
+      "functionalCategoryMessage" : null,
+      "cookieLinkLabel" : null,
+      "policyMessage" : null,
+      "customCookieEnabled" : false
+    },
+    "smartSearchSuggestion" : null,
+    "settings" : [ {
+      "settingValue" : "true",
+      "settingKey" : "WORKPLACE_TYPES_FACET_ENABLED"
+    }, {
+      "settingValue" : "true",
+      "settingKey" : "POSTING_DATES_FACET_ENABLED"
+    }, {
+      "settingValue" : "false",
+      "settingKey" : "WORK_LOCATIONS_FACET_ENABLED"
+    }, {
+      "settingValue" : "true",
+      "settingKey" : "WORKPLACE_TYPE_HYBRID_ENABLED"
+    }, {
+      "settingValue" : "false",
+      "settingKey" : "ORGANIZATIONS_FACET_ENABLED"
+    }, {
+      "settingValue" : "true",
+      "settingKey" : "WORKPLACE_TYPE_ONSITE_ENABLED"
+    }, {
+      "settingValue" : "green",
+      "settingKey" : "colorTag"
+    }, {
+      "settingValue" : "N",
+      "settingKey" : "CHATBOT_ENABLED"
+    }, {
+      "settingValue" : "https://www.themuse.com/partners/application/sinclairbroadcastgroup?reqid={reqId}&candid={candId}",
+      "settingKey" : "PIXEL_TRACKING_URL_SUBMIT"
+    }, {
+      "settingValue" : "true",
+      "settingKey" : "WORKPLACE_TYPE_REMOTE_ENABLED"
+    }, {
+      "settingValue" : "locationsFacet,workLocationsFacet,workplaceTypesFacet,titlesFacet,categoriesFacet,organizationsFacet,postingDatesFacet",
+      "settingKey" : "FACET_ORDER"
+    }, {
+      "settingValue" : "true",
+      "settingKey" : "DISTANCE_CALCULATION_ENABLED"
+    }, {
+      "settingValue" : "true",
+      "settingKey" : "CATEGORIES_FACET_ENABLED"
+    }, {
+      "settingValue" : "true",
+      "settingKey" : "LOCATIONS_FACET_ENABLED"
+    }, {
+      "settingValue" : null,
+      "settingKey" : "PIXEL_TRACKING_URL_APPLY"
+    }, {
+      "settingValue" : null,
+      "settingKey" : "PIXEL_TRACKING_URL_APPLY_ENTRY"
+    }, {
+      "settingValue" : "true",
+      "settingKey" : "TITLES_FACET_ENABLED"
+    }, {
+      "settingValue" : "false",
+      "settingKey" : "MAPS_ENABLED"
+    } ],
+    "links" : {
+      "footer" : [ {
+        "visibleOnMobile" : true,
+        "sublinks" : [ ],
+        "text" : "Privacy Policy",
+        "url" : "http://sbgi.net/privacy-policy/",
+        "name" : "Privacy Policy"
+      }, {
+        "visibleOnMobile" : true,
+        "sublinks" : [ ],
+        "text" : "Terms & Conditions",
+        "url" : "http://sbgi.net/terms-conditions/",
+        "name" : "Terms & Conditions"
+      }, {
+        "visibleOnMobile" : false,
+        "sublinks" : [ ],
+        "text" : "Contact Us",
+        "url" : "http://sbgi.net/contact/",
+        "name" : null
+      } ],
+      "header" : [ {
+        "visibleOnMobile" : false,
+        "sublinks" : [ ],
+        "text" : "Why work here",
+        "url" : "20",
+        "name" : "Why work here"
+      }, {
+        "visibleOnMobile" : false,
+        "sublinks" : [ ],
+        "text" : "Benefits",
+        "url" : "15",
+        "name" : "Benefits"
+      }, {
+        "visibleOnMobile" : false,
+        "sublinks" : [ ],
+        "text" : "Students & Grads",
+        "url" : "156055",
+        "name" : "Students & Grads"
+      }, {
+        "visibleOnMobile" : false,
+        "sublinks" : [ ],
+        "text" : "SBGI.NET",
+        "url" : "http://sbgi.net/",
+        "name" : "SBGI.NET"
+      } ],
+      "jobCategory" : [ ],
+      "ice" : {
+        "sharedJobDetails" : "https://edyy.fa.us2.oraclecloud.com:443/fscmUI/faces/deeplink?objType=IRC_RECRUITING&action=ICE_JOB_DETAILS_RESP&objKey=pRequisitionNo=%3AjobId%3A;pShareId=:shareId:;pCalledFrom=FUSESHELL",
+        "search" : "https://edyy.fa.us2.oraclecloud.com:443/fscmUI/faces/deeplink?objType=IRC_RECRUITING&action=ICE_JOB_SEARCH_RESP",
+        "jobAlerts" : "https://edyy.fa.us2.oraclecloud.com:443/fscmUI/faces/deeplink?objType=IRC_RECRUITING&action=ICE_JOB_ALERTS_RESP&objKey=;pCalledFrom=FUSESHELL",
+        "referredJobDetails" : "https://edyy.fa.us2.oraclecloud.com:443/fscmUI/faces/deeplink?objType=IRC_RECRUITING&action=ICE_JOB_DETAILS_RESP&objKey=pRequisitionNo=%3AjobId%3A;pReferralId=:referralId:;pCalledFrom=FUSESHELL",
+        "jobDetails" : "https://edyy.fa.us2.oraclecloud.com:443/fscmUI/faces/deeplink?objType=IRC_RECRUITING&action=ICE_JOB_DETAILS_RESP&objKey=pRequisitionNo=%3AjobId%3A;pCalledFrom=FUSESHELL"
+      }
+    },
+    "optinDescriptionStr" : "\"<body>\n  You have elected to opt-in to receive campaign emails.   At any time, you can log into your profile and change your preferences. \n <div> \n  <br /> \n </div> \n <div>\n   Thank you. \n </div> \n</body>\"",
+    "optinDescriptionVersionId" : 300002273462610,
+    "images" : {
+      "mobileFrontImageUrl" : "https://sbgicdntest.z13.web.core.windows.net/Careers/Corporate/Feature_Image.jpg",
+      "frontImageUrl" : "https://sbgicdntest.z13.web.core.windows.net/Careers/Corporate/Feature_Image.jpg",
+      "corporateIconUrl" : null,
+      "mobileLogoImageUrl" : "https://sbgicdn.z13.web.core.windows.net/Careers/Corporate/Home/SinclairBG_1line_Wht.png",
+      "logoImageUrl" : "https://sbgicdn.z13.web.core.windows.net/Careers/Corporate/Home/SinclairBG_1line_Wht.png"
+    },
+    "shortUrl" : {
+      "url" : null,
+      "challengeFlag" : null
+    },
+    "overridenLang" : "",
+    "vanityBaseUrl" : "",
+    "siteEventsEnabledFlag" : false,
+    "siteURLName" : null,
+    "seoConfiguration" : {
+      "name" : "Sinclair Broadcast Group",
+      "sameAs" : "https://edyy.fa.us2.oraclecloud.com:443/hcmUI/CandidateExperience/",
+      "logo" : "https://sbgicdntest.z13.web.core.windows.net/Careers/Corporate/Home/sinclairblklogo.png",
+      "seoKeywords" : null,
+      "seoDescription" : null
+    },
+    "customHeaders" : [ ],
+    "customWidgets" : [ ],
+    "customIcons" : [ ]
+  }
+}

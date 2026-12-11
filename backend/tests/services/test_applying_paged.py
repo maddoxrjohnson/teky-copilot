@@ -5,7 +5,9 @@ from contextlib import asynccontextmanager
 import pytest
 
 from teky.apply.browser import PRIVATE_REDIRECT, PrivateRedirect
+from teky.apply.entries import jobs, schools
 from teky.apply.form import FormField
+from teky.apply.profile import load_profile
 from teky.apply.sheet import Answer
 from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
@@ -232,6 +234,20 @@ async def test_entries_a_page_was_left_short_of_stop_prepare_after_filling_it(
 
     assert app.failure_reason == "Work Experience: added 1 of 2 entries"
     assert adapter.filled_on == [0, 1]
+
+
+async def test_each_page_is_handed_the_resumes_jobs_and_schools(
+    harness: Harness, adapter: PagedAdapter
+) -> None:
+    app = await harness.application()
+
+    await harness.prepare(app)
+
+    profile = load_profile(harness.settings.profile_path)
+    resume = (jobs(profile, harness.master), schools(profile, harness.master))
+    assert resume[0]
+    assert resume[1]
+    assert adapter.resumes == [resume] * len(adapter.paged)
 
 
 async def test_a_persons_answer_for_a_page_not_reached_waits_for_the_next_prepare(

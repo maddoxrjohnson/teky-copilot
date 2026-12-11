@@ -1,0 +1,1039 @@
+{
+  "items": [
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "EmployerName",
+      "KeyFlag": false,
+      "RequiredFlag": true,
+      "UIHiddenFlag": false,
+      "ReadOnlyFlag": false,
+      "Type": "STRING",
+      "MaximumLength": 240,
+      "DisplaySequence": 1,
+      "Prompt": "Employer Name",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000C456D706C6F7965724E616D65000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000C456D706C6F7965724E616D65000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "JobTitle",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": false,
+      "ReadOnlyFlag": false,
+      "Type": "STRING",
+      "MaximumLength": 240,
+      "DisplaySequence": 2,
+      "Prompt": "Job Title",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED000577080000000000000081000000084A6F625469746C65000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED000577080000000000000081000000084A6F625469746C65000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "StartDate",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": false,
+      "ReadOnlyFlag": false,
+      "Type": "DATE",
+      "MaximumLength": null,
+      "DisplaySequence": 3,
+      "Prompt": "Start Date",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED00057708000000000000008100000009537461727444617465000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED00057708000000000000008100000009537461727444617465000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "EndDate",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": false,
+      "ReadOnlyFlag": false,
+      "Type": "DATE",
+      "MaximumLength": null,
+      "DisplaySequence": 4,
+      "Prompt": "End Date",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED00057708000000000000008100000007456E6444617465000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED00057708000000000000008100000007456E6444617465000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "CurrentJobFlag",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": false,
+      "ReadOnlyFlag": false,
+      "Type": "STRING",
+      "MaximumLength": 30,
+      "DisplaySequence": 5,
+      "Prompt": "Current Job",
+      "DefaultValue": null,
+      "Dictionary": "recruitingCEDictionaries/1/lov/genericHcmLookups?finder=findByLookupType;LookupType=YES_NO",
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000E43757272656E744A6F62466C6167000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000E43757272656E744A6F62466C6167000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "CountryCode",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": null,
+      "DisplaySequence": 6,
+      "Prompt": "Employer Country",
+      "DefaultValue": null,
+      "Dictionary": "recruitingCEDictionaries/1/lov/profileCountries",
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000B436F756E747279436F6465000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000B436F756E747279436F6465000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "StateProvinceCode",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": null,
+      "DisplaySequence": 7,
+      "Prompt": "Employer State or Province",
+      "DefaultValue": null,
+      "Dictionary": "recruitingCEDictionaries/1/lov/profileStateProvinces",
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED00057708000000000000008100000011537461746550726F76696E6365436F6465000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED00057708000000000000008100000011537461746550726F76696E6365436F6465000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "EmployerCity",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 240,
+      "DisplaySequence": 8,
+      "Prompt": "Employer City",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000C456D706C6F79657243697479000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000C456D706C6F79657243697479000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "Responsibilities",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "CLOB",
+      "MaximumLength": null,
+      "DisplaySequence": 9,
+      "Prompt": "Responsibilities",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED00057708000000000000008100000010526573706F6E736962696C6974696573000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED00057708000000000000008100000010526573706F6E736962696C6974696573000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "FullTimeCode",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 30,
+      "DisplaySequence": 10,
+      "Prompt": "Part Time",
+      "DefaultValue": null,
+      "Dictionary": "recruitingCEDictionaries/1/lov/genericHcmLookups?finder=findByLookupType;LookupType=YES_NO",
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000C46756C6C54696D65436F6465000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000C46756C6C54696D65436F6465000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "InternalFlag",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 30,
+      "DisplaySequence": 11,
+      "Prompt": "Internal",
+      "DefaultValue": null,
+      "Dictionary": "recruitingCEDictionaries/1/lov/genericHcmLookups?finder=findByLookupType;LookupType=YES_NO",
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000C496E7465726E616C466C6167000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000C496E7465726E616C466C6167000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "BusinessType",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 240,
+      "DisplaySequence": 12,
+      "Prompt": "Type of Business",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000C427573696E65737354797065000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000C427573696E65737354797065000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "EmployerPhone",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 240,
+      "DisplaySequence": 13,
+      "Prompt": "Employer Phone",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000D456D706C6F79657250686F6E65000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000D456D706C6F79657250686F6E65000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "Department",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 240,
+      "DisplaySequence": 14,
+      "Prompt": "Department or Division or Post",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000A4465706172746D656E74000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000A4465706172746D656E74000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "JobFamilyId",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "NUMBER",
+      "MaximumLength": null,
+      "DisplaySequence": 15,
+      "Prompt": "Job Family",
+      "DefaultValue": null,
+      "Dictionary": "recruitingCEDictionaries/1/lov/profileJobFamilies",
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000B4A6F6246616D696C794964000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000B4A6F6246616D696C794964000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "JobFunction",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 30,
+      "DisplaySequence": 16,
+      "Prompt": "Job Function",
+      "DefaultValue": null,
+      "Dictionary": "recruitingCEDictionaries/1/lov/genericHcmLookups?finder=findByLookupType;LookupType=JOB_FUNCTION_CODE",
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000B4A6F6246756E6374696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000B4A6F6246756E6374696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "OtherJobFunction",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 240,
+      "DisplaySequence": 17,
+      "Prompt": "Other Job Function",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED000577080000000000000081000000104F746865724A6F6246756E6374696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED000577080000000000000081000000104F746865724A6F6246756E6374696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "Achievements",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "CLOB",
+      "MaximumLength": null,
+      "DisplaySequence": 18,
+      "Prompt": "Achievements",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000C416368696576656D656E7473000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000C416368696576656D656E7473000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "DirectReports",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "NUMBER",
+      "MaximumLength": null,
+      "DisplaySequence": 19,
+      "Prompt": "Direct Reports",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000D4469726563745265706F727473000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000D4469726563745265706F727473000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "StartingPosition",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 240,
+      "DisplaySequence": 20,
+      "Prompt": "Starting Position",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED000577080000000000000081000000105374617274696E67506F736974696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED000577080000000000000081000000105374617274696E67506F736974696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "SupervisorName",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 240,
+      "DisplaySequence": 22,
+      "Prompt": "Supervisor Name",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000E53757065727669736F724E616D65000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000E53757065727669736F724E616D65000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "SupervisorTitle",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 240,
+      "DisplaySequence": 23,
+      "Prompt": "Supervisor Title",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000F53757065727669736F725469746C65000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000F53757065727669736F725469746C65000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "SupervisorEmail",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 240,
+      "DisplaySequence": 24,
+      "Prompt": "Supervisor Email",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000F53757065727669736F72456D61696C000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000F53757065727669736F72456D61696C000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "SupervisorPhone",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 240,
+      "DisplaySequence": 25,
+      "Prompt": "Supervisor Phone",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000F53757065727669736F7250686F6E65000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000F53757065727669736F7250686F6E65000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "ContactSupervisorFlag",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 30,
+      "DisplaySequence": 26,
+      "Prompt": "OK to Contact Supervisor",
+      "DefaultValue": null,
+      "Dictionary": "recruitingCEDictionaries/1/lov/genericHcmLookups?finder=findByLookupType;LookupType=YES_NO",
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED00057708000000000000008100000015436F6E7461637453757065727669736F72466C6167000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED00057708000000000000008100000015436F6E7461637453757065727669736F72466C6167000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "LeavingReason",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "CLOB",
+      "MaximumLength": null,
+      "DisplaySequence": 27,
+      "Prompt": "Reason for Leaving",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000D4C656176696E67526561736F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000D4C656176696E67526561736F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "AdditionalInformation",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "CLOB",
+      "MaximumLength": null,
+      "DisplaySequence": 28,
+      "Prompt": "Additional Information",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED000577080000000000000081000000154164646974696F6E616C496E666F726D6174696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED000577080000000000000081000000154164646974696F6E616C496E666F726D6174696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "StartCompensation",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "DECIMAL",
+      "MaximumLength": null,
+      "DisplaySequence": 29,
+      "Prompt": "Starting Compensation",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED000577080000000000000081000000115374617274436F6D70656E736174696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED000577080000000000000081000000115374617274436F6D70656E736174696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "EndCompensation",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "DECIMAL",
+      "MaximumLength": null,
+      "DisplaySequence": 30,
+      "Prompt": "Ending Compensation",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000F456E64436F6D70656E736174696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000F456E64436F6D70656E736174696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "OtherCompensation",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 240,
+      "DisplaySequence": 31,
+      "Prompt": "Other Compensation",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED000577080000000000000081000000114F74686572436F6D70656E736174696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED000577080000000000000081000000114F74686572436F6D70656E736174696F6E000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "CompanyURL",
+      "KeyFlag": false,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "STRING",
+      "MaximumLength": 2000,
+      "DisplaySequence": 32,
+      "Prompt": "Company URL",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000A436F6D70616E7955524C000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000A436F6D70616E7955524C000000014E",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "SectionId",
+      "KeyFlag": true,
+      "RequiredFlag": true,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "NUMBER",
+      "MaximumLength": null,
+      "DisplaySequence": -1,
+      "Prompt": "SectionId",
+      "DefaultValue": "300000012141207",
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000953656374696F6E49640000000159",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000000953656374696F6E49640000000159",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    },
+    {
+      "SectionId": 300000012141207,
+      "ContentTypeId": 129,
+      "AttributeName": "PreviousEmploymentId",
+      "KeyFlag": true,
+      "RequiredFlag": false,
+      "UIHiddenFlag": true,
+      "ReadOnlyFlag": true,
+      "Type": "NUMBER",
+      "MaximumLength": null,
+      "DisplaySequence": -1,
+      "Prompt": "PreviousEmploymentId",
+      "DefaultValue": null,
+      "Dictionary": null,
+      "FlowVersionId": "300013536835058",
+      "ContentValueSetId": null,
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000001450726576696F7573456D706C6F796D656E7449640000000159",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata/00040000000EACED00057708000110D9322802970000000EACED0005770800000000000000810000001450726576696F7573456D706C6F796D656E7449640000000159",
+          "name": "recruitingCECandidateProfileBlocksMetadata",
+          "kind": "item"
+        }
+      ]
+    }
+  ],
+  "count": 33,
+  "hasMore": false,
+  "limit": 499,
+  "offset": 0,
+  "links": [
+    {
+      "rel": "self",
+      "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCECandidateProfileBlocksMetadata",
+      "name": "recruitingCECandidateProfileBlocksMetadata",
+      "kind": "collection"
+    }
+  ]
+}

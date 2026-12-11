@@ -1,0 +1,31 @@
+{
+  "items" : [ {
+    "Provider" : "AWLI",
+    "OauthService" : null,
+    "ClientId" : "SYNTHETIC",
+    "ActiveFlag" : true,
+    "IntegrationContext" : "urn:li:organization:13038"
+  }, {
+    "Provider" : "INDEED",
+    "OauthService" : "https://secure.indeed.com/oauth/v2/authorize?client_id={clientId}&response_type=code&redirect_uri={redirectUri}&scope=job_seeker.resume.read",
+    "ClientId" : "SYNTHETIC",
+    "ActiveFlag" : true,
+    "IntegrationContext" : null
+  }, {
+    "Provider" : "RESUME_PARSER",
+    "OauthService" : null,
+    "ClientId" : null,
+    "ActiveFlag" : true,
+    "IntegrationContext" : null
+  } ],
+  "count" : 3,
+  "hasMore" : false,
+  "limit" : 25,
+  "offset" : 0,
+  "links" : [ {
+    "rel" : "self",
+    "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEProfileImportConfigs",
+    "name" : "recruitingCEProfileImportConfigs",
+    "kind" : "collection"
+  } ]
+}

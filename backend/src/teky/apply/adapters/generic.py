@@ -43,6 +43,7 @@ from teky.apply.adapters.choices import (
 from teky.apply.answers import US_STATES
 from teky.apply.answers.source import FALLBACK_SOURCES, asks_source, own_site_choice
 from teky.apply.browser import pause, untraced
+from teky.apply.entries import Job, School
 from teky.apply.escalation import CONFIRMATION, PageSignals, read_signals
 from teky.apply.form import (
     SITE_WIDGET_JS,
@@ -605,6 +606,9 @@ class GenericAdapter:
         return False
 
     async def uncover(self, page: Page, field: FormField) -> FormField | None:
+        return None
+
+    def use_resume(self, jobs: Sequence[Job], schools: Sequence[School]) -> None:
         return None
 
     async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:

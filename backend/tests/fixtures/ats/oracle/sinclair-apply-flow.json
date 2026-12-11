@@ -1,0 +1,153 @@
+{
+  "items" : [ {
+    "PrimaryKey" : 300006454300240,
+    "FlowId" : 300002271631488,
+    "FlowCode" : "SBG_PRIMARY_APPL_FLOW",
+    "FlowTypeCode" : "ORA_EXTERNAL",
+    "FlowVersionId" : 300004863237237,
+    "FlowName" : "SBG Primary Application Flow",
+    "FlowVersionName" : "SBG Primary Application Flow v7",
+    "SingleClickApplyFlag" : true,
+    "LegalEnabledFlag" : true,
+    "EsignEnabledFlag" : true,
+    "OptinEnabledFlag" : true,
+    "QuickApplyEnabledFlag" : false,
+    "LegalDescriptionVersionId" : 300006139642209,
+    "EsignDescriptionVersionId" : 300006154847080,
+    "OptinDescriptionVersionId" : 300002273462610,
+    "EventNumber" : null,
+    "LegalDescriptionStr" : "<div>\n <b>Applicant Privacy Notice</b>\n</div>\n<div>\n <br>\n</div>\n<div>\n By proceeding with or submitting your application, you acknowledge that your personal information will be collected, used, and disclosed in accordance with this notice and our <a href=\"https://sbgi.net/privacy-policy/\" target=\"_blank\" rel=\"nofollow\"><b>Privacy Policy</b></a>. This notice is provided at or before the time your personal information is collected.\n</div>\n<div>\n This notice is intended to provide notice at or before collection of personal information, including as required under applicable California privacy laws, including, without limitation, the California Consumer Privacy Act of 2018, as amended by the California Privacy Rights Act, and its implementing regulations.\n</div>\n<div>\n <br>\n</div>\n<div>\n <b>Purposes for Collecting Personal Information</b>\n</div>\n<div>\n Sinclair, Inc. and its affiliates and subsidiaries (\"Company,\" \"we,\" \"us,\" or \"our\") collect personal information from job applicants for recruitment and employment purposes.\n</div>\n<div>\n We may collect the following categories of personal information:\n</div>\n<div>\n <ul>\n  <li>Identifiers: such as name, email address, phone number, and mailing address</li>\n  <li>Professional and Employment Information: such as work history, qualifications, references, and resume/CV details</li>\n  <li>Education Information: such as degrees, certifications, and training</li>\n  <li>Background Check Information: including, where permitted by law and subject to any required disclosures and authorizations, criminal history and credit history</li>\n  <li>Internet or Electronic Activity Information: such as interactions with our careers website or application systems</li>\n  <li>Sensitive Personal Information: where applicable, such as government-issued identification or information required for background checks, which is used only as necessary for employment-related purposes and in accordance with applicable law</li>\n </ul>\n</div>\n<div>\n We collect and use personal information for the following purposes:\n</div>\n<div>\n <ul>\n  <li>To evaluate your application and qualifications for employment</li>\n  <li>To communicate with you regarding your application</li>\n  <li>To conduct background checks and employment verification, where permitted by law and subject to any required disclosures and authorizations</li>\n  <li>To comply with legal and regulatory obligations</li>\n  <li>To administer, evaluate, maintain, improve, and secure our recruiting, hiring, human resources, compliance, technology, and business processes, systems, and operations</li>\n  <li>To consider you for future employment opportunities, unless you request otherwise where permitted by law</li>\n </ul>\n</div>\n<div>\n <b><br></b>\n</div>\n<div>\n <b>Disclosure of Personal Information</b>\n</div>\n<div>\n <ul>\n  <li>We may disclose your personal information to the following categories of recipients:</li>\n  <li>Service Providers and Vendors: including recruiting platforms, background check providers, and HR systems</li>\n  <li>Affiliates and Subsidiaries: within our corporate group</li>\n  <li>Professional Advisors: such as legal, compliance, or audit providers</li>\n  <li>Government or Regulatory Authorities: where required or permitted by law</li>\n </ul>\n</div>\n<div>\n We do not sell personal information collected as part of the job application process. We also do not share such personal information for cross-context behavioral advertising purposes, as those terms are defined under applicable privacy laws. We may disclose job applicant personal information to affiliates, service providers, and other third parties as necessary to administer recruiting, evaluate candidates, conduct background checks, comply with law, protect legal rights, and carry out related hiring and business operations.\n</div>\n<div>\n <br>\n</div>\n<div>\n <b>Retention of Personal Information</b>\n</div>\n<div>\n We retain each category of personal information only for as long as reasonably necessary to fulfill the purposes described above and in accordance with applicable legal and business requirements and the Company’s record retention policies. Retention periods may vary based on legal obligations, audit needs, recruiting cycles, litigation holds, statutes of limitation, dispute resolution needs, and other lawful business purposes.\n</div>\n<div>\n If your application is unsuccessful, we may retain your information for a reasonable period to consider you for future opportunities, unless you request deletion where permitted by law and subject to applicable exceptions.\n</div>\n<div>\n <br>\n</div>\n<div>\n <b>Your Privacy Rights</b>\n</div>\n<div>\n Depending on your state of residence and applicable law, including California under the California Consumer Privacy Act of 2018, as amended by the California Privacy Rights Act, you may have some or all of the following rights:\n</div>\n<div>\n <ul>\n  <li>Know what personal information we collect, use, disclose, and retain</li>\n  <li>Access specific pieces of personal information we hold about you</li>\n  <li>Request correction of inaccurate personal information</li>\n  <li>Request deletion of your personal information, subject to certain exceptions</li>\n  <li>Opt out of the sale or sharing of personal information, if applicable, although we do not sell or share applicant data</li>\n  <li>Limit the use of sensitive personal information, where required by law and subject to applicable exceptions</li>\n  <li>Not receive discriminatory treatment for exercising your privacy rights</li>\n  <li>Designate an authorized agent to make a request on your behalf, where permitted by law</li>\n </ul>\n</div>\n<div>\n To exercise your rights, you may submit a request by contacting us at employment@sbgtv.com or through the methods described in our <a href=\"https://sbgi.net/privacy-policy/\" target=\"_blank\" rel=\"nofollow\"><b>Privacy Policy</b></a>. We may need to verify your identity before processing a request. Certain rights may be limited by applicable law, legal obligations, or other exceptions.\n</div>\n<div>\n <br>\n</div>\n<div>\n <b>Your Responsibilities</b>\n</div>\n<div>\n You are responsible for ensuring that the information you provide is accurate, truthful, and does not violate any applicable laws or the rights of third parties. If you provide personal information about others, such as references, you are responsible for obtaining any necessary consent.\n</div>\n<div>\n <br>\n</div>\n<div>\n <b>Acknowledgment</b>\n</div>\n<div>\n By proceeding with or submitting your application, you acknowledge that you have read and understand this notice.\n</div>",
+    "EsignDescriptionStr" : "<p><b>Applicant Certification and Electronic Signature</b></p>\n<p>Sinclair, Inc. and its affiliates and subsidiaries are referred to in this Applicant Certification and Electronic Signature as the \"Company.\"</p>\n<p>By typing my full name in the signature field and submitting my application, I certify and acknowledge that I have read, understand, and agree to the statements below. I understand that my typed name and submission constitute my electronic signature and have the same legal effect as my handwritten signature.</p>\n<p>The information I have provided in this application is true and complete to the best of my knowledge. I understand that any misrepresentation or omission of material information in my application materials or during the hiring process may result in disqualification from consideration or, if discovered after employment begins, may result in disciplinary action, up to and including termination, in accordance with applicable law.</p>\n<p>In processing my application for employment, and if I am employed, for other employment-related purposes, I understand that the Company may verify the information I have provided, including employment history, education, qualifications, and references, as permitted by applicable law.</p>\n<p>I understand that any offer of employment may be contingent upon the successful completion of pre-employment requirements, including background checks, employment eligibility verification, drug and/or alcohol testing, or other screening, in each case where permitted by and conducted in accordance with applicable law. I further understand that, if the Company seeks to obtain a consumer report or investigative consumer report about me for employment purposes, I will be provided with a separate disclosure and authorization form as required by applicable law, and that this acknowledgment is not intended to serve as that separate consumer report disclosure or authorization.</p>\n<p>I authorize my present and former employers, educational institutions, and the individuals I have listed as references to provide information regarding my employment history, qualifications, and academic record, as permitted by applicable law. I understand that this information may be used for employment-related purposes. I acknowledge that those providing such information in good faith should not be subject to liability to the extent permitted by law.</p>\n<p>I understand that, after a conditional offer of employment and where permitted by applicable law, I may be required to undergo drug and/or alcohol testing as a condition of employment. I also understand that, if employed, I may be required to submit to additional testing, such as for reasonable suspicion, post-incident, return-to-duty, follow-up, or other purposes, in accordance with applicable laws and Company policies.</p>\n<p>I understand that, if I am employed, I may have access to confidential information of the Company and others and will be legally obliged to maintain that information in strict confidence. My failure to do so may result in disciplinary action, up to and including termination, in accordance with applicable law. I further understand that if I am employed by the Company, this duty of confidentiality and non-disclosure will extend beyond my term of employment. Nothing in this acknowledgment prohibits me from reporting concerns to government agencies, participating in investigations, discussing wages or other terms and conditions of employment, engaging in whistleblower activity, or otherwise exercising rights protected by applicable law.</p>\n<p>I understand that although Management makes every effort to accommodate individual preferences, business needs may at times make the following conditions mandatory: overtime, shift work, a rotating schedule, or a work schedule other than Monday through Friday, particularly in operations, in accordance with applicable law and Company policies.</p>\n<p>I understand that the Company is an equal opportunity employer committed to maintaining a workplace free from unlawful discrimination, harassment, and retaliation. Employment decisions are made without regard to race, color, religion, sex, pregnancy, childbirth or related medical conditions, sexual orientation, gender identity or expression, national origin, age, disability, genetic information, veteran or military status, or any other status protected by applicable law. I understand that applicants and employees may report concerns regarding discrimination, harassment, or retaliation to Human Resources or management.</p>\n<p>I UNDERSTAND THAT EXCEPT TO THE EXTENT EXPRESSLY SET FORTH IN A SEPARATE WRITTEN EMPLOYMENT AGREEMENT BETWEEN ME AND THE COMPANY SIGNED BY AN AUTHORIZED REPRESENTATIVE OF THE COMPANY, BOTH DURING AND AFTER ANY INTRODUCTORY PERIOD, MY EMPLOYMENT, IF ANY, IS \"AT WILL\" AND NOT FOR A SPECIFIED PERIOD OF TIME. THIS MEANS THAT EITHER I OR THE COMPANY MAY TERMINATE THE EMPLOYMENT RELATIONSHIP WITH OR WITHOUT CAUSE OR ADVANCE NOTICE AT ANY TIME, TO THE EXTENT PERMITTED BY APPLICABLE LAW. THIS \"AT WILL\" POLICY ALSO APPLIES TO OTHER EMPLOYMENT ACTIONS, SUCH AS DEMOTION OR DISCIPLINE, SUBJECT TO APPLICABLE LAW. THERE IS NOT, NOR WILL THERE BE, UNLESS SET FORTH IN A SEPARATE WRITTEN EMPLOYMENT AGREEMENT BETWEEN ME AND THE COMPANY SIGNED BY AN AUTHORIZED REPRESENTATIVE OF THE COMPANY, ANY EXPRESS OR IMPLIED AGREEMENT AS TO MY CONTINUED EMPLOYMENT. I ALSO UNDERSTAND AND AGREE THAT IF I AM EMPLOYED, I WILL COMPLY WITH THE COMPANY'S POLICIES, REGULATIONS AND PROCEDURES, SUBJECT TO APPLICABLE LAW.</p>\n<p></p>\n<p>I understand that my application and any related materials will be retained in accordance with applicable laws and the Company's record retention policies.</p>",
+    "OptinDescriptionStr" : "<body>\n  You have elected to opt-in to receive campaign emails.   At any time, you can log into your profile and change your preferences. \n <div> \n  <br /> \n </div> \n <div>\n   Thank you. \n </div> \n</body>",
+    "RequisitionNumber" : null,
+    "ProfileVersion" : "V2",
+    "sections" : [ {
+      "SectionSequence" : 1,
+      "SectionName" : "Personal Info",
+      "links" : [ {
+        "rel" : "self",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/sections/00030000000EACED00057708000110DA534DDC760000000EACED00057708000110DA534DDC76000000025553",
+        "name" : "sections",
+        "kind" : "item"
+      }, {
+        "rel" : "canonical",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/sections/00030000000EACED00057708000110DA534DDC760000000EACED00057708000110DA534DDC76000000025553",
+        "name" : "sections",
+        "kind" : "item"
+      }, {
+        "rel" : "parent",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240",
+        "name" : "recruitingCEApplyFlows",
+        "kind" : "item"
+      }, {
+        "rel" : "child",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/sections/00030000000EACED00057708000110DA534DDC760000000EACED00057708000110DA534DDC76000000025553/child/pages",
+        "name" : "pages",
+        "kind" : "collection"
+      } ]
+    }, {
+      "SectionSequence" : 2,
+      "SectionName" : "Job Application Questions",
+      "links" : [ {
+        "rel" : "self",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/sections/00030000000EACED00057708000110DA534DDC7B0000000EACED00057708000110DA534DDC7B000000025553",
+        "name" : "sections",
+        "kind" : "item"
+      }, {
+        "rel" : "canonical",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/sections/00030000000EACED00057708000110DA534DDC7B0000000EACED00057708000110DA534DDC7B000000025553",
+        "name" : "sections",
+        "kind" : "item"
+      }, {
+        "rel" : "parent",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240",
+        "name" : "recruitingCEApplyFlows",
+        "kind" : "item"
+      }, {
+        "rel" : "child",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/sections/00030000000EACED00057708000110DA534DDC7B0000000EACED00057708000110DA534DDC7B000000025553/child/pages",
+        "name" : "pages",
+        "kind" : "collection"
+      } ]
+    }, {
+      "SectionSequence" : 4,
+      "SectionName" : "More About You",
+      "links" : [ {
+        "rel" : "self",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/sections/00030000000EACED00057708000110DA534DDC800000000EACED00057708000110DA534DDC80000000025553",
+        "name" : "sections",
+        "kind" : "item"
+      }, {
+        "rel" : "canonical",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/sections/00030000000EACED00057708000110DA534DDC800000000EACED00057708000110DA534DDC80000000025553",
+        "name" : "sections",
+        "kind" : "item"
+      }, {
+        "rel" : "parent",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240",
+        "name" : "recruitingCEApplyFlows",
+        "kind" : "item"
+      }, {
+        "rel" : "child",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/sections/00030000000EACED00057708000110DA534DDC800000000EACED00057708000110DA534DDC80000000025553/child/pages",
+        "name" : "pages",
+        "kind" : "collection"
+      } ]
+    }, {
+      "SectionSequence" : 5,
+      "SectionName" : "Summary",
+      "links" : [ {
+        "rel" : "self",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/sections/00030000000EACED00057708000110DA534DDC8C0000000EACED00057708000110DA534DDC8C000000025553",
+        "name" : "sections",
+        "kind" : "item"
+      }, {
+        "rel" : "canonical",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/sections/00030000000EACED00057708000110DA534DDC8C0000000EACED00057708000110DA534DDC8C000000025553",
+        "name" : "sections",
+        "kind" : "item"
+      }, {
+        "rel" : "parent",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240",
+        "name" : "recruitingCEApplyFlows",
+        "kind" : "item"
+      }, {
+        "rel" : "child",
+        "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/sections/00030000000EACED00057708000110DA534DDC8C0000000EACED00057708000110DA534DDC8C000000025553/child/pages",
+        "name" : "pages",
+        "kind" : "collection"
+      } ]
+    } ],
+    "links" : [ {
+      "rel" : "self",
+      "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240",
+      "name" : "recruitingCEApplyFlows",
+      "kind" : "item"
+    }, {
+      "rel" : "canonical",
+      "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240",
+      "name" : "recruitingCEApplyFlows",
+      "kind" : "item"
+    }, {
+      "rel" : "child",
+      "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/requisitionFlexFields",
+      "name" : "requisitionFlexFields",
+      "kind" : "collection"
+    }, {
+      "rel" : "child",
+      "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows/300006454300240/child/sections",
+      "name" : "sections",
+      "kind" : "collection"
+    } ]
+  } ],
+  "count" : 1,
+  "hasMore" : false,
+  "limit" : 25,
+  "offset" : 0,
+  "links" : [ {
+    "rel" : "self",
+    "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEApplyFlows",
+    "name" : "recruitingCEApplyFlows",
+    "kind" : "collection"
+  } ]
+}

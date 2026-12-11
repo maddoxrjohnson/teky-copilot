@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
+from teky.apply.entries import Job, School
 from teky.apply.form import TEXT_KINDS as TEXT_KINDS  # noqa: PLC0414
 from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import Schema
@@ -151,6 +152,10 @@ class Adapter(Protocol):
     async def uncover(self, page: Page, field: FormField) -> FormField | None:
         """A pick covering a menu, taken off so the menu can be read; the field as it now
         stands, or None where the site can't."""
+        ...
+
+    def use_resume(self, jobs: Sequence[Job], schools: Sequence[School]) -> None:
+        """The resume's jobs and schools, for a site that adds them through forms of its own."""
         ...
 
     async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:

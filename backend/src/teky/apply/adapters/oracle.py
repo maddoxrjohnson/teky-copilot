@@ -1,8 +1,9 @@
 import contextlib
+import functools
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
@@ -15,9 +16,18 @@ from teky.apply.adapters.generic import GenericAdapter, check_only_among, check_
 from teky.apply.adapters.waiting import appears, moved_on, until
 from teky.apply.answers import US_STATES
 from teky.apply.browser import untraced
+from teky.apply.entries import Job, School, degree_aliases, degree_option, month_index
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField, clean, extract_fields
-from teky.apply.sheet import Answer, Documents, FileRef, norm
+from teky.apply.sheet import (
+    Answer,
+    Documents,
+    FileRef,
+    equal_option,
+    name_key,
+    norm,
+    school_option,
+)
 
 ORACLE_EMAIL_GATE = (
     "Oracle asks for your email and terms consent before the form; "
@@ -109,6 +119,27 @@ _ROWS_JS = """(grids, rows) => grids.length ? {
 } : null"""
 
 
+# Step 2's Add tiles (by Oracle's content type: 129 experience, 106 education). Each opens a
+# sub-form under it that Save turns into a saved card.
+_ADD = "button[data-qa=add{}]"
+# A saved entry's card; the sub-form open below it has one of its own, marked active.
+_CARD = "article[data-qa=profileItem{}]:not(.apply-flow-profile-item-tile--active)"
+# Each card's lines: its title (the Job Title or Major) and what else it shows.
+_CARD_LINES_JS = """(cards) => cards.map((card) => [...card.querySelectorAll(
+    ".apply-flow-profile-item-tile__summary-content > "
+    + ":not(.apply-flow-profile-item-tile__summary-validation)")]
+  .map((line) => line.textContent.trim()).filter(Boolean))"""
+_ITEMS = ".profile-item-container"
+_SUB_FORM = ".profile-item-content--form"
+_SAVE = "button[data-qa=profileItemInlineSaveButton].save-btn"
+_CANCEL = "button.cancel-btn"
+_MONTHS = (
+    "January", "February", "March", "April", "May", "June", "July", "August", "September",
+    "October", "November", "December",
+)  # fmt: skip
+_TICK = "label[for={}] .apply-flow-input-checkbox__button"
+
+
 def _section(url: str) -> str | None:
     match = _SECTION.search(urlsplit(url).path)
     return match.group(1) if match else None
@@ -141,6 +172,45 @@ def _failed(field: FormField, expected: str, error: str, actual: str | None = No
     )
 
 
+def _job_card(job: Job) -> Callable[[list[str]], bool]:
+    def shows(lines: list[str]) -> bool:
+        keys = {name_key(line) for line in lines}
+        return name_key(job.org) in keys and name_key(job.role) in keys
+
+    return shows
+
+
+def _school_card(school: School) -> Callable[[list[str]], bool]:
+    own = {name_key(n) for n in (school.name, *school.other_names)}
+    # What else the card may show of it; a line that is none of these is another entry.
+    about = {
+        name_key(x) for x in (school.major, school.degree, *degree_aliases(school.degree)) if x
+    }
+
+    def shows(lines: list[str]) -> bool:
+        keys = {name_key(line) for line in lines}
+        return bool(keys & own) and keys - own <= about
+
+    return shows
+
+
+@dataclass(frozen=True)
+class _Entry:
+    label: str
+    name: str
+    shown_by: Callable[[list[str]], bool]
+    fill: Callable[[str], Awaitable[None]]
+
+
+class _NotSeen(FillError):
+    """Oracle closed the form but shows no new card: it may have saved it anyway."""
+
+
+def _month_names(when: date) -> list[str]:
+    name = _MONTHS[when.month - 1]
+    return [name, name[:3], f"{when.month:02d}", str(when.month)]
+
+
 def _shown(answer: Answer) -> str:
     value = answer.value
     if isinstance(value, FileRef):
@@ -171,12 +241,16 @@ class OracleAdapter(GenericAdapter):
     email: str | None = None
     tick_terms_boxes: bool = False
     page_timeout_ms: float = 30_000
-
     _problem: str | None = field(default=None, init=False, repr=False)
     _waiting: EmailCheck | None = field(default=None, init=False, repr=False)
     # Whether this section has been filled since it was reached: Next never checks anything,
     # so what a filled section still lacks is reported then, and not on arrival.
     _filled: bool = field(default=False, init=False, repr=False)
+    # His resume's jobs and schools, added on the Experience step through Oracle's Add forms.
+    _jobs: Sequence[Job] = field(default=(), init=False, repr=False)
+    _schools: Sequence[School] = field(default=(), init=False, repr=False)
+    # Jobs and schools that couldn't be added, reported with the section's next fill.
+    _entries_failed: list[FieldFill] = field(default_factory=list, init=False, repr=False)
 
     @classmethod
     def matches(cls, url: str) -> bool:
@@ -186,6 +260,7 @@ class OracleAdapter(GenericAdapter):
         self._problem = None
         self._waiting = None
         self._filled = False
+        self._entries_failed = []
         await super().open(page, url)
         with contextlib.suppress(PlaywrightError):
             await page.wait_for_function(
@@ -351,8 +426,9 @@ class OracleAdapter(GenericAdapter):
         report = await super().fill(page, rest, files, fields=fields, exact=exact)
         filled = await self._fill_own(page, own, exact=exact)
         self._filled = True
+        entries, self._entries_failed = self._entries_failed, []
         return FillReport(
-            fields=report.fields + filled + gone + await self._own_county(page, counties)
+            fields=report.fields + filled + gone + await self._own_county(page, counties) + entries
         )
 
     async def _own_county(self, page: Page, counties: list[FormField]) -> list[FieldFill]:
@@ -614,6 +690,211 @@ class OracleAdapter(GenericAdapter):
         if row not in rows:
             raise FillError(f"{field.label}: Oracle's list no longer shows {row!r}")
         await listbox.locator(_ROWS).nth(rows.index(row)).click()
+
+    def use_resume(self, jobs: Sequence[Job], schools: Sequence[School]) -> None:
+        self._jobs, self._schools = tuple(jobs), tuple(schools)
+
+    async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:
+        """On the Experience step: each resume job and school, through its Add sub-form. What
+        can't be added is cancelled and fails the fill."""
+        if await self._gate_shown(page):
+            return []
+        jobs = [
+            _Entry(
+                f"Experience: {job.org}",
+                job.org,
+                _job_card(job),
+                functools.partial(self._fill_job, page, job=job),
+            )
+            for job in self._jobs
+        ]
+        schools = [
+            _Entry(
+                f"Education: {school.name}",
+                school.name,
+                _school_card(school),
+                functools.partial(self._fill_school, page, school=school),
+            )
+            for school in self._schools
+        ]
+        await self._add_all(page, "experience", "129", jobs)
+        await self._add_all(page, "education", "106", schools)
+        return []
+
+    async def _add_all(self, page: Page, kind: str, content: str, entries: list[_Entry]) -> None:
+        tile = _ADD.format(content)
+        add = page.locator(f"{tile}:visible")
+        if not entries or not await add.count():
+            return
+        block = page.locator(_ITEMS, has=add).first
+        cards = block.locator(_CARD.format(content))
+        unmatched: list[list[str]] = await cards.evaluate_all(_CARD_LINES_JS)
+        earlier = len(unmatched)
+        for n, entry in enumerate(entries, 1):
+            key = f"{tile}:entry-{n}"
+            if not earlier:
+                await self._add_entry(page, block, tile, cards, entry=entry, key=key)
+                continue
+            # A draft from an earlier visit: each card stands for one entry at most, and one no
+            # card shows isn't added, as the card may only not show it.
+            hit = next((i for i, lines in enumerate(unmatched) if entry.shown_by(lines)), None)
+            if hit is not None:
+                unmatched.pop(hit)
+                continue
+            self._entry_failed(
+                entry,
+                key,
+                f"Oracle already lists {earlier} {kind} entries from an earlier visit; "
+                f"check that {entry.name} is among them",
+            )
+
+    def _entry_failed(self, entry: _Entry, key: str, error: str) -> None:
+        field = FormField(key=key, label=entry.label, kind="text")
+        self._entries_failed.append(_failed(field, entry.name, error))
+
+    async def _add_entry(
+        self, page: Page, block: Locator, tile: str, cards: Locator, *, entry: _Entry, key: str
+    ) -> None:
+        form = f"{_ITEMS}:has({tile}) {_SUB_FORM}"
+        try:
+            before = await cards.count()
+            await self.pace()
+            await page.locator(f"{tile}:visible").first.click()
+            if not await appears(page.locator(form), self.settle_ms):
+                raise FillError("Oracle didn't open its form")
+            await entry.fill(form)
+            await self.pace()
+            await block.locator(_SAVE).first.click()
+            await self._saved(page, form, cards, before)
+        except (FillError, PlaywrightError) as exc:
+            error = str(exc).splitlines()[0]
+            if not isinstance(exc, _NotSeen):
+                error = f"{error}; add it in your own browser"
+            self._entry_failed(entry, key, error)
+            await self._cancel(page, block, form)
+
+    async def _saved(self, page: Page, form: str, cards: Locator, before: int) -> None:
+        # Told by the cards alone: what a saved card says isn't known well enough to read.
+        async for _ in until(self.settle_ms / 1000):
+            if not await page.locator(form).count() and await cards.count() == before + 1:
+                return
+        if await page.locator(form).count():
+            raise FillError("Oracle kept its form open after Add")
+        raise _NotSeen(
+            "Oracle closed its form but shows no new saved entry; "
+            "check whether Oracle saved it in your own browser"
+        )
+
+    async def _cancel(self, page: Page, block: Locator, form: str) -> None:
+        # A half-filled sub-form is never left open: Oracle's autosave would keep it.
+        with contextlib.suppress(PlaywrightError):
+            if await page.locator(form).count():
+                await self.pace()
+                await block.locator(_CANCEL).first.click()
+                await page.locator(form).first.wait_for(state="detached", timeout=self.settle_ms)
+
+    async def _fill_job(self, page: Page, form: str, job: Job) -> None:
+        await self._type(page, f"{form} input[name=employerName]", job.org)
+        await self._type(page, f"{form} input[name=jobTitle]", job.role)
+        if job.start:
+            await self._month_year(page, form, "startDate", "Start Date", job.start)
+        if job.current:
+            await self._tick(
+                page, f"{form} [id^=af-checkbox-currentJobFlag-]", "Current Job", on=True
+            )
+        elif job.end:
+            await self._month_year(page, form, "endDate", "End Date", job.end)
+
+    async def _fill_school(self, page: Page, form: str, school: School) -> None:
+        names = [school.name, *school.other_names]
+        await self._search_pick(
+            page,
+            FormField(
+                key=f"{form} input[name=educationalEstablishment]", label="School", kind="combobox"
+            ),
+            names,
+            lambda rows: school_option(rows, names),
+        )
+        spellings = degree_aliases(school.degree)
+        # The list shows nothing until typed into; a level's first word finds its rows.
+        stem = re.match(r"[A-Za-z]+", spellings[0]) if spellings else None
+        await self._search_pick(
+            page,
+            FormField(key=f"{form} input[name=contentItemId]", label="Degree", kind="combobox"),
+            [stem[0] if stem else school.degree],
+            lambda rows: (
+                degree_option(rows, school.degree)
+                or equal_option(rows, [school.degree, *spellings])
+            ),
+        )
+        if school.major:
+            await self._type(page, f"{form} input[name=major]", school.major)
+        pills = page.locator(f"{form} [data-qa=educationLevel] button[role=radio]")
+        levels = [clean(t) for t in await pills.all_text_contents()]
+        if (level := degree_option(levels, school.degree)) is not None:
+            pill = pills.nth(levels.index(level))
+            if await pill.get_attribute("aria-checked") != "true":
+                await self.pace()
+                await pill.click()
+        # Ticked only once the resume's graduation month is past; one ahead isn't graduated.
+        graduated = school.end is not None and month_index(school.end) < month_index(date.today())
+        await self._tick(
+            page, f"{form} [id^=af-checkbox-graduatedFlag-]", "Graduated", on=graduated
+        )
+
+    async def _type(self, page: Page, selector: str, text: str) -> None:
+        box = page.locator(selector).first
+        if (await box.input_value(timeout=_LOOK_MS)).strip() == text.strip():
+            return
+        await self.pace()
+        await box.click()
+        await box.select_text()
+        await box.press_sequentially(text, delay=_TYPING_MS)
+
+    async def _tick(self, page: Page, selector: str, label: str, *, on: bool) -> None:
+        box = page.locator(selector).first
+        if await box.is_checked(timeout=_LOOK_MS) == on:
+            return
+        await self.pace()
+        await page.locator(_TICK.format(await box.get_attribute("id"))).first.click()
+        if await box.is_checked() != on:
+            raise FillError(f"Oracle didn't take the {label} tick")
+
+    async def _month_year(self, page: Page, form: str, name: str, label: str, when: date) -> None:
+        for part, names in (("month", _month_names(when)), ("year", [str(when.year)])):
+            box = FormField(
+                key=f"{form} [id^={part}-{name}-]", label=f"{label} {part}", kind="combobox"
+            )
+            await self._cx_pick(page, box, names)
+            await self.pace()
+
+    async def _search_pick(
+        self,
+        page: Page,
+        field: FormField,
+        typed: Sequence[str],
+        choose: Callable[[list[str]], str | None],
+    ) -> str:
+        """Types each spelling into a list that draws rows only for what's typed, and picks the
+        row `choose` takes from them; never a near one."""
+        control = page.locator(field.key).first
+        listbox = await self._listbox(page, control)
+        for text in typed:
+            await self.pace()
+            await control.click()
+            await control.select_text()
+            await control.press_sequentially(text, delay=_TYPING_MS)
+            row = choose(await self._settled_rows(listbox, self.settle_ms))
+            if row is None:
+                continue
+            await self.pace()
+            await self._click_row(listbox, row, field)
+            async for _ in until(self.settle_ms / 1000):
+                if _is(await control.input_value(timeout=_LOOK_MS), [row]):
+                    return row
+            raise FillError(f"Oracle's {field.label} list didn't take {row!r}")
+        await control.press("Escape")
+        raise FillError(f"Oracle's {field.label} list has no {typed[0]!r}")
 
     async def detect_blockers(self, page: Page) -> list[str]:
         if not await self._gate_shown(page):

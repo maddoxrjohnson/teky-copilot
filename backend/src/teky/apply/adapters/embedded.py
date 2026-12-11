@@ -11,6 +11,7 @@ from playwright.async_api import Frame, Locator, Mouse, Page
 from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, EmailCheck, FillReport, SubmitResult
 from teky.apply.adapters.boards import GreenhouseAdapter
 from teky.apply.adapters.generic import CLOSED_POSTING, GenericAdapter
+from teky.apply.entries import Job, School
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField
 from teky.apply.sheet import Answer, Documents
@@ -80,6 +81,10 @@ class FramedAdapter(GenericAdapter):
     page is handled as the generic adapter does."""
 
     _frame: Frame | None = field(default=None, init=False, repr=False)
+    # Handed to each inner adapter, as one is made for every call.
+    _resume: tuple[Sequence[Job], Sequence[School]] = field(
+        default=((), ()), init=False, repr=False
+    )
 
     async def open(self, page: Page, url: str) -> None:
         await super().open(page, url)
@@ -206,6 +211,7 @@ class FramedAdapter(GenericAdapter):
         if self._frame is None:
             return None
         inner = GreenhouseAdapter(pace=self.pace, submit_timeout_s=self.submit_timeout_s)
+        inner.use_resume(*self._resume)
         return _Framed(inner, cast(Page, _FramePage(self._frame)))
 
     async def fields(self, page: Page) -> list[FormField]:
@@ -235,6 +241,9 @@ class FramedAdapter(GenericAdapter):
         if framed := await self._framed(page):
             return await framed.inner.upload_shown(framed.page, field, filename)
         return await super().upload_shown(page, field, filename)
+
+    def use_resume(self, jobs: Sequence[Job], schools: Sequence[School]) -> None:
+        self._resume = (jobs, schools)
 
     async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:
         if framed := await self._framed(page):

@@ -1,0 +1,34 @@
+{
+  "SourceTrackingId" : 0,
+  "SourceLevel" : null,
+  "Source" : null,
+  "SourceMedium" : null,
+  "CampaignCode" : null,
+  "ReferrerHeader" : null,
+  "SourceInternalInfo" : null,
+  "RequisitionNumber" : null,
+  "TokenId" : null,
+  "SubmissionId" : null,
+  "ReferralId" : null,
+  "RecruiterId" : null,
+  "PoolId" : null,
+  "CandidateNumber" : null,
+  "ShareId" : null,
+  "VerificationToken" : null,
+  "ParentSourceTrackingId" : null,
+  "SiteNumber" : null,
+  "CampaignPostId" : null,
+  "EventNumber" : null,
+  "AgentName" : null,
+  "links" : [ {
+    "rel" : "self",
+    "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCESourceTrackings/0",
+    "name" : "recruitingCESourceTrackings",
+    "kind" : "item"
+  }, {
+    "rel" : "canonical",
+    "href" : "https://edyy.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCESourceTrackings/0",
+    "name" : "recruitingCESourceTrackings",
+    "kind" : "item"
+  } ]
+}

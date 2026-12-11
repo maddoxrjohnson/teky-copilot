@@ -29,7 +29,7 @@ from teky.apply.answers.source import (
     read_menu,
 )
 from teky.apply.browser import GUARD_ABORTS
-from teky.apply.entries import major_aliases, wanted
+from teky.apply.entries import jobs, major_aliases, schools, wanted
 from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, load_profile
@@ -323,6 +323,7 @@ async def _prepare_step(
 
     # Sections that start empty, like Workday's Work Experience, get an entry for each the resume
     # has before anything is read; one left short is never passed over in silence.
+    adapter.use_resume(jobs(profile, run.master), schools(profile, run.master))
     short = await adapter.add_entries(page, wanted(profile, run.master))
     sheet = AnswerSheet(answers=[], unanswered=[])
 

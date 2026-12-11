@@ -1,0 +1,1699 @@
+{
+  "items": [
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000124156941,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "Have you previously interviewed or been offered a position at Lakeview Health (including Nuvance Health, any current or former affiliates, or any predecessor organizations)?",
+      "UIDisplayType": "SingleChoiceList",
+      "ConditionQuestionId": null,
+      "ConditionQstnVersionNumber": null,
+      "ConditionAnswerId": null,
+      "ConditionDisplay": null,
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [
+        {
+          "Meaning": "Yes",
+          "LookupCode": 300012673240325,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770379/child/answers/300012673240325",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770379/child/answers/300012673240325",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770379",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "No",
+          "LookupCode": 300012673240326,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770379/child/answers/300012673240326",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770379/child/answers/300012673240326",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770379",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        }
+      ],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770379",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770379",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770379/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000150525331,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "If yes, please provide details.",
+      "UIDisplayType": "TextBox",
+      "ConditionQuestionId": 300000124156941,
+      "ConditionQstnVersionNumber": 5,
+      "ConditionAnswerId": 300012673240325,
+      "ConditionDisplay": "Y",
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770384",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770384",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770384/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000124206713,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "Have you previously worked or volunteered for Lakeview Health (including Nuvance Health, any current or former affiliates, or any predecessor organizations)?",
+      "UIDisplayType": "SingleChoiceList",
+      "ConditionQuestionId": null,
+      "ConditionQstnVersionNumber": null,
+      "ConditionAnswerId": null,
+      "ConditionDisplay": null,
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [
+        {
+          "Meaning": "Yes",
+          "LookupCode": 300012673240290,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770390/child/answers/300012673240290",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770390/child/answers/300012673240290",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770390",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "No",
+          "LookupCode": 300012673240291,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770390/child/answers/300012673240291",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770390/child/answers/300012673240291",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770390",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        }
+      ],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770390",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770390",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770390/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000150525363,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "If yes, please provide details.",
+      "UIDisplayType": "TextBox",
+      "ConditionQuestionId": 300000124206713,
+      "ConditionQstnVersionNumber": 5,
+      "ConditionAnswerId": 300012673240290,
+      "ConditionDisplay": "Y",
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770385",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770385",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770385/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000124156822,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "Do you have the legal right to work in the U.S.?",
+      "UIDisplayType": "SingleChoiceList",
+      "ConditionQuestionId": null,
+      "ConditionQstnVersionNumber": null,
+      "ConditionAnswerId": null,
+      "ConditionDisplay": null,
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [
+        {
+          "Meaning": "Yes",
+          "LookupCode": 300010560656732,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770398/child/answers/300010560656732",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770398/child/answers/300010560656732",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770398",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "No",
+          "LookupCode": 300010560656733,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770398/child/answers/300010560656733",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770398/child/answers/300010560656733",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770398",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        }
+      ],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770398",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770398",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770398/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300001555956845,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "If no, please provide details.",
+      "UIDisplayType": "TextBox",
+      "ConditionQuestionId": 300000124156822,
+      "ConditionQstnVersionNumber": 4,
+      "ConditionAnswerId": 300010560656733,
+      "ConditionDisplay": "Y",
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770397",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770397",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770397/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000020070878,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "Have you ever or are you currently serving in the United States Military?",
+      "UIDisplayType": "SingleChoiceList",
+      "ConditionQuestionId": null,
+      "ConditionQstnVersionNumber": null,
+      "ConditionAnswerId": null,
+      "ConditionDisplay": null,
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [
+        {
+          "Meaning": "Yes",
+          "LookupCode": 300010401211486,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770382/child/answers/300010401211486",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770382/child/answers/300010401211486",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770382",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "No",
+          "LookupCode": 300010401211487,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770382/child/answers/300010401211487",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770382/child/answers/300010401211487",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770382",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "I do not wish to provide this information",
+          "LookupCode": 300010401211488,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770382/child/answers/300010401211488",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770382/child/answers/300010401211488",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770382",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        }
+      ],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770382",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770382",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770382/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000020070913,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "What is the highest level of education you have achieved?",
+      "UIDisplayType": "SingleChoiceList",
+      "ConditionQuestionId": null,
+      "ConditionQstnVersionNumber": null,
+      "ConditionAnswerId": null,
+      "ConditionDisplay": null,
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [
+        {
+          "Meaning": "Some High School ",
+          "LookupCode": 300010401211445,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211445",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211445",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "High School Diploma/GED ",
+          "LookupCode": 300010401211446,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211446",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211446",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "Some College ",
+          "LookupCode": 300010401211447,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211447",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211447",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "Associate's Degree ",
+          "LookupCode": 300010401211448,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211448",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211448",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "Bachelor's Degree ",
+          "LookupCode": 300010401211449,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211449",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211449",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "Some Post-Graduate School ",
+          "LookupCode": 300010401211450,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211450",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211450",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "Master's Degree ",
+          "LookupCode": 300010401211451,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211451",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211451",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "PhD ",
+          "LookupCode": 300010401211452,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211452",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers/300010401211452",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        }
+      ],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770395/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000124156786,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "Are you the subject of a pending action or proceeding involving fraud or abuse in Medicare, Medicaid or other federal healthcare programs?",
+      "UIDisplayType": "SingleChoiceList",
+      "ConditionQuestionId": null,
+      "ConditionQstnVersionNumber": null,
+      "ConditionAnswerId": null,
+      "ConditionDisplay": null,
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [
+        {
+          "Meaning": "Yes",
+          "LookupCode": 300010401211376,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770399/child/answers/300010401211376",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770399/child/answers/300010401211376",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770399",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "No",
+          "LookupCode": 300010401211377,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770399/child/answers/300010401211377",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770399/child/answers/300010401211377",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770399",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        }
+      ],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770399",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770399",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770399/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000150504235,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "If yes, please provide details.",
+      "UIDisplayType": "TextBox",
+      "ConditionQuestionId": 300000124156786,
+      "ConditionQstnVersionNumber": 2,
+      "ConditionAnswerId": 300010401211376,
+      "ConditionDisplay": "Y",
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770391",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770391",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770391/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000124206204,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "Are you currently on the federal government’s exclusion list for any reason, including having defaulted on a Health Education Assistance Loan (HEAL)?",
+      "UIDisplayType": "SingleChoiceList",
+      "ConditionQuestionId": null,
+      "ConditionQstnVersionNumber": null,
+      "ConditionAnswerId": null,
+      "ConditionDisplay": null,
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [
+        {
+          "Meaning": "Yes",
+          "LookupCode": 300010401211308,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770388/child/answers/300010401211308",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770388/child/answers/300010401211308",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770388",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "No",
+          "LookupCode": 300010401211309,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770388/child/answers/300010401211309",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770388/child/answers/300010401211309",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770388",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        }
+      ],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770388",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770388",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770388/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000150504202,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "If yes, please provide details.",
+      "UIDisplayType": "TextBox",
+      "ConditionQuestionId": 300000124206204,
+      "ConditionQstnVersionNumber": 2,
+      "ConditionAnswerId": 300010401211308,
+      "ConditionDisplay": "Y",
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770394",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770394",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770394/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000124206302,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "Is your license (clinical, driver's etc.) currently, or has it ever been, the subject of investigation by licensing authorities, and/or surrendered, restricted, deemed inactive, suspended or revoked?",
+      "UIDisplayType": "SingleChoiceList",
+      "ConditionQuestionId": null,
+      "ConditionQstnVersionNumber": null,
+      "ConditionAnswerId": null,
+      "ConditionDisplay": null,
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [
+        {
+          "Meaning": "Yes",
+          "LookupCode": 300010401211240,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770389/child/answers/300010401211240",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770389/child/answers/300010401211240",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770389",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "No",
+          "LookupCode": 300010401211241,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770389/child/answers/300010401211241",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770389/child/answers/300010401211241",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770389",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        }
+      ],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770389",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770389",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770389/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000150525395,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "If yes, please provide details.",
+      "UIDisplayType": "TextBox",
+      "ConditionQuestionId": 300000124206302,
+      "ConditionQstnVersionNumber": 2,
+      "ConditionAnswerId": 300010401211240,
+      "ConditionDisplay": "Y",
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770386",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770386",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770386/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000124156770,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "Will you now or in the future require visa sponsorship for employment at Lakeview Health (e.g., H1B, O1, TN, J1)?   \nNOTE: If you are currently sponsored by another employer for your work authorization, you may require sponsorship by/through Lakeview Health when changing employers or transferring to a new role within Lakeview Health.",
+      "UIDisplayType": "SingleChoiceList",
+      "ConditionQuestionId": null,
+      "ConditionQstnVersionNumber": null,
+      "ConditionAnswerId": null,
+      "ConditionDisplay": null,
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [
+        {
+          "Meaning": "Yes",
+          "LookupCode": 300010401211077,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770387/child/answers/300010401211077",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770387/child/answers/300010401211077",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770387",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "No",
+          "LookupCode": 300010401211078,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770387/child/answers/300010401211078",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770387/child/answers/300010401211078",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770387",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        }
+      ],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770387",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770387",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770387/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000156197190,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "If yes, please provide details.",
+      "UIDisplayType": "TextBox",
+      "ConditionQuestionId": 300000124156770,
+      "ConditionQstnVersionNumber": 3,
+      "ConditionAnswerId": 300010401211077,
+      "ConditionDisplay": "Y",
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770380",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770380",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770380/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000124157065,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "Do you currently have any friends or relatives employed, volunteering, or on the Board of Trustees at any Lakeview Health location?",
+      "UIDisplayType": "SingleChoiceList",
+      "ConditionQuestionId": null,
+      "ConditionQstnVersionNumber": null,
+      "ConditionAnswerId": null,
+      "ConditionDisplay": null,
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [
+        {
+          "Meaning": "Yes",
+          "LookupCode": 300010401211008,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770381/child/answers/300010401211008",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770381/child/answers/300010401211008",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770381",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "No",
+          "LookupCode": 300010401211009,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770381/child/answers/300010401211009",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770381/child/answers/300010401211009",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770381",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        }
+      ],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770381",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770381",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770381/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000150504267,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "If yes, please provide details.",
+      "UIDisplayType": "TextBox",
+      "ConditionQuestionId": 300000124157065,
+      "ConditionQstnVersionNumber": 4,
+      "ConditionAnswerId": 300010401211008,
+      "ConditionDisplay": "Y",
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770392",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770392",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770392/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000124156805,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "Have you ever been sanctioned as a result of alleged fraud and abuse Medicare or Medicaid fraud or abuse or other federal or state healthcare programs?",
+      "UIDisplayType": "SingleChoiceList",
+      "ConditionQuestionId": null,
+      "ConditionQstnVersionNumber": null,
+      "ConditionAnswerId": null,
+      "ConditionDisplay": null,
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [
+        {
+          "Meaning": "Yes",
+          "LookupCode": 300010401210875,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770383/child/answers/300010401210875",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770383/child/answers/300010401210875",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770383",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "No",
+          "LookupCode": 300010401210876,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770383/child/answers/300010401210876",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770383/child/answers/300010401210876",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770383",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        }
+      ],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770383",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770383",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770383/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000150504299,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "If yes, please provide details.",
+      "UIDisplayType": "TextBox",
+      "ConditionQuestionId": 300000124156805,
+      "ConditionQstnVersionNumber": 4,
+      "ConditionAnswerId": 300010401210875,
+      "ConditionDisplay": "Y",
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770393",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770393",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770393/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "RequisitionNumber": "191008",
+      "EventNumber": null,
+      "QuestionnaireId": 300012961770377,
+      "QstnrVersionNumber": 1,
+      "RequiredFlag": true,
+      "AttributeName": 300000124206388,
+      "MinimumLength": null,
+      "MaximumLength": null,
+      "MinimumDate": null,
+      "MaximumDate": null,
+      "MinimumSelections": null,
+      "MaximumSelections": null,
+      "Prompt": "If hired and under 18, can you furnish a work permit?",
+      "UIDisplayType": "SingleChoiceList",
+      "ConditionQuestionId": null,
+      "ConditionQstnVersionNumber": null,
+      "ConditionAnswerId": null,
+      "ConditionDisplay": null,
+      "Type": "String",
+      "InstructionsText": null,
+      "answers": [
+        {
+          "Meaning": "Yes",
+          "LookupCode": 300000137144991,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770396/child/answers/300000137144991",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770396/child/answers/300000137144991",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770396",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "No",
+          "LookupCode": 300000137144992,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770396/child/answers/300000137144992",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770396/child/answers/300000137144992",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770396",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        },
+        {
+          "Meaning": "N/A",
+          "LookupCode": 300000137144993,
+          "links": [
+            {
+              "rel": "self",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770396/child/answers/300000137144993",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "canonical",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770396/child/answers/300000137144993",
+              "name": "answers",
+              "kind": "item"
+            },
+            {
+              "rel": "parent",
+              "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770396",
+              "name": "recruitingCEQuestions",
+              "kind": "item"
+            }
+          ]
+        }
+      ],
+      "links": [
+        {
+          "rel": "self",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770396",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770396",
+          "name": "recruitingCEQuestions",
+          "kind": "item"
+        },
+        {
+          "rel": "child",
+          "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions/300012961770396/child/answers",
+          "name": "answers",
+          "kind": "collection"
+        }
+      ]
+    }
+  ],
+  "count": 21,
+  "hasMore": false,
+  "limit": 500,
+  "offset": 0,
+  "links": [
+    {
+      "rel": "self",
+      "href": "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEQuestions",
+      "name": "recruitingCEQuestions",
+      "kind": "collection"
+    }
+  ]
+}
