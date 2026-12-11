@@ -473,6 +473,7 @@ export function makeFormField(overrides: Partial<FormField> = {}): FormField {
     max_length: null,
     menu_before: [],
     rememberable: false,
+    remember_by_default: false,
     savable_to_records: false,
     ...overrides,
   };

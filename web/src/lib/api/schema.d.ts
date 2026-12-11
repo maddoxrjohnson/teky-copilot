@@ -3971,6 +3971,8 @@ export interface components {
       menu_before: string[];
       /** Rememberable */
       rememberable: boolean;
+      /** Remember By Default */
+      remember_by_default: boolean;
       /** Savable To Records */
       savable_to_records: boolean;
     };

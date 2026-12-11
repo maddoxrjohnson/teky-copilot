@@ -172,7 +172,7 @@ async def test_an_answer_not_marked_to_remember_is_not_saved(
         ("#resume", "resume.pdf"),
         ("#languages", ["English", "Spanish"]),
         ("#before", "No"),
-        ("#draws", "I love Acme's rockets."),
+        ("#notice", "Whatever suits Acme"),
         ("#explain", "Ten years of it."),
         ("#heard", "A friend"),
     ],
@@ -204,10 +204,96 @@ async def test_some_answers_are_never_remembered(
     )
 
     assert resp.status_code == 422
-    assert resp.json()["code"] == "invalid_answer"
+    # A file is refused as an edit; the rest only for next time, which he can untick.
+    assert resp.json()["code"] == ("invalid_answer" if key == "#resume" else "not_rememberable")
     assert api_settings.profile_path.read_bytes() == before
     form = (await client.get(f"/api/applications/{app.id}/prepared")).json()
     assert form["answers"] == []
+
+
+BARRED = [
+    FormField(
+        key="#privacy",
+        label="I have read and agree to the Privacy Policy",
+        kind="checkbox",
+        options=["I agree"],
+    ),
+    FormField(
+        key="#sms",
+        label="Would you like to receive text message updates about your application?",
+        kind="radio",
+        options=YES_NO,
+    ),
+    FormField(
+        key="#employed",
+        label="Have you ever been employed by this organization before?",
+        kind="radio",
+        options=YES_NO,
+    ),
+    FormField(
+        key="#relatives",
+        label="Do you have any relatives employed at this company?",
+        kind="radio",
+        options=YES_NO,
+    ),
+    FormField(
+        key="#tools",
+        label="Which of these tools have you used at work?",
+        kind="checkbox",
+        options=["Excel", "Tableau", "Looker"],
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("#privacy", ["I agree"]),
+        ("#sms", "Yes"),
+        ("#employed", "Yes"),
+        ("#relatives", "Yes"),
+        ("#tools", ["Excel"]),
+    ],
+    ids=["lone_privacy_box", "sms", "employed_here", "relatives_here", "one_of_several_picks"],
+)
+async def test_answers_that_must_not_fill_another_form_are_neither_offered_nor_remembered(
+    client: httpx.AsyncClient,
+    db: AsyncSession,
+    api_settings: Settings,
+    key: str,
+    value: str | list[str],
+) -> None:
+    app = await prepared(db, BARRED)
+    before = api_settings.profile_path.read_bytes()
+
+    form = (await client.get(f"/api/applications/{app.id}/prepared")).json()
+    resp = await patch(client, app, {"field_key": key, "value": value, "remember": True})
+
+    assert not {f["key"]: f["rememberable"] for f in form["fields"]}[key]
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "not_rememberable"
+    assert api_settings.profile_path.read_bytes() == before
+
+
+async def test_the_tick_starts_unticked_where_a_mistake_costs_more_than_asking_again(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    authorized = FormField(
+        key="#authorized",
+        label="Are you legally authorized to work in the United States?",
+        kind="radio",
+        options=YES_NO,
+    )
+    app = await prepared(db, [*FIELDS, CONSENT, authorized])
+
+    resp = await client.get(f"/api/applications/{app.id}/prepared")
+
+    fields = {f["key"]: f for f in resp.json()["fields"]}
+    assert fields["#license"]["remember_by_default"]
+    assert fields["#notice"]["remember_by_default"]
+    for key in (CONSENT.key, "#authorized"):
+        assert fields[key]["rememberable"]
+        assert not fields[key]["remember_by_default"]
 
 
 async def test_the_prepared_form_says_which_answers_can_be_remembered(
@@ -218,7 +304,19 @@ async def test_the_prepared_form_says_which_answers_can_be_remembered(
     resp = await client.get(f"/api/applications/{app.id}/prepared")
 
     flags = {f["key"]: f["rememberable"] for f in resp.json()["fields"]}
-    assert [k for k, ok in flags.items() if ok] == ["#license", "#notice", "#draws", "#languages"]
+    # An essay is written for each job, and one pick of several would leave out the rest.
+    assert [k for k, ok in flags.items() if ok] == ["#license", "#notice"]
+
+
+@pytest.mark.parametrize("api_settings", [{"demo": True}], indirect=True)
+async def test_the_demo_offers_to_remember_no_answer(
+    client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    app = await prepared(db)
+
+    resp = await client.get(f"/api/applications/{app.id}/prepared")
+
+    assert not any(f["rememberable"] for f in resp.json()["fields"])
 
 
 async def test_the_demo_remembers_no_answer(api_settings: Settings) -> None:

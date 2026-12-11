@@ -15,7 +15,7 @@ from teky.db.base import Base
 from teky.domain.state import InvalidTransition
 from teky.preferences import PreferencesError, PreferencesMissing
 from teky.resume.importer import NotAPdf, PdfHasNoText, PdfTooLong, UploadTooLarge
-from teky.services.applying import AnswersLocked, InvalidAnswer
+from teky.services.applying import AnswersLocked, InvalidAnswer, NotRememberable
 from teky.services.applying.propagate import UnknownGroup
 from teky.services.copilot import NotQueued
 from teky.services.descriptions import DescriptionRefused, DescriptionTooShort, NeedsDescription
@@ -62,6 +62,7 @@ _DOMAIN_ERRORS: dict[type[Exception], tuple[int, str]] = {
     NotSubmitted: (status.HTTP_409_CONFLICT, "not_submitted"),
     PracticeApplication: (status.HTTP_409_CONFLICT, "practice_application"),
     InvalidAnswer: (status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_answer"),
+    NotRememberable: (status.HTTP_422_UNPROCESSABLE_CONTENT, "not_rememberable"),
     AnswersLocked: (status.HTTP_409_CONFLICT, "answers_locked"),
     UnknownGroup: (status.HTTP_404_NOT_FOUND, "not_found"),
     NotInGroup: (status.HTTP_404_NOT_FOUND, "not_found"),

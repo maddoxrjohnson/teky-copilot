@@ -12621,6 +12621,10 @@
             "type": "boolean",
             "title": "Rememberable"
           },
+          "remember_by_default": {
+            "type": "boolean",
+            "title": "Remember By Default"
+          },
           "savable_to_records": {
             "type": "boolean",
             "title": "Savable To Records"
@@ -12640,6 +12644,7 @@
           "max_length",
           "menu_before",
           "rememberable",
+          "remember_by_default",
           "savable_to_records"
         ],
         "title": "PreparedField"

@@ -60,6 +60,46 @@ def unrememberable(field: FormField, company: str | None) -> str | None:
     return next((why for refused, why in refusals if refused), None)
 
 
+# Where a wrong answer kept for every job costs more than being asked again.
+_WEIGHTY = (
+    "authorized",
+    "authorised",
+    "authorization",
+    "authorisation",
+    "eligible",
+    "eligibility",
+    "legally",
+    "sponsor",
+    "sponsorship",
+    "visa",
+    "citizen",
+    "citizenship",
+    "right to work",
+    "work permit",
+    "permanent resident",
+    "green card",
+    "immigration",
+    "h1b",
+    "h 1b",
+    "convicted",
+    "conviction",
+    "felony",
+    "criminal",
+    "background check",
+    "drug",
+    "clearance",
+    "non compete",
+    "noncompete",
+    "non solicitation",
+)
+
+
+def remember_by_default(field: FormField) -> bool:
+    """Whether review starts with the remember tick ticked. Not for a system field, whose first
+    answer is kept and a ticked edit would replace, nor where a mistake is costly."""
+    return system_field(field) is None and not has(norm(field.label), _WEIGHTY)
+
+
 def remember(
     bank: Sequence[BankAnswer], label: str, answer: str, kind: AnswerKind, company: str | None
 ) -> list[BankAnswer]:

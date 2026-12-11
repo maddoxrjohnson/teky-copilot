@@ -1,7 +1,12 @@
 import pytest
 
 from teky.apply.answers import bank_answer
-from teky.apply.answers.remember import remember, remember_field, unrememberable
+from teky.apply.answers.remember import (
+    remember,
+    remember_by_default,
+    remember_field,
+    unrememberable,
+)
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer
 
@@ -163,3 +168,22 @@ def test_remember_field_replaces_a_saved_answer_this_form_cannot_take() -> None:
         [old], path, CONSENT_LABEL, CONSENT_OPTIONS[0], replace=False, options=CONSENT_OPTIONS
     )
     assert [e.answer for e in kept] == ["Opt out of recording"]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Do you have the right to work in the UK?",
+        "Do you hold a valid work permit?",
+        "Are you a permanent resident or green card holder?",
+        "Will you require immigration support now or in the future?",
+        "Will you need an H-1B now or in the future?",
+        "Will you need H1B transfer?",
+    ],
+)
+def test_work_rights_wordings_start_with_the_tick_off(label: str) -> None:
+    assert not remember_by_default(field(label))
+
+
+def test_an_everyday_question_starts_with_the_tick_on() -> None:
+    assert remember_by_default(field("What is your notice period at your current job?"))

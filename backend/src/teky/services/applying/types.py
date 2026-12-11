@@ -115,6 +115,10 @@ class InvalidAnswer(ValueError):
     pass
 
 
+class NotRememberable(InvalidAnswer):
+    """The edit is fine; only saving it for every job is refused, so he can untick and save."""
+
+
 class AnswersLocked(Exception):
     pass
 

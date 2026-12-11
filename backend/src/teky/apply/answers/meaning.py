@@ -362,6 +362,18 @@ def reuse_barred(field: FormField, company: str | None, profile: Profile) -> str
     )
 
 
+def remember_barred(field: FormField, company: str | None, profile: Profile) -> str | None:
+    """Why an answer to this field mustn't be saved for every job, or None when it may. A saved
+    wording is filled before the texting, consent and terms rules, so whatever bars reuse by
+    meaning bars it here too. A system field keeps its own saved answer instead."""
+    if system_field(field) is not None:
+        return None
+    real_options = [o for o in field.options if norm(o) not in PLACEHOLDERS]
+    if field.kind == "checkbox" and len(real_options) > 1:
+        return "several can be picked, and one saved pick would leave out the rest"
+    return reuse_barred(field, company, profile)
+
+
 def reuse_allowed(field: FormField, company: str | None, profile: Profile) -> bool:
     """Whether this field may take a saved answer to a question that only means the same: its
     whole label fits a family and nothing bars it. The caller must also check reusable()."""

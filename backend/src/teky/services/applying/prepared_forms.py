@@ -9,8 +9,9 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teky.apply.answers.meaning import remember_barred
 from teky.apply.answers.questionnaire import names_company
-from teky.apply.answers.remember import remember, remember_field, unrememberable
+from teky.apply.answers.remember import remember, remember_field
 from teky.apply.answers.system_fields import system_field
 from teky.apply.entries import (
     School,
@@ -21,7 +22,7 @@ from teky.apply.entries import (
     start_on_record,
 )
 from teky.apply.form import FormField
-from teky.apply.profile import ProfileError, Schema, load_profile
+from teky.apply.profile import Profile, ProfileError, Schema, load_profile
 from teky.apply.sheet import (
     Answer,
     AnswerSheet,
@@ -43,6 +44,7 @@ from teky.services.applying.types import (
     AnswersLocked,
     Blocker,
     InvalidAnswer,
+    NotRememberable,
     StartSave,
 )
 from teky.services.events import record_event
@@ -125,14 +127,25 @@ async def company_name(session: AsyncSession, application_id: uuid.UUID) -> str:
     ).scalar_one()
 
 
-def _rememberable(field: FormField, value: str | list[str], company: str) -> str:
-    if (why := unrememberable(field, company)) is not None:
-        raise InvalidAnswer(f"{field.label}: can't be saved for next time, as {why}")
+def _profile_for_remember(path: Path) -> Profile:
+    try:
+        return load_profile(path)
+    except ProfileError as exc:
+        raise InvalidAnswer(f"answers can't be saved for next time: {exc}") from exc
+
+
+def _rememberable(
+    field: FormField, value: str | list[str], company: str, profile: Profile | None
+) -> str:
+    if profile is None:
+        raise NotRememberable("answers can't be saved for next time here")
+    if (why := remember_barred(field, company, profile)) is not None:
+        raise NotRememberable(f"{field.label}: can't be saved for next time, as {why}")
     picked = [value] if isinstance(value, str) else value
     if len(picked) != 1 or not picked[0].strip():
-        raise InvalidAnswer(f"{field.label}: only a single answer can be saved for next time")
+        raise NotRememberable(f"{field.label}: only a single answer can be saved for next time")
     if names_company(picked[0], company):
-        raise InvalidAnswer(
+        raise NotRememberable(
             f"{field.label}: the answer names {company}, so it can't be used for other jobs"
         )
     return picked[0].strip()
@@ -366,10 +379,12 @@ async def edit_answers(
     unanswered = {u.field_key: u for u in sheet.unanswered}
     remembered: list[tuple[FormField, str, bool]] = []
     company = ""
+    profile: Profile | None = None
     if any(e.remember and e.value is not None for e in edits):
         if profile_path is None:
             raise InvalidAnswer("answers can't be saved for next time here")
         company = await company_name(session, app.id)
+        profile = await asyncio.to_thread(_profile_for_remember, profile_path)
     for edit in edits:
         field = fields.get(edit.field_key)
         if field is None:
@@ -384,7 +399,7 @@ async def edit_answers(
         if edit.save_to_records:
             _school_starting(field)
         if edit.remember:
-            remembered.append((field, _rememberable(field, value, company), True))
+            remembered.append((field, _rememberable(field, value, company, profile), True))
         elif system_field(field) is not None and profile_path and isinstance(value, str):
             # The first answer to a system field is kept without the tick; later ones aren't.
             remembered.append((field, value, False))

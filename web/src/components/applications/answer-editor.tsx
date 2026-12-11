@@ -74,6 +74,7 @@ export function AnswerEditor({
   labelId,
   applicationId,
   offerRemember,
+  rememberByDefault,
   offerRecords,
   onDone,
   onCancel,
@@ -84,13 +85,15 @@ export function AnswerEditor({
   applicationId: string;
   /** Whether to offer saving the answer for every form asking this exact question. */
   offerRemember: boolean;
+  /** Whether that offer starts ticked. */
+  rememberByDefault: boolean;
   /** Whether to offer saving it to his records instead: a school's start date they lack. */
   offerRecords: boolean;
   onDone: () => void;
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => initialDraft(field, answer));
-  const [remember, setRemember] = useState(false);
+  const [remember, setRemember] = useState(offerRemember && rememberByDefault);
   // A tick he gave before stays until the start is saved, so editing the answer keeps it.
   const [toRecords, setToRecords] = useState(answer?.to_records ?? false);
   const [error, setError] = useState<string | null>(null);
@@ -123,6 +126,12 @@ export function AnswerEditor({
       if (note) toast.info(note);
       onDone();
     } catch (failure) {
+      if (failure instanceof ApiError && failure.code === "not_rememberable") {
+        // Only keeping it for every job was refused; the answer itself can still be saved.
+        setRemember(false);
+        setError(`${failure.message} Save again to keep it for this job only.`);
+        return;
+      }
       setError(
         failure instanceof ApiError && failure.code === "answers_locked"
           ? "This application is past review; its answers can’t change now."

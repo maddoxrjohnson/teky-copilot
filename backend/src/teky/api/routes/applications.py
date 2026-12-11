@@ -33,7 +33,8 @@ from teky.api.schemas.applications import (
 from teky.api.schemas.common import Page
 from teky.apply import windows_chrome
 from teky.apply.adapters.base import FieldFill
-from teky.apply.answers.remember import unrememberable
+from teky.apply.answers.meaning import remember_barred
+from teky.apply.answers.remember import remember_by_default
 from teky.apply.profile import ProfileError, ProfileMissing, load_profile
 from teky.config import Settings
 from teky.db.models import Application, Job, PreparedForm, ResumeVersion, in_flight
@@ -321,9 +322,7 @@ async def get_prepared_form(
     session: SessionDep, settings: SettingsDep, application_id: uuid.UUID
 ) -> PreparedFormOut:
     form = await _prepared(session, application_id)
-    return _prepared_out(
-        form, await company_name(session, application_id), await _savable(settings, form)
-    )
+    return _prepared_out(form, *await _offers(session, settings, form))
 
 
 @router.patch("/{application_id}/answers")
@@ -347,9 +346,7 @@ async def patch_answers(
         cleared_letters=cleared,
         saved_starts=starts,
     )
-    out = _prepared_out(
-        form, await company_name(session, application_id), await _savable(settings, form)
-    )
+    out = _prepared_out(form, *await _offers(session, settings, form))
     out.propagated = await _propagate(session, settings, app, body.answers)
     out.to_records = starts
     if cleared:
@@ -410,19 +407,32 @@ async def _prepared(session: AsyncSession, application_id: uuid.UUID) -> Prepare
     return form
 
 
-async def _savable(settings: Settings, form: PreparedForm) -> set[str]:
+async def _offers(
+    session: AsyncSession, settings: Settings, form: PreparedForm
+) -> tuple[set[str], set[str]]:
+    """Keys of the fields review may offer to remember for every job, and to save to his records.
+    The demo saves neither."""
     if settings.demo:
-        return set()
-    return await asyncio.to_thread(
+        return set(), set()
+    fields = form_fields(form)
+    company = await company_name(session, form.application_id)
+    try:
+        profile = await asyncio.to_thread(load_profile, settings.profile_path)
+    except ProfileError:
+        remembering = set()
+    else:
+        remembering = {f.key for f in fields if remember_barred(f, company, profile) is None}
+    savable = await asyncio.to_thread(
         savable_starts,
-        form_fields(form),
+        fields,
         form_sheet(form).answers,
         settings.profile_path,
         settings.resume_path,
     )
+    return remembering, savable
 
 
-def _prepared_out(form: PreparedForm, company: str, savable: set[str]) -> PreparedFormOut:
+def _prepared_out(form: PreparedForm, remembering: set[str], savable: set[str]) -> PreparedFormOut:
     fields = form_fields(form)
     sheet = form_sheet(form)
     return PreparedFormOut(
@@ -434,7 +444,8 @@ def _prepared_out(form: PreparedForm, company: str, savable: set[str]) -> Prepar
         fields=[
             PreparedField(
                 **f.model_dump(),
-                rememberable=unrememberable(f, company) is None,
+                rememberable=f.key in remembering,
+                remember_by_default=remember_by_default(f),
                 savable_to_records=f.key in savable,
             )
             for f in fields

@@ -108,6 +108,8 @@ class PrepareQueued(BaseModel):
 class PreparedField(FormField):
     # Whether review may offer to save his answer for every job asking this exact question.
     rememberable: bool
+    # Whether that offer starts ticked: not where a wrong answer kept would cost more than asking.
+    remember_by_default: bool
     # Whether review may offer to save his answer to his records: a school's start they lack.
     savable_to_records: bool
 

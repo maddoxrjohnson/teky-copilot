@@ -360,6 +360,8 @@ function AnswerRow({
               // A remembered answer can be wrong, and saving another replaces it.
               (!answer || answer.confidence < minConfidence || answer.source === "answer_bank")
             }
+            // Correcting a remembered answer ticked would replace it on every other form too.
+            rememberByDefault={field.remember_by_default && answer?.source !== "answer_bank"}
             offerRecords={field.savable_to_records}
             onDone={() => setEditing(false)}
             onCancel={() => setEditing(false)}
