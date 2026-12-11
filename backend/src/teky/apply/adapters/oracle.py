@@ -3,19 +3,21 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import ClassVar
+from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Page, Response
+from playwright.async_api import Locator, Page, Response
 
-from teky.apply.adapters.base import EmailCheck, FillError, FillReport, host
-from teky.apply.adapters.generic import GenericAdapter
+from teky.apply.adapters.base import EmailCheck, FieldFill, FillError, FillReport, host
+from teky.apply.adapters.choices import first_choice
+from teky.apply.adapters.generic import GenericAdapter, check_only_among, check_sole_row
 from teky.apply.adapters.waiting import appears, moved_on, until
+from teky.apply.answers import US_STATES
 from teky.apply.browser import untraced
 from teky.apply.escalation import read_signals
-from teky.apply.form import FormField, clean
-from teky.apply.sheet import Answer, Documents
+from teky.apply.form import FormField, clean, extract_fields
+from teky.apply.sheet import Answer, Documents, FileRef, norm
 
 ORACLE_EMAIL_GATE = (
     "Oracle asks for your email and terms consent before the form; "
@@ -77,9 +79,83 @@ _UNFINISHED_JS = """(esign) => {
 }"""
 
 
+# Oracle's own select: a box that filters a grid of rows drawn only while it's open.
+_CX_SELECT = "input.cx-select-input[role=combobox]"
+_ROWS = "[role=row] .cx-select__list-item--content"
+_PHONE = "input[type=tel].phone-row__input"
+_TYPING_MS = 100
+# Never his to fill here: the resume import (Indeed, LinkedIn, a file that rewrites the form),
+# the email locked to the one typed on the email page, and the SMS opt-in.
+_NOT_FILLED = (
+    ".apply-flow-block--profile-import, .communication-channel__email-control[readonly], "
+    "[id^=af-checkbox-phonePreferredFlag]"
+)
+_CONTROL_JS = """(el, [cx, phone]) => el.matches(phone) ? "phone"
+  : el.matches(cx) ? (el.name || "cx") : null"""
+# The address boxes Oracle fills from the line-1 suggestion, in the order they're checked.
+_ZIP, _CITY, _STATE, _COUNTY = "postalCode", "city", "region2", "region1"
+_ADDRESS = ("addressLine1", "country", _ZIP, _CITY, _STATE, _COUNTY)
+_DIAL_CODE = "phoneNumber"
+_US = {norm(n) for n in ("United States", "United States of America", "USA", "US")}
+_GONE = "the box isn't on the page any more"
+ORACLE_OWN_COUNTY = "Oracle filled County itself from the ZIP; pick your county"
+# A box that should be there answers at once; never Playwright's 30 s.
+_LOOK_MS = 2000
+# A list or the address boxes count as settled once unchanged this long.
+_STEADY_S = 0.5
+_ROWS_JS = """(grids, rows) => grids.length ? {
+  busy: grids[0].getAttribute("aria-busy") === "true",
+  rows: [...grids[0].querySelectorAll(rows)].map((r) => r.textContent),
+} : null"""
+
+
 def _section(url: str) -> str | None:
     match = _SECTION.search(urlsplit(url).path)
     return match.group(1) if match else None
+
+
+def _is(text: str, names: Sequence[str]) -> bool:
+    return bool(norm(text)) and norm(text) in {norm(n) for n in names}
+
+
+def _carries(row: str, street: str, zip_code: str, cities: list[str], states: list[str]) -> bool:
+    """Whether a suggestion row ("1 Example St, SPRINGFIELD, VIRGINIA, 00000") is his
+    street with his ZIP, city and state."""
+    parts = [norm(p) for p in row.split(",")]
+    return (
+        parts[0] == norm(street.split(",", maxsplit=1)[0])
+        and norm(zip_code) in parts
+        and any(norm(c) in parts for c in cities)
+        and any(norm(s) in parts for s in states)
+    )
+
+
+def _failed(field: FormField, expected: str, error: str, actual: str | None = None) -> FieldFill:
+    return FieldFill(
+        field_key=field.key,
+        label=field.label,
+        kind=field.kind,
+        expected=expected,
+        actual=actual,
+        error=error,
+    )
+
+
+def _shown(answer: Answer) -> str:
+    value = answer.value
+    if isinstance(value, FileRef):
+        return value.path.name
+    return value if isinstance(value, str) else ", ".join(value)
+
+
+@dataclass
+class _Own:
+    """A box Oracle's own scripts draw, filled here and read back once all are done."""
+
+    field: FormField
+    expected: str
+    accepts: Callable[[str], bool]
+    error: str | None = None
 
 
 @dataclass
@@ -224,13 +300,16 @@ class OracleAdapter(GenericAdapter):
     async def fields(self, page: Page) -> list[FormField]:
         if await self._gate_shown(page):
             return []
-        return [f for f in await super().fields(page) if not await self._in_esign(page, f)]
+        # Oracle's lists are grids of rows the generic probe can't read, so it only spent
+        # seconds on each; and an address list's rows depend on the boxes above it.
+        fields = await extract_fields(page, probe=False)
+        return [f for f in fields if not await self._left_alone(page, f)]
 
-    async def _in_esign(self, page: Page, field: FormField) -> bool:
+    async def _left_alone(self, page: Page, field: FormField) -> bool:
         with contextlib.suppress(PlaywrightError):
             return bool(
                 await page.locator(field.key).first.evaluate(
-                    "(el, esign) => !!el.closest(esign)", _ESIGN
+                    "(el, skip) => !!el.closest(skip)", f"{_ESIGN}, {_NOT_FILLED}"
                 )
             )
         return False
@@ -244,9 +323,297 @@ class OracleAdapter(GenericAdapter):
         fields: Sequence[FormField] | None = None,
         exact: bool = False,
     ) -> FillReport:
-        report = await super().fill(page, answers, files, fields=fields, exact=exact)
+        if fields is None:
+            fields = await self.fields(page)
+        by_key = {f.key: f for f in fields}
+        own: dict[str, tuple[FormField, Answer]] = {}
+        rest: list[Answer] = []
+        gone: list[FieldFill] = []
+        for answer in answers:
+            field = by_key.get(answer.field_key)
+            role = await self._role(page, field) if field else None
+            if field is None or role is None or (role == "phone" and role in own):
+                rest.append(answer)
+            elif role == _GONE:
+                gone.append(_failed(field, _shown(answer), _GONE))
+            elif role in (*_ADDRESS, _DIAL_CODE, "phone") and role not in own:
+                own[role] = (field, answer)
+            else:
+                own[field.key] = (field, answer)
+        answered = {a.field_key for a in answers}
+        counties = [
+            f
+            for f in fields
+            if f.key not in answered
+            and f.kind == "combobox"
+            and await self._role(page, f) == _COUNTY
+        ]
+        report = await super().fill(page, rest, files, fields=fields, exact=exact)
+        filled = await self._fill_own(page, own, exact=exact)
         self._filled = True
-        return report
+        return FillReport(
+            fields=report.fields + filled + gone + await self._own_county(page, counties)
+        )
+
+    async def _own_county(self, page: Page, counties: list[FormField]) -> list[FieldFill]:
+        """A County he has no answer for that Oracle filled from the ZIP (with the first of
+        its counties) fails the fill, so it stops for him even where County isn't required:
+        the fields a prepare decides on were read before Oracle filled it."""
+        found = []
+        for county in counties:
+            with contextlib.suppress(PlaywrightError):
+                shown = await page.locator(county.key).first.input_value(timeout=_LOOK_MS)
+                if shown.strip():
+                    found.append(_failed(county, "", ORACLE_OWN_COUNTY, shown))
+        return found
+
+    async def _role(self, page: Page, field: FormField) -> str | None:
+        """The phone box, a cx-select's name, or None for a box the generic fill takes."""
+        try:
+            role: str | None = await page.locator(field.key).first.evaluate(
+                _CONTROL_JS, [_CX_SELECT, _PHONE], timeout=_LOOK_MS
+            )
+        except PlaywrightError:
+            return _GONE
+        return role
+
+    async def _fill_own(
+        self, page: Page, own: dict[str, tuple[FormField, Answer]], *, exact: bool
+    ) -> list[FieldFill]:
+        done: list[_Own] = []
+
+        async def attempt(role: str, fill: Callable[[FormField, Answer], Awaitable[_Own]]) -> None:
+            if role not in own:
+                return
+            field, answer = own.pop(role)
+            try:
+                done.append(await fill(field, answer))
+            except (FillError, PlaywrightError) as exc:
+                done.append(_Own(field, _shown(answer), lambda _: False, str(exc).splitlines()[0]))
+            await self.pace()
+
+        state = own[_STATE][0].key if _STATE in own else None
+
+        def names(answer: Answer) -> list[str]:
+            if isinstance(answer.value, FileRef):
+                raise FillError("an Oracle list can't take a document")
+            value = first_choice(answer.value)
+            # Oracle's suggestions spell the state out ("VIRGINIA"); its State box may not.
+            spelled = US_STATES.get(value.strip().upper()) if answer.field_key == state else None
+            aliases = [] if exact else answer.aliases
+            return [value, *([spelled] if spelled else []), *aliases]
+
+        async def pick(field: FormField, answer: Answer, *, typing: bool = True) -> _Own:
+            wanted = names(answer)
+            if answer.only_among or answer.sole_row:
+                rows = await self._cx_rows(page, field)
+                if answer.sole_row:
+                    wanted = [check_sole_row(rows, answer.only_among)]
+                else:
+                    check_only_among(rows, answer.only_among)
+            taken = await self._cx_pick(page, field, wanted, typing=typing)
+            return _Own(field, taken, lambda shown: _is(shown, wanted))
+
+        async def county(field: FormField, answer: Answer) -> _Own:
+            # Typing over County clears it, and Oracle then empties the ZIP and City.
+            return await pick(field, answer, typing=False)
+
+        async def dial_code(field: FormField, answer: Answer) -> _Own:
+            wanted = names(answer)
+            shown = await page.locator(field.key).first.input_value()
+            if shown.strip() == "+1" and any(norm(n) in _US for n in wanted):
+                return _Own(field, shown, lambda now: now.strip() == "+1")
+            return await pick(field, answer)
+
+        async def phone(field: FormField, answer: Answer) -> _Own:
+            return await self._type_phone(page, field, names(answer)[0])
+
+        async def line_one(field: FormField, answer: Answer) -> _Own:
+            street = names(answer)[0]
+            await self._address_line(page, field, street, own, names)
+            return _Own(field, street, lambda shown: _is(shown, [street]))
+
+        address = any(role in own for role in _ADDRESS)
+        await attempt(_DIAL_CODE, dial_code)
+        await attempt("phone", phone)
+        await attempt("country", pick)
+        await attempt("addressLine1", line_one)
+        # What the suggestion didn't set right is picked box by box, once Oracle's lookups
+        # for it are done. County comes last, as a ZIP picked after it would put back Oracle's
+        # first county for that ZIP.
+        await attempt(_ZIP, pick)
+        if address:
+            await self._address_settled(page)
+        for role in (_CITY, _STATE, *[r for r in own if r != _COUNTY]):
+            await attempt(role, pick)
+        if address:
+            await self._address_settled(page)
+        await attempt(_COUNTY, county)
+
+        return [await self._read_own(page, item) for item in done]
+
+    async def _read_own(self, page: Page, item: _Own) -> FieldFill:
+        try:
+            actual: str | None = await page.locator(item.field.key).first.input_value(
+                timeout=_LOOK_MS
+            )
+        except PlaywrightError:
+            actual = None
+        error = item.error
+        if error is None and actual is None:
+            error = _GONE
+        elif error is None and not item.accepts(actual or ""):
+            error = f"shows {actual!r}"
+        return FieldFill(
+            field_key=item.field.key,
+            label=item.field.label,
+            kind=item.field.kind,
+            expected=item.expected,
+            actual=actual,
+            ok=error is None,
+            error=error,
+        )
+
+    async def _address_settled(self, page: Page) -> None:
+        """Waits for Oracle's address lookups to finish: the ZIP comes at once, City, State and
+        County from later lookups that would overwrite a pick made before them."""
+        boxes = page.locator(", ".join(f"input[name={n}]" for n in (_ZIP, _CITY, _STATE, _COUNTY)))
+        before: list[str] | None = None
+        steady = 0.0
+        async for _ in until(self.settle_ms / 1000, every=0.1):
+            with contextlib.suppress(PlaywrightError):
+                now = await boxes.evaluate_all("(els) => els.map((el) => el.value)")
+                steady = steady + 0.1 if now == before else 0.0
+                before = now
+                if all(v.strip() for v in now) and steady >= _STEADY_S:
+                    return
+
+    async def _type_phone(self, page: Page, field: FormField, number: str) -> _Own:
+        digits = re.sub(r"\D", "", number)
+        if len(digits) == 11 and digits.startswith("1"):
+            # The country code has its own box.
+            digits = digits[1:]
+        box = page.locator(field.key).first
+        if re.sub(r"\D", "", await box.input_value()) != digits:
+            await box.click()
+            await box.select_text()
+            await box.press_sequentially(digits, delay=_TYPING_MS)
+        return _Own(field, digits, lambda shown: re.sub(r"\D", "", shown) == digits)
+
+    async def _address_line(
+        self,
+        page: Page,
+        field: FormField,
+        street: str,
+        own: dict[str, tuple[FormField, Answer]],
+        names: Callable[[Answer], list[str]],
+    ) -> None:
+        """Types line 1 and picks Oracle's suggestion that is his street with his ZIP, city
+        and state, which fills those boxes (and a county) for him. Without one, the typed line
+        stays and the boxes are picked one by one."""
+        box = page.locator(field.key).first
+        if _is(await box.input_value(), [street]):
+            return
+        await box.click()
+        await box.select_text()
+        await box.press_sequentially(street, delay=_TYPING_MS)
+        place = {role: names(own[role][1]) for role in (_ZIP, _CITY, _STATE) if role in own}
+        if len(place) < 3:
+            await box.press("Escape")
+            return
+        zip_code = place[_ZIP][0]
+        listbox = await self._listbox(page, box)
+        row = await self._find_row(
+            listbox, lambda text: _carries(text, street, zip_code, place[_CITY], place[_STATE])
+        )
+        if row is None:
+            await box.press("Escape")
+            return
+        await self.pace()
+        await self._click_row(listbox, row, field)
+
+    async def _listbox(self, page: Page, control: Locator) -> Locator:
+        grid = await control.get_attribute("aria-controls") or ""
+        return page.locator(f'[id="{grid}"]')
+
+    async def _cx_open(self, page: Page, control: Locator) -> Locator:
+        toggle = page.locator(f'[id="{await control.get_attribute("id")}-toggle-button"]')
+        await (toggle.first if await toggle.count() else control).click()
+        return await self._listbox(page, control)
+
+    async def _cx_rows(self, page: Page, field: FormField) -> list[str]:
+        """Every row the list offers unfiltered, for an answer that may only be one of them."""
+        control = page.locator(field.key).first
+        listbox = await self._cx_open(page, control)
+        rows = await self._settled_rows(listbox, self.settle_ms)
+        await control.press("Escape")
+        return rows
+
+    async def _cx_pick(
+        self, page: Page, field: FormField, names: list[str], *, typing: bool = True
+    ) -> str:
+        """Picks the row that is the answer word for word, typing it to filter a long list
+        where `typing` allows. A near row is never taken: without the answer, the list is
+        closed with Escape."""
+        control = page.locator(field.key).first
+        shown = await control.input_value(timeout=_LOOK_MS)
+        if _is(shown, names):
+            return shown
+        listbox = await self._cx_open(page, control)
+        # A long list may draw no rows until something is typed, so it isn't waited on long.
+        wait_ms = self.settle_ms if not typing else min(self.settle_ms, _LOOK_MS)
+        rows = await self._settled_rows(listbox, wait_ms)
+        row = next((r for r in rows if _is(r, names)), None)
+        if row is None and typing:
+            await control.select_text()
+            await control.press_sequentially(names[0], delay=_TYPING_MS)
+            row = await self._find_row(listbox, lambda text: _is(text, names))
+        if row is None:
+            await control.press("Escape")
+            raise FillError(f"{field.label}: Oracle's list has no {names[0]!r}")
+        await self.pace()
+        await self._click_row(listbox, row, field)
+        async for _ in until(self.settle_ms / 1000):
+            if _is(await control.input_value(timeout=_LOOK_MS), [row]):
+                return row
+        raise FillError(f"{field.label}: Oracle didn't take {row!r}")
+
+    async def _read_rows(self, listbox: Locator) -> tuple[bool, list[str]]:
+        seen: dict[str, Any] | None = await listbox.evaluate_all(_ROWS_JS, _ROWS)
+        if seen is None:
+            return True, []
+        return bool(seen["busy"]), [r for r in map(clean, seen["rows"]) if r]
+
+    async def _settled_rows(self, listbox: Locator, wait_ms: float) -> list[str]:
+        """The rows once the list has loaded and stopped changing, or what it shows when the
+        time is up."""
+        before: list[str] | None = None
+        steady = 0.0
+        async for _ in until(wait_ms / 1000, every=0.1):
+            with contextlib.suppress(PlaywrightError):
+                busy, rows = await self._read_rows(listbox)
+                steady = steady + 0.1 if rows == before else 0.0
+                before = rows
+                if rows and not busy and steady >= _STEADY_S:
+                    return rows
+        return before or []
+
+    async def _find_row(self, listbox: Locator, wanted: Callable[[str], bool]) -> str | None:
+        """The first row the list shows that is wanted, looking again while it fills."""
+        async for _ in until(self.settle_ms / 1000):
+            with contextlib.suppress(PlaywrightError):
+                _, rows = await self._read_rows(listbox)
+                if row := next((r for r in rows if wanted(r)), None):
+                    return row
+        return None
+
+    async def _click_row(self, listbox: Locator, row: str, field: FormField) -> None:
+        # Found again by its text right before the click: the list may have filtered again
+        # since, and the same place can hold another row.
+        _, rows = await self._read_rows(listbox)
+        if row not in rows:
+            raise FillError(f"{field.label}: Oracle's list no longer shows {row!r}")
+        await listbox.locator(_ROWS).nth(rows.index(row)).click()
 
     async def detect_blockers(self, page: Page) -> list[str]:
         if not await self._gate_shown(page):

@@ -1,4 +1,5 @@
 import json
+import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -8,7 +9,7 @@ import pytest
 from playwright.async_api import Page, Route
 
 from teky.apply.adapters import adapter_for
-from teky.apply.adapters.base import FillError, StepError
+from teky.apply.adapters.base import FillError, FillReport, StepError
 from teky.apply.adapters.oracle import (
     ORACLE_CAPTCHA,
     ORACLE_EMAIL_GATE,
@@ -18,6 +19,10 @@ from teky.apply.adapters.oracle import (
     ORACLE_TERMS,
     OracleAdapter,
 )
+from teky.apply.answers import map_answers
+from teky.apply.escalation import Reason, decide
+from teky.apply.form import FormField
+from teky.apply.profile import BankAnswer, Profile
 from teky.apply.sheet import AnswerSheet, Documents
 from teky.services.applying.filling import _open
 from teky.services.applying.refilling import _refill
@@ -494,3 +499,286 @@ async def test_arriving_on_the_last_step_reads_it_before_anything_stops(page: Pa
     assert await adapter.next_step(page) is True
 
     assert await adapter.detect_blockers(page) == []
+
+
+# Oracle's cx-select and address scripts, played offline on the captured step 1: the arrow
+# opens a grid of rows a moment later, typing filters it, a row sets the box, Escape closes it
+# (keeping anything typed). Line 1 suggests addresses as he types; picking one (or a ZIP) fills
+# the boxes below it the way Oracle's ZIP lookup does, the ZIP at once and the rest later,
+# taking the first county when the ZIP has several. Typing over County empties ZIP and City.
+CX_JS = """(cfg) => {
+  window.picked = [];
+  window.typed = [];
+  const box = (name) => document.querySelector(`input[name=${name}]`);
+  const opened = new Map();
+  const close = (input) => {
+    document.getElementById(input.id + '-mock')?.remove();
+    opened.delete(input);
+  };
+  const draw = (input, rows) => {
+    if (!opened.has(input)) opened.set(input, input.value);
+    let holder = document.getElementById(input.id + '-mock');
+    if (!holder) {
+      holder = document.createElement('div');
+      holder.id = input.id + '-mock';
+      input.closest('.cx-select-container').append(holder);
+    }
+    holder.innerHTML = `<div role="grid" id="${input.id}-listbox">` + rows.map((row) =>
+      `<div role="row"><div role="gridcell" class="cx-select__list-item">` +
+      `<span class="cx-select__list-item--content">${row}</span></div></div>`).join('') +
+      '</div>';
+  };
+  const fill = (values) => {
+    for (const [name, value] of Object.entries(values || {})) box(name).value = value;
+  };
+  const cascade = (values) => {
+    const {postalCode, ...later} = values || {};
+    if (postalCode !== undefined) box('postalCode').value = postalCode;
+    setTimeout(() => fill(later), 400);
+  };
+  const suggest = (input) => input.classList.contains('cx-select-input--auto-suggest');
+  box('country').value = 'United States';
+  box('phoneNumber').value = '+1';
+  document.addEventListener('click', (event) => {
+    const toggle = event.target.closest('button[id$=-toggle-button]');
+    if (toggle) {
+      const input = document.getElementById(toggle.id.replace(/-toggle-button$/, ''));
+      opened.set(input, input.value);
+      setTimeout(() => draw(input, cfg.options[input.name] || []), 200);
+      return;
+    }
+    const cell = event.target.closest('[role=gridcell]');
+    if (!cell) return;
+    const input = document.getElementById(cell.closest('[role=grid]').id.replace(/-listbox$/, ''));
+    const text = cell.textContent;
+    window.picked.push([input.name, text]);
+    if (suggest(input)) cascade(cfg.picks[text]);
+    else {
+      input.value = text;
+      if (input.name === 'postalCode') cascade(cfg.zips[text]);
+    }
+    close(input);
+  }, true);
+  document.addEventListener('input', (event) => {
+    const input = event.target;
+    if (input.matches('input[type=tel].phone-row__input')) {
+      const d = input.value.replace(/\\D/g, '');
+      if (d.length === 10) input.value = `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+      return;
+    }
+    if (!input.matches('.cx-select-input')) return;
+    const typed = input.value.toLowerCase();
+    if (!opened.has(input)) opened.set(input, input.value);
+    window.typed.push(input.name);
+    if (input.name === 'region1') fill({postalCode: '', city: ''});
+    if (suggest(input)) {
+      setTimeout(() => draw(input, typed ? cfg.suggestions : []), 300);
+    } else {
+      draw(input, (cfg.options[input.name] || []).filter((o) => o.toLowerCase().includes(typed)));
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    const input = event.target;
+    if (event.key !== 'Escape' || !opened.has(input)) return;
+    close(input);
+  });
+}"""
+COUNTIES = ["Example County", "Other County"]
+CASCADE = {"city": "Columbus", "region2": "OH", "region1": COUNTIES[0]}
+STEP_1_JS = {
+    "suggestions": ["1200 EXAMPLE AVE, COLUMBUS, OHIO", "1200 EXAMPLE AVE, COLUMBUS, OHIO, 43210"],
+    "picks": {"1200 EXAMPLE AVE, COLUMBUS, OHIO, 43210": {"postalCode": "43210", **CASCADE}},
+    "zips": {"43210": CASCADE, "43201": {**CASCADE, "region1": "Third County"}},
+    "options": {
+        "postalCode": ["43201", "43210"],
+        "city": ["Columbus", "Columbus Grove"],
+        "region2": ["OH", "OK"],
+        "region1": COUNTIES,
+        "country": ["United States", "United States Minor Outlying Islands"],
+    },
+}
+
+
+async def step_one(page: Page, **changes: Any) -> OracleAdapter:
+    first = f"{NW_JOB}/apply/section/1"
+    await serve_oracle(page, STEP_1, [])
+    adapter = oracle(email=EMAIL, settle_ms=1500)
+    await adapter.open(page, first)
+    await page.evaluate(CX_JS, STEP_1_JS | changes)
+    return adapter
+
+
+async def prepare(
+    adapter: OracleAdapter, page: Page, profile: Profile, tmp_path: Path
+) -> tuple[list[FormField], AnswerSheet, FillReport]:
+    fields = await adapter.fields(page)
+    sheet = await map_answers(fields, profile)
+    report = await adapter.fill(
+        page, sheet.answers, Documents(resume=tmp_path / "r.pdf"), fields=fields
+    )
+    return fields, sheet, report
+
+
+async def shown(page: Page, name: str) -> str:
+    return await page.locator(f"input[name={name}]").input_value()
+
+
+def with_county(profile: Profile, county: str) -> Profile:
+    return profile.model_copy(
+        update={"answer_bank": [BankAnswer(patterns=["County"], answer=county)]}
+    )
+
+
+@pytest.mark.browser
+async def test_step_one_fills_his_address_phone_and_saved_county(
+    page: Page, profile: Profile, tmp_path: Path
+) -> None:
+    adapter = await step_one(page)
+
+    fields, sheet, report = await prepare(
+        adapter, page, with_county(profile, "Other County"), tmp_path
+    )
+
+    assert report.ok, report.mismatches
+    county = next(f for f in fields if f.label == "County")
+    assert sheet.answer_for(county.key) is not None
+    assert await shown(page, "addressLine1") == profile.address.street
+    assert await shown(page, "postalCode") == "43210"
+    assert await shown(page, "city") == "Columbus"
+    assert await shown(page, "region2") == "OH"
+    # Oracle took the first county for his ZIP; his saved one is the second.
+    assert await shown(page, "region1") == "Other County"
+    assert await shown(page, "country") == "United States"
+    assert await shown(page, "phoneNumber") == "+1"
+    assert await page.locator("input[type=tel].phone-row__input").input_value() == "(555) 014-2290"
+    assert await page.evaluate("window.picked") == [
+        ["addressLine1", "1200 EXAMPLE AVE, COLUMBUS, OHIO, 43210"],
+        ["region1", "Other County"],
+    ]
+    assert await adapter.detect_blockers(page) == []
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("required", [True, False])
+async def test_without_a_saved_county_oracles_pick_is_not_his_answer(
+    page: Page, profile: Profile, tmp_path: Path, required: bool
+) -> None:
+    adapter = await step_one(page)
+    if not required:
+        await page.locator("input[name=region1]").evaluate(
+            """el => {
+              el.removeAttribute('aria-required');
+              const row = el.closest('.input-row');
+              row.querySelector('.cx-select__label--required').remove();
+              row.querySelector('label').classList.remove('input-row__label--required');
+            }"""
+        )
+
+    # Read before filling, the way a prepare hands them to decide.
+    fields, sheet, report = await prepare(adapter, page, profile, tmp_path)
+
+    county = next(f for f in fields if f.label == "County")
+    assert county.required is required
+    assert sheet.answer_for(county.key) is None
+    # Left as Oracle's lookup put it: clearing it would empty the ZIP and City too.
+    assert await shown(page, "region1") == COUNTIES[0]
+    assert ["region1", COUNTIES[0]] not in await page.evaluate("window.picked")
+    [flagged] = report.mismatches
+    assert flagged.field_key == county.key
+    assert "County" in (flagged.error or "")
+    verdict = decide(fields, sheet, min_confidence=0.5)
+    unanswered = [r.field_key for r in verdict.reasons if r.reason == Reason.REQUIRED_UNANSWERED]
+    assert unanswered == ([county.key] if required else [])
+
+
+@pytest.mark.browser
+async def test_line_one_oracle_rewrites_is_reported_against_address_line_1(
+    page: Page, profile: Profile, tmp_path: Path
+) -> None:
+    pick = STEP_1_JS["suggestions"][1]
+    rewritten = {"addressLine1": "1200 EXAMPLE AVE", "postalCode": "43210", **CASCADE}
+    adapter = await step_one(page, picks={pick: rewritten})
+
+    _, _, report = await prepare(adapter, page, with_county(profile, "Other County"), tmp_path)
+
+    [failed] = report.mismatches
+    assert failed.label == "Address Line 1"
+    assert failed.actual == "1200 EXAMPLE AVE"
+
+
+@pytest.mark.browser
+async def test_a_suggestion_with_another_zip_falls_back_to_picking_the_boxes(
+    page: Page, profile: Profile, tmp_path: Path
+) -> None:
+    adapter = await step_one(
+        page, suggestions=["1200 EXAMPLE AVE, COLUMBUS, OHIO, 43201"], picks={}
+    )
+
+    _, _, report = await prepare(adapter, page, with_county(profile, "Other County"), tmp_path)
+
+    assert report.ok, report.mismatches
+    picked = await page.evaluate("window.picked")
+    assert picked[0] == ["postalCode", "43210"]
+    assert ["addressLine1", "1200 EXAMPLE AVE, COLUMBUS, OHIO, 43201"] not in picked
+    assert await shown(page, "addressLine1") == profile.address.street
+    assert await shown(page, "postalCode") == "43210"
+    assert await shown(page, "city") == "Columbus"
+    assert await shown(page, "region2") == "OH"
+    assert await shown(page, "region1") == "Other County"
+
+
+@pytest.mark.browser
+async def test_a_county_oracle_does_not_offer_is_a_fill_failure_not_a_near_pick(
+    page: Page, profile: Profile, tmp_path: Path
+) -> None:
+    adapter = await step_one(page)
+
+    fields, _, report = await prepare(adapter, page, with_county(profile, "Example"), tmp_path)
+
+    county = next(f for f in fields if f.label == "County")
+    [failed] = report.mismatches
+    assert failed.field_key == county.key
+    assert "County" in (failed.error or "")
+    assert not [p for p in await page.evaluate("window.picked") if p[0] == "region1"]
+    # Never typed into: that would have emptied the ZIP and City.
+    assert "region1" not in await page.evaluate("window.typed")
+    assert await shown(page, "region1") == COUNTIES[0]
+    assert await shown(page, "postalCode") == "43210"
+    assert await shown(page, "city") == "Columbus"
+
+
+@pytest.mark.browser
+async def test_oracle_fields_are_read_without_opening_its_lists(page: Page) -> None:
+    adapter = await step_one(page)
+
+    started = time.monotonic()
+    fields = await adapter.fields(page)
+
+    # The generic probe took about 29 s here.
+    assert time.monotonic() - started < 15
+    labels = {f.label for f in fields}
+    assert {"ZIP Code", "County", "Phone Number"} <= labels
+    # His profile import and the locked email are never his to fill here.
+    assert "Import your profile from resume" not in labels
+    assert "Email Address" not in labels
+    assert "Use SMS for communication" not in labels
+
+
+@pytest.mark.browser
+async def test_a_box_redrawn_after_reading_is_reported_not_waited_on(
+    page: Page, profile: Profile, tmp_path: Path
+) -> None:
+    adapter = await step_one(page)
+    fields = await adapter.fields(page)
+    sheet = await map_answers(fields, with_county(profile, "Other County"))
+    # Oracle draws the address boxes again with new ids, as after a Country change.
+    await page.locator("input[name=city]").evaluate("el => { el.id = 'city-99'; }")
+
+    started = time.monotonic()
+    report = await adapter.fill(
+        page, sheet.answers, Documents(resume=tmp_path / "r.pdf"), fields=fields
+    )
+
+    assert time.monotonic() - started < 25
+    [failed] = report.mismatches
+    assert failed.label == "City"
