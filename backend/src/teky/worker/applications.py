@@ -1,5 +1,6 @@
 import contextlib
 import functools
+import random
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -7,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
+from arq import Retry
 from playwright.async_api import Browser, async_playwright
 
 from teky.apply import windows_chrome
@@ -81,6 +83,16 @@ async def _browsing(settings: Settings, kind: str) -> AsyncIterator[OpenWorkspac
         yield workspace
 
 
+# Each deferral counts as a try. Ten queued at midnight with two slots: one may wait for the
+# other nine, five rounds of up to _APPLY_TIMEOUT (420 s) plus up to 120 s of a freed slot left
+# idle, at least 60 s between tries, so 45 deferrals and its run. The last try runs whatever the
+# slots, rather than fail unprepared.
+PREPARE_MAX_TRIES = 50
+
+# Prepares running in this worker process; one event loop, so no lock.
+_preparing: set[str] = set()
+
+
 async def prepare_application(ctx: dict[str, Any], application_id: str) -> str | None:
     settings = ctx["settings"]
     if settings.demo:
@@ -88,6 +100,12 @@ async def prepare_application(ctx: dict[str, Any], application_id: str) -> str |
         return None
     if (master := master_resume(settings, "worker.prepare_no_master")) is None:
         return None
+    if len(_preparing) >= settings.prepare_slots and ctx.get("job_try", 1) < PREPARE_MAX_TRIES:
+        # Not waited out here: a waiting job holds one of arq's job slots, which the cron jobs
+        # need. The jitter spreads a batch out.
+        log.info("worker.prepare_deferred", application_id=application_id)
+        raise Retry(defer=random.uniform(60, 120))
+    _preparing.add(application_id)
     try:
         async with _browsing(settings, "prepare") as open_workspace:
             form = await applying.prepare_application(
@@ -103,6 +121,8 @@ async def prepare_application(ctx: dict[str, Any], application_id: str) -> str |
     except (InvalidTransition, WrongChannel) as exc:
         log.info("worker.prepare_skipped", application_id=application_id, reason=str(exc))
         return None
+    finally:
+        _preparing.discard(application_id)
     return str(form.id) if form else None
 
 

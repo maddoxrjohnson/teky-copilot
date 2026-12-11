@@ -16,6 +16,7 @@ from teky.logging import configure_logging
 from teky.observability.tracing import configure_tracing, instrument_engine, traced_task
 from teky.resume.importer import IMPORT_JOB_TIMEOUT
 from teky.worker.applications import (
+    PREPARE_MAX_TRIES,
     confirm_applications,
     handoff_application,
     import_outside_applications,
@@ -145,7 +146,12 @@ class WorkerSettings:
             func(tailor, keep_result=0, timeout=_settings.tailor_deadline + 60),
             func(ingest_now, keep_result=0, timeout=_INGEST_TIMEOUT),
             func(rescore_job, keep_result=0, timeout=600),
-            func(prepare_application, keep_result=0, timeout=_APPLY_TIMEOUT),
+            func(
+                prepare_application,
+                keep_result=0,
+                timeout=_APPLY_TIMEOUT,
+                max_tries=PREPARE_MAX_TRIES,
+            ),
             # One try: a rerun after a lost worker must not get near the submit button again.
             func(submit_application, keep_result=0, timeout=_APPLY_TIMEOUT, max_tries=1),
             # Half an hour for the user to finish, and never rerun: they'd get a second window.

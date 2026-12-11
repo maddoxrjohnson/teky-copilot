@@ -188,6 +188,9 @@ class Settings(BaseSettings):
     # Caps one prepare or submit run (browser, LLM answers, confirmation wait) below the worker's
     # job timeout, so a hung page is recorded as a failure instead of being cancelled.
     apply_deadline: float = 300.0
+    # How many prepares may drive a browser at once. A day's batch is queued together at midnight
+    # on one small shared server, and ten Chromiums at once starve each other into timeouts.
+    prepare_slots: int = Field(2, ge=1)
     # Teky applies to a role again by itself only this long after the last submit, or this long
     # after one the company turned down. Applying again by hand is never held back.
     reapply_after_days: int = Field(90, ge=0)

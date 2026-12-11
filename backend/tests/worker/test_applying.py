@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -7,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from arq import Retry
 from pydantic import SecretStr
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -186,3 +188,103 @@ def test_a_set_ats_account_email_replaces_the_profile_email_even_without_a_profi
     store = account_store({"settings": keyed, "sessionmaker": None})
 
     assert store.email == "pat@example.com"
+
+
+@pytest.fixture
+def fake_prepare(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The prepare job with its browser and service stubbed; the list holds ids prepared."""
+    prepared: list[str] = []
+
+    @asynccontextmanager
+    async def browsing(settings: Settings, kind: str) -> AsyncIterator[Any]:
+        yield None
+
+    async def prepare(sessionmaker: Any, app_id: uuid.UUID, **_: Any) -> Any:
+        prepared.append(str(app_id))
+        return SimpleNamespace(id=app_id)
+
+    monkeypatch.setattr(application_jobs, "master_resume", lambda *_: object())
+    monkeypatch.setattr(application_jobs, "_browsing", browsing)
+    monkeypatch.setattr(application_jobs, "_adapters", lambda _: None)
+    monkeypatch.setattr(application_jobs, "_verify_source", lambda _: None)
+    monkeypatch.setattr(application_jobs.applying, "prepare_application", prepare)
+    monkeypatch.setattr(application_jobs, "_preparing", set())
+    return prepared
+
+
+def prepare_ctx(settings: Settings, job_try: int = 1) -> dict[str, Any]:
+    return {
+        "settings": settings.model_copy(update={"prepare_slots": 2}),
+        "sessionmaker": None,
+        "llm": None,
+        "job_try": job_try,
+    }
+
+
+async def test_a_prepare_with_every_slot_taken_comes_back_later(
+    settings: Settings, fake_prepare: list[str]
+) -> None:
+    application_jobs._preparing.update({"a", "b"})
+
+    with pytest.raises(Retry) as raised:
+        await application_jobs.prepare_application(prepare_ctx(settings), str(uuid.uuid4()))
+
+    assert 60_000 <= (raised.value.defer_score or 0) <= 120_000
+    assert fake_prepare == []
+    assert application_jobs._preparing == {"a", "b"}
+
+
+async def test_a_prepare_on_its_last_try_runs_even_with_every_slot_taken(
+    settings: Settings, fake_prepare: list[str]
+) -> None:
+    application_jobs._preparing.update({"a", "b"})
+    app_id = str(uuid.uuid4())
+    last = registered()["prepare_application"].max_tries
+
+    assert await application_jobs.prepare_application(prepare_ctx(settings, last), app_id) == app_id
+    assert fake_prepare == [app_id]
+
+    with pytest.raises(Retry):
+        await application_jobs.prepare_application(prepare_ctx(settings, last - 1), app_id)
+
+
+async def test_a_prepare_with_a_free_slot_runs_and_frees_it(
+    settings: Settings, fake_prepare: list[str]
+) -> None:
+    application_jobs._preparing.add("a")
+    app_id = str(uuid.uuid4())
+
+    assert await application_jobs.prepare_application(prepare_ctx(settings), app_id) == app_id
+    assert fake_prepare == [app_id]
+    assert application_jobs._preparing == {"a"}
+
+
+@pytest.mark.parametrize("error", [RuntimeError("page died"), asyncio.CancelledError()])
+async def test_a_prepare_frees_its_slot_when_it_fails_or_is_cancelled(
+    settings: Settings,
+    fake_prepare: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    error: BaseException,
+) -> None:
+    held: list[set[str]] = []
+
+    async def prepare(sessionmaker: Any, app_id: uuid.UUID, **_: Any) -> Any:
+        held.append(set(application_jobs._preparing))
+        raise error
+
+    monkeypatch.setattr(application_jobs.applying, "prepare_application", prepare)
+    app_id = str(uuid.uuid4())
+
+    with pytest.raises(type(error)):
+        await application_jobs.prepare_application(prepare_ctx(settings), app_id)
+    assert held == [{app_id}]
+    assert application_jobs._preparing == set()
+
+
+def test_a_days_batch_of_prepares_never_runs_out_of_tries() -> None:
+    # Ten queued together with two slots: unluckily, one waits for the other nine, five rounds of
+    # the longest prepare plus a freed slot sitting idle until a deferred job's timer (up to
+    # 120 s) fires, deferred by at least a minute each time.
+    rounds = -(-9 // 2)
+    tries_needed = rounds * (main._APPLY_TIMEOUT + 120) // 60 + 1
+    assert registered()["prepare_application"].max_tries > tries_needed

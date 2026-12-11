@@ -6,6 +6,7 @@ import httpx
 import httpx2
 import pytest
 import structlog
+from arq import Retry
 from opentelemetry import trace
 from opentelemetry.instrumentation.httpx import RequestInfo
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -85,6 +86,23 @@ async def test_a_timed_out_task_counts_as_cancelled(spans: InMemorySpanExporter)
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(traced_task("slow", slow)({}), timeout=0.01)
     assert task_runs("slow", "cancelled") == before + 1
+
+
+async def test_a_deferred_task_counts_as_deferred_not_an_error(
+    spans: InMemorySpanExporter,
+) -> None:
+    async def prepare_application(ctx: dict[str, Any]) -> None:
+        raise Retry(defer=60)
+
+    before = task_runs("prepare_application", "deferred")
+    errors = task_runs("prepare_application", "error")
+    with pytest.raises(Retry):
+        await traced_task("prepare_application", prepare_application)({})
+
+    [span] = spans.get_finished_spans()
+    assert span.status.status_code is not StatusCode.ERROR
+    assert task_runs("prepare_application", "deferred") == before + 1
+    assert task_runs("prepare_application", "error") == errors
 
 
 def test_logs_outside_a_span_carry_no_trace_ids() -> None:

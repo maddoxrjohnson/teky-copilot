@@ -3,6 +3,7 @@ import uuid
 
 from teky import queue
 from teky.config import Settings
+from teky.worker.applications import PREPARE_MAX_TRIES
 from teky.worker.main import WorkerSettings, _cron_jobs
 from tests.fakes import FakeQueue
 
@@ -29,7 +30,7 @@ def test_worker_functions_and_their_tries() -> None:
         "tailor": None,
         "ingest_now": None,
         "rescore_job": None,
-        "prepare_application": None,
+        "prepare_application": PREPARE_MAX_TRIES,
         "submit_application": 1,
         "handoff_application": 1,
         "discover_contacts": None,

@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 import structlog
+from arq import Retry
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor, RequestInfo
@@ -109,15 +110,29 @@ def traced_task(name: str, task: Task) -> Task:
         started = time.perf_counter()
         with (
             tracer.start_as_current_span(
-                f"task {name}", kind=trace.SpanKind.CONSUMER, attributes=attributes
-            ),
+                f"task {name}",
+                kind=trace.SpanKind.CONSUMER,
+                attributes=attributes,
+                record_exception=False,
+                set_status_on_exception=False,
+            ) as span,
             structlog.contextvars.bound_contextvars(task=name, **ids),
         ):
             try:
                 result = await task(ctx, *args, **kwargs)
+            except Retry:
+                # A job sent back to the queue to run later (a prepare with no free slot).
+                outcome = "deferred"
+                raise
             except asyncio.CancelledError:
                 # How arq ends a run that hit its timeout.
                 outcome = "cancelled"
+                raise
+            except Exception as exc:
+                span.record_exception(exc)
+                span.set_status(
+                    trace.Status(trace.StatusCode.ERROR, f"{type(exc).__name__}: {exc}")
+                )
                 raise
             else:
                 outcome = "ok"
