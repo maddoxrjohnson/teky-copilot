@@ -15,7 +15,14 @@ from teky.apply.adapters.base import SERVER_ERROR, SITE_DOWN
 from teky.apply.adapters.generic import SUCCESSFACTORS_SIGN_IN
 from teky.apply.adapters.ibm import CODE_MISSING, GOOGLE_SIGN_IN
 from teky.apply.adapters.icims import ICIMS_SIGN_IN
-from teky.apply.adapters.oracle import ORACLE_EMAIL_GATE
+from teky.apply.adapters.oracle import (
+    ORACLE_CAPTCHA,
+    ORACLE_CODE,
+    ORACLE_EMAIL_GATE,
+    ORACLE_GATE_ERROR,
+    ORACLE_REFUSED,
+    ORACLE_TERMS,
+)
 from teky.apply.adapters.workday import STEP_SEPARATOR, WORKDAY_BUSY
 from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
 from teky.db.models import Application, Event, JobSourceRecord, PreparedForm
@@ -94,6 +101,21 @@ WHEN = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
         ("page", POSTING_CLOSED, "", Kind.POLICY),
         ("page", ICIMS_SIGN_IN, "", Kind.POLICY),
         ("page", ORACLE_EMAIL_GATE, "", Kind.POLICY),
+        ("page", ORACLE_TERMS, "", Kind.POLICY),
+        ("page", ORACLE_REFUSED, "", Kind.POLICY),
+        ("page", ORACLE_CAPTCHA, "", Kind.POLICY),
+        (
+            "page",
+            f"{ORACLE_GATE_ERROR}: Something went wrong.; finish it yourself",
+            "",
+            Kind.POLICY,
+        ),
+        (
+            "page",
+            f"{ORACLE_CODE} pat@example.com; finish this one in your own browser",
+            "",
+            Kind.POLICY,
+        ),
         ("page", SUCCESSFACTORS_SIGN_IN, "", Kind.POLICY),
         ("page", GOOGLE_SIGN_IN, "", Kind.POLICY),
         ("page", CODE_MISSING, "", Kind.POLICY),

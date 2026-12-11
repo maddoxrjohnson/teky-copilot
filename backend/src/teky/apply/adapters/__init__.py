@@ -55,13 +55,19 @@ def adapter_for(
     pace: Pace = pause,
     accounts: Accounts | None = None,
     sign_ins: SignIns | None = None,
+    email: str | None = None,
+    tick_terms_boxes: bool = False,
 ) -> Adapter:
     """The adapter for the board hosting `url`, or the generic one for anything else.
     `accounts` is where Workday accounts are kept; without it Workday stops at its sign-in.
-    `sign_ins` holds the Google login IBM is reached with."""
+    `sign_ins` holds the Google login IBM is reached with. `email` is typed on Oracle's email
+    page, and its terms box ticked only with `tick_terms_boxes`; without an email Oracle stops
+    there."""
     if WorkdayAdapter.matches(url):
         return WorkdayAdapter(pace=pace, accounts=accounts)
     if IbmAdapter.matches(url):
         return IbmAdapter(pace=pace, sign_ins=sign_ins)
+    if OracleAdapter.matches(url):
+        return OracleAdapter(pace=pace, email=email, tick_terms_boxes=tick_terms_boxes)
     board = next((b for b in _BOARDS if b.matches(url)), FramedAdapter)
     return board(pace=pace)

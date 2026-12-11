@@ -1,3 +1,4 @@
+import dataclasses
 from datetime import UTC, datetime, timedelta
 
 import structlog
@@ -204,3 +205,60 @@ async def test_ibm_codes_are_read_from_ibm_mail() -> None:
     mailbox = FakeMailbox(mail("Verify your identity", IBM_MAIL))
     assert await wait_for_verification(mailbox, "login.ibm.com", CLICKED, timeout_s=0) == "482913"
     assert "from:(iam.ibm.com)" in mailbox.queries[0]
+
+
+# A real one (Lakeview's, scrubbed): sent from the employer's own domain through Oracle's mail.
+ORACLE_MARKUP = (
+    '<p><span style="font-weight:normal"> Hello ,<br><br>      Just one more step before you get '
+    "started.<br><br>      You must confirm your identity using the one-time passcode: </span>"
+    "<b>123456</b><br><br>     Note: This code will expire in 10 minutes.<br><br></p>    "
+    "<p>Sincerely,<br><br>     Lakeview Career Site Recruiting Team</p>"
+)
+ORACLE_TENANT = "lkvw.fa.us2.oraclecloud.com"
+
+
+def oracle_mail(markup: str, *, at: datetime = CLICKED, gmail_id: str = "o1") -> MailMessage:
+    return MailMessage(
+        gmail_id=gmail_id,
+        subject="Confirm your identity",
+        sender="no-reply.myexperience@lakeview.example",
+        sender_name="Recruiting",
+        date=at,
+        html=markup,
+        text="",
+    )
+
+
+async def oracle_code(*messages: MailMessage) -> str | None:
+    return await wait_for_verification(FakeMailbox(*messages), ORACLE_TENANT, CLICKED, timeout_s=0)
+
+
+async def test_oracles_code_is_the_one_after_one_time_passcode() -> None:
+    assert await oracle_code(oracle_mail(ORACLE_MARKUP)) == "123456"
+
+
+async def test_oracle_mail_is_found_by_its_subject_not_its_sender() -> None:
+    mailbox = FakeMailbox(oracle_mail(ORACLE_MARKUP))
+    await wait_for_verification(mailbox, ORACLE_TENANT, CLICKED, timeout_s=0)
+    assert 'subject:"Confirm your identity"' in mailbox.queries[0]
+    assert "from:" not in mailbox.queries[0]
+
+
+async def test_no_other_number_passes_for_oracles_code() -> None:
+    assert await oracle_code(oracle_mail("<p>Your requisition 191008 is 482913.</p>")) is None
+    other = dataclasses.replace(oracle_mail(ORACLE_MARKUP), subject="Job alert")
+    assert await oracle_code(other) is None
+
+
+async def test_two_oracle_codes_since_the_click_are_left_for_a_person() -> None:
+    later = oracle_mail(
+        ORACLE_MARKUP.replace("123456", "654321"), at=CLICKED + timedelta(seconds=30), gmail_id="o2"
+    )
+    assert await oracle_code(later, oracle_mail(ORACLE_MARKUP)) is None
+
+
+async def test_an_oracle_code_from_before_the_click_is_not_this_ones() -> None:
+    earlier = oracle_mail(
+        ORACLE_MARKUP.replace("123456", "654321"), at=CLICKED - timedelta(seconds=40), gmail_id="o2"
+    )
+    assert await oracle_code(oracle_mail(ORACLE_MARKUP), earlier) == "123456"

@@ -19,7 +19,11 @@ from teky.services.applying.prepared_forms import (
     remove_drafted_letters,
     savable_starts,
 )
-from teky.services.applying.preparing import due_for_prepare, prepare_application
+from teky.services.applying.preparing import (
+    due_for_prepare,
+    prepare_application,
+    ticks_terms_boxes,
+)
 from teky.services.applying.refilling import with_reviewed_options
 from teky.services.applying.submitting import (
     captcha_held,
@@ -96,5 +100,6 @@ __all__ = [
     "savable_starts",
     "submit_application",
     "submitted_today",
+    "ticks_terms_boxes",
     "with_reviewed_options",
 ]

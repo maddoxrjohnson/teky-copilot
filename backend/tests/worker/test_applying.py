@@ -190,6 +190,23 @@ def test_a_set_ats_account_email_replaces_the_profile_email_even_without_a_profi
     assert store.email == "pat@example.com"
 
 
+def test_oracle_gets_the_profile_email_and_ticks_terms_only_when_settings_allow(
+    settings: Settings, tmp_path: Path
+) -> None:
+    keyed = settings.model_copy(update={"secret_key": SecretStr("a long enough test key")})
+
+    adapters = application_jobs._adapters({"settings": keyed, "sessionmaker": None})
+
+    assert adapters.keywords["email"] == "jordan.rivera@example.com"
+    assert adapters.keywords["tick_terms_boxes"] is False
+
+    prefs = tmp_path / "preferences.yaml"
+    prefs.write_text(keyed.preferences_path.read_text() + "\ntick_terms_boxes: true\n")
+    ticking = keyed.model_copy(update={"preferences_path": prefs})
+    adapters = application_jobs._adapters({"settings": ticking, "sessionmaker": None})
+    assert adapters.keywords["tick_terms_boxes"] is True
+
+
 @pytest.fixture
 def fake_prepare(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The prepare job with its browser and service stubbed; the list holds ids prepared."""

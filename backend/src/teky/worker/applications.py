@@ -174,14 +174,22 @@ def _verify_source(ctx: dict[str, Any]) -> applying.VerifySource:
 def _adapters(ctx: dict[str, Any]) -> AdapterFor:
     """Adapters that can make and use Workday accounts and kept sign-ins (IBM's Google login),
     when there's a key to keep them with and, for Workday, an email to make them for
-    (TEKY_ATS_ACCOUNT_EMAIL, else the profile's)."""
+    (TEKY_ATS_ACCOUNT_EMAIL, else the profile's). Oracle's email page gets the profile's
+    email, and its terms box is ticked only when his Settings allow terms boxes."""
     settings = ctx["settings"]
+    try:
+        profile_email: str | None = load_profile(settings.profile_path).email
+    except ProfileError:
+        profile_email = None
+    applicant = functools.partial(
+        adapter_for, email=profile_email, tick_terms_boxes=applying.ticks_terms_boxes(settings)
+    )
     accounts: Accounts | None
     try:
         cipher = TokenCipher(settings)
     except TokenStoreError as exc:
         log.warning("worker.no_ats_accounts", error=str(exc))
-        return functools.partial(adapter_for, accounts=None)
+        return functools.partial(applicant, accounts=None)
     sign_ins = SignInStore(settings.sign_ins_dir, cipher)
     try:
         email = settings.ats_account_email or load_profile(settings.profile_path).email
@@ -189,7 +197,7 @@ def _adapters(ctx: dict[str, Any]) -> AdapterFor:
     except ProfileError as exc:
         log.warning("worker.no_ats_accounts", error=str(exc))
         accounts = None
-    return functools.partial(adapter_for, accounts=accounts, sign_ins=sign_ins)
+    return functools.partial(applicant, accounts=accounts, sign_ins=sign_ins)
 
 
 async def submit_application(ctx: dict[str, Any], application_id: str) -> str:

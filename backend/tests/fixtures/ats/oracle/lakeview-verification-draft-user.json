@@ -1,0 +1,42 @@
+{
+  "TokenId" : -1,
+  "Token" : null,
+  "Email" : "candidate@example.com",
+  "Phone" : null,
+  "PhoneLegislationCode" : null,
+  "PhoneChannelType" : null,
+  "Mode" : "JOB_APPLY",
+  "IndeedKey" : null,
+  "CaptchaToken" : null,
+  "Control" : null,
+  "AccessCode" : null,
+  "CandidateNumber" : null,
+  "RequisitionNumber" : "191008",
+  "SiteNumber" : "CX_2",
+  "SourceTrackingId" : 0,
+  "ResendFlag" : false,
+  "ConsumerResponse" : "DraftUser=true",
+  "Target" : null,
+  "URLShortCode" : null,
+  "ShortCode" : null,
+  "ChallengeFlag" : true,
+  "CookieId" : null,
+  "CookieMatchedFlag" : true,
+  "NextField" : null,
+  "LastName" : null,
+  "DateOfBirth" : null,
+  "AttemptsRemaining" : 3,
+  "PersistAccessFlag" : null,
+  "AccessCodeExpirationDate" : null,
+  "links" : [ {
+    "rel" : "self",
+    "href" : "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEVerificationTokens/-1",
+    "name" : "recruitingCEVerificationTokens",
+    "kind" : "item"
+  }, {
+    "rel" : "canonical",
+    "href" : "https://lkvw.fa.us2.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEVerificationTokens/-1",
+    "name" : "recruitingCEVerificationTokens",
+    "kind" : "item"
+  } ]
+}

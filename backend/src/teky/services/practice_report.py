@@ -22,7 +22,13 @@ from teky.apply.adapters.base import CAPTCHA_AFTER_SUBMIT, CODE_REQUESTED, SITE_
 from teky.apply.adapters.generic import SUCCESSFACTORS_SIGN_IN
 from teky.apply.adapters.ibm import CODE_MISSING, GOOGLE_SIGN_IN
 from teky.apply.adapters.icims import ICIMS_SIGN_IN
-from teky.apply.adapters.oracle import ORACLE_EMAIL_GATE
+from teky.apply.adapters.oracle import (
+    ORACLE_CODE,
+    ORACLE_EMAIL_GATE,
+    ORACLE_GATE_ERROR,
+    ORACLE_REFUSED,
+    ORACLE_TERMS,
+)
 from teky.apply.adapters.workday import STEP_SEPARATOR, WORKDAY_BUSY
 from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
 from teky.apply.browser import artifacts_for
@@ -65,6 +71,10 @@ POLICY_WORDS = tuple(
         ALREADY_APPLIED,
         ICIMS_SIGN_IN,
         ORACLE_EMAIL_GATE,
+        ORACLE_TERMS,
+        ORACLE_REFUSED,
+        ORACLE_CODE,
+        ORACLE_GATE_ERROR,
         SUCCESSFACTORS_SIGN_IN,
         GOOGLE_SIGN_IN,
         CODE_MISSING,

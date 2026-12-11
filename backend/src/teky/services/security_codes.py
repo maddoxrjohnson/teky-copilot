@@ -10,7 +10,7 @@ import asyncio
 import html
 import re
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 import structlog
@@ -82,6 +82,17 @@ _VERIFY_CODE = re.compile(
 # page shows the "V5331-" part itself and wants only the digits after it.
 IBM_TENANT = "login.ibm.com"
 _IBM_CODE = re.compile(r"\b[A-Z]\d{4}-(\d{6})\b")
+# Oracle Cloud HCM's code mail comes from the employer's own domain, so it is known by its
+# subject and wording: "...using the one-time passcode: </span><b>123456</b>".
+_ORACLE_SUBJECT = "Confirm your identity"
+_ORACLE_CODE = re.compile(r"one-time passcode:\s*(\d{6})\b", re.IGNORECASE)
+# The click's time is taken just before the click, so seconds of slack are enough; minutes
+# would let the code another prepare asked for a moment earlier pass for this one.
+_ORACLE_SLACK = timedelta(seconds=5)
+
+
+def _oracle(tenant: str) -> bool:
+    return tenant.endswith(".oraclecloud.com")
 
 
 def verification_query(since: datetime, tenant: str = "") -> str:
@@ -127,7 +138,10 @@ async def wait_for_verification(
     reset: bool = False,
 ) -> str | None:
     """The newest confirmation link (or code) Workday sent for this tenant since `since`, or
-    the code IBMid sent to finish signing in; with `reset`, the password reset link."""
+    the code IBMid or Oracle sent to finish signing in; with `reset`, the password reset link."""
+
+    if _oracle(tenant) and not reset:
+        return await _wait_for_oracle_code(mailbox, since, timeout_s=timeout_s, poll_s=poll_s)
 
     def find(_: str, text: str, markup: str) -> str | None:
         return verification_in(text, markup, tenant, reset=reset)
@@ -144,6 +158,39 @@ async def wait_for_verification(
         age_s=age_s,
     )
     return found
+
+
+def oracle_code_in(subject: str, text: str, markup: str) -> str | None:
+    if subject.strip().casefold() != _ORACLE_SUBJECT.casefold():
+        return None
+    match = _ORACLE_CODE.search(_TAGS.sub(" ", html.unescape(markup)) if markup else text)
+    return str(match.group(1)) if match else None
+
+
+async def _wait_for_oracle_code(
+    mailbox: Mailbox, since: datetime, *, timeout_s: float, poll_s: float
+) -> str | None:
+    """The one Oracle code sent since the click. Two of them can't be told apart (each names
+    neither the job nor the employer reliably), so then none is used and a person finishes."""
+    after = int((since - _ORACLE_SLACK).timestamp())
+    query = f'after:{after} subject:"{_ORACLE_SUBJECT}" "one-time passcode"'
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_s
+    while True:
+        codes: list[str] = []
+        for message_id in await mailbox.list_message_ids(query):
+            message = await mailbox.get_message(message_id)
+            if message.date is None or message.date < since - _ORACLE_SLACK:
+                continue
+            if code := oracle_code_in(message.subject, message.text or "", message.html or ""):
+                codes.append(code)
+        if len(codes) > 1:
+            log.warning("apply.oracle_codes_ambiguous", count=len(codes))
+            return None
+        if codes or loop.time() >= deadline:
+            log.info("apply.email_verification", tenant="oracle", found=bool(codes), reset=False)
+            return codes[0] if codes else None
+        await asyncio.sleep(poll_s)
 
 
 async def _wait(
