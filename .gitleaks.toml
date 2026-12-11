@@ -11,3 +11,10 @@ condition = "AND"
 paths = ['''^extension/public/manifest\.json$''']
 regexTarget = "line"
 regexes = ['''^\s*"key": "MII[A-Za-z0-9+/]+={0,2}",?$''']
+
+[[allowlists]]
+description = "Oracle job pages link the job's public requisition number"
+condition = "AND"
+paths = ['''^backend/tests/fixtures/ats/oracle/.*\.html$''']
+regexTarget = "line"
+regexes = ['''objKey=pRequisitionNo=\d+;pCalledFrom=FUSESHELL''']
