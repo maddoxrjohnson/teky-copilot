@@ -6997,6 +6997,11 @@
                 "type": "null"
               }
             ]
+          },
+          "to_records": {
+            "type": "boolean",
+            "title": "To Records",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -7011,7 +7016,8 @@
           "exact_name",
           "only_among",
           "sole_row",
-          "reused"
+          "reused",
+          "to_records"
         ],
         "title": "Answer"
       },
@@ -7041,6 +7047,11 @@
           "remember": {
             "type": "boolean",
             "title": "Remember",
+            "default": false
+          },
+          "save_to_records": {
+            "type": "boolean",
+            "title": "Save To Records",
             "default": false
           }
         },
@@ -12609,6 +12620,10 @@
           "rememberable": {
             "type": "boolean",
             "title": "Rememberable"
+          },
+          "savable_to_records": {
+            "type": "boolean",
+            "title": "Savable To Records"
           }
         },
         "additionalProperties": false,
@@ -12624,7 +12639,8 @@
           "help_text",
           "max_length",
           "menu_before",
-          "rememberable"
+          "rememberable",
+          "savable_to_records"
         ],
         "title": "PreparedField"
       },
@@ -12723,6 +12739,13 @@
           },
           "propagated": {
             "$ref": "#/components/schemas/Propagated"
+          },
+          "to_records": {
+            "items": {
+              "$ref": "#/components/schemas/StartSave"
+            },
+            "type": "array",
+            "title": "To Records"
           }
         },
         "type": "object",
@@ -15068,6 +15091,35 @@
         "type": "object",
         "required": ["application_id", "field_key"],
         "title": "SplitMember"
+      },
+      "StartSave": {
+        "properties": {
+          "field_key": {
+            "type": "string",
+            "title": "Field Key"
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved"
+          },
+          "waiting_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["month", "year"]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting On"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["field_key", "saved", "waiting_on"],
+        "title": "StartSave",
+        "description": "What became of a start date he asked to save to his records."
       },
       "SubmittedOut": {
         "properties": {

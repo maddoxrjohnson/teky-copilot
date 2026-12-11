@@ -473,6 +473,7 @@ export function makeFormField(overrides: Partial<FormField> = {}): FormField {
     max_length: null,
     menu_before: [],
     rememberable: false,
+    savable_to_records: false,
     ...overrides,
   };
 }
@@ -489,6 +490,7 @@ export function makeFormAnswer(overrides: Partial<FormAnswer> = {}): FormAnswer 
     only_among: [],
     sole_row: false,
     reused: null,
+    to_records: false,
     ...overrides,
   };
 }

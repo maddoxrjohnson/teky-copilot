@@ -44,6 +44,7 @@ from teky.services.applying import (
     PREPARABLE,
     AnswerEdit,
     Blocker,
+    StartSave,
     already_clicked,
     captcha_held,
     company_name,
@@ -53,6 +54,7 @@ from teky.services.applying import (
     get_prepared,
     missing_required,
     remove_drafted_letters,
+    savable_starts,
 )
 from teky.services.applying.propagate import Propagated, propagate
 from teky.services.copilot import NotQueued, in_chrome, send_to_chrome, take_back_from_chrome
@@ -315,9 +317,13 @@ async def patch_outcome(
 
 
 @router.get("/{application_id}/prepared")
-async def get_prepared_form(session: SessionDep, application_id: uuid.UUID) -> PreparedFormOut:
+async def get_prepared_form(
+    session: SessionDep, settings: SettingsDep, application_id: uuid.UUID
+) -> PreparedFormOut:
     form = await _prepared(session, application_id)
-    return _prepared_out(form, await company_name(session, application_id))
+    return _prepared_out(
+        form, await company_name(session, application_id), await _savable(settings, form)
+    )
 
 
 @router.patch("/{application_id}/answers")
@@ -326,20 +332,26 @@ async def patch_answers(
 ) -> PreparedFormOut:
     """Change answers before approval. A choice must be one of the field's options exactly, and
     a null value clears the answer. One marked to remember is saved to the profile too."""
-    if settings.demo and any(e.remember for e in body.answers):
+    if settings.demo and any(e.remember or e.save_to_records for e in body.answers):
         raise Conflict("the demo can't save answers for next time")
     app = await get_or_404(session, Application, application_id)
     cleared: list[Path] = []
+    starts: list[StartSave] = []
     # The demo refuses to remember, so it must not save a system field's first answer either.
     form = await edit_answers(
         session,
         app,
         body.answers,
         profile_path=None if settings.demo else settings.profile_path,
+        resume_path=None if settings.demo else settings.resume_path,
         cleared_letters=cleared,
+        saved_starts=starts,
     )
-    out = _prepared_out(form, await company_name(session, application_id))
+    out = _prepared_out(
+        form, await company_name(session, application_id), await _savable(settings, form)
+    )
     out.propagated = await _propagate(session, settings, app, body.answers)
+    out.to_records = starts
     if cleared:
         # Only once the edit is saved: if the commit fails, the form still holds the letter.
         await session.commit()
@@ -398,7 +410,19 @@ async def _prepared(session: AsyncSession, application_id: uuid.UUID) -> Prepare
     return form
 
 
-def _prepared_out(form: PreparedForm, company: str) -> PreparedFormOut:
+async def _savable(settings: Settings, form: PreparedForm) -> set[str]:
+    if settings.demo:
+        return set()
+    return await asyncio.to_thread(
+        savable_starts,
+        form_fields(form),
+        form_sheet(form).answers,
+        settings.profile_path,
+        settings.resume_path,
+    )
+
+
+def _prepared_out(form: PreparedForm, company: str, savable: set[str]) -> PreparedFormOut:
     fields = form_fields(form)
     sheet = form_sheet(form)
     return PreparedFormOut(
@@ -408,7 +432,11 @@ def _prepared_out(form: PreparedForm, company: str) -> PreparedFormOut:
         prepared_at=form.prepared_at,
         edited_at=form.edited_at,
         fields=[
-            PreparedField(**f.model_dump(), rememberable=unrememberable(f, company) is None)
+            PreparedField(
+                **f.model_dump(),
+                rememberable=unrememberable(f, company) is None,
+                savable_to_records=f.key in savable,
+            )
             for f in fields
         ],
         answers=sheet.answers,

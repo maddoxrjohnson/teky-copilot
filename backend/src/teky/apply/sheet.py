@@ -55,6 +55,8 @@ class Answer(Schema):
     # (the value is only a stand-in, as the row's own wording isn't known before it's opened).
     sole_row: bool = False
     reused: Reused | None = None
+    # He asked for this school start to go into his records, once its other half is answered too.
+    to_records: bool = False
 
 
 class Unanswered(Schema):

@@ -9,7 +9,7 @@ from teky.apply.form import FormField
 from teky.apply.sheet import Answer, Unanswered
 from teky.domain.applications import ApplicationOutcome, ApplicationStatus, InterviewKind
 from teky.domain.enums import ApplicationChannel, ResumeMode
-from teky.services.applying import AnswerEdit, Blocker
+from teky.services.applying import AnswerEdit, Blocker, StartSave
 from teky.services.applying.propagate import Propagated
 from teky.services.workflow import fills_in_chrome_only
 
@@ -108,6 +108,8 @@ class PrepareQueued(BaseModel):
 class PreparedField(FormField):
     # Whether review may offer to save his answer for every job asking this exact question.
     rememberable: bool
+    # Whether review may offer to save his answer to his records: a school's start they lack.
+    savable_to_records: bool
 
 
 class PreparedFormOut(BaseModel):
@@ -131,6 +133,8 @@ class PreparedFormOut(BaseModel):
     confirmation_text: str | None
     # After an edit: where his answer was copied to on his other waiting forms.
     propagated: Propagated = Field(default_factory=Propagated)
+    # Only on an edit: what became of each school start he asked to save to his records.
+    to_records: list[StartSave] = Field(default_factory=list)
 
 
 class AnswersPatch(BaseModel):

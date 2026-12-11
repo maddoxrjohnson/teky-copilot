@@ -1685,6 +1685,11 @@ export interface components {
        */
       sole_row: boolean;
       reused: components["schemas"]["Reused"] | null;
+      /**
+       * To Records
+       * @default false
+       */
+      to_records: boolean;
     };
     /** AnswerEdit */
     AnswerEdit: {
@@ -1697,6 +1702,11 @@ export interface components {
        * @default false
        */
       remember: boolean;
+      /**
+       * Save To Records
+       * @default false
+       */
+      save_to_records: boolean;
     };
     /** AnswerIn */
     AnswerIn: {
@@ -3961,6 +3971,8 @@ export interface components {
       menu_before: string[];
       /** Rememberable */
       rememberable: boolean;
+      /** Savable To Records */
+      savable_to_records: boolean;
     };
     /** PreparedFormOut */
     PreparedFormOut: {
@@ -3999,6 +4011,8 @@ export interface components {
       /** Confirmation Text */
       confirmation_text: string | null;
       propagated?: components["schemas"]["Propagated"];
+      /** To Records */
+      to_records?: components["schemas"]["StartSave"][];
     };
     /** Profile */
     "Profile-Input": {
@@ -4857,6 +4871,18 @@ export interface components {
       application_id: string;
       /** Field Key */
       field_key: string;
+    };
+    /**
+     * StartSave
+     * @description What became of a start date he asked to save to his records.
+     */
+    StartSave: {
+      /** Field Key */
+      field_key: string;
+      /** Saved */
+      saved: boolean;
+      /** Waiting On */
+      waiting_on: ("month" | "year") | null;
     };
     /** SubmittedOut */
     SubmittedOut: {

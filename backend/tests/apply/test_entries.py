@@ -15,7 +15,10 @@ from teky.apply.entries import (
     jobs,
     month_index,
     months_held,
+    school_name_entry,
+    school_start_part,
     schools,
+    start_on_record,
     wanted,
 )
 from teky.apply.form import FieldKind, FormField
@@ -318,6 +321,45 @@ def test_a_forms_only_start_date_fills_the_schools_start(
     vague = with_dates("Fall 2021", "Aug 2021")
     assert value(month, mine, vague) == "August"
     assert value(year, mine, vague) == "2021"
+
+
+def test_which_part_of_a_schools_start_a_field_asks_for() -> None:
+    def gh(key: str, label: str) -> FormField:
+        return FormField(key=key, label=label, kind="text", section="Apply for this job")
+
+    assert school_start_part(gh("#start-month--0", "Start date month")) == (1, "month")
+    assert school_start_part(gh("#start-year--1", "Start date year")) == (2, "year")
+    assert school_start_part(field("From", "Education 1", "date")) == (1, "date")
+    assert school_start_part(field("First Year Attended", "Education 1")) == (1, "year")
+    assert school_name_entry(gh("#school--1", "School")) == 2
+    assert school_name_entry(field("School or University", "Education 1")) == 1
+    assert school_name_entry(gh("#start-year--0", "Start date year")) is None
+    assert school_name_entry(field("Company", "Work Experience 1")) is None
+    for other in (
+        gh("#end-year--0", "End date year"),
+        gh("#school--0", "School"),
+        field("From", "Work Experience 1", "date"),
+        field("Start date", "Apply for this job"),
+    ):
+        assert school_start_part(other) is None
+
+
+def test_a_start_on_record_needs_both_a_month_and_a_year() -> None:
+    assert start_on_record({"month": "August", "year": "2023"}) == "Aug 2023"
+    assert start_on_record({"month": "09", "year": " 2021 "}) == "Sep 2021"
+    assert start_on_record({"date": "2023-08"}) == "Aug 2023"
+    assert start_on_record({"date": "2023-08-15"}) == "Aug 2023"
+    assert start_on_record({"date": "08/2023"}) == "Aug 2023"
+    assert start_on_record({"date": "August 2023"}) == "Aug 2023"
+    for half in (
+        {"month": "August"},
+        {"year": "2023"},
+        {"date": "2023"},
+        {"month": "Smarch", "year": "2023"},
+        {"month": "13", "year": "2023"},
+        {"month": "August", "year": "23"},
+    ):
+        assert start_on_record(half) is None
 
 
 def test_school_other_names_come_from_the_profile(profile: Profile, master: MasterResume) -> None:

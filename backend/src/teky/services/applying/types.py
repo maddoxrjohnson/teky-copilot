@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from playwright.async_api import Page
 
@@ -132,6 +132,17 @@ class AnswerEdit(Schema):
     value: str | list[str] | None
     # Also save it to the profile's answer bank, for the next form that asks the same question.
     remember: bool = False
+    # Also save it to his records: only for a school's start date they don't have yet.
+    save_to_records: bool = False
+
+
+class StartSave(Schema):
+    """What became of a start date he asked to save to his records."""
+
+    field_key: str
+    saved: bool
+    # The half of the start still to be typed before it can be saved.
+    waiting_on: Literal["month", "year"] | None = None
 
 
 class NothingPrepared(Exception):

@@ -158,7 +158,9 @@ describe("FormPanel", () => {
     await user.click(within(sponsorship).getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(patches).toEqual([[{ field_key: "#sponsorship", value: "No", remember: false }]]),
+      expect(patches).toEqual([
+        [{ field_key: "#sponsorship", value: "No", remember: false, save_to_records: false }],
+      ]),
     );
     expect(await screen.findByText("Answer saved")).toBeInTheDocument();
     const saved = row("Will you require visa sponsorship?");
@@ -311,7 +313,9 @@ describe("FormPanel", () => {
     expect(await within(why).findByRole("alert")).toHaveTextContent(
       "Why Acme?: too long for the form",
     );
-    expect(patches).toEqual([[{ field_key: "#why", value: "Because rockets.", remember: false }]]);
+    expect(patches).toEqual([
+      [{ field_key: "#why", value: "Because rockets.", remember: false, save_to_records: false }],
+    ]);
   });
 
   it("offers to use an answer on every job only where it can be, and not on a sure one", async () => {
@@ -380,8 +384,59 @@ describe("FormPanel", () => {
     await user.click(within(sponsorship).getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(patches).toEqual([[{ field_key: "#sponsorship", value: "No", remember: true }]]),
+      expect(patches).toEqual([
+        [{ field_key: "#sponsorship", value: "No", remember: true, save_to_records: false }],
+      ]),
     );
+  });
+
+  it("offers to save a school's missing start date to his records instead of every job", async () => {
+    const base = makePreparedForm();
+    const month = makeFormField({
+      key: "#start-month--0",
+      label: "Start date month",
+      kind: "select",
+      options: ["July", "August"],
+      rememberable: true,
+      savable_to_records: true,
+    });
+    const { app, patches } = seed({
+      form: {
+        fields: [...base.fields.map((f) => ({ ...f, rememberable: true })), month],
+        unanswered: [{ field_key: month.key, reason: "nothing on record for school 1" }],
+      },
+    });
+    server.use(
+      mockApi.patch("/api/applications/{application_id}/answers", async ({ request }) => {
+        patches.push(((await request.json()) as { answers: AnswerEdit[] }).answers);
+        return makePreparedForm({
+          application_id: app.id,
+          to_records: [{ field_key: month.key, saved: false, waiting_on: "year" }],
+        });
+      }),
+    );
+    const { user } = renderWithProviders(<FormPanel application={app} />);
+
+    await screen.findByText("First Name");
+    const records = { name: "Save to my records (forms only)" };
+    const sponsorship = row("Will you require visa sponsorship?");
+    expect(within(sponsorship).queryByRole("checkbox", records)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit the answer to “Start date month”" }));
+    const start = row("Start date month");
+    expect(within(start).queryByRole("checkbox", { name: REMEMBER })).not.toBeInTheDocument();
+    expect(within(start).getByText(/once its month and year are both answered/)).toBeVisible();
+    await user.selectOptions(within(start).getByRole("combobox"), "August");
+    await user.click(within(start).getByRole("checkbox", records));
+    await user.click(within(start).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(patches).toEqual([
+        [{ field_key: month.key, value: "August", remember: false, save_to_records: true }],
+      ]),
+    );
+    expect(
+      await screen.findByText("Will save to your records once the start year is answered."),
+    ).toBeInTheDocument();
   });
 
   it("opens a sure answer for editing on request", async () => {
@@ -403,7 +458,9 @@ describe("FormPanel", () => {
     await user.click(within(row("First Name")).getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(patches).toEqual([[{ field_key: "#first_name", value: "Jo", remember: false }]]),
+      expect(patches).toEqual([
+        [{ field_key: "#first_name", value: "Jo", remember: false, save_to_records: false }],
+      ]),
     );
   });
 
@@ -602,7 +659,9 @@ describe("FormPanel", () => {
     );
 
     await waitFor(() =>
-      expect(patches).toEqual([[{ field_key: "#cover", value: null, remember: false }]]),
+      expect(patches).toEqual([
+        [{ field_key: "#cover", value: null, remember: false, save_to_records: false }],
+      ]),
     );
     expect(
       within(row("Resume/CV")).queryByRole("button", { name: /Remove the drafted/ }),

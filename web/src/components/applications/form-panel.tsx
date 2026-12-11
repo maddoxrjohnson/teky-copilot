@@ -360,6 +360,7 @@ function AnswerRow({
               // A remembered answer can be wrong, and saving another replaces it.
               (!answer || answer.confidence < minConfidence || answer.source === "answer_bank")
             }
+            offerRecords={field.savable_to_records}
             onDone={() => setEditing(false)}
             onCancel={() => setEditing(false)}
           />
@@ -390,7 +391,9 @@ function AnswerRow({
                 size="icon-xs"
                 disabled={edit.isPending}
                 onClick={() =>
-                  edit.mutate([{ field_key: field.key, value: null, remember: false }])
+                  edit.mutate([
+                    { field_key: field.key, value: null, remember: false, save_to_records: false },
+                  ])
                 }
                 aria-label={`Remove the drafted cover letter for “${field.label}”`}
               >

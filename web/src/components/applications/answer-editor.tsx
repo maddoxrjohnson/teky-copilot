@@ -1,13 +1,14 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError } from "@/lib/api/client";
-import type { FormAnswer, FormField } from "@/lib/api/types";
+import type { FormAnswer, FormField, PreparedForm } from "@/lib/api/types";
 import { useEditAnswers } from "@/lib/queries/applications";
 import { CHOICE_KINDS } from "@/lib/prepared-form";
 
@@ -30,6 +31,18 @@ function initialDraft(field: FormField, answer: FormAnswer | undefined): Draft {
     return typeof value === "string" && value ? [value] : [];
   }
   return typeof value === "string" ? value : "";
+}
+
+/** What became of the school start he asked to save to his records, in words; null if nothing. */
+function recordsNote(form: PreparedForm, key: string): string | null {
+  const records = form.to_records ?? [];
+  const record = records.find((r) => r.field_key === key) ?? records[0];
+  if (!record) return null;
+  if (record.saved) return "Saved this school’s start date to your records.";
+  if (record.waiting_on) {
+    return `Will save to your records once the start ${record.waiting_on} is answered.`;
+  }
+  return "Not saved to your records: they already have this school’s start, or the form names another school.";
 }
 
 /** What's wrong with the draft, checked before it goes to the server; null when it can be saved. */
@@ -61,6 +74,7 @@ export function AnswerEditor({
   labelId,
   applicationId,
   offerRemember,
+  offerRecords,
   onDone,
   onCancel,
 }: {
@@ -70,17 +84,21 @@ export function AnswerEditor({
   applicationId: string;
   /** Whether to offer saving the answer for every form asking this exact question. */
   offerRemember: boolean;
+  /** Whether to offer saving it to his records instead: a school's start date they lack. */
+  offerRecords: boolean;
   onDone: () => void;
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => initialDraft(field, answer));
   const [remember, setRemember] = useState(false);
+  // A tick he gave before stays until the start is saved, so editing the answer keeps it.
+  const [toRecords, setToRecords] = useState(answer?.to_records ?? false);
   const [error, setError] = useState<string | null>(null);
   const edit = useEditAnswers(applicationId);
   const errorId = useId();
   const isChoice = isChoiceField(field);
   // Only a single answer is saved for next time; ticking several boxes can't be.
-  const canRemember = offerRemember && !(Array.isArray(draft) && draft.length > 1);
+  const canRemember = offerRemember && !offerRecords && !(Array.isArray(draft) && draft.length > 1);
   // Forms often ask open questions through one-line inputs; a long answer needs room to read.
   // Decided once, so the box doesn't swap out from under the cursor while typing.
   const [multiline] = useState(
@@ -93,13 +111,16 @@ export function AnswerEditor({
     setError(problem);
     if (problem) return;
     try {
-      await edit.mutateAsync([
+      const form = await edit.mutateAsync([
         {
           field_key: field.key,
           value: isEmpty(draft) ? null : Array.isArray(draft) ? draft : draft.trim(),
           remember: canRemember && remember && !isEmpty(draft),
+          save_to_records: offerRecords && toRecords && !isEmpty(draft),
         },
       ]);
+      const note = recordsNote(form, field.key);
+      if (note) toast.info(note);
       onDone();
     } catch (failure) {
       setError(
@@ -185,6 +206,22 @@ export function AnswerEditor({
           />
           Use this answer for this question on every job
         </label>
+      )}
+      {offerRecords && (
+        <div className="text-muted-foreground text-xs">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={toRecords}
+              onChange={(event) => setToRecords(event.target.checked)}
+            />
+            Save to my records (forms only)
+          </label>
+          <p className="pl-5">
+            Fills this school’s start date on later forms, never your resume. Saved once its month
+            and year are both answered; ticking either one is enough.
+          </p>
+        </div>
       )}
       {error && (
         <p id={errorId} role="alert" className="text-destructive text-xs">

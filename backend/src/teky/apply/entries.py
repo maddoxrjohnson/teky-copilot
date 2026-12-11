@@ -308,6 +308,58 @@ def entry_of(field: FormField) -> tuple[Kind, int] | None:
     return None
 
 
+StartPart = Literal["month", "year", "date"]
+
+
+def school_start_part(field: FormField) -> tuple[int, StartPart] | None:
+    """Which school's start date a field asks for, and whether its month, its year or both."""
+    where = entry_of(field)
+    if where is None or where[0] != "education":
+        return None
+    label = norm(field.label)
+    # The parts a school's answer is matched by before its start, so those win here too.
+    if _is(label, *_SCHOOL_PHRASES, "degree", *_MAJOR_PHRASES, *_GPA_PHRASES):
+        return None
+    if not _is(label, *_START_PHRASES):
+        return None
+    last = label.split()[-1:]
+    if last == ["year"] or _is(label, "first year attended"):
+        return where[1], "year"
+    return where[1], "month" if last == ["month"] else "date"
+
+
+def school_name_entry(field: FormField) -> int | None:
+    """Which school's name a field asks for, by the same words its answer is matched by."""
+    where = entry_of(field)
+    if where is None or where[0] != "education" or field.kind == "checkbox":
+        return None
+    return where[1] if _is(norm(field.label), *_SCHOOL_PHRASES) else None
+
+
+def start_on_record(parts: dict[StartPart, str]) -> str | None:
+    """A school's start as the forms-only start takes it ("Aug 2023"), from a full date or from
+    a month and a year; None until both are known."""
+    when = parts.get("date", "").strip().lower()
+    if named := _NAMED_MONTH.fullmatch(when):
+        month, year = _month_named(named[1]), named[2]
+    elif numbered := _NUMBERED_MONTH.fullmatch(when):
+        month = int(numbered["month"] or numbered[3])
+        year = numbered["year"] or numbered[4]
+    else:
+        said = parts.get("month", "").strip().lower()
+        month = int(said) if said.isdigit() else _month_named(said)
+        year = parts.get("year", "").strip()
+    if month is None or not 1 <= month <= 12 or not re.fullmatch(r"\d{4}", year):
+        return None
+    return f"{_MONTHS[month - 1].title()} {year}"
+
+
+def _month_named(name: str) -> int | None:
+    return next(
+        (n for n, m in enumerate(_MONTH_NAMES, 1) if len(name) >= 3 and m.startswith(name)), None
+    )
+
+
 def _ym(when: date | None, label: str = "") -> str | None:
     """YYYY-MM, or just the year or month where the box asks for only that."""
     if when is None:
@@ -515,6 +567,8 @@ def major_names(major: str) -> tuple[str, ...]:
 
 _SCHOOL_PHRASES = ("school or university", "school", "university", "institution", "college")
 _MAJOR_PHRASES = ("field of study", "major", "discipline")
+_GPA_PHRASES = ("gpa", "overall result", "grade average", "grade point average")
+_START_PHRASES = ("from", "first year attended", "start")
 
 
 def _school_answer(
@@ -522,7 +576,7 @@ def _school_answer(
 ) -> Answer | Unanswered:
     school = attended[number - 1]
     why = f"school {number} on the resume, {school.name}"
-    gpa = _is(label, "gpa", "overall result", "grade average", "grade point average")
+    gpa = _is(label, *_GPA_PHRASES)
     if gpa and school.gpa_only_when_required and not field.required:
         return Unanswered(field_key=field.key, reason="the GPA is given only where it's required")
     degree = degree_aliases(school.degree)
@@ -545,9 +599,9 @@ def _school_answer(
             school.major,
             major_names(school.major) if school.major else (),
         ),
-        (("gpa", "overall result", "grade average", "grade point average"), school.gpa, ()),
+        (_GPA_PHRASES, school.gpa, ()),
         (
-            ("from", "first year attended", "start"),
+            _START_PHRASES,
             _ym(school.start, label),
             _month_aliases(school.start, label),
         ),

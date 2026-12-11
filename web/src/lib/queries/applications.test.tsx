@@ -75,9 +75,30 @@ describe("application mutations", () => {
     const { result, queryClient } = renderHookWithProviders(() => useEditAnswers(application.id));
     seedCache(queryClient);
 
-    act(() => result.current.mutate([{ field_key: "name", value: "Sam", remember: false }]));
+    act(() =>
+      result.current.mutate([
+        { field_key: "name", value: "Sam", remember: false, save_to_records: false },
+      ]),
+    );
 
     await expectRefreshed(queryClient);
+  });
+
+  it("an answer saved to his records refreshes the master resume too", async () => {
+    const form = makePreparedForm({ application_id: application.id });
+    server.use(mockApi.patch("/api/applications/{application_id}/answers", () => form));
+    const { result, queryClient } = renderHookWithProviders(() => useEditAnswers(application.id));
+    seedCache(queryClient);
+    queryClient.setQueryData(queryKeys.resume.master, {});
+
+    act(() =>
+      result.current.mutate([
+        { field_key: "#start-year--0", value: "2023", remember: false, save_to_records: true },
+      ]),
+    );
+
+    await expectRefreshed(queryClient);
+    expect(invalidated(queryClient, queryKeys.resume.master)).toBe(true);
   });
 
   it("an answer saved for next time refreshes the saved answers too", async () => {
@@ -87,7 +108,11 @@ describe("application mutations", () => {
     seedCache(queryClient);
     for (const key of [queryKeys.answers, queryKeys.profile]) queryClient.setQueryData(key, {});
 
-    act(() => result.current.mutate([{ field_key: "name", value: "Sam", remember: true }]));
+    act(() =>
+      result.current.mutate([
+        { field_key: "name", value: "Sam", remember: true, save_to_records: false },
+      ]),
+    );
 
     await expectRefreshed(queryClient);
     expect(invalidated(queryClient, queryKeys.answers)).toBe(true);

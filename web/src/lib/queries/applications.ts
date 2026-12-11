@@ -296,6 +296,10 @@ export function useEditAnswers(id: string) {
         // The profile page saves the whole answer bank back, so it must see the new entry.
         void queryClient.invalidateQueries({ queryKey: queryKeys.profile });
       }
+      // Likewise the resume editor saves the whole master resume back, school start included.
+      if (answers.some((answer) => answer.save_to_records)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.resume.master });
+      }
     },
     // The queue shows how many questions are still open, and the timeline records the edit.
     onSettled: () => invalidateApplication(queryClient, id),
