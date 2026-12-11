@@ -125,3 +125,20 @@ async def test_waiting_for_an_emailed_code_isnt_counted_against_the_pages_deadli
         assert await mail("acme.fa.us2.oraclecloud.com", datetime.now(UTC)) == "Acme Robotics"
         # The 0.3 s wait didn't fire the deadline, and is given back: nearly all 0.2 s is left.
         assert 0.1 < (deadline.when() or 0) - loop.time() <= 0.2
+
+
+async def test_waiting_for_an_emailed_code_pushes_the_outer_backstop_back_too() -> None:
+    async def slow(tenant: str, since: datetime, **_: object) -> str | None:
+        await asyncio.sleep(0.3)
+        return "123456"
+
+    loop = asyncio.get_running_loop()
+    async with (
+        asyncio.timeout(0.25) as backstop,
+        filling.mail_pushes_back(backstop),
+        asyncio.timeout(0.2) as deadline,
+    ):
+        mail = filling._job_mail(slow, "Acme Robotics", deadline)
+        assert mail is not None
+        assert await mail("acme.fa.us2.oraclecloud.com", datetime.now(UTC)) == "123456"
+        assert 0.15 < (backstop.when() or 0) - loop.time() <= 0.25

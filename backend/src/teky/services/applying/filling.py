@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import contextvars
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -177,6 +178,22 @@ async def _open(
     return None
 
 
+# The outer backstops (prepare, submit) wrap the page's deadline from further up than the mail
+# source can see, so they register here to be pushed back by a code wait too.
+_BACKSTOPS: contextvars.ContextVar[tuple[asyncio.Timeout, ...]] = contextvars.ContextVar(
+    "mail_backstops", default=()
+)
+
+
+@contextlib.asynccontextmanager
+async def mail_pushes_back(backstop: asyncio.Timeout) -> AsyncIterator[None]:
+    token = _BACKSTOPS.set((*_BACKSTOPS.get(), backstop))
+    try:
+        yield
+    finally:
+        _BACKSTOPS.reset(token)
+
+
 def _job_mail(
     source: VerifySource | None, job_company: str, deadline: asyncio.Timeout | None = None
 ) -> VerifySource | None:
@@ -195,21 +212,20 @@ def _job_mail(
         resend: Resend | None = None,
     ) -> str | None:
         company = company or job_company
-        when = deadline.when() if deadline is not None else None
-        if deadline is None or when is None:
-            return await source(
-                tenant, since, reset=reset, company=company, digits=digits, resend=resend
-            )
+        timers = [deadline, *_BACKSTOPS.get()] if deadline is not None else []
+        whens = [(timer, when) for timer in timers if (when := timer.when()) is not None]
         loop = asyncio.get_running_loop()
         started = loop.time()
-        deadline.reschedule(when + MAIL_WAIT_S)
+        for timer, when in whens:
+            timer.reschedule(when + MAIL_WAIT_S)
         try:
             return await source(
                 tenant, since, reset=reset, company=company, digits=digits, resend=resend
             )
         finally:
-            if not deadline.expired():
-                deadline.reschedule(when + loop.time() - started)
+            for timer, when in whens:
+                if not timer.expired():
+                    timer.reschedule(when + loop.time() - started)
 
     return read
 

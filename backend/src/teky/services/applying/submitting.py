@@ -29,7 +29,7 @@ from teky.domain.applications import ApplicationStatus
 from teky.domain.clock import day_start
 from teky.domain.enums import ApplicationChannel, EntityType, ReviewKind, ReviewStatus
 from teky.preferences import Preferences
-from teky.services.applying.filling import SiteRefused, _job_mail, _open_target
+from teky.services.applying.filling import SiteRefused, _job_mail, _open_target, mail_pushes_back
 from teky.services.applying.prepared_forms import form_fields, form_sheet, get_prepared
 from teky.services.applying.refilling import _refill
 from teky.services.applying.target import _Target, _target
@@ -37,7 +37,6 @@ from teky.services.applying.types import (
     _CLOSE_GRACE_S,
     _STUCK_AFTER,
     DRY_RUN_REASON,
-    MAIL_WAIT_S,
     AdapterFor,
     CodeSource,
     MailUnavailable,
@@ -198,9 +197,10 @@ async def submit_application(
     try:
         # The window's exit runs the redirect check, so the result is recorded only after it:
         # the exit gets its own time past the deadline, and this backstop still stops it.
-        async with asyncio.timeout(
-            settings.apply_deadline + _CLOSE_GRACE_S + MAIL_WAIT_S
-        ) as backstop:
+        async with (
+            asyncio.timeout(settings.apply_deadline + _CLOSE_GRACE_S) as backstop,
+            mail_pushes_back(backstop),
+        ):
             return await _refill_and_submit(
                 sessionmaker,
                 application_id,
@@ -224,9 +224,7 @@ async def submit_application(
         elif isinstance(exc, SiteRefused):
             error = str(exc)
         elif isinstance(exc, TimeoutError):
-            limit = settings.apply_deadline + (
-                _CLOSE_GRACE_S + MAIL_WAIT_S if backstop.expired() else 0
-            )
+            limit = settings.apply_deadline + (_CLOSE_GRACE_S if backstop.expired() else 0)
             error = f"took longer than {limit:g}s"
         else:
             error = f"{type(exc).__name__}: {exc}"
