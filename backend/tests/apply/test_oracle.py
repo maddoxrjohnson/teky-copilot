@@ -21,11 +21,13 @@ from teky.apply.adapters.oracle import (
     OracleAdapter,
 )
 from teky.apply.answers import map_answers
+from teky.apply.answers.llm import DraftAnswer, DraftAnswers
 from teky.apply.entries import Job, School
 from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
 from teky.apply.profile import EEO, BankAnswer, Profile
 from teky.apply.sheet import Answer, AnswerSheet, Documents, FileRef, Reused
+from teky.llm.fake import FakeLLM
 from teky.services.applying.filling import _open
 from teky.services.applying.refilling import _refill
 from tests.fakes import no_pause
@@ -775,8 +777,10 @@ async def test_a_box_redrawn_after_reading_is_reported_not_waited_on(
 # block's list while its form is open; Save closes the form and makes that card a saved one
 # (a moment later), unless a required box is empty or `refuse` names the tile, and `lose` names
 # tiles whose Save closes the form but keeps no card. Cancel takes the form and its card away.
-# A card's title is the Job Title or Major, as on the captured page; its subtitle (employer or
-# school) is a guess, as no filled card was captured. `cards` are cards an earlier run saved.
+# `openAfter` delays drawing the form; a card marked invalid is a draft Oracle still lists
+# fields to fix on. A card's title is the Job Title or Major, as on the captured page; its
+# subtitle (employer or school) is a guess, as no filled card was captured. `cards` are cards
+# an earlier run saved.
 STEP_2_JS = """(cfg) => {
   window.saved = [];
   window.cancelled = 0;
@@ -815,8 +819,9 @@ STEP_2_JS = """(cfg) => {
     list.append(tile);
     return tile;
   };
-  for (const [qa, lines] of cfg.cards || []) {
-    card(blockOf(document.querySelector(`[data-qa=${qa}]`)), lines);
+  for (const [qa, lines, invalid] of cfg.cards || []) {
+    const saved = card(blockOf(document.querySelector(`[data-qa=${qa}]`)), lines);
+    if (invalid) saved.classList.add('apply-flow-profile-item-tile--invalid');
   }
   const close = (block) => {
     block.querySelectorAll('.profile-item-content, .profile-item-footer')
@@ -839,7 +844,9 @@ STEP_2_JS = """(cfg) => {
   const ungrid = (input) => document.getElementById(input.id + '-mock')?.remove();
   const val = (block, selector) => block.querySelector(selector)?.value || '';
   const ticked = (block, selector) => !!block.querySelector(selector)?.checked;
-  const read = (block) => qaOf(block) === 'add129' ? {
+  const read = (block) => block.querySelector('input[name=sourceName]') ? {
+    source: val(block, 'input[name=sourceName]'),
+  } : qaOf(block) === 'add129' ? {
     employer: val(block, 'input[name=employerName]'),
     title: val(block, 'input[name=jobTitle]'),
     start: [val(block, '[id^=month-startDate-]'), val(block, '[id^=year-startDate-]')],
@@ -887,7 +894,7 @@ STEP_2_JS = """(cfg) => {
         const unnamed = qaOf(block) === 'add129' ? 'Unnamed Job Title' : 'Unnamed Major';
         card(block, [unnamed], true);
         tileOf(block).insertAdjacentHTML('afterend', forms[qaOf(block)]);
-      }, 300);
+      }, cfg.openAfter || 300);
     } else if (button.matches('.save-btn')) {
       const required = block.querySelector('input[aria-required=true]');
       if (!required.value.trim() || (cfg.refuse || []).includes(qaOf(block))) {
@@ -895,7 +902,7 @@ STEP_2_JS = """(cfg) => {
         return;
       }
       const entry = read(block);
-      const lines = entry.employer !== undefined
+      const lines = entry.source !== undefined ? [entry.source] : entry.employer !== undefined
         ? [entry.title, entry.employer] : [entry.major, entry.school];
       const kept = !(cfg.lose || []).includes(qaOf(block));
       if (kept) window.saved.push(entry);
@@ -1390,13 +1397,14 @@ STEP_4_JS = STEP_1_JS | {
 }
 
 
-async def step_four(page: Page, **kwargs: Any) -> OracleAdapter:
+async def step_four(page: Page, *, sources: Sequence[str] = (), **kwargs: Any) -> OracleAdapter:
     last = f"{NW_JOB}/apply/section/4"
     await serve_oracle(page, {last: ["lakeview-step4.html"]}, [])
     adapter = oracle(email=EMAIL, settle_ms=1500, **kwargs)
     await adapter.open(page, last)
     await page.evaluate(LINK_CHECK_JS)
-    await page.evaluate(CX_JS, STEP_4_JS)
+    options = STEP_4_JS["options"] | {"sourceName": list(sources)}
+    await page.evaluate(CX_JS, STEP_4_JS | {"options": options})
     await page.add_style_tag(content=HIDDEN_CONTROL_CSS)
     return adapter
 
@@ -1865,3 +1873,300 @@ async def test_ticks_outside_the_demographic_blocks_are_not_grouped(page: Page) 
 
     assert "Ethnicity" not in labels
     assert "Asian" in labels
+
+
+# Step 4's Source Name block, played by step 2's Add sub-form mock with its captured sub-form.
+# The tile's number is Lakeview's own; Teky finds the block by its title.
+SOURCE_TILE = "add300013536835084-4"
+SOURCES = ["Company Website", "Employee Referral", "LinkedIn", "Newspaper"]
+
+
+async def source_step(page: Page, sources: Sequence[str] = SOURCES, **cfg: Any) -> OracleAdapter:
+    adapter = await step_four(page, sources=sources)
+    form = (FIXTURES / "lakeview-step4-source-form.html").read_text()
+    await page.evaluate(
+        STEP_2_JS, {"forms": {SOURCE_TILE: form}, "options": {"sourceName": sources}, **cfg}
+    )
+    return adapter
+
+
+async def fill_source(
+    adapter: OracleAdapter, page: Page, profile: Profile, label: str = "Source Name"
+) -> tuple[list[FormField], FillReport]:
+    assert await adapter.add_entries(page, {}) == []
+    fields = [f for f in await adapter.fields(page) if f.label == label]
+    sheet = await map_answers(fields, profile)
+    return fields, await adapter.fill(page, sheet.answers, Documents(), fields=fields)
+
+
+def saved_sources(page: Page) -> Any:
+    return page.locator(
+        f"[data-qa={SOURCE_TILE.replace('add', 'profileItem')}]"
+        ":not(.apply-flow-profile-item-tile--active)"
+    ).count()
+
+
+@pytest.mark.browser
+async def test_source_name_is_picked_from_oracles_list_and_saved(
+    page: Page, profile: Profile
+) -> None:
+    adapter = await source_step(page)
+
+    [source], report = await fill_source(adapter, page, profile)
+
+    assert source.options == SOURCES
+    assert report.ok, report.mismatches
+    assert await page.evaluate("window.saved") == [{"source": "LinkedIn"}]
+    assert await no_open_sub_form(page)
+    assert await saved_sources(page) == 1
+    assert await page.evaluate("window.cancelled") == 0
+
+
+@pytest.mark.browser
+async def test_a_source_saved_on_an_earlier_visit_is_left_alone(
+    page: Page, profile: Profile
+) -> None:
+    adapter = await source_step(page, cards=[[SOURCE_TILE, ["Newspaper"]]])
+
+    [source], report = await fill_source(adapter, page, profile)
+
+    assert source.current_value == ["Newspaper"]
+    assert report.ok, report.mismatches
+    assert await page.evaluate("window.saved") == []
+    assert await saved_sources(page) == 1
+    assert await no_open_sub_form(page)
+
+
+@pytest.mark.browser
+async def test_a_source_draft_oracle_still_marks_invalid_is_reported_not_left(
+    page: Page, profile: Profile
+) -> None:
+    adapter = await source_step(page, cards=[[SOURCE_TILE, ["Newspaper"], True]])
+
+    _, report = await fill_source(adapter, page, profile)
+
+    [failed] = report.mismatches
+    assert failed.label == "Source Name"
+    assert "own browser" in (failed.error or "")
+    assert await page.evaluate("window.saved") == []
+    assert await no_open_sub_form(page)
+
+
+@pytest.mark.browser
+async def test_a_source_teky_has_no_answer_for_is_cancelled_and_reported(
+    page: Page, profile: Profile
+) -> None:
+    adapter = await source_step(page, sources=["Newspaper", "Radio"])
+
+    [source], report = await fill_source(adapter, page, profile)
+
+    [failed] = report.mismatches
+    assert failed.label == "Source Name"
+    assert failed.field_key == source.key
+    assert "add it in your own browser" in (failed.error or "")
+    assert await page.evaluate("window.saved") == []
+    assert await page.evaluate("window.cancelled") == 1
+    assert await no_open_sub_form(page)
+
+
+@pytest.mark.browser
+async def test_a_source_oracle_will_not_save_is_cancelled_and_reported(
+    page: Page, profile: Profile
+) -> None:
+    adapter = await source_step(page, refuse=[SOURCE_TILE])
+
+    _, report = await fill_source(adapter, page, profile)
+
+    [failed] = report.mismatches
+    assert failed.label == "Source Name"
+    assert "Oracle kept its form open" in (failed.error or "")
+    assert "add it in your own browser" in (failed.error or "")
+    assert await page.evaluate("window.cancelled") == 1
+    assert await no_open_sub_form(page)
+    assert await saved_sources(page) == 0
+    # Reported once, not again on the step's next batch.
+    again = await adapter.fill(page, [], Documents(), fields=[])
+    assert again.mismatches == []
+
+
+@pytest.mark.browser
+async def test_a_source_form_the_fill_never_reached_is_cancelled_and_reported(
+    page: Page,
+) -> None:
+    adapter = await source_step(page)
+    assert await adapter.add_entries(page, {}) == []
+
+    report = await adapter.fill(page, [], Documents(), fields=[])
+
+    assert [f.label for f in report.mismatches] == ["Source Name"]
+    assert await page.evaluate("window.cancelled") == 1
+    assert await no_open_sub_form(page)
+
+
+@pytest.mark.browser
+async def test_a_source_the_llm_guessed_is_never_saved(page: Page, profile: Profile) -> None:
+    adapter = await source_step(page, sources=["Newspaper", "Radio"])
+    assert await adapter.add_entries(page, {}) == []
+    [source] = [f for f in await adapter.fields(page) if f.label == "Source Name"]
+    guess = DraftAnswer(field_key=source.key, value="Newspaper", confidence=0.9, rationale="")
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[guess])]})
+    sheet = await map_answers([source], profile, llm=llm)
+    assert [a.source for a in sheet.answers] == ["llm"]
+
+    report = await adapter.fill(page, sheet.answers, Documents(), fields=[source])
+
+    [failed] = report.mismatches
+    assert failed.label == "Source Name"
+    assert "own browser" in (failed.error or "")
+    assert await page.evaluate("window.saved") == []
+    assert await page.evaluate("window.cancelled") == 1
+    assert await no_open_sub_form(page)
+
+
+@pytest.mark.browser
+async def test_approve_takes_the_source_he_added_after_teky_refused_a_guess(
+    page: Page, profile: Profile, tmp_path: Path
+) -> None:
+    adapter = await source_step(page, sources=["Newspaper", "Radio"])
+    await all_done(page)
+    fields, sheet, _ = await prepare_step_four(adapter, page, profile, tmp_path)
+    [source] = [f for f in fields if f.label == "Source Name"]
+    guess = Answer(field_key=source.key, value="Newspaper", source="llm", confidence=0.9)
+    sheet = sheet.model_copy(update={"answers": [*sheet.answers, guess]})
+
+    # He adds his own in his browser; the refused guess must not be held against it.
+    await page.locator(f"[data-qa={SOURCE_TILE}]").click()
+    await page.locator("input[name=sourceName]").fill("Radio")
+    await page.locator(".save-btn").click()
+    await page.wait_for_function("() => window.saved.length === 1")
+
+    after = await _refill(
+        oracle(email=EMAIL, settle_ms=1500), page, fields, sheet, Documents(resume_file(tmp_path))
+    )
+    assert not [p for p in after if "Source Name" in p], after
+
+
+@pytest.mark.browser
+async def test_a_source_oracle_does_not_list_is_cancelled_and_reported(page: Page) -> None:
+    adapter = await source_step(page)
+    assert await adapter.add_entries(page, {}) == []
+    [source] = [f for f in await adapter.fields(page) if f.label == "Source Name"]
+    saved = Answer(field_key=source.key, value="Billboard", source="answer_bank", confidence=1)
+
+    report = await adapter.fill(page, [saved], Documents(), fields=[source])
+
+    [failed] = report.mismatches
+    assert failed.label == "Source Name"
+    assert "Billboard" in (failed.error or "")
+    assert await page.evaluate("window.saved") == []
+    assert await page.evaluate("window.cancelled") == 1
+    assert await no_open_sub_form(page)
+
+
+@pytest.mark.browser
+async def test_a_source_form_that_never_opens_is_reported(page: Page) -> None:
+    adapter = await source_step(page)
+    await page.locator(f"[data-qa={SOURCE_TILE}]").evaluate(
+        "(tile) => tile.closest('.profile-add-item').classList.add('profile-add-item--disabled')"
+    )
+    assert await adapter.add_entries(page, {}) == []
+    [source] = [f for f in await adapter.fields(page) if f.label == "Source Name"]
+    saved = Answer(field_key=source.key, value="LinkedIn", source="answer_bank", confidence=1)
+
+    report = await adapter.fill(page, [saved], Documents(), fields=[source])
+
+    [failed] = report.mismatches
+    assert "didn't open" in (failed.error or "")
+    assert await page.evaluate("window.saved") == []
+
+
+@pytest.mark.browser
+async def test_a_source_form_that_opens_late_is_still_saved(page: Page, profile: Profile) -> None:
+    adapter = await source_step(page, openAfter=2500)
+
+    _, report = await fill_source(adapter, page, profile)
+
+    assert report.ok, report.mismatches
+    assert await page.evaluate("window.saved") == [{"source": "LinkedIn"}]
+    assert await no_open_sub_form(page)
+
+
+@pytest.mark.browser
+async def test_a_where_heard_block_is_found_by_its_question(page: Page, profile: Profile) -> None:
+    adapter = await source_step(page)
+    await page.evaluate(
+        """() => {
+          const block = document.querySelector('[id=block-300013536835084]');
+          block.querySelector('.apply-flow-block__title span').textContent =
+            'How did you hear about us?';
+        }"""
+    )
+
+    [source], report = await fill_source(adapter, page, profile, "How did you hear about us?")
+
+    assert source.options == SOURCES
+    assert report.ok, report.mismatches
+    assert len(await page.evaluate("window.saved")) == 1
+
+
+async def prepare_step_four(
+    adapter: OracleAdapter, page: Page, profile: Profile, tmp_path: Path
+) -> tuple[list[FormField], AnswerSheet, FillReport]:
+    assert await adapter.add_entries(page, {}) == []
+    fields = await adapter.fields(page)
+    documents = Documents(resume=resume_file(tmp_path))
+    sheet = await map_answers(fields, profile, documents=documents)
+    return fields, sheet, await adapter.fill(page, sheet.answers, documents, fields=fields)
+
+
+@pytest.mark.browser
+async def test_the_whole_last_step_fills_with_source_name_and_approves(
+    page: Page, profile: Profile, tmp_path: Path
+) -> None:
+    adapter = await source_step(page)
+    await page.evaluate(UPLOAD_JS, {"upload": True})
+    await all_done(page)
+
+    fields, sheet, report = await prepare_step_four(adapter, page, profile, tmp_path)
+
+    by_label = {f.label: f for f in report.fields}
+    assert by_label["Source Name"].ok
+    assert by_label["Upload Resume"].ok
+    assert await page.evaluate("window.saved") == [{"source": "LinkedIn"}]
+    assert await no_open_sub_form(page)
+    assert ORACLE_ESIGN not in await adapter.detect_blockers(page)
+
+    # Approve fills the reviewed answers again on the same draft, the source already saved.
+    problems = await _refill(
+        oracle(email=EMAIL, settle_ms=1500), page, fields, sheet, Documents(resume_file(tmp_path))
+    )
+
+    assert not [p for p in problems if "Source Name" in p], problems
+    assert await page.evaluate("window.saved") == [{"source": "LinkedIn"}]
+
+
+@pytest.mark.browser
+async def test_approve_after_a_reported_source_needs_it_added_then_takes_his(
+    page: Page, profile: Profile, tmp_path: Path
+) -> None:
+    adapter = await source_step(page, sources=["Newspaper", "Radio"])
+    await all_done(page)
+    fields, sheet, report = await prepare_step_four(adapter, page, profile, tmp_path)
+    assert [f.label for f in report.mismatches if f.label == "Source Name"] == ["Source Name"]
+
+    before = await _refill(
+        oracle(email=EMAIL, settle_ms=1500), page, fields, sheet, Documents(resume_file(tmp_path))
+    )
+    assert [p for p in before if "Source Name" in p]
+    assert await no_open_sub_form(page)
+
+    # He adds it himself in his own browser.
+    await page.locator(f"[data-qa={SOURCE_TILE}]").click()
+    await page.locator("input[name=sourceName]").fill("Radio")
+    await page.locator(".save-btn").click()
+    await page.wait_for_function("() => window.saved.length === 1")
+
+    after = await _refill(
+        oracle(email=EMAIL, settle_ms=1500), page, fields, sheet, Documents(resume_file(tmp_path))
+    )
+    assert not [p for p in after if "Source Name" in p], after

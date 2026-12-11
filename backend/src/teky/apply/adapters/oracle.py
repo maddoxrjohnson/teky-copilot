@@ -16,6 +16,7 @@ from teky.apply.adapters.choices import first_choice
 from teky.apply.adapters.generic import GenericAdapter, check_only_among, check_sole_row
 from teky.apply.adapters.waiting import appears, moved_on, until
 from teky.apply.answers import US_STATES
+from teky.apply.answers.source import asks_where_found
 from teky.apply.browser import untraced
 from teky.apply.entries import Job, School, degree_aliases, degree_option, month_index
 from teky.apply.escalation import read_signals
@@ -191,6 +192,34 @@ _ITEMS = ".profile-item-container"
 _SUB_FORM = ".profile-item-content--form"
 _SAVE = "button[data-qa=profileItemInlineSaveButton].save-btn"
 _CANCEL = "button.cancel-btn"
+# Step 4's Source Name block, known by its title as its number is the tenant's own. Its Add
+# sub-form's list is answered with the rest of the step, then saved or cancelled.
+_BLOCKS_JS = """() => [...document.querySelectorAll("[id^=block-]")]
+  .filter((block) => block.querySelector(".profile-item-container")
+    && block.querySelector(".apply-flow-block")?.checkVisibility())
+  .map((block) => [block.id, block.querySelector(".apply-flow-block__title")?.textContent
+    || block.querySelector(".apply-flow-block__form-list")?.getAttribute("aria-label") || ""])"""
+_SOURCE_LIST = 'input.cx-select-input[role=combobox][name*="source" i]'
+_ADD_ANY = "button[data-qa^=add]"
+# No saved source card was captured, so any card counts that isn't the open form's or a draft
+# Oracle lists fields to fix on.
+_SAVED_CARD = (
+    "article.apply-flow-profile-item-tile:not(.apply-flow-profile-item-tile--active)"
+    ":not(.apply-flow-profile-item-tile--invalid)"
+)
+_DRAFT_CARD = (
+    "article.apply-flow-profile-item-tile--invalid:not(.apply-flow-profile-item-tile--active)"
+)
+# Which of these forms, if any, each box is in.
+_IN_FORM_JS = """([keys, forms]) => keys.map((key) => {
+  let el = null;
+  try { el = document.querySelector(key); } catch (e) { return -1; }
+  return el ? forms.findIndex((form) => el.closest(form)) : -1;
+})"""
+# Only these are saved into Oracle's draft before review: the source rule's pick, his saved
+# answer or his own edit, never a drafted guess. The confidence is Teky's default minimum.
+_SURE_SOURCES = ("default", "answer_bank", "human")
+_SURE = 0.75
 _MONTHS = (
     "January", "February", "March", "April", "May", "June", "July", "August", "September",
     "October", "November", "December",
@@ -290,6 +319,30 @@ class _Entry:
     fill: Callable[[str], Awaitable[None]]
 
 
+@dataclass(frozen=True)
+class _Source:
+    label: str
+    block: str
+
+    @property
+    def form(self) -> str:
+        return f"{self.block} {_SUB_FORM}"
+
+    @property
+    def key(self) -> str:
+        # The same on every visit, so a reviewed answer finds it again on approve.
+        return f"{self.form} {_SOURCE_LIST}"
+
+
+def _sure(answer: Answer | None) -> bool:
+    return (
+        answer is not None
+        and answer.source in _SURE_SOURCES
+        and answer.reused is None
+        and answer.confidence >= _SURE
+    )
+
+
 class _NotSeen(FillError):
     """Oracle closed the form but shows no new card: it may have saved it anyway."""
 
@@ -348,6 +401,8 @@ class OracleAdapter(GenericAdapter):
     _schools: Sequence[School] = field(default=(), init=False, repr=False)
     # Jobs and schools that couldn't be added, reported with the section's next fill.
     _entries_failed: list[FieldFill] = field(default_factory=list, init=False, repr=False)
+    # The step's where-found blocks, by their list's key, as last read.
+    _sources: dict[str, _Source] = field(default_factory=dict, init=False, repr=False)
     # Each upload box's slot, found before the upload takes the box away.
     _slots: dict[str, str] = field(default_factory=dict, init=False, repr=False)
     # Each demographic list's rows, read once: fields are read again after every fill.
@@ -482,6 +537,7 @@ class OracleAdapter(GenericAdapter):
         # seconds on each; and an address list's rows depend on the boxes above it.
         fields = await extract_fields(page, probe=False)
         kept = [f for f in fields if not await self._left_alone(page, f)]
+        kept = await self._with_sources(page, kept)
         kept = [await self._with_rows(page, f) for f in await self._tick_groups(page, kept)]
         return kept + await self._pills(page)
 
@@ -523,7 +579,7 @@ class OracleAdapter(GenericAdapter):
 
     async def _with_rows(self, page: Page, field: FormField) -> FormField:
         """A demographic list with what it offers, which its answer has to be one of."""
-        if field.kind != "combobox" or field.options:
+        if field.kind != "combobox" or field.options or field.key in self._sources:
             return field
         if rows := self._rows.get(field.key):
             return field.model_copy(update={"options": rows})
@@ -605,6 +661,8 @@ class OracleAdapter(GenericAdapter):
         if fields is None:
             fields = await self.fields(page)
         by_key = {f.key: f for f in fields}
+        sourced = {a.field_key: a for a in answers if a.field_key in self._sources}
+        answers = [a for a in answers if a.field_key not in sourced]
         own: dict[str, tuple[FormField, Answer]] = {}
         rest: list[Answer] = []
         gone: list[FieldFill] = []
@@ -638,6 +696,9 @@ class OracleAdapter(GenericAdapter):
         self._filled = True
         entries, self._entries_failed = self._entries_failed, []
         checked = await self._still_valid(page, report.fields + filled)
+        for key, source in self._sources.items():
+            done = await self._fill_source(page, source, by_key.get(key), sourced.get(key), exact)
+            checked += [done] if done else []
         return FillReport(fields=checked + gone + await self._own_county(page, counties) + entries)
 
     async def _still_valid(self, page: Page, fills: list[FieldFill]) -> list[FieldFill]:
@@ -959,7 +1020,8 @@ class OracleAdapter(GenericAdapter):
 
     async def add_entries(self, page: Page, wanted: Mapping[str, int]) -> list[str]:
         """On the Experience step: each resume job and school, through its Add sub-form. What
-        can't be added is cancelled and fails the fill."""
+        can't be added is cancelled and fails the fill. On the last step: opens Source Name's
+        sub-form for the fill to answer."""
         if await self._gate_shown(page):
             return []
         jobs = [
@@ -982,7 +1044,160 @@ class OracleAdapter(GenericAdapter):
         ]
         await self._add_all(page, "experience", "129", jobs)
         await self._add_all(page, "education", "106", schools)
+        sources = await self._find_sources(page)
+        self._sources = {s.key: s for s in sources}
+        for source in sources:
+            await self._open_source(page, source)
         return []
+
+    async def _find_sources(self, page: Page) -> list[_Source]:
+        blocks: list[list[str]] = await page.evaluate(_BLOCKS_JS)
+        return [
+            _Source(label, f'[id="{block}"]')
+            for block, title in blocks
+            if (label := clean(title).rstrip(" *"))
+            and (
+                "source" in norm(label).split()
+                or asks_where_found(FormField(key="", label=label, kind="text"))
+            )
+        ]
+
+    async def _with_sources(self, page: Page, fields: list[FormField]) -> list[FormField]:
+        """Each where-found block as one field under its list's own key, whatever its sub-form
+        holds: a saved card shows as the list's pick, and a closed block is still asked."""
+        sources = await self._find_sources(page)
+        self._sources = {s.key: s for s in sources}
+        if not sources:
+            return fields
+        where: list[int] = await page.evaluate(
+            _IN_FORM_JS, [[f.key for f in fields], [s.form for s in sources]]
+        )
+        kept = [f for f, i in zip(fields, where, strict=True) if i < 0]
+        for n, source in enumerate(sources):
+            section = next((f.section for f, i in zip(fields, where, strict=True) if i == n), None)
+            kept.append(await self._source_field(page, source, section))
+        return kept
+
+    async def _source_field(self, page: Page, source: _Source, section: str | None) -> FormField:
+        # Optional: Oracle doesn't require the block, only the list once its form is open, and
+        # a source he saves himself after a failure must not read as unanswered.
+        field = FormField(
+            key=source.key, label=source.label, kind="combobox", required=False, section=section
+        )
+        box = page.locator(source.key)
+        if await page.locator(source.form).count():
+            if not await box.count():
+                return field
+            rows = self._rows.get(source.key)
+            if rows is None:
+                with contextlib.suppress(PlaywrightError, FillError):
+                    await self.pace()
+                    rows = self._rows[source.key] = await self._cx_rows(page, field)
+            shown = None
+            with contextlib.suppress(PlaywrightError):
+                shown = await box.first.input_value(timeout=_LOOK_MS)
+            return field.model_copy(update={"options": rows or [], "current_value": shown or None})
+        saved: list[list[str]] = await page.locator(f"{source.block} {_SAVED_CARD}").evaluate_all(
+            _CARD_LINES_JS
+        )
+        if saved and saved[0]:
+            return field.model_copy(update={"current_value": [saved[0][0]]})
+        return field
+
+    async def _open_source(self, page: Page, source: _Source) -> bool:
+        """Opens the block's Add form unless it is open or holds a card; whether it's open."""
+        block = page.locator(source.block)
+        form = page.locator(source.form)
+        if await form.count():
+            return True
+        if await block.locator(f"{_SAVED_CARD}, {_DRAFT_CARD}").count():
+            return False
+        with contextlib.suppress(PlaywrightError):
+            await self.pace()
+            await block.locator(f"{_ADD_ANY}:visible").first.click(timeout=_LOOK_MS)
+            # Drawn late, it's still used: the fill saves or cancels whatever is open.
+            return await appears(form, self.settle_ms * 2)
+        return False
+
+    async def _fill_source(
+        self,
+        page: Page,
+        source: _Source,
+        field: FormField | None,
+        answer: Answer | None,
+        exact: bool,
+    ) -> FieldFill | None:
+        """Picks and saves the where-found answer, or compares it with a saved card. A form
+        that can't be saved is cancelled, never left open or given a pick Teky can't vouch for.
+        A block left out of this fill only has its open form cancelled."""
+        block = page.locator(source.block)
+        form = page.locator(source.form)
+        cards = block.locator(_SAVED_CARD)
+        expected = _shown(answer) if answer else ""
+        if field is None:
+            if not await form.count():
+                return None
+            field = FormField(key=source.key, label=source.label, kind="combobox")
+            error = "Teky didn't get to it; add it in your own browser"
+        elif await block.locator(_DRAFT_CARD).count():
+            error = "Oracle lists an unfinished one from before; finish it in your own browser"
+        elif not await form.count() and await cards.count():
+            return await self._card_matches(field, answer, cards)
+        elif answer is None:
+            error = "Teky has no answer for it; add it in your own browser"
+        elif not _sure(answer):
+            error = (
+                "Teky saves only your saved answer or its rule here; pick it in your own browser"
+            )
+        else:
+            try:
+                return await self._save_source(page, source, field, answer, exact)
+            except (FillError, PlaywrightError) as exc:
+                error = str(exc).splitlines()[0]
+                if not isinstance(exc, _NotSeen):
+                    error = f"{error}; add it in your own browser"
+        await self._cancel(page, block, source.form)
+        return _failed(field, expected, error)
+
+    async def _card_matches(
+        self, field: FormField, answer: Answer | None, cards: Locator
+    ) -> FieldFill | None:
+        # A guess Teky refused to save never outranks a card he saved himself.
+        if not _sure(answer):
+            return None
+        assert answer is not None
+        expected = _shown(answer)
+        lines = [line for card in await cards.evaluate_all(_CARD_LINES_JS) for line in card]
+        if not any(_is(line, [expected]) for line in lines):
+            error = (
+                "Oracle already has another source saved and Teky never replaces it; "
+                "change it in your own browser if you want this one"
+            )
+            return _failed(field, expected, error, ", ".join(lines))
+        return FieldFill(
+            field_key=field.key, label=field.label, kind=field.kind,
+            expected=expected, actual=expected, ok=True,
+        )  # fmt: skip
+
+    async def _save_source(
+        self, page: Page, source: _Source, field: FormField, answer: Answer, exact: bool
+    ) -> FieldFill:
+        if isinstance(answer.value, FileRef):
+            raise FillError("an Oracle list can't take a document")
+        block = page.locator(source.block)
+        cards = block.locator(_SAVED_CARD)
+        if not await self._open_source(page, source):
+            raise FillError("Oracle didn't open its form")
+        before = await cards.count()
+        names = [first_choice(answer.value), *([] if exact else answer.aliases)]
+        taken = await self._cx_pick(page, field, names)
+        await self.pace()
+        await block.locator(_SAVE).first.click()
+        await self._saved(page, source.form, cards, before)
+        return FieldFill(
+            field_key=field.key, label=field.label, kind=field.kind,
+            expected=taken, actual=taken, ok=True,
+        )  # fmt: skip
 
     async def _add_all(self, page: Page, kind: str, content: str, entries: list[_Entry]) -> None:
         tile = _ADD.format(content)
