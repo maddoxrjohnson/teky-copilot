@@ -11,6 +11,7 @@ from teky.apply.answers.agreements import (
 from teky.apply.answers.bank import BANK_MIN_SCORE, BANK_MIN_SHAPE, bank_answer, yes_no_pair
 from teky.apply.answers.cover_letter import earlier_letter, letter_answer
 from teky.apply.answers.facts import US_STATES
+from teky.apply.answers.former_employer import former_employer_answer
 from teky.apply.answers.llm import (
     ANSWER_RULES,
     CUT_MAX_CONFIDENCE,
@@ -328,7 +329,8 @@ async def map_answers(
                 )
             else:
                 result = (
-                    bank_answer(field, bank, company)
+                    former_employer_answer(field, profile, master, company)
+                    or bank_answer(field, bank, company)
                     or newsletter_answer(field, company)
                     # Plain terms boxes only, and only when his Settings switch is on.
                     or (

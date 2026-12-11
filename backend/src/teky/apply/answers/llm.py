@@ -61,8 +61,9 @@ the value is a list of the options to tick.
 answer would need a fact they don't give (years with a tool the resume doesn't show, a \
 certification, a referral, a past salary, a desired or expected salary or pay \
 rate, a security clearance, a county, relatives or family working at the company, having \
-worked for the company before, conflicts of interest, agreements or non-competes that \
-restrict where they can work), set value to "{NEEDS_HUMAN}". Never guess at those.
+worked for the company before, having worked for its competitors, clients or partners, \
+conflicts of interest, agreements or non-competes that restrict where they can work), set value to \
+"{NEEDS_HUMAN}". Never guess at those.
 - Only the resume's experience section is employment. Projects, even ones still under way, \
 are not employers or jobs: never give a project as a current or past company or job title.
 - Agreements, attestations and consent checkboxes are the candidate's to make: answer \
@@ -102,9 +103,23 @@ def _profile_prompt(profile: Profile, education: ProfileEducation | None) -> str
     return f"# Candidate profile\n\n{json.dumps(facts, indent=2)}"
 
 
+# Only with experience on the resume, and never when he answers this himself on each form.
+WORKED_THERE_RULE = f"""\
+- One exception to the list above: a plain question whether they have ever or previously \
+worked for or been employed by the company they're applying to, offering just Yes and No, \
+follows from the experience section. Yes only when an employer there is that company by name, \
+No when none could be it. If one might be it under another name, or the question asks whether \
+they work there currently, about a time window (such as the last 5 years), about its \
+subsidiaries or affiliates, or about work there as a contractor, through an agency or as an \
+intern, set value to "{NEEDS_HUMAN}"."""
+
+
 def answer_system(profile: Profile, master: MasterResume | None) -> str:
+    worked_there = (
+        bool(master and master.experience) and "former_employee" not in profile.ask_each_time
+    )
     parts = [
-        ANSWER_RULES,
+        ANSWER_RULES + ("\n" + WORKED_THERE_RULE if worked_there else ""),
         UNTRUSTED_NOTE,
         _profile_prompt(profile, resolve_education(profile, master)),
     ]

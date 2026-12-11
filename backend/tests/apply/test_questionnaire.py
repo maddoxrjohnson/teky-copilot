@@ -3,6 +3,7 @@ from datetime import date
 import pytest
 
 from teky.apply.answers import DraftAnswer, DraftAnswers, answer_system, bank_answer, map_answers
+from teky.apply.answers.former_employer import former_employer_answer
 from teky.apply.answers.questionnaire import (
     BY_ID,
     QUESTIONS,
@@ -15,6 +16,7 @@ from teky.apply.form import FieldKind, FormField
 from teky.apply.profile import BankAnswer, Profile, SalaryRange
 from teky.apply.sheet import Answer, JobContext, Unanswered
 from teky.llm.fake import FakeLLM
+from teky.resume.models import Experience, Fact, MasterResume, Project
 
 
 def field(label: str, kind: FieldKind = "radio", options: list[str] | None = None) -> FormField:
@@ -1046,3 +1048,260 @@ async def test_sms_opt_in_other_options_stop_without_sending_him_to_your_answers
     )
     assert sheet.answers == []
     assert "can't answer" in sheet.unanswered[0].reason
+
+
+def worked_at(master: MasterResume, *orgs: str, project: str | None = None) -> MasterResume:
+    jobs = [
+        Experience(
+            id=f"job{i}",
+            org=org,
+            role="Analyst",
+            start="Jun 2023",
+            end="Aug 2024",
+            bullets=[Fact(id=f"job{i}-1", text="Built reports.")],
+        )
+        for i, org in enumerate(orgs)
+    ]
+    projects = (
+        [Project(id="p1", name=project, bullets=[Fact(id="p1-1", text="Wrote a parser.")])]
+        if project
+        else []
+    )
+    return master.model_copy(update={"experience": jobs, "projects": projects})
+
+
+async def resume_mapped(
+    profile: Profile,
+    master: MasterResume | None,
+    label: str,
+    company: str = "Chartis",
+    options: list[str] | None = None,
+) -> Answer | Unanswered:
+    sheet = await map_answers(
+        [field(label, "radio", options or list(YES_NO))],
+        profile,
+        master=master,
+        job=job_at(company),
+        llm=NoLLM(),  # type: ignore[arg-type]
+    )
+    return (sheet.answers or sheet.unanswered)[0]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Have you ever been employed by Chartis in the past?",
+        "Have you ever worked at this company before?",
+        "Have you previously worked for Chartis?",
+    ],
+)
+async def test_a_former_employer_question_is_no_when_the_resume_lacks_the_company(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    resume = worked_at(master, "Lumen Freight")
+    result = await resume_mapped(with_answers(profile), resume, label)
+    assert isinstance(result, Answer), result
+    assert (result.value, result.source) == ("No", "resume")
+    assert result.rationale == "Chartis isn't an employer on your resume"
+
+
+@pytest.mark.parametrize(
+    ("company", "org"),
+    [
+        ("Chartis", "The Chartis Group"),
+        ("The Chartis Group", "Chartis, Inc."),
+        ("Chartis", "chartis"),
+    ],
+)
+async def test_a_former_employer_question_is_yes_when_the_resume_lists_the_company(
+    profile: Profile, master: MasterResume, company: str, org: str
+) -> None:
+    resume = worked_at(master, "Lumen Freight", org)
+    label = "Have you ever been employed by Chartis in the past?"
+    result = await resume_mapped(with_answers(profile), resume, label, company)
+    assert isinstance(result, Answer), result
+    assert (result.value, result.source) == ("Yes", "resume")
+    assert result.rationale == f"{org} is on your resume (Analyst, Jun 2023 to Aug 2024)"
+
+
+async def test_the_resume_beats_a_saved_answer_for_every_company(
+    profile: Profile, master: MasterResume
+) -> None:
+    answered = with_answers(profile, saved("former_employee", "No"))
+    resume = worked_at(master, "The Chartis Group")
+    label = "Have you ever been employed by Chartis in the past?"
+    result = await resume_mapped(answered, resume, label)
+    assert isinstance(result, Answer), result
+    assert (result.value, result.source) == ("Yes", "resume")
+
+
+async def test_a_former_employer_question_picks_worded_yes_no_options(
+    profile: Profile, master: MasterResume
+) -> None:
+    label = "Have you ever been employed by Chartis in the past?"
+    options = ["Yes, I have", "No, I have not"]
+    resume = worked_at(master, "Lumen Freight")
+    result = await resume_mapped(with_answers(profile), resume, label, options=options)
+    assert isinstance(result, Answer), result
+    assert result.value == "No, I have not"
+
+
+async def test_a_project_named_like_the_company_is_not_an_employer(
+    profile: Profile, master: MasterResume
+) -> None:
+    resume = worked_at(master, "Lumen Freight", project="Chartis")
+    label = "Have you ever been employed by Chartis in the past?"
+    result = await resume_mapped(with_answers(profile), resume, label)
+    assert isinstance(result, Answer), result
+    assert result.value == "No"
+
+
+async def test_ask_each_time_still_stops_a_former_employer_question(
+    profile: Profile, master: MasterResume
+) -> None:
+    asked = with_answers(profile, ask_each_time=["former_employee"])
+    resume = worked_at(master, "The Chartis Group")
+    label = "Have you ever been employed by Chartis in the past?"
+    result = await resume_mapped(asked, resume, label, "The Chartis Group")
+    assert isinstance(result, Unanswered)
+
+
+async def test_without_resume_experience_a_former_employer_question_is_left_as_before(
+    profile: Profile, master: MasterResume
+) -> None:
+    label = "Have you ever been employed by Chartis in the past?"
+    for resume in (None, worked_at(master)):
+        result = await resume_mapped(with_answers(profile), resume, label)
+        assert isinstance(result, Unanswered), result
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Have you ever been employed by a Chartis competitor?",
+        "Have you ever been employed by a Chartis client in the past?",
+        "Have you ever been employed by a customer of Chartis?",
+        "Do you have relatives who have been employed by Chartis?",
+        "Do you know anyone who has worked at Chartis?",
+        "Are you eligible for rehire at Chartis?",
+        "Have you ever been employed by Chartis in the past? If so, are you eligible for rehire?",
+        "Have you ever been employed by Northwind in the past?",
+        "Have you ever been employed by any company in the past?",
+    ],
+)
+def test_other_employment_questions_are_not_answered_from_the_resume(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    resume = worked_at(master, "Chartis", "Northwind")
+    f = field(label, "radio", list(YES_NO))
+    assert former_employer_answer(f, with_answers(profile), resume, "Chartis") is None
+
+
+_WORKED_THERE_RULE = "plain question whether they have ever or previously"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Are you a former employee of Chartis?",
+        "Were you ever employed by this company?",
+        "Have you worked for us before?",
+        "Have you worked here before?",
+        "Have you ever been employed by this company? If yes, please list your dates",
+    ],
+)
+async def test_ask_each_time_keeps_the_model_off_former_employer_questions(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    asked = with_answers(profile, ask_each_time=["former_employee"])
+    f = field(label, "radio", list(YES_NO))
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[])]})
+    await map_answers(
+        [f], asked, master=worked_at(master, "Lumen Freight"), job=job_at("Chartis"), llm=llm
+    )
+    for call in llm.calls:
+        assert "having worked for the company before" in call.system
+        assert _WORKED_THERE_RULE not in call.system
+
+
+def test_the_model_answers_only_plain_former_employer_questions_from_the_resume(
+    profile: Profile, master: MasterResume
+) -> None:
+    system = answer_system(with_answers(profile), worked_at(master, "Lumen Freight"))
+    assert _WORKED_THERE_RULE in system
+    for left in ("currently", "subsidiaries", "contractor", "intern", "last 5 years"):
+        assert left in system
+    for resume in (None, worked_at(master)):
+        assert _WORKED_THERE_RULE not in answer_system(with_answers(profile), resume)
+
+
+@pytest.mark.parametrize(
+    ("org", "company"),
+    [
+        ("Capital One", "Capital Group"),
+        ("Apex Systems", "Apex Group"),
+        ("Delta Dental", "Delta"),
+        ("Apple", "Apple Leisure Group"),
+        ("Insight", "Insight Global"),
+        ("Booz Allen Hamilton", "Hamilton"),
+        ("J.P. Morgan", "JPMorgan Chase & Co."),
+    ],
+)
+async def test_a_resume_employer_only_like_the_company_is_never_a_yes(
+    profile: Profile, master: MasterResume, org: str, company: str
+) -> None:
+    label = "Have you ever been employed by this company in the past?"
+    result = await resume_mapped(with_answers(profile), worked_at(master, org), label, company)
+    assert isinstance(result, Unanswered), result
+    assert f"your resume lists {org}" in result.reason
+
+
+async def test_differently_spaced_names_are_the_same_company(
+    profile: Profile, master: MasterResume
+) -> None:
+    label = "Have you ever been employed by this company in the past?"
+    result = await resume_mapped(
+        with_answers(profile), worked_at(master, "J.P. Morgan"), label, "JPMorgan"
+    )
+    assert isinstance(result, Answer), result
+    assert result.value == "Yes"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Have you ever been employed by Chartis or any of its subsidiaries?",
+        "Have you ever been employed by Chartis or any of its affiliates?",
+    ],
+)
+async def test_a_subsidiaries_question_is_yes_or_a_stop_never_no(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    stopped = await resume_mapped(with_answers(profile), worked_at(master, "Lumen Freight"), label)
+    assert isinstance(stopped, Unanswered), stopped
+    worked = await resume_mapped(with_answers(profile), worked_at(master, "Chartis"), label)
+    assert isinstance(worked, Answer), worked
+    assert worked.value == "Yes"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Have you ever been employed by Chartis in the last 5 years?",
+        "Have you been employed by Chartis in the past 12 months?",
+        "Have you been employed by Chartis within the past two years?",
+        "Have you been employed by this company in the past 5 yrs?",
+    ],
+)
+def test_a_former_employer_question_with_a_time_window_stops(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    f = field(label, "radio", list(YES_NO))
+    result = former_employer_answer(
+        f, with_answers(profile), worked_at(master, "Lumen Freight"), "Chartis"
+    )
+    assert isinstance(result, Unanswered), result
+
+
+def test_the_former_employee_hint_says_the_resume_decides() -> None:
+    assert "resume" in (BY_ID["former_employee"].hint or "")

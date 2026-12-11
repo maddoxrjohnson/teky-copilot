@@ -270,8 +270,8 @@ QUESTIONS: tuple[Question, ...] = (
         kind="choice",
         options=YES_NO,
         suggested="No",
-        hint="Teky gives this answer to every company, so choose Ask me each time if some "
-        "of them are past employers.",
+        hint="When your resume lists jobs, it decides this for each company; this answer is "
+        "used only when it can't. Choose Ask me each time to always answer it yourself.",
         patterns=(
             "Have you previously been employed by this company?",
             "Have you previously been employed at this company for any length of time?",
