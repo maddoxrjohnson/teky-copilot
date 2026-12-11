@@ -4,6 +4,7 @@ import re
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
@@ -67,13 +68,14 @@ _SECTION = re.compile(r"/apply/section/(\d+)")
 _STEP_HEADER = "h1"
 # Every section has one of these once it is drawn; the address changes before that.
 _PAGINATION = "[data-qa=applyFlowPaginationNextButton], button.apply-flow-pagination__submit-button"
-# Signing is his to do (commit 4 types it once he approves); until then it is never read.
+# Signed with his full name from his profile only (his call 12-10), never a drafted answer.
 _ESIGN = ".esign-form"
+_SIGNED_BY = ("profile", "human")
 # Labels of the shown required boxes still empty, of required tick and pill groups with nothing
 # picked, and of rows Oracle marked invalid: on the last step those of earlier steps too, which
 # Oracle keeps in the page hidden. Oracle draws each label as "labelText-<control id>" and marks
 # a required group only by its label's class.
-_UNFINISHED_JS = """([skip, submit]) => {
+_UNFINISHED_JS = """([skip, invalidSkip, submit]) => {
   const label = (el) => {
     const id = el.id || el.querySelector("[id]")?.id || "";
     const text = document.getElementById("labelText-" + id) || el.closest(".input-row")
@@ -103,7 +105,7 @@ _UNFINISHED_JS = """([skip, submit]) => {
     .map((row) => row.querySelector("[id^=labelText-], [role=radiogroup], label") || row);
   const last = !!document.querySelector(submit);
   const invalid = [...document.querySelectorAll(".input-row--invalid")]
-    .filter((row) => !row.closest(skip) && (last || row.offsetParent));
+    .filter((row) => !row.closest(invalidSkip) && (last || row.offsetParent));
   return [...new Set([...empty, ...unpicked, ...invalid].map(label))];
 }"""
 # Oracle's single-choice questions, drawn as pills no other control stands behind. Those in an
@@ -194,6 +196,36 @@ _MONTHS = (
     "October", "November", "December",
 )  # fmt: skip
 _TICK = "label[for={}] .apply-flow-input-checkbox__button"
+
+# Supporting Documents: each slot drops its file input once Oracle has the file and names the
+# file on a button instead (seen on a real run's trace).
+_SLOT_JS = """(el) => {
+  const slot = el.closest("resume-upload-button, cover-letter-upload-button, "
+    + "attachment-upload-button");
+  const block = el.closest("[id^=block-]");
+  if (!slot || !block) return null;
+  const same = [...block.querySelectorAll(slot.localName)];
+  return `[id="${block.id}"] ${slot.localName} >> nth=${same.indexOf(slot)}`;
+}"""
+_UPLOADED = ".attachment-upload-button__download"
+# The demographic blocks, whose short lists are read for the answers to pick from.
+_REGULATORY = ".apply-flow-block--diversity, .apply-flow-block--veteran"
+# A demographic question's ticks: hidden boxes, one per option, under the row's own label.
+_TICK_GROUP_JS = """(el, regulatory) => {
+  const row = el.closest(".input-row[role=group][aria-labelledby]");
+  if (!row || !el.closest(regulatory)) return null;
+  if (!el.matches(".input-row__hidden-control[type=checkbox]")) return null;
+  const by = row.getAttribute("aria-labelledby");
+  const label = row.querySelector("[id^=labelText-]")?.textContent
+    || document.getElementById(by)?.textContent || "";
+  return {
+    key: `.input-row[aria-labelledby="${by}"]`,
+    label,
+    required: !!row.querySelector(".input-row__label--required"),
+    option: el.labels[0]?.querySelector(".apply-flow-input-checkbox__label")?.textContent
+      || el.labels[0]?.textContent || "",
+  };
+}"""
 
 
 def _section(url: str) -> str | None:
@@ -316,6 +348,10 @@ class OracleAdapter(GenericAdapter):
     _schools: Sequence[School] = field(default=(), init=False, repr=False)
     # Jobs and schools that couldn't be added, reported with the section's next fill.
     _entries_failed: list[FieldFill] = field(default_factory=list, init=False, repr=False)
+    # Each upload box's slot, found before the upload takes the box away.
+    _slots: dict[str, str] = field(default_factory=dict, init=False, repr=False)
+    # Each demographic list's rows, read once: fields are read again after every fill.
+    _rows: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
 
     @classmethod
     def matches(cls, url: str) -> bool:
@@ -326,6 +362,8 @@ class OracleAdapter(GenericAdapter):
         self._waiting = None
         self._filled = False
         self._entries_failed = []
+        self._slots = {}
+        self._rows = {}
         await super().open(page, url)
         with contextlib.suppress(PlaywrightError):
             await page.wait_for_function(
@@ -444,7 +482,63 @@ class OracleAdapter(GenericAdapter):
         # seconds on each; and an address list's rows depend on the boxes above it.
         fields = await extract_fields(page, probe=False)
         kept = [f for f in fields if not await self._left_alone(page, f)]
+        kept = [await self._with_rows(page, f) for f in await self._tick_groups(page, kept)]
         return kept + await self._pills(page)
+
+    async def _tick_groups(self, page: Page, fields: list[FormField]) -> list[FormField]:
+        """Oracle's demographic ticks, each read as a box of its own, made one field per
+        question, so the question is what gets answered."""
+        out: list[FormField | dict[str, Any]] = []
+        groups: dict[str, dict[str, Any]] = {}
+        for f in fields:
+            found: dict[str, Any] | None = None
+            if f.kind == "checkbox":
+                with contextlib.suppress(PlaywrightError):
+                    found = await page.locator(f.key).first.evaluate(
+                        _TICK_GROUP_JS, _REGULATORY, timeout=_LOOK_MS
+                    )
+            if found is None:
+                out.append(f)
+                continue
+            group = groups.get(found["key"])
+            if group is None:
+                group = groups[found["key"]] = found | {"members": []}
+                out.append(group)
+            group["members"].append((clean(found["option"]), f))
+        return [
+            item
+            if isinstance(item, FormField)
+            else FormField(
+                key=item["key"],
+                label=clean(item["label"]),
+                kind="checkbox",
+                required=item["required"],
+                options=[o for o, _ in item["members"]],
+                option_keys=[m.key for _, m in item["members"]],
+                current_value=[o for o, m in item["members"] if m.current_value],
+                section=item["members"][0][1].section,
+            )
+            for item in out
+        ]
+
+    async def _with_rows(self, page: Page, field: FormField) -> FormField:
+        """A demographic list with what it offers, which its answer has to be one of."""
+        if field.kind != "combobox" or field.options:
+            return field
+        if rows := self._rows.get(field.key):
+            return field.model_copy(update={"options": rows})
+        # One already answered is left shut: opening it is only to answer it.
+        if field.current_value:
+            return field
+        with contextlib.suppress(PlaywrightError, FillError):
+            if await page.locator(field.key).first.evaluate(
+                "(el, block) => !!el.closest(block)", _REGULATORY, timeout=_LOOK_MS
+            ):
+                await self.pace()
+                if rows := await self._cx_rows(page, field):
+                    self._rows[field.key] = rows
+                    return field.model_copy(update={"options": rows})
+        return field
 
     async def _pills(self, page: Page) -> list[FormField]:
         groups: list[dict[str, Any]] = await page.evaluate(
@@ -476,7 +570,15 @@ class OracleAdapter(GenericAdapter):
 
     async def _current(self, page: Page) -> dict[str, str | list[str] | None]:
         current = await super()._current(page)
-        return current | {f.key: f.current_value for f in await self._pills(page)}
+        boxes = [
+            FormField(key=k, label="", kind="checkbox", current_value=v) for k, v in current.items()
+        ]
+        groups = {
+            f.key: f.current_value
+            for f in await self._tick_groups(page, boxes)
+            if f.key not in current
+        }
+        return current | groups | {f.key: f.current_value for f in await self._pills(page)}
 
     async def _choose(self, page: Page, field: FormField, option: str) -> None:
         await self.pace()
@@ -486,7 +588,7 @@ class OracleAdapter(GenericAdapter):
         with contextlib.suppress(PlaywrightError):
             return bool(
                 await page.locator(field.key).first.evaluate(
-                    "(el, skip) => !!el.closest(skip)", f"{_ESIGN}, {_NOT_FILLED}"
+                    "(el, skip) => !!el.closest(skip)", _NOT_FILLED
                 )
             )
         return False
@@ -509,6 +611,11 @@ class OracleAdapter(GenericAdapter):
         for given in answers:
             field = by_key.get(given.field_key)
             answer = _with_scheme(field, given) if field else given
+            # A copied answer was his for another form, not this signature.
+            unsigned = given.source not in _SIGNED_BY or given.reused is not None
+            if field and unsigned and await self._signature(page, field):
+                gone.append(_failed(field, _shown(answer), ORACLE_ESIGN))
+                continue
             role = await self._role(page, field) if field else None
             if field is None or role is None or (role == "phone" and role in own):
                 rest.append(answer)
@@ -567,6 +674,37 @@ class OracleAdapter(GenericAdapter):
                 if shown.strip():
                     found.append(_failed(county, "", ORACLE_OWN_COUNTY, shown))
         return found
+
+    async def _signature(self, page: Page, field: FormField) -> bool:
+        with contextlib.suppress(PlaywrightError):
+            return bool(
+                await page.locator(field.key).first.evaluate(
+                    "(el, esign) => !!el.closest(esign)", _ESIGN, timeout=_LOOK_MS
+                )
+            )
+        return False
+
+    async def _attach(self, page: Page, field: FormField, path: Path) -> str:
+        box = page.locator(field.key).first
+        slot: str | None = await box.evaluate(_SLOT_JS, timeout=_LOOK_MS)
+        if slot is not None:
+            self._slots[field.key] = slot
+        await box.set_input_files(path)
+        if slot is not None:
+            named = page.locator(f"{slot} >> {_UPLOADED}").filter(has_text=path.name)
+            await appears(named, self.page_timeout_ms)
+        return path.name
+
+    async def _upload_name(self, page: Page, field: FormField) -> Locator | None:
+        slot = self._slots.get(field.key)
+        return page.locator(f"{slot} >> {_UPLOADED}") if slot else None
+
+    async def upload_shown(self, page: Page, field: FormField, filename: str) -> bool:
+        # Only Oracle naming the file says it has it: the box can hold a file it refused.
+        shown = await self._upload_name(page, field)
+        if shown is None or not await shown.count():
+            return False
+        return filename in clean(await shown.first.inner_text())
 
     async def _role(self, page: Page, field: FormField) -> str | None:
         """The phone box, a cx-select's name, or None for a box the generic fill takes."""
@@ -1036,10 +1174,13 @@ class OracleAdapter(GenericAdapter):
     async def _unfinished(self, page: Page) -> list[str]:
         found = []
         # Every section is in the page; only the one shown counts.
-        if await page.locator(f"{_ESIGN} input:visible").count():
+        unsigned = page.locator(f"{_ESIGN} input:visible")
+        if any(
+            not v.strip() for v in await unsigned.evaluate_all("(els) => els.map((e) => e.value)")
+        ):
             found.append(ORACLE_ESIGN)
         labels: list[str] = await page.evaluate(
-            _UNFINISHED_JS, [f"{_ESIGN}, {_NOT_FILLED}", self.submit_selector]
+            _UNFINISHED_JS, [f"{_ESIGN}, {_NOT_FILLED}", _NOT_FILLED, self.submit_selector]
         )
         if labels:
             names = ", ".join(clean(label).rstrip(" *") for label in labels)

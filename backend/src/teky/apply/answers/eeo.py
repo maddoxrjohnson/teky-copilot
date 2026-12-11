@@ -51,7 +51,7 @@ _ASKS_VETERAN = ("are you a veteran", "are you a protected veteran")
 _EEO_QUESTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("gender", ("gender", "sex", "gender identity")),
     ("hispanic_latino", ("hispanic", "latino", "latinx")),
-    ("race", ("race", "ethnicity", "racial")),
+    ("race", ("race", "races", "ethnicity", "racial")),
     ("veteran", ("veteran", "military")),
     ("disability", ("disability", "disabled")),
 )
@@ -126,6 +126,23 @@ def _eeo_answer(field: FormField, profile: Profile) -> Answer | Unanswered | Non
     known = [p for phrases, _ in options.values() for p in phrases]
     if not any(_has(norm(o), known) for o in field.options):
         return None
+    if (
+        attr == "hispanic_latino"
+        and choice == "no"
+        and field.kind == "checkbox"
+        and len(field.options) == 1
+        and norm(field.label) != norm(field.options[0])
+        and _has(norm(field.options[0]), options["yes"][0])
+        and not _has(norm(field.options[0]), options["yes"][1])
+    ):
+        # One box saying he is Hispanic, under its own question: "no" is that box left empty.
+        return Answer(
+            field_key=field.key,
+            value=[],
+            source="profile" if attr in profile.eeo.model_fields_set else "default",
+            confidence=DETERMINISTIC_CONFIDENCE,
+            rationale=f"eeo.{attr} is {choice}",
+        )
     phrases, excluded = (_DECLINE, ()) if choice == "decline" else options[choice]
     fitting = [o for o in field.options if _has(norm(o), phrases) and not _has(norm(o), excluded)]
     option = next((o for o in fitting if norm(o) in phrases), fitting[0] if fitting else None)

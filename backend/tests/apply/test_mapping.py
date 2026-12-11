@@ -3020,6 +3020,45 @@ def test_other_wordings_of_the_hispanic_question(
     assert answer(field("Ethnicity", "radio", options), sharing, master).value == options[1]
 
 
+HISPANIC_TICK = "I am Hispanic or Latino."
+
+
+@pytest.mark.parametrize(("hispanic", "expected"), [("yes", HISPANIC_TICK), ("no", [])])
+def test_a_lone_hispanic_tick_under_its_question_is_ticked_only_for_yes(
+    profile: Profile, master: MasterResume, hispanic: str, expected: str | list[str]
+) -> None:
+    # Oracle asks "Ethnicity" with this one box, the races in a group of their own.
+    sharing = profile.model_copy(update={"eeo": EEO(hispanic_latino=hispanic, race="white")})  # type: ignore[arg-type]
+    f = field("Ethnicity", "checkbox", [HISPANIC_TICK])
+    assert answer(f, sharing, master).value == expected
+
+
+@pytest.mark.parametrize("hispanic", ["no", "decline"])
+def test_a_lone_hispanic_box_that_is_its_own_label_is_left_as_before(
+    profile: Profile, master: MasterResume, hispanic: str
+) -> None:
+    sharing = profile.model_copy(update={"eeo": EEO(hispanic_latino=hispanic, race="white")})  # type: ignore[arg-type]
+    f = field(HISPANIC_TICK, "checkbox", [HISPANIC_TICK])
+    assert isinstance(deterministic_answer(f, sharing, master=master), Unanswered)
+
+
+def test_a_declined_lone_hispanic_tick_is_not_answered(
+    profile: Profile, master: MasterResume
+) -> None:
+    sharing = profile.model_copy(update={"eeo": EEO(hispanic_latino="decline", race="white")})
+    f = field("Ethnicity", "checkbox", [HISPANIC_TICK])
+    assert isinstance(deterministic_answer(f, sharing, master=master), Unanswered)
+
+
+def test_a_question_naming_races_is_the_race_question(
+    profile: Profile, master: MasterResume
+) -> None:
+    sharing = profile.model_copy(update={"eeo": EEO(race="asian")})
+    races = ["American Indian or Alaska Native", "Asian", "White"]
+    f = field("Select the races you identify with.", "checkbox", races)
+    assert answer(f, sharing, master).value == ["Asian"]
+
+
 @pytest.mark.parametrize("label", ["Are you a veteran?", "Are you a protected veteran?"])
 def test_ibms_yes_no_veteran_questions(profile: Profile, master: MasterResume, label: str) -> None:
     f = field(label, "radio", ["I do not wish to answer", "No", "Yes"])

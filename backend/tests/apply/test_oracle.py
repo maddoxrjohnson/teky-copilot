@@ -24,8 +24,8 @@ from teky.apply.answers import map_answers
 from teky.apply.entries import Job, School
 from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
-from teky.apply.profile import BankAnswer, Profile
-from teky.apply.sheet import Answer, AnswerSheet, Documents
+from teky.apply.profile import EEO, BankAnswer, Profile
+from teky.apply.sheet import Answer, AnswerSheet, Documents, FileRef, Reused
 from teky.services.applying.filling import _open
 from teky.services.applying.refilling import _refill
 from tests.fakes import no_pause
@@ -401,20 +401,6 @@ async def test_a_captcha_on_the_email_page_stops_before_typing(page: Page) -> No
     assert ORACLE_CAPTCHA in await adapter.detect_blockers(page)
 
 
-@pytest.mark.browser
-async def test_the_e_signature_is_left_unsigned_on_the_last_step(page: Page) -> None:
-    last = f"{NW_JOB}/apply/section/4"
-    await serve_oracle(page, {last: ["lakeview-step4.html"]}, [])
-    adapter = oracle(email=EMAIL)
-    await adapter.open(page, last)
-
-    keys = [f.key for f in await adapter.fields(page)]
-
-    assert keys
-    assert not [k for k in keys if "fullName" in k]
-    assert await adapter.next_step(page) is False
-
-
 STEP_1 = {f"{NW_JOB}/apply/section/1": ["lakeview-step1.html"]}
 # Ahead of the fake's own listener: Next does nothing, or Oracle shows an error instead.
 NEXT_IGNORED = """window.addEventListener('click', (event) => {
@@ -454,10 +440,7 @@ async def test_next_that_stays_on_the_section_says_why(
 async def test_a_filled_last_step_still_waiting_for_his_signature_is_not_ready(
     page: Page, tmp_path: Path
 ) -> None:
-    last = f"{NW_JOB}/apply/section/4"
-    await serve_oracle(page, {last: ["lakeview-step4.html"]}, [])
-    adapter = oracle(email=EMAIL)
-    await adapter.open(page, last)
+    adapter = await step_four(page)
 
     problems = await _refill(
         adapter,
@@ -1393,12 +1376,28 @@ LINK_CHECK_JS = """() => document.addEventListener('blur', (event) => {
 }, true)"""
 
 
-async def step_four(page: Page) -> OracleAdapter:
+# Oracle's own rule for the boxes behind its drawn ticks (from the real page's stylesheet).
+HIDDEN_CONTROL_CSS = (
+    ".input-row__hidden-control{width:0;height:0;opacity:0;clip:rect(0, 0, 0, 0);position:absolute}"
+)
+GENDERS = ["Female", "Male"]
+VETERAN_STATUSES = ["Declines to Self-Identify", "Not a Protected Veteran", "Protected Veteran"]
+STEP_4_JS = STEP_1_JS | {
+    "options": {
+        "US-STANDARD-ORA_GENDER-STANDARD": GENDERS,
+        "US-STANDARD-ORA_VETERAN_STATUS-STANDARD": VETERAN_STATUSES,
+    }
+}
+
+
+async def step_four(page: Page, **kwargs: Any) -> OracleAdapter:
     last = f"{NW_JOB}/apply/section/4"
     await serve_oracle(page, {last: ["lakeview-step4.html"]}, [])
-    adapter = oracle(email=EMAIL)
+    adapter = oracle(email=EMAIL, settle_ms=1500, **kwargs)
     await adapter.open(page, last)
     await page.evaluate(LINK_CHECK_JS)
+    await page.evaluate(CX_JS, STEP_4_JS)
+    await page.add_style_tag(content=HIDDEN_CONTROL_CSS)
     return adapter
 
 
@@ -1538,3 +1537,331 @@ async def test_a_required_box_with_no_label_is_still_named(page: Page, tmp_path:
     [blocker] = await adapter.detect_blockers(page)
 
     assert "an unlabelled required field" in blocker
+
+
+# Oracle's upload, played offline on the captured step 4: a file picked into a slot is sent,
+# and a moment later the slot drops its input and names the file, the way the real page drew
+# the resume slot after an upload (markup from a real run's trace). With `upload` false the
+# slot never shows the file, as when Oracle refuses it. The uploading state between wasn't
+# captured.
+UPLOAD_JS = """(cfg) => document.addEventListener('change', (event) => {
+  const input = event.target;
+  if (!input.matches('input[name=attachment-upload]') || !cfg.upload) return;
+  const name = input.files[0].name;
+  const slot = input.closest('.attachment-upload-button');
+  // The real page drops the box as soon as the upload starts.
+  setTimeout(() => input.closest('.attachment-upload-button__upload-button').remove(), 0);
+  setTimeout(() => {
+    slot.className = 'attachment-upload-button attachment-upload-button--filled';
+    slot.innerHTML = '<div class="attachment-upload-button__container font-family-secondary">'
+      + '<div class="attachment-upload-button__filled">'
+      + `<button type="button" class="attachment-upload-button__download">${name}</button>`
+      + '<button type="button" class="attachment-upload-button__bottom-button">Remove</button>'
+      + '</div></div>';
+  }, 300);
+}, true)"""
+
+
+def resume_file(tmp_path: Path) -> Path:
+    path = tmp_path / "resume.pdf"
+    path.write_bytes(b"%PDF-1.4 test")
+    return path
+
+
+@pytest.mark.browser
+async def test_his_resume_goes_into_the_resume_slot_and_oracle_shows_it(
+    page: Page, tmp_path: Path
+) -> None:
+    adapter = await step_four(page)
+    await page.evaluate(UPLOAD_JS, {"upload": True})
+    resume = resume_file(tmp_path)
+    slot = next(f for f in await adapter.fields(page) if f.label == "Upload Resume")
+    answer = Answer(
+        field_key=slot.key, value=FileRef(kind="resume", path=resume), source="resume",
+        confidence=1.0,
+    )  # fmt: skip
+
+    report = await adapter.fill(page, [answer], Documents(resume=resume), fields=[slot])
+
+    assert report.ok, report.mismatches
+    [filled] = report.fields
+    assert filled.actual == "resume.pdf"
+    assert (
+        await page.locator("resume-upload-button .attachment-upload-button__download").inner_text()
+        == "resume.pdf"
+    )
+    # The cover letter slot was left alone.
+    assert await page.locator("cover-letter-upload-button input[type=file]").count() == 1
+
+
+@pytest.mark.browser
+async def test_an_upload_oracle_never_shows_is_a_failure(page: Page, tmp_path: Path) -> None:
+    adapter = await step_four(page, page_timeout_ms=1000)
+    await page.evaluate(UPLOAD_JS, {"upload": False})
+    resume = resume_file(tmp_path)
+    slot = next(f for f in await adapter.fields(page) if f.label == "Upload Resume")
+    answer = Answer(
+        field_key=slot.key, value=FileRef(kind="resume", path=resume), source="resume",
+        confidence=1.0,
+    )  # fmt: skip
+
+    report = await adapter.fill(page, [answer], Documents(resume=resume), fields=[slot])
+
+    [failed] = report.mismatches
+    assert failed.field_key == slot.key
+    assert report.failed_uploads
+
+
+async def demographics(adapter: OracleAdapter, page: Page) -> dict[str, FormField]:
+    return {
+        f.label: f
+        for f in await adapter.fields(page)
+        if f.section in ("Demographic Information", "Veteran Information")
+    }
+
+
+async def ticked(page: Page) -> list[str]:
+    return await page.evaluate(
+        "() => [...document.querySelectorAll('[id^=dq-option-]:checked')].map((el) => el.id)"
+    )
+
+
+@pytest.mark.browser
+async def test_oracles_tick_boxes_are_read_as_its_two_questions(page: Page) -> None:
+    adapter = await step_four(page)
+
+    found = await demographics(adapter, page)
+
+    ethnicity = found["Ethnicity"]
+    assert (ethnicity.kind, ethnicity.options) == ("checkbox", ["I am Hispanic or Latino."])
+    races = found["Select the races you identify with."]
+    assert races.kind == "checkbox"
+    assert races.options == [
+        "American Indian or Alaska Native",
+        "Asian",
+        "Black or African American",
+        "Native Hawaiian or other Pacific Islander",
+        "White",
+    ]
+    assert races.current_value == []
+    assert not [label for label in found if label in races.options]
+    assert found["Gender"].options == GENDERS
+    assert found["Veteran Status"].options == VETERAN_STATUSES
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("eeo", "before", "after"),
+    [
+        (EEO(hispanic_latino="yes", race="white"), [], ["dq-option-4", "dq-option-1"]),
+        (EEO(hispanic_latino="no", race="asian"), ["dq-option-4"], ["dq-option-5"]),
+    ],
+)
+async def test_his_ethnicity_and_race_tick_oracles_boxes(
+    page: Page, profile: Profile, eeo: EEO, before: list[str], after: list[str]
+) -> None:
+    adapter = await step_four(page)
+    for box in before:
+        await page.locator(f"#{box}").evaluate("el => { el.checked = true; }")
+    sharing = profile.model_copy(update={"eeo": eeo})
+    fields = list((await demographics(adapter, page)).values())
+    ticks = [f for f in fields if f.kind == "checkbox"]
+
+    sheet = await map_answers(ticks, sharing)
+    report = await adapter.fill(page, sheet.answers, Documents(), fields=ticks)
+
+    assert sorted(a.field_key for a in sheet.answers) == sorted(f.key for f in ticks)
+    assert report.ok, report.mismatches
+    assert sorted(await ticked(page)) == sorted(after)
+
+
+@pytest.mark.browser
+async def test_a_race_oracle_does_not_list_ticks_nothing(page: Page, profile: Profile) -> None:
+    adapter = await step_four(page)
+    sharing = profile.model_copy(update={"eeo": EEO(hispanic_latino="decline", race="two_or_more")})
+    ticks = [f for f in (await demographics(adapter, page)).values() if f.kind == "checkbox"]
+
+    sheet = await map_answers(ticks, sharing)
+    await adapter.fill(page, sheet.answers, Documents(), fields=ticks)
+
+    assert sheet.answers == []
+    assert {u.field_key for u in sheet.unanswered} == {f.key for f in ticks}
+    assert await ticked(page) == []
+
+
+@pytest.mark.browser
+async def test_gender_and_veteran_status_are_picked_from_oracles_lists(
+    page: Page, profile: Profile, tmp_path: Path
+) -> None:
+    adapter = await step_four(page)
+    sharing = profile.model_copy(update={"eeo": EEO(gender="male", veteran="not_veteran")})
+    found = await demographics(adapter, page)
+    lists = [found["Gender"], found["Veteran Status"]]
+
+    sheet = await map_answers(lists, sharing)
+    report = await adapter.fill(page, sheet.answers, Documents(), fields=lists)
+
+    assert report.ok, report.mismatches
+    assert await shown(page, "US-STANDARD-ORA_GENDER-STANDARD") == "Male"
+    assert await shown(page, "US-STANDARD-ORA_VETERAN_STATUS-STANDARD") == "Not a Protected Veteran"
+
+
+def all_done(page: Page) -> Any:
+    # As on a form whose earlier steps were filled: the captured one still has them marked.
+    return page.evaluate(
+        """() => document.querySelectorAll('.input-row--invalid')
+          .forEach((row) => row.classList.remove('input-row--invalid'))"""
+    )
+
+
+@pytest.mark.browser
+async def test_the_e_signature_is_his_full_name_from_his_profile(
+    page: Page, profile: Profile
+) -> None:
+    adapter = await step_four(page)
+    await all_done(page)
+    signature = next(f for f in await adapter.fields(page) if f.section == "E-Signature")
+
+    sheet = await map_answers([signature], profile)
+    report = await adapter.fill(page, sheet.answers, Documents(), fields=[signature])
+
+    assert report.ok, report.mismatches
+    assert sheet.answers[0].source == "profile"
+    assert await page.locator("input[name=fullName]").input_value() == profile.full_name
+    assert await adapter.detect_blockers(page) == []
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("source", ["llm", "answer_bank", "default"])
+async def test_an_e_signature_not_from_his_profile_is_never_typed(page: Page, source: str) -> None:
+    adapter = await step_four(page)
+    await all_done(page)
+    signature = next(f for f in await adapter.fields(page) if f.section == "E-Signature")
+    drafted = Answer(field_key=signature.key, value="Jordan Rivera", source=source, confidence=1)  # type: ignore[arg-type]
+
+    report = await adapter.fill(page, [drafted], Documents(), fields=[signature])
+
+    [failed] = report.mismatches
+    assert failed.field_key == signature.key
+    assert await page.locator("input[name=fullName]").input_value() == ""
+    assert ORACLE_ESIGN in await adapter.detect_blockers(page)
+
+
+@pytest.mark.browser
+async def test_the_last_step_filled_is_ready_and_submit_is_never_clicked(
+    page: Page, profile: Profile
+) -> None:
+    adapter = await step_four(page)
+    await all_done(page)
+    await page.evaluate(
+        """() => document.addEventListener('click', (event) => {
+          if (event.target.closest('button.apply-flow-pagination__submit-button'))
+            window.submitted = true;
+        }, true)"""
+    )
+    assert await page.locator(adapter.submit_selector or "").count() == 1
+    signature = next(f for f in await adapter.fields(page) if f.section == "E-Signature")
+    unsigned = await adapter.fill(page, [], Documents(), fields=[])
+    assert unsigned.ok
+    assert ORACLE_ESIGN in await adapter.detect_blockers(page)
+
+    sheet = await map_answers([signature], profile)
+    await adapter.fill(page, sheet.answers, Documents(), fields=[signature])
+
+    assert await adapter.detect_blockers(page) == []
+    assert await adapter.next_step(page) is False
+    assert await page.evaluate("window.submitted") is None
+
+
+OPENS_JS = """() => {
+  window.opened = [];
+  document.addEventListener('click', (event) => {
+    const toggle = event.target.closest('button[id$=-toggle-button]');
+    if (toggle) window.opened.push(toggle.id.replace(/-\\d+-toggle-button$/, ''));
+  }, true);
+}"""
+
+
+@pytest.mark.browser
+async def test_oracles_demographic_lists_are_read_once(page: Page, profile: Profile) -> None:
+    adapter = await step_four(page)
+    await page.evaluate(OPENS_JS)
+
+    fields = await adapter.fields(page)
+    gender = next(f for f in fields if f.label == "Gender")
+    sharing = profile.model_copy(update={"eeo": EEO(gender="male")})
+    sheet = await map_answers([gender], sharing)
+    await adapter.fill(page, sheet.answers, Documents(), fields=[gender])
+    await adapter.new_fields(page, {f.key for f in fields})
+    again = next(f for f in await adapter.fields(page) if f.label == "Gender")
+
+    assert again.options == GENDERS
+    # Once each to read it, and Gender once more for the pick.
+    assert sorted(await page.evaluate("window.opened")) == sorted(
+        [
+            "US-STANDARD-ORA_GENDER-STANDARD",
+            "US-STANDARD-ORA_VETERAN_STATUS-STANDARD",
+            "US-STANDARD-ORA_GENDER-STANDARD",
+        ]
+    )
+
+
+@pytest.mark.browser
+async def test_a_demographic_list_already_answered_is_not_opened(page: Page) -> None:
+    adapter = await step_four(page)
+    await page.evaluate(OPENS_JS)
+    await page.locator("input[name=US-STANDARD-ORA_GENDER-STANDARD]").fill("Female")
+
+    await adapter.fields(page)
+
+    assert await page.evaluate("window.opened") == ["US-STANDARD-ORA_VETERAN_STATUS-STANDARD"]
+
+
+@pytest.mark.browser
+async def test_a_signature_oracle_marks_invalid_is_named(page: Page, profile: Profile) -> None:
+    adapter = await step_four(page)
+    await all_done(page)
+    signature = next(f for f in await adapter.fields(page) if f.section == "E-Signature")
+    sheet = await map_answers([signature], profile)
+    await adapter.fill(page, sheet.answers, Documents(), fields=[signature])
+    await page.locator("input[name=fullName]").evaluate(
+        "el => el.closest('.input-row').classList.add('input-row--invalid')"
+    )
+
+    blockers = await adapter.detect_blockers(page)
+
+    assert ORACLE_ESIGN not in blockers
+    assert any("Full Name" in b for b in blockers)
+
+
+@pytest.mark.browser
+async def test_a_signature_copied_from_another_form_is_never_typed(page: Page) -> None:
+    adapter = await step_four(page)
+    signature = next(f for f in await adapter.fields(page) if f.section == "E-Signature")
+    copied = Answer(
+        field_key=signature.key,
+        value="Jordan Rivera",
+        source="human",
+        confidence=1,
+        reused=Reused(wording="Full Name", how="copied", company="Elsewhere"),
+    )
+
+    report = await adapter.fill(page, [copied], Documents(), fields=[signature])
+
+    [failed] = report.mismatches
+    assert failed.field_key == signature.key
+    assert await page.locator("input[name=fullName]").input_value() == ""
+
+
+@pytest.mark.browser
+async def test_ticks_outside_the_demographic_blocks_are_not_grouped(page: Page) -> None:
+    adapter = await step_four(page)
+    await page.evaluate(
+        """() => document.querySelector('.apply-flow-block--diversity')
+          .classList.remove('apply-flow-block--diversity')"""
+    )
+
+    labels = {f.label for f in await adapter.fields(page)}
+
+    assert "Ethnicity" not in labels
+    assert "Asian" in labels
