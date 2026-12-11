@@ -283,7 +283,8 @@ async def test_the_digest_lists_what_waits_and_what_went_out(db: AsyncSession) -
     payload = await build_digest(db, day_start=start, now=datetime.now(UTC))
 
     assert [i["title"] for i in payload["pending_reviews"]] == ["Backend Engineer"]
-    assert payload["needs_human"] == [
+    # Both changed in one transaction, so their updated_at ties and the order is arbitrary.
+    assert sorted(payload["needs_human"], key=lambda i: i["title"]) == [
         {"application_id": str(stuck.id), "title": "Data Engineer", "company": "Bolt"}
         | {"reason": "captcha", "status": "needs_human"},
         {"application_id": str(held.id), "title": "QA Engineer", "company": "Cove"}
