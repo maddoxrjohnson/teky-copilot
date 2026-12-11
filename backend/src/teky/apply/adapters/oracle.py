@@ -11,7 +11,14 @@ from urllib.parse import urlsplit
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page, Response
 
-from teky.apply.adapters.base import EmailCheck, FieldFill, FillError, FillReport, host
+from teky.apply.adapters.base import (
+    RESEND_S,
+    EmailCheck,
+    FieldFill,
+    FillError,
+    FillReport,
+    host,
+)
 from teky.apply.adapters.choices import first_choice
 from teky.apply.adapters.generic import GenericAdapter, check_only_among, check_sole_row
 from teky.apply.adapters.waiting import appears, moved_on, until
@@ -63,6 +70,7 @@ _GATE_NEXT = "button[type=submit][aria-label=Next]"
 _CAPTCHA = "captcha *"
 _PIN = "input[id^=pin-code-]"
 _VERIFY = "button.apply-flow-dialog__button--primary"
+_RESEND = "button.pin-code-form__action-button"
 _ERROR_TOAST = "li.cx-notifications__item--error"
 _TOKENS = "/recruitingCEVerificationTokens"
 _SECTION = re.compile(r"/apply/section/(\d+)")
@@ -393,6 +401,11 @@ class OracleAdapter(GenericAdapter):
     page_timeout_ms: float = 30_000
     _problem: str | None = field(default=None, init=False, repr=False)
     _waiting: EmailCheck | None = field(default=None, init=False, repr=False)
+    # Whether a new code was asked for: at most once, since each one voids the code before it.
+    _resend_tried: bool = field(default=False, init=False, repr=False)
+    _resent: bool = field(default=False, init=False, repr=False)
+    # Oracle turned down the code Teky typed.
+    _turned_down: bool = field(default=False, init=False, repr=False)
     # Whether this section has been filled since it was reached: Next never checks anything,
     # so what a filled section still lacks is reported then, and not on arrival.
     _filled: bool = field(default=False, init=False, repr=False)
@@ -415,6 +428,9 @@ class OracleAdapter(GenericAdapter):
     async def open(self, page: Page, url: str) -> None:
         self._problem = None
         self._waiting = None
+        self._resend_tried = False
+        self._resent = False
+        self._turned_down = False
         self._filled = False
         self._entries_failed = []
         self._slots = {}
@@ -463,8 +479,10 @@ class OracleAdapter(GenericAdapter):
             with contextlib.suppress(PlaywrightError):
                 if await self._form_drawn(page):
                     return
-                if await page.locator(_PIN).count():
-                    self._waiting = EmailCheck(tenant=host(page.url), since=clicked_at)
+                if digits := await page.locator(_PIN).count():
+                    self._waiting = EmailCheck(
+                        tenant=host(page.url), since=clicked_at, digits=digits
+                    )
                     return
                 if problem := await self._toast(page):
                     self._problem = problem
@@ -507,6 +525,23 @@ class OracleAdapter(GenericAdapter):
             return None
         return self._waiting
 
+    async def resend_code(self, page: Page) -> datetime | None:
+        # A button that won't click is a code that never came, not a crashed prepare.
+        if self._resend_tried or self._waiting is None:
+            return None
+        self._resend_tried = True
+        button = page.locator(_RESEND).first
+        with contextlib.suppress(PlaywrightError):
+            if not await button.is_visible():
+                return None
+            await self.pace()
+            asked = datetime.now(UTC)
+            # Within the time the code wait keeps for it, the pause before included.
+            await button.click(timeout=(RESEND_S - 1) * 1000)
+            self._resent = True
+            return asked
+        return None
+
     async def verify_email(self, page: Page, proof: str) -> None:
         boxes = page.locator(_PIN)
         if not proof.isdigit() or await boxes.count() != len(proof):
@@ -528,6 +563,7 @@ class OracleAdapter(GenericAdapter):
                     if await self._form_drawn(page):
                         self._waiting = None
                         return
+        self._turned_down = True
         raise FillError("Oracle didn't take the emailed code")
 
     async def fields(self, page: Page) -> list[FormField]:
@@ -1382,7 +1418,19 @@ class OracleAdapter(GenericAdapter):
         if self._problem is not None:
             return [*common, self._problem]
         if self.email and await page.locator(_PIN).count():
-            return [*common, f"{ORACLE_CODE} {self.email}; finish this one in your own browser"]
+            # A new code is asked for only after Gmail was read and had none.
+            looked = ""
+            if self._resent and self._turned_down:
+                looked = ", but didn't take the new one Teky asked for and read from Gmail"
+            elif self._resent:
+                looked = (
+                    ", but none Teky could use reached Gmail, even after it asked Oracle for a "
+                    "new one"
+                )
+            return [
+                *common,
+                f"{ORACLE_CODE} {self.email}{looked}; finish this one in your own browser",
+            ]
         # The gate may be drawn after the URL changes, so the URL alone settles it.
         return [*common, ORACLE_EMAIL_GATE]
 

@@ -151,7 +151,9 @@ class Tenant:
             **extra,
         )
 
-    async def inbox(self, tenant: str, since: datetime, *, reset: bool = False) -> str | None:
+    async def inbox(
+        self, tenant: str, since: datetime, *, reset: bool = False, **_: object
+    ) -> str | None:
         # The applicant's mailbox: the newest link of the kind asked for that the tenant sent,
         # read back as far as the real inbox does, a little before `since`.
         self.checked.append((tenant, since))
@@ -1018,7 +1020,9 @@ async def test_an_expired_emailed_link_is_not_taken_as_verified(tenant: Tenant) 
 async def test_a_new_account_whose_email_isnt_found_yet_says_to_confirm_it_not_resend(
     tenant: Tenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def nothing_yet(tenant_name: str, since: datetime, *, reset: bool = False) -> None:
+    async def nothing_yet(
+        tenant_name: str, since: datetime, *, reset: bool = False, **_: object
+    ) -> None:
         return None
 
     monkeypatch.setattr(tenant, "inbox", nothing_yet)
@@ -1041,7 +1045,9 @@ async def test_a_new_account_email_missed_by_the_wait_is_never_read_on_a_later_r
     """A re-prepare finds the account there already, so Workday mails nothing new and the
     first email is left to the person: the first stop says so rather than to wait."""
 
-    async def nothing_yet(tenant_name: str, since: datetime, *, reset: bool = False) -> None:
+    async def nothing_yet(
+        tenant_name: str, since: datetime, *, reset: bool = False, **_: object
+    ) -> None:
         return None
 
     monkeypatch.setattr(tenant, "inbox", nothing_yet)
@@ -1287,7 +1293,9 @@ async def test_resend_is_never_asked_where_teky_reset_the_password(tenant: Tenan
 async def test_a_resend_whose_mail_never_comes_says_teky_asked_for_one(
     tenant: Tenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def nothing_yet(tenant_name: str, since: datetime, *, reset: bool = False) -> None:
+    async def nothing_yet(
+        tenant_name: str, since: datetime, *, reset: bool = False, **_: object
+    ) -> None:
         return None
 
     await _old_unverified_account(tenant)
@@ -2059,7 +2067,9 @@ async def test_a_reset_that_doesnt_get_it_signed_in_stops_until_marked_fixed(
 async def test_a_reset_email_that_doesnt_come_is_not_asked_for_twice(
     tenant: Tenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def nothing_yet(tenant_name: str, since: datetime, *, reset: bool = False) -> None:
+    async def nothing_yet(
+        tenant_name: str, since: datetime, *, reset: bool = False, **_: object
+    ) -> None:
         return None
 
     monkeypatch.setattr(tenant, "inbox", nothing_yet)

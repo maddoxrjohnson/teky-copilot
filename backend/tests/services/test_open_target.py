@@ -1,4 +1,6 @@
+import asyncio
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, cast
 from unittest.mock import AsyncMock
 
@@ -109,3 +111,17 @@ async def test_open_target_hosted_form_refused_is_site_refused() -> None:
         )
 
     assert str(raised.value) == filling.SITE_REFUSED
+
+
+async def test_waiting_for_an_emailed_code_isnt_counted_against_the_pages_deadline() -> None:
+    async def slow(tenant: str, since: datetime, *, company: str = "", **_: object) -> str | None:
+        await asyncio.sleep(0.3)
+        return company
+
+    loop = asyncio.get_running_loop()
+    async with asyncio.timeout(0.2) as deadline:
+        mail = filling._job_mail(slow, "Acme Robotics", deadline)
+        assert mail is not None
+        assert await mail("acme.fa.us2.oraclecloud.com", datetime.now(UTC)) == "Acme Robotics"
+        # The 0.3 s wait didn't fire the deadline, and is given back: nearly all 0.2 s is left.
+        assert 0.1 < (deadline.when() or 0) - loop.time() <= 0.2

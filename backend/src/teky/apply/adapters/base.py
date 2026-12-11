@@ -77,12 +77,18 @@ class StepError(Exception):
 INBOX_SLACK = timedelta(minutes=2)
 
 
+# What asking a site for a new emailed code may take, its pause and click included.
+RESEND_S = 5.0
+
+
 class EmailCheck(Schema):
     # Whose mail to look for (the tenant's host), and how far back.
     tenant: str
     since: datetime
     # The link that sets a new password, rather than one that confirms the address.
     reset: bool = False
+    # How many digits the page's code boxes take, where it has them.
+    digits: int | None = None
 
 
 class SubmitResult(Schema):
@@ -168,6 +174,10 @@ class Adapter(Protocol):
         ...
 
     async def verify_email(self, page: Page, proof: str) -> None: ...
+
+    async def resend_code(self, page: Page) -> datetime | None:
+        """Asks the site to email a new code; when it was asked, or None where it can't."""
+        ...
 
 
 async def status(page: Page) -> int:

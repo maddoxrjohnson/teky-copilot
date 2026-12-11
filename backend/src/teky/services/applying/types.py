@@ -17,6 +17,7 @@ from teky.db.models import Application
 from teky.domain.applications import ApplicationStatus
 from teky.llm.base import LLM
 from teky.resume.models import MasterResume
+from teky.services.security_codes import ORACLE_BUDGET_S
 
 # A form can be (re)prepared from these; the stale form of one in review is replaced.
 PREPARABLE = frozenset(
@@ -62,12 +63,30 @@ OpenWorkspace = Callable[[uuid.UUID], AbstractAsyncContextManager[Workspace]]
 CodeSource = Callable[[str, datetime], Awaitable[str | None]]
 
 
+# Asks the site to email a new code; when it was asked, or None where it couldn't be.
+Resend = Callable[[], Awaitable[datetime | None]]
+
+# The longest an emailed code is waited for (Oracle's two waits with a new code asked for
+# between them, or its turn behind another prepare), plus room for the Gmail and Redis
+# calls around it; added to the deadlines that cover opening the form.
+MAIL_WAIT_S = ORACLE_BUDGET_S + 10
+
+
 class VerifySource(Protocol):
     """The link (or code) Workday emails to confirm a new account, or with `reset` the link
-    that sets a new password: (tenant, sent no earlier than)."""
+    that sets a new password: (tenant, sent no earlier than). For a code, the job's `company`
+    and the number of `digits` the page takes help tell it from other mail, and `resend` asks
+    for a new one."""
 
     async def __call__(
-        self, tenant: str, since: datetime, *, reset: bool = False
+        self,
+        tenant: str,
+        since: datetime,
+        *,
+        reset: bool = False,
+        company: str = "",
+        digits: int | None = None,
+        resend: Resend | None = None,
     ) -> str | None: ...
 
 

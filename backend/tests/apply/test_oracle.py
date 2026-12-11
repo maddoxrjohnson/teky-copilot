@@ -10,7 +10,7 @@ import pytest
 from playwright.async_api import Page, Route
 
 from teky.apply.adapters import adapter_for
-from teky.apply.adapters.base import FillError, FillReport, StepError
+from teky.apply.adapters.base import RESEND_S, FillError, FillReport, StepError
 from teky.apply.adapters.oracle import (
     ORACLE_CAPTCHA,
     ORACLE_EMAIL_GATE,
@@ -30,6 +30,7 @@ from teky.apply.sheet import Answer, AnswerSheet, Documents, FileRef, Reused
 from teky.llm.fake import FakeLLM
 from teky.services.applying.filling import _open
 from teky.services.applying.refilling import _refill
+from teky.services.security_codes import Resend
 from tests.fakes import no_pause
 
 CAPTURE = Path(__file__).parents[1] / "fixtures" / "captures" / "oracle-email-terms-gate"
@@ -291,7 +292,7 @@ async def test_a_returning_candidate_gets_the_emailed_code_typed_in(page: Page) 
     posted = await serve_oracle(page, CODE_PAGE, [(201, json.dumps(answered())), (201, VERIFIED)])
     asked: list[tuple[str, datetime]] = []
 
-    async def code(tenant: str, since: datetime, *, reset: bool = False) -> str | None:
+    async def code(tenant: str, since: datetime, *, reset: bool = False, **_: object) -> str | None:
         asked.append((tenant, since))
         return "482913"
 
@@ -310,7 +311,9 @@ async def test_a_returning_candidate_gets_the_emailed_code_typed_in(page: Page) 
 async def test_no_emailed_code_stops_on_the_code_page(page: Page) -> None:
     posted = await serve_oracle(page, CODE_PAGE, [(201, json.dumps(answered()))])
 
-    async def no_code(tenant: str, since: datetime, *, reset: bool = False) -> str | None:
+    async def no_code(
+        tenant: str, since: datetime, *, reset: bool = False, **_: object
+    ) -> str | None:
         return None
 
     adapter = oracle(email=EMAIL)
@@ -323,6 +326,102 @@ async def test_no_emailed_code_stops_on_the_code_page(page: Page) -> None:
         f"Oracle emailed a code to {EMAIL}; finish this one in your own browser"
     ]
     assert await adapter.fields(page) == []
+
+
+# Notes when "Send New Code" is clicked; Oracle's own handler doesn't run offline.
+COUNT_RESENDS = """() => {
+  window.resent = [];
+  document.addEventListener('click', (event) => {
+    if (event.target.closest('button.pin-code-form__action-button')) window.resent.push(Date.now());
+  }, true);
+}"""
+
+
+@pytest.mark.browser
+async def test_with_no_code_oracle_is_asked_for_a_new_one_once(page: Page) -> None:
+    await serve_oracle(page, CODE_PAGE, [(201, json.dumps(answered()))])
+    adapter = oracle(email=EMAIL)
+    asked: list[tuple[datetime, int | None, datetime | None, datetime | None]] = []
+
+    async def reader(
+        tenant: str,
+        since: datetime,
+        *,
+        reset: bool = False,
+        company: str = "",
+        digits: int | None = None,
+        resend: Resend | None = None,
+    ) -> str | None:
+        assert resend is not None
+        await page.evaluate(COUNT_RESENDS)
+        first = await resend()
+        asked.append((since, digits, first, await resend()))
+        return None
+
+    assert await _open(adapter, page, NW_GATE, reader) is None
+
+    [(since, digits, first, second)] = asked
+    assert digits == 6
+    assert first is not None
+    assert since < first
+    assert second is None
+    [clicked_ms] = await page.evaluate("window.resent")
+    assert first.timestamp() * 1000 <= clicked_ms
+    assert await adapter.detect_blockers(page) == [
+        f"Oracle emailed a code to {EMAIL}, but none Teky could use reached Gmail, even after it "
+        "asked Oracle for a new one; finish this one in your own browser"
+    ]
+
+
+@pytest.mark.browser
+async def test_a_hidden_send_new_code_button_is_a_plain_miss(page: Page) -> None:
+    await serve_oracle(page, CODE_PAGE, [(201, json.dumps(answered()))])
+    adapter = oracle(email=EMAIL)
+    await adapter.open(page, NW_GATE)
+    await page.evaluate(
+        "document.querySelector('button.pin-code-form__action-button').style.display = 'none'"
+    )
+
+    assert await adapter.resend_code(page) is None
+    assert await adapter.detect_blockers(page) == [
+        f"Oracle emailed a code to {EMAIL}; finish this one in your own browser"
+    ]
+
+
+@pytest.mark.browser
+async def test_a_send_new_code_click_that_cant_land_gives_up_within_its_reserved_time(
+    page: Page,
+) -> None:
+    await serve_oracle(page, CODE_PAGE, [(201, json.dumps(answered()))])
+    adapter = oracle(email=EMAIL, page_timeout_ms=30_000)
+    await adapter.open(page, NW_GATE)
+    # Something drawn over the button takes the click.
+    await page.evaluate(
+        "document.body.insertAdjacentHTML('beforeend', '<div style=\"position:fixed;inset:0;"
+        "z-index:9999;background:white\"></div>')"
+    )
+
+    started = time.monotonic()
+    assert await adapter.resend_code(page) is None
+    assert time.monotonic() - started <= RESEND_S
+
+
+@pytest.mark.browser
+async def test_a_new_code_oracle_turns_down_is_reported_as_turned_down(page: Page) -> None:
+    await serve_oracle(
+        page, CODE_PAGE, [(201, json.dumps(answered())), (400, '{"title": "Bad Request"}')]
+    )
+    adapter = oracle(email=EMAIL)
+    await adapter.open(page, NW_GATE)
+    assert await adapter.resend_code(page) is not None
+
+    with pytest.raises(FillError):
+        await adapter.verify_email(page, "000000")
+
+    assert await adapter.detect_blockers(page) == [
+        f"Oracle emailed a code to {EMAIL}, but didn't take the new one Teky asked for and "
+        "read from Gmail; finish this one in your own browser"
+    ]
 
 
 @pytest.mark.browser

@@ -92,9 +92,10 @@ services:
   worker:
     <<: *backend
     command: ["arq", "teky.worker.main.WorkerSettings"]
-    # Longer than the worker's job_completion_wait (TEKY_APPLY_DEADLINE + 150 s, 450 s by default),
-    # so a running application finishes first. Raise it with the deadline.
-    stop_grace_period: 8m
+    # Longer than the worker's job_completion_wait (TEKY_APPLY_DEADLINE plus the emailed-code wait
+    # plus 150 s, about 13 min by default), so a running application finishes first. Raise it
+    # with the deadline; tests/worker/test_applying.py checks it.
+    stop_grace_period: 14m
     # Chromium crashes on Docker's default 64 MB /dev/shm.
     shm_size: 1gb
     depends_on:

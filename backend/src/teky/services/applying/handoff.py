@@ -27,7 +27,7 @@ from teky.db.models import Application
 from teky.domain.applications import WITH_A_PERSON, ApplicationStatus
 from teky.domain.enums import ApplicationChannel, EntityType
 from teky.domain.state import InvalidTransition
-from teky.services.applying.filling import _mismatch, _open_target
+from teky.services.applying.filling import _job_mail, _mismatch, _open_target
 from teky.services.applying.prepared_forms import form_fields, form_sheet, get_prepared
 from teky.services.applying.refilling import _refill_page
 from teky.services.applying.submitting import _finish, captcha_held
@@ -90,9 +90,8 @@ async def hand_off(
             if window is None:
                 return HandoffOutcome.NO_WINDOW
             page = window.page
-            adapter, _ = await _open_target(
-                adapter_for, page, target, verify_source, application_id
-            )
+            mail = _job_mail(verify_source, target.job.company)
+            adapter, _ = await _open_target(adapter_for, page, target, mail, application_id)
             unfilled = await _fill_for_user(adapter, page, reviewed, sheet, target.documents)
             if unfilled:
                 await _left_unfilled(sessionmaker, application_id, page, reviewed, unfilled)

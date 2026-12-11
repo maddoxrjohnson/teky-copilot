@@ -1,14 +1,18 @@
+import asyncio
 import dataclasses
 from datetime import UTC, datetime, timedelta
 
+import pytest
 import structlog
 
 from teky.ingest.message import MailMessage
 from teky.services.security_codes import (
+    OracleCode,
     code_in,
     code_query,
     verification_in,
     wait_for_code,
+    wait_for_oracle_code,
     wait_for_verification,
 )
 from tests.ingest.samples import FakeMailbox
@@ -230,24 +234,35 @@ def oracle_mail(markup: str, *, at: datetime = CLICKED, gmail_id: str = "o1") ->
 
 
 async def oracle_code(*messages: MailMessage) -> str | None:
-    return await wait_for_verification(FakeMailbox(*messages), ORACLE_TENANT, CLICKED, timeout_s=0)
+    found = await wait_for_oracle_code(
+        FakeMailbox(*messages), CLICKED, company="Lakeview Health", timeout_s=0
+    )
+    return found.code
 
 
 async def test_oracles_code_is_the_one_after_one_time_passcode() -> None:
     assert await oracle_code(oracle_mail(ORACLE_MARKUP)) == "123456"
 
 
-async def test_oracle_mail_is_found_by_its_subject_not_its_sender() -> None:
+async def test_oracle_mail_is_looked_for_everywhere_since_the_click_spam_too() -> None:
     mailbox = FakeMailbox(oracle_mail(ORACLE_MARKUP))
     await wait_for_verification(mailbox, ORACLE_TENANT, CLICKED, timeout_s=0)
-    assert 'subject:"Confirm your identity"' in mailbox.queries[0]
-    assert "from:" not in mailbox.queries[0]
+    assert mailbox.queries[0] == f"in:anywhere after:{int(CLICKED.timestamp()) - 5}"
 
 
 async def test_no_other_number_passes_for_oracles_code() -> None:
     assert await oracle_code(oracle_mail("<p>Your requisition 191008 is 482913.</p>")) is None
-    other = dataclasses.replace(oracle_mail(ORACLE_MARKUP), subject="Job alert")
-    assert await oracle_code(other) is None
+    # Neither Oracle's nor the employer's, and no sign-in wording.
+    promo = MailMessage(
+        gmail_id="p1",
+        subject="Weekend sale",
+        sender="deals@shop.example.com",
+        sender_name="Shop",
+        date=CLICKED,
+        html=None,
+        text="Use promo code 482913 at checkout.",
+    )
+    assert await oracle_code(promo) is None
 
 
 async def test_two_oracle_codes_since_the_click_are_left_for_a_person() -> None:
@@ -262,3 +277,269 @@ async def test_an_oracle_code_from_before_the_click_is_not_this_ones() -> None:
         ORACLE_MARKUP.replace("123456", "654321"), at=CLICKED - timedelta(seconds=40), gmail_id="o2"
     )
     assert await oracle_code(oracle_mail(ORACLE_MARKUP), earlier) == "123456"
+
+
+def employer_mail(
+    subject: str,
+    text: str = "",
+    *,
+    markup: str | None = None,
+    sender: str = "careers@acme-robotics.example",
+    at: datetime = CLICKED,
+    gmail_id: str = "e1",
+) -> MailMessage:
+    return MailMessage(
+        gmail_id=gmail_id,
+        subject=subject,
+        sender=sender,
+        sender_name="Careers",
+        date=at,
+        html=markup,
+        text=text,
+    )
+
+
+async def wait_oracle(
+    *messages: MailMessage, company: str = "Acme Robotics", digits: int | None = 6
+) -> OracleCode:
+    return await wait_for_oracle_code(
+        FakeMailbox(*messages), CLICKED, company=company, digits=digits, timeout_s=0
+    )
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        employer_mail("Confirm Your Identity", "Enter this code to continue: 482913"),
+        employer_mail("Acme Careers: Verify your email", "Your verification code is 482913."),
+        employer_mail(
+            "Confirm your identity",
+            markup=(
+                "<style>td {padding: 4px}</style><table><tr><td>Your one-time passcode</td>"
+                "<td><b>482913</b></td></tr></table>"
+            ),
+        ),
+        employer_mail("482913 is your verification code", "Thanks for applying."),
+        employer_mail("Your PIN", "PIN: 482913", sender="no-reply@globex.fa.us2.oraclecloud.com"),
+        employer_mail(
+            "Next step at Acme Robotics",
+            "Your code &nbsp; 482913 expires soon.",
+            sender="no-reply@mail.example",
+        ),
+        employer_mail(
+            "Confirm your identity",
+            "Hello, see below.",
+            markup="<p>Acme Robotics recruiting: your code is <b>482913</b></p>",
+            sender="no-reply@mail.example",
+        ),
+    ],
+    ids=[
+        "identity",
+        "branded",
+        "html-table",
+        "in-subject",
+        "oracle-sender",
+        "company-named",
+        "text-and-html",
+    ],
+)
+async def test_oracles_code_is_read_from_mail_tied_to_oracle_or_the_employer(
+    message: MailMessage,
+) -> None:
+    assert (await wait_oracle(message, company="Acme Robotics")).code == "482913"
+
+
+OTHER_SIGN_INS = [
+    employer_mail("Your PIN", "PIN: 482913", sender="no-reply@bank.example"),
+    employer_mail(
+        "Verify your identity", "Your one-time passcode is 482913.", sender="alerts@bank.example"
+    ),
+    employer_mail(
+        "[GitHub] Please verify your device",
+        "Verification code: 482913",
+        sender="noreply@github.example",
+    ),
+    employer_mail(
+        "482913 is your Google verification code", "", sender="no-reply@accounts.google.example"
+    ),
+    employer_mail(
+        "Confirm your email",
+        "Enter this one-time code to sign in to your careers account: 482913",
+        sender="no-reply@eightfold.example",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "message", OTHER_SIGN_INS, ids=["pin", "bank", "github", "google", "eightfold"]
+)
+async def test_another_sites_sign_in_code_is_never_typed(message: MailMessage) -> None:
+    found = await wait_oracle(message)
+    assert found.code is None
+    assert found.missed
+
+
+async def test_another_sites_code_never_makes_oracles_ambiguous() -> None:
+    oracles = employer_mail("Confirm your identity", "Your code: 731052", gmail_id="mine")
+    assert (await wait_oracle(oracles, *OTHER_SIGN_INS[1:2])).code == "731052"
+
+
+@pytest.mark.parametrize("digits", [6, None])
+async def test_years_zips_phones_and_job_ids_are_never_taken_for_the_code(
+    digits: int | None,
+) -> None:
+    message = employer_mail(
+        "Confirm your identity",
+        "Acme Robotics, 1200 Main St, Springfield 62704. Zip code 627041. "
+        "Call (555) 201-4477 or 555.201.4477. Job #482913, REQ482913. (c) 2026",
+    )
+    found = await wait_oracle(message, digits=digits)
+    assert found.code is None
+    assert found.missed
+
+
+async def test_two_different_codes_are_ambiguous_and_the_same_one_twice_is_not() -> None:
+    first = employer_mail("Confirm your identity", "Your code: 482913", gmail_id="a")
+    other = employer_mail(
+        "Confirm your identity",
+        "Your code: 731052",
+        at=CLICKED + timedelta(seconds=20),
+        gmail_id="b",
+    )
+    again = dataclasses.replace(first, gmail_id="c", date=CLICKED + timedelta(seconds=30))
+
+    ambiguous = await wait_oracle(first, other)
+    assert ambiguous.code is None
+    assert ambiguous.ambiguous
+    assert not ambiguous.missed
+    assert (await wait_oracle(first, again)).code == "482913"
+
+
+async def test_mail_from_before_the_click_is_ignored() -> None:
+    old = employer_mail(
+        "Confirm your identity", "Your code: 482913", at=CLICKED - timedelta(seconds=30)
+    )
+    assert (await wait_oracle(old)).missed
+
+
+class ResendingMailbox(FakeMailbox):
+    """Delivers `fresh` once the site is asked for a new code."""
+
+    def __init__(self, *messages: MailMessage, fresh: MailMessage) -> None:
+        super().__init__(*messages)
+        self.fresh = fresh
+        self.asked: list[datetime] = []
+
+    async def resend(self) -> datetime:
+        self.asked.append(CLICKED + timedelta(minutes=3))
+        self.messages[self.fresh.gmail_id] = self.fresh
+        return self.asked[-1]
+
+
+async def test_a_new_code_is_asked_for_once_and_only_mail_after_it_counts() -> None:
+    resent_at = CLICKED + timedelta(minutes=3)
+    # The first code turns up late, after the second was asked for: it is void by then, and two
+    # codes can't be told apart, so this one was looked for only before the resend.
+    mailbox = ResendingMailbox(
+        employer_mail("Unrelated", "Hello", gmail_id="n1"),
+        fresh=employer_mail(
+            "Confirm your identity", "Your code: 731052", at=resent_at + timedelta(seconds=20)
+        ),
+    )
+
+    found = await wait_for_oracle_code(
+        mailbox, CLICKED, company="Acme Robotics", digits=6, resend=mailbox.resend, timeout_s=0
+    )
+
+    assert found.code == "731052"
+    assert len(mailbox.asked) == 1
+    assert mailbox.queries[-1] == f"in:anywhere after:{int(resent_at.timestamp()) - 5}"
+
+
+async def test_no_second_resend_when_the_new_code_never_comes_either() -> None:
+    mailbox = ResendingMailbox(fresh=employer_mail("Unrelated", "Hello", gmail_id="n1"))
+
+    found = await wait_for_oracle_code(
+        mailbox, CLICKED, digits=6, resend=mailbox.resend, timeout_s=0
+    )
+
+    assert found.missed
+    assert len(mailbox.asked) == 1
+
+
+async def test_ambiguity_is_never_answered_with_a_resend() -> None:
+    mailbox = ResendingMailbox(
+        employer_mail("Confirm your identity", "Your code: 482913", gmail_id="a"),
+        employer_mail("Confirm your identity", "Your code: 731052", gmail_id="b"),
+        fresh=employer_mail("Unrelated", "Hello", gmail_id="n1"),
+    )
+    found = await wait_for_oracle_code(
+        mailbox, CLICKED, company="Acme Robotics", resend=mailbox.resend, timeout_s=0
+    )
+    assert found.ambiguous
+    assert mailbox.asked == []
+
+
+async def test_a_missed_code_logs_what_did_arrive_without_bodies_or_codes() -> None:
+    mailbox = FakeMailbox(
+        employer_mail(
+            "Order 48291 shipped",
+            "Secret body 777777",
+            sender="ship@store.example",
+            at=CLICKED + timedelta(seconds=10),
+        ),
+        employer_mail(
+            "Code XKQ-PLM or A1B2C3 for you",
+            "Your verification code is 482913.",
+            sender="alerts@bank.example",
+            at=CLICKED + timedelta(seconds=20),
+            gmail_id="bank",
+        ),
+        employer_mail("Old", "x", at=CLICKED - timedelta(hours=1), gmail_id="old"),
+    )
+    with structlog.testing.capture_logs() as logs:
+        found = await wait_for_oracle_code(mailbox, CLICKED, digits=6, timeout_s=0)
+
+    assert found.missed
+    [missed] = [entry for entry in logs if entry["event"] == "apply.oracle_code_missed"]
+    assert missed["messages"] == [
+        {
+            "from": "store.example",
+            "subject": "Order ##### shipped",
+            "at": (CLICKED + timedelta(seconds=10)).isoformat(),
+        },
+        {
+            "from": "bank.example",
+            "subject": "Code ***-*** or ****** for you",
+            "at": (CLICKED + timedelta(seconds=20)).isoformat(),
+            "kind": "untied code mail",
+        },
+    ]
+    assert "777777" not in repr(missed)
+    assert "482913" not in repr(missed)
+    assert "Secret" not in repr(missed)
+
+
+async def test_a_wait_never_sleeps_past_its_end() -> None:
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    found = await wait_for_oracle_code(FakeMailbox(), CLICKED, timeout_s=0.05, poll_s=10)
+    assert found.missed
+    assert loop.time() - started < 1
+
+
+@pytest.mark.parametrize(
+    ("sender", "company", "tied"),
+    [
+        ("no-reply.myexperience@lakeview.example", "Lakeview Health", True),
+        ("careers@acmecorp.com", "Acme Corp", True),
+        ("careers@united.com", "United Therapeutics", False),
+        ("careers@general.com", "General Dynamics", False),
+    ],
+)
+async def test_the_employers_own_domain_ties_only_its_whole_name_or_a_distinct_first_word(
+    sender: str, company: str, tied: bool
+) -> None:
+    message = employer_mail("Your PIN", "PIN: 482913", sender=sender)
+    found = await wait_for_oracle_code(FakeMailbox(message), CLICKED, company=company, timeout_s=0)
+    assert (found.code == "482913") is tied

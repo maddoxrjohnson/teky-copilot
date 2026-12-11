@@ -1066,7 +1066,9 @@ async def test_an_email_check_gmail_couldnt_be_read_for_says_why(harness: Harnes
     harness.adapter.email_wanted = EmailCheck(tenant="acme.example.com", since=datetime.now(UTC))
     harness.adapter.blockers = ["the site wants the account's email address confirmed first"]
 
-    async def lapsed(tenant: str, since: datetime, *, reset: bool = False) -> str | None:
+    async def lapsed(
+        tenant: str, since: datetime, *, reset: bool = False, **_: object
+    ) -> str | None:
         raise MailUnavailable("Gmail access lapsed")
 
     app = await harness.application()
@@ -1086,7 +1088,9 @@ async def test_an_email_check_reconnecting_wont_fix_leaves_it_to_the_person(
     harness.adapter.email_wanted = EmailCheck(tenant="acme.example.com", since=datetime.now(UTC))
     harness.adapter.blockers = ["the site wants the account's email address confirmed first"]
 
-    async def broken(tenant: str, since: datetime, *, reset: bool = False) -> str | None:
+    async def broken(
+        tenant: str, since: datetime, *, reset: bool = False, **_: object
+    ) -> str | None:
         raise MailUnavailable("Teky couldn't open Gmail (see the worker log)", reconnect=False)
 
     app = await harness.application()

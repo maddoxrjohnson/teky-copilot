@@ -17,8 +17,10 @@ from teky.observability.tracing import configure_tracing, instrument_engine, tra
 from teky.resume.importer import IMPORT_JOB_TIMEOUT
 from teky.worker.applications import (
     PREPARE_MAX_TRIES,
+    apply_timeout,
     confirm_applications,
     handoff_application,
+    handoff_timeout,
     import_outside_applications,
     prepare_application,
     submit_application,
@@ -85,9 +87,8 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 _settings = get_settings()
 _INGEST_TIMEOUT = 1800
-# Room past the deadline to launch and close the browser and record the outcome.
-_APPLY_TIMEOUT = int(_settings.apply_deadline) + 120
-_HANDOFF_TIMEOUT = 1800 + 300
+_APPLY_TIMEOUT = apply_timeout(_settings)
+_HANDOFF_TIMEOUT = handoff_timeout(_settings)
 # Every request is rate limited per host, and GitHub alone can take a request per user.
 _DISCOVER_TIMEOUT = 900
 _ADZUNA_TIMEOUT = 600

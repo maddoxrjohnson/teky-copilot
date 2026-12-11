@@ -33,6 +33,7 @@ from teky.services.applying.prepared_forms import _summary, dump_items, get_prep
 from teky.services.applying.target import CHROME_ONLY, NO_COMPANY_LINK, _moved_on, _Target, _target
 from teky.services.applying.types import (
     _CLOSE_GRACE_S,
+    MAIL_WAIT_S,
     PREPARABLE,
     AdapterFor,
     Blocker,
@@ -124,7 +125,10 @@ async def prepare_application(
             record_event(session, EntityType.APPLICATION, application_id, "form_reached", {})
 
     try:
-        async with asyncio.timeout(settings.apply_deadline + _CLOSE_GRACE_S) as backstop:
+        # The page's own deadline is pushed back by any wait for an emailed code.
+        async with asyncio.timeout(
+            settings.apply_deadline + _CLOSE_GRACE_S + MAIL_WAIT_S
+        ) as backstop:
             prepared = await _fill_form(
                 application_id,
                 target,
@@ -141,7 +145,9 @@ async def prepare_application(
         elif isinstance(exc, SiteRefused):
             reason = str(exc)
         elif isinstance(exc, TimeoutError):
-            limit = settings.apply_deadline + (_CLOSE_GRACE_S if backstop.expired() else 0)
+            limit = settings.apply_deadline + (
+                _CLOSE_GRACE_S + MAIL_WAIT_S if backstop.expired() else 0
+            )
             reason = f"preparing the form took longer than {limit:g}s"
         else:
             reason = f"preparing the form failed: {type(exc).__name__}: {exc}"

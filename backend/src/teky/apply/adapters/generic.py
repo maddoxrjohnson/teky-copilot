@@ -3,7 +3,7 @@ import contextlib
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import ClassVar
 from urllib.parse import parse_qs, urlsplit
@@ -619,6 +619,9 @@ class GenericAdapter:
 
     async def verify_email(self, page: Page, proof: str) -> None:
         raise FillError("this site has no email to confirm")
+
+    async def resend_code(self, page: Page) -> datetime | None:
+        return None
 
     async def _submit_button(self, page: Page) -> Locator | str:
         if self.submit_selector:

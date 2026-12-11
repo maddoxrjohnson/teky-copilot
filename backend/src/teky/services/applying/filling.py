@@ -3,6 +3,7 @@ import contextlib
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import structlog
@@ -52,7 +53,15 @@ from teky.llm.base import LLM
 from teky.preferences import travel_stance
 from teky.services.applying.prepared_forms import form_fields, form_sheet, get_prepared
 from teky.services.applying.target import _Target
-from teky.services.applying.types import AdapterFor, Blocker, MailUnavailable, VerifySource, _Run
+from teky.services.applying.types import (
+    MAIL_WAIT_S,
+    AdapterFor,
+    Blocker,
+    MailUnavailable,
+    Resend,
+    VerifySource,
+    _Run,
+)
 from teky.services.workflow import transition_application
 
 log = structlog.get_logger()
@@ -141,7 +150,13 @@ async def _open(
         return None
     # The applicant's own inbox, for the account Teky made to apply with.
     try:
-        proof = await verify_source(check.tenant, check.since, reset=check.reset)
+        proof = await verify_source(
+            check.tenant,
+            check.since,
+            reset=check.reset,
+            digits=check.digits,
+            resend=lambda: adapter.resend_code(page),
+        )
     except MailUnavailable as exc:
         if exc.reconnect:
             return (
@@ -160,6 +175,43 @@ async def _open(
         # Left on the page that asks for it, which detect_blockers reports.
         log.warning("apply.verify_failed", error=type(exc).__name__)
     return None
+
+
+def _job_mail(
+    source: VerifySource | None, job_company: str, deadline: asyncio.Timeout | None = None
+) -> VerifySource | None:
+    """The source for this job's mail: its company helps tell a code from other mail, and the
+    time spent waiting for one doesn't count against the page's `deadline`."""
+    if source is None:
+        return None
+
+    async def read(
+        tenant: str,
+        since: datetime,
+        *,
+        reset: bool = False,
+        company: str = "",
+        digits: int | None = None,
+        resend: Resend | None = None,
+    ) -> str | None:
+        company = company or job_company
+        when = deadline.when() if deadline is not None else None
+        if deadline is None or when is None:
+            return await source(
+                tenant, since, reset=reset, company=company, digits=digits, resend=resend
+            )
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        deadline.reschedule(when + MAIL_WAIT_S)
+        try:
+            return await source(
+                tenant, since, reset=reset, company=company, digits=digits, resend=resend
+            )
+        finally:
+            if not deadline.expired():
+                deadline.reschedule(when + loop.time() - started)
+
+    return read
 
 
 class SiteRefused(FillError):
@@ -232,12 +284,11 @@ async def _fill_form(
     # The timeout exits before the window does, so the window's exit gets its own grace.
     async with (
         run.open_workspace(application_id) as workspace,
-        asyncio.timeout(run.settings.apply_deadline),
+        asyncio.timeout(run.settings.apply_deadline) as deadline,
     ):
         page = workspace.page
-        adapter, unread = await _open_target(
-            run.adapter_for, page, target, run.verify_source, application_id
-        )
+        mail = _job_mail(run.verify_source, target.job.company, deadline)
+        adapter, unread = await _open_target(run.adapter_for, page, target, mail, application_id)
         blockers = await _detected(adapter, page)
         # Only when the page is stuck behind the check, which is what it explains.
         if unread and blockers:
