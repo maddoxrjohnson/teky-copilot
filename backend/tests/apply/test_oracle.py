@@ -25,7 +25,7 @@ from teky.apply.entries import Job, School
 from teky.apply.escalation import Reason, decide
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer, Profile
-from teky.apply.sheet import AnswerSheet, Documents
+from teky.apply.sheet import Answer, AnswerSheet, Documents
 from teky.services.applying.filling import _open
 from teky.services.applying.refilling import _refill
 from tests.fakes import no_pause
@@ -1210,3 +1210,331 @@ async def test_a_sub_form_oracle_will_not_save_is_cancelled_and_reported(
     # Reported once, not again on the step's next batch.
     again = await adapter.fill(page, [], Documents(resume=tmp_path / "r.pdf"), fields=[])
     assert again.mismatches == []
+
+
+STEP_3 = {f"{NW_JOB}/apply/section/3": ["lakeview-step3.html"]}
+FIRST_QUESTION = (
+    "Have you previously interviewed or been offered a position at Lakeview Health (including "
+    "Nuvance Health, any current or former affiliates, or any predecessor organizations)?"
+)
+# Oracle's pill groups, played offline: a click checks the pill and unchecks the others in its
+# group. The checked state wasn't captured (nothing was clicked); aria-checked="true" is assumed.
+# With `icon`, the checked pill also gets a tick whose text is read out, the way some pill
+# widgets draw one (not seen on Oracle). Like Oracle's questions JSON says, "Yes" to the first
+# question draws its required "If yes, please provide details." box under it; its markup is the
+# captured Last Name row's, as no details box was drawn when captured.
+PILLS_JS = """(cfg) => document.addEventListener('click', (event) => {
+  const pill = event.target.closest('button.cx-select-pill-section[role=radio]');
+  if (!pill) return;
+  for (const other of pill.closest('ul').querySelectorAll('button[role=radio]')) {
+    other.setAttribute('aria-checked', String(other === pill));
+    other.querySelector('.tick')?.remove();
+  }
+  if (cfg.icon) pill.insertAdjacentHTML('beforeend', '<span class="tick">selected</span>');
+  const holder = pill.closest('[data-qa]');
+  if (holder.dataset.qa !== '300000124156941' || document.getElementById('300000150525331-20')
+      || pill.textContent.trim() !== 'Yes') return;
+  const row = document.getElementById('lastName-34').closest('.input-row').cloneNode(true);
+  row.classList.remove('input-row--invalid');
+  row.querySelector('.input-row__validation')?.remove();
+  const box = row.querySelector('input');
+  Object.assign(box, {id: '300000150525331-20', name: '300000150525331', value: ''});
+  box.removeAttribute('aria-invalid');
+  row.querySelector('label').setAttribute('for', box.id);
+  const text = row.querySelector('[id^=labelText-]');
+  text.id = 'labelText-' + box.id;
+  text.textContent = 'If yes, please provide details.';
+  holder.closest('.input-row').after(row);
+}, true)"""
+
+
+def say(field: FormField, value: str) -> Answer:
+    return Answer(field_key=field.key, value=value, source="human", confidence=1.0)
+
+
+async def step_three(page: Page, *, pills: bool = True, icon: bool = False) -> OracleAdapter:
+    third = f"{NW_JOB}/apply/section/3"
+    await serve_oracle(page, STEP_3, [])
+    adapter = oracle(email=EMAIL)
+    await adapter.open(page, third)
+    if pills:
+        await page.evaluate(PILLS_JS, {"icon": icon})
+    return adapter
+
+
+@pytest.mark.browser
+async def test_step_three_questions_are_read_as_single_choice_fields(page: Page) -> None:
+    adapter = await step_three(page)
+
+    fields = await adapter.fields(page)
+
+    # All 12 of the questions JSON's single-choice questions; their detail boxes aren't drawn.
+    assert len(fields) == 12
+    assert all(f.kind == "radio" and f.required for f in fields)
+    first = fields[0]
+    assert first.label == FIRST_QUESTION
+    assert first.options == ["Yes", "No"]
+    assert first.current_value is None
+    # Step 1's Title pills are on the page too, in a section not shown.
+    assert "Title" not in {f.label for f in fields}
+
+
+@pytest.mark.browser
+async def test_title_pills_and_sub_form_pills_are_not_offered(page: Page) -> None:
+    await serve_oracle(
+        page,
+        {
+            f"{NW_JOB}/apply/section/1": ["lakeview-step1.html"],
+            f"{NW_JOB}/apply/section/2": ["lakeview-step2-education-form.html"],
+        },
+        [],
+    )
+    adapter = oracle(email=EMAIL)
+    await adapter.open(page, f"{NW_JOB}/apply/section/1")
+    # Nothing of his says which title he goes by; a guess could be a gendered one.
+    fields = await adapter.fields(page)
+    assert "Title" not in {f.label for f in fields}
+    assert not [f for f in fields if "title" in f.key]
+
+    await adapter.open(page, f"{NW_JOB}/apply/section/2")
+    keys = [f.key for f in await adapter.fields(page)]
+    assert not [k for k in keys if "educationLevel" in k]
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("icon", [False, True])
+async def test_a_question_is_answered_by_clicking_its_pill(
+    page: Page, tmp_path: Path, icon: bool
+) -> None:
+    adapter = await step_three(page, icon=icon)
+    first = (await adapter.fields(page))[0]
+
+    report = await adapter.fill(
+        page, [say(first, "No")], Documents(resume=tmp_path / "r.pdf"), fields=[first]
+    )
+
+    assert report.ok, report.mismatches
+    assert report.fields[0].actual == "No"
+    picked = page.locator(f"{first.key} button[aria-checked=true] .cx-select-pill-name")
+    assert [t.strip() for t in await picked.all_inner_texts()] == ["No"]
+    assert (await adapter.fields(page))[0].options == ["Yes", "No"]
+
+
+@pytest.mark.browser
+async def test_a_pill_that_does_not_take_the_click_is_not_claimed(
+    page: Page, tmp_path: Path
+) -> None:
+    adapter = await step_three(page, pills=False)
+    first = (await adapter.fields(page))[0]
+
+    report = await adapter.fill(
+        page, [say(first, "No")], Documents(resume=tmp_path / "r.pdf"), fields=[first]
+    )
+
+    [failed] = report.mismatches
+    assert failed.field_key == first.key
+    assert not failed.ok
+
+
+@pytest.mark.browser
+async def test_questions_left_unpicked_stop_before_the_last_step(
+    page: Page, tmp_path: Path
+) -> None:
+    adapter = await step_three(page)
+    fields = await adapter.fields(page)
+
+    await adapter.fill(
+        page, [say(fields[0], "No")], Documents(resume=tmp_path / "r.pdf"), fields=fields[:1]
+    )
+    [blocker] = await adapter.detect_blockers(page)
+
+    assert "Do you have the legal right to work in the U.S.?" in blocker
+    assert FIRST_QUESTION not in blocker
+
+    await adapter.fill(
+        page,
+        [say(f, f.options[-1]) for f in fields[1:]],
+        Documents(resume=tmp_path / "r.pdf"),
+        fields=fields[1:],
+    )
+    assert await adapter.detect_blockers(page) == []
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("required", [True, False])
+async def test_a_required_tick_group_left_empty_is_named(
+    page: Page, tmp_path: Path, required: bool
+) -> None:
+    adapter = await step_four(page)
+    if required:
+        await page.locator("#labelText-US-STANDARD-ORA_ETHNICITY_US_HL-STANDARD-9").evaluate(
+            "el => el.closest('label').classList.add('input-row__label--required')"
+        )
+
+    await adapter.fill(page, [], Documents(resume=tmp_path / "r.pdf"), fields=[])
+    blockers = await adapter.detect_blockers(page)
+
+    assert any("Ethnicity" in b for b in blockers) is required
+    await page.locator("label[for=dq-option-4]").click()
+    assert not any("Ethnicity" in b for b in await adapter.detect_blockers(page))
+
+
+# Oracle's check on a link box, played offline on the captured step 4: on leaving it, a link
+# without a scheme marks the row invalid with Oracle's message (markup as on step 1's errors).
+LINK_CHECK_JS = """() => document.addEventListener('blur', (event) => {
+  const box = event.target;
+  if (!box.matches?.('input[name^=siteLink-]')) return;
+  const row = box.closest('.input-row');
+  row.querySelector('.input-row__validation')?.remove();
+  const ok = /^https?:\\/\\/[^\\s.]+\\.\\S+$/.test(box.value);
+  row.classList.toggle('input-row--invalid', !ok);
+  if (!ok) box.closest('.input-row__control-container').insertAdjacentHTML('beforeend',
+    '<p class="input-row__validation">Enter the Link 1 in the format: http://example.com.</p>');
+}, true)"""
+
+
+async def step_four(page: Page) -> OracleAdapter:
+    last = f"{NW_JOB}/apply/section/4"
+    await serve_oracle(page, {last: ["lakeview-step4.html"]}, [])
+    adapter = oracle(email=EMAIL)
+    await adapter.open(page, last)
+    await page.evaluate(LINK_CHECK_JS)
+    return adapter
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("answer", "typed"),
+    [
+        ("linkedin.com/in/example", "https://linkedin.com/in/example"),
+        ("http://example.com/me", "http://example.com/me"),
+    ],
+)
+async def test_a_link_gets_the_scheme_oracle_wants(
+    page: Page, tmp_path: Path, answer: str, typed: str
+) -> None:
+    adapter = await step_four(page)
+    link = next(f for f in await adapter.fields(page) if f.label == "Link 1")
+
+    report = await adapter.fill(
+        page, [say(link, answer)], Documents(resume=tmp_path / "r.pdf"), fields=[link]
+    )
+
+    assert report.ok, report.mismatches
+    assert await page.locator("input[name=siteLink-1]").input_value() == typed
+
+
+@pytest.mark.browser
+async def test_a_box_oracle_marks_invalid_after_filling_is_a_failure(
+    page: Page, tmp_path: Path
+) -> None:
+    adapter = await step_four(page)
+    link = next(f for f in await adapter.fields(page) if f.label == "Link 1")
+
+    report = await adapter.fill(
+        page, [say(link, "my portfolio")], Documents(resume=tmp_path / "r.pdf"), fields=[link]
+    )
+
+    [failed] = report.mismatches
+    assert failed.field_key == link.key
+    assert "Enter the Link 1 in the format: http://example.com." in (failed.error or "")
+
+
+@pytest.mark.browser
+async def test_a_pill_row_oracle_still_marks_invalid_is_a_failure(
+    page: Page, tmp_path: Path
+) -> None:
+    adapter = await step_three(page)
+    first = (await adapter.fields(page))[0]
+    # As on the captured step 4, where Oracle marked each question left empty; here the pick
+    # doesn't clear it.
+    await page.locator(first.key).evaluate(
+        """el => {
+          const row = el.closest('.input-row');
+          row.classList.add('input-row--invalid');
+          row.querySelector('.input-row__control-container').insertAdjacentHTML('beforeend',
+            '<p class="input-row__validation">The question field is required.</p>');
+        }"""
+    )
+
+    report = await adapter.fill(
+        page, [say(first, "No")], Documents(resume=tmp_path / "r.pdf"), fields=[first]
+    )
+
+    [failed] = report.mismatches
+    assert failed.field_key == first.key
+    assert "The question field is required." in (failed.error or "")
+
+
+@pytest.mark.browser
+async def test_the_details_box_a_pick_draws_is_read_as_a_new_field(page: Page) -> None:
+    adapter = await step_three(page)
+    fields = await adapter.fields(page)
+    known = {f.key for f in fields}
+    assert await adapter.new_fields(page, known) == []
+
+    await page.locator(fields[0].option_keys[0]).click()
+    [details] = await adapter.new_fields(page, known)
+
+    assert details.label == "If yes, please provide details."
+    assert details.required
+    assert details.kind == "text"
+
+
+@pytest.mark.browser
+async def test_a_required_radio_group_left_empty_is_named(page: Page, tmp_path: Path) -> None:
+    adapter = await step_four(page)
+    # The captured Ethnicity group, made a required radio group.
+    await page.locator("#labelText-US-STANDARD-ORA_ETHNICITY_US_HL-STANDARD-9").evaluate(
+        """el => {
+          const row = el.closest('.input-row');
+          row.querySelector('label').classList.add('input-row__label--required');
+          for (const box of row.querySelectorAll('input')) box.type = 'radio';
+        }"""
+    )
+
+    await adapter.fill(page, [], Documents(resume=tmp_path / "r.pdf"), fields=[])
+
+    assert any("Ethnicity" in b for b in await adapter.detect_blockers(page))
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("earlier_done", [False, True])
+async def test_the_last_step_names_what_earlier_steps_left_invalid(
+    page: Page, tmp_path: Path, earlier_done: bool
+) -> None:
+    adapter = await step_four(page)
+    if earlier_done:
+        await page.evaluate(
+            """() => document.querySelectorAll('.input-row--invalid')
+              .forEach((row) => row.classList.remove('input-row--invalid'))"""
+        )
+
+    await adapter.fill(page, [], Documents(resume=tmp_path / "r.pdf"), fields=[])
+    blockers = await adapter.detect_blockers(page)
+
+    # The captured step 4 still has steps 1 and 3 as they were left there: empty.
+    named = " ".join(blockers)
+    for label in ("First Name", "Address Line 1", FIRST_QUESTION):
+        assert (label in named) is not earlier_done
+    assert ORACLE_ESIGN in blockers
+
+
+@pytest.mark.browser
+async def test_a_required_box_with_no_label_is_still_named(page: Page, tmp_path: Path) -> None:
+    first = f"{NW_JOB}/apply/section/1"
+    await serve_oracle(page, STEP_1, [])
+    adapter = oracle(email=EMAIL)
+    await adapter.open(page, first)
+    await page.locator("input[name=lastName]").evaluate(
+        """el => {
+          el.closest('.input-row').querySelector('label').remove();
+          el.removeAttribute('name');
+          el.removeAttribute('id');
+        }"""
+    )
+
+    await adapter.fill(page, [], Documents(resume=tmp_path / "r.pdf"), fields=[])
+    [blocker] = await adapter.detect_blockers(page)
+
+    assert "an unlabelled required field" in blocker

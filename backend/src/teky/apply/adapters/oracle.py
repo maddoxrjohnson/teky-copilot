@@ -1,7 +1,7 @@
 import contextlib
 import functools
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, ClassVar
@@ -69,24 +69,80 @@ _STEP_HEADER = "h1"
 _PAGINATION = "[data-qa=applyFlowPaginationNextButton], button.apply-flow-pagination__submit-button"
 # Signing is his to do (commit 4 types it once he approves); until then it is never read.
 _ESIGN = ".esign-form"
-# Labels of the shown required boxes still empty, and of rows Oracle marked invalid. Oracle
-# draws each label as "labelText-<control id>".
-_UNFINISHED_JS = """(esign) => {
+# Labels of the shown required boxes still empty, of required tick and pill groups with nothing
+# picked, and of rows Oracle marked invalid: on the last step those of earlier steps too, which
+# Oracle keeps in the page hidden. Oracle draws each label as "labelText-<control id>" and marks
+# a required group only by its label's class.
+_UNFINISHED_JS = """([skip, submit]) => {
   const label = (el) => {
     const id = el.id || el.querySelector("[id]")?.id || "";
     const text = document.getElementById("labelText-" + id) || el.closest(".input-row")
       ?.querySelector("[id^=labelText-], label");
-    return (text?.textContent || el.getAttribute("aria-label") || el.name || "").trim();
+    return (text?.textContent || el.getAttribute("aria-label") || el.name || "").trim()
+      || "an unlabelled required field";
   };
   const empty = [...document.querySelectorAll(
       "input[required], input[aria-required=true], select[required], textarea[required], "
       + "textarea[aria-required=true]")]
     .filter((el) => !["hidden", "file", "checkbox", "radio"].includes(el.type))
-    .filter((el) => !el.closest(esign) && el.offsetParent && !el.value.trim());
+    .filter((el) => !el.closest(skip) && el.offsetParent && !el.value.trim());
+  // A row is a group when ticks are all it holds; one holding a box too is that box's.
+  const own = (row, selector) => [...row.querySelectorAll(selector)]
+    .filter((el) => el.closest(".input-row") === row && !el.closest(skip));
+  const unpicked = [...document.querySelectorAll(".input-row")]
+    .filter((row) => !row.closest(skip) && row.offsetParent)
+    .filter((row) => {
+      const ticks = own(row, "input[type=checkbox], input[type=radio], button[role=radio]");
+      return ticks.length
+        && !own(row, "input:not([type=checkbox]):not([type=radio]):not([type=hidden]), "
+          + "select, textarea").length
+        && (own(row, ".input-row__label--required").length
+          || ticks.some((t) => t.required || t.getAttribute("aria-required") === "true"))
+        && !ticks.some((t) => t.checked || t.getAttribute("aria-checked") === "true");
+    })
+    .map((row) => row.querySelector("[id^=labelText-], [role=radiogroup], label") || row);
+  const last = !!document.querySelector(submit);
   const invalid = [...document.querySelectorAll(".input-row--invalid")]
-    .filter((row) => !row.closest(esign) && row.offsetParent);
-  return [...new Set([...empty, ...invalid].map(label).filter(Boolean))];
+    .filter((row) => !row.closest(skip) && (last || row.offsetParent));
+  return [...new Set([...empty, ...unpicked, ...invalid].map(label))];
 }"""
+# Oracle's single-choice questions, drawn as pills no other control stands behind. Those in an
+# Add sub-form belong to the entry it adds; Title is never his to pick (nothing of his says).
+_PILLS_JS = """(skip) => [...document.querySelectorAll("ul[role=radiogroup]")].flatMap((group) => {
+  const holder = group.closest("[data-qa]");
+  if (!holder || !group.offsetParent || group.closest(skip)) return [];
+  const key = `[data-qa="${holder.dataset.qa.replace(/["\\\\]/g, "\\\\$&")}"] ul[role=radiogroup]`;
+  if (document.querySelectorAll(key).length !== 1) return [];
+  const row = group.closest(".input-row");
+  const pills = [...group.querySelectorAll(":scope > li > button[role=radio]")];
+  const picked = pills.find((pill) => pill.getAttribute("aria-checked") === "true");
+  const name = (pill) => pill.querySelector(".cx-select-pill-name")?.textContent ?? "";
+  return [{
+    key,
+    label: group.getAttribute("aria-label")
+      || row?.querySelector("[id^=labelText-]")?.textContent || "",
+    required: !!row?.querySelector(".input-row__label--required"),
+    options: pills.map(name),
+    optionKeys: pills.map((_, i) => `${key} > li:nth-child(${i + 1}) > button[role=radio]`),
+    value: picked ? name(picked) : null,
+  }];
+})"""
+_TITLE = "[data-qa=title]"
+# What Oracle says under each box's row it marked invalid; null for a row it didn't.
+_INVALID_JS = """(keys) => keys.map((key) => {
+  let row = null;
+  try { row = document.querySelector(key)?.closest(".input-row"); } catch (e) { return null; }
+  if (!row || !row.classList.contains("input-row--invalid")) return null;
+  return row.querySelector(".input-row__validation")?.textContent || "";
+})"""
+# Oracle checks a box as it's left; a mark it puts up comes within this.
+_CHECK_S = 0.4
+# Job Specific Questions, where a pick can draw a details box under its question.
+_QUESTIONS = ".apply-flow-block--disqualification-questions"
+ORACLE_INVALID = "Oracle marked it invalid"
+# Oracle's link boxes (Link 1, Link 2, ...) take a link only with its scheme.
+_SITE_LINK = re.compile(r"\bsiteLink-\d+")
+_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 
 
 # Oracle's own select: a box that filters a grid of rows drawn only while it's open.
@@ -216,6 +272,15 @@ def _shown(answer: Answer) -> str:
     if isinstance(value, FileRef):
         return value.path.name
     return value if isinstance(value, str) else ", ".join(value)
+
+
+def _with_scheme(field: FormField, answer: Answer) -> Answer:
+    value = answer.value
+    if not _SITE_LINK.search(field.key) or not isinstance(value, str) or not value.strip():
+        return answer
+    if _SCHEME.match(value.strip()):
+        return answer
+    return answer.model_copy(update={"value": f"https://{value.strip()}"})
 
 
 @dataclass
@@ -378,7 +443,44 @@ class OracleAdapter(GenericAdapter):
         # Oracle's lists are grids of rows the generic probe can't read, so it only spent
         # seconds on each; and an address list's rows depend on the boxes above it.
         fields = await extract_fields(page, probe=False)
-        return [f for f in fields if not await self._left_alone(page, f)]
+        kept = [f for f in fields if not await self._left_alone(page, f)]
+        return kept + await self._pills(page)
+
+    async def _pills(self, page: Page) -> list[FormField]:
+        groups: list[dict[str, Any]] = await page.evaluate(
+            _PILLS_JS, f"{_ESIGN}, {_NOT_FILLED}, {_SUB_FORM}, {_TITLE}"
+        )
+        return [
+            FormField(
+                key=g["key"],
+                label=clean(g["label"]),
+                kind="radio",
+                required=g["required"],
+                options=[clean(o) for o in g["options"]],
+                option_keys=g["optionKeys"],
+                current_value=clean(g["value"]) if g["value"] is not None else None,
+            )
+            for g in groups
+        ]
+
+    async def new_fields(self, page: Page, known: Collection[str]) -> list[FormField]:
+        # Only there: elsewhere a box Oracle drew again under a new id would be filled twice.
+        found = []
+        for f in await self._read_again(page, known):
+            with contextlib.suppress(PlaywrightError):
+                if await page.locator(f.key).first.evaluate(
+                    "(el, block) => !!el.closest(block)", _QUESTIONS, timeout=_LOOK_MS
+                ):
+                    found.append(f)
+        return found
+
+    async def _current(self, page: Page) -> dict[str, str | list[str] | None]:
+        current = await super()._current(page)
+        return current | {f.key: f.current_value for f in await self._pills(page)}
+
+    async def _choose(self, page: Page, field: FormField, option: str) -> None:
+        await self.pace()
+        await super()._choose(page, field, option)
 
     async def _left_alone(self, page: Page, field: FormField) -> bool:
         with contextlib.suppress(PlaywrightError):
@@ -404,8 +506,9 @@ class OracleAdapter(GenericAdapter):
         own: dict[str, tuple[FormField, Answer]] = {}
         rest: list[Answer] = []
         gone: list[FieldFill] = []
-        for answer in answers:
-            field = by_key.get(answer.field_key)
+        for given in answers:
+            field = by_key.get(given.field_key)
+            answer = _with_scheme(field, given) if field else given
             role = await self._role(page, field) if field else None
             if field is None or role is None or (role == "phone" and role in own):
                 rest.append(answer)
@@ -427,9 +530,31 @@ class OracleAdapter(GenericAdapter):
         filled = await self._fill_own(page, own, exact=exact)
         self._filled = True
         entries, self._entries_failed = self._entries_failed, []
-        return FillReport(
-            fields=report.fields + filled + gone + await self._own_county(page, counties) + entries
-        )
+        checked = await self._still_valid(page, report.fields + filled)
+        return FillReport(fields=checked + gone + await self._own_county(page, counties) + entries)
+
+    async def _still_valid(self, page: Page, fills: list[FieldFill]) -> list[FieldFill]:
+        """A box Oracle marked invalid holds what was typed, but Oracle won't take it."""
+        # Oracle checks a box as it's left, and the last one filled still has the focus.
+        with contextlib.suppress(PlaywrightError):
+            await page.evaluate("() => document.activeElement?.blur()")
+        keys = [f.field_key for f in fills if f.ok]
+        marks: list[str | None] = [None] * len(keys)
+        async for _ in until(_CHECK_S, every=0.1, wait_first=True):
+            with contextlib.suppress(PlaywrightError):
+                marks = await page.evaluate(_INVALID_JS, keys)
+            if any(m is not None for m in marks):
+                break
+        said_for = dict(zip(keys, marks, strict=True))
+        checked = []
+        for item in fills:
+            said = said_for.get(item.field_key) if item.ok else None
+            if said is None:
+                checked.append(item)
+                continue
+            error = f"{ORACLE_INVALID}: {clean(said)}" if clean(said) else ORACLE_INVALID
+            checked.append(item.model_copy(update={"ok": False, "error": error}))
+        return checked
 
     async def _own_county(self, page: Page, counties: list[FormField]) -> list[FieldFill]:
         """A County he has no answer for that Oracle filled from the ZIP (with the first of
@@ -913,7 +1038,9 @@ class OracleAdapter(GenericAdapter):
         # Every section is in the page; only the one shown counts.
         if await page.locator(f"{_ESIGN} input:visible").count():
             found.append(ORACLE_ESIGN)
-        labels: list[str] = await page.evaluate(_UNFINISHED_JS, _ESIGN)
+        labels: list[str] = await page.evaluate(
+            _UNFINISHED_JS, [f"{_ESIGN}, {_NOT_FILLED}", self.submit_selector]
+        )
         if labels:
             names = ", ".join(clean(label).rstrip(" *") for label in labels)
             found.append(f"{ORACLE_UNFINISHED}: {names}; finish them in your own browser")
