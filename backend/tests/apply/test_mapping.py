@@ -3128,6 +3128,121 @@ def test_a_graduation_date_years_ago_is_given_as_it_is(
     assert answer(f, experienced_profile, experienced_master).value == expected
 
 
+_YEARS = ["2024", "2025", "2026", "2027"]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        # Palantir and Talent Groups, on Lever.
+        "Please include your intended graduation year for the degree or relevant learning "
+        "program that you are currently pursuing or have completed.",
+        "If you are enrolled in a university or college, what year do you graduate?",
+        "Graduation year",
+    ],
+)
+@pytest.mark.parametrize("kind", ["select", "combobox", "radio"])
+def test_a_list_of_years_gets_the_graduation_year(
+    profile: Profile, master: MasterResume, label: str, kind: FieldKind
+) -> None:
+    assert answer(field(label, kind, _YEARS), profile, master).value == "2026"
+
+
+def test_a_list_of_dates_gets_the_graduation_month_and_year(
+    profile: Profile, master: MasterResume
+) -> None:
+    label = (
+        "If you are currently enrolled in university or a program, what is your expected "
+        "graduation date?"
+    )
+    f = field(label, "select", ["December 2025", "May 2026", "December 2026"])
+    assert answer(f, profile, master).value == "May 2026"
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["2024", "2025", "2027"],
+        ["Spring 2026", "Fall 2026"],
+    ],
+)
+def test_a_graduation_list_without_the_exact_date_never_gets_a_near_one_or_a_name(
+    profile: Profile, master: MasterResume, options: list[str]
+) -> None:
+    for label in (
+        "Please include your intended graduation year for the degree you are pursuing.",
+        "If you are enrolled in a university or college, what year do you graduate?",
+        "What is your expected graduation date?",
+    ):
+        result = deterministic_answer(field(label, "select", options), profile, master=master)
+        assert result is None, (label, result)
+
+
+@pytest.mark.parametrize(
+    ("label", "options", "expected"),
+    [
+        ("Graduation month and year", ["December 2025", "May 2026"], "May 2026"),
+        ("Expected graduation date", _YEARS, "2026"),
+    ],
+)
+def test_a_graduation_list_names_it_either_way(
+    profile: Profile, master: MasterResume, label: str, options: list[str], expected: str
+) -> None:
+    assert answer(field(label, "select", options), profile, master).value == expected
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Year of High School Graduation",
+        "HS graduation year",
+        "Master's graduation year (if applicable)",
+        "Graduate school graduation year",
+        "MBA graduation date",
+    ],
+)
+@pytest.mark.parametrize("kind", ["select", "text"])
+def test_another_schools_graduation_is_not_a_bachelors(
+    profile: Profile, master: MasterResume, label: str, kind: FieldKind
+) -> None:
+    f = field(label, kind, _YEARS if kind == "select" else None)
+    assert not isinstance(deterministic_answer(f, profile, master=master), Answer)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("Which university are you graduating from?", "text", None, "Northfield State University"),
+        (
+            "Which university are you graduating from?",
+            "select",
+            ["Abbott College", "Northfield State University"],
+            "Northfield State University",
+        ),
+        (
+            "University of graduation",
+            "select",
+            ["Abbott College", "Northfield State University"],
+            "Northfield State University",
+        ),
+        (
+            "What degree will you receive upon graduation?",
+            "select",
+            ["Associate's", "B.S. in Computer Science"],
+            "B.S. in Computer Science",
+        ),
+        ("What major are you graduating with?", "text", None, "Computer Science"),
+    ],
+)
+def test_a_school_degree_or_major_question_about_graduating_keeps_its_answer(
+    profile: Profile,
+    master: MasterResume,
+    case: tuple[str, FieldKind, list[str] | None, str],
+) -> None:
+    label, kind, options, expected = case
+    assert answer(field(label, kind, options), profile, master).value == expected
+
+
 def test_highest_degree_takes_the_or_equivalent_level(
     profile: Profile, master: MasterResume
 ) -> None:

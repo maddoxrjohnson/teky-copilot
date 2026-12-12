@@ -40,6 +40,7 @@ from teky.apply.sheet import (
     Documents,
     FileRef,
     JobContext,
+    Source,
     Unanswered,
     equal_option,
     is_placeholder,
@@ -171,6 +172,60 @@ _NEW_EMPLOYER = (
     "future employer",
     "prospective employer",
 )
+
+_HIGH_SCHOOL = ("high school", "secondary school", "highschool")
+# When he graduates, asked without the word "graduation" too ("what year do you graduate?").
+# Never a bare "graduating": "Which university are you graduating from?" asks for the school.
+_GRADUATION_WHEN = (
+    "graduation year",
+    "graduation date",
+    "graduation month",
+    "year of graduation",
+    "date of graduation",
+    "expected graduation",
+    "intended graduation",
+    "anticipated graduation",
+    "grad year",
+    "grad date",
+    "graduating year",
+    "year do you graduate",
+    "year will you graduate",
+    "when do you graduate",
+    "when will you graduate",
+)
+# Another school's graduation: his one graduation date is the degree's, not theirs.
+_NOT_BACHELOR_WORDS = (
+    *_HIGH_SCHOOL,
+    "hs",
+    "master",
+    "masters",
+    "mba",
+    "phd",
+    "doctoral",
+    "doctorate",
+    "postgraduate",
+    "graduate school",
+    "graduate degree",
+    "graduate program",
+    "graduate studies",
+)
+
+
+def _graduation_option(ctx: _Context, field: FormField) -> _Fact:
+    graduated = ctx.education.graduation if ctx.education else None
+    if not field.is_choice or graduated is None:
+        return _Fact(None, missing="neither the profile nor the resume gives a graduation")
+    # Lists name it either way whatever the label says ("Expected graduation date": 2025, 2026).
+    forms = [str(graduated.year), f"{graduated:%B %Y}"]
+    if not _has(norm(field.label), ("year",)):
+        forms.reverse()
+    # "2027" is a year away from "2026" by one keystroke, so no near spelling is ever picked.
+    option = equal_option(field.options, forms)
+    if option is None:
+        return _Fact(None, missing="his graduation is not one of the options")
+    source: Source = "profile" if ctx.profile.education else "resume"
+    return _Fact(option, source, exact=True)
+
 
 # First match wins, so the more specific phrasings come before the ones they contain.
 RULES: tuple[_Rule, ...] = (
@@ -305,8 +360,18 @@ RULES: tuple[_Rule, ...] = (
     ),
     _Rule(("country", "country of residence"), _country, choices=True, own=True),
     _Rule(
-        ("graduation", "grad date", "graduation date", "expected graduation"),
+        ("graduation", *_GRADUATION_WHEN),
         _education("graduation"),
+        unless=_NOT_BACHELOR_WORDS,
+    ),
+    # A list of years or dates: only the option that is his graduation, word for word. Anything
+    # else goes on to the saved answers or the model, never to the degree or school rule below.
+    _Rule(
+        ("graduation", *_GRADUATION_WHEN),
+        _graduation_option,
+        choices=True,
+        optional=True,
+        unless=_NOT_BACHELOR_WORDS,
     ),
     _Rule(("gpa", "grade point average"), _education("gpa")),
     _Rule(
@@ -325,13 +390,13 @@ RULES: tuple[_Rule, ...] = (
         _education("school"),
         choices=True,
     ),
-    _Rule(("degree",), _education("degree"), choices=True),
+    _Rule(("degree",), _education("degree"), choices=True, unless=_GRADUATION_WHEN),
     # His high school isn't in the profile, so these never get his university's name.
     _Rule(
         ("school", "university", "college", "institution"),
         _education("school"),
         choices=True,
-        unless=("high school", "secondary school", "highschool"),
+        unless=(*_HIGH_SCHOOL, *_GRADUATION_WHEN),
     ),
     # These wordings allow a job that has ended, so the newest one answers when none is current.
     # Whole label only: "Why are you leaving your most recent role?" asks something else.
