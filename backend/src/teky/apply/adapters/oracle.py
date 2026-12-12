@@ -614,6 +614,10 @@ class OracleAdapter(GenericAdapter):
         fields = await extract_fields(page, probe=False)
         kept = [f for f in fields if not await self._left_alone(page, f)]
         kept = await self._with_sources(page, kept)
+        # An Add sub-form left open (one that wouldn't save or cancel) isn't the step's to
+        # answer: nothing typed there counts until saved, and Oracle's autosave keeps it.
+        inside: list[int] = await page.evaluate(_IN_FORM_JS, [[f.key for f in kept], [_SUB_FORM]])
+        kept = [f for f, i in zip(kept, inside, strict=True) if i < 0 or f.key in self._sources]
         kept = [await self._with_rows(page, f) for f in await self._tick_groups(page, kept)]
         return kept + await self._pills(page)
 
@@ -1294,10 +1298,26 @@ class OracleAdapter(GenericAdapter):
 
     async def _add_all(self, page: Page, kind: str, content: str, entries: list[_Entry]) -> None:
         tile = _ADD.format(content)
-        add = page.locator(f"{tile}:visible")
-        if not entries or not await add.count():
+        if not entries:
             return
-        block = page.locator(_ITEMS, has=add).first
+        # Not found by its tile: Oracle hides the tile while the sub-form is open, and Save and
+        # Cancel are clicked then.
+        block = page.locator(f"{_ITEMS}:visible", has=page.locator(tile)).first
+        form = f"{_ITEMS}:has({tile}) {_SUB_FORM}"
+        if await block.locator(_SUB_FORM).count():
+            # Opened by Oracle itself or left by an earlier fill: nothing in it is his entry.
+            await self._cancel(page, block, form)
+            if await page.locator(form).count():
+                for n, entry in enumerate(entries, 1):
+                    self._entry_failed(
+                        entry,
+                        f"{tile}:entry-{n}",
+                        f"Oracle has an unfinished {kind} form open that wouldn't cancel; "
+                        f"add {entry.name} in your own browser",
+                    )
+                return
+        if not await page.locator(f"{tile}:visible").count():
+            return
         cards = block.locator(_CARD.format(content))
         unmatched: list[list[str]] = await cards.evaluate_all(_CARD_LINES_JS)
         earlier = len(unmatched)

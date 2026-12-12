@@ -64,9 +64,11 @@ EMAIL = "candidate@example.com"
 # gate posts what it holds to the verification endpoint and goes where the answer says, VERIFY
 # posts the code, and the pagination Next opens the next section. Like Oracle, it changes the
 # address at once and draws the new page a moment later, in the same document. Its stylesheet
-# gives the terms box's drawn tick its size.
+# gives the terms box's drawn tick its size and, like Oracle's, hides an Add tile while its
+# sub-form is open.
 ORACLE_JS = """<style>
 .apply-flow-input-checkbox__button {display: inline-block; width: 1em; height: 1em}
+.profile-add-item--disabled {display: none}
 </style>
 <script>
 const draw = (path) => {
@@ -1160,6 +1162,7 @@ STEP_2_JS = """(cfg) => {
         if (kept) card(block, lines);
       }, 300);
     } else if (button.matches('.cancel-btn')) {
+      if ((cfg.stuck || []).includes(qaOf(block))) return;
       window.cancelled += 1;
       active(block)?.remove();
       close(block);
@@ -1360,6 +1363,44 @@ async def test_entries_already_saved_in_the_draft_are_not_added_again(
 
 
 @pytest.mark.browser
+async def test_a_sub_form_already_open_is_cancelled_before_his_entries_are_added(
+    page: Page, tmp_path: Path
+) -> None:
+    adapter = await step_two(page, schools=[school()])
+    await play_step_two(page)
+    await page.locator("[data-qa=add106]").click()
+    await page.locator(".profile-item-content--form").wait_for()
+
+    report = await add_step_two(adapter, page, tmp_path)
+
+    assert report.ok, report.mismatches
+    assert [s["school"] for s in await page.evaluate("window.saved")] == [
+        "Example State University"
+    ]
+    assert await page.evaluate("window.cancelled") == 1
+    assert await no_open_sub_form(page)
+
+
+@pytest.mark.browser
+async def test_entries_are_reported_when_a_sub_form_already_open_will_not_cancel(
+    page: Page, tmp_path: Path
+) -> None:
+    adapter = await step_two(page, schools=[school(), school("Sample College of Art")])
+    await play_step_two(page, stuck=["add106"])
+    await page.locator("[data-qa=add106]").click()
+    await page.locator(".profile-item-content--form").wait_for()
+
+    report = await add_step_two(adapter, page, tmp_path)
+
+    assert [f.label for f in report.mismatches] == [
+        "Education: Example State University",
+        "Education: Sample College of Art",
+    ]
+    assert all("own browser" in (f.error or "") for f in report.mismatches)
+    assert await page.evaluate("window.saved") == []
+
+
+@pytest.mark.browser
 async def test_two_stints_at_one_employer_are_both_added(page: Page, tmp_path: Path) -> None:
     later = dataclasses.replace(
         JOBS[0], start=date(2023, 6, 1), end=date(2023, 8, 1), current=False
@@ -1536,6 +1577,37 @@ async def test_title_pills_and_sub_form_pills_are_not_offered(page: Page) -> Non
     await adapter.open(page, f"{NW_JOB}/apply/section/2")
     keys = [f.key for f in await adapter.fields(page)]
     assert not [k for k in keys if "educationLevel" in k]
+
+
+@pytest.mark.browser
+async def test_boxes_of_an_add_form_left_open_are_not_read_as_the_steps_own(
+    page: Page,
+) -> None:
+    await serve_oracle(
+        page, {f"{NW_JOB}/apply/section/2": ["lakeview-step2-education-form.html"]}, []
+    )
+    adapter = oracle(email=EMAIL)
+    await adapter.open(page, f"{NW_JOB}/apply/section/2")
+    assert await page.locator(".profile-item-content--form input[name=major]").count()
+    # The captured step has no box of its own outside the Add blocks.
+    await page.evaluate(
+        """() => document.querySelector('.profile-item-container:has(.profile-item-content--form)')
+          .insertAdjacentHTML('beforebegin', '<div class="input-row">'
+            + '<label for="nickname">Nickname</label><input id="nickname" type="text"></div>')"""
+    )
+
+    fields = await adapter.fields(page)
+
+    inside: list[bool] = await page.evaluate(
+        """(keys) => keys.map((key) => {
+          try {
+            return !!document.querySelector(key)?.closest('.profile-item-content--form');
+          } catch (e) { return false; }
+        })""",
+        [f.key for f in fields],
+    )
+    assert not any(inside), [f.label for f, i in zip(fields, inside, strict=True) if i]
+    assert "Nickname" in {f.label for f in fields}
 
 
 @pytest.mark.browser
