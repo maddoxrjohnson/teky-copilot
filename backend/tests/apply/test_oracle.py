@@ -1167,8 +1167,9 @@ async def test_a_box_redrawn_after_reading_is_reported_not_waited_on(
 # tiles whose Save closes the form but keeps no card. Cancel takes the form and its card away.
 # `openAfter` delays drawing the form; a card marked invalid is a draft Oracle still lists
 # fields to fix on. A card's title is the Job Title or Major, as on the captured page; its
-# subtitle (employer or school) is a guess, as no filled card was captured. `cards` are cards
-# an earlier run saved.
+# subtitle is the employer or school and, on a line below in the same text, the dates entered
+# ("05/2022 - 08/2024", "06/2025 - Present"), as Oracle's tile code builds it (read from its
+# main-minimal.js, 12-12; no filled card was captured). `cards` are cards an earlier run saved.
 STEP_2_JS = """(cfg) => {
   window.saved = [];
   window.cancelled = 0;
@@ -1199,11 +1200,12 @@ STEP_2_JS = """(cfg) => {
     tile.innerHTML = '<div class="apply-flow-profile-item-tile__summary">'
       + '<div class="apply-flow-profile-item-tile__summary-content">'
       + `<div class="apply-flow-profile-item-tile__summary-title"><span>${title}</span></div>`
-      + (subtitle ? `<div class="apply-flow-profile-item-tile__summary-subtitle">${subtitle}`
-        + '</div>' : '')
+      + (subtitle ? '<div class="apply-flow-profile-item-tile__summary-subtitle"></div>' : '')
       + (active ? '<div class="apply-flow-profile-item-tile__summary-validation">'
         + '<span>Fields to fix: 1</span></div>' : '')
       + '</div></div>';
+    // Knockout's text binding: the newline stays in the text.
+    if (subtitle) tile.querySelector('[class$=summary-subtitle]').textContent = subtitle;
     list.append(tile);
     return tile;
   };
@@ -1230,6 +1232,15 @@ STEP_2_JS = """(cfg) => {
       '</div>';
   };
   const ungrid = (input) => document.getElementById(input.id + '-mock')?.remove();
+  // A picked month and year as Oracle's tile shows them ("05/2022").
+  const monthYear = ([month, year]) => month && year
+    ? `${String(new Date(`${month} 1, 2000`).getMonth() + 1).padStart(2, '0')}/${year}` : '';
+  const jobSubtitle = (entry) => {
+    const [start, end] = [monthYear(entry.start), monthYear(entry.end)];
+    const dates = !start ? end
+      : entry.current ? `${start} - Present` : [start, end].filter(Boolean).join(' - ');
+    return [entry.employer, dates].filter(Boolean).join('\\n');
+  };
   const val = (block, selector) => block.querySelector(selector)?.value || '';
   const ticked = (block, selector) => !!block.querySelector(selector)?.checked;
   const read = (block) => block.querySelector('input[name=sourceName]') ? {
@@ -1291,7 +1302,7 @@ STEP_2_JS = """(cfg) => {
       }
       const entry = read(block);
       const lines = entry.source !== undefined ? [entry.source] : entry.employer !== undefined
-        ? [entry.title, entry.employer] : [entry.major, entry.school];
+        ? [entry.title, jobSubtitle(entry)] : [entry.major, entry.school];
       const kept = !(cfg.lose || []).includes(qaOf(block));
       if (kept) window.saved.push(entry);
       const tile = active(block);
@@ -1489,8 +1500,8 @@ async def test_entries_already_saved_in_the_draft_are_not_added_again(
     await play_step_two(
         page,
         cards=[
-            ["add129", ["Line Cook", "Sample Diner"]],
-            ["add129", ["Software Engineering Intern", "Example Labs"]],
+            ["add129", ["Line Cook", "Sample Diner\n05/2022 - 08/2024"]],
+            ["add129", ["Software Engineering Intern", f"Example Labs\n06/{LAST_YEAR} - Present"]],
             ["add106", ["Computer Science", "Example State University"]],
         ],
     )
@@ -1498,6 +1509,81 @@ async def test_entries_already_saved_in_the_draft_are_not_added_again(
     report = await add_step_two(adapter, page, tmp_path)
 
     assert report.ok, report.mismatches
+    assert await page.evaluate("window.saved") == []
+
+
+@pytest.mark.browser
+async def test_jobs_saved_on_an_earlier_visit_are_known_by_oracles_own_cards(
+    page: Page, tmp_path: Path
+) -> None:
+    # One employer's Oracle draft kept a job from the run before, and its card
+    # (title, then "employer\nMM/YYYY - MM/YYYY") wasn't taken for it.
+    adapter = await step_two(page, jobs=JOBS)
+    await play_step_two(page)
+    assert (await add_step_two(adapter, page, tmp_path)).ok
+    again = oracle(settle_ms=1500)
+    again.use_resume(JOBS, ())
+
+    report = await add_step_two(again, page, tmp_path)
+
+    assert report.ok, report.mismatches
+    assert len(await page.evaluate("window.saved")) == 2
+
+
+@pytest.mark.browser
+async def test_a_card_naming_his_job_with_other_dates_is_not_taken_for_it(
+    page: Page, tmp_path: Path
+) -> None:
+    adapter = await step_two(page, jobs=JOBS[1:])
+    await play_step_two(page, cards=[["add129", ["Line Cook", "Sample Diner\n05/2021 - 08/2024"]]])
+
+    report = await add_step_two(adapter, page, tmp_path)
+
+    assert [(f.label, f.error) for f in report.mismatches] == [
+        (
+            "Experience: Sample Diner",
+            "Oracle already lists 1 experience entries from an earlier visit; "
+            "check that Sample Diner is among them",
+        )
+    ]
+    assert await page.evaluate("window.saved") == []
+
+
+# Cards that may not be his job, each reported rather than taken for it: (jobs, card, invalid).
+NOT_HIS_CARDS = {
+    "no dates": (JOBS[1:], ["Line Cook", "Sample Diner"], False),
+    "dotted dates": (JOBS[1:], ["Line Cook", "Sample Diner\n05.2022 - 08.2024"], False),
+    "year first": (JOBS[1:], ["Line Cook", "Sample Diner\n2022/05 - 2024/08"], False),
+    "current, no Present": (
+        JOBS[:1],
+        ["Software Engineering Intern", f"Example Labs\n06/{LAST_YEAR}"],
+        False,
+    ),
+    "Present, not current": (
+        [dataclasses.replace(JOBS[1], end=None)],
+        ["Line Cook", "Sample Diner\n05/2022 - Present"],
+        False,
+    ),
+    "invalid": (JOBS[1:], ["Line Cook", "Sample Diner\n05/2022 - 08/2024"], True),
+}
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("case", NOT_HIS_CARDS)
+async def test_a_card_that_may_not_be_his_job_is_reported(
+    page: Page, tmp_path: Path, case: str
+) -> None:
+    jobs, lines, invalid = NOT_HIS_CARDS[case]
+    adapter = await step_two(page, jobs=jobs)
+    await play_step_two(page, cards=[["add129", lines, invalid]])
+
+    report = await add_step_two(adapter, page, tmp_path)
+
+    [failed] = report.mismatches
+    assert failed.error == (
+        "Oracle already lists 1 experience entries from an earlier visit; "
+        f"check that {jobs[0].org} is among them"
+    )
     assert await page.evaluate("window.saved") == []
 
 

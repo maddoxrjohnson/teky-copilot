@@ -232,11 +232,20 @@ _ROWS_JS = """(grids, rows) => grids.length ? {
 _ADD = "button[data-qa=add{}]"
 # A saved entry's card; the sub-form open below it has one of its own, marked active.
 _CARD = "article[data-qa=profileItem{}]:not(.apply-flow-profile-item-tile--active)"
-# Each card's lines: its title (the Job Title or Major) and what else it shows.
+# Each card's lines: its title (the Job Title or Major) and what else it shows. Oracle's
+# subtitle is one text with the employer or school, a newline, then the dates entered
+# ("05/2025 - 09/2026"), so each of those is a line of its own.
 _CARD_LINES_JS = """(cards) => cards.map((card) => [...card.querySelectorAll(
     ".apply-flow-profile-item-tile__summary-content > "
     + ":not(.apply-flow-profile-item-tile__summary-validation)")]
-  .map((line) => line.textContent.trim()).filter(Boolean))"""
+  .flatMap((line) => line.textContent.split("\\n")).map((line) => line.trim()).filter(Boolean))"""
+# A card's dates line, as Oracle writes it on an English site: "05/2025", "05/2025 - 09/2026"
+# or "05/2025 - Present".
+_CARD_DATES = re.compile(r"(\d{1,2})/(\d{4})(?: - (?:(\d{1,2})/(\d{4})|(Present)))?")
+# The same lines, but none for a card Oracle still lists fields to fix on: that draft may hold
+# anything, so it isn't taken for his entry.
+_VALID_CARD_LINES_JS = f"""(cards) => ({_CARD_LINES_JS})(cards).map((lines, i) =>
+  cards[i].classList.contains("apply-flow-profile-item-tile--invalid") ? null : lines)"""
 _ITEMS = ".profile-item-container"
 _SUB_FORM = ".profile-item-content--form"
 _SAVE = "button[data-qa=profileItemInlineSaveButton].save-btn"
@@ -384,9 +393,24 @@ def _failed(field: FormField, expected: str, error: str, actual: str | None = No
 
 
 def _job_card(job: Job) -> Callable[[list[str]], bool]:
+    # The months _fill_job enters: a card dated otherwise is another stint, or his job with
+    # dates that aren't his.
+    entered = [(d.month, d.year) for d in (job.start, None if job.current else job.end) if d]
+
+    named = {name_key(job.org), name_key(job.role)}
+
     def shows(lines: list[str]) -> bool:
-        keys = {name_key(line) for line in lines}
-        return name_key(job.org) in keys and name_key(job.role) in keys
+        if not named <= {name_key(line) for line in lines}:
+            return False
+        # Anything else must be exactly his dates; a line it can't read may be other ones.
+        others = [line for line in lines if name_key(line) not in named]
+        if not entered:
+            return not others
+        if len(others) != 1 or not (dates := _CARD_DATES.fullmatch(others[0])):
+            return False
+        m1, y1, m2, y2, present = dates.groups()
+        months = [(int(m1), int(y1))] + ([(int(m2), int(y2))] if m2 else [])
+        return months == entered and bool(present) == job.current
 
     return shows
 
@@ -1421,7 +1445,7 @@ class OracleAdapter(GenericAdapter):
         if not await page.locator(f"{tile}:visible").count():
             return
         cards = block.locator(_CARD.format(content))
-        unmatched: list[list[str]] = await cards.evaluate_all(_CARD_LINES_JS)
+        unmatched: list[list[str] | None] = await cards.evaluate_all(_VALID_CARD_LINES_JS)
         earlier = len(unmatched)
         for n, entry in enumerate(entries, 1):
             key = f"{tile}:entry-{n}"
@@ -1430,7 +1454,9 @@ class OracleAdapter(GenericAdapter):
                 continue
             # A draft from an earlier visit: each card stands for one entry at most, and one no
             # card shows isn't added, as the card may only not show it.
-            hit = next((i for i, lines in enumerate(unmatched) if entry.shown_by(lines)), None)
+            hit = next(
+                (i for i, lines in enumerate(unmatched) if lines and entry.shown_by(lines)), None
+            )
             if hit is not None:
                 unmatched.pop(hit)
                 continue
