@@ -10,6 +10,7 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
+import structlog
 from playwright.async_api import Page
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -1685,8 +1686,11 @@ async def test_a_cancel_after_a_private_hop_after_a_confirmed_submit_goes_to_a_h
 
 
 async def test_an_unchecked_redirect_closing_after_a_confirmed_submit_stays_submitted(
-    harness: Harness,
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # configure_logging caches the module's logger on first use, which hides it from
+    # capture_logs() once another test has set logging up again.
+    monkeypatch.setattr(submitting, "log", structlog.get_logger())
     app = await harness.ready()
     harness.browser.fail_close = PrivateRedirect(["bad.example"], unchecked=True)
 
