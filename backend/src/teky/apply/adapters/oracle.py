@@ -53,6 +53,12 @@ ORACLE_REFUSED = (
     "The employer's Oracle site refused Teky's automated sign-in at the email page; "
     "finish this one in your own browser"
 )
+# Applying from his own browser meets the same redirect, so the way on is the employer's.
+ORACLE_INTERNAL = (
+    "The employer's Oracle site knows your email as one of its own workers' and sends it to "
+    "its employee sign-in instead of the application; if you work there, apply through that "
+    "sign-in, otherwise ask the employer to let this email apply as an outside candidate"
+)
 ORACLE_CAPTCHA = "Oracle's email page wants a CAPTCHA solved; finish this one in your own browser"
 # Followed by the error Oracle showed.
 ORACLE_ESIGN = "Oracle wants your e-signature on the last step; sign it in your own browser"
@@ -80,6 +86,8 @@ _VERIFY = "button.apply-flow-dialog__button--primary"
 _RESEND = "button.pin-code-form__action-button"
 _ERROR_TOAST = "li.cx-notifications__item--error"
 _TOKENS = "/recruitingCEVerificationTokens"
+# The whole body of the verification's 400 for an email that is one of the employer's workers'.
+_INTERNAL = "ORA_IRC_INTERNAL_CANDIDATE"
 _SECTION = re.compile(r"/apply/section/(\d+)")
 _STEP_HEADER = "h1"
 # Every section has one of these once it is drawn; the address changes before that.
@@ -598,6 +606,14 @@ class OracleAdapter(GenericAdapter):
         if not response.ok:
             # A block page in front of Oracle answers with HTML, not the REST layer's JSON.
             self._problem = ORACLE_REFUSED
+            with contextlib.suppress(PlaywrightError):
+                if (await response.text()).strip() == _INTERNAL:
+                    self._problem = ORACLE_INTERNAL
+                    # Oracle's script leaves for the employee sign-in as soon as this comes,
+                    # and nothing may read the page until it has got there.
+                    await page.wait_for_url(
+                        lambda url: _PATH not in urlsplit(url).path, timeout=self.page_timeout_ms
+                    )
             return False
         return True
 
@@ -1574,6 +1590,9 @@ class OracleAdapter(GenericAdapter):
         raise FillError(f"Oracle's {field.label} list has no {typed[0]!r}")
 
     async def detect_blockers(self, page: Page) -> list[str]:
+        if self._problem == ORACLE_INTERNAL:
+            # The employee sign-in is no form for Teky, and may still be passing the window on.
+            return [ORACLE_INTERNAL]
         if not await self._gate_shown(page):
             blockers = await super().detect_blockers(page)
             if self._undrawn:

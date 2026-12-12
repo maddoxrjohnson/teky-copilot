@@ -20,6 +20,7 @@ from teky.apply.adapters.oracle import (
     ORACLE_CODE,
     ORACLE_EMAIL_GATE,
     ORACLE_GATE_ERROR,
+    ORACLE_INTERNAL,
     ORACLE_REFUSED,
     ORACLE_TERMS,
 )
@@ -103,6 +104,7 @@ WHEN = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
         ("page", ORACLE_EMAIL_GATE, "", Kind.POLICY),
         ("page", ORACLE_TERMS, "", Kind.POLICY),
         ("page", ORACLE_REFUSED, "", Kind.POLICY),
+        ("page", ORACLE_INTERNAL, "", Kind.POLICY),
         ("page", ORACLE_CAPTCHA, "", Kind.POLICY),
         (
             "page",

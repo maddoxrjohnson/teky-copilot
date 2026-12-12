@@ -26,6 +26,7 @@ from teky.apply.adapters.oracle import (
     ORACLE_CODE,
     ORACLE_EMAIL_GATE,
     ORACLE_GATE_ERROR,
+    ORACLE_INTERNAL,
     ORACLE_REFUSED,
     ORACLE_TERMS,
 )
@@ -73,6 +74,7 @@ POLICY_WORDS = tuple(
         ORACLE_EMAIL_GATE,
         ORACLE_TERMS,
         ORACLE_REFUSED,
+        ORACLE_INTERNAL,
         ORACLE_CODE,
         ORACLE_GATE_ERROR,
         SUCCESSFACTORS_SIGN_IN,

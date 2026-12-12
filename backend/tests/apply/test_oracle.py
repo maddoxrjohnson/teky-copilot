@@ -1,3 +1,4 @@
+import asyncio
 import dataclasses
 import json
 import time
@@ -16,6 +17,7 @@ from teky.apply.adapters.oracle import (
     ORACLE_EMAIL_GATE,
     ORACLE_ESIGN,
     ORACLE_GATE_ERROR,
+    ORACLE_INTERNAL,
     ORACLE_OWN_COUNTY,
     ORACLE_REFUSED,
     ORACLE_TERMS,
@@ -93,7 +95,16 @@ document.addEventListener('click', async (event) => {
       HoneyPot: document.querySelector('input[name=honey-pot]').value,
       Terms: terms ? terms.checked : null,
     });
-    if (!response.ok) return;
+    if (!response.ok) {
+      // As Oracle's own script does, an email it knows as one of the employer's workers is
+      // sent on to the employee sign-in as soon as the answer comes.
+      if (await response.text() === 'ORA_IRC_INTERNAL_CANDIDATE') {
+        const job = location.pathname.match(/job\\/(\\d+)/)[1];
+        location.assign(location.origin + '/fscmUI/faces/deeplink?objType=IRC_RECRUITING'
+          + '&action=ICE_JOB_DETAILS_RESP&objKey=pRequisitionNo=' + job + ';pCalledFrom=FUSESHELL');
+      }
+      return;
+    }
     const answer = await response.json();
     draw(answer.ChallengeFlag === false ? flow + '/section/1' : location.pathname);
   } else if (button.matches('.apply-flow-dialog__button--primary')) {
@@ -279,6 +290,33 @@ async def test_a_refused_verification_stops_without_trying_again(page: Page) -> 
     assert await adapter.email_check(page) is None
     assert await adapter.detect_blockers(page) == [ORACLE_REFUSED]
     assert await adapter.fields(page) == []
+
+
+@pytest.mark.browser
+async def test_an_email_oracle_knows_as_an_employees_stops_at_the_employee_sign_in(
+    page: Page,
+) -> None:
+    posted = await serve_oracle(
+        page, {NW_GATE: ["lakeview-gate.html"]}, [(400, "ORA_IRC_INTERNAL_CANDIDATE")]
+    )
+    sign_in = "/fscmUI/faces/deeplink"
+
+    async def employee_sign_in(route: Route) -> None:
+        # Oracle's sign-in takes a moment, and the gate stays in the window meanwhile.
+        await asyncio.sleep(0.5)
+        await route.fulfill(
+            content_type="text/html",
+            body="<form><input name=userid><input type=password name=password></form>",
+        )
+
+    await page.route(lambda url: sign_in in url, employee_sign_in)
+    adapter = oracle(email=EMAIL)
+
+    await adapter.open(page, NW_GATE)
+
+    assert len(posted) == 1
+    assert sign_in in page.url
+    assert await adapter.detect_blockers(page) == [ORACLE_INTERNAL]
 
 
 # Oracle keeps the gate's address for the code page.
