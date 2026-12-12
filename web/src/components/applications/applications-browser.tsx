@@ -140,7 +140,11 @@ export function ApplicationsBrowser() {
                   </TableRow>
                 ) : (
                   applications.data.items.map((application) => (
-                    <ApplicationRow key={application.id} application={application} />
+                    <ApplicationRow
+                      key={application.id}
+                      application={application}
+                      from={searchParams.toString()}
+                    />
                   ))
                 )}
               </TableBody>
@@ -161,14 +165,18 @@ export function ApplicationsBrowser() {
   );
 }
 
-function ApplicationRow({ application }: { application: Application }) {
+function ApplicationRow({ application, from }: { application: Application; from: string }) {
   const { job } = application;
 
   return (
     <TableRow>
       <TableCell className="max-w-0 min-w-48">
         <Link
-          href={`/applications/${application.id}`}
+          href={
+            from
+              ? `/applications/${application.id}?${new URLSearchParams({ from })}`
+              : `/applications/${application.id}`
+          }
           className="focus-visible:ring-ring/50 block truncate rounded-sm font-medium hover:underline focus-visible:ring-3 focus-visible:outline-none"
         >
           {job.title}

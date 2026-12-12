@@ -12,6 +12,7 @@ import {
   Undo2Icon,
 } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { ErrorState } from "@/components/error-state";
@@ -137,11 +138,14 @@ function HandoffButton({ application }: { application: Application }) {
 
 export function ApplicationWorkspace({ id }: { id: string }) {
   const application = useApplication(id);
+  // The list's filters and page, carried here by its row link. Re-read as a query so the link
+  // can only ever lead back to the list.
+  const from = new URLSearchParams(useSearchParams().get("from") ?? "").toString();
 
   return (
     <>
       <Link
-        href="/applications"
+        href={from ? `/applications?${from}` : "/applications"}
         className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 mb-4 inline-flex items-center gap-1 rounded-sm text-sm focus-visible:ring-3 focus-visible:outline-none"
       >
         <ArrowLeftIcon className="size-4" aria-hidden />

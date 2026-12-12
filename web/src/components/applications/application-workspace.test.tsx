@@ -17,6 +17,7 @@ import {
   page,
 } from "@/test/fixtures";
 import { apiError, mockApi } from "@/test/msw";
+import { memoryRouter } from "@/test/navigation";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -86,6 +87,42 @@ function seed(overrides: Partial<Application> = {}, { tailored = true } = {}) {
 }
 
 describe("ApplicationWorkspace", () => {
+  it("goes back to the list it was opened from, filters and page kept", async () => {
+    const { application } = seed();
+    memoryRouter.reset(
+      `/applications/${application.id}?from=${encodeURIComponent("status=pending_review&page=2")}`,
+    );
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(screen.getByRole("link", { name: "Applications" })).toHaveAttribute(
+      "href",
+      "/applications?status=pending_review&page=2",
+    );
+  });
+
+  it("goes back to the whole list when opened from anywhere else", async () => {
+    const { application } = seed();
+    memoryRouter.reset(`/applications/${application.id}`);
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    expect(screen.getByRole("link", { name: "Applications" })).toHaveAttribute(
+      "href",
+      "/applications",
+    );
+  });
+
+  it("keeps a from that names another site inside the list's query", async () => {
+    const { application } = seed();
+    memoryRouter.reset(
+      `/applications/${application.id}?from=${encodeURIComponent("//evil.example/x?status=a")}`,
+    );
+    renderWithProviders(<ApplicationWorkspace id={application.id} />);
+
+    const href = screen.getByRole("link", { name: "Applications" }).getAttribute("href")!;
+    expect(new URL(href, "http://localhost").origin).toBe("http://localhost");
+    expect(href.startsWith("/applications?")).toBe(true);
+  });
+
   it("lays out the job, resume changes and timeline", async () => {
     const { application, reviewQueries } = seed();
     const { user } = renderWithProviders(<ApplicationWorkspace id={application.id} />);

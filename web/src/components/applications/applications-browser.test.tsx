@@ -172,6 +172,25 @@ describe("ApplicationsBrowser", () => {
     expect(await screen.findByText("No needs human applications.")).toBeInTheDocument();
   });
 
+  it("carries the list's filters into each application's link, to come back to them", async () => {
+    memoryRouter.reset("/applications?status=pending_review&page=2");
+    serveApplications(30);
+    renderWithProviders(<ApplicationsBrowser />);
+
+    const link = await screen.findByRole("link", { name: "Role 26" });
+    const href = new URL(link.getAttribute("href")!, "http://localhost");
+    expect(href.pathname).toMatch(/^\/applications\/[^/]+$/);
+    expect(href.searchParams.get("from")).toBe("status=pending_review&page=2");
+  });
+
+  it("links plainly to an application when the list has no filters", async () => {
+    serveApplications(1);
+    renderWithProviders(<ApplicationsBrowser />);
+
+    const link = await screen.findByRole("link", { name: "Role 1" });
+    expect(link.getAttribute("href")).toMatch(/^\/applications\/[^/?]+$/);
+  });
+
   it("names each row's job from the list alone", async () => {
     const applications = serveApplications(2);
     renderWithProviders(<ApplicationsBrowser />);
