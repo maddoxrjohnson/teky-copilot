@@ -13,7 +13,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from teky.apply.adapters.base import TEXT_KINDS, FillError, host
 from teky.apply.adapters.generic import CLOSED_POSTING, GenericAdapter
 from teky.apply.form import SUBMITS_JS, FormField, clean
-from teky.apply.sheet import Answer, Documents, pick_option
+from teky.apply.sheet import Answer, Documents, name_key, pick_option
 
 log = structlog.get_logger()
 
@@ -254,6 +254,10 @@ _ASHBY_TAB = (
     "a#job-application-form, a[role=tab][href$='/application'],"
     " .ashby-job-posting-right-pane-application-tab"
 )
+# Each row of Ashby's school search gives the school's country and web address after its name.
+_ROW_NAMES_JS = """rows => rows.map(r => [
+  r.querySelector("[class*=canonicalSchoolResultName]")?.innerText ?? "", r.innerText,
+])"""
 
 
 class AshbyAdapter(GenericAdapter):
@@ -296,6 +300,15 @@ class AshbyAdapter(GenericAdapter):
                 return
             await control.click()
         await form.or_(closed).first.wait_for(state="attached", timeout=self.form_timeout_ms)
+
+    async def _row_texts(self, options: Locator) -> list[str]:
+        rows = [
+            (clean(name), clean(whole)) for name, whole in await options.evaluate_all(_ROW_NAMES_JS)
+        ]
+        keys = [name_key(name) for name, _ in rows]
+        # Two schools of one name are told apart only by the rest of their rows; names are
+        # compared the way rows are matched, so "St. Thomas" and "St Thomas" are one name.
+        return [name if name and keys.count(name_key(name)) == 1 else whole for name, whole in rows]
 
     async def fields(self, page: Page) -> list[FormField]:
         # "Autofill from resume" isn't a question: a file dropped there makes Ashby rewrite the

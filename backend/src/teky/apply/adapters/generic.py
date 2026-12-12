@@ -1060,7 +1060,7 @@ class GenericAdapter:
                 if self.search_on_enter:
                     break
                 continue
-            texts = [clean(t) for t in await options.all_inner_texts()]
+            texts = await self._row_texts(options)
             choice = pick(texts)
             # Nor after "No Items.", when Enter may have taken the name all the same.
             if choice is not None or (
@@ -1073,7 +1073,7 @@ class GenericAdapter:
             await close_menus(page, self.settle_ms)
             if names:
                 await control.fill("")
-                raise FillError(f"no row is named {value!r}")
+                raise FillError(f"no row is named {' or '.join(map(repr, terms))}")
             # CVS's school search can say "No Items." and take the school on Enter all the same;
             # what the box shows afterwards is what decides.
             return value
@@ -1081,6 +1081,10 @@ class GenericAdapter:
         # Workday's search lists stay open after a pick, over the questions below.
         await close_menus(page, self.settle_ms)
         return choice
+
+    async def _row_texts(self, options: Locator) -> list[str]:
+        """What each row of a search's suggestions says, to match an answer against."""
+        return [clean(t) for t in await options.all_inner_texts()]
 
     async def _suggestions(self, page: Page, control: Locator, term: str) -> Locator:
         await close_menus(page, self.settle_ms)

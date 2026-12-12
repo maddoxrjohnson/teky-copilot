@@ -5,7 +5,8 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -31,7 +32,7 @@ from teky.apply.browser import (
 )
 from teky.apply.form import FormField
 from teky.apply.profile import load_profile
-from teky.apply.sheet import Answer, Documents, FileRef
+from teky.apply.sheet import Answer, AnswerSheet, Documents, FileRef
 from teky.config import Settings
 from teky.db.models import Application, Job, Notification
 from teky.domain.applications import ApplicationStatus
@@ -55,7 +56,13 @@ from teky.services.applying import (
     submit_application,
     submitting,
 )
-from teky.services.applying.filling import SITE_REFUSED, SiteRefused, _as_taken, _taken
+from teky.services.applying.filling import (
+    SITE_REFUSED,
+    SiteRefused,
+    _as_taken,
+    _taken,
+    _with_kept_and_earlier,
+)
 from teky.services.copilot import send_to_chrome, take_back_from_chrome
 from teky.services.workflow import resolve_review
 from tests.factories import events_for, reviews_for
@@ -2291,3 +2298,32 @@ async def test_a_hand_off_carries_on_when_gmail_cant_be_read_for_the_code(
     assert result is applying.HandoffOutcome.SUBMITTED
     assert asked == ["Acme"]
     assert harness.adapter.codes == []
+
+
+def test_an_end_date_kept_from_before_is_left_off_while_still_student_is_ticked() -> None:
+    # Ashby empties End Date while Still Student? is ticked, so his earlier End Date pick would
+    # only read back blank again.
+    still = FormField(
+        key="#_systemfield_education_history-isCurrent",
+        label="Still Student?",
+        kind="checkbox",
+        options=["Still Student?"],
+    )
+    month = FormField(
+        key="#_systemfield_education_history-endDate > div:nth-of-type(1) > select",
+        label="End Date",
+        kind="select",
+        options=["April", "May"],
+    )
+
+    def his(field: FormField, value: str | list[str]) -> Answer:
+        return Answer(
+            field_key=field.key, value=value, source="human", confidence=1.0, rationale="his"
+        )
+
+    mapped = AnswerSheet(answers=[his(still, ["Still Student?"])], unanswered=[])
+    earlier = {month.key: (month, his(month, "May"))}
+    keeps_nothing = cast(Any, SimpleNamespace(kept=lambda _: False))
+    sheet = _with_kept_and_earlier([still, month], mapped, keeps_nothing, earlier)
+    assert sheet.answer_for(month.key) is None
+    assert [u.field_key for u in sheet.unanswered] == [month.key]

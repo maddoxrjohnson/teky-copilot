@@ -42,7 +42,13 @@ from teky.apply.adapters.choices import same_value, scrolled_to
 from teky.apply.adapters.generic import CLOSED_POSTING, SUCCESSFACTORS_SIGN_IN, _pick_place
 from teky.apply.adapters.workday import NOT_AT_REVIEW
 from teky.apply.adapters.workday_sign_in import _RESEND
-from teky.apply.answers import bank_answer, deterministic_answer, map_answers
+from teky.apply.answers import (
+    DraftAnswer,
+    DraftAnswers,
+    bank_answer,
+    deterministic_answer,
+    map_answers,
+)
 from teky.apply.answers.agreements import terms_box_answer, terms_read_ack_answer
 from teky.apply.answers.questionnaire import BY_ID
 from teky.apply.answers.source import FALLBACK_SOURCES, covered_pick, source_answer
@@ -52,6 +58,7 @@ from teky.apply.escalation import read_signals
 from teky.apply.form import FormField, close_menus, extract_fields
 from teky.apply.profile import BankAnswer, Profile
 from teky.apply.sheet import Answer, Documents, FileRef, JobContext, Source
+from teky.llm.fake import FakeLLM
 from teky.resume.models import MasterResume
 from tests.apply.mock_ats import CAPTURES, LOCAL, PAGES, MockATS
 from tests.fakes import no_pause
@@ -3270,6 +3277,84 @@ async def test_ashby_reads_an_optional_other_link_box_as_text(page: Page, ats: M
     (other,) = [f for f in fields if f.label == "Other"]
     assert other.kind == "text"
     assert not other.required
+
+
+@pytest.mark.browser
+async def test_ashby_school_is_taken_by_the_name_its_row_shows_capture(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    # Each row also gives the school's country and web address: "Lakemont Tech", "United
+    # States", "lakemont.edu". The full name typed first lists it under its short name.
+    await page.goto(ats.capture_pages("ashby-education-history")[0])
+    adapter = AshbyAdapter(pace=no_pause)
+    (school,) = [f for f in await adapter.fields(page) if f.label == "School"]
+    assert (school.kind, school.required, school.options) == ("combobox", True, [])
+    known = answer(school.key, "Lakemont Institute of Technology").model_copy(
+        update={"aliases": ["Lakemont Tech"], "exact_name": True}
+    )
+    report = await adapter.fill(page, [known], documents, fields=[school])
+    assert outcome(report) == {school.key: ("Lakemont Tech", True)}
+    assert await page.evaluate("window.__picked.domain") == "lakemont.edu"
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("twin", ["true", "'punct'"])
+async def test_ashby_school_name_two_rows_share_is_left_to_him_capture(
+    page: Page, ats: MockATS, documents: Documents, twin: str
+) -> None:
+    # Names matched alike count as one name, even spelled with other punctuation.
+    await page.goto(ats.capture_pages("ashby-education-history")[0])
+    await page.evaluate(f"window.__twin = {twin}")
+    adapter = AshbyAdapter(pace=no_pause)
+    (school,) = [f for f in await adapter.fields(page) if f.label == "School"]
+    known = answer(school.key, "Lakemont Institute of Technology").model_copy(
+        update={"aliases": ["Lakemont Tech"], "exact_name": True}
+    )
+    (filled,) = (await adapter.fill(page, [known], documents, fields=[school])).fields
+    assert not filled.ok
+    assert filled.error == ("no row is named 'Lakemont Institute of Technology' or 'Lakemont Tech'")
+    assert await page.evaluate("window.__picked ?? null") is None
+
+
+@pytest.mark.browser
+async def test_ashby_end_date_is_left_blank_while_still_student_is_ticked_capture(
+    page: Page, ats: MockATS, profile: Profile, master: MasterResume, documents: Documents
+) -> None:
+    # Ticking Still Student? empties End Date and turns it off, so a date put there first
+    # reads back blank.
+    await page.goto(ats.capture_pages("ashby-education-history")[0])
+    adapter = AshbyAdapter(pace=no_pause)
+    fields = await adapter.fields(page)
+    (still,) = [f for f in fields if f.label == "Still Student?"]
+    ends = [f for f in fields if "_systemfield_education_history-endDate" in f.key]
+    assert [f.kind for f in ends] == ["select", "select"]
+
+    def drafted(ticked: list[str]) -> FakeLLM:
+        drafts = [
+            DraftAnswer(field_key=still.key, value=ticked, confidence=0.9, rationale="still there"),
+            DraftAnswer(field_key=ends[0].key, value="May", confidence=0.9, rationale="expected"),
+            DraftAnswer(field_key=ends[1].key, value="2027", confidence=0.9, rationale="expected"),
+        ]
+        return FakeLLM({"DraftAnswers": [DraftAnswers(answers=drafts)]})
+
+    asked = [*ends, still]
+    kept = await map_answers(asked, profile, master=master, llm=drafted([]), model="smart")
+    assert [a.field_key for a in kept.answers] == [e.key for e in ends]
+
+    sheet = await map_answers(
+        asked, profile, master=master, llm=drafted(["Still Student?"]), model="smart"
+    )
+    assert [(a.field_key, a.value) for a in sheet.answers] == [(still.key, ["Still Student?"])]
+    assert {u.field_key: u.reason for u in sheet.unanswered} == {
+        e.key: "Ashby turns End Date off while Still Student? is ticked" for e in ends
+    }
+    report = await adapter.fill(page, sheet.answers, documents, fields=fields)
+    assert report.ok, report.mismatches
+    end_selects = page.locator("#_systemfield_education_history-endDate select")
+    assert await end_selects.evaluate_all("ss => ss.map(s => [s.value, s.disabled])") == [
+        ["", True],
+        ["", True],
+    ]
 
 
 @pytest.mark.browser

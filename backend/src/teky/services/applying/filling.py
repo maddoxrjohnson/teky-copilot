@@ -30,6 +30,7 @@ from teky.apply.answers.source import (
     ends_in,
     read_menu,
 )
+from teky.apply.answers.system_fields import end_dates_left_off
 from teky.apply.browser import GUARD_ABORTS
 from teky.apply.entries import jobs, major_aliases, schools, wanted
 from teky.apply.escalation import Reason, decide
@@ -556,6 +557,8 @@ def _with_kept_and_earlier(
                 confidence=DETERMINISTIC_CONFIDENCE,
                 rationale="the site filled this in from the uploaded resume",
             )
+    # His own earlier End Date would come back after mapping left it off.
+    results.update(end_dates_left_off(results))
     ordered = [results[f.key] for f in fields if f.key in results]
     return AnswerSheet(
         answers=[r for r in ordered if isinstance(r, Answer)],

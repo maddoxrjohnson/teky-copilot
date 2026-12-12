@@ -47,7 +47,7 @@ from teky.apply.answers.rules import (
 )
 from teky.apply.answers.salary import posted_pay_range
 from teky.apply.answers.source import asks_source, covered_pick, kept_pick, source_answer
-from teky.apply.answers.system_fields import system_field
+from teky.apply.answers.system_fields import end_dates_left_off, system_field
 from teky.apply.form import TEXT_KINDS, FormField
 from teky.apply.profile import BankAnswer, Profile, resolve_education
 from teky.apply.sheet import (
@@ -384,6 +384,7 @@ async def map_answers(
         results.setdefault(
             field.key, Unanswered(field_key=field.key, reason="no rule or saved answer fits")
         )
+    results.update(end_dates_left_off(results))
 
     ordered = [results[field.key] for field in fields]
     return AnswerSheet(
