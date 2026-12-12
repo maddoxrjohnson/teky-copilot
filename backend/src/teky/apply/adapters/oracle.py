@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
+import structlog
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page, Response
 
@@ -38,6 +39,8 @@ from teky.apply.sheet import (
     school_option,
 )
 
+log = structlog.get_logger()
+
 ORACLE_EMAIL_GATE = (
     "Oracle asks for your email and terms consent before the form; "
     "finish this one in your own browser"
@@ -55,6 +58,10 @@ ORACLE_CAPTCHA = "Oracle's email page wants a CAPTCHA solved; finish this one in
 ORACLE_ESIGN = "Oracle wants your e-signature on the last step; sign it in your own browser"
 # Followed by the labels still empty.
 ORACLE_UNFINISHED = "Oracle's form still has required fields empty"
+ORACLE_UNDRAWN = (
+    "Oracle's form never finished loading, so Teky couldn't read all of it; "
+    "finish this one in your own browser"
+)
 ORACLE_GATE_ERROR = "Oracle showed an error after taking the email"
 # Followed by the address the code went to.
 ORACLE_CODE = "Oracle emailed a code to"
@@ -178,8 +185,30 @@ _GONE = "the box isn't on the page any more"
 ORACLE_OWN_COUNTY = "Oracle filled County itself from the ZIP; pick your county"
 # A box that should be there answers at once; never Playwright's 30 s.
 _LOOK_MS = 2000
-# A list or the address boxes count as settled once unchanged this long.
+# A list, the address boxes or a drawn section count as settled once unchanged this long.
 _STEADY_S = 0.5
+# Whether Oracle is still drawing the section, and what it shows so far. Submit or Next is up
+# before the blocks are drawn, one by one (an edel tenant, 12-12: ~0.8 s): a loading skeleton
+# stands in for Country, then for the address boxes until the country's address format comes.
+# With no country picked, no address boxes come.
+_DRAWING_JS = """() => {
+  const shown = (el) => el.checkVisibility();
+  const address = [...document.querySelectorAll(
+      ".apply-flow-block--personal-information-address-v2")]
+    .filter(shown)
+    .some((block) => {
+      const country = block.querySelector("input[name=country]");
+      const boxes = !!block.querySelector(".address-form input");
+      // Some tenants hide Country, and then the boxes come without it.
+      return country ? !!country.value.trim() && !boxes : !boxes;
+    });
+  const loading = address
+    || [...document.querySelectorAll(".skeleton, address-form-skeleton")].some(shown);
+  const drawn = [...document.querySelectorAll("input, select, textarea, button")]
+    .filter(shown)
+    .map((el) => `${el.id || el.name}=${el.value}`);
+  return [loading, drawn];
+}"""
 _ROWS_JS = """(grids, rows) => grids.length ? {
   busy: grids[0].getAttribute("aria-busy") === "true",
   rows: [...grids[0].querySelectorAll(rows)].map((r) => r.textContent),
@@ -409,6 +438,10 @@ class OracleAdapter(GenericAdapter):
     # Whether this section has been filled since it was reached: Next never checks anything,
     # so what a filled section still lacks is reported then, and not on arrival.
     _filled: bool = field(default=False, init=False, repr=False)
+    # Oracle was still drawing the section when it was first read. Decided then only: a later
+    # read follows a fill, and what that fill brings up loading isn't the section undrawn.
+    _undrawn: bool = field(default=False, init=False, repr=False)
+    _section_read: bool = field(default=False, init=False, repr=False)
     # His resume's jobs and schools, added on the Experience step through Oracle's Add forms.
     _jobs: Sequence[Job] = field(default=(), init=False, repr=False)
     _schools: Sequence[School] = field(default=(), init=False, repr=False)
@@ -432,6 +465,8 @@ class OracleAdapter(GenericAdapter):
         self._resent = False
         self._turned_down = False
         self._filled = False
+        self._undrawn = False
+        self._section_read = False
         self._entries_failed = []
         self._slots = {}
         self._rows = {}
@@ -569,6 +604,11 @@ class OracleAdapter(GenericAdapter):
     async def fields(self, page: Page) -> list[FormField]:
         if await self._gate_shown(page):
             return []
+        if not self._section_read:
+            self._section_read = True
+            self._undrawn = not await self._drawing_done(page)
+            if self._undrawn:
+                log.warning("apply.oracle_undrawn")
         # Oracle's lists are grids of rows the generic probe can't read, so it only spent
         # seconds on each; and an address list's rows depend on the boxes above it.
         fields = await extract_fields(page, probe=False)
@@ -576,6 +616,23 @@ class OracleAdapter(GenericAdapter):
         kept = await self._with_sources(page, kept)
         kept = [await self._with_rows(page, f) for f in await self._tick_groups(page, kept)]
         return kept + await self._pills(page)
+
+    async def _drawing_done(self, page: Page) -> bool:
+        """Waits for Oracle to draw the whole section; False if part of it was still loading
+        when the time ran out. One that keeps changing without anything loading counts as
+        drawn."""
+        before: list[Any] | None = None
+        steady = 0.0
+        loading = True
+        async for _ in until(self.page_timeout_ms / 1000, every=0.1):
+            with contextlib.suppress(PlaywrightError):
+                now: list[Any] = await page.evaluate(_DRAWING_JS)
+                steady = steady + 0.1 if now == before else 0.0
+                before = now
+                loading = bool(now[0])
+                if not loading and steady >= _STEADY_S:
+                    return True
+        return not loading
 
     async def _tick_groups(self, page: Page, fields: list[FormField]) -> list[FormField]:
         """Oracle's demographic ticks, each read as a box of its own, made one field per
@@ -1413,6 +1470,8 @@ class OracleAdapter(GenericAdapter):
     async def detect_blockers(self, page: Page) -> list[str]:
         if not await self._gate_shown(page):
             blockers = await super().detect_blockers(page)
+            if self._undrawn:
+                blockers.append(ORACLE_UNDRAWN)
             return blockers + await self._unfinished(page) if self._filled else blockers
         common = await self._common_blockers(page, await read_signals(page))
         if self._problem is not None:
@@ -1455,6 +1514,8 @@ class OracleAdapter(GenericAdapter):
         if not await button.count():
             return False
         self._filled = False
+        self._undrawn = False
+        self._section_read = False
         before = (_section(page.url), await self._step_header(page))
         await self.pace()
         await button.first.click()

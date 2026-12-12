@@ -18,6 +18,7 @@ from teky.apply.adapters.oracle import (
     ORACLE_GATE_ERROR,
     ORACLE_REFUSED,
     ORACLE_TERMS,
+    ORACLE_UNDRAWN,
     OracleAdapter,
 )
 from teky.apply.answers import map_answers
@@ -28,7 +29,7 @@ from teky.apply.form import FormField
 from teky.apply.profile import EEO, BankAnswer, Profile
 from teky.apply.sheet import Answer, AnswerSheet, Documents, FileRef, Reused
 from teky.llm.fake import FakeLLM
-from teky.services.applying.filling import _open
+from teky.services.applying.filling import _fill_growing, _open
 from teky.services.applying.refilling import _refill
 from teky.services.security_codes import Resend
 from tests.fakes import no_pause
@@ -848,6 +849,153 @@ async def test_oracle_fields_are_read_without_opening_its_lists(page: Page) -> N
     assert "Import your profile from resume" not in labels
     assert "Email Address" not in labels
     assert "Use SMS for communication" not in labels
+
+
+# Oracle puts up Submit (or Next) before it draws the section's blocks, and draws the address
+# block in stages (an edel tenant, 12-12, ~0.8 s in all): the block's frame alone, Country behind
+# a loading skeleton, then the address boxes behind theirs until the country's address format
+# comes. Any list may sit behind a skeleton while its value loads. `start` is the stage the page
+# is in when read; `after` ms later it is all drawn (never with None). With no country picked
+# yet, no address boxes come; a tenant that hides Country draws the boxes with no Country box.
+LATE_DRAWING = """(cfg) => {
+  const form = document.querySelector('address-form-v2');
+  const holder = form.parentElement;
+  const country = form.querySelector('form-builder:not(.address-form)');
+  const lines = form.querySelector('form-builder.address-form');
+  const code = document.querySelector('input[name=phoneNumber]').closest('.cx-select-container');
+  const drawn = [country.innerHTML, lines.innerHTML, code.innerHTML];
+  const skeleton =
+    '<div role="progressbar" aria-busy="true" class="skeleton cx-select--loading"></div>';
+  const picked = () => { form.querySelector('input[name=country]').value = 'United States'; };
+  if (cfg.start === 'list') code.innerHTML = skeleton;
+  else if (cfg.start === 'countryless') country.remove();
+  else lines.innerHTML = '';
+  if (cfg.start === 'block') form.remove();
+  if (cfg.start === 'country') country.innerHTML = skeleton;
+  if (['lines', 'unasked', 'list'].includes(cfg.start)) picked();
+  if (cfg.start === 'lines') lines.insertAdjacentHTML('beforebegin', '<address-form-skeleton>'
+    + '<div class="skeleton address-form-element__skeleton"></div></address-form-skeleton>');
+  if (cfg.after === null) return;
+  setTimeout(() => {
+    if (!form.isConnected) holder.append(form);
+    country.innerHTML = drawn[0];
+    picked();
+    form.querySelector('address-form-skeleton')?.remove();
+    lines.innerHTML = drawn[1];
+    code.innerHTML = drawn[2];
+  }, cfg.after);
+}"""
+ADDRESS_LABELS = {"Address Line 1", "ZIP Code", "City", "State", "County"}
+
+
+async def late_step_one(
+    page: Page, start: str, after: int | None = 1500, **kwargs: Any
+) -> OracleAdapter:
+    first = f"{NW_JOB}/apply/section/1"
+    staged = f"<script>({LATE_DRAWING})({json.dumps({'start': start, 'after': after})})</script>"
+    await serve(page, fixture("lakeview-step1.html").replace("</body>", f"{staged}</body>"), first)
+    adapter = oracle(email=EMAIL, **kwargs)
+    await adapter.open(page, first)
+    return adapter
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("start", ["block", "country", "unasked", "lines", "list"])
+async def test_boxes_oracle_draws_after_submit_is_up_are_read(page: Page, start: str) -> None:
+    adapter = await late_step_one(page, start)
+
+    fields = await adapter.fields(page)
+
+    labels = {f.label for f in fields}
+    assert ADDRESS_LABELS | {"Country", "Country code", "Last Name"} <= labels
+    assert await adapter.detect_blockers(page) == []
+
+
+@pytest.mark.browser
+async def test_an_address_block_with_no_country_picked_is_read_without_waiting(
+    page: Page,
+) -> None:
+    adapter = await late_step_one(page, "unpicked", after=None)
+
+    started = time.monotonic()
+    fields = await adapter.fields(page)
+
+    assert time.monotonic() - started < 3
+    labels = {f.label for f in fields}
+    assert "Country" in labels
+    assert not ADDRESS_LABELS & labels
+
+
+@pytest.mark.browser
+async def test_a_section_oracle_never_finishes_drawing_stops_for_a_person(page: Page) -> None:
+    adapter = await late_step_one(page, "lines", after=None, page_timeout_ms=1500)
+
+    fields = await adapter.fields(page)
+
+    assert not ADDRESS_LABELS & {f.label for f in fields}
+    assert await adapter.detect_blockers(page) == [ORACLE_UNDRAWN]
+
+
+@pytest.mark.browser
+async def test_a_section_still_undrawn_on_arrival_stops_though_it_draws_while_filled(
+    page: Page,
+) -> None:
+    adapter = await late_step_one(page, "lines", after=2000, page_timeout_ms=1000)
+    fields = await adapter.fields(page)
+
+    async def fill(batch: list[FormField]) -> tuple[list[FormField], FillReport]:
+        await page.locator(".address-form input").first.wait_for()
+        return batch, FillReport(fields=[])
+
+    await _fill_growing(adapter, page, fields, fill)
+
+    assert ORACLE_UNDRAWN in await adapter.detect_blockers(page)
+
+
+@pytest.mark.browser
+async def test_a_skeleton_a_fill_brings_up_is_not_waited_on_or_stopped_for(page: Page) -> None:
+    adapter = await late_step_one(page, "lines", after=0, page_timeout_ms=3000)
+    fields = await adapter.fields(page)
+
+    async def fill(batch: list[FormField]) -> tuple[list[FormField], FillReport]:
+        # Like County behind a skeleton while Oracle looks the ZIP up.
+        await page.evaluate(
+            "document.querySelector('.address-form').insertAdjacentHTML('beforeend', "
+            "'<div class=\"skeleton\"></div>')"
+        )
+        return batch, FillReport(fields=[])
+
+    started = time.monotonic()
+    await _fill_growing(adapter, page, fields, fill)
+
+    assert time.monotonic() - started < 2.5
+    assert await adapter.detect_blockers(page) == []
+
+
+@pytest.mark.browser
+async def test_address_boxes_with_country_hidden_are_read_without_waiting(page: Page) -> None:
+    adapter = await late_step_one(page, "countryless", after=None, page_timeout_ms=3000)
+
+    started = time.monotonic()
+    fields = await adapter.fields(page)
+
+    assert time.monotonic() - started < 2.5
+    assert {f.label for f in fields} >= ADDRESS_LABELS
+    assert await adapter.detect_blockers(page) == []
+
+
+@pytest.mark.browser
+async def test_a_section_that_never_settles_with_nothing_loading_is_read(page: Page) -> None:
+    adapter = await late_step_one(page, "lines", after=0, page_timeout_ms=1500)
+    await page.evaluate(
+        "setInterval(() => { document.querySelector('input[name=lastName]').value = "
+        "String(Date.now()); }, 50)"
+    )
+
+    fields = await adapter.fields(page)
+
+    assert "Last Name" in {f.label for f in fields}
+    assert await adapter.detect_blockers(page) == []
 
 
 @pytest.mark.browser
