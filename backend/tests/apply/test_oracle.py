@@ -1654,7 +1654,7 @@ async def test_an_entry_no_saved_card_matches_is_reported_not_added_or_dropped(
     await play_step_two(
         page,
         cards=[
-            ["add129", ["Software Engineering Intern", "Example Labs"]],
+            ["add129", ["Software Engineering Intern", f"Example Labs\n06/{LAST_YEAR} - Present"]],
             ["add106", ["Computer Science", "Example State University Online"]],
         ],
     )
