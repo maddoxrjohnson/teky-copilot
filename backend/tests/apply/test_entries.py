@@ -10,8 +10,10 @@ from teky.apply.entries import (
     degree_aliases,
     degree_option,
     earliest_month,
+    employer_key,
     entry_answer,
     entry_of,
+    is_current_employer,
     jobs,
     month_index,
     months_held,
@@ -589,3 +591,60 @@ def test_earliest_month_reads_the_first_month_that_carries_a_year() -> None:
     assert earliest_month("Jan 2023 \u2013 May 2024", today) == month_index(date(2023, 1, 1))
     assert earliest_month("Mar 2022", today) == month_index(date(2022, 3, 1))
     assert earliest_month("someday", today) is None
+
+
+def _jobs_at(master: MasterResume, *spans: tuple[str, str, str]) -> MasterResume:
+    held = [
+        master.experience[0].model_copy(update={"org": org, "start": start, "end": end})
+        for org, start, end in spans
+    ]
+    return master.model_copy(update={"experience": held})
+
+
+def test_an_employer_is_its_name_less_any_legal_suffix() -> None:
+    assert employer_key("Riverbend Health, Inc.") == "riverbend health"
+    assert employer_key("Riverbend Health LLC") == "riverbend health"
+    assert employer_key("Riverbend & Sons Co., Ltd.") == "riverbend and sons"
+    assert employer_key("Riverbend Partners, L.P.") == "riverbend partners"
+    assert employer_key("Incline Health") == "incline health"
+
+
+def test_only_a_job_held_now_makes_a_current_employer(master: MasterResume) -> None:
+    today = date(2026, 12, 12)
+    held = _jobs_at(
+        master,
+        ("Riverbend Health, Inc.", "Jan 2024", "Present"),
+        ("Lakeshore Foods", "May 2022", "Aug 2023"),
+        ("Hilltop Labs", "Jun 2027", "Aug 2027"),
+        ("Pinegrove Bank", "Mar 2025", "Jan 2027"),
+    )
+
+    assert is_current_employer("Riverbend Health", held, today)
+    assert is_current_employer("Pinegrove Bank", held, today)
+    # Ended, not yet started, or a name that is only close.
+    assert not is_current_employer("Lakeshore Foods", held, today)
+    assert not is_current_employer("Hilltop Labs", held, today)
+    assert not is_current_employer("Riverbend", held, today)
+    assert not is_current_employer("Riverbend Health Partners", held, today)
+    assert not is_current_employer("Riverside Health", held, today)
+    assert not is_current_employer("", held, today)
+    assert not is_current_employer("Riverbend Health", None, today)
+
+
+def test_a_job_with_no_name_is_no_employer(master: MasterResume) -> None:
+    unnamed = _jobs_at(master, ("", "Jan 2024", "Present"))
+
+    assert not is_current_employer("", unnamed, date(2026, 12, 12))
+    assert not is_current_employer("Inc.", unnamed, date(2026, 12, 12))
+
+
+def test_a_date_that_cant_be_read_only_hides_its_own_job(master: MasterResume) -> None:
+    today = date(2026, 12, 12)
+    held = _jobs_at(
+        master,
+        ("Riverbend Health", "Jan 2024", "Present"),
+        ("Lakeshore Foods", "Summer 2019", "Ongoing"),
+    )
+
+    assert is_current_employer("Riverbend Health", held, today)
+    assert not is_current_employer("Lakeshore Foods", held, today)

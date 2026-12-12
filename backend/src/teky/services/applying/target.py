@@ -119,6 +119,10 @@ def _named_resume(pdf: Path, application_id: uuid.UUID, settings: Settings) -> P
 NO_COMPANY_LINK = "No company application link yet"
 # SmartRecruiters answers Teky's browser with a DataDome CAPTCHA, so only his own Chrome fills it.
 CHROME_ONLY = "Apply in your own Chrome with the extension"
+# An employer's own site tends to refuse an outside application from one of its workers.
+CURRENT_EMPLOYER = (
+    "This is your current employer ({company}): apply through its internal careers site"
+)
 
 
 async def _moved_on(session: AsyncSession, app: Application, target: _Target) -> bool:

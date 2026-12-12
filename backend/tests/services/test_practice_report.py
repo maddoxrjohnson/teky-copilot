@@ -30,7 +30,7 @@ from teky.db.models import Application, Event, JobSourceRecord, PreparedForm
 from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import AtsProvider, EntityType
 from teky.services import practice_report as pr
-from teky.services.applying import DRY_RUN_REASON, NO_COMPANY_LINK
+from teky.services.applying import CURRENT_EMPLOYER, DRY_RUN_REASON, NO_COMPANY_LINK
 from teky.services.harness_sync import STATE_FILE
 from teky.services.practice import POOL_PICKED
 from teky.services.practice_report import Kind, PracticeApp, RawStop
@@ -105,6 +105,7 @@ WHEN = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
         ("page", ORACLE_TERMS, "", Kind.POLICY),
         ("page", ORACLE_REFUSED, "", Kind.POLICY),
         ("page", ORACLE_INTERNAL, "", Kind.POLICY),
+        ("page", CURRENT_EMPLOYER.format(company="Riverbend Health"), "", Kind.POLICY),
         ("page", ORACLE_CAPTCHA, "", Kind.POLICY),
         (
             "page",

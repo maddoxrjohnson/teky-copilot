@@ -642,6 +642,82 @@ async def test_prepare_refuses_adzuna_only_job(harness: Harness) -> None:
     assert harness.browser.workspaces == []
 
 
+def working_at(harness: Harness, org: str, end: str = "Present") -> None:
+    job = harness.master.experience[0].model_copy(
+        update={"org": org, "start": "Jan 2024", "end": end}
+    )
+    harness.master = harness.master.model_copy(update={"experience": [job]})
+
+
+async def test_a_job_at_his_current_employer_is_never_prepared(harness: Harness) -> None:
+    working_at(harness, "Acme, Inc.")
+    app = await harness.application()
+
+    assert await harness.prepare(app) is None
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.failure_reason == (
+        "This is your current employer (Acme): apply through its internal careers site"
+    )
+    assert harness.adapter.opened == []
+    assert harness.browser.workspaces == []
+
+
+async def test_a_reviewed_form_is_dropped_once_the_job_is_at_his_current_employer(
+    harness: Harness,
+) -> None:
+    app = await harness.application()
+    await harness.prepare(app)
+    assert app.status is ApplicationStatus.PENDING_REVIEW
+    working_at(harness, "Acme")
+
+    assert await harness.prepare(app) is None
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    # Left behind, the old form could still be approved and submitted.
+    assert await get_prepared(harness.db, app.id) is None
+
+
+async def test_a_chrome_only_job_at_his_current_employer_skips_the_copilot(
+    harness: Harness,
+) -> None:
+    working_at(harness, "Acme")
+    app = await harness.application()
+    job = await harness.db.get_one(Job, app.job_id)
+    job.apply_url = "https://jobs.smartrecruiters.com/Acme/744000099887766"
+    await harness.db.flush()
+
+    assert await harness.prepare(app) is None
+
+    assert app.status is ApplicationStatus.NEEDS_HUMAN
+    assert app.channel is ApplicationChannel.ATS
+    assert app.failure_reason is not None
+    assert app.failure_reason.startswith("This is your current employer (Acme)")
+
+
+@pytest.mark.parametrize(
+    ("org", "end"), [("Acme", "Jun 2024"), ("Acme Robotics", "Present"), ("Acm", "Present")]
+)
+async def test_a_past_employer_or_a_near_name_is_prepared(
+    harness: Harness, org: str, end: str
+) -> None:
+    working_at(harness, org, end)
+    app = await harness.application()
+
+    await harness.prepare(app)
+
+    assert app.status is ApplicationStatus.PENDING_REVIEW
+
+
+async def test_with_no_master_resume_a_job_is_prepared(harness: Harness) -> None:
+    harness.master = None  # type: ignore[assignment]
+    app = await harness.application()
+
+    await harness.prepare(app)
+
+    assert app.status is ApplicationStatus.PENDING_REVIEW
+
+
 async def test_only_a_tailored_or_reviewed_application_is_prepared(harness: Harness) -> None:
     app = await harness.application(ApplicationStatus.APPROVED)
 

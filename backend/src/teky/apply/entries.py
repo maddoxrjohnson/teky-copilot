@@ -24,7 +24,7 @@ from teky.apply.sheet import (
     norm,
     pick_option,
 )
-from teky.resume.models import MasterResume
+from teky.resume.models import Experience, MasterResume
 
 Kind = Literal["work", "education", "language"]
 
@@ -143,6 +143,53 @@ def earliest_month(value: str | date | None, today: date) -> int | None:
 def months_held(start: int, end: int, until: int) -> range:
     """The months from start to end, both counted, stopping at until."""
     return range(start, min(end, until) + 1)
+
+
+def held_jobs(
+    experience: Sequence[Experience], today: date
+) -> list[tuple[int, int, Experience]] | None:
+    """Each job started by today, as (last month held, capped at this one; first month; job).
+    None when a job's dates can't be read."""
+    this_month = today.year * 12 + today.month
+    held = []
+    for job in experience:
+        # A resume can put two terms under one heading, so the start may be a span.
+        start, end = earliest_month(job.start, today), read_month(job.end, today, end=True)
+        if start is None or end is None:
+            return None
+        # Read as one span, a start listing terms would claim the gaps between them as
+        # held, so it is only trusted once the job has ended.
+        if read_month(job.start, today) is None and end >= this_month:
+            return None
+        # An internship that hasn't started is not a job he has held.
+        if start <= this_month:
+            held.append((min(end, this_month), start, job))
+    return held
+
+
+_LEGAL_SUFFIXES = ("inc", "llc", "ltd", "corp", "corporation", "co", "company", "plc", "l p")
+
+
+def employer_key(name: str) -> str:
+    key = name_key(name)
+    while stripped := next(
+        (key[: -len(s) - 1] for s in _LEGAL_SUFFIXES if key.endswith(f" {s}")), None
+    ):
+        key = stripped
+    return key
+
+
+def is_current_employer(company: str, master: MasterResume | None, today: date) -> bool:
+    # Strict on purpose: a near name ("Riverbend" for "Riverbend Health") is another employer.
+    if not (wanted := employer_key(company)) or master is None:
+        return False
+    this_month = today.year * 12 + today.month
+    # Each of its jobs alone, so a date that can't be read elsewhere on the resume doesn't hide it.
+    return any(
+        (held := held_jobs([job], today)) and held[0][0] == this_month
+        for job in master.experience
+        if employer_key(job.org) == wanted
+    )
 
 
 def jobs(profile: Profile, master: MasterResume | None) -> list[Job]:

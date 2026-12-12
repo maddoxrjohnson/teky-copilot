@@ -7,9 +7,8 @@ from typing import Literal
 from teky.apply.entries import (
     degree_aliases,
     degree_option,
-    earliest_month,
     first_school_names,
-    read_month,
+    held_jobs,
 )
 from teky.apply.form import FormField
 from teky.apply.profile import Profile, ProfileEducation, WorkAuthorization
@@ -562,19 +561,9 @@ def _current_job(
             return _Fact(None, missing="the resume lists no experience")
         today = datetime.now(UTC).date()
         this_month = today.year * 12 + today.month
-        held = []
-        for job in jobs:
-            # A resume can put two terms under one heading, so the start may be a span.
-            start, end = earliest_month(job.start, today), read_month(job.end, today, end=True)
-            if start is None or end is None:
-                return _Fact(None, missing="the resume has a job date that can't be read")
-            # Read as one span, a start listing terms would claim the gaps between them as
-            # held, so it is only trusted once the job has ended.
-            if read_month(job.start, today) is None and end >= this_month:
-                return _Fact(None, missing="the resume has a job date that can't be read")
-            # An internship that hasn't started is not a job he has held.
-            if start <= this_month:
-                held.append((min(end, this_month), start, job))
+        held = held_jobs(jobs, today)
+        if held is None:
+            return _Fact(None, missing="the resume has a job date that can't be read")
         if not held:
             return _Fact(None, missing="the resume lists no job held yet")
         # The job held latest, as in describe_candidate, so an ongoing one comes first.

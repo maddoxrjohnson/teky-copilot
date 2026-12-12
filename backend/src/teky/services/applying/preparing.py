@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from teky.apply.browser import redirect_stop
+from teky.apply.entries import is_current_employer
 from teky.apply.form import FormField
 from teky.apply.sheet import Answer, AnswerSheet
 from teky.config import Settings
@@ -31,7 +32,14 @@ from teky.services.applying.filling import (
     mail_pushes_back,
 )
 from teky.services.applying.prepared_forms import _summary, dump_items, get_prepared
-from teky.services.applying.target import CHROME_ONLY, NO_COMPANY_LINK, _moved_on, _Target, _target
+from teky.services.applying.target import (
+    CHROME_ONLY,
+    CURRENT_EMPLOYER,
+    NO_COMPANY_LINK,
+    _moved_on,
+    _Target,
+    _target,
+)
 from teky.services.applying.types import (
     _CLOSE_GRACE_S,
     PREPARABLE,
@@ -90,6 +98,11 @@ async def prepare_application(
         if app.status not in PREPARABLE:
             raise InvalidTransition(app.status, ApplicationStatus.PENDING_REVIEW)
         target = await _target(session, app, settings)
+        if is_current_employer(target.job.company, master, datetime.now(UTC).date()):
+            reason = CURRENT_EMPLOYER.format(company=target.job.company)
+            await _drop_form(session, app, target, await _human_answers(session, app.id), reason)
+            await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, reason)
+            return None
         if lacks_company_link(target.url, target.feed_links, target.ats_job_id):
             await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, NO_COMPANY_LINK)
             return None
@@ -201,22 +214,32 @@ async def _prepare_failed(
         app = await session.get_one(Application, application_id, with_for_update=True)
         if await _moved_on(session, app, target):
             return
-        # A stale form must not be what a later approval submits, but what a person answered
-        # on it waits for the next run, as it would for pages a run never reached.
-        if (form := await get_prepared(session, app.id)) is not None and earlier:
-            kept = _Prepared(
-                form.adapter,
-                [f for f, _ in earlier.values()],
-                AnswerSheet(answers=[a for _, a in earlier.values()], unanswered=[]),
-                None,
-                [Blocker(reason="page", detail=reason)],
-                None,
-            )
-            await _store(session, app, target, kept)
-        elif form is not None:
-            await session.delete(form)
+        await _drop_form(session, app, target, earlier, reason)
         record_event(session, EntityType.APPLICATION, app.id, "prepare_failed", {"reason": reason})
         await _settle(session, app, ApplicationStatus.NEEDS_HUMAN, reason)
+
+
+async def _drop_form(
+    session: AsyncSession,
+    app: Application,
+    target: _Target,
+    earlier: dict[str, tuple[FormField, Answer]],
+    reason: str,
+) -> None:
+    # A stale form must not be what a later approval submits, but what a person answered
+    # on it waits for the next run, as it would for pages a run never reached.
+    if (form := await get_prepared(session, app.id)) is not None and earlier:
+        kept = _Prepared(
+            form.adapter,
+            [f for f, _ in earlier.values()],
+            AnswerSheet(answers=[a for _, a in earlier.values()], unanswered=[]),
+            None,
+            [Blocker(reason="page", detail=reason)],
+            None,
+        )
+        await _store(session, app, target, kept)
+    elif form is not None:
+        await session.delete(form)
 
 
 async def _store(

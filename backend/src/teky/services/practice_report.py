@@ -86,6 +86,8 @@ POLICY_WORDS = tuple(
         "never talks to that platform",
         "server error (http",
         "refusing to contact",
+        # CURRENT_EMPLOYER names the company, so only its fixed start is matched.
+        "this is your current employer",
     )
 )
 CAPTCHA = re.compile(r"captcha|turnstile|datadome")
