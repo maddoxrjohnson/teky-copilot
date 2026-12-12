@@ -179,6 +179,10 @@ _CONTROL_JS = """(el, [cx, phone]) => el.matches(phone) ? "phone"
 # The address boxes Oracle fills from the line-1 suggestion, in the order they're checked.
 _ZIP, _CITY, _STATE, _COUNTY = "postalCode", "city", "region2", "region1"
 _ADDRESS = ("addressLine1", "country", _ZIP, _CITY, _STATE, _COUNTY)
+# Some tenants' ZIP and City lists name where each row lies, in this order ("00000,
+# Springfield, Example, VA"; one tenant, 12-11), and picking one fills those boxes too. His
+# answers for these say which row is his.
+_ABOVE = {_ZIP: (_CITY, _COUNTY, _STATE), _CITY: (_COUNTY, _STATE), _COUNTY: (_STATE,)}
 _DIAL_CODE = "phoneNumber"
 _US = {norm(n) for n in ("United States", "United States of America", "USA", "US")}
 _GONE = "the box isn't on the page any more"
@@ -301,6 +305,51 @@ def _section(url: str) -> str | None:
 
 def _is(text: str, names: Sequence[str]) -> bool:
     return bool(norm(text)) and norm(text) in {norm(n) for n in names}
+
+
+def _head(row: str) -> str:
+    return row.split(",", maxsplit=1)[0]
+
+
+def _as_place(role: str, names: list[str]) -> list[str]:
+    """His answer as a row's place may name it. A tenant's rows name a county bare, but only
+    there is that form his: in the County box itself "Fairfax" can be a city apart from
+    "Fairfax County"."""
+    if role != _COUNTY:
+        return names
+    bare = re.sub(r"\s+(county|parish)\s*$", "", names[0].strip(), flags=re.IGNORECASE)
+    return [*names, bare] if bare and bare != names[0].strip() else names
+
+
+def _placed(
+    label: str,
+    names: Sequence[str],
+    rows: Sequence[str],
+    place: Sequence[Sequence[str] | None],
+) -> str | None:
+    """The one row naming the answer and then, place by place, ones that are his (None: he
+    has no answer for it). Rows told apart only by a place he has no answer for (one ZIP in
+    two counties) are never chosen between."""
+    named = [r for r in rows if "," in r and _is(_head(r), names)]
+    if not named:
+        return None
+    fits = [
+        r
+        for r in named
+        if len(parts := r.split(",")[1:]) == len(place)
+        and all(alts is None or _is(p, alts) for p, alts in zip(parts, place, strict=True))
+    ]
+    if len(fits) == 1:
+        return fits[0]
+    if fits:
+        raise FillError(
+            f"{label}: Oracle offers {names[0]!r} more than once ({'; '.join(fits)}) and "
+            "nothing you saved says which is yours; pick it in your own browser"
+        )
+    raise FillError(
+        f"{label}: Oracle lists {names[0]!r} only as {'; '.join(named)}, which doesn't fit "
+        "the rest of your address; pick it in your own browser"
+    )
 
 
 def _carries(row: str, street: str, zip_code: str, cities: list[str], states: list[str]) -> bool:
@@ -897,10 +946,14 @@ class OracleAdapter(GenericAdapter):
             value = first_choice(answer.value)
             # Oracle's suggestions spell the state out ("VIRGINIA"); its State box may not.
             spelled = US_STATES.get(value.strip().upper()) if answer.field_key == state else None
-            aliases = [] if exact else answer.aliases
-            return [value, *([spelled] if spelled else []), *aliases]
+            return [value, *([spelled] if spelled else []), *([] if exact else answer.aliases)]
 
-        async def pick(field: FormField, answer: Answer, *, typing: bool = True) -> _Own:
+        # Kept for the boxes below them, as each is taken out of `own` once tried.
+        places = {role: own[role][1] for role in (_CITY, _COUNTY, _STATE) if role in own}
+
+        async def pick(
+            field: FormField, answer: Answer, *, typing: bool = True, role: str = ""
+        ) -> _Own:
             wanted = names(answer)
             if answer.only_among or answer.sole_row:
                 rows = await self._cx_rows(page, field)
@@ -908,12 +961,24 @@ class OracleAdapter(GenericAdapter):
                     wanted = [check_sole_row(rows, answer.only_among)]
                 else:
                     check_only_among(rows, answer.only_among)
-            taken = await self._cx_pick(page, field, wanted, typing=typing)
-            return _Own(field, taken, lambda shown: _is(shown, wanted))
+            above = _ABOVE.get(role)
+            place = (
+                None
+                if above is None
+                else [_as_place(r, names(places[r])) if r in places else None for r in above]
+            )
+            taken = await self._cx_pick(page, field, wanted, typing=typing, place=place)
+            return _Own(
+                field,
+                taken,
+                lambda shown: (
+                    _is(shown, wanted) or (place is not None and _is(_head(shown), wanted))
+                ),
+            )
 
         async def county(field: FormField, answer: Answer) -> _Own:
             # Typing over County clears it, and Oracle then empties the ZIP and City.
-            return await pick(field, answer, typing=False)
+            return await pick(field, answer, typing=False, role=_COUNTY)
 
         async def dial_code(field: FormField, answer: Answer) -> _Own:
             wanted = names(answer)
@@ -938,11 +1003,11 @@ class OracleAdapter(GenericAdapter):
         # What the suggestion didn't set right is picked box by box, once Oracle's lookups
         # for it are done. County comes last, as a ZIP picked after it would put back Oracle's
         # first county for that ZIP.
-        await attempt(_ZIP, pick)
+        await attempt(_ZIP, functools.partial(pick, role=_ZIP))
         if address:
             await self._address_settled(page)
         for role in (_CITY, _STATE, *[r for r in own if r != _COUNTY]):
-            await attempt(role, pick)
+            await attempt(role, functools.partial(pick, role=role))
         if address:
             await self._address_settled(page)
         await attempt(_COUNTY, county)
@@ -1047,11 +1112,18 @@ class OracleAdapter(GenericAdapter):
         return rows
 
     async def _cx_pick(
-        self, page: Page, field: FormField, names: list[str], *, typing: bool = True
+        self,
+        page: Page,
+        field: FormField,
+        names: list[str],
+        *,
+        typing: bool = True,
+        place: Sequence[Sequence[str] | None] | None = None,
     ) -> str:
         """Picks the row that is the answer word for word, typing it to filter a long list
         where `typing` allows. A near row is never taken: without the answer, the list is
-        closed with Escape."""
+        closed with Escape. With `place` (his answers for the places above an address box), a
+        row naming the answer and where it lies is taken when it's the only one that fits."""
         control = page.locator(field.key).first
         shown = await control.input_value(timeout=_LOOK_MS)
         if _is(shown, names):
@@ -1060,19 +1132,33 @@ class OracleAdapter(GenericAdapter):
         # A long list may draw no rows until something is typed, so it isn't waited on long.
         wait_ms = self.settle_ms if not typing else min(self.settle_ms, _LOOK_MS)
         rows = await self._settled_rows(listbox, wait_ms)
-        row = next((r for r in rows if _is(r, names)), None)
-        if row is None and typing:
+        if typing and not any(_is(r, names) for r in rows):
             await control.select_text()
             await control.press_sequentially(names[0], delay=_TYPING_MS)
-            row = await self._find_row(listbox, lambda text: _is(text, names))
-        if row is None:
+            found = await self._find_row(
+                listbox,
+                lambda text: _is(text, names) or (place is not None and _is(_head(text), names)),
+            )
+            if found is None or _is(found, names):
+                rows = [found] if found else []
+            else:
+                # Every place the answer lies in comes with the one lookup, and all count.
+                rows = await self._settled_rows(listbox, self.settle_ms)
+        row = next((r for r in rows if _is(r, names)), None)
+        try:
+            if row is None and place is not None:
+                row = _placed(field.label, names, rows, place)
+            if row is None:
+                raise FillError(f"{field.label}: Oracle's list has no {names[0]!r}")
+        except FillError:
             await control.press("Escape")
-            raise FillError(f"{field.label}: Oracle's list has no {names[0]!r}")
+            raise
         await self.pace()
         await self._click_row(listbox, row, field)
+        took = row if _is(row, names) else _head(row)
         async for _ in until(self.settle_ms / 1000):
-            if _is(await control.input_value(timeout=_LOOK_MS), [row]):
-                return row
+            if _is(await control.input_value(timeout=_LOOK_MS), [row, took]):
+                return took
         raise FillError(f"{field.label}: Oracle didn't take {row!r}")
 
     async def _read_rows(self, listbox: Locator) -> tuple[bool, list[str]]:

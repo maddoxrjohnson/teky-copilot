@@ -16,6 +16,7 @@ from teky.apply.adapters.oracle import (
     ORACLE_EMAIL_GATE,
     ORACLE_ESIGN,
     ORACLE_GATE_ERROR,
+    ORACLE_OWN_COUNTY,
     ORACLE_REFUSED,
     ORACLE_TERMS,
     ORACLE_UNDRAWN,
@@ -595,6 +596,9 @@ async def test_arriving_on_the_last_step_reads_it_before_anything_stops(page: Pa
 # (keeping anything typed). Line 1 suggests addresses as he types; picking one (or a ZIP) fills
 # the boxes below it the way Oracle's ZIP lookup does, the ZIP at once and the rest later,
 # taking the first county when the ZIP has several. Typing over County empties ZIP and City.
+# With `geo`, rows are one tenant's (12-11): ZIP and City rows go on with the county (its
+# bare name) and state ("00000, Springfield, Example, VA"), and the arrow shows `unfiltered`
+# rows (the first few hundred of the country) until something is typed.
 CX_JS = """(cfg) => {
   window.picked = [];
   window.typed = [];
@@ -633,7 +637,8 @@ CX_JS = """(cfg) => {
     if (toggle) {
       const input = document.getElementById(toggle.id.replace(/-toggle-button$/, ''));
       opened.set(input, input.value);
-      setTimeout(() => draw(input, cfg.options[input.name] || []), 200);
+      const rows = (cfg.unfiltered || {})[input.name] || cfg.options[input.name] || [];
+      setTimeout(() => draw(input, rows), 200);
       return;
     }
     const cell = event.target.closest('[role=gridcell]');
@@ -643,7 +648,8 @@ CX_JS = """(cfg) => {
     window.picked.push([input.name, text]);
     if (suggest(input)) cascade(cfg.picks[text]);
     else {
-      input.value = text;
+      // A row of a geography list sets the box to its first part, the ZIP or city.
+      input.value = cfg.geo ? text.split(', ')[0] : text;
       if (input.name === 'postalCode') cascade(cfg.zips[text]);
     }
     close(input);
@@ -834,6 +840,101 @@ async def test_a_county_oracle_does_not_offer_is_a_fill_failure_not_a_near_pick(
     assert await shown(page, "region1") == COUNTIES[0]
     assert await shown(page, "postalCode") == "43210"
     assert await shown(page, "city") == "Columbus"
+
+
+GEO_ZIPS = ["43210, Columbus, Example, OH", "43210, Columbus, Other, OH"]
+
+
+def geo(zips: Sequence[str] = GEO_ZIPS) -> dict[str, Any]:
+    """Step 1 with another tenant's lists; its line 1 is a plain box, so nothing suggests."""
+    picks = [*zips, "43215, Columbus, Example, OH"]
+    return {
+        "geo": True,
+        "suggestions": [],
+        "unfiltered": {
+            "postalCode": ["00501, Springfield, Example, NY"],
+            "city": ["Aaron, Example, KY"],
+        },
+        "zips": {
+            row: {"city": row.split(", ")[1], "region2": "OH", "region1": row.split(", ")[2]}
+            for row in picks
+        },
+        "options": {
+            **STEP_1_JS["options"],
+            "postalCode": picks,
+            # A place named bare ahead of the county (a Virginia city beside its county).
+            "region1": ["Other", *COUNTIES],
+            "city": [
+                "Columbus, Example, OH",
+                "Columbus, Other, OH",
+                "Columbus, Third, GA",
+            ],
+        },
+    }
+
+
+@pytest.mark.browser
+async def test_his_county_picks_his_zip_from_rows_that_name_the_county(
+    page: Page, profile: Profile, tmp_path: Path
+) -> None:
+    adapter = await step_one(page, **geo())
+
+    _, _, report = await prepare(adapter, page, with_county(profile, "Other County"), tmp_path)
+
+    assert report.ok, report.mismatches
+    # The row's bare "Other" isn't taken as his "Other County" in the County box itself, so
+    # County is then picked from its own list by its full name.
+    assert await page.evaluate("window.picked") == [
+        ["postalCode", GEO_ZIPS[1]],
+        ["region1", "Other County"],
+    ]
+    assert await shown(page, "postalCode") == "43210"
+    assert await shown(page, "city") == "Columbus"
+    assert await shown(page, "region2") == "OH"
+    assert await shown(page, "region1") == "Other County"
+
+
+@pytest.mark.browser
+async def test_a_zip_oracle_lists_once_is_picked_and_the_county_it_brings_is_flagged(
+    page: Page, profile: Profile, tmp_path: Path
+) -> None:
+    adapter = await step_one(page, **geo(GEO_ZIPS[:1]))
+
+    fields, _, report = await prepare(adapter, page, profile, tmp_path)
+
+    county = next(f for f in fields if f.label == "County")
+    [flagged] = report.mismatches
+    assert (flagged.field_key, flagged.error) == (county.key, ORACLE_OWN_COUNTY)
+    assert await page.evaluate("window.picked") == [["postalCode", GEO_ZIPS[0]]]
+    assert await shown(page, "postalCode") == "43210"
+    assert await shown(page, "city") == "Columbus"
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("zips", "why"),
+    [
+        (GEO_ZIPS, "more than once"),
+        (["43210, Bexley, Example, OH"], "doesn't fit the rest of your address"),
+        # His city is there, but as the county.
+        (["43210, Bexley, Columbus, OH"], "doesn't fit the rest of your address"),
+    ],
+)
+async def test_a_zip_row_his_answers_cant_single_out_is_never_picked(
+    page: Page, profile: Profile, tmp_path: Path, zips: list[str], why: str
+) -> None:
+    adapter = await step_one(page, **geo(zips))
+
+    _, _, report = await prepare(adapter, page, profile, tmp_path)
+
+    failed = {f.label: f.error or "" for f in report.mismatches}
+    assert set(failed) == {"ZIP Code", "City"}
+    assert why in failed["ZIP Code"]
+    assert all(row in failed["ZIP Code"] for row in zips)
+    # Columbus, OH is in two counties too, and he saved none.
+    assert "more than once" in failed["City"]
+    assert [p[0] for p in await page.evaluate("window.picked")] == ["region2"]
+    assert await shown(page, "region1") == ""
 
 
 @pytest.mark.browser
