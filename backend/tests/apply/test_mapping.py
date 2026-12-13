@@ -3199,6 +3199,10 @@ def test_a_graduation_list_names_it_either_way(
         "Master's graduation year (if applicable)",
         "Graduate school graduation year",
         "MBA graduation date",
+        "M.S. graduation date",
+        "M.B.A. or Master's graduation date",
+        "Master's graduation date (BS/MS program)",
+        "If pursuing a Master's after your Bachelor's, expected graduation date",
     ],
 )
 @pytest.mark.parametrize("kind", ["select", "text"])
@@ -3232,6 +3236,23 @@ def test_another_schools_graduation_is_not_a_bachelors(
             "B.S. in Computer Science",
         ),
         ("What major are you graduating with?", "text", None, "Computer Science"),
+        ("University of graduation", "text", None, "Northfield State University"),
+        ("Major upon graduation", "text", None, "Computer Science"),
+        ("Graduation University", "text", None, "Northfield State University"),
+        ("Graduation College Name", "text", None, "Northfield State University"),
+        ("Graduation Degree", "text", None, "B.S. in Computer Science"),
+        (
+            "If you are a recent graduate, school attended",
+            "text",
+            None,
+            "Northfield State University",
+        ),
+        (
+            "What degree will you receive upon graduation?",
+            "text",
+            None,
+            "B.S. in Computer Science",
+        ),
     ],
 )
 def test_a_school_degree_or_major_question_about_graduating_keeps_its_answer(
@@ -3241,6 +3262,52 @@ def test_a_school_degree_or_major_question_about_graduating_keeps_its_answer(
 ) -> None:
     label, kind, options, expected = case
     assert answer(field(label, kind, options), profile, master).value == expected
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("Expected graduation date (BS/MS/PhD)", "text", None, "May 2026"),
+        ("Expected graduation date (BS/MS/PhD)", "select", _YEARS, "2026"),
+        ("Bachelor's or Master's graduation year", "select", _YEARS, "2026"),
+        ("College graduation", "text", None, "May 2026"),
+        ("Graduation (Bachelor's degree)", "text", None, "May 2026"),
+        ("Graduation (expected) for your bachelor's degree", "text", None, "May 2026"),
+        ("Graduation (MM/YYYY) - most recent degree", "text", None, "May 2026"),
+        ("Graduation timeline for your current degree program", "text", None, "May 2026"),
+        ("Degree completion/graduation", "text", None, "May 2026"),
+        ("Degree conferral / graduation", "text", None, "May 2026"),
+        ("Graduation from College (MM/YY)", "text", None, "May 2026"),
+        ("Quarter of graduation from university", "text", None, "May 2026"),
+    ],
+)
+def test_a_graduation_that_can_be_a_bachelors_gets_its_date(
+    profile: Profile,
+    master: MasterResume,
+    case: tuple[str, FieldKind, list[str] | None, str],
+) -> None:
+    label, kind, options, expected = case
+    assert answer(field(label, kind, options), profile, master).value == expected
+
+
+@pytest.mark.parametrize("kind", ["select", "text"])
+def test_a_graduate_schools_graduation_never_gets_the_bachelor_university(
+    profile: Profile, master: MasterResume, kind: FieldKind
+) -> None:
+    options = ["Abbott College", "Northfield State University"] if kind == "select" else None
+    for label in (
+        "Graduate school graduation",
+        "School name (graduate program)",
+        "University attended for postgraduate studies",
+        "Institution of graduate studies",
+        "University (graduate school)",
+        "Graduate school (if different from undergraduate)",
+        "Graduate program university (if not bachelor's)",
+        "Graduate School Name (BS/MS)",
+        "Undergraduate or Graduate School",
+    ):
+        f = field(label, kind, options)
+        assert deterministic_answer(f, profile, master=master) is None, label
 
 
 def test_highest_degree_takes_the_or_equivalent_level(

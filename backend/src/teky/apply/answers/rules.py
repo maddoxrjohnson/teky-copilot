@@ -75,6 +75,8 @@ class _Rule:
     unless: tuple[str, ...] = ()
     # Phrases naming his own side that don't count towards `unless` ("new employer").
     his_side: tuple[str, ...] = ()
+    # Labels the phrases match that ask something else, when a word list can't say which.
+    skip: Callable[[str], bool] | None = None
 
 
 # Phrases where the other party is the one reaching him, so his own details are the answer.
@@ -200,7 +202,12 @@ _NOT_BACHELOR_WORDS = (
     "master",
     "masters",
     "mba",
+    "m b a",
+    "ms",
+    "m s",
+    "msc",
     "phd",
+    "ph d",
     "doctoral",
     "doctorate",
     "postgraduate",
@@ -209,6 +216,84 @@ _NOT_BACHELOR_WORDS = (
     "graduate program",
     "graduate studies",
 )
+_BACHELOR_WORDS = (
+    "bs",
+    "b s",
+    "bsc",
+    "ba",
+    "b a",
+    "bachelor",
+    "bachelors",
+    "bachelor s",
+    "undergraduate",
+    "undergrad",
+)
+_GRADUATE_SCHOOL = ("graduate school", "graduate program", "graduate studies", "postgraduate")
+_SCHOOL_OR_DEGREE = (
+    "degree",
+    "degrees",
+    "university",
+    "universities",
+    "college",
+    "colleges",
+    "school",
+    "schools",
+    "institution",
+    "major",
+    "field of study",
+    "gpa",
+    "grade point average",
+)
+# "College graduation" is the day itself; "University of graduation" asks for the school.
+_GRADUATION_EVENT = tuple(f"{word} graduation" for word in _SCHOOL_OR_DEGREE)
+_WHEN_WORDS = (
+    "year",
+    "date",
+    "month",
+    "when",
+    "term",
+    "semester",
+    "quarter",
+    "season",
+    "timeline",
+    "completion",
+    "conferral",
+    "conferred",
+    "mm",
+    "yy",
+    "yyyy",
+)
+
+
+def _earliest(label: str, phrases: tuple[str, ...]) -> int:
+    padded = f" {label} "
+    found = [padded.find(f" {phrase} ") for phrase in phrases]
+    return min((at for at in found if at >= 0), default=len(padded))
+
+
+def _not_his_graduation(label: str) -> bool:
+    # The first degree named decides: "Expected graduation date (BS/MS/PhD)" is his,
+    # "Master's graduation date (BS/MS program)" isn't.
+    return _earliest(label, _NOT_BACHELOR_WORDS) < _earliest(label, _BACHELOR_WORDS)
+
+
+def _not_when_he_graduates(label: str) -> bool:
+    if _not_his_graduation(label):
+        return True
+    # A school or degree asked before the word ("What degree will you receive upon graduation?")
+    # or right after it ("Graduation University") belongs to its own rule; one further on
+    # ("Graduation (Bachelor's degree)") only says which graduation.
+    before, _, after = f" {_without(label, _GRADUATION_EVENT)} ".partition(" graduation ")
+    named = _has(before.strip(), _SCHOOL_OR_DEGREE) or any(
+        f" {after} ".startswith(f" {word} ") for word in _SCHOOL_OR_DEGREE
+    )
+    return named and not _has(label, (*_GRADUATION_WHEN, *_WHEN_WORDS))
+
+
+def _not_his_school(label: str) -> bool:
+    # Any graduate school, even "Undergraduate or Graduate School", is left to the saved
+    # answers or the model: "(if different from undergraduate)" reads the other way.
+    return _has(_without(label, ("recent graduate",)), _GRADUATE_SCHOOL)
 
 
 def _graduation_option(ctx: _Context, field: FormField) -> _Fact:
@@ -362,7 +447,7 @@ RULES: tuple[_Rule, ...] = (
     _Rule(
         ("graduation", *_GRADUATION_WHEN),
         _education("graduation"),
-        unless=_NOT_BACHELOR_WORDS,
+        skip=_not_when_he_graduates,
     ),
     # A list of years or dates: only the option that is his graduation, word for word. Anything
     # else goes on to the saved answers or the model, never to the degree or school rule below.
@@ -371,7 +456,7 @@ RULES: tuple[_Rule, ...] = (
         _graduation_option,
         choices=True,
         optional=True,
-        unless=_NOT_BACHELOR_WORDS,
+        skip=_not_his_graduation,
     ),
     _Rule(("gpa", "grade point average"), _education("gpa")),
     _Rule(
@@ -391,12 +476,14 @@ RULES: tuple[_Rule, ...] = (
         choices=True,
     ),
     _Rule(("degree",), _education("degree"), choices=True, unless=_GRADUATION_WHEN),
-    # His high school isn't in the profile, so these never get his university's name.
+    # His high school and any graduate school aren't in the profile, so these never get his
+    # university's name.
     _Rule(
         ("school", "university", "college", "institution"),
         _education("school"),
         choices=True,
         unless=(*_HIGH_SCHOOL, *_GRADUATION_WHEN),
+        skip=_not_his_school,
     ),
     # These wordings allow a job that has ended, so the newest one answers when none is current.
     # Whole label only: "Why are you leaving your most recent role?" asks something else.
@@ -484,6 +571,8 @@ def _rules_for(field: FormField) -> Iterator[_Rule]:
         if rule.own and other_party:
             continue
         if rule.unless and _has(_without(label, rule.his_side), rule.unless):
+            continue
+        if rule.skip and rule.skip(label):
             continue
         if (whole in rule.phrases) if rule.exact else _has(label, rule.phrases):
             yield rule
