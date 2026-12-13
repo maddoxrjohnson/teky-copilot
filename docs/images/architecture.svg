@@ -1,0 +1,235 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1000 616" width="1000" height="616" role="img" aria-labelledby="title desc">
+  <title id="title">Teky architecture</title>
+  <desc id="desc">The dashboard and the copilot extension talk to a FastAPI API. The API stores to Postgres and enqueues jobs on Redis for an arq worker. The worker drives Playwright Chromium, Tectonic and the LLM layer, reads Gmail alerts and links postings on public ATS APIs. Playwright fills company ATS forms and stops before Submit until a person approves the application in the dashboard.</desc>
+  <defs>
+    <style>
+      text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; }
+      .h1 { font-size: 17px; font-weight: 600; fill: #111827; }
+      .cap { font-size: 12px; fill: #6b7280; }
+      .zone { font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; }
+      .t { font-size: 13px; font-weight: 600; fill: #1f2937; }
+      .s { font-size: 11px; fill: #6b7280; }
+      .lbl { font-size: 11px; fill: #64748b; }
+      .lbl-h { font-size: 11px; font-weight: 600; fill: #c2384f; }
+      .halo { fill: #ffffff; stroke: #ffffff; stroke-width: 4px; stroke-linejoin: round; }
+      .body { font-size: 12px; fill: #4b5563; }
+      .body-h { font-size: 12px; font-weight: 600; fill: #c2384f; }
+      .wire { fill: none; stroke: #94a3b8; stroke-width: 1.5; }
+      .wire-h { fill: none; stroke: #d6455d; stroke-width: 2; }
+      .ico { fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+    <filter id="shadow" x="-10%" y="-20%" width="120%" height="150%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.5"/>
+      <feOffset dy="2" result="blur"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.10"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1,1.5 L9,5 L1,8.5 Z" fill="#94a3b8"/>
+    </marker>
+    <marker id="arrow-start" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M9,1.5 L1,5 L9,8.5 Z" fill="#94a3b8"/>
+    </marker>
+    <marker id="arrow-h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L9,5 L1,8.5 Z" fill="#d6455d"/>
+    </marker>
+
+    <!-- icons, drawn in a 16 x 16 box centred on 0,0 -->
+    <g id="i-window"><rect x="-7" y="-6" width="14" height="12" rx="2"/><path d="M-7,-2.5 H7"/><path d="M-4.5,-4.3 h0.1 M-2.5,-4.3 h0.1"/></g>
+    <g id="i-puzzle"><path d="M-6,-3 H-2.5 A2,2 0 1 1 1.5,-3 H5 V0.5 A2,2 0 1 1 5,4.5 V7 H-6 Z"/></g>
+    <g id="i-code"><path d="M-3,-5 L-7.5,0 L-3,5 M3,-5 L7.5,0 L3,5 M1.2,-6.5 L-1.2,6.5"/></g>
+    <g id="i-gear"><circle r="2.6"/><path d="M0,-7 V-4.6 M0,7 V4.6 M-7,0 H-4.6 M7,0 H4.6 M-4.95,-4.95 L-3.25,-3.25 M4.95,4.95 L3.25,3.25 M-4.95,4.95 L-3.25,3.25 M4.95,-4.95 L3.25,-3.25"/><circle r="4.6"/></g>
+    <g id="i-queue"><rect x="-7" y="-6.5" width="14" height="3.6" rx="1.2"/><rect x="-7" y="-1.8" width="14" height="3.6" rx="1.2"/><rect x="-7" y="2.9" width="14" height="3.6" rx="1.2"/></g>
+    <g id="i-db"><ellipse cx="0" cy="-4.5" rx="6.5" ry="2.4"/><path d="M-6.5,-4.5 V4.5 A6.5,2.4 0 0 0 6.5,4.5 V-4.5 M-6.5,0 A6.5,2.4 0 0 0 6.5,0"/></g>
+    <g id="i-play"><path d="M-4,-6.5 L6.5,0 L-4,6.5 Z"/></g>
+    <g id="i-doc"><path d="M-5.5,-7 H1.5 L5.5,-3 V7 H-5.5 Z M1.5,-7 V-3 H5.5 M-2.5,0.5 H2.5 M-2.5,3.5 H2.5"/></g>
+    <g id="i-layers"><path d="M0,-6.5 L7,-3 L0,0.5 L-7,-3 Z M-7,0.5 L0,4 L7,0.5 M-7,3.8 L0,7.3 L7,3.8"/></g>
+    <g id="i-mail"><rect x="-7" y="-5" width="14" height="10" rx="1.8"/><path d="M-6.5,-4 L0,1 L6.5,-4"/></g>
+    <g id="i-list"><path d="M-2,-4.5 H7 M-2,0 H7 M-2,4.5 H7 M-6,-4.5 h0.1 M-6,0 h0.1 M-6,4.5 h0.1"/></g>
+    <g id="i-form"><rect x="-6" y="-7" width="12" height="14" rx="1.8"/><path d="M-3,-3 H3 M-3,0.5 H3 M-3,4 H0.5"/></g>
+    <g id="i-spark"><path d="M0,-7 C0.7,-2.6 2.6,-0.7 7,0 C2.6,0.7 0.7,2.6 0,7 C-0.7,2.6 -2.6,0.7 -7,0 C-2.6,-0.7 -0.7,-2.6 0,-7 Z"/></g>
+    <g id="i-person"><circle cx="0" cy="-3" r="3.2"/><path d="M-6.5,7 C-6.5,2.2 6.5,2.2 6.5,7"/></g>
+    <g id="i-stop"><path d="M-2.9,-7 H2.9 L7,-2.9 V2.9 L2.9,7 H-2.9 L-7,2.9 V-2.9 Z M-3.5,0 H3.5"/></g>
+  </defs>
+
+  <!-- background card, so the diagram stays legible on dark pages -->
+  <rect x="0.5" y="0.5" width="999" height="615" rx="16" fill="#ffffff" stroke="#e5e7eb"/>
+  <text class="h1" x="32" y="44">Teky architecture</text>
+
+  <!-- zones -->
+  <rect x="24" y="72" width="184" height="200" rx="14" fill="#f4f7fd" stroke="#dde6f6"/>
+  <text class="zone" x="40" y="96" fill="#3b6fd8">BROWSER</text>
+  <rect x="240" y="72" width="528" height="400" rx="14" fill="#f3faf9" stroke="#d2ebe7"/>
+  <text class="zone" x="256" y="96" fill="#0f8a7e">SERVER</text>
+  <rect x="240" y="496" width="528" height="96" rx="14" fill="#fcf8ef" stroke="#f0e3c6"/>
+  <text class="zone" x="256" y="520" fill="#b7791f">DATA</text>
+  <rect x="784" y="72" width="192" height="400" rx="14" fill="#f6f7f9" stroke="#e3e7ec"/>
+  <text class="zone" x="800" y="96" fill="#64748b">OUTSIDE</text>
+  <rect x="24" y="296" width="184" height="296" rx="14" fill="#fdf1f3" stroke="#f3c6cf"/>
+  
+
+  <!-- connectors (drawn under the cards) -->
+  <path class="wire" d="M192,140 H250" marker-end="url(#arrow)"/>
+  <text class="halo lbl" x="224" y="118" text-anchor="middle">pair,</text>
+  <text class="lbl" x="224" y="118" text-anchor="middle">pair,</text>
+  <text class="halo lbl" x="224" y="131" text-anchor="middle">fill packet</text>
+  <text class="lbl" x="224" y="131" text-anchor="middle">fill packet</text>
+  <path class="wire-h" d="M192,220 C226,220 220,158 250,158" marker-end="url(#arrow-h)"/>
+  <text class="halo lbl-h" x="224" y="240" text-anchor="middle">review,</text>
+  <text class="lbl-h" x="224" y="240" text-anchor="middle">review,</text>
+  <text class="halo lbl-h" x="224" y="253" text-anchor="middle">approve</text>
+  <text class="lbl-h" x="224" y="253" text-anchor="middle">approve</text>
+  <path class="wire-h" d="M116,312 V254" marker-end="url(#arrow-h)"/>
+
+  <path class="wire" d="M384,168 V210" marker-end="url(#arrow)"/>
+  <text class="halo lbl" x="420" y="196" text-anchor="middle">enqueue</text>
+  <text class="lbl" x="420" y="196" text-anchor="middle">enqueue</text>
+  <path class="wire" d="M456,216 V174" marker-end="url(#arrow)"/>
+  <path class="wire" d="M320,174 V514" marker-start="url(#arrow-start)" marker-end="url(#arrow)"/>
+  <path class="wire" d="M512,174 V514" marker-start="url(#arrow-start)" marker-end="url(#arrow)"/>
+
+  <path class="wire" d="M572,168 V252 Q572,268 588,268 H602" marker-end="url(#arrow)"/>
+  <path class="wire" d="M572,168 V332 Q572,348 588,348 H602" marker-end="url(#arrow)"/>
+  <path class="wire" d="M572,168 V404 Q572,420 588,420 H602" marker-end="url(#arrow)"/>
+
+  <path class="wire" d="M794,140 H598" marker-end="url(#arrow)"/>
+  <text class="halo lbl" x="690" y="132" text-anchor="middle">alerts in</text>
+  <text class="lbl" x="690" y="132" text-anchor="middle">alerts in</text>
+  <path class="wire" d="M592,156 H664 Q680,156 680,172 V196 Q680,212 696,212 H794" marker-end="url(#arrow)"/>
+  <text class="halo lbl" x="690" y="182">find and link</text>
+  <text class="lbl" x="690" y="182">find and link</text>
+  <text class="halo lbl" x="690" y="195">postings</text>
+  <text class="lbl" x="690" y="195">postings</text>
+  <path class="wire-h" d="M752,268 C774,268 772,284 794,284" marker-end="url(#arrow-h)"/>
+  <path class="wire" d="M752,420 H794" marker-end="url(#arrow)"/>
+
+  <!-- browser -->
+  <g transform="translate(40,112)" filter="url(#shadow)">
+    <rect width="152" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="52" y="126" width="28" height="28" rx="7" fill="#e8effc"/>
+  <use xlink:href="#i-puzzle" class="ico" stroke="#3b6fd8" transform="translate(66,140)"/>
+  <text class="t" x="90" y="136">Copilot</text>
+  <text class="s" x="90" y="151">Chrome MV3</text>
+
+  <g transform="translate(40,192)" filter="url(#shadow)">
+    <rect width="152" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="52" y="206" width="28" height="28" rx="7" fill="#e8effc"/>
+  <use xlink:href="#i-window" class="ico" stroke="#3b6fd8" transform="translate(66,220)"/>
+  <text class="t" x="90" y="216">Dashboard</text>
+  <text class="s" x="90" y="231">Next.js</text>
+
+  <!-- human in the loop -->
+  <g transform="translate(40,312)" filter="url(#shadow)">
+    <rect width="152" height="56" rx="10" fill="#ffffff" stroke="#f0b8c3"/>
+  </g>
+  <rect x="50" y="326" width="28" height="28" rx="7" fill="#fbe3e8"/>
+  <use xlink:href="#i-person" class="ico" stroke="#d6455d" transform="translate(64,340)"/>
+  <text class="t" x="86" y="336">A person</text>
+  <text class="s" x="86" y="351">reviews, approves</text>
+  <text class="zone" x="40" y="400" fill="#d6455d">HUMAN IN THE LOOP</text>
+  <use xlink:href="#i-stop" class="ico" stroke="#d6455d" transform="translate(48,436)"/>
+  <text class="body" x="64" y="432">Teky fills the form,</text>
+  <text class="body-h" x="64" y="450">then stops before</text>
+  <text class="body-h" x="64" y="468">Submit.</text>
+  <text class="body" x="40" y="500">Nothing is submitted</text>
+  <text class="body" x="40" y="518">until a person approves</text>
+  <text class="body" x="40" y="536">it in the dashboard.</text>
+  <text class="body" x="40" y="566">Dry run is on by default.</text>
+
+  <!-- server -->
+  <g transform="translate(256,112)" filter="url(#shadow)">
+    <rect width="152" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="268" y="126" width="28" height="28" rx="7" fill="#e1f3f0"/>
+  <use xlink:href="#i-code" class="ico" stroke="#0f8a7e" transform="translate(282,140)"/>
+  <text class="t" x="306" y="136">FastAPI</text>
+  <text class="s" x="306" y="151">OpenAPI schema</text>
+
+  <g transform="translate(432,112)" filter="url(#shadow)">
+    <rect width="160" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="444" y="126" width="28" height="28" rx="7" fill="#e1f3f0"/>
+  <use xlink:href="#i-gear" class="ico" stroke="#0f8a7e" transform="translate(458,140)"/>
+  <text class="t" x="482" y="136">arq worker</text>
+  <text class="s" x="482" y="151">cron + one-off jobs</text>
+
+  <g transform="translate(352,216)" filter="url(#shadow)">
+    <rect width="136" height="48" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="362" y="226" width="28" height="28" rx="7" fill="#f8ecd3"/>
+  <use xlink:href="#i-queue" class="ico" stroke="#b7791f" transform="translate(376,240)"/>
+  <text class="t" x="400" y="237">Redis</text>
+  <text class="s" x="400" y="251">job queue</text>
+
+  <g transform="translate(608,232)" filter="url(#shadow)">
+    <rect width="144" height="72" rx="10" fill="#ffffff" stroke="#f0b8c3"/>
+  </g>
+  <rect x="620" y="254" width="28" height="28" rx="7" fill="#e1f3f0"/>
+  <use xlink:href="#i-play" class="ico" stroke="#0f8a7e" transform="translate(634,268)"/>
+  <text class="t" x="658" y="258">Playwright</text>
+  <text class="s" x="658" y="273">Chromium,</text>
+  <text class="s" x="658" y="287">host denylist</text>
+
+  <g transform="translate(608,320)" filter="url(#shadow)">
+    <rect width="144" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="620" y="334" width="28" height="28" rx="7" fill="#e1f3f0"/>
+  <use xlink:href="#i-doc" class="ico" stroke="#0f8a7e" transform="translate(634,348)"/>
+  <text class="t" x="658" y="344">Tectonic</text>
+  <text class="s" x="658" y="359">LaTeX</text>
+
+  <g transform="translate(608,392)" filter="url(#shadow)">
+    <rect width="144" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="620" y="406" width="28" height="28" rx="7" fill="#e1f3f0"/>
+  <use xlink:href="#i-layers" class="ico" stroke="#0f8a7e" transform="translate(634,420)"/>
+  <text class="t" x="658" y="416">LLM layer</text>
+  <text class="s" x="658" y="431">teky/llm</text>
+
+  <!-- data -->
+  <g transform="translate(304,520)" filter="url(#shadow)">
+    <rect width="272" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="316" y="534" width="28" height="28" rx="7" fill="#f8ecd3"/>
+  <use xlink:href="#i-db" class="ico" stroke="#b7791f" transform="translate(330,548)"/>
+  <text class="t" x="354" y="544">Postgres 17</text>
+  <text class="s" x="354" y="559">SQLAlchemy 2 async, Alembic</text>
+
+  <!-- outside -->
+  <g transform="translate(800,112)" filter="url(#shadow)">
+    <rect width="160" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="810" y="126" width="28" height="28" rx="7" fill="#eceff3"/>
+  <use xlink:href="#i-mail" class="ico" stroke="#64748b" transform="translate(824,140)"/>
+  <text class="t" x="846" y="144">Gmail API</text>
+
+  <g transform="translate(800,184)" filter="url(#shadow)">
+    <rect width="160" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="810" y="198" width="28" height="28" rx="7" fill="#eceff3"/>
+  <use xlink:href="#i-list" class="ico" stroke="#64748b" transform="translate(824,212)"/>
+  <text class="t" x="846" y="208">Public ATS APIs</text>
+  <text class="s" x="846" y="223">job lists, Adzuna</text>
+
+  <g transform="translate(800,256)" filter="url(#shadow)">
+    <rect width="160" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="810" y="270" width="28" height="28" rx="7" fill="#eceff3"/>
+  <use xlink:href="#i-form" class="ico" stroke="#64748b" transform="translate(824,284)"/>
+  <text class="t" x="846" y="280">Company forms</text>
+  <text class="s" x="846" y="295">on each ATS</text>
+
+  <rect x="800" y="324" width="160" height="26" rx="13" fill="#fdf1f3" stroke="#d6455d"/>
+  <use xlink:href="#i-stop" class="ico" stroke="#d6455d" transform="translate(814,337) scale(0.75)"/>
+  <text class="lbl-h" x="825" y="341">Stops before Submit</text>
+
+  <g transform="translate(800,392)" filter="url(#shadow)">
+    <rect width="160" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="810" y="406" width="28" height="28" rx="7" fill="#eceff3"/>
+  <use xlink:href="#i-spark" class="ico" stroke="#64748b" transform="translate(824,420)"/>
+  <text class="t" x="846" y="416">Claude</text>
+  <text class="s" x="846" y="431">Anthropic API</text>
+</svg>

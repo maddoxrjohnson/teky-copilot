@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 376" width="1000" height="376" role="img" aria-labelledby="title desc">
+  <title id="title">Lane-loop cycles by lane and outcome</title>
+  <desc id="desc">Lane-loop cycles by lane and outcome: access: land started 161, rechecked 59, nothing to fix 130, needed a decision 14, other 3; sources: land started 35, rechecked 1, nothing to fix 26, needed a decision 6, other 1; scoring: land started 36, rechecked 3, nothing to fix 22, needed a decision 8, other 5; deps: land started 30, other 42</desc>
+  <defs>
+    <style>
+      text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; }
+      .h1 { font-size: 17px; font-weight: 600; fill: #111827; }
+      .sub { font-size: 12px; fill: #6b7280; }
+      .tick { font-size: 11px; fill: #6b7280; font-variant-numeric: tabular-nums; }
+      .lbl { font-size: 12px; fill: #374151; }
+      .val { font-size: 11.5px; font-weight: 600; fill: #111827; }
+      .note { font-size: 11px; fill: #6b7280; }
+      .kpi { font-size: 34px; font-weight: 600; fill: #111827; }
+      .kpi-l { font-size: 12px; font-weight: 600; fill: #1f2937; }
+      .kpi-s { font-size: 11px; fill: #6b7280; }
+    </style>
+    <filter id="shadow" x="-10%" y="-20%" width="120%" height="150%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.5"/>
+      <feOffset dy="2" result="blur"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.10"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="0.5" y="0.5" width="999" height="375" rx="16" fill="#ffffff" stroke="#e5e7eb"/>
+  <text class="h1" x="32" y="42">Lane-loop cycles by lane and outcome</text>
+  <text class="sub" x="32" y="64">582 cycles since 2026-11-21</text>
+  <text class="lbl" x="932.0" y="68.0">other</text>
+  <rect x="916.0" y="59.0" width="10" height="10" rx="2.5" fill="#a3a3a3"/>
+  <text class="lbl" x="785.2" y="68.0">needed a decision</text>
+  <rect x="769.2" y="59.0" width="10" height="10" rx="2.5" fill="#f2a600"/>
+  <text class="lbl" x="657.6" y="68.0">nothing to fix</text>
+  <rect x="641.6" y="59.0" width="10" height="10" rx="2.5" fill="#00b894"/>
+  <text class="lbl" x="562.0" y="68.0">rechecked</text>
+  <rect x="546.0" y="59.0" width="10" height="10" rx="2.5" fill="#f47230"/>
+  <text class="lbl" x="447.2" y="68.0">land started</text>
+  <rect x="431.2" y="59.0" width="10" height="10" rx="2.5" fill="#257de0"/>
+  <text class="tick" x="120.0" y="314.0" text-anchor="middle">0</text>
+  <line x1="315.0" x2="315.0" y1="104.0" y2="296.0" stroke="#e7e7e7"/>
+  <text class="tick" x="315.0" y="314.0" text-anchor="middle">100</text>
+  <line x1="510.0" x2="510.0" y1="104.0" y2="296.0" stroke="#e7e7e7"/>
+  <text class="tick" x="510.0" y="314.0" text-anchor="middle">200</text>
+  <line x1="705.0" x2="705.0" y1="104.0" y2="296.0" stroke="#e7e7e7"/>
+  <text class="tick" x="705.0" y="314.0" text-anchor="middle">300</text>
+  <line x1="900.0" x2="900.0" y1="104.0" y2="296.0" stroke="#e7e7e7"/>
+  <text class="tick" x="900.0" y="314.0" text-anchor="middle">400</text>
+  <line x1="120.0" x2="120.0" y1="104.0" y2="296.0" stroke="#c2c2c2"/>
+  <text class="lbl" x="106.0" y="135.0" text-anchor="end">access</text>
+  <path d="M120.0,119.0 H433.9 Q433.9,119.0 433.9,119.0 V143.0 Q433.9,143.0 433.9,143.0 H120.0 Z" fill="#257de0"/>
+  <path d="M435.9,119.0 H549.0 Q549.0,119.0 549.0,119.0 V143.0 Q549.0,143.0 549.0,143.0 H435.9 Z" fill="#f47230"/>
+  <path d="M551.0,119.0 H802.5 Q802.5,119.0 802.5,119.0 V143.0 Q802.5,143.0 802.5,143.0 H551.0 Z" fill="#00b894"/>
+  <path d="M804.5,119.0 H829.8 Q829.8,119.0 829.8,119.0 V143.0 Q829.8,143.0 829.8,143.0 H804.5 Z" fill="#f2a600"/>
+  <path d="M831.8,119.0 H831.8 Q835.6,119.0 835.6,122.9 V139.1 Q835.6,143.0 831.8,143.0 H831.8 Z" fill="#a3a3a3"/>
+  <text class="val" x="843.6" y="135.0">367</text>
+  <text class="lbl" x="106.0" y="181.0" text-anchor="end">sources</text>
+  <path d="M120.0,165.0 H188.2 Q188.2,165.0 188.2,165.0 V189.0 Q188.2,189.0 188.2,189.0 H120.0 Z" fill="#257de0"/>
+  <path d="M192.2,165.0 H240.9 Q240.9,165.0 240.9,165.0 V189.0 Q240.9,189.0 240.9,189.0 H192.2 Z" fill="#00b894"/>
+  <path d="M242.9,165.0 H252.6 Q252.6,165.0 252.6,165.0 V189.0 Q252.6,189.0 252.6,189.0 H242.9 Z" fill="#f2a600"/>
+  <text class="val" x="262.5" y="181.0">69</text>
+  <text class="lbl" x="106.0" y="227.0" text-anchor="end">scoring</text>
+  <path d="M120.0,211.0 H190.2 Q190.2,211.0 190.2,211.0 V235.0 Q190.2,235.0 190.2,235.0 H120.0 Z" fill="#257de0"/>
+  <path d="M192.2,211.0 H196.1 Q196.1,211.0 196.1,211.0 V235.0 Q196.1,235.0 196.1,235.0 H192.2 Z" fill="#f47230"/>
+  <path d="M198.1,211.0 H238.9 Q238.9,211.0 238.9,211.0 V235.0 Q238.9,235.0 238.9,235.0 H198.1 Z" fill="#00b894"/>
+  <path d="M240.9,211.0 H254.5 Q254.5,211.0 254.5,211.0 V235.0 Q254.5,235.0 254.5,235.0 H240.9 Z" fill="#f2a600"/>
+  <path d="M256.5,211.0 H260.3 Q264.3,211.0 264.3,215.0 V231.0 Q264.3,235.0 260.3,235.0 H256.5 Z" fill="#a3a3a3"/>
+  <text class="val" x="272.3" y="227.0">74</text>
+  <text class="lbl" x="106.0" y="273.0" text-anchor="end">deps</text>
+  <path d="M120.0,257.0 H178.5 Q178.5,257.0 178.5,257.0 V281.0 Q178.5,281.0 178.5,281.0 H120.0 Z" fill="#257de0"/>
+  <path d="M180.5,257.0 H256.4 Q260.4,257.0 260.4,261.0 V277.0 Q260.4,281.0 256.4,281.0 H180.5 Z" fill="#a3a3a3"/>
+  <text class="val" x="268.4" y="273.0">72</text>
+  <text class="note" x="32" y="354">Needed a decision: sent to me, or still blocked after review. Only the access lane rechecks real forms.</text>
+</svg>

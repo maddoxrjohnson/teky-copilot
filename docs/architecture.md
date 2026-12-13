@@ -28,6 +28,7 @@ containers run on a server behind Cloudflare Access; see [deploy/README.md](../d
 ## Data model
 
 ```mermaid
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'-apple-system, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'14px','primaryColor':'#ffffff','primaryBorderColor':'#cbd5e1','primaryTextColor':'#1f2937','secondaryColor':'#f1f5fd','tertiaryColor':'#f6f7f9','lineColor':'#94a3b8','textColor':'#374151','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff','actorBkg':'#f1f5fd','actorBorder':'#3b6fd8','actorTextColor':'#1f2937','actorLineColor':'#cbd5e1','signalColor':'#64748b','signalTextColor':'#374151','labelBoxBkgColor':'#f6f7f9','labelBoxBorderColor':'#cbd5e1','noteBkgColor':'#fdf8ee','noteBorderColor':'#e9d3a6','noteTextColor':'#374151','activationBkgColor':'#effaf8','activationBorderColor':'#0f8a7e','sequenceNumberColor':'#ffffff','attributeBackgroundColorOdd':'#ffffff','attributeBackgroundColorEven':'#f8fafc'},'flowchart':{'curve':'basis','padding':12},'sequence':{'mirrorActors':false}}}%%
 erDiagram
     companies ||--o{ jobs : posts
     companies ||--o{ contacts : employs
@@ -164,27 +165,39 @@ Jobs come in four ways, and all of them end in the same upsert and ATS lookup be
   fixed number of queries per run.
 
 ```mermaid
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'-apple-system, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'14px','primaryColor':'#ffffff','primaryBorderColor':'#cbd5e1','primaryTextColor':'#1f2937','secondaryColor':'#f1f5fd','tertiaryColor':'#f6f7f9','lineColor':'#94a3b8','textColor':'#374151','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff','actorBkg':'#f1f5fd','actorBorder':'#3b6fd8','actorTextColor':'#1f2937','actorLineColor':'#cbd5e1','signalColor':'#64748b','signalTextColor':'#374151','labelBoxBkgColor':'#f6f7f9','labelBoxBorderColor':'#cbd5e1','noteBkgColor':'#fdf8ee','noteBorderColor':'#e9d3a6','noteTextColor':'#374151','activationBkgColor':'#effaf8','activationBorderColor':'#0f8a7e','sequenceNumberColor':'#ffffff','attributeBackgroundColorOdd':'#ffffff','attributeBackgroundColorEven':'#f8fafc'},'flowchart':{'curve':'basis','padding':12},'sequence':{'mirrorActors':false}}}%%
 flowchart TD
-    A[Gmail: label:teky-alerts newer_than:14d] --> B{Parser for the sender?}
-    A2[Watched boards, job lists, Adzuna] --> E
-    B -- linkedin.com, joinhandshake.com,<br/>indeed.com, hiring.cafe --> C[Platform parser]
-    B -- recognized but unparsed --> D[LLM fallback extractor]
-    C --> E[JobPosting]
+    A(Gmail: label:teky-alerts newer_than:14d) --> B{Parser for the sender?}
+    A2(Watched boards, job lists, Adzuna) --> E
+    B -- linkedin.com, joinhandshake.com,<br/>indeed.com, hiring.cafe --> C(Platform parser)
+    B -- recognized but unparsed --> D(LLM fallback extractor)
+    C --> E(JobPosting)
     D --> E
-    E --> F[Upsert job by dedupe key<br/>company + title + location]
-    F --> G[Find company ATS board<br/>careers page, slug guesses]
+    E --> F(Upsert job by dedupe key<br/>company + title + location)
+    F --> G(Find company ATS board<br/>careers page, slug guesses)
     G --> H{Resolver match<br/>above 0.82?}
-    H -- yes --> I[Link to ATS posting,<br/>merge duplicates]
-    H -- no --> J[Platform-only job]
-    I --> K[Prefilter: excluded keywords,<br/>locations]
+    H -- yes --> I(Link to ATS posting,<br/>merge duplicates)
+    H -- no --> J(Platform-only job)
+    I --> K(Prefilter: excluded keywords,<br/>locations)
     J --> K
-    K -- rejected --> X[fit_score 0, kept for the record]
-    K -- passes --> L[LLM fit score]
-    L -- no description --> W[Provisional score,<br/>needs description]
+    K -- rejected --> X(fit_score 0, kept for the record)
+    K -- passes --> L(LLM fit score)
+    L -- no description --> W(Provisional score,<br/>needs description)
     W -- pasted, or sent by the extension --> L
-    L -- below min_fit_score --> Y[Kept, not applied]
-    L -- passes, under the daily cap --> M[Application<br/>channel ats or copilot<br/>status matched]
-    M --> N[enqueue tailor]
+    L -- below min_fit_score --> Y(Kept, not applied)
+    L -- passes, under the daily cap --> M(Application<br/>channel ats or copilot<br/>status matched)
+    M --> N(enqueue tailor)
+
+    classDef source fill:#eef3fc,stroke:#3b6fd8,color:#1f2937
+    classDef link fill:#ebf8f6,stroke:#0f8a7e,color:#1f2937
+    classDef score fill:#fdf6e7,stroke:#b7791f,color:#1f2937
+    classDef apply fill:#fdf0f2,stroke:#d6455d,color:#1f2937
+    classDef muted fill:#f6f7f9,stroke:#94a3b8,color:#4b5563
+    class A,A2,B,C,D,E source
+    class F,G,H,I,J link
+    class K,L,W score
+    class M,N apply
+    class X,Y muted
 ```
 
 Alert emails carry no description, and Teky never opens the boards they link to, so a job the ATS
@@ -245,6 +258,7 @@ since there's no form to prepare.
 ## Two-stage apply
 
 ```mermaid
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'-apple-system, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'14px','primaryColor':'#ffffff','primaryBorderColor':'#cbd5e1','primaryTextColor':'#1f2937','secondaryColor':'#f1f5fd','tertiaryColor':'#f6f7f9','lineColor':'#94a3b8','textColor':'#374151','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff','actorBkg':'#f1f5fd','actorBorder':'#3b6fd8','actorTextColor':'#1f2937','actorLineColor':'#cbd5e1','signalColor':'#64748b','signalTextColor':'#374151','labelBoxBkgColor':'#f6f7f9','labelBoxBorderColor':'#cbd5e1','noteBkgColor':'#fdf8ee','noteBorderColor':'#e9d3a6','noteTextColor':'#374151','activationBkgColor':'#effaf8','activationBorderColor':'#0f8a7e','sequenceNumberColor':'#ffffff','attributeBackgroundColorOdd':'#ffffff','attributeBackgroundColorEven':'#f8fafc'},'flowchart':{'curve':'basis','padding':12},'sequence':{'mirrorActors':false}}}%%
 sequenceDiagram
     autonumber
     participant W as Worker
@@ -298,6 +312,7 @@ Details that matter:
 ## Outreach
 
 ```mermaid
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'-apple-system, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'14px','primaryColor':'#ffffff','primaryBorderColor':'#cbd5e1','primaryTextColor':'#1f2937','secondaryColor':'#f1f5fd','tertiaryColor':'#f6f7f9','lineColor':'#94a3b8','textColor':'#374151','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff','actorBkg':'#f1f5fd','actorBorder':'#3b6fd8','actorTextColor':'#1f2937','actorLineColor':'#cbd5e1','signalColor':'#64748b','signalTextColor':'#374151','labelBoxBkgColor':'#f6f7f9','labelBoxBorderColor':'#cbd5e1','noteBkgColor':'#fdf8ee','noteBorderColor':'#e9d3a6','noteTextColor':'#374151','activationBkgColor':'#effaf8','activationBorderColor':'#0f8a7e','sequenceNumberColor':'#ffffff','attributeBackgroundColorOdd':'#ffffff','attributeBackgroundColorEven':'#f8fafc'},'flowchart':{'curve':'basis','padding':12},'sequence':{'mirrorActors':false}}}%%
 sequenceDiagram
     autonumber
     participant W as Worker

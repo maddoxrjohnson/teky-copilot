@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 392" width="1000" height="392" role="img" aria-labelledby="title desc">
+  <title id="title">Lane-loop agents and output tokens per week</title>
+  <desc id="desc">Per week: week of 2026-11-16: 146 agents, 987,293 output tokens, week of 2026-11-23: 1727 agents, 13,261,664 output tokens, week of 2026-11-30: 650 agents, 3,723,057 output tokens, week of 2026-12-07: 262 agents, 2,066,750 output tokens, week of 2026-12-14: 0 agents, 0 output tokens</desc>
+  <defs>
+    <style>
+      text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; }
+      .h1 { font-size: 17px; font-weight: 600; fill: #111827; }
+      .sub { font-size: 12px; fill: #6b7280; }
+      .tick { font-size: 11px; fill: #6b7280; font-variant-numeric: tabular-nums; }
+      .lbl { font-size: 12px; fill: #374151; }
+      .val { font-size: 11.5px; font-weight: 600; fill: #111827; }
+      .note { font-size: 11px; fill: #6b7280; }
+      .kpi { font-size: 34px; font-weight: 600; fill: #111827; }
+      .kpi-l { font-size: 12px; font-weight: 600; fill: #1f2937; }
+      .kpi-s { font-size: 11px; fill: #6b7280; }
+    </style>
+    <filter id="shadow" x="-10%" y="-20%" width="120%" height="150%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.5"/>
+      <feOffset dy="2" result="blur"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.10"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="0.5" y="0.5" width="999" height="391" rx="16" fill="#ffffff" stroke="#e5e7eb"/>
+  <text class="h1" x="32" y="42">Lane-loop agents and output tokens per week</text>
+  <text class="sub" x="32" y="64">2,785 agents, 20M output tokens in all</text>
+  <text class="lbl" x="80" y="104" font-weight="600">Agents run</text>
+  <text class="lbl" x="560" y="104" font-weight="600">Output tokens</text>
+  <text class="tick" x="70" y="316.0" text-anchor="end">0</text>
+  <line x1="80" x2="440" y1="267.0" y2="267.0" stroke="#e7e7e7"/>
+  <text class="tick" x="70" y="271.0" text-anchor="end">500</text>
+  <line x1="80" x2="440" y1="222.0" y2="222.0" stroke="#e7e7e7"/>
+  <text class="tick" x="70" y="226.0" text-anchor="end">1,000</text>
+  <line x1="80" x2="440" y1="177.0" y2="177.0" stroke="#e7e7e7"/>
+  <text class="tick" x="70" y="181.0" text-anchor="end">1,500</text>
+  <line x1="80" x2="440" y1="132.0" y2="132.0" stroke="#e7e7e7"/>
+  <text class="tick" x="70" y="136.0" text-anchor="end">2,000</text>
+  <line x1="80" x2="440" y1="312" y2="312" stroke="#c2c2c2"/>
+  <path d="M104.0,312.0 V302.9 Q104.0,298.9 108.0,298.9 H124.0 Q128.0,298.9 128.0,302.9 V312.0 Z" fill="#257de0"/>
+  <text class="tick" x="116.0" y="330" text-anchor="middle">Nov 16</text>
+  <path d="M176.0,312.0 V160.6 Q176.0,156.6 180.0,156.6 H196.0 Q200.0,156.6 200.0,160.6 V312.0 Z" fill="#257de0"/>
+  <text class="tick" x="188.0" y="330" text-anchor="middle">Nov 23</text>
+  <text class="val" x="188.0" y="149.6" text-anchor="middle">1,727</text>
+  <path d="M248.0,312.0 V257.5 Q248.0,253.5 252.0,253.5 H268.0 Q272.0,253.5 272.0,257.5 V312.0 Z" fill="#257de0"/>
+  <text class="tick" x="260.0" y="330" text-anchor="middle">Nov 30</text>
+  <path d="M320.0,312.0 V292.4 Q320.0,288.4 324.0,288.4 H340.0 Q344.0,288.4 344.0,292.4 V312.0 Z" fill="#257de0"/>
+  <text class="tick" x="332.0" y="330" text-anchor="middle">Dec 7</text>
+  <text class="tick" x="404.0" y="330" text-anchor="middle">Dec 14</text>
+  <text class="tick" x="550" y="316.0" text-anchor="end">0</text>
+  <line x1="560" x2="940" y1="252.0" y2="252.0" stroke="#e7e7e7"/>
+  <text class="tick" x="550" y="256.0" text-anchor="end">5M</text>
+  <line x1="560" x2="940" y1="192.0" y2="192.0" stroke="#e7e7e7"/>
+  <text class="tick" x="550" y="196.0" text-anchor="end">10M</text>
+  <line x1="560" x2="940" y1="132.0" y2="132.0" stroke="#e7e7e7"/>
+  <text class="tick" x="550" y="136.0" text-anchor="end">15M</text>
+  <line x1="560" x2="940" y1="312" y2="312" stroke="#c2c2c2"/>
+  <path d="M586.0,312.0 V304.2 Q586.0,300.2 590.0,300.2 H606.0 Q610.0,300.2 610.0,304.2 V312.0 Z" fill="#257de0"/>
+  <text class="tick" x="598.0" y="330" text-anchor="middle">Nov 16</text>
+  <path d="M662.0,312.0 V156.9 Q662.0,152.9 666.0,152.9 H682.0 Q686.0,152.9 686.0,156.9 V312.0 Z" fill="#257de0"/>
+  <text class="tick" x="674.0" y="330" text-anchor="middle">Nov 23</text>
+  <text class="val" x="674.0" y="145.9" text-anchor="middle">13.3M</text>
+  <path d="M738.0,312.0 V271.3 Q738.0,267.3 742.0,267.3 H758.0 Q762.0,267.3 762.0,271.3 V312.0 Z" fill="#257de0"/>
+  <text class="tick" x="750.0" y="330" text-anchor="middle">Nov 30</text>
+  <path d="M814.0,312.0 V291.2 Q814.0,287.2 818.0,287.2 H834.0 Q838.0,287.2 838.0,291.2 V312.0 Z" fill="#257de0"/>
+  <text class="tick" x="826.0" y="330" text-anchor="middle">Dec 7</text>
+  <text class="tick" x="902.0" y="330" text-anchor="middle">Dec 14</text>
+  <text class="note" x="32" y="370">Counted on the 516 of 582 cycles whose ledger line records them.</text>
+</svg>

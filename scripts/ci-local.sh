@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the jobs in .github/workflows locally (Actions is off for this repo), picking them by
-# what changed. Default: working tree and commits since origin/main. See README "Local CI".
+# what changed. Default: working tree and commits since origin/main. See docs/self-hosting.md "Local CI".
 set -uo pipefail
 
 usage() {

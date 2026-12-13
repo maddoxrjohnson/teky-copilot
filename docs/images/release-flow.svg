@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1000 576" width="1000" height="576" role="img" aria-labelledby="title desc">
+  <title id="title">From commit to the live copy</title>
+  <desc id="desc">A commit lands through scripts/land.sh: it takes a push lock and rebases on origin/main, CI runs on that exact sha split across two self-hosted runners, a Mac mini and a gaming PC, and main is fast-forwarded only when CI passes; a failure leaves main untouched. The dev copy follows main and updates within minutes. scripts/soak-check.py checks it on a timer, and scripts/promote-live.sh moves the live branch that the live copy follows. Until the second user onboards, every commit that comes up healthy is promoted; after that, risky changes wait for a person to promote them by hand.</desc>
+  <defs>
+    <style>
+      text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; }
+      .h1 { font-size: 17px; font-weight: 600; fill: #111827; }
+      .zone { font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; }
+      .zone-s { font-size: 11px; fill: #6b7280; }
+      .t { font-size: 13px; font-weight: 600; fill: #1f2937; }
+      .s { font-size: 11px; fill: #6b7280; }
+      .lbl { font-size: 11px; fill: #64748b; }
+      .lbl-h { font-size: 12px; fill: #9f2a3e; }
+      .lbl-f { font-size: 11px; font-weight: 600; fill: #c2384f; }
+      .halo { fill: #ffffff; stroke: #ffffff; stroke-width: 4px; stroke-linejoin: round; }
+      .wire { fill: none; stroke: #94a3b8; stroke-width: 1.5; }
+      .wire-h { fill: none; stroke: #d6455d; stroke-width: 1.5; stroke-dasharray: 4 3; }
+      .ico { fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+    <filter id="shadow" x="-10%" y="-20%" width="120%" height="150%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.5"/>
+      <feOffset dy="2" result="blur"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.10"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1,1.5 L9,5 L1,8.5 Z" fill="#94a3b8"/>
+    </marker>
+
+    <!-- icons, drawn in a 16 x 16 box centred on 0,0 -->
+    <g id="i-commit"><circle r="3.4"/><path d="M-7.5,0 H-3.4 M3.4,0 H7.5"/></g>
+    <g id="i-branch"><circle cx="-4" cy="-5" r="1.9"/><circle cx="-4" cy="5" r="1.9"/><circle cx="4.5" cy="-2.5" r="1.9"/><path d="M-4,-3.1 V3.1 M4.5,-0.6 C4.5,2.5 -1,1.5 -3.2,3.4"/></g>
+    <g id="i-server"><rect x="-7" y="-6.5" width="14" height="5.6" rx="1.5"/><rect x="-7" y="0.9" width="14" height="5.6" rx="1.5"/><path d="M-4,-3.7 h0.1 M-4,3.7 h0.1 M0,-3.7 H4 M0,3.7 H4"/></g>
+    <g id="i-ff"><path d="M-7,-5.5 L-0.5,0 L-7,5.5 Z M0.5,-5.5 L7,0 L0.5,5.5 Z"/></g>
+    <g id="i-refresh"><path d="M6,-1.5 A6,6 0 1 0 4.4,4.1 M6.4,-6 V-1.3 H1.7"/></g>
+    <g id="i-clock"><circle r="6.8"/><path d="M0,-3.8 V0 L2.8,2"/></g>
+    <g id="i-up"><circle r="6.8"/><path d="M0,3.6 V-3.6 M-3,-0.8 L0,-3.8 L3,-0.8"/></g>
+    <g id="i-live"><circle r="1.8"/><path d="M-4.4,-4.4 A6.2,6.2 0 0 0 -4.4,4.4 M4.4,-4.4 A6.2,6.2 0 0 1 4.4,4.4 M-6.9,-6.9 A9.8,9.8 0 0 0 -6.9,6.9 M6.9,-6.9 A9.8,9.8 0 0 1 6.9,6.9"/></g>
+    <g id="i-x"><circle r="6.8"/><path d="M-2.6,-2.6 L2.6,2.6 M2.6,-2.6 L-2.6,2.6"/></g>
+    <g id="i-person"><circle cx="0" cy="-3" r="3.2"/><path d="M-6.5,7 C-6.5,2.2 6.5,2.2 6.5,7"/></g>
+  </defs>
+
+  <!-- background card, so the diagram stays legible on dark pages -->
+  <rect x="0.5" y="0.5" width="999" height="575" rx="16" fill="#ffffff" stroke="#e5e7eb"/>
+  <text class="h1" x="32" y="44">From commit to the live copy</text>
+
+  <!-- zones -->
+  <rect x="24" y="72" width="160" height="240" rx="14" fill="#f6f7f9" stroke="#e3e7ec"/>
+  <text class="zone" x="40" y="96" fill="#64748b">BRANCH</text>
+  <rect x="208" y="72" width="768" height="240" rx="14" fill="#f4f7fd" stroke="#dde6f6"/>
+  <text class="zone" x="224" y="96" fill="#3b6fd8">MERGE QUEUE</text>
+  <text class="zone-s" x="326" y="96">scripts/land.sh</text>
+  <rect x="24" y="360" width="560" height="128" rx="14" fill="#f3faf9" stroke="#d2ebe7"/>
+  <text class="zone" x="40" y="384" fill="#0f8a7e">DEV COPY</text>
+  <text class="zone-s" x="112" y="384">follows main</text>
+  <rect x="608" y="360" width="368" height="128" rx="14" fill="#fcf8ef" stroke="#f0e3c6"/>
+  <text class="zone" x="624" y="384" fill="#b7791f">LIVE COPY</text>
+  <text class="zone-s" x="702" y="384">follows the live branch</text>
+
+  <!-- CI panel -->
+  <rect x="432" y="104" width="272" height="160" rx="12" fill="#fbfcff" stroke="#c3d3f1" stroke-dasharray="5 4"/>
+  <text class="zone" x="448" y="128" fill="#3b6fd8">CI ON THAT EXACT SHA</text>
+
+  <!-- connectors (drawn under the cards) -->
+  <path class="wire" d="M168,180 H218" marker-end="url(#arrow)"/>
+  <path class="wire" d="M400,180 C422,180 420,166 442,166" marker-end="url(#arrow)"/>
+  <path class="wire" d="M400,180 C422,180 420,226 442,226" marker-end="url(#arrow)"/>
+  <path class="wire" d="M688,166 C712,166 712,180 738,180"/>
+  <path class="wire" d="M688,226 C712,226 712,180 738,180" marker-end="url(#arrow)"/>
+  <path class="wire" d="M568,264 V274" stroke-dasharray="3 3"/>
+  <path class="wire" d="M852,208 V320 Q852,336 836,336 H220 Q204,336 204,352 V394" marker-end="url(#arrow)"/>
+  <text class="halo lbl" x="494" y="331" text-anchor="middle">every push to main</text>
+  <text class="lbl" x="494" y="331" text-anchor="middle">every push to main</text>
+  <path class="wire" d="M224,432 H258" marker-end="url(#arrow)"/>
+  <path class="wire" d="M560,432 H618" marker-end="url(#arrow)"/>
+  <text class="halo lbl" x="590" y="424" text-anchor="middle">healthy</text>
+  <text class="lbl" x="590" y="424" text-anchor="middle">healthy</text>
+  <path class="wire" d="M808,432 H834" marker-end="url(#arrow)"/>
+  <path class="wire-h" d="M592,438 V512"/>
+
+  <!-- branch -->
+  <g transform="translate(40,152)" filter="url(#shadow)">
+    <rect width="128" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="50" y="166" width="28" height="28" rx="7" fill="#eceff3"/>
+  <use xlink:href="#i-commit" class="ico" stroke="#64748b" transform="translate(64,180)"/>
+  <text class="t" x="86" y="176">Commit</text>
+  <text class="s" x="86" y="191">test-first</text>
+
+  <!-- merge queue -->
+  <g transform="translate(224,152)" filter="url(#shadow)">
+    <rect width="176" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="234" y="166" width="28" height="28" rx="7" fill="#e8effc"/>
+  <use xlink:href="#i-branch" class="ico" stroke="#3b6fd8" transform="translate(248,180)"/>
+  <text class="t" x="270" y="176">Lock and rebase</text>
+  <text class="s" x="270" y="191">on origin/main</text>
+
+  <g transform="translate(448,140)" filter="url(#shadow)">
+    <rect width="240" height="52" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="458" y="152" width="28" height="28" rx="7" fill="#e8effc"/>
+  <use xlink:href="#i-server" class="ico" stroke="#3b6fd8" transform="translate(472,166)"/>
+  <text class="t" x="494" y="162">Mac mini</text>
+  <text class="s" x="494" y="177">self-hosted runner, shard 1</text>
+
+  <g transform="translate(448,200)" filter="url(#shadow)">
+    <rect width="240" height="52" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="458" y="212" width="28" height="28" rx="7" fill="#e8effc"/>
+  <use xlink:href="#i-server" class="ico" stroke="#3b6fd8" transform="translate(472,226)"/>
+  <text class="t" x="494" y="222">Gaming PC</text>
+  <text class="s" x="494" y="237">self-hosted runner, shard 2</text>
+
+  <rect x="448" y="276" width="240" height="24" rx="12" fill="#fdf1f3" stroke="#f0b8c3"/>
+  <use xlink:href="#i-x" class="ico" stroke="#d6455d" transform="translate(464,288) scale(0.75)"/>
+  <text class="lbl-f" x="476" y="292">Fails: main stays untouched</text>
+
+  <g transform="translate(744,152)" filter="url(#shadow)">
+    <rect width="216" height="56" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="754" y="166" width="28" height="28" rx="7" fill="#e8effc"/>
+  <use xlink:href="#i-ff" class="ico" stroke="#3b6fd8" transform="translate(768,180)"/>
+  <text class="t" x="790" y="176">Fast-forward main</text>
+  <text class="s" x="790" y="191">only when CI passes</text>
+
+  <!-- dev -->
+  <g transform="translate(40,400)" filter="url(#shadow)">
+    <rect width="184" height="64" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="50" y="418" width="28" height="28" rx="7" fill="#e1f3f0"/>
+  <use xlink:href="#i-refresh" class="ico" stroke="#0f8a7e" transform="translate(64,432)"/>
+  <text class="t" x="86" y="428">Dev copy</text>
+  <text class="s" x="86" y="444">updates within minutes</text>
+
+  <g transform="translate(264,400)" filter="url(#shadow)">
+    <rect width="296" height="64" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="274" y="418" width="28" height="28" rx="7" fill="#e1f3f0"/>
+  <use xlink:href="#i-clock" class="ico" stroke="#0f8a7e" transform="translate(288,432)"/>
+  <text class="t" x="310" y="422">Soak check</text>
+  <text class="s" x="310" y="438">scripts/soak-check.py, on a timer</text>
+  <text class="s" x="310" y="452">new errors, container health, rechecks</text>
+
+  <!-- live -->
+  <g transform="translate(624,400)" filter="url(#shadow)">
+    <rect width="184" height="64" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="634" y="418" width="28" height="28" rx="7" fill="#f8ecd3"/>
+  <use xlink:href="#i-up" class="ico" stroke="#b7791f" transform="translate(648,432)"/>
+  <text class="t" x="670" y="422">Promote</text>
+  <text class="s" x="670" y="438">scripts/promote-live.sh</text>
+  <text class="s" x="670" y="452">moves the live branch</text>
+
+  <g transform="translate(840,400)" filter="url(#shadow)">
+    <rect width="120" height="64" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  </g>
+  <rect x="850" y="418" width="28" height="28" rx="7" fill="#f8ecd3"/>
+  <use xlink:href="#i-live" class="ico" stroke="#b7791f" transform="translate(864,432)"/>
+  <text class="t" x="886" y="428">Live copy</text>
+  <text class="s" x="886" y="444">follows live</text>
+
+  <!-- human step -->
+  <rect x="184" y="512" width="736" height="36" rx="18" fill="#fdf1f3" stroke="#d6455d"/>
+  <use xlink:href="#i-person" class="ico" stroke="#d6455d" transform="translate(208,530) scale(0.85)"/>
+  <text class="lbl-h" x="226" y="534">Until the second user onboards, every healthy commit goes live; after that, risky changes wait for a person</text>
+</svg>

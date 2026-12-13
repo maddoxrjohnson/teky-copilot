@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 400" width="1000" height="400" role="img" aria-labelledby="title desc">
+  <title id="title">Merge-queue land attempts per week</title>
+  <desc id="desc">Land attempts per week: week of 2026-11-16: 34 landed, 9 failed, week of 2026-11-23: 193 landed, 14 failed, week of 2026-11-30: 54 landed, 6 failed, week of 2026-12-07: 75 landed, 18 failed, week of 2026-12-14: 5 landed, 2 failed</desc>
+  <defs>
+    <style>
+      text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; }
+      .h1 { font-size: 17px; font-weight: 600; fill: #111827; }
+      .sub { font-size: 12px; fill: #6b7280; }
+      .tick { font-size: 11px; fill: #6b7280; font-variant-numeric: tabular-nums; }
+      .lbl { font-size: 12px; fill: #374151; }
+      .val { font-size: 11.5px; font-weight: 600; fill: #111827; }
+      .note { font-size: 11px; fill: #6b7280; }
+      .kpi { font-size: 34px; font-weight: 600; fill: #111827; }
+      .kpi-l { font-size: 12px; font-weight: 600; fill: #1f2937; }
+      .kpi-s { font-size: 11px; fill: #6b7280; }
+    </style>
+    <filter id="shadow" x="-10%" y="-20%" width="120%" height="150%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.5"/>
+      <feOffset dy="2" result="blur"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.10"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="0.5" y="0.5" width="999" height="399" rx="16" fill="#ffffff" stroke="#e5e7eb"/>
+  <text class="h1" x="32" y="42">Merge-queue land attempts per week</text>
+  <text class="sub" x="32" y="64">361 landed, 49 failed (88.0% landed)</text>
+  <text class="lbl" x="925.6" y="68.0">failed</text>
+  <rect x="909.6" y="59.0" width="10" height="10" rx="2.5" fill="#f47230"/>
+  <text class="lbl" x="849.2" y="68.0">landed</text>
+  <rect x="833.2" y="59.0" width="10" height="10" rx="2.5" fill="#257de0"/>
+  <text class="tick" x="70" y="328.0" text-anchor="end">0</text>
+  <line x1="80" x2="880" y1="280.0" y2="280.0" stroke="#e7e7e7"/>
+  <text class="tick" x="70" y="284.0" text-anchor="end">50</text>
+  <line x1="80" x2="880" y1="236.0" y2="236.0" stroke="#e7e7e7"/>
+  <text class="tick" x="70" y="240.0" text-anchor="end">100</text>
+  <line x1="80" x2="880" y1="192.0" y2="192.0" stroke="#e7e7e7"/>
+  <text class="tick" x="70" y="196.0" text-anchor="end">150</text>
+  <line x1="80" x2="880" y1="148.0" y2="148.0" stroke="#e7e7e7"/>
+  <text class="tick" x="70" y="152.0" text-anchor="end">200</text>
+  <line x1="80" x2="880" y1="104.0" y2="104.0" stroke="#e7e7e7"/>
+  <text class="tick" x="70" y="108.0" text-anchor="end">250</text>
+  <line x1="80" x2="880" y1="324" y2="324" stroke="#c2c2c2"/>
+  <path d="M148.0,324.0 V294.1 Q148.0,294.1 148.0,294.1 H172.0 Q172.0,294.1 172.0,294.1 V324.0 Z" fill="#257de0"/>
+  <path d="M148.0,292.1 V290.2 Q148.0,286.2 152.0,286.2 H168.0 Q172.0,286.2 172.0,290.2 V292.1 Z" fill="#f47230"/>
+  <text class="tick" x="160.0" y="342" text-anchor="middle">Nov 16</text>
+  <path d="M308.0,324.0 V154.2 Q308.0,154.2 308.0,154.2 H332.0 Q332.0,154.2 332.0,154.2 V324.0 Z" fill="#257de0"/>
+  <path d="M308.0,152.2 V145.8 Q308.0,141.8 312.0,141.8 H328.0 Q332.0,141.8 332.0,145.8 V152.2 Z" fill="#f47230"/>
+  <text class="tick" x="320.0" y="342" text-anchor="middle">Nov 23</text>
+  <text class="val" x="320.0" y="134.8" text-anchor="middle">207</text>
+  <path d="M468.0,324.0 V276.5 Q468.0,276.5 468.0,276.5 H492.0 Q492.0,276.5 492.0,276.5 V324.0 Z" fill="#257de0"/>
+  <path d="M468.0,274.5 V274.5 Q468.0,271.2 471.3,271.2 H488.7 Q492.0,271.2 492.0,274.5 V274.5 Z" fill="#f47230"/>
+  <text class="tick" x="480.0" y="342" text-anchor="middle">Nov 30</text>
+  <path d="M628.0,324.0 V258.0 Q628.0,258.0 628.0,258.0 H652.0 Q652.0,258.0 652.0,258.0 V324.0 Z" fill="#257de0"/>
+  <path d="M628.0,256.0 V246.2 Q628.0,242.2 632.0,242.2 H648.0 Q652.0,242.2 652.0,246.2 V256.0 Z" fill="#f47230"/>
+  <text class="tick" x="640.0" y="342" text-anchor="middle">Dec 7</text>
+  <path d="M788.0,324.0 V319.6 Q788.0,319.6 788.0,319.6 H812.0 Q812.0,319.6 812.0,319.6 V324.0 Z" fill="#257de0"/>
+  <text class="tick" x="800.0" y="342" text-anchor="middle">Dec 14</text>
+  <text class="val" x="800.0" y="310.8" text-anchor="middle">7</text>
+  <path d="M815.0,321.8 L824.0,321.8" stroke="#c2c2c2" fill="none"/>
+  <text class="lbl" x="828.0" y="325.8">landed</text>
+  <path d="M815.0,318.7 L824.0,306.8" stroke="#c2c2c2" fill="none"/>
+  <text class="lbl" x="828.0" y="310.8">failed</text>
+  <text class="note" x="32" y="378">The queue started on 2026-11-19; its ledger starts on 2026-11-21. A failed land leaves main untouched.</text>
+</svg>
