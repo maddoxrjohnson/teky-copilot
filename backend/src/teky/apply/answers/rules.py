@@ -75,6 +75,8 @@ class _Rule:
     unless: tuple[str, ...] = ()
     # Phrases naming his own side that don't count towards `unless` ("new employer").
     his_side: tuple[str, ...] = ()
+    # Like `unless`, but read outside any parenthesised aside.
+    unless_outside: tuple[str, ...] = ()
     # Labels the phrases match that ask something else, when a word list can't say which.
     skip: Callable[[str], bool] | None = None
 
@@ -167,6 +169,30 @@ _QUALIFIER = re.compile(
 _START_PHRASES = ("start date", "earliest start", "when can you start", "available to start")
 # A start date or current job asked about someone else's side of it.
 _EMPLOYER_SIDE = ("employer", "employers", "supervisor", "supervisors", "manager", "managers")
+# A place he'd like to work or would rather not is a preference, never his home city.
+_LOCATION_WISH = (
+    "prefer",
+    "preferred",
+    "preference",
+    "preferences",
+    "desired",
+    "exclude",
+    "excluded",
+    "excluding",
+    "exclusion",
+    "applying to",
+    "of interest",
+    "ideal",
+    "target",
+    "avoid",
+    "alternate",
+    "alternative",
+    "choice",
+    "like to work",
+    "want to work",
+)
+# "City and state (preferred)": an aside about the format, not what is asked.
+_ASIDE = re.compile(r"\([^)]*\)")
 # The employer he'd be starting with, so a start date that mentions it is still his own.
 _NEW_EMPLOYER = (
     *_HIRING_MANAGER,
@@ -419,6 +445,7 @@ RULES: tuple[_Rule, ...] = (
         _profile(lambda p: f"{p.address.city}, {p.address.state}", "location"),
         short=True,
         own=True,
+        unless_outside=_LOCATION_WISH,
     ),
     _Rule(
         ("street address", "address line 1", "mailing address", "home address"),
@@ -571,6 +598,8 @@ def _rules_for(field: FormField) -> Iterator[_Rule]:
         if rule.own and other_party:
             continue
         if rule.unless and _has(_without(label, rule.his_side), rule.unless):
+            continue
+        if rule.unless_outside and _has(norm(_ASIDE.sub(" ", field.label)), rule.unless_outside):
             continue
         if rule.skip and rule.skip(label):
             continue

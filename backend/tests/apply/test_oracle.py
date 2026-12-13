@@ -1830,6 +1830,43 @@ async def test_title_pills_and_sub_form_pills_are_not_offered(page: Page) -> Non
     assert not [k for k in keys if "educationLevel" in k]
 
 
+async def work_preferences_step(page: Page, *, required: bool = False) -> OracleAdapter:
+    block = (FIXTURES / "fortinet-work-preferences.html").read_text()
+    if required:
+        at = block.index('for="preferred-locations-')
+        start = block.rindex('class="input-row__label"', 0, at)
+        marked = 'class="input-row__label input-row__label--required"'
+        block = block[:start] + marked + block[start + len('class="input-row__label"') :]
+    step = fixture("lakeview-step1.html")
+    at = step.index("<apply-flow-block ")
+    first = f"{NW_JOB}/apply/section/1"
+    await serve(page, step[:at] + block + step[at:], first)
+    adapter = oracle(email=EMAIL)
+    await adapter.open(page, first)
+    return adapter
+
+
+@pytest.mark.browser
+async def test_optional_location_pickers_are_left_empty(page: Page) -> None:
+    adapter = await work_preferences_step(page)
+
+    labels = {f.label for f in await adapter.fields(page)}
+
+    # Where he'd like to work, or wouldn't, isn't his home town; Oracle doesn't need either.
+    assert not labels & {"Preferred Location", "Excluded Location"}
+    assert {"Willing to Relocate", "Last Name"} <= labels
+
+
+@pytest.mark.browser
+async def test_a_required_location_picker_is_still_a_field(page: Page) -> None:
+    adapter = await work_preferences_step(page, required=True)
+
+    fields = {f.label: f for f in await adapter.fields(page)}
+
+    assert fields["Preferred Location"].required
+    assert "Excluded Location" not in fields
+
+
 @pytest.mark.browser
 async def test_boxes_of_an_add_form_left_open_are_not_read_as_the_steps_own(
     page: Page,

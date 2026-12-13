@@ -1,0 +1,182 @@
+<apply-flow-block data-bind="class: block.blockId, attr: {id: `block-${$component.getBlockId(block)}`,
+                    'data-scroll-spy': 'apply-flow-blocks', 'data-scroll-spy-id': $component.getBlockId(block)}, " params="
+                block: block,
+                section: $component.section,
+                isActive: $component.isActive,
+                application: $component.application,
+                isSingleClickFlow: $component.isSingleClickFlow,
+                flow: $component.flow,
+            " class="300002148307303" id="block-300002148307303" data-scroll-spy="apply-flow-blocks" data-scroll-spy-id="300002148307303"><div class="apply-flow-block apply-flow-block--work-preferences" data-bind="css: 'apply-flow-block--' + block.component">
+    <div class="apply-flow-block__header" data-bind="css: { 'section-disabled-margin': sectionDisabled() &amp;&amp; !isCWKAddressProfileOptionEnabled }">
+        <apply-flow-block-title params="title: block.title, isSingleClickFlow: isSingleClickFlow, isRequired: isRequired, sectionDisabled: sectionDisabled">
+<h3 class="apply-flow-block__title" data-bind="css: { 'apply-flow-block__title--required': isRequired }">
+    <span data-bind="text: title">Work Preferences</span>
+</h3>
+</apply-flow-block-title>
+        <p class="apply-flow-block__instructions" data-bind="html: block.instructions">Please enter your work preferences.</p>
+    </div>
+    <div class="apply-flow-block__form-list" role="region" data-bind="attr: {'aria-label': blockAriaLabel},
+        css: {
+            'disabled-block' :  sectionDisabled,
+         }" aria-label="Work Preferences ">
+<form-builder params="form: form">
+<div class="input-row input-row--has-picker" data-bind="css: {'input-row--focused': isFocused,
+                      'input-row--filled': isFilled,
+                      'input-row--invalid': isInvalid,
+                      'input-row--disabled': isDisabled()}">
+    <form-element-label params="element: element, forId: element.id">
+<label class="input-row__label" data-bind="css: {'input-row__label--required': element.isRequired,
+                            'input-row__label--disabled': element.isDisabled},
+                      attr: {for: forId, id: id, 'aria-labelledby': labelTextId + ' ' + instructionsTextId}, boolAttr: {'aria-hidden': element.isAriaLabelHidden}" for="natTravelFlag-23" aria-labelledby="labelText-natTravelFlag-23 instructionsText-natTravelFlag-23" aria-hidden="false">
+    <span class="input-row__linebreak" data-bind="attr: {id: labelTextId}" id="labelText-natTravelFlag-23">Travel Domestically</span>
+</label>
+</form-element-label>
+    <div class="input-row__control-container reset-z-index" data-bind="attr: { id: element.containerId, 'data-qa': element.name }" data-qa="natTravelFlag">
+        <div data-bind="react: { component: 'cx-select-pills' , props: { list: element.options(), focusHandler, isMultiselect:false, value: element.value(), isReadonly: element.isDisabled(), valueObserver: element.value, optionKeys: element.optionsKeys(), headerLabel: element.label()}}"><ul role="radiogroup" aria-label="Travel Domestically" class="cx-select-pills-container"><li role="presentation"><button type="button" aria-disabled="false" role="radio" aria-checked="false" tabindex="0" class="cx-select-pill-section
+                                        "><span class="cx-select-pill-name"> No</span></button></li><li role="presentation"><button type="button" aria-disabled="false" role="radio" aria-checked="false" tabindex="-1" class="cx-select-pill-section
+                                        "><span class="cx-select-pill-name"> Yes</span></button></li></ul></div>
+        <div class="input-row__control-decorator"></div>
+    </div>
+</div>
+<div class="input-row input-row--has-picker" data-bind="css: {'input-row--focused': isFocused,
+                      'input-row--filled': isFilled,
+                      'input-row--invalid': isInvalid,
+                      'input-row--disabled': isDisabled()}">
+    <form-element-label params="element: element, forId: element.id">
+<label class="input-row__label" data-bind="css: {'input-row__label--required': element.isRequired,
+                            'input-row__label--disabled': element.isDisabled},
+                      attr: {for: forId, id: id, 'aria-labelledby': labelTextId + ' ' + instructionsTextId}, boolAttr: {'aria-hidden': element.isAriaLabelHidden}" for="intlTravelFlag-24" aria-labelledby="labelText-intlTravelFlag-24 instructionsText-intlTravelFlag-24" aria-hidden="false">
+    <span class="input-row__linebreak" data-bind="attr: {id: labelTextId}" id="labelText-intlTravelFlag-24">Travel Internationally</span>
+</label>
+</form-element-label>
+    <div class="input-row__control-container reset-z-index" data-bind="attr: { id: element.containerId, 'data-qa': element.name }" data-qa="intlTravelFlag">
+        <div data-bind="react: { component: 'cx-select-pills' , props: { list: element.options(), focusHandler, isMultiselect:false, value: element.value(), isReadonly: element.isDisabled(), valueObserver: element.value, optionKeys: element.optionsKeys(), headerLabel: element.label()}}"><ul role="radiogroup" aria-label="Travel Internationally" class="cx-select-pills-container"><li role="presentation"><button type="button" aria-disabled="false" role="radio" aria-checked="false" tabindex="0" class="cx-select-pill-section
+                                        "><span class="cx-select-pill-name"> No</span></button></li><li role="presentation"><button type="button" aria-disabled="false" role="radio" aria-checked="false" tabindex="-1" class="cx-select-pill-section
+                                        "><span class="cx-select-pill-name"> Yes</span></button></li></ul></div>
+        <div class="input-row__control-decorator"></div>
+    </div>
+</div>
+<div class="input-row input-row--has-picker" data-bind="css: {'input-row--focused': isFocused,
+                      'input-row--filled': isFilled,
+                      'input-row--invalid': isInvalid,
+                      'input-row--disabled': isDisabled()}">
+    <form-element-label params="element: element, forId: element.id">
+<label class="input-row__label" data-bind="css: {'input-row__label--required': element.isRequired,
+                            'input-row__label--disabled': element.isDisabled},
+                      attr: {for: forId, id: id, 'aria-labelledby': labelTextId + ' ' + instructionsTextId}, boolAttr: {'aria-hidden': element.isAriaLabelHidden}" for="relocateFlag-25" aria-labelledby="labelText-relocateFlag-25 instructionsText-relocateFlag-25" aria-hidden="false">
+    <span class="input-row__linebreak" data-bind="attr: {id: labelTextId}" id="labelText-relocateFlag-25">Willing to Relocate</span>
+</label>
+</form-element-label>
+    <div class="input-row__control-container reset-z-index" data-bind="attr: { id: element.containerId, 'data-qa': element.name }" data-qa="relocateFlag">
+        <div data-bind="react: { component: 'cx-select-pills' , props: { list: element.options(), focusHandler, isMultiselect:false, value: element.value(), isReadonly: element.isDisabled(), valueObserver: element.value, optionKeys: element.optionsKeys(), headerLabel: element.label()}}"><ul role="radiogroup" aria-label="Willing to Relocate" class="cx-select-pills-container"><li role="presentation"><button type="button" aria-disabled="false" role="radio" aria-checked="false" tabindex="-1" class="cx-select-pill-section
+                                        "><span class="cx-select-pill-name"> No</span></button></li><li role="presentation"><button type="button" aria-disabled="false" role="radio" aria-checked="false" tabindex="-1" class="cx-select-pill-section
+                                        "><span class="cx-select-pill-name"> Yes</span></button></li></ul></div>
+        <div class="input-row__control-decorator"></div>
+    </div>
+</div>
+<div class="input-row input-row--has-picker" data-bind="css: {'input-row--focused': isFocused,
+                      'input-row--filled': isFilled,
+                      'input-row--invalid': isInvalid,
+                      'input-row--disabled': isDisabled()}">
+    <form-element-label params="element: element, forId: element.id">
+<label class="input-row__label" data-bind="css: {'input-row__label--required': element.isRequired,
+                            'input-row__label--disabled': element.isDisabled},
+                      attr: {for: forId, id: id, 'aria-labelledby': labelTextId + ' ' + instructionsTextId}, boolAttr: {'aria-hidden': element.isAriaLabelHidden}" for="allLocationsFlag-26" aria-labelledby="labelText-allLocationsFlag-26 instructionsText-allLocationsFlag-26" aria-hidden="false">
+    <span class="input-row__linebreak" data-bind="attr: {id: labelTextId}" id="labelText-allLocationsFlag-26">All Locations</span>
+</label>
+</form-element-label>
+    <div class="input-row__control-container reset-z-index" data-bind="attr: { id: element.containerId, 'data-qa': element.name }" data-qa="allLocationsFlag">
+        <div data-bind="react: { component: 'cx-select-pills' , props: { list: element.options(), focusHandler, isMultiselect:false, value: element.value(), isReadonly: element.isDisabled(), valueObserver: element.value, optionKeys: element.optionsKeys(), headerLabel: element.label()}}"><ul role="radiogroup" aria-label="All Locations" class="cx-select-pills-container"><li role="presentation"><button type="button" aria-disabled="false" role="radio" aria-checked="false" tabindex="0" class="cx-select-pill-section
+                                        "><span class="cx-select-pill-name"> No</span></button></li><li role="presentation"><button type="button" aria-disabled="false" role="radio" aria-checked="false" tabindex="-1" class="cx-select-pill-section
+                                        "><span class="cx-select-pill-name"> Yes</span></button></li></ul></div>
+        <div class="input-row__control-decorator"></div>
+    </div>
+</div>
+<div class="cx-locations-form">
+    <div class="cx-locations-form__pickers">
+        <cx-location-picker class="cx-locations-form__picker cx-locations-form__picker--preferred" params="element: element.preferredElement,
+                    collection: element.preferredLocations,
+                    name: 'preferred-locations',
+                    iconClass: 'cx-multi-select-pill__include-icon',
+                    attributes: attributes,
+                    labelId: labelId,
+                    isInvalid: isInvalid,
+                    getErrorMessage: element.getErrorMessage"><div class="cx-locations-form__pickers">
+    <div class="input-row input-row--multiselect cx-multi-select" data-bind="css: {
+                      'input-row--invalid':  isInvalid}">
+        <form-element-label params="element: element, id: `${componentName}-${labelId}`, forId: `${componentName}-${attributes.id}`">
+<label class="input-row__label" data-bind="css: {'input-row__label--required': element.isRequired,
+                            'input-row__label--disabled': element.isDisabled},
+                      attr: {for: forId, id: id, 'aria-labelledby': labelTextId + ' ' + instructionsTextId}, boolAttr: {'aria-hidden': element.isAriaLabelHidden}" for="preferred-locations-locations-selector-27" id="preferred-locations-locations-selector-27-label" aria-labelledby="labelText- instructionsText-" aria-hidden="false">
+    <span class="input-row__linebreak" data-bind="attr: {id: labelTextId}" id="labelText-">Preferred Location</span>
+</label>
+</form-element-label>
+        <div data-bind="react: { component: 'cx-multi-select',
+            props: {
+            valueObserver: element.value,
+            name: element.name(),
+            value: element.value(),
+            options: element.options(),
+            label: element.label(),
+            id: `${componentName}-${attributes.id}`,
+            isRequired: element.isRequired(),
+            optionsKeys: { value: 'locationId', label: 'locationName' },
+            getOptions: element.getOptions.bind(element),
+            isReadonly: element.isDisabled(),
+            iconClass: iconClass,
+            onValueChange: onValueUpdate.bind($component),
+            maxOptionsToBeSelected: maxLocationsToBeSelected(),
+            getErrorMessage: getErrorMessage,
+            isInvalid: isInvalid
+            }
+            }"><div aria-busy="false" class="cx-multi-select-container "><div class="input-field-container "><div class="input-field-container__left"><input value="" autocomplete="none" name="" id="preferred-locations-locations-selector-27" type="text" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="preferred-locations-locations-selector-27-listbox" aria-expanded="false" aria-invalid="false" class="cx-multi-select-input
+                            "></div><div class="input-field-container__right"><button type="button" id="preferred-locations-locations-selector-27-toggle-button" tabindex="-1" aria-label="Open the drop-down list for Preferred Location." title="Open the drop-down list for Preferred Location." aria-expanded="false" aria-controls="preferred-locations-locations-selector-27-listbox" class="icon-dropdown-arrow "></button></div></div></div><ul class="cx-multi-select-pill__values"></ul></div>
+    </div>
+</div>
+</cx-location-picker>
+        <cx-location-picker class="cx-locations-form__picker cx-locations-form__picker--excluded" params="element: element.excludedElement,
+                        collection: element.excludedLocations,
+                        name: 'excluded-locations',
+                        iconClass: 'cx-multi-select-pill__exclude-icon',
+                        attributes: attributes,
+                        labelId: labelId,
+                        isInvalid: isInvalid,
+                        getErrorMessage: element.getErrorMessage"><div class="cx-locations-form__pickers">
+    <div class="input-row input-row--multiselect cx-multi-select" data-bind="css: {
+                      'input-row--invalid':  isInvalid}">
+        <form-element-label params="element: element, id: `${componentName}-${labelId}`, forId: `${componentName}-${attributes.id}`">
+<label class="input-row__label" data-bind="css: {'input-row__label--required': element.isRequired,
+                            'input-row__label--disabled': element.isDisabled},
+                      attr: {for: forId, id: id, 'aria-labelledby': labelTextId + ' ' + instructionsTextId}, boolAttr: {'aria-hidden': element.isAriaLabelHidden}" for="excluded-locations-locations-selector-27" id="excluded-locations-locations-selector-27-label" aria-labelledby="labelText- instructionsText-" aria-hidden="false">
+    <span class="input-row__linebreak" data-bind="attr: {id: labelTextId}" id="labelText-">Excluded Location</span>
+</label>
+</form-element-label>
+        <div data-bind="react: { component: 'cx-multi-select',
+            props: {
+            valueObserver: element.value,
+            name: element.name(),
+            value: element.value(),
+            options: element.options(),
+            label: element.label(),
+            id: `${componentName}-${attributes.id}`,
+            isRequired: element.isRequired(),
+            optionsKeys: { value: 'locationId', label: 'locationName' },
+            getOptions: element.getOptions.bind(element),
+            isReadonly: element.isDisabled(),
+            iconClass: iconClass,
+            onValueChange: onValueUpdate.bind($component),
+            maxOptionsToBeSelected: maxLocationsToBeSelected(),
+            getErrorMessage: getErrorMessage,
+            isInvalid: isInvalid
+            }
+            }"><div aria-busy="false" class="cx-multi-select-container "><div class="input-field-container "><div class="input-field-container__left"><input value="" autocomplete="none" name="" id="excluded-locations-locations-selector-27" type="text" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="excluded-locations-locations-selector-27-listbox" aria-expanded="false" aria-invalid="false" class="cx-multi-select-input
+                            "></div><div class="input-field-container__right"><button type="button" id="excluded-locations-locations-selector-27-toggle-button" tabindex="-1" aria-label="Open the drop-down list for Excluded Location." title="Open the drop-down list for Excluded Location." aria-expanded="false" aria-controls="excluded-locations-locations-selector-27-listbox" class="icon-dropdown-arrow "></button></div></div></div><ul class="cx-multi-select-pill__values"></ul></div>
+    </div>
+</div>
+</cx-location-picker>
+    </div>
+</div>
+</form-builder>
+    </div>
+</div>
+</apply-flow-block>

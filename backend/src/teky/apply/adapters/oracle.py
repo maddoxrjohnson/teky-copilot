@@ -182,6 +182,10 @@ _NOT_FILLED = (
     ".apply-flow-block--profile-import, .communication-channel__email-control[readonly], "
     "[id^=af-checkbox-phonePreferredFlag]"
 )
+# Where he'd like to work or wouldn't: a home town is wrong there and rarely in the tenant's list
+# of sites, so an optional one is left for him. Not in _NOT_FILLED, which must still report a
+# tenant's required one left empty.
+_LOCATION_PICKER = ".cx-locations-form__picker"
 _CONTROL_JS = """(el, [cx, phone]) => el.matches(phone) ? "phone"
   : el.matches(cx) ? (el.name || "cx") : null"""
 # The address boxes Oracle fills from the line-1 suggestion, in the order they're checked.
@@ -832,10 +836,11 @@ class OracleAdapter(GenericAdapter):
         await super()._choose(page, field, option)
 
     async def _left_alone(self, page: Page, field: FormField) -> bool:
+        skip = _NOT_FILLED if field.required else f"{_NOT_FILLED}, {_LOCATION_PICKER}"
         with contextlib.suppress(PlaywrightError):
             return bool(
                 await page.locator(field.key).first.evaluate(
-                    "(el, skip) => !!el.closest(skip)", _NOT_FILLED
+                    "(el, skip) => !!el.closest(skip)", skip
                 )
             )
         return False

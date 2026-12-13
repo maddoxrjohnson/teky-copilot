@@ -136,6 +136,52 @@ def test_profile_and_resume_facts(
 
 
 @pytest.mark.parametrize(
+    "label",
+    [
+        "Preferred Location",
+        "Excluded Location",
+        "Preferred work location",
+        "Desired location",
+        "Location preferences",
+        "Locations to exclude",
+        "Which location are you applying to?",
+        "Location(s) of interest",
+        "Target location",
+        "Ideal location",
+        "Location you would like to work in",
+        "Location to avoid",
+        "Alternate location",
+        "Second choice location",
+        "What location do you prefer?",
+        "Preferred City/Location",
+        "Desired job location",
+        "Location of preference",
+    ],
+)
+def test_a_wanted_or_unwanted_location_is_not_his_home(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    assert not isinstance(deterministic_answer(field(label), profile, master=master), Answer)
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Location",
+        "Location (City, State preferred)",
+        "Where are you located? (City and State preferred)",
+        "City and state (preferred)",
+        "Current location (if you prefer not to say, leave blank)",
+        "Current location (please avoid abbreviations)",
+    ],
+)
+def test_a_location_whose_format_is_preferred_is_still_his_home(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    assert answer(field(label), profile, master).value == "Columbus, OH"
+
+
+@pytest.mark.parametrize(
     ("label", "expected"),
     [
         ("Current company", "Cobalt Labs"),
