@@ -1651,9 +1651,14 @@ def test_a_desired_hourly_or_monthly_salary_stays_left_for_a_yearly_posting(
     assert isinstance(result, Unanswered), result
 
 
-def test_a_type_ahead_gets_no_loose_aliases(profile: Profile, master: MasterResume) -> None:
-    assert answer(field("State", "combobox"), profile, master).aliases == []
+def test_a_type_ahead_keeps_its_aliases_to_search_word_for_word(
+    profile: Profile, master: MasterResume
+) -> None:
+    # A search box shows nothing until typed into, so only an alias may find the row.
+    assert answer(field("State", "combobox"), profile, master).aliases == ["Ohio"]
     assert answer(field("State"), profile, master).aliases == ["Ohio"]
+    listed = answer(field("State", "combobox", ["Ohio", "Oregon"]), profile, master)
+    assert (listed.value, listed.aliases) == ("Ohio", [])
 
 
 @pytest.mark.parametrize(

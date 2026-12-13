@@ -230,6 +230,16 @@
 
   const comboValue = (el) => {
     const control = el.closest("[class*=control], [class*=Control]") || el.parentElement;
+    // Tom Select draws a pick as an item beside the emptied input, with its × to remove it.
+    const items = [...control.querySelectorAll(".item[data-ts-item]")];
+    if (items.length) {
+      const texts = items.map((item) => {
+        const copy = item.cloneNode(true);
+        copy.querySelectorAll(".remove").forEach((n) => n.remove());
+        return textOf(copy);
+      });
+      return control.closest(".ts-wrapper.multi") ? texts : texts[0];
+    }
     // The chip and its label can both match, so labels win and each chip counts once.
     const labels = [...control.querySelectorAll("[class*=multi-value__label]")];
     const multi = labels.length ? labels : [...control.querySelectorAll("[class*=multiValue]")];

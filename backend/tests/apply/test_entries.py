@@ -122,6 +122,18 @@ def test_education_degree_takes_the_or_equivalent_level(
     assert value(degree, profile, masters) == "Masters Degree or Equivalent"
 
 
+def test_a_degree_search_box_carries_the_level_spellings(
+    profile: Profile, master: MasterResume
+) -> None:
+    # A box that lists nothing until typed into may know the degree only by its level.
+    box = entry_answer(field("Degree", "Education 1", "combobox"), profile, master)
+    assert isinstance(box, Answer)
+    assert not box.exact_name
+    assert box.aliases
+    assert box.value not in box.aliases
+    assert set(box.aliases) <= set(degree_aliases(master.education[0].degree))
+
+
 def _with_degree(master: MasterResume, degree: str) -> MasterResume:
     first = master.education[0].model_copy(update={"degree": degree})
     return master.model_copy(update={"education": [first, *master.education[1:]]})

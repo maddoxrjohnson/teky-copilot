@@ -710,6 +710,64 @@ async def test_greenhouse_school_past_the_first_page_is_typed_capture(
     assert {"type": "school", "term": "Northfield State University", "page": 1} in requests
 
 
+DEGREE_BOX = "#question_7_0_4_2_0_degree_--template---ts-control"
+DISCIPLINE_BOX = "#question_7_0_4_2_0_discipline_--template---ts-control"
+
+
+@pytest.mark.browser
+async def test_generic_degree_search_types_the_level_alias_capture(
+    page: Page, ats: MockATS, profile: Profile, master: MasterResume, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("careers-greenhouse-degree-search")[0])
+    adapter = GenericAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    degree = next(f for f in fields if f.key == DEGREE_BOX)
+    wanted = deterministic_answer(degree, profile, master=master)
+    assert isinstance(wanted, Answer)
+    report = await adapter.fill(page, [wanted], documents, fields=[degree])
+    assert outcome(report) == {DEGREE_BOX: ("Bachelor's Degree", True)}
+    requests = await page.evaluate("window.__educationRequests")
+    assert {"type": "degree", "term": "Bachelor's Degree"} in requests
+    # Filling again finds the alias already shown and searches nothing.
+    again = await adapter.fill(page, [wanted], documents, fields=[degree])
+    assert outcome(again) == {DEGREE_BOX: ("Bachelor's Degree", True)}
+    assert await page.evaluate("window.__educationRequests.length") == len(requests)
+
+
+@pytest.mark.browser
+async def test_generic_tom_select_pick_reads_back_capture(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("careers-greenhouse-degree-search")[0])
+    adapter = GenericAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    discipline = next(f for f in fields if f.key == DISCIPLINE_BOX)
+    report = await adapter.fill(
+        page, [answer(DISCIPLINE_BOX, "Computer Science")], documents, fields=[discipline]
+    )
+    assert outcome(report) == {DISCIPLINE_BOX: ("Computer Science", True)}
+
+
+@pytest.mark.browser
+async def test_generic_degree_search_without_a_matching_alias_stops_capture(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("careers-greenhouse-degree-search")[0])
+    adapter = GenericAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    degree = next(f for f in fields if f.key == DEGREE_BOX)
+    # "Bachelor's" finds "Bachelor's Degree", which is not that spelling and is passed over.
+    wanted = answer(DEGREE_BOX, "Certificate in Welding").model_copy(
+        update={"aliases": ["Bachelor's", "BS"]}
+    )
+    report = await adapter.fill(page, [wanted], documents, fields=[degree])
+    (filled,) = report.fields
+    assert not filled.ok
+    assert filled.error is not None
+    assert "no suggestions for 'Certificate in Welding'" in filled.error
+    assert await page.locator(".ts-control .item").count() == 0
+
+
 @pytest.mark.browser
 async def test_greenhouse_school_takes_only_a_known_name_capture(
     page: Page, ats: MockATS, documents: Documents

@@ -1341,8 +1341,11 @@ def _fact_answer(
         source=fact.source,
         confidence=DETERMINISTIC_CONFIDENCE,
         rationale=f"matched {rule.phrases[0]!r}",
+        # A search box that shows nothing until typed into may know the answer only by one.
         aliases=[a for a in fact.aliases if a != text]
-        if fact.exact or field.kind in TEXT_KINDS
+        if fact.exact
+        or field.kind in TEXT_KINDS
+        or (field.kind == "combobox" and not field.options)
         else [],
         exact_name=fact.exact,
     )

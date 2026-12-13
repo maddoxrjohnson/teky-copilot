@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Apply</title>
+<style>.ts-hidden-accessible{border:0!important;clip:rect(0 0 0 0)!important;height:1px!important;overflow:hidden!important;padding:0!important;position:absolute!important;width:1px!important}</style>
+</head>
+<body><form id="application-form" action="#" method="post">
+<div class="education-question-group" id="question_7_0_4_2_0_education_question_group_--template--">
+<div class="form-group school"><div class="d-flex justify-content-between"><label for="question_7_0_4_2_0_school_--template--" class="form-template-field-label"><span class="ada-label-text rich-text-label" data-turbo="false">School<small class="question-label-required">(required)</small></span><span class="ada-unique-content">b25ef602</span></label><button name="button" type="button" class="plain-button education-question-remove-education">×</button></div><select name="job_questions[][school_name_id]" id="question_7_0_4_2_0_school_name_--template--" class="form-control tomselected ts-hidden-accessible selectized" required="required" data-type="school" placeholder="Start typing your school's name…" tabindex="-1"><option value="" label=" "></option></select><div class="ts-wrapper selectize-control form-control single required invalid has-options"><div class="ts-control selectize-input items required invalid has-options not-full"><input type="text" autocomplete="off" size="1" tabindex="0" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="question_7_0_4_2_0_school_name_--template---ts-dropdown" id="question_7_0_4_2_0_school_name_--template---ts-control" placeholder="Start typing your school's name…"></div><div class="ts-dropdown selectize-dropdown single form-control" style="display: none;"><div role="listbox" tabindex="-1" class="ts-dropdown-content selectize-dropdown-content" id="question_7_0_4_2_0_school_name_--template---ts-dropdown"></div></div></div></div>
+<input type="hidden" name="job_questions[][school_name]" value="" class="school-name">
+<div class="form-group degree"><div class="d-flex justify-content-between"><label for="question_7_0_4_2_0_degree_--template---ts-control" class="form-template-field-label" id="question_7_0_4_2_0_degree_--template---ts-label"><span class="ada-label-text rich-text-label" data-turbo="false">Degree<small class="question-label-required">(required)</small></span><span class="ada-unique-content">376309c3</span></label></div><select name="job_questions[][degree_id]" id="question_7_0_4_2_0_degree_--template--" class="form-control tomselected ts-hidden-accessible selectized" required="required" data-type="degree" placeholder="Start typing your degree's name…" tabindex="-1"><option value="" label=" "></option></select><div class="ts-wrapper selectize-control form-control single required invalid has-options"><div class="ts-control selectize-input items required invalid has-options not-full"><input type="text" autocomplete="off" size="1" tabindex="0" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="question_7_0_4_2_0_degree_--template---ts-dropdown" id="question_7_0_4_2_0_degree_--template---ts-control" aria-labelledby="question_7_0_4_2_0_degree_--template---ts-label" placeholder="Start typing your degree's name…"></div><div class="ts-dropdown selectize-dropdown single form-control" style="display: none;"><div role="listbox" tabindex="-1" class="ts-dropdown-content selectize-dropdown-content" id="question_7_0_4_2_0_degree_--template---ts-dropdown" aria-labelledby="question_7_0_4_2_0_degree_--template---ts-label"></div></div></div></div>
+<div class="form-group discipline"><div class="d-flex justify-content-between"><label for="question_7_0_4_2_0_discipline_--template---ts-control" class="form-template-field-label" id="question_7_0_4_2_0_discipline_--template---ts-label"><span class="ada-label-text rich-text-label" data-turbo="false">Discipline<small class="question-label-required">(required)</small></span><span class="ada-unique-content">6d73c301</span></label></div><select name="job_questions[][discipline_id]" id="question_7_0_4_2_0_discipline_--template--" class="form-control tomselected ts-hidden-accessible selectized" required="required" data-type="discipline" placeholder="Start typing your discipline's name…" tabindex="-1"><option value="" label=" "></option></select><div class="ts-wrapper selectize-control form-control single required invalid has-options"><div class="ts-control selectize-input items required invalid has-options not-full"><input type="text" autocomplete="off" size="1" tabindex="0" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="question_7_0_4_2_0_discipline_--template---ts-dropdown" id="question_7_0_4_2_0_discipline_--template---ts-control" aria-labelledby="question_7_0_4_2_0_discipline_--template---ts-label" placeholder="Start typing your discipline's name…"></div><div class="ts-dropdown selectize-dropdown single form-control" style="display: none;"><div role="listbox" tabindex="-1" class="ts-dropdown-content selectize-dropdown-content" id="question_7_0_4_2_0_discipline_--template---ts-dropdown" aria-labelledby="question_7_0_4_2_0_discipline_--template---ts-label"></div></div></div></div>
+</div>
+<button type="submit" class="btn btn-primary">Submit application</button>
+</form>
+<script>
+// Tom Select over a hidden <select>, rows loaded from Greenhouse's
+// /v1/boards/<board>/education/{schools,degrees,disciplines}?term=<typed> only once something
+// is typed (nothing is preloaded, so opening the box shows no rows). Here the "server" is
+// in-page and every request is logged in window.__educationRequests. A search with no hits
+// leaves the dropdown hidden, as the real one did for "B.S. in Computer Science". A pick is
+// shown as div.item[data-ts-item] before the input, which is emptied, as the real page does.
+(() => {
+  const DATA = {
+    school: ["Northfield State University", "Northfield State College", "Lakemont State University"],
+    degree: ["Assoc. Degree/College Diploma", "Bachelor's Degree", "Doctorate Degree",
+      "Higher Degree", "High School Diploma/GED", "Master's Degree", "Non-Degree Program",
+      "None", "Other", "Technical Diploma"],
+    discipline: ["Biology", "Computer Engineering", "Computer Science", "Mathematics"],
+  };
+  window.__educationRequests = [];
+  const server = (type, term) => {
+    window.__educationRequests.push({ type, term });
+    const hits = DATA[type].filter((n) => n.toLowerCase().includes(term.toLowerCase()));
+    return new Promise((done) => setTimeout(() => done(hits), 150));
+  };
+
+  for (const select of document.querySelectorAll("select[data-type]")) {
+    const type = select.dataset.type;
+    const wrapper = select.nextElementSibling;
+    const control = wrapper.querySelector(".ts-control");
+    const input = control.querySelector("input");
+    const dropdown = wrapper.querySelector(".ts-dropdown");
+    const list = dropdown.querySelector("[role=listbox]");
+    const base = select.id;
+    let timer = null;
+
+    const show = (open) => {
+      dropdown.style.display = open ? "block" : "none";
+      input.setAttribute("aria-expanded", open ? "true" : "false");
+    };
+    const choose = (name, value) => {
+      control.querySelectorAll(".item").forEach((i) => i.remove());
+      const item = document.createElement("div");
+      item.className = "item";
+      item.dataset.value = value;
+      item.setAttribute("data-ts-item", "");
+      item.textContent = name;
+      control.insertBefore(item, input);
+      control.classList.add("full", "has-items");
+      control.classList.remove("not-full", "invalid");
+      input.value = "";
+      input.placeholder = "";
+      select.replaceChildren(new Option(name, value, true, true));
+      show(false);
+    };
+    const draw = (rows) => {
+      list.replaceChildren();
+      rows.forEach((name, i) => {
+        const row = document.createElement("div");
+        row.setAttribute("data-selectable", "");
+        row.dataset.value = String(9000 + DATA[type].indexOf(name));
+        row.className = i ? "option" : "option active";
+        row.setAttribute("role", "option");
+        row.id = `${base}-opt-${i + 1}`;
+        row.textContent = name;
+        row.addEventListener("click", () => choose(name, row.dataset.value));
+        list.appendChild(row);
+      });
+      show(rows.length > 0);
+    };
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      const term = input.value.trim();
+      if (!term) return draw([]);
+      timer = setTimeout(async () => {
+        const rows = await server(type, term);
+        if (input.value.trim() === term) draw(rows);
+      }, 300);
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" && list.children.length) show(true);
+      if (e.key === "Escape") show(false);
+    });
+  }
+})();
+</script>
+</body></html>

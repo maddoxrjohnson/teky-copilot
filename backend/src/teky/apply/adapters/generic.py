@@ -761,7 +761,11 @@ class GenericAdapter:
                 if answer.exact_name
                 else []
             )
-            return await self._type_ahead(page, field, value, current, names=names)
+            # A box that shows nothing until typed into may know the answer only by a spelling.
+            spellings = [] if answer.exact_name or exact else answer.aliases
+            return await self._type_ahead(
+                page, field, value, current, names=names, aliases=spellings
+            )
 
         return await self._fill_choice(page, field, answer, current, exact=exact)
 
@@ -1025,22 +1029,31 @@ class GenericAdapter:
         value: str,
         current: str | list[str] | None,
         names: Sequence[str] = (),
+        *,
+        aliases: Sequence[str] = (),
     ) -> str:
         """A search-as-you-type dropdown, like a city lookup: type the start of the answer and
-        take the suggestion that matches it. With names, only a row that is one of them."""
+        take the suggestion that matches it. With names, only a row that is one of them. With
+        aliases, and nothing found for the answer, each is searched in turn and a row is taken
+        only if it is that very spelling."""
         # A menu whose choices couldn't be read for the one already chosen over it: what shows
         # there is the path's last step.
         value = value.rsplit(PATH, 1)[-1]
         search = value.split(",", maxsplit=1)[0].strip()
 
+        spelled = [] if names else list(dict.fromkeys(aliases))
+
         def pick(texts: list[str]) -> str | None:
             return equal_option(texts, names) if names else _pick_place(texts, value, search)
 
-        if isinstance(current, str) and pick([current]):
+        def shown(texts: list[str]) -> bool:
+            return pick(texts) is not None or equal_option(texts, spelled) is not None
+
+        if isinstance(current, str) and shown([current]):
             return current
         # Already chosen, as Workday sets a phone's country code to the address's country.
         chosen = current if isinstance(current, list) and len(current) == 1 else []
-        if chosen and pick(chosen):
+        if chosen and shown(chosen):
             return chosen[0]
         control = page.locator(field.key)
         missed: FillError | None = None
@@ -1068,7 +1081,11 @@ class GenericAdapter:
             ):
                 break
         if choice is None and missed is not None and not texts:
-            raise missed
+            # Only when the answer found nothing at all; Enter may have taken something already.
+            found = None if self.search_on_enter else await self._alias_row(page, control, spelled)
+            if found is None:
+                raise missed
+            options, texts, choice = found
         if choice is None:
             await close_menus(page, self.settle_ms)
             if names:
@@ -1081,6 +1098,25 @@ class GenericAdapter:
         # Workday's search lists stay open after a pick, over the questions below.
         await close_menus(page, self.settle_ms)
         return choice
+
+    async def _alias_row(
+        self, page: Page, control: Locator, aliases: Sequence[str]
+    ) -> tuple[Locator, list[str], str] | None:
+        """Searches each alias in turn for a row that is that alias word for word. Without
+        one, the box is emptied of the last alias typed."""
+        for alias in aliases:
+            await self.pace()
+            try:
+                options = await self._suggestions(page, control, alias)
+            except FillError:
+                continue
+            rows = await self._row_texts(options)
+            if (row := equal_option(rows, [alias])) is not None:
+                return options, rows, row
+        if aliases:
+            await close_menus(page, self.settle_ms)
+            await control.fill("")
+        return None
 
     async def _row_texts(self, options: Locator) -> list[str]:
         """What each row of a search's suggestions says, to match an answer against."""
@@ -1181,10 +1217,14 @@ class GenericAdapter:
         value: str | list[str],
         current: str | list[str] | None,
         names: Sequence[str] = (),
+        *,
+        aliases: Sequence[str] = (),
     ) -> str | list[str]:
         if isinstance(value, list) and len(value) > 1:
             return await self._pick_each(page, field, value, current)
-        return await self._search_and_pick(page, field, first_choice(value), current, names)
+        return await self._search_and_pick(
+            page, field, first_choice(value), current, names, aliases=aliases
+        )
 
     async def _pick_each(
         self, page: Page, field: FormField, values: list[str], current: str | list[str] | None

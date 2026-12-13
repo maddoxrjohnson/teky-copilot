@@ -750,6 +750,8 @@ class WorkdayAdapter(WorkdaySignIn):
         value: str,
         current: str | list[str] | None,
         names: Sequence[str] = (),
+        *,
+        aliases: Sequence[str] = (),
     ) -> str:
         if names:
             return await self._pick_school(page, field, value, current, names)
