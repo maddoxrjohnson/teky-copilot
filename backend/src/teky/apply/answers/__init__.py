@@ -57,6 +57,7 @@ from teky.apply.sheet import (
     Documents,
     JobContext,
     Unanswered,
+    has,
     norm,
 )
 from teky.llm.base import LLM
@@ -221,6 +222,42 @@ def _sms_stop(field: FormField, profile: Profile, company: str | None) -> Unansw
     return Unanswered(field_key=field.key, reason=reason)
 
 
+_COMMUNITY_WORDS = (
+    "communities of interest",
+    "community of interest",
+    "employee resource group",
+    "employee resource groups",
+    "business resource group",
+    "business resource groups",
+    "affinity group",
+    "affinity groups",
+    "affinity network",
+    "affinity networks",
+    "employee network",
+    "employee networks",
+    "inclusion network",
+    "inclusion networks",
+    "diversity network",
+    "diversity networks",
+    "erg",
+    "ergs",
+)
+
+
+def _community_choice(field: FormField) -> Unanswered | None:
+    """Which employee community or resource group to join is his own choice, not a profile
+    fact, so the model never drafts one. A bare "community" is left alone: talent-community
+    opt-ins are the newsletter rule's."""
+    if not has(norm(field.label), _COMMUNITY_WORDS):
+        return None
+    if field.required:
+        return Unanswered(field_key=field.key, reason="this is yours to answer")
+    return Unanswered(
+        field_key=field.key,
+        reason="left blank: which employee communities to join is yours to choose",
+    )
+
+
 # Non-compete questions are worded too many ways for its patterns to catch, and the model must
 # never claim one. NDAs and non-solicits are left out: they're a separate question.
 _NON_COMPETE_WORDS = re.compile(
@@ -346,6 +383,7 @@ async def map_answers(
                     or relocation_option_answer(field, profile)
                     or source_answer(field, job, how_found)
                     or _sms_stop(field, profile, company)
+                    or _community_choice(field)
                     or _your_answers_stop(field, profile, company)
                 )
         if result is not None:

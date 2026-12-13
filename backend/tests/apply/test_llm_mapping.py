@@ -315,6 +315,64 @@ async def test_an_optional_box_that_repeats_a_given_link_is_left_blank(
     assert decide(fields, sheet, min_confidence=0.7).reasons == []
 
 
+def _community_pick(label: str, *, required: bool = False) -> FormField:
+    return FormField(
+        key="#33232",
+        label=label,
+        kind="select",
+        options=["Women@IBM", "None"],
+        required=required,
+    )
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Communities of Interest",
+        "Employee Resource Groups you'd like to join",
+        "Affinity groups of interest",
+    ],
+)
+async def test_an_optional_employee_community_pick_is_left_blank_without_the_llm(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    field = _community_pick(label)
+    # Any call to the model would draft "None" at 0.5 and stop the application.
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(field.key, "None", 0.5)])]})
+    sheet = await map_answers([field], profile, master=master, llm=llm, model="smart")
+    assert llm.calls == []
+    assert sheet.answer_for(field.key) is None
+    assert "communities" in next(u.reason for u in sheet.unanswered if u.field_key == field.key)
+    assert decide([field], sheet, min_confidence=0.7).reasons == []
+
+
+async def test_a_required_employee_community_pick_is_his_to_answer(
+    profile: Profile, master: MasterResume
+) -> None:
+    field = _community_pick("Communities of Interest", required=True)
+    llm = FakeLLM({"DraftAnswers": [DraftAnswers(answers=[draft(field.key, "None", 0.5)])]})
+    sheet = await map_answers([field], profile, master=master, llm=llm, model="smart")
+    assert llm.calls == []
+    assert sheet.answer_for(field.key) is None
+    (reason,) = decide([field], sheet, min_confidence=0.7).reasons
+    assert reason.reason == Reason.REQUIRED_UNANSWERED
+
+
+async def test_a_talent_community_opt_in_is_still_the_newsletter_answer(
+    profile: Profile, master: MasterResume
+) -> None:
+    field = FormField(
+        key="#talent",
+        label="Would you like to receive talent community emails from us?",
+        kind="radio",
+        options=["Yes", "No"],
+    )
+    sheet = await map_answers([field], profile, master=master, llm=FakeLLM({}), model="smart")
+    answer = sheet.answer_for(field.key)
+    assert answer is not None
+    assert answer.value == "No"
+
+
 async def test_an_optional_box_with_a_different_link_keeps_the_draft(
     profile: Profile, master: MasterResume
 ) -> None:

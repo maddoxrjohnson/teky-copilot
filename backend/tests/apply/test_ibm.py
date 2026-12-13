@@ -9,7 +9,12 @@ from playwright.async_api import Cookie, Page, Route
 from teky.apply.adapters import IbmAdapter, adapter_for
 from teky.apply.adapters.base import FillReport, StepError
 from teky.apply.adapters.ibm import CODE_MISSING, GOOGLE_SIGN_IN
+from teky.apply.answers import map_answers
+from teky.apply.escalation import decide
+from teky.apply.form import extract_fields
+from teky.apply.profile import Profile
 from teky.apply.sheet import Answer, Documents
+from tests.apply.mock_ats import MockATS
 from tests.fakes import no_pause
 
 pytestmark = pytest.mark.browser
@@ -431,3 +436,18 @@ async def test_ibms_confirmation_inside_its_page_form(page: Page, body: str, don
     await page.route(exactly(APPLICATION), html(f"<html><body>{body}</body></html>"))
     await page.goto(APPLICATION)
     assert await IbmAdapter(pace=no_pause).confirmed(page) is done
+
+
+async def test_ibm_optional_communities_of_interest_is_left_blank_capture(
+    page: Page, ats: MockATS, profile: Profile
+) -> None:
+    await page.goto(ats.capture_pages("ibm-communities-of-interest")[0])
+    fields = await extract_fields(page)
+    by_label = {f.label.removesuffix(" *"): f for f in fields}
+    assert by_label["Experience Level"].required
+    communities = by_label["Communities of Interest"]
+    assert not communities.required
+
+    sheet = await map_answers([communities], profile)
+    assert sheet.answer_for(communities.key) is None
+    assert decide([communities], sheet, min_confidence=0.7).reasons == []
