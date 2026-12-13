@@ -13,7 +13,7 @@ from teky.ats.clients import CLIENTS, SEARCHED, Visits
 from teky.ats.discovery.detection import Found, _page_boards, career_links, detect_embedded_ats
 from teky.ats.resolver import location_agreement, resolve, same_city
 from teky.domain.enums import AtsProvider
-from teky.domain.jobs import JobPosting, normalize_company_name
+from teky.domain.jobs import JobPosting, company_match_key, normalize_company_name
 from teky.http import RefusedHost, is_blocked_host, is_workday_rate_limit
 from teky.network.fetch import PageFetcher
 
@@ -118,16 +118,34 @@ def careers_pages(company_name: str, domain: str | None) -> list[tuple[str, bool
     if not words:
         return []
     # A name doesn't say which .com is the company's, so what these lead to has to prove it.
-    names = dict.fromkeys(["".join(words), "".join(_trimmed(words))])
+    # A firm's site often goes by its short name, so its match key and first word are tried too.
+    names = _site_names(company_name, words)
+    if first := _first_word(words):
+        names.append(first)
+    names = list(dict.fromkeys(n for n in names if n))
+    return [(url, False) for name in names for url in _name_pages(name)]
+
+
+def _site_names(company_name: str, words: list[str]) -> list[str]:
     return [
-        (url, False)
-        for name in names
-        for url in (
-            f"https://www.{name}.com/careers",
-            f"https://careers.{name}.com/",
-            f"https://www.{name}careers.com/",
-        )
+        "".join(words),
+        "".join(_trimmed(words)),
+        "".join(_words(company_match_key(company_name))),
     ]
+
+
+def _name_pages(name: str) -> list[str]:
+    return [
+        f"https://www.{name}.com/careers",
+        f"https://careers.{name}.com/",
+        f"https://www.{name}careers.com/",
+    ]
+
+
+def _first_word(words: list[str]) -> str | None:
+    if len(words) > 1 and len(words[0]) >= 4 and words[0] not in _GENERIC_WORDS:
+        return words[0]
+    return None
 
 
 async def discover_ats(
@@ -247,11 +265,22 @@ class _Search:
         return None
 
     async def pages(self, starts: Sequence[tuple[str, bool]]) -> Found | None:
+        words = _words(self.company_name)
+        first = _first_word(words)
+        # Another firm's site can go by this one's first word, and its tenant then always
+        # starts this name; only the whole name says it's ours, else it has to list a posting.
+        weak = set(_name_pages(first) if first else ()) - {
+            url for name in _site_names(self.company_name, words) for url in _name_pages(name)
+        }
         for url, own in starts:
             async for provider, slug in self._site(url):
                 board = await self._probe((provider, slug))
                 if provider is AtsProvider.WORKDAY:
-                    named = own or _tenant_named(slug, self.company_name)
+                    named = own or (
+                        _tenant_is(slug, "".join(words))
+                        if url in weak
+                        else _tenant_named(slug, self.company_name)
+                    )
                 else:
                     named = board is not None and (
                         own or _plausible(board, self.company_name, needs_name=True)
@@ -405,6 +434,10 @@ async def probe_found(
             on_rate_limit()
         log.info("ats.probe_failed", provider=provider, slug=slug, error=str(exc))
         return None
+
+
+def _tenant_is(slug: str, name: str) -> bool:
+    return slug.split("|", 1)[0].replace("-", "") == name
 
 
 def _tenant_named(slug: str, company_name: str) -> bool:

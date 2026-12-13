@@ -419,6 +419,9 @@ def test_careers_pages_trust_only_a_known_domain() -> None:
     assert ("https://www.contosogroup.com/careers", False) in guessed
     assert ("https://www.contoso.com/careers", False) in guessed
     assert all(not own for _, own in guessed)
+    # A firm's site goes by its short name; a generic first word says nothing.
+    assert ("https://careers.initech.com/", False) in careers_pages("Initech Electronics", None)
+    assert ("https://www.data.com/careers", False) not in careers_pages("Data Analytics Corp", None)
 
 
 def test_career_links_stay_on_the_site_and_put_searches_first() -> None:
@@ -1067,6 +1070,60 @@ async def test_a_phenom_site_is_read_from_its_search_page(
     alert = posting("Data Analyst", company="Initech")
     found = await discover_ats(http, "Initech", postings=[alert])
     assert found == (AtsProvider.WORKDAY, "initech|wd5|External")
+
+
+async def test_a_firms_short_name_leads_to_its_careers_site(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://careers.initech.com/").respond(
+        303, headers={"Location": "https://careers.initech.com/us/en"}
+    )
+    respx_mock.get("https://careers.initech.com/us/en").respond(
+        200, html='<a href="https://initech.wd5.myworkdayjobs.com/en-US/External/">Jobs</a>'
+    )
+    respx_mock.post(WORKDAY_CXS).respond(200, json=workday_page(("Data Analyst", "Richmond, VA")))
+    everything_else_misses(respx_mock)
+
+    name = "Initech Electronics, Inc."
+    found = await discover_ats(http, name, postings=[posting("Data Analyst", company=name)])
+    assert found == (AtsProvider.WORKDAY, "initech|wd5|External")
+
+
+async def test_another_firms_site_under_the_first_word_is_not_taken_for_ours(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    # Initech Dental isn't Initech, so Initech's board has to list one of its postings.
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://www.initech.com/careers").respond(
+        200, html='<a href="https://initech.wd5.myworkdayjobs.com/en-US/External/">Jobs</a>'
+    )
+    respx_mock.post(WORKDAY_CXS).respond(200, json=workday_page(("Accountant", "Seattle, WA")))
+    everything_else_misses(respx_mock)
+
+    name = "Initech Dental"
+    found = await discover_ats(http, name, postings=[posting("Data Analyst", company=name)])
+    assert found is None
+
+
+async def test_a_firms_known_alias_leads_to_its_careers_site(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    respx_mock.get("https://careers.boozallen.com/").respond(
+        302, headers={"Location": "https://www.boozallen.com/careers.html"}
+    )
+    respx_mock.get("https://www.boozallen.com/careers.html").respond(
+        200, html='<a href="https://bah.wd1.myworkdayjobs.com/BAH_Jobs">Returning Applicants</a>'
+    )
+    respx_mock.post("https://bah.wd1.myworkdayjobs.com/wday/cxs/bah/BAH_Jobs/jobs").respond(
+        200, json=workday_page(("Data Analyst", "Richmond, VA"))
+    )
+    everything_else_misses(respx_mock)
+
+    name = "Booz Allen Hamilton"
+    found = await discover_ats(http, name, postings=[posting("Data Analyst", company=name)])
+    assert found == (AtsProvider.WORKDAY, "bah|wd1|BAH_Jobs")
 
 
 async def test_workday_on_a_guessed_site_has_to_be_the_companys_tenant(
