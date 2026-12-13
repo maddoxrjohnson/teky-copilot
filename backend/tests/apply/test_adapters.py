@@ -350,6 +350,39 @@ async def test_greenhouse_sms_whatsapp_opt_in_picks_a_saved_no_capture(
     assert outcome(report) == {"#question_13389721007": ("No", True)}
 
 
+@pytest.mark.browser
+async def test_greenhouse_government_procurement_fills_a_saved_no_capture(
+    page: Page, ats: MockATS, documents: Documents, profile: Profile
+) -> None:
+    await page.goto(ats.capture_pages("greenhouse-government-procurement")[0])
+    await page.evaluate(
+        """() => {
+            const shell = document.querySelector("#question_13283200007").closest(".select-shell");
+            shell.dataset.name = "question_13283200007";
+            shell.dataset.options = JSON.stringify(["Yes", "No"]);
+        }"""
+    )
+    await page.add_script_tag(path=str(PAGES / "select.js"))
+    adapter = GreenhouseAdapter(pace=no_pause, settle_ms=500)
+    (scanned,) = [f for f in await extract_fields(page) if f.key == "#question_13283200007"]
+    assert scanned.kind == "combobox"
+    lazy = scanned.model_copy(update={"options": []})
+    saved = BankAnswer(
+        patterns=[
+            "Have you ever been employed by a federal, state or local government entity "
+            "(e.g., Military, Civil Service, VA Hospital)?"
+        ],
+        answer="No",
+        kind="yes_no",
+    )
+    sheet = await map_answers(
+        [lazy], profile.model_copy(update={"answer_bank": [saved]}), documents=documents
+    )
+    (picked,) = sheet.answers
+    report = await adapter.fill(page, [picked], documents, fields=[lazy])
+    assert outcome(report) == {"#question_13283200007": ("No", True)}
+
+
 # Typing "Yes" would leave only the Yes row, so the whole menu is read before anything is picked.
 @pytest.mark.browser
 async def test_greenhouse_sms_whatsapp_opt_in_stops_where_the_menu_offers_more_capture(

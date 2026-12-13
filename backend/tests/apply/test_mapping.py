@@ -29,6 +29,7 @@ from teky.apply.answers.agreements import (
 from teky.apply.answers.experience import experience_months, years_answer
 from teky.apply.answers.llm import NEEDS_HUMAN
 from teky.apply.answers.questionnaire import BY_ID
+from teky.apply.answers.remember import remember
 from teky.apply.answers.rules import (
     asks_county,
     based_in_job_location_answer,
@@ -2393,6 +2394,314 @@ def test_a_county_is_never_inferred_from_the_address(
 
 def with_bank(profile: Profile, *entries: BankAnswer) -> Profile:
     return profile.model_copy(update={"answer_bank": list(entries)})
+
+
+PROCUREMENT = (
+    "Have you been involved in procurement or contract award activities involving Acme as a "
+    "government employee or official?"
+)
+NEVER_GOVERNMENT = BankAnswer(
+    patterns=[
+        "Have you ever been employed by a federal, state or local government entity "
+        "(e.g., Military, Civil Service, VA Hospital)?"
+    ],
+    answer="No",
+    kind="yes_no",
+)
+
+
+def procurement_field(label: str = PROCUREMENT, options: list[str] | None = None) -> FormField:
+    # The real scan: react-select keeps its rows out of the page until the menu opens.
+    kind: FieldKind = "radio" if options else "combobox"
+    return FormField(
+        key="#question_13283200007", label=label, kind=kind, options=options or [], required=True
+    )
+
+
+def needs_human_llm(f: FormField) -> FakeLLM:
+    reply = DraftAnswer(field_key=f.key, value=NEEDS_HUMAN, confidence=0.9, rationale="")
+    return FakeLLM({"DraftAnswers": [DraftAnswers(answers=[reply])]})
+
+
+async def test_government_procurement_follows_saved_never_government_employee(
+    profile: Profile, master: MasterResume
+) -> None:
+    saved = with_bank(profile, NEVER_GOVERNMENT)
+    sheet = await map_answers([procurement_field()], saved, master=master, llm=FakeLLM())
+    (result,) = sheet.answers
+    assert (result.value, result.source, result.only_among) == ("No", "answer_bank", YES_NO)
+    assert not sheet.unanswered
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "Have you ever been employed by a federal, state or local government entity "
+        "(e.g., Military, Civil Service, VA Hospital)?",
+        "Have you ever been employed by a federal, state or local government entity "
+        "(e.g. Military)?",
+        "Have you ever been employed by a federal, state or local government entity?",
+    ],
+)
+async def test_government_procurement_follows_a_saved_wording_with_examples(
+    profile: Profile, master: MasterResume, pattern: str
+) -> None:
+    sheet = await map_answers(
+        [procurement_field()],
+        with_bank(profile, saved_no(pattern)),
+        master=master,
+        llm=FakeLLM(),
+    )
+    assert [(a.value, a.source) for a in sheet.answers] == [("No", "answer_bank")]
+    assert not sheet.unanswered
+
+
+async def test_government_procurement_follows_the_worked_for_wording(
+    profile: Profile, master: MasterResume
+) -> None:
+    worked = BankAnswer(
+        patterns=["Have you ever worked for a government agency?"], answer="No", kind="yes_no"
+    )
+    sheet = await map_answers(
+        [procurement_field()], with_bank(profile, worked), master=master, llm=FakeLLM()
+    )
+    assert [a.value for a in sheet.answers] == ["No"]
+
+
+async def test_government_procurement_radio_picks_the_no_option(
+    profile: Profile, master: MasterResume
+) -> None:
+    saved = with_bank(profile, NEVER_GOVERNMENT)
+    sheet = await map_answers(
+        [procurement_field(options=YES_NO)], saved, master=master, llm=FakeLLM()
+    )
+    (result,) = sheet.answers
+    assert (result.value, result.only_among) == ("No", [])
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [],
+        [NEVER_GOVERNMENT.model_copy(update={"answer": "Yes"})],
+        [NEVER_GOVERNMENT.model_copy(update={"kind": "text"})],
+        [BankAnswer(patterns=["Have you ever worked for a company?"], answer="No", kind="yes_no")],
+        # Only a No to the present, or a recent stretch, can't settle "former".
+        [
+            BankAnswer(
+                patterns=["Are you currently employed by a government agency?"],
+                answer="No",
+                kind="yes_no",
+            )
+        ],
+    ],
+)
+async def test_government_role_stays_a_stop_without_a_saved_no(
+    profile: Profile, master: MasterResume, entries: list[BankAnswer]
+) -> None:
+    saved = with_bank(profile, *entries)
+    f = procurement_field()
+    sheet = await map_answers([f], saved, master=master, llm=needs_human_llm(f))
+    assert not sheet.answers
+    assert len(sheet.unanswered) == 1
+
+
+def saved_no(pattern: str) -> BankAnswer:
+    return BankAnswer(patterns=[pattern], answer="No", kind="yes_no")
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        # A window, the present only, or someone other than him: none says never, himself.
+        "Have you been employed by a government agency in the previous 24 months?",
+        "Have you ever been employed by a government agency in the prior two years?",
+        "Have you ever worked for a government agency during the 2 years before applying?",
+        "Have you ever been employed by a government agency before 2020?",
+        "Have you ever been employed by a government agency in 2023?",
+        "Are you employed by a government agency?",
+        "Have you ever worked for a non-government organization (NGO)?",
+        "Have you ever worked for a nongovernmental organization?",
+        "Have you ever been employed by a government contractor?",
+        "Have you ever been employed by a company that does business with the government?",
+        "Have either of your parents ever worked for the government?",
+        "Has anyone in your household been employed by a government agency?",
+    ],
+)
+async def test_government_role_needs_a_saved_no_to_ever_himself(
+    profile: Profile, master: MasterResume, pattern: str
+) -> None:
+    f = procurement_field()
+    sheet = await map_answers(
+        [f], with_bank(profile, saved_no(pattern)), master=master, llm=needs_human_llm(f)
+    )
+    assert not sheet.answers
+    assert len(sheet.unanswered) == 1
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "Have you ever been employed by a state government?",
+        "Have you ever been employed by a state or local government entity?",
+        "Have you ever been employed by a federal government agency?",
+        "Have you ever worked for the U.S. government?",
+        "Have you ever worked for the government of Canada?",
+        "Have you ever been employed by the government of another country?",
+        "Have you ever worked for another country's government?",
+        "Have you ever been employed by a government-owned company?",
+        "Have you ever worked for a government-owned or government-controlled entity?",
+        "Have you ever been employed by a federal, state or local government entity (e.g., "
+        "Military) in the last 5 years?",
+        "Have you ever been employed by a federal, state or local government entity (excluding "
+        "military)?",
+        "Have you ever been employed by a federal, state or local government entity (i.e., "
+        "federal)?",
+        "Have you ever been employed by a government entity (eg within the past 12 months)?",
+        "Have you ever been employed by a government entity (e.g. other than the US)?",
+    ],
+)
+async def test_government_role_narrower_saved_no_stays_a_stop(
+    profile: Profile, master: MasterResume, pattern: str
+) -> None:
+    f = procurement_field()
+    sheet = await map_answers(
+        [f], with_bank(profile, saved_no(pattern)), master=master, llm=needs_human_llm(f)
+    )
+    assert not sheet.answers
+    assert len(sheet.unanswered) == 1
+
+
+async def test_government_role_stays_a_stop_when_a_saved_yes_contradicts(
+    profile: Profile, master: MasterResume
+) -> None:
+    worked = BankAnswer(
+        patterns=["Have you ever worked for a government agency?"], answer="Yes", kind="yes_no"
+    )
+    f = procurement_field()
+    sheet = await map_answers(
+        [f], with_bank(profile, worked, NEVER_GOVERNMENT), master=master, llm=needs_human_llm(f)
+    )
+    assert not sheet.answers
+    assert len(sheet.unanswered) == 1
+
+
+@pytest.mark.parametrize(
+    "yes",
+    [
+        # How review keeps a Yes picked on a Yes/No menu.
+        remember(
+            [], "Are you a current or former government employee?", "Yes", "choice", "Other Co"
+        )[0],
+        BankAnswer(patterns=[PROCUREMENT], answer="Yes"),
+        BankAnswer(patterns=["Have you ever served in a government role?"], answer="Yes, briefly"),
+    ],
+)
+async def test_government_role_stays_a_stop_when_a_yes_of_any_kind_contradicts(
+    profile: Profile, master: MasterResume, yes: BankAnswer
+) -> None:
+    f = procurement_field()
+    sheet = await map_answers(
+        [f], with_bank(profile, NEVER_GOVERNMENT, yes), master=master, llm=needs_human_llm(f)
+    )
+    assert "No" not in [a.value for a in sheet.answers]
+
+
+async def test_government_role_quotes_the_wording_that_matched(
+    profile: Profile, master: MasterResume
+) -> None:
+    entry = BankAnswer(
+        patterns=[
+            "Are you currently employed by the government?",
+            "Have you ever been employed by a government entity?",
+        ],
+        answer="No",
+        kind="yes_no",
+    )
+    sheet = await map_answers(
+        [procurement_field()], with_bank(profile, entry), master=master, llm=FakeLLM()
+    )
+    (result,) = sheet.answers
+    assert "ever been employed" in result.rationale
+    assert "currently" not in result.rationale
+
+
+async def test_government_role_leaves_his_own_answer_to_that_question(
+    profile: Profile, master: MasterResume
+) -> None:
+    own = BankAnswer(patterns=[PROCUREMENT], answer="Yes", kind="yes_no", strict=True)
+    sheet = await map_answers(
+        [procurement_field(options=YES_NO)],
+        with_bank(profile, own, NEVER_GOVERNMENT),
+        master=master,
+        llm=FakeLLM(),
+    )
+    assert [a.value for a in sheet.answers] == ["Yes"]
+
+
+async def test_government_role_family_named_in_the_help_text_stays_a_stop(
+    profile: Profile, master: MasterResume
+) -> None:
+    f = procurement_field().model_copy(
+        update={
+            "help_text": "Answer Yes if you or any of your immediate family members has been "
+            "involved."
+        }
+    )
+    sheet = await map_answers(
+        [f], with_bank(profile, NEVER_GOVERNMENT), master=master, llm=needs_human_llm(f)
+    )
+    assert not sheet.answers
+    assert len(sheet.unanswered) == 1
+
+
+async def test_government_role_reads_the_fixture_help_text(
+    profile: Profile, master: MasterResume
+) -> None:
+    f = procurement_field().model_copy(
+        update={
+            "help_text": "To ensure compliance with laws on hiring government employees, please "
+            "let us know if you have a potential conflict of interest."
+        }
+    )
+    sheet = await map_answers(
+        [f], with_bank(profile, NEVER_GOVERNMENT), master=master, llm=FakeLLM()
+    )
+    assert [a.value for a in sheet.answers] == ["No"]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Have you been involved in procurement as a relative of a government employee?",
+        "Are you a current or former foreign government official?",
+        "Have you been a government official involved in procurement for Acme?",
+        "Have you acted as a government employee in a role that excluded Acme from bidding?",
+        "Have you worked on Acme contracts as a government employee, or does a family member?",
+        "Have you or your domestic partner been involved in procurement involving Acme as a "
+        "government employee or official?",
+        "Have you or your significant other worked on Acme contracts as a government employee?",
+        "Have you or your parents, siblings or children worked on Acme contracts as a "
+        "government employee?",
+        "Have you or anyone with whom you have a close personal relationship worked on Acme "
+        "contracts as a government employee?",
+        "Have you, or has anyone you live with, served as a government employee?",
+        "Are you willing to work as a government employee?",
+        "Are you interested in serving as a government employee?",
+        "Are you able to start as a government employee?",
+        "Have you never worked as a government employee?",
+        "Have you served as a government employee, officer or director of Acme?",
+        "Have you worked with Acme as a government employee, elected official or appointee?",
+    ],
+)
+async def test_government_role_other_wordings_stay_a_stop(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    saved = with_bank(profile, NEVER_GOVERNMENT)
+    f = procurement_field(label)
+    sheet = await map_answers([f], saved, master=master, llm=needs_human_llm(f))
+    assert not sheet.answers
+    assert len(sheet.unanswered) == 1
 
 
 @pytest.mark.parametrize(
