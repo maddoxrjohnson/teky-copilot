@@ -231,7 +231,7 @@ printf 'TEKY_ATS_ACCOUNT_EMAIL=casey+quinn@example.com\n' >"$STUB_SENT/persona.e
 out=$(forced teky_practice_quinn quinn)
 for line in TEKY_DATABASE_URL=postgresql+asyncpg://teky:teky@localhost:5432/teky_practice_quinn \
   TEKY_APPLY_DRY_RUN=true TEKY_GMAIL_READONLY=true TEKY_PRACTICE_PERSONA=quinn TEKY_HARNESS_PULL_ANSWERS=false \
-  TEKY_ATS_ACCOUNT_EMAIL=casey+quinn@example.com; do
+  TEKY_ATS_ACCOUNT_EMAIL=casey+quinn@example.com TEKY_TALEO_ACCOUNTS=false; do
   grep -qxF "$line" <<<"$out" || fail "Quinn's forced env lacks $line"
 done
 out=$(forced teky_practice maddox)

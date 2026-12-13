@@ -4,6 +4,7 @@ The password is generated here the first time a tenant needs an account and is s
 encrypted, with the key that encrypts the Gmail token. It never goes into logs or events.
 """
 
+import re
 import secrets
 import string
 import uuid
@@ -29,10 +30,18 @@ PASSWORD_LENGTH = 24
 # Workday's own rules want an upper, a lower, a digit and a special character; these specials
 # are the ones every tenant seen so far accepts.
 _SPECIALS = "!@#$%^&*-_=+?"
+_TRIPLE = re.compile(r"(.)\1\1")
 _POOLS = (string.ascii_uppercase, string.ascii_lowercase, string.digits, _SPECIALS)
 
 
 def generate_password(length: int = PASSWORD_LENGTH) -> str:
+    # Taleo refuses three identical characters in a row, about 1 draw in 250.
+    while _TRIPLE.search(password := _draw(length)):
+        pass
+    return password
+
+
+def _draw(length: int) -> str:
     chars = [secrets.choice(pool) for pool in _POOLS]
     everything = "".join(_POOLS)
     chars += [secrets.choice(everything) for _ in range(length - len(chars))]
@@ -305,9 +314,11 @@ class AccountStore:
     # The email new accounts are made with: TEKY_ATS_ACCOUNT_EMAIL, else the profile's.
     email: str
 
-    async def login(self, tenant: str) -> Login:
+    async def login(self, tenant: str, *, provider: AtsProvider = AtsProvider.WORKDAY) -> Login:
         async with self.sessionmaker() as session, session.begin():
-            account = await get_or_create(session, self.cipher, tenant, email=self.email)
+            account = await get_or_create(
+                session, self.cipher, tenant, email=self.email, provider=provider
+            )
             return Login(
                 tenant=tenant,
                 email=account.email,

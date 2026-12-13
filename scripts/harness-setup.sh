@@ -288,8 +288,9 @@ TEKY_GMAIL_READONLY=true
 TEKY_OUTREACH_ENABLED=false
 EOF
   [[ $persona == quinn ]] || return 0
-  # His answers stay his own: nothing pulls Maddox's answer bank into his checkout.
-  printf 'TEKY_PRACTICE_PERSONA=quinn\nTEKY_HARNESS_PULL_ANSWERS=false\n'
+  # His answers stay his own: nothing pulls Maddox's answer bank into his checkout. No Taleo
+  # account is ever made with his email.
+  printf 'TEKY_PRACTICE_PERSONA=quinn\nTEKY_HARNESS_PULL_ANSWERS=false\nTEKY_TALEO_ACCOUNTS=false\n'
   grep '^TEKY_ATS_ACCOUNT_EMAIL=' "$1"
 }
 

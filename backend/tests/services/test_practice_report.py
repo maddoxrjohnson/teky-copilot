@@ -24,7 +24,16 @@ from teky.apply.adapters.oracle import (
     ORACLE_REFUSED,
     ORACLE_TERMS,
 )
-from teky.apply.adapters.taleo import taleo_account, taleo_unknown
+from teky.apply.adapters.taleo import (
+    taleo_account,
+    taleo_known,
+    taleo_made,
+    taleo_no_registration,
+    taleo_not_made,
+    taleo_unclear,
+    taleo_unknown,
+    taleo_unknown_boxes,
+)
 from teky.apply.adapters.workday import STEP_SEPARATOR, WORKDAY_BUSY
 from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
 from teky.db.models import Application, Event, JobSourceRecord, PreparedForm
@@ -104,6 +113,12 @@ WHEN = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
         ("page", ICIMS_SIGN_IN, "", Kind.POLICY),
         ("page", taleo_account("textron.taleo.net"), "", Kind.POLICY),
         ("page", taleo_unknown("textron.taleo.net"), "", Kind.MECHANICAL),
+        ("page", taleo_known("textron.taleo.net", "pat@example.com"), "", Kind.POLICY),
+        ("page", taleo_made("textron.taleo.net", "pat@example.com"), "", Kind.POLICY),
+        ("page", taleo_not_made("textron.taleo.net", "Try again."), "", Kind.POLICY),
+        ("page", taleo_unclear("textron.taleo.net"), "", Kind.MECHANICAL),
+        ("page", taleo_no_registration("textron.taleo.net"), "", Kind.MECHANICAL),
+        ("page", taleo_unknown_boxes("textron.taleo.net"), "", Kind.POLICY),
         ("page", ORACLE_EMAIL_GATE, "", Kind.POLICY),
         ("page", ORACLE_TERMS, "", Kind.POLICY),
         ("page", ORACLE_REFUSED, "", Kind.POLICY),

@@ -30,6 +30,7 @@ from teky.apply.adapters.workday_account import (
 from teky.apply.browser import masked_screenshot, untraced
 from teky.apply.escalation import read_signals
 from teky.apply.form import clean
+from teky.domain.enums import AtsProvider
 
 log = structlog.get_logger()
 
@@ -156,7 +157,7 @@ class Login:
 class Accounts(Protocol):
     """Where the accounts Teky makes on Workday tenants are kept (services.ats_accounts)."""
 
-    async def login(self, tenant: str) -> Login: ...
+    async def login(self, tenant: str, *, provider: AtsProvider = AtsProvider.WORKDAY) -> Login: ...
 
     async def link_opened(self, tenant: str) -> None: ...
 

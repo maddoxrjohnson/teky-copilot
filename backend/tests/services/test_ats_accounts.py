@@ -1,3 +1,4 @@
+import re
 import string
 from datetime import UTC, datetime, timedelta
 
@@ -10,6 +11,7 @@ from teky.config import Settings
 from teky.db.models import AtsAccount, AtsProvider, Notification
 from teky.domain.enums import NotificationKind
 from teky.ingest.tokens import TokenCipher
+from teky.services import ats_accounts
 from teky.services.ats_accounts import (
     AccountStore,
     generate_password,
@@ -30,6 +32,18 @@ def test_generated_passwords_meet_workdays_rules(_: int) -> None:
     assert any(c in string.digits for c in password)
     assert any(not c.isalnum() for c in password)
     assert generate_password() != password
+
+
+def test_generated_password_redraws_three_identical_characters_in_a_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    draws = iter(["aaaB1!" + "xY2@" * 4, "aaBb1!" + "xY2@" * 4])
+    monkeypatch.setattr(ats_accounts, "_draw", lambda length: next(draws))
+
+    password = generate_password()
+
+    assert password == "aaBb1!" + "xY2@" * 4
+    assert not re.search(r"(.)\1\1", password)
 
 
 @pytest.fixture
@@ -82,6 +96,22 @@ async def test_the_store_signs_in_once_the_account_has_been_used(
     await db.refresh(account)
     assert account.verified_at is not None
     assert account.last_used_at is not None
+
+
+@pytest.mark.db
+async def test_a_taleo_login_is_kept_as_a_taleo_account(
+    db: AsyncSession, cipher: TokenCipher
+) -> None:
+    sessions = async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+    store = AccountStore(sessions, cipher, "jordan@example.com")
+
+    await store.login("textron.taleo.net", provider=AtsProvider.TALEO)
+
+    account = await db.scalar(select(AtsAccount))
+    assert account is not None
+    assert account.provider == AtsProvider.TALEO
 
 
 @pytest.mark.db

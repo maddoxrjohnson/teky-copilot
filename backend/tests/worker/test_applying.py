@@ -208,6 +208,18 @@ def test_a_set_ats_account_email_replaces_the_profile_email_even_without_a_profi
     assert store.email == "pat@example.com"
 
 
+def test_taleo_accounts_are_off_unless_turned_on(settings: Settings) -> None:
+    keyed = settings.model_copy(update={"secret_key": SecretStr("a long enough test key")})
+
+    adapters = application_jobs._adapters({"settings": keyed, "sessionmaker": None})
+    assert adapters.keywords["taleo_accounts"] is None
+
+    on = keyed.model_copy(update={"taleo_accounts": True})
+    adapters = application_jobs._adapters({"settings": on, "sessionmaker": None})
+    assert adapters.keywords["taleo_accounts"] is adapters.keywords["accounts"]
+    assert adapters.keywords["taleo_accounts"] is not None
+
+
 def test_oracle_gets_the_profile_email_and_ticks_terms_only_when_settings_allow(
     settings: Settings, tmp_path: Path
 ) -> None:

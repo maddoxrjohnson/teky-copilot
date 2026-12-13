@@ -30,7 +30,13 @@ from teky.apply.adapters.oracle import (
     ORACLE_REFUSED,
     ORACLE_TERMS,
 )
-from teky.apply.adapters.taleo import TALEO_ACCOUNT_START
+from teky.apply.adapters.taleo import (
+    TALEO_ACCOUNT_START,
+    TALEO_BOXES_START,
+    TALEO_KNOWN_START,
+    TALEO_MADE_START,
+    TALEO_NOT_MADE_START,
+)
 from teky.apply.adapters.workday import STEP_SEPARATOR, WORKDAY_BUSY
 from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
 from teky.apply.browser import artifacts_for
@@ -91,6 +97,10 @@ POLICY_WORDS = tuple(
         "this is your current employer",
         # Taleo's account stop names the host, so only its fixed start is matched.
         TALEO_ACCOUNT_START.lower(),
+        TALEO_KNOWN_START.lower(),
+        TALEO_MADE_START.lower(),
+        TALEO_NOT_MADE_START.lower(),
+        TALEO_BOXES_START.lower(),
     )
 )
 CAPTCHA = re.compile(r"captcha|turnstile|datadome")

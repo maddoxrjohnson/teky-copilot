@@ -70,6 +70,9 @@ class Settings(BaseSettings):
     # When set, ATS accounts are made and signed into with this email instead of the profile's;
     # application forms still get the profile's.
     ats_account_email: str | None = None
+    # Off keeps Taleo from making accounts at all: they're made for the owner's own host first,
+    # and a stack serving someone else must agree to it before it gets any.
+    taleo_accounts: bool = False
     # Names the person a harness practises as when it isn't the hosted Teky's owner; its jobs
     # come only from `teky practice seed`, which refuses to run without it.
     practice_persona: str | None = None

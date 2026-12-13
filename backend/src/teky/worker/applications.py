@@ -335,8 +335,9 @@ async def _oracle_gate(
 def _adapters(ctx: dict[str, Any]) -> AdapterFor:
     """Adapters that can make and use Workday accounts and kept sign-ins (IBM's Google login),
     when there's a key to keep them with and, for Workday, an email to make them for
-    (TEKY_ATS_ACCOUNT_EMAIL, else the profile's). Oracle's email page gets the profile's
-    email, and its terms box is ticked only when his Settings allow terms boxes."""
+    (TEKY_ATS_ACCOUNT_EMAIL, else the profile's). Taleo gets the accounts only with
+    TEKY_TALEO_ACCOUNTS. Oracle's email page gets the profile's email, and its terms box is
+    ticked only when his Settings allow terms boxes."""
     settings = ctx["settings"]
     try:
         profile_email: str | None = load_profile(settings.profile_path).email
@@ -358,7 +359,12 @@ def _adapters(ctx: dict[str, Any]) -> AdapterFor:
     except ProfileError as exc:
         log.warning("worker.no_ats_accounts", error=str(exc))
         accounts = None
-    return functools.partial(applicant, accounts=accounts, sign_ins=sign_ins)
+    return functools.partial(
+        applicant,
+        accounts=accounts,
+        sign_ins=sign_ins,
+        taleo_accounts=accounts if settings.taleo_accounts else None,
+    )
 
 
 async def submit_application(ctx: dict[str, Any], application_id: str) -> str:
