@@ -119,7 +119,16 @@
 
   const shown = (el) => el.checkVisibility({ visibilityProperty: true });
   // File inputs are usually hidden behind a styled "Attach" button, so their wrapper decides.
-  const usable = (el) => (el.type === "file" ? shown(el.parentElement) : shown(el));
+  // Tom Select keeps the real select for submitting; its -ts-control box is the question.
+  const tomBacked = (el) => {
+    if (el.tagName !== "SELECT" || !el.classList.contains("tomselected")) return false;
+    const box = el.nextElementSibling?.matches(".ts-wrapper")
+      ? el.nextElementSibling.querySelector("input[role=combobox]")
+      : null;
+    return !!box && shown(box);
+  };
+  const usable = (el) =>
+    !tomBacked(el) && (el.type === "file" ? shown(el.parentElement) : shown(el));
 
   // Workday's dropdowns say "Select One Required" for a label, and the question sits in a legend.
   const PROMPT_WORDS = /\b(?:select one|required)\b/gi;

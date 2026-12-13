@@ -782,6 +782,34 @@ async def test_generic_tom_select_pick_reads_back_capture(
 
 
 @pytest.mark.browser
+async def test_generic_tom_select_hidden_select_is_not_a_question_capture(
+    page: Page, ats: MockATS, profile: Profile, master: MasterResume, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("careers-greenhouse-degree-search")[0])
+    adapter = GenericAdapter(pace=no_pause, settle_ms=500)
+    fields = await adapter.fields(page)
+    keys = {f.key for f in fields}
+    for name in ("school_name", "degree", "discipline"):
+        base = f"#question_7_0_4_2_0_{name}_--template--"
+        assert base not in keys
+        assert f"{base}-ts-control" in keys
+    boxes = {f.key: f for f in fields if f.key.endswith("--template---ts-control")}
+    assert len(boxes) == 3
+    assert all(f.required for f in boxes.values())
+    school = boxes["#question_7_0_4_2_0_school_name_--template---ts-control"]
+    assert "School" in school.label
+    assert "Start typing" not in school.label
+    answers = [
+        a
+        for f in fields
+        if isinstance(a := deterministic_answer(f, profile, master=master), Answer)
+    ]
+    report = await adapter.fill(page, answers, documents, fields=fields)
+    assert report.fields
+    assert [f.error for f in report.fields if not f.ok] == []
+
+
+@pytest.mark.browser
 async def test_generic_degree_search_without_a_matching_alias_stops_capture(
     page: Page, ats: MockATS, documents: Documents
 ) -> None:
