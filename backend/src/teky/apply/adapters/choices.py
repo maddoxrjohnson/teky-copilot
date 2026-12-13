@@ -170,7 +170,7 @@ def same_value(field: FormField, expected: str | list[str], actual: str | list[s
 def _same_text(field: FormField, expected: str | list[str], actual: str | list[str] | None) -> bool:
     if field.kind == "tel" and isinstance(expected, str) and isinstance(actual, str):
         # Phone boxes reformat what's typed into them: "(540) 555-0187" shows as "540 555 0187".
-        return _DIGITS.sub("", expected) == _DIGITS.sub("", actual)
+        return _same_phone(expected, actual)
     if isinstance(expected, str) and isinstance(actual, str) and expected != actual:
         # Date boxes reformat what's typed too: "May 19, 2027" shows as "05/19/2027".
         day = _calendar_date(expected)
@@ -178,6 +178,17 @@ def _same_text(field: FormField, expected: str | list[str], actual: str | list[s
             day is not None and not _day_or_month_first(expected) and day == _calendar_date(actual)
         )
     return expected == actual
+
+
+def _same_phone(expected: str, actual: str) -> bool:
+    typed, shown = _DIGITS.sub("", expected), _DIGITS.sub("", actual)
+    if typed == shown:
+        return True
+    # A box that writes the number as E.164 adds the US country code; only that "+1" counts.
+    return any(
+        raw.lstrip().startswith("+1") and len(digits) == 11 and digits[1:] == other
+        for raw, digits, other in ((actual, shown, typed), (expected, typed, shown))
+    )
 
 
 # Numeric slash dates are read as US month/day; Teky fills US forms.

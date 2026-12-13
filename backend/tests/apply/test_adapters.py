@@ -3955,6 +3955,15 @@ async def test_workday_reads_an_upload_back_from_its_list(
     assert await WorkdayAdapter(pace=no_pause)._read_back(page, resume, None) == read
 
 
+def test_same_value_takes_a_phone_shown_with_its_us_country_code() -> None:
+    phone = FormField(key="#phone", label="Phone number", kind="tel")
+    assert same_value(phone, "(555) 014-2290", "+15550142290")
+    assert same_value(phone, "+1 555 014 2290", "(555) 014-2290")
+    assert not same_value(phone, "(555) 014-2290", "+445550142290")
+    assert not same_value(phone, "(555) 014-2290", "+1555014229")
+    assert not same_value(phone, "(555) 014-2290", "+15550142291")
+
+
 def test_one_choice_in_a_multi_select_matches_its_answer() -> None:
     race = FormField(key="#race", label="How do you identify?", kind="combobox", options=[])
     assert same_value(race, "White", ["White"])
@@ -4826,3 +4835,21 @@ async def test_a_digits_only_salary_box_already_holding_the_figure_is_left_alone
     assert filled.ok, filled
     assert filled.expected == filled.actual == "120000"
     assert await page.evaluate("window.typed") == 0
+
+
+@pytest.mark.browser
+async def test_generic_fill_takes_an_intl_tel_phone_capture(
+    page: Page, ats: MockATS, documents: Documents
+) -> None:
+    await page.goto(ats.capture_pages("clinchtalent-phone-intl-tel")[0])
+    adapter = GenericAdapter(pace=no_pause)
+    fields = await adapter.fields(page)
+    phone_key = next(f.key for f in fields if f.kind == "tel")
+    # The phone goes first so focus leaves the box and the page rewrites it with +1.
+    report = await adapter.fill(
+        page,
+        [answer(phone_key, "(555) 014-2290"), answer("#form_first_name_7_0_0", "Jordan")],
+        documents,
+        fields=fields,
+    )
+    assert outcome(report)[phone_key] == ("+15550142290", True)

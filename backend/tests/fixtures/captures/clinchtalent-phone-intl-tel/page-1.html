@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>2027 Summer Intern, BS, Infrastructure Software Engineer | Careers</title>
+</head>
+<body>
+<section id="apply">
+  <h2>Ready to Apply?</h2>
+  <form class="form-template" method="get" action="#">
+    <div class="form-group form-template-field-text">
+      <label for="form_first_name_7_0_0" class="form-template-field-label">
+        <span class="ada-label-text rich-text-label">First Name <small class="question-label-required">(required)</small></span>
+        <span class="ada-unique-content">39f83d96</span>
+      </label>
+      <input size="150" type="text" maxlength="150" required="required" aria-required="true" placeholder="First Name" id="form_first_name_7_0_0" class="form-control" autocomplete="given-name" data-candidate-field="candidate_first_name" name="form_submission[fields_attributes][0][text_value]">
+    </div>
+    <div class="form-group form-template-field-phone phone-number" data-form-template-field-binding="phone_binding" data-controller="phone-validator" data-phone-validator-validation-strategy-value="none" data-phone-validator-placeholder-strategy-value="fixed" data-phone-validator-validation-error-message-value="Invalid phone number">
+      <label for="form_phone_number_7_0_3" class="form-template-field-label phone-number">
+        <span class="ada-label-text rich-text-label" data-turbo="false">Phone Number <small class="question-label-required">(required)</small></span>
+        <span class="ada-unique-content">240b75b0</span>
+      </label>
+      <div class="iti iti--input-container iti--has-country-selector iti--show-flags iti--inline-country-selector">
+        <div class="iti__country-container">
+          <button type="button" class="iti__selected-country" aria-expanded="false" aria-label="Change country for phone number, currently selected United States (+1)" aria-haspopup="dialog" aria-controls="iti-0__country-selector" title="United States">
+            <span class="iti__selected-country-primary"><span class="iti__flag iti__us"></span><span class="iti__arrow" aria-hidden="true"></span></span>
+          </button>
+          <div id="iti-0__country-selector" class="iti__country-selector iti__hide" role="dialog" aria-modal="true" style="display:none">
+            <div class="iti__search-input-wrapper"><input id="iti-0__search-input" type="search" class="iti__search-input" placeholder="Search" aria-label="Search"></div>
+          </div>
+        </div>
+        <input size="30" type="tel" maxlength="30" inputmode="tel" autocomplete="tel" required="required" aria-required="true" placeholder="Phone Number" data-intl-tel-input-id="0" id="form_phone_number_7_0_3" class="form-control iti__tel-input" data-candidate-field="candidate_phone" name="form_submission[fields_attributes][3][phone_number_value]">
+      </div>
+    </div>
+    <button type="submit" class="button">Submit Application</button>
+  </form>
+</section>
+<script>
+  // Stands in for the site's phone-validator controller: once the box loses focus, intl-tel-input
+  // rewrites the number in E.164 for the selected country (United States, +1), as the real page
+  // read back "+1" and the ten digits typed.
+  const phone = document.getElementById("form_phone_number_7_0_3");
+  phone.addEventListener("blur", () => {
+    const digits = phone.value.replace(/\D/g, "");
+    if (digits.length === 10) phone.value = "+1" + digits;
+  });
+</script>
+</body>
+</html>
