@@ -141,13 +141,17 @@ class Settings(BaseSettings):
     # Only for the companies picked for this run's web searches, while they keep posting.
     ats_busy_recheck_after_days: int = Field(2, ge=1)
     # Searches for a job's own title on the ATS sites, with the Brave key, when nothing else finds
-    # its board. Capped per ingest run to stay inside the key's monthly quota.
+    # its board. Capped per ingest run, and by the daily budget below.
     ats_web_searches_per_run: int = Field(10, ge=0)
+    # Every Brave search this copy sends in a UTC day: linking, contacts and the weekly board
+    # search (spread over the days). The key's monthly quota is shared by every copy, so set
+    # each copy's share so that they add up to under it. Low by default, for an unset copy.
+    brave_searches_per_day: int = Field(5, ge=0)
     # A practice harness's ATS lookups per ingest run that send a request or run discovery; a dead
     # host can hold one for minutes. Past it, a lookup a board listed this run answers still runs.
     practice_link_lookups_per_run: int = Field(40, ge=0)
     # Weekly searches for the preferred titles on the ATS sites, to find new companies to watch.
-    board_search_queries_per_week: int = Field(60, ge=0)
+    board_search_queries_per_week: int = Field(7, ge=0)
     # Caps new searched boards per run, so they cannot crowd chosen ones out of the poll budget.
     board_search_max_new_per_week: int = Field(20, ge=0)
     # Watched company boards are read this often, at most this many in one hourly run.

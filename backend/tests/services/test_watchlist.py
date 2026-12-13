@@ -902,7 +902,7 @@ async def test_board_search_takes_a_new_turn_each_week(
     monkeypatch.setattr(watchlist, "find_boards", find)
 
     prefs = Preferences(titles=["Analyst"])
-    assert await search_for_boards(committed, http, settings, prefs, deadline=0.0) == {
+    assert await search_for_boards(committed, http, settings, prefs, budget=None, deadline=0.0) == {
         "found": 0,
         "added": 0,
     }

@@ -15,14 +15,20 @@ from teky.ats.resolver import location_agreement, resolve, same_city
 from teky.domain.enums import AtsProvider
 from teky.domain.jobs import JobPosting, company_match_key, normalize_company_name
 from teky.http import RefusedHost, is_blocked_host, is_workday_rate_limit
+from teky.network.brave import SearchDeferred
 from teky.network.fetch import PageFetcher
 
 log = structlog.get_logger()
 
 
 class DiscoveryDeferred(Exception):
-    """Nothing was found, but a Workday board on the way could not be read for a rate limit, so
-    the company may well have one: a miss to try again later, not to record."""
+    """Nothing was found, but a Workday board on the way could not be read for a rate limit, or
+    the web search was refused by its budget or failed, so the company may well have a board: a
+    miss to try again later, not to record. search is set when only the web search held it back."""
+
+    def __init__(self, company_name: str, *, search: bool = False) -> None:
+        super().__init__(company_name)
+        self.search = search
 
 
 # A board's listings by (provider, slug, search), shared with whoever resolves against it next.
@@ -210,8 +216,10 @@ async def discover_ats(
         and (found := await search.searched(web_search, search.postings[0]))
     ):
         return found
-    if search.best is None and search.workday_refused:
-        raise DiscoveryDeferred(company_name)
+    if search.best is None and (search.workday_refused or search.search_deferred):
+        raise DiscoveryDeferred(
+            company_name, search=search.search_deferred and not search.workday_refused
+        )
     if search.best is not None:
         log.info("ats.board_without_posting", company=company_name, board=search.best)
     return search.best
@@ -233,6 +241,8 @@ class _Search:
     _unreadable: set[Found] = field(default_factory=set)
     # A Workday board was met but not read because of a rate limit.
     workday_refused: bool = False
+    # The web search was not made or could not be answered, so it ruled nothing out.
+    search_deferred: bool = False
 
     def __post_init__(self) -> None:
         self.fetcher = PageFetcher(self.http)
@@ -292,6 +302,10 @@ class _Search:
     async def searched(self, web_search: WebSearch, posting: JobPosting) -> Found | None:
         try:
             urls = await web_search(ats_search_query(posting.title, self.company_name))
+        except SearchDeferred as exc:
+            log.info("ats.web_search_deferred", company=self.company_name, error=str(exc))
+            self.search_deferred = True
+            return None
         except httpx.HTTPError as exc:
             log.info("ats.web_search_failed", company=self.company_name, error=str(exc))
             return None

@@ -12,6 +12,7 @@ from teky.domain.applications import ApplicationStatus
 from teky.domain.enums import ContactKind, EmailStatus
 from teky.domain.outreach import OutreachKind, OutreachStatus
 from teky.llm.base import LLM
+from teky.network.brave import BraveBudget
 from teky.network.email import MxCheck, dns_mx_check
 from teky.network.roles import Tier
 from teky.preferences import Preferences
@@ -101,6 +102,7 @@ async def suggest_outreach(
     settings: Settings,
     prefs: Preferences,
     mx_check: MxCheck = dns_mx_check,
+    budget: BraveBudget | None = None,
 ) -> list[uuid.UUID]:
     async with sessionmaker() as session:
         app = await session.get(Application, application_id)
@@ -116,6 +118,7 @@ async def suggest_outreach(
         settings=settings,
         school=candidate_school(settings, master),
         mx_check=mx_check,
+        budget=budget,
     )
     async with sessionmaker() as session:
         picks = [(c.id, kind) for c, kind in await pick_contacts(session, ranked)]

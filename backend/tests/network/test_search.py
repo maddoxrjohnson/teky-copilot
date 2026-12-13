@@ -1,13 +1,14 @@
 import httpx
 import respx
 
+from teky.network.brave import BRAVE_URL
 from teky.network.search import (
-    BRAVE_URL,
     from_web_search,
     parse_result,
     result_urls,
     search_queries,
 )
+from tests.fakes import a_budget
 
 
 def result(title: str, url: str, description: str = "") -> dict[str, str]:
@@ -86,7 +87,9 @@ async def test_search_never_opens_results(
             }
         },
     )
-    found = await from_web_search(http, "brave-key", "Acme", ['"Acme" recruiter'])
+    found = await from_web_search(
+        http, "brave-key", "Acme", ['"Acme" recruiter'], budget=a_budget()
+    )
     assert [c.full_name for c in found] == ["Marcus O'Neil"]
     assert route.calls.last.request.headers["x-subscription-token"] == "brave-key"
     assert {c.request.url.host for c in respx_mock.calls} == {"api.search.brave.com"}
@@ -98,7 +101,39 @@ async def test_a_failing_query_skips_to_the_next(
     respx_mock.get(BRAVE_URL).mock(
         side_effect=[httpx.Response(401), httpx.Response(200, json={"web": {"results": []}})]
     )
-    assert await from_web_search(http, "bad", "Acme", ["a", "b"]) == []
+    assert await from_web_search(http, "bad", "Acme", ["a", "b"], budget=a_budget()) == []
+
+
+async def test_contact_searches_stop_when_the_budget_is_spent(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = respx_mock.get(BRAVE_URL).respond(
+        200,
+        json={
+            "web": {
+                "results": [
+                    result("Marcus O'Neil - Recruiter - Acme | LinkedIn", "https://x.test/in/m")
+                ]
+            }
+        },
+    )
+
+    found = await from_web_search(
+        http, "brave-key", "Acme", ["a", "b", "c"], budget=a_budget(per_day=1)
+    )
+
+    assert [c.full_name for c in found] == ["Marcus O'Neil"]
+    assert route.call_count == 1
+
+
+async def test_contact_searches_stop_at_a_402(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    route = respx_mock.get(BRAVE_URL).respond(402)
+
+    assert await from_web_search(http, "k", "Acme", ["a", "b"], budget=a_budget()) == []
+
+    assert route.call_count == 1
 
 
 async def test_result_urls_are_only_listed(
@@ -115,7 +150,7 @@ async def test_result_urls_are_only_listed(
             }
         },
     )
-    urls = await result_urls(http, "brave-key", '"Engineer" "Zylo"')
+    urls = await result_urls(http, "brave-key", '"Engineer" "Zylo"', budget=a_budget())
     assert urls == ["https://job-boards.greenhouse.io/zylo/jobs/4471"]
     assert route.calls.last.request.headers["X-Subscription-Token"] == "brave-key"
     # Only the search API was asked; the results themselves were never opened.

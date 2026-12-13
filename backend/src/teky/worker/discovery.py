@@ -14,6 +14,7 @@ from teky.ingest import adzuna
 from teky.ingest.gmail import GmailAuthError
 from teky.ingest.service import open_gmail
 from teky.ingest.tokens import TokenStoreError
+from teky.network.brave import brave_budget
 from teky.preferences import PreferencesError, load_preferences
 from teky.resume.models import MasterResumeError, read_master
 from teky.services import board_polling, feed_ingest, watchlist
@@ -78,6 +79,7 @@ async def ingest_now(ctx: dict[str, Any]) -> dict[str, Any]:
                 ctx["http"],
                 llm=ctx["llm"],
                 queue=ctx["redis"],
+                budget=brave_budget(ctx["redis"], settings),
                 settings=settings,
                 prefs=prefs,
                 master=master,
@@ -130,7 +132,12 @@ async def search_boards(ctx: dict[str, Any]) -> dict[str, int]:
         # Stops early with a margin below the arq timeout, so what was found is still saved.
         deadline = monotonic() + SEARCH_TIMEOUT - 120
         return await watchlist.search_for_boards(
-            ctx["sessionmaker"], ctx["http"], settings, prefs, deadline=deadline
+            ctx["sessionmaker"],
+            ctx["http"],
+            settings,
+            prefs,
+            budget=brave_budget(ctx["redis"], settings),
+            deadline=deadline,
         )
 
 
@@ -195,6 +202,7 @@ async def rescore_job(ctx: dict[str, Any], job_id: str) -> dict[str, Any]:
         ctx["http"],
         llm=ctx["llm"],
         queue=ctx["redis"],
+        budget=brave_budget(ctx["redis"], settings),
         settings=settings,
         prefs=prefs,
         master=master,

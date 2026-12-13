@@ -21,7 +21,7 @@ from teky.worker import base as worker_base
 from teky.worker import discovery as discovery_jobs
 from teky.worker import main
 from tests.factories import make_job
-from tests.fakes import FakeQueue
+from tests.fakes import FakeArq
 from tests.gmail_fakes import FakeGmail
 from tests.resume.samples import small_master, write_master
 
@@ -139,7 +139,7 @@ async def test_a_disconnected_gmail_does_not_stop_pending_jobs_being_scored(
         "sessionmaker": committed,
         "http": http,
         "llm": llm,
-        "redis": FakeQueue(),
+        "redis": FakeArq(),
     }
 
     # Not capture_logs(): configure_logging caches the logger on first use, which hides it there.
@@ -196,7 +196,7 @@ async def test_alerts_skipped_when_off(
         "sessionmaker": committed,
         "http": http,
         "llm": FakeLLM({"FitScore": [FitScore(score=0.5, reasons=["fine"])]}),
-        "redis": FakeQueue(),
+        "redis": FakeArq(),
     }
 
     payload = await discovery_jobs.ingest_now(ctx)

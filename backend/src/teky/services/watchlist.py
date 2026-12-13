@@ -22,6 +22,7 @@ from teky.config import Settings
 from teky.db.models import Company
 from teky.domain.enums import AtsProvider
 from teky.domain.jobs import normalize_company_name
+from teky.network.brave import BraveBudget
 from teky.preferences import Preferences
 from teky.services.company_lists import LIST_SOURCE
 from teky.services.jobs import upsert_company
@@ -355,6 +356,7 @@ async def search_for_boards(
     settings: Settings,
     prefs: Preferences,
     *,
+    budget: BraveBudget | None,
     deadline: float,
 ) -> dict[str, int]:
     # A remote search shouldn't be narrowed to one city.
@@ -366,6 +368,7 @@ async def search_for_boards(
         settings,
         prefs.titles,
         limit=settings.board_search_queries_per_week,
+        budget=budget,
         location=location,
         known=known,
         deadline=deadline,

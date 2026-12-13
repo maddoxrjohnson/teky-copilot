@@ -4,7 +4,7 @@ import httpx
 import pytest
 import respx
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
@@ -12,10 +12,12 @@ from teky.config import Settings
 from teky.db.models import Company, Event, Job
 from teky.domain.enums import AtsProvider
 from teky.http import WorkdayPacer, create_http_client
-from teky.network.search import BRAVE_URL
-from teky.services.ats_linking import JOB_WITH_SOURCES, AtsLinker
+from teky.network.brave import BRAVE_URL
+from teky.services.ats_linking import JOB_WITH_SOURCES, AtsLinker, Lookup
+from teky.services.listings import ATS_SEARCH_DEFERRED
 from tests.ats.conftest import fixture, taleo_page
 from tests.conftest import no_sleep
+from tests.fakes import a_budget
 
 pytestmark = pytest.mark.db
 
@@ -359,7 +361,7 @@ async def test_web_searches_go_to_the_company_with_the_most_unlinked_jobs_first(
     keyed = settings.model_copy(
         update={"brave_api_key": SecretStr("brave"), "ats_web_searches_per_run": 1}
     )
-    linker = AtsLinker(committed, http=http, settings=keyed)
+    linker = AtsLinker(committed, http=http, settings=keyed, budget=a_budget())
     small_job = (await loaded(committed, "Small Co"))[0]
     busy_job = (await loaded(committed, "Busy Co"))[0]
 
@@ -386,7 +388,7 @@ async def test_jobs_the_prefilter_ruled_out_do_not_count_toward_the_search_order
     keyed = settings.model_copy(
         update={"brave_api_key": SecretStr("brave"), "ats_web_searches_per_run": 1}
     )
-    linker = AtsLinker(committed, http=http, settings=keyed)
+    linker = AtsLinker(committed, http=http, settings=keyed, budget=a_budget())
     busy_id = (await loaded(committed, "Busy Co"))[0].company_id
     small_id = (await loaded(committed, "Small Co"))[0].company_id
 
@@ -453,7 +455,7 @@ async def test_a_search_kept_for_others_goes_to_the_next_company_once_they_have_
     keyed = settings.model_copy(
         update={"brave_api_key": SecretStr("brave"), "ats_web_searches_per_run": 2}
     )
-    linker = AtsLinker(committed, http=http, settings=keyed)
+    linker = AtsLinker(committed, http=http, settings=keyed, budget=a_budget())
     jobs = [(await loaded(committed, name))[0] for name in ("Acme", "Busy Co", "Small Co")]
 
     await linker.plan_searches({j.company_id for j in jobs}, datetime.now(UTC))
@@ -488,7 +490,10 @@ async def test_a_busy_company_is_rechecked_after_two_days_while_it_keeps_posting
     # Without a key there's no search to recheck for.
     key = SecretStr("brave") if keyed else None
     linker = AtsLinker(
-        committed, http=http, settings=settings.model_copy(update={"brave_api_key": key})
+        committed,
+        http=http,
+        settings=settings.model_copy(update={"brave_api_key": key}),
+        budget=a_budget(),
     )
     job = (await loaded(committed, "Acme Co"))[0]
 
@@ -535,6 +540,237 @@ async def test_discovery_deferred_by_workday_rate_limit_leaves_the_company_unche
     assert again.checked_at is None
     assert again.rate_limited
     assert len(respx_mock.calls) == sent
+
+
+@pytest.mark.parametrize("status", [None, 402, 503])
+async def test_a_deferred_web_search_leaves_the_company_unchecked(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+    status: int | None,
+) -> None:
+    # Nothing else finds a board, so the web search is the last step; it is refused by an
+    # empty budget (None) or fails.
+    brave = respx_mock.get(BRAVE_URL).respond(status or 200, json={"web": {"results": []}})
+    respx_mock.get(url__regex=r"/robots\.txt$").respond(404)
+    respx_mock.route().respond(404)
+    job = await initech_job(committed)
+    keyed = settings.model_copy(update={"brave_api_key": SecretStr("brave")})
+    budget = a_budget(per_day=1)
+    if status is None:
+        await budget.take("day")
+    linker = AtsLinker(committed, http=http, settings=keyed, budget=budget)
+
+    lookup = await linker.lookup(job)
+
+    assert lookup.checked_at is None
+    assert lookup.rate_limited
+    assert brave.called is (status is not None)
+    async with committed() as session, session.begin():
+        stored = await session.get_one(Job, job.id, options=JOB_WITH_SOURCES)
+        await linker.link(session, stored, lookup)
+    assert (await loaded(committed, "Initech"))[0].company.ats_checked_at is None
+
+
+async def test_a_retry_sends_nothing_while_the_days_searches_are_spent(
+    committed: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    brave = respx_mock.get(BRAVE_URL).respond(200, json={"web": {"results": []}})
+    respx_mock.get(url__regex=r"/robots\.txt$").respond(404)
+    respx_mock.route().respond(404)
+    job = await initech_job(committed)
+    keyed = settings.model_copy(
+        update={
+            "brave_api_key": SecretStr("brave"),
+            "http_requests_per_second": 1000.0,
+            "http_burst": 100,
+        }
+    )
+    budget = a_budget(per_day=1)
+    await budget.take("day")
+    pacer = WorkdayPacer(0, clock=lambda: 1_000_000.0)
+    async with create_http_client(keyed, pacer=pacer, sleep=no_sleep) as client:
+        linker = AtsLinker(committed, http=client, settings=keyed, budget=budget)
+        await linker.plan_searches({job.company_id}, datetime.now(UTC))
+        first = await linker.lookup(job)
+        assert first.rate_limited
+        assert first.checked_at is None
+
+        # Each later run's retry waits for a day with a search left, sending nothing meanwhile.
+        sent = len(respx_mock.calls)
+        for _ in range(2):
+            later = AtsLinker(committed, http=client, settings=keyed, budget=budget)
+            await later.plan_searches(set(), datetime.now(UTC))
+            retried = await later.lookup(job, retry=True)
+            assert retried.skipped
+            assert retried.checked_at is None
+        assert len(respx_mock.calls) == sent
+    assert not brave.called
+
+
+async def lookup_and_link(
+    committed: async_sessionmaker[AsyncSession], linker: AtsLinker, job: Job
+) -> Lookup:
+    lookup = await linker.lookup(job)
+    async with committed() as session, session.begin():
+        stored = await session.get_one(Job, job.id, options=JOB_WITH_SOURCES)
+        await linker.link(session, stored, lookup)
+    return lookup
+
+
+async def test_a_company_deferred_before_is_not_probed_again_while_the_days_searches_are_spent(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    brave = respx_mock.get(BRAVE_URL).respond(200, json={"web": {"results": []}})
+    respx_mock.get(url__regex=r"/robots\.txt$").respond(404)
+    respx_mock.route().respond(404)
+    job = await initech_job(committed)
+    keyed = settings.model_copy(update={"brave_api_key": SecretStr("brave")})
+    budget = a_budget(per_day=1)
+    await budget.take("day")
+
+    # The first run has probes to send; the deferral is what it leaves behind.
+    first = AtsLinker(committed, http=http, settings=keyed, budget=budget)
+    await first.plan_searches({job.company_id}, datetime.now(UTC))
+    assert (await lookup_and_link(committed, first, job)).rate_limited
+    assert len(respx_mock.calls) > 0
+
+    sent = len(respx_mock.calls)
+    for _ in range(2):
+        later = AtsLinker(committed, http=http, settings=keyed, budget=budget)
+        await later.plan_searches({job.company_id}, datetime.now(UTC))
+        again = await lookup_and_link(committed, later, (await loaded(committed, "Initech"))[0])
+        assert again.rate_limited
+        assert again.checked_at is None
+        assert later.requests == 0
+    assert len(respx_mock.calls) == sent
+    assert not brave.called
+    async with committed() as session:
+        deferrals = await session.scalar(
+            select(func.count()).select_from(Event).where(Event.kind == ATS_SEARCH_DEFERRED)
+        )
+    assert deferrals == 1
+
+
+async def test_a_company_deferred_before_is_discovered_once_the_day_has_searches_again(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    brave = respx_mock.get(BRAVE_URL).respond(200, json={"web": {"results": []}})
+    respx_mock.get(url__regex=r"/robots\.txt$").respond(404)
+    respx_mock.route().respond(404)
+    job = await initech_job(committed)
+    keyed = settings.model_copy(update={"brave_api_key": SecretStr("brave")})
+    spent = a_budget(per_day=1)
+    await spent.take("day")
+    first = AtsLinker(committed, http=http, settings=keyed, budget=spent)
+    await first.plan_searches({job.company_id}, datetime.now(UTC))
+    assert (await lookup_and_link(committed, first, job)).rate_limited
+
+    sent = len(respx_mock.calls)
+    later = AtsLinker(committed, http=http, settings=keyed, budget=a_budget(per_day=5))
+    await later.plan_searches({job.company_id}, datetime.now(UTC))
+    again = await lookup_and_link(committed, later, (await loaded(committed, "Initech"))[0])
+
+    assert again.checked_at is not None
+    assert not again.rate_limited
+    assert brave.called
+    assert len(respx_mock.calls) > sent
+
+
+async def test_a_company_deferred_only_by_a_workday_refusal_is_probed_again_on_a_spent_day(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    respx_mock.get(BRAVE_URL).respond(200, json={"web": {"results": []}})
+    respx_mock.get(url__regex=r"/robots\.txt$").respond(404)
+    respx_mock.get("https://www.initech.com/careers").respond(200, html=WORKDAY_LINK)
+    respx_mock.post(WORKDAY_SEARCH).respond(429)
+    respx_mock.route().respond(404)
+    job = await initech_job(committed)
+    keyed = settings.model_copy(update={"brave_api_key": SecretStr("brave")})
+    budget = a_budget(per_day=1)
+    await budget.take("day")
+    first = AtsLinker(committed, http=http, settings=keyed, budget=budget)
+    await first.plan_searches({job.company_id}, datetime.now(UTC))
+    assert (await lookup_and_link(committed, first, job)).rate_limited
+
+    # The board may read fine next time, so the spent searches are no reason to skip it.
+    sent = len(respx_mock.calls)
+    later = AtsLinker(committed, http=http, settings=keyed, budget=budget)
+    await later.plan_searches({job.company_id}, datetime.now(UTC))
+    await lookup_and_link(committed, later, (await loaded(committed, "Initech"))[0])
+
+    assert len(respx_mock.calls) > sent
+
+
+async def test_a_day_with_no_share_of_searches_records_the_company_without_one(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    # Like no key: deferring would wait for a search that never comes.
+    brave = respx_mock.get(BRAVE_URL).respond(200, json={"web": {"results": []}})
+    respx_mock.get(url__regex=r"/robots\.txt$").respond(404)
+    respx_mock.route().respond(404)
+    job = await initech_job(committed)
+    keyed = settings.model_copy(update={"brave_api_key": SecretStr("brave")})
+    linker = AtsLinker(committed, http=http, settings=keyed, budget=a_budget(per_day=0))
+    await linker.plan_searches({job.company_id}, datetime.now(UTC))
+
+    lookup = await linker.lookup(job)
+
+    assert lookup.checked_at is not None
+    assert not lookup.rate_limited
+    assert not brave.called
+
+
+async def test_no_budget_sends_no_web_search(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    brave = respx_mock.get(BRAVE_URL).respond(200, json={"web": {"results": []}})
+    respx_mock.get(url__regex=r"/robots\.txt$").respond(404)
+    respx_mock.route().respond(404)
+    job = await initech_job(committed)
+    keyed = settings.model_copy(update={"brave_api_key": SecretStr("brave")})
+
+    await AtsLinker(committed, http=http, settings=keyed).lookup(job)
+
+    assert not brave.called
+
+
+async def test_plan_searches_keeps_only_what_is_left_of_the_days_budget(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    settings: Settings,
+    respx_mock: respx.MockRouter,
+) -> None:
+    respx_mock.route().respond(404)
+    async with committed() as session, session.begin():
+        session.add_all([*unlinked_jobs("Busy Co", 3), *unlinked_jobs("Small Co", 1)])
+    keyed = settings.model_copy(
+        update={"brave_api_key": SecretStr("brave"), "ats_web_searches_per_run": 10}
+    )
+    linker = AtsLinker(committed, http=http, settings=keyed, budget=a_budget(per_day=1))
+    ids = {n: (await loaded(committed, n))[0].company_id for n in ("Busy Co", "Small Co")}
+
+    await linker.plan_searches(set(ids.values()), datetime.now(UTC))
+
+    assert linker.search_first == [ids["Busy Co"]]
 
 
 async def test_a_rate_limit_retry_rediscovers_a_company_without_a_board(

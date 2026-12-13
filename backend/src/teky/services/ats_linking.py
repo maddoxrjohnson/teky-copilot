@@ -25,13 +25,14 @@ from teky.ats import (
 )
 from teky.ats.clients import CLIENTS, SEARCHED, UNSUPPORTED, Visits
 from teky.config import Settings, secret_value
-from teky.db.models import Application, Company, Job, JobSourceRecord
+from teky.db.models import Application, Company, Event, Job, JobSourceRecord
 from teky.domain.enums import AtsProvider, DescriptionSource, EntityType, JobSource
 from teky.domain.jobs import JobPosting, alias_of, company_match_key
 from teky.http import RefusedHost, is_workday_rate_limit, pacer_of
+from teky.network.brave import BraveBudget, SearchDeferred
 from teky.network.search import result_urls
 from teky.services.events import record_event
-from teky.services.listings import LINK_WINDOW, carry_request
+from teky.services.listings import ATS_SEARCH_DEFERRED, LINK_WINDOW, carry_request
 
 log = structlog.get_logger()
 
@@ -48,8 +49,11 @@ class Lookup:
     # Set once a board was searched; match is the listing it resolved to, if any.
     payload: dict[str, Any] | None = None
     match: AtsJob | None = None
-    # The board search hit a Workday rate limit, so nothing is known about the job yet.
+    # The board search hit a Workday rate limit, or its web search was held back or failed, so
+    # nothing is known about the job yet.
     rate_limited: bool = False
+    # The deferral was the web search alone, which link() leaves a mark of for later runs.
+    search_deferred: bool = False
     # A retry that was not made yet: already retried this run, or the pacer is cooling down.
     skipped: bool = False
 
@@ -65,6 +69,10 @@ class Linked(StrEnum):
 type BoardKey = tuple[AtsProvider, str, str | None]
 
 
+async def _refused_search(query: str) -> list[str]:
+    raise SearchDeferred(query)
+
+
 class AtsLinker:
     # One per ingestion run, so the board caches and the web search budget last that run.
     def __init__(
@@ -73,10 +81,13 @@ class AtsLinker:
         *,
         http: httpx.AsyncClient,
         settings: Settings,
+        budget: BraveBudget | None = None,
     ) -> None:
         self.sessionmaker = sessionmaker
         self.http = http
         self.settings = settings
+        # No budget means no web search is sent.
+        self.budget = budget
         self.boards: dict[BoardKey, list[AtsJob]] = {}
         # Kept apart from the boards, which discovery reads: there a failure would look like
         # an empty board.
@@ -97,7 +108,11 @@ class AtsLinker:
         self.discovered: dict[uuid.UUID, Found | None] = {}
         # Those among them whose discovery hit a Workday rate limit, so their misses mean nothing.
         self.deferred: set[uuid.UUID] = set()
+        # Per company, whether an earlier run's discovery was deferred by the web search.
+        self._search_deferrals: dict[uuid.UUID, bool] = {}
         self.web_searches_left = settings.ats_web_searches_per_run
+        # Set by plan_searches when the day's budget, not the per-run cap, is the tighter limit.
+        self.day_bound = False
         # Set by plan_searches: the companies whose lookups the web searches are kept for, busiest
         # first, and those of them that are only due because they keep posting. busiest is the
         # full ranking before that cut, for the practice run's turn order.
@@ -113,11 +128,19 @@ class AtsLinker:
         rather than for whichever lookup reaches the last discovery step first. The full ranking
         is kept too, whatever the search limit."""
         limit = self.settings.ats_web_searches_per_run
+        left_today = await self.budget.remaining() if self.budget is not None else 0
+        self.day_bound = left_today < limit
+        limit = min(limit, left_today)
+        self.web_searches_left = limit
         self.search_first, self.busiest, self.recheck_early = [], [], set()
         if not company_ids:
             return
         # Without a key an early recheck would only repeat the probes that found nothing.
-        keyed = secret_value(self.settings.brave_api_key) is not None
+        keyed = (
+            secret_value(self.settings.brave_api_key) is not None
+            and self.budget is not None
+            and self.budget.per_day > 0
+        )
         busy = timedelta(days=self.settings.ats_busy_recheck_after_days)
         async with self.sessionmaker() as session:
             rows = (
@@ -165,8 +188,12 @@ class AtsLinker:
 
     def _web_search(self, company_id: uuid.UUID) -> WebSearch | None:
         key = secret_value(self.settings.brave_api_key)
-        if key is None or self.web_searches_left <= 0:
+        # A copy with no daily share is like one with no key: a deferral would wait forever.
+        if key is None or self.budget is None or self.budget.per_day <= 0:
             return None
+        if self.web_searches_left <= 0:
+            # Out of the day's budget, the company's discovery is deferred rather than recorded.
+            return _refused_search if self.day_bound else None
         # Searches planned for companies not yet looked up are held back from the others, and
         # fall through once those companies have had their turn.
         if company_id not in self.search_first:
@@ -176,7 +203,7 @@ class AtsLinker:
 
         async def search(query: str) -> list[str]:
             self.web_searches_left -= 1
-            return await result_urls(self.http, key, query)
+            return await result_urls(self.http, key, query, budget=self.budget)
 
         return search
 
@@ -306,6 +333,19 @@ class AtsLinker:
             if retry and not await self._pacer_accepting():
                 lookup.skipped = True
                 return False
+            web_search = self._web_search(company.id)
+            # Its search would be refused again, so the probes before it would be sent for
+            # nothing on every run: a retry waits for a run with a search to spare, and so
+            # does a company whose discovery an earlier run already deferred.
+            if web_search is _refused_search and (
+                retry or await self._search_deferred_before(company)
+            ):
+                self.deferred.add(company.id)
+                if retry:
+                    lookup.skipped = True
+                else:
+                    lookup.rate_limited = True
+                return False
             try:
                 self.discovered[company.id] = await discover_ats(
                     self.http,
@@ -316,11 +356,12 @@ class AtsLinker:
                     postings=await self._postings(job),
                     threshold=self.settings.ats_match_threshold,
                     fetched=self.boards,
-                    web_search=self._web_search(company.id),
+                    web_search=web_search,
                     visits=self.visits,
                 )
-            except DiscoveryDeferred:
+            except DiscoveryDeferred as exc:
                 self.discovered[company.id] = None
+                lookup.search_deferred = exc.search
                 self.deferred.add(company.id)
                 # Discovery sent requests, which the practice cap counts.
                 self.requests += 1
@@ -329,6 +370,21 @@ class AtsLinker:
         lookup.checked_at = now
         lookup.found = self.discovered[company.id]
         return True
+
+    async def _search_deferred_before(self, company: Company) -> bool:
+        if company.id not in self._search_deferrals:
+            marks = [
+                Event.entity_type == EntityType.COMPANY,
+                Event.entity_id == company.id,
+                Event.kind == ATS_SEARCH_DEFERRED,
+            ]
+            # A discovery recorded since then settled the question.
+            if company.ats_checked_at is not None:
+                marks.append(Event.created_at > company.ats_checked_at)
+            query = select(exists().where(*marks))
+            async with self.sessionmaker() as session:
+                self._search_deferrals[company.id] = bool(await session.scalar(query))
+        return self._search_deferrals[company.id]
 
     async def _retryable(self, found: Found | None) -> bool:
         if found is None or found in self.retried_boards:
@@ -380,6 +436,8 @@ class AtsLinker:
         self, session: AsyncSession, job: Job, lookup: Lookup
     ) -> tuple[Linked, AtsJob | None]:
         unclaimed = job.company.watch_source is None
+        if lookup.search_deferred:
+            record_event(session, EntityType.COMPANY, job.company_id, ATS_SEARCH_DEFERRED)
         if lookup.checked_at is not None:
             record_discovery(job.company, lookup.found, lookup.checked_at)
         # A board found through an aggregator's job is watched under that name, unless someone

@@ -23,8 +23,10 @@ from teky.config import Settings
 from teky.db.models import Company
 from teky.domain.enums import AtsProvider, JobSource, Workplace
 from teky.domain.jobs import JobPosting
+from teky.network.brave import BRAVE_URL, SearchDeferred, web_results
 from teky.services.jobs import upsert_company
 from tests.ats.conftest import fixture, icims_page, oracle_page, sf_page, taleo_page
+from tests.fakes import a_budget
 
 GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards"
 LEVER = "https://api.lever.co/v0/postings"
@@ -1233,6 +1235,45 @@ async def test_a_web_search_finds_a_board_no_guess_leads_to(
     }
     [query] = queries
     assert query.startswith('"Junior Software Engineer" "Kareer Basycs" (site:greenhouse.io OR')
+
+
+@pytest.mark.parametrize("failure", ["refused", 402, 429, 503])
+async def test_a_refused_or_failed_web_search_defers_discovery(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, failure: str | int
+) -> None:
+    robots_allow_all(respx_mock)
+    brave = respx_mock.get(BRAVE_URL).respond(failure if isinstance(failure, int) else 200)
+    everything_else_misses(respx_mock)
+    budget = a_budget(per_day=0 if failure == "refused" else 5)
+
+    async def search(query: str) -> list[str]:
+        return [r["url"] for r in await web_results(http, "key", query, budget=budget)]
+
+    alert = posting("Junior Software Engineer", company="Kareer Basycs")
+    # No board was found and the search never answered: that is no proof of there being none.
+    with pytest.raises(DiscoveryDeferred):
+        await discover_ats(http, "Kareer Basycs", postings=[alert], web_search=search)
+
+    assert brave.called is (failure != "refused")
+
+
+async def test_a_deferred_web_search_still_returns_a_board_found_without_a_posting(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter
+) -> None:
+    robots_allow_all(respx_mock)
+    respx_mock.get(f"{GREENHOUSE}/zylo").respond(200, json={"name": "Zylo Inc"})
+    respx_mock.get(f"{GREENHOUSE}/zylo/jobs").respond(
+        200, json=greenhouse_jobs(("Staff Engineer", "Richmond, VA"))
+    )
+    everything_else_misses(respx_mock)
+
+    async def search(query: str) -> list[str]:
+        raise SearchDeferred(query)
+
+    alert = posting("Junior Software Engineer", company="Zylo")
+    found = await discover_ats(http, "Zylo", postings=[alert], web_search=search)
+
+    assert found == (AtsProvider.GREENHOUSE, "zylo")
 
 
 async def test_a_searched_board_that_doesnt_list_the_job_is_ignored(

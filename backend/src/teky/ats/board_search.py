@@ -9,6 +9,7 @@ from teky.ats.clients import CLIENTS
 from teky.ats.discovery import Found, detect_embedded_ats, probe_found
 from teky.config import Settings, secret_value
 from teky.http import is_blocked_host
+from teky.network.brave import BraveBudget, SearchDeferred
 from teky.network.search import result_urls
 
 log = structlog.get_logger()
@@ -60,6 +61,7 @@ async def find_boards(
     titles: Sequence[str],
     *,
     limit: int,
+    budget: BraveBudget | None,
     location: str | None = None,
     known: Collection[Found] = (),
     deadline: float | None = None,
@@ -68,7 +70,8 @@ async def find_boards(
     """Boards hiring for these titles, each confirmed to exist. Boards in `known` aren't probed.
 
     Past `deadline` (a monotonic time) no new query or probe starts, and what was found is returned.
-    `turn` picks which of the queries past `limit` are run this time.
+    `turn` picks which of the queries past `limit` are run this time. The week's search budget
+    can stop the queries sooner.
     """
     key = secret_value(settings.brave_api_key)
     if key is None:
@@ -83,7 +86,10 @@ async def find_boards(
             log.info("board_search.deadline", boards=len(boards))
             break
         try:
-            urls = await result_urls(http, key, query)
+            urls = await result_urls(http, key, query, budget=budget, kind="week")
+        except SearchDeferred as exc:
+            log.info("board_search.budget_spent", boards=len(boards), error=str(exc))
+            break
         except (httpx.HTTPError, ValueError) as exc:
             log.info("board_search.query_failed", query=query, error=str(exc))
             continue

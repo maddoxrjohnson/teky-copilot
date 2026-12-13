@@ -34,6 +34,7 @@ from teky.http import create_http_client
 from teky.ingest.gmail import GmailAuthError, run_consent_flow, save_credentials
 from teky.ingest.tokens import TokenCipher, TokenStoreError, rotate_tokens
 from teky.llm.factory import create_llm
+from teky.network.brave import brave_budget
 from teky.preferences import PreferencesError, load_preferences
 from teky.resume.importer import original_pdf
 from teky.resume.models import load_master
@@ -847,6 +848,7 @@ async def _practice_ingest(settings: Settings) -> None:
         prefs = load_preferences(settings.preferences_path)
     except PreferencesError as exc:
         sys.exit(f"teky: {exc}")
+    redis = await create_pool(RedisSettings.from_dsn(str(settings.redis_url)))
     engine = create_engine(str(settings.database_url))
     try:
         async with create_http_client(settings) as http:
@@ -857,8 +859,10 @@ async def _practice_ingest(settings: Settings) -> None:
                 settings,
                 prefs,
                 now=datetime.now(UTC),
+                budget=brave_budget(redis, settings),
             )
     finally:
+        await redis.aclose()
         await engine.dispose()
     for feed in got.feeds:
         error = f"  error: {feed.error}" if feed.error else ""

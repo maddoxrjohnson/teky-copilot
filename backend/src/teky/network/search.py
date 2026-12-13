@@ -6,12 +6,12 @@ import structlog
 
 from teky.domain.jobs import normalize_company_name, normalize_text
 from teky.ingest.parsers.common import clean
+from teky.network.brave import BraveBudget, Kind, SearchDeferred, web_results
 from teky.network.candidates import ContactCandidate, Source, looks_like_name
 from teky.network.links import linkedin_profile_url
 
 log = structlog.get_logger()
 
-BRAVE_URL = "https://api.search.brave.com/res/v1/web/search"
 _SITE_SUFFIX = re.compile(
     r"\s*[|·]\s*(?:LinkedIn|The Org|Crunchbase|RocketReach|ZoomInfo).*$", re.I
 )
@@ -71,15 +71,18 @@ def parse_result(
     )
 
 
-async def result_urls(http: httpx.AsyncClient, api_key: str, query: str) -> list[str]:
-    """The result URLs for a query. Recorded only: none of them is fetched here."""
-    response = await http.get(
-        BRAVE_URL,
-        params={"q": query, "count": 10},
-        headers={"Accept": "application/json", "X-Subscription-Token": api_key},
-    )
-    response.raise_for_status()
-    return [r["url"] for r in response.json().get("web", {}).get("results", []) if r.get("url")]
+async def result_urls(
+    http: httpx.AsyncClient,
+    api_key: str,
+    query: str,
+    *,
+    budget: BraveBudget | None,
+    kind: Kind = "day",
+) -> list[str]:
+    """The result URLs for a query. Recorded only: none of them is fetched here. Raises
+    SearchDeferred when the search was not made or could not be answered for now."""
+    results = await web_results(http, api_key, query, budget=budget, kind=kind)
+    return [r["url"] for r in results if r.get("url")]
 
 
 async def from_web_search(
@@ -88,18 +91,16 @@ async def from_web_search(
     company_name: str,
     queries: list[str],
     *,
+    budget: BraveBudget | None,
     school: str | None = None,
 ) -> list[ContactCandidate]:
     found: list[ContactCandidate] = []
     for query in queries:
         try:
-            response = await http.get(
-                BRAVE_URL,
-                params={"q": query, "count": 10},
-                headers={"Accept": "application/json", "X-Subscription-Token": api_key},
-            )
-            response.raise_for_status()
-            results = response.json().get("web", {}).get("results", [])
+            results = await web_results(http, api_key, query, budget=budget)
+        except SearchDeferred as exc:
+            log.info("contacts.search_deferred", query=query, error=str(exc))
+            break
         except (httpx.HTTPError, ValueError) as exc:
             log.info("contacts.search_failed", query=query, error=str(exc))
             continue

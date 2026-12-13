@@ -7,7 +7,8 @@ from teky.ats.base import Board
 from teky.ats.board_search import BOARD_DOMAINS, board_queries, find_boards
 from teky.config import Settings
 from teky.domain.enums import AtsProvider
-from teky.network.search import BRAVE_URL
+from teky.network.brave import BRAVE_URL
+from tests.fakes import a_budget
 
 GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards"
 LEVER = "https://api.lever.co/v0/postings"
@@ -78,7 +79,7 @@ async def test_find_boards_searches_the_turn_it_is_given(
     brave = respx_mock.get(BRAVE_URL).respond(200, json=brave_results())
     titles = ["Analyst", "Engineer"]
 
-    await find_boards(http, with_key(settings), titles, limit=3, turn=1)
+    await find_boards(http, with_key(settings), titles, limit=3, turn=1, budget=a_budget())
 
     asked = [call.request.url.params["q"] for call in brave.calls]
     assert asked == board_queries(titles)[3:6]
@@ -98,7 +99,7 @@ async def test_find_boards_parses_result_urls(
     respx_mock.get(f"{GREENHOUSE}/acmerobotics").respond(200, json={"name": "Acme Robotics"})
     respx_mock.get(f"{LEVER}/initech").respond(200, json=[])
 
-    boards = await find_boards(http, with_key(settings), ["Analyst"], limit=2)
+    boards = await find_boards(http, with_key(settings), ["Analyst"], limit=2, budget=a_budget())
 
     assert boards == [
         Board(AtsProvider.GREENHOUSE, "acmerobotics", "Acme Robotics"),
@@ -131,7 +132,9 @@ async def test_an_oracle_site_found_by_its_name_is_the_board_under_its_number(
     by_number = respx_mock.get(f"{POD_SITES}/CX_1").respond(200, html=NAMED_SITE)
     board = Board(AtsProvider.ORACLE, "abcd.fa.us2.oraclecloud.com|CX_1", "Acme Robotics")
 
-    assert await find_boards(http, with_key(settings), ["Analyst"], limit=1) == [board]
+    assert await find_boards(http, with_key(settings), ["Analyst"], limit=1, budget=a_budget()) == [
+        board
+    ]
     assert (len(by_name.calls), len(by_number.calls)) == (1, 0)
 
     # The number's address failing once doesn't hide the board its name then finds.
@@ -139,12 +142,19 @@ async def test_an_oracle_site_found_by_its_name_is_the_board_under_its_number(
         200, json=brave_results(f"{POD_SITES}/CX_1/job/40", f"{POD_SITES}/careers")
     )
     by_number.respond(503)
-    assert await find_boards(http, with_key(settings), ["Analyst"], limit=1) == [board]
+    assert await find_boards(http, with_key(settings), ["Analyst"], limit=1, budget=a_budget()) == [
+        board
+    ]
     by_number.respond(200, html=NAMED_SITE)
 
     # A board already on file under its number isn't handed back under its name.
     known = [(AtsProvider.ORACLE, board.slug)]
-    assert await find_boards(http, with_key(settings), ["Analyst"], limit=1, known=known) == []
+    assert (
+        await find_boards(
+            http, with_key(settings), ["Analyst"], limit=1, known=known, budget=a_budget()
+        )
+        == []
+    )
 
 
 async def test_known_and_missing_boards_are_left_out(
@@ -165,6 +175,7 @@ async def test_known_and_missing_boards_are_left_out(
         ["Analyst"],
         limit=1,
         known=[(AtsProvider.GREENHOUSE, "acmerobotics")],
+        budget=a_budget(),
     )
 
     assert boards == []
@@ -176,9 +187,30 @@ async def test_quota_respected(
 ) -> None:
     brave = respx_mock.get(BRAVE_URL).respond(200, json=brave_results())
 
-    await find_boards(http, with_key(settings), ["Analyst", "Engineer"], limit=4)
+    await find_boards(http, with_key(settings), ["Analyst", "Engineer"], limit=4, budget=a_budget())
 
     assert brave.call_count == 4
+
+
+async def test_find_boards_stops_when_the_budget_is_spent(
+    http: httpx.AsyncClient, respx_mock: respx.MockRouter, settings: Settings
+) -> None:
+    brave = respx_mock.get(BRAVE_URL).respond(
+        200, json=brave_results("https://jobs.lever.co/initech")
+    )
+    respx_mock.get(f"{LEVER}/initech").respond(200, json=[])
+
+    boards = await find_boards(
+        http,
+        with_key(settings),
+        ["Analyst", "Engineer"],
+        limit=6,
+        budget=a_budget(per_week=2),
+    )
+
+    # The two searches the week allowed were made, and what they found is kept.
+    assert brave.call_count == 2
+    assert boards == [Board(AtsProvider.LEVER, "initech")]
 
 
 async def test_failed_query_is_skipped(
@@ -193,7 +225,7 @@ async def test_failed_query_is_skipped(
     )
     respx_mock.get(f"{LEVER}/initech").respond(200, json=[])
 
-    boards = await find_boards(http, with_key(settings), ["Analyst"], limit=3)
+    boards = await find_boards(http, with_key(settings), ["Analyst"], limit=3, budget=a_budget())
 
     assert boards == [Board(AtsProvider.LEVER, "initech")]
 
@@ -203,7 +235,7 @@ async def test_no_key_is_a_noop(
 ) -> None:
     no_key = settings.model_copy(update={"brave_api_key": None})
 
-    assert await find_boards(http, no_key, ["Analyst"], limit=10) == []
+    assert await find_boards(http, no_key, ["Analyst"], limit=10, budget=a_budget()) == []
     assert not respx_mock.calls
 
 
@@ -225,7 +257,9 @@ async def test_deadline_keeps_what_was_found_and_stops_searching(
 
     respx_mock.get(f"{LEVER}/initech").mock(side_effect=probe)
 
-    boards = await find_boards(http, with_key(settings), ["Analyst"], limit=4, deadline=50.0)
+    boards = await find_boards(
+        http, with_key(settings), ["Analyst"], limit=4, deadline=50.0, budget=a_budget()
+    )
 
     assert boards == [Board(AtsProvider.LEVER, "initech")]
     assert brave.call_count == 1

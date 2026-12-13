@@ -39,7 +39,7 @@ from teky.http import PoliteTransport, WorkdayPacer, create_http_client, is_bloc
 from teky.ingest.fallback import ExtractedJob, ExtractedJobs
 from teky.llm.base import LLMError
 from teky.llm.fake import FakeLLM, LLMCall
-from teky.network.search import BRAVE_URL
+from teky.network.brave import BRAVE_URL
 from teky.preferences import DailyCaps, Discovery, ExcludedKeywords, Preferences
 from teky.resume.models import MasterResume, load_master
 from teky.services.ats_linking import AtsLinker
@@ -60,7 +60,7 @@ from teky.services.ratings import save_rating
 from teky.services.scoring import FitScore
 from teky.services.workflow import create_application, transition_application
 from tests.factories import make_application, make_job, posting
-from tests.fakes import FakeQueue
+from tests.fakes import FakeQueue, a_budget
 from tests.ingest.samples import FakeMailbox, load_email, mail
 from tests.resume.canned import MASTER
 
@@ -189,6 +189,7 @@ async def run(
         settings=settings,
         prefs=prefs,
         master=master,
+        budget=a_budget(),
     )
 
 

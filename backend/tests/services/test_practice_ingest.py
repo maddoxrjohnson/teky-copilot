@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -15,10 +16,12 @@ from teky.db.models import Application, Company, Job
 from teky.domain.enums import AtsProvider
 from teky.http import WorkdayPacer, create_http_client
 from teky.llm.fake import FakeLLM
+from teky.network.brave import BRAVE_URL
 from teky.services import practice_ingest
 from teky.services.company_lists import ListedFirm
 from teky.services.practice import QUINN_POOL
 from tests.conftest import no_sleep
+from tests.fakes import a_budget
 from tests.ingest.test_adzuna import (
     ACME_LISTING,
     API,
@@ -442,6 +445,40 @@ async def test_a_job_at_a_known_board_is_looked_up_before_one_needing_discovery(
     assert (got.candidates, got.linked, got.skipped) == (2, 0, 1)
 
 
+async def test_a_second_run_on_a_spent_search_budget_sends_no_probes_for_a_company_deferred_before(
+    committed: async_sessionmaker[AsyncSession],
+    http: httpx.AsyncClient,
+    respx_mock: respx.MockRouter,
+    settings: Settings,
+) -> None:
+    brave = respx_mock.get(BRAVE_URL).respond(200, json={"web": {"results": []}})
+    respx_mock.get(url__regex=r"/robots\.txt$").respond(404)
+    respx_mock.route().respond(404)
+    async with committed() as session, session.begin():
+        session.add(unfillable_job(Company(name="Initech", normalized_name="initech"), "Planner"))
+    keyed = with_key(settings).model_copy(
+        update={"practice_link_lookups_per_run": 1, "brave_api_key": SecretStr("brave")}
+    )
+    budget = a_budget(per_day=1)
+    await budget.take("day")
+    now = datetime.now(UTC)
+
+    # The first run sends the free probes, which is what the later ones must not repeat.
+    await practice_ingest._link(committed, http, keyed, now=now, budget=budget)
+    assert len(respx_mock.calls) > 0
+    sent = len(respx_mock.calls)
+
+    for _ in range(2):
+        got = await practice_ingest._link(committed, http, keyed, now=now, budget=budget)
+        assert got == (1, 0, 1)
+    assert len(respx_mock.calls) == sent
+    assert not brave.called
+    async with committed() as session:
+        company = await session.scalar(select(Company))
+    assert company is not None
+    assert company.ats_checked_at is None
+
+
 async def test_jobs_at_the_busiest_unlinked_company_take_lookup_turns_first(
     committed: async_sessionmaker[AsyncSession],
     http: httpx.AsyncClient,
@@ -491,7 +528,7 @@ async def test_jobs_at_busy_companies_past_the_web_search_budget_take_turns_firs
     )
 
     got = await practice_ingest.ingest(
-        committed, http, FakeLLM(), capped, PREFS, now=datetime.now(UTC)
+        committed, http, FakeLLM(), capped, PREFS, now=datetime.now(UTC), budget=a_budget()
     )
 
     async with committed() as session:

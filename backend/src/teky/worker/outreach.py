@@ -7,6 +7,7 @@ import structlog
 from teky.ingest.gmail import GmailAuthError
 from teky.ingest.service import open_gmail
 from teky.ingest.tokens import TokenStoreError
+from teky.network.brave import brave_budget
 from teky.services import contacts, outreach, suggestions
 from teky.worker.base import master_resume, preferences, scheduled_run, with_gmail
 
@@ -71,6 +72,7 @@ async def discover_contacts(
         llm=ctx["llm"],
         settings=settings,
         school=contacts.candidate_school(settings, master),
+        budget=brave_budget(ctx.get("redis"), settings),
     )
     return len(ranked)
 
@@ -89,5 +91,6 @@ async def suggest_outreach(ctx: dict[str, Any], application_id: str) -> int:
         master=master,
         settings=settings,
         prefs=prefs,
+        budget=brave_budget(ctx.get("redis"), settings),
     )
     return len(drafted)

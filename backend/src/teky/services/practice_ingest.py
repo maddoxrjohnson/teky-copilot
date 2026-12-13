@@ -26,6 +26,7 @@ from teky.domain.enums import AtsProvider, EntityType
 from teky.http import is_workday_rate_limit, pacer_of
 from teky.ingest import adzuna
 from teky.llm.base import LLM
+from teky.network.brave import BraveBudget
 from teky.preferences import Preferences
 from teky.services import company_lists, feed_ingest
 from teky.services.ats_linking import JOB_WITH_SOURCES, AtsLinker, Linked, Lookup
@@ -79,6 +80,7 @@ async def ingest(
     *,
     now: datetime,
     partners: Sequence[ListedFirm] = company_lists.COMPANY_LISTS["implementation_partners"],
+    budget: BraveBudget | None = None,
 ) -> PracticeIngest:
     async with sessionmaker() as session:
         feeds = await feed_ingest.run_feeds(
@@ -101,7 +103,7 @@ async def ingest(
     boards = await _quinn_boards(
         sessionmaker, http, settings, partners, now=now, deadline=monotonic() + BOARDS_SECONDS
     )
-    candidates, linked, skipped = await _link(sessionmaker, http, settings, now=now)
+    candidates, linked, skipped = await _link(sessionmaker, http, settings, now=now, budget=budget)
     return PracticeIngest(feeds, adzuna_counts, quinn, boards, candidates, linked, skipped)
 
 
@@ -240,6 +242,7 @@ async def _link(
     settings: Settings,
     *,
     now: datetime,
+    budget: BraveBudget | None,
 ) -> tuple[int, int, int]:
     """Look up the company ATS for each recent job with no form to fill, as an ingest run would,
     without the prefilter: a Quinn-type title is what Maddox's preferences rule out. A job the
@@ -262,7 +265,7 @@ async def _link(
                 .order_by(Job.created_at, Job.id)
             )
         )
-    linker = AtsLinker(sessionmaker, http=http, settings=settings)
+    linker = AtsLinker(sessionmaker, http=http, settings=settings, budget=budget)
     wanting = [j for j in jobs if not fillable(j)]
     await linker.plan_searches({j.company_id for j in wanting}, now)
     unfillable = [j for j in wanting if await _needs_lookup(j, linker, now)]
@@ -314,6 +317,8 @@ async def _link(
                 charged = lookup.checked_at is not None or linker.requests != before
             finally:
                 looked_up += charged
+            # Held back with nothing sent: it stays a candidate and took no turn.
+            skipped += lookup.rate_limited and not charged
             outcome = await _save_lookup(sessionmaker, linker, job_id, lookup)
         except Exception:
             log.exception("practice.link_failed", job_id=str(job_id))

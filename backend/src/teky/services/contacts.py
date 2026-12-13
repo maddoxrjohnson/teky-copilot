@@ -14,6 +14,7 @@ from teky.db.models import Application, Company, Contact, Event, Job
 from teky.domain.enums import ContactKind, EmailStatus, EntityType
 from teky.http import is_blocked_host
 from teky.llm.base import LLM
+from teky.network.brave import BraveBudget
 from teky.network.candidates import ContactCandidate, merge_candidates
 from teky.network.email import (
     DomainPattern,
@@ -118,6 +119,7 @@ async def _gather(
     settings: Settings,
     school: str | None,
     report: DiscoveryReport,
+    budget: BraveBudget | None,
 ) -> tuple[list[ContactCandidate], str | None]:
     found: list[ContactCandidate] = []
 
@@ -151,7 +153,9 @@ async def _gather(
     if brave_key:
         team = team_from_title(job.title, company.name) if job else None
         queries = search_queries(company.name, team=team, school=school)
-        work["web_search"] = from_web_search(http, brave_key, company.name, queries, school=school)
+        work["web_search"] = from_web_search(
+            http, brave_key, company.name, queries, budget=budget, school=school
+        )
     results = await asyncio.gather(*(_run_source(n, w, report) for n, w in work.items()))
     for people in results:
         found += people
@@ -320,6 +324,7 @@ async def discover_contacts(
     settings: Settings,
     school: str | None = None,
     mx_check: MxCheck = dns_mx_check,
+    budget: BraveBudget | None = None,
 ) -> list[tuple[Contact, Tier]]:
     async with sessionmaker() as session:
         company = await session.get(Company, company_id)
@@ -335,7 +340,15 @@ async def discover_contacts(
     report = DiscoveryReport()
     domain = company_domain(company)
     candidates, domain = await _gather(
-        company, domain, job, http=http, llm=llm, settings=settings, school=school, report=report
+        company,
+        domain,
+        job,
+        http=http,
+        llm=llm,
+        settings=settings,
+        school=school,
+        report=report,
+        budget=budget,
     )
     merged = merge_candidates(candidates)
     for cand in merged:

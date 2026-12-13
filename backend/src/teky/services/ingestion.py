@@ -22,6 +22,7 @@ from teky.domain.enums import ApplicationChannel, DescriptionSource, EntityType
 from teky.ingest.gmail import Mailbox
 from teky.ingest.service import ingest_alerts
 from teky.llm.base import LLM, LLMError, LLMUnavailable
+from teky.network.brave import BraveBudget
 from teky.observability.metrics import INGEST_ITEMS, INGEST_RUNS
 from teky.preferences import Preferences
 from teky.queue import JobQueue, enqueue_tailor
@@ -146,6 +147,7 @@ async def run_ingestion(
     settings: Settings,
     prefs: Preferences,
     master: MasterResume,
+    budget: BraveBudget | None = None,
     gmail_error: Exception | None = None,
 ) -> IngestionReport:
     # Without a mailbox the run still scores and applies to the jobs that came in some other
@@ -165,6 +167,7 @@ async def run_ingestion(
                     prefs=prefs,
                     master=master,
                     report=report,
+                    budget=budget,
                 )
                 deadline = monotonic() + settings.ingest_budget_seconds
                 if gmail is not None and report.alert_emails:
@@ -217,6 +220,7 @@ async def rescore_described(
     settings: Settings,
     prefs: Preferences,
     master: MasterResume,
+    budget: BraveBudget | None = None,
 ) -> IngestionReport:
     """Rescore a job whose description just came in and apply the way a pass would, without
     waiting for the next one. Skipped while a pass runs; that pass or the next takes the job."""
@@ -234,6 +238,7 @@ async def rescore_described(
             prefs=prefs,
             master=master,
             report=report,
+            budget=budget,
         )
         async with sessionmaker() as session:
             due = await session.scalar(select(Job.id).where(Job.id == job_id, _unfinished()))
@@ -326,6 +331,7 @@ class _Run:
         prefs: Preferences,
         master: MasterResume,
         report: IngestionReport,
+        budget: BraveBudget | None = None,
     ) -> None:
         self.sessionmaker = sessionmaker
         self.llm = llm
@@ -335,7 +341,7 @@ class _Run:
         self.candidate = describe_candidate(master, _profile(settings))
         self.report = report
         self.counts = report.counts
-        self.ats = AtsLinker(sessionmaker, http=http, settings=settings)
+        self.ats = AtsLinker(sessionmaker, http=http, settings=settings, budget=budget)
         # Set for the second try at the jobs a Workday rate limit held back this run.
         self.second_try = False
 

@@ -11,13 +11,14 @@ from teky.config import Settings
 from teky.db.models import Company, Contact, Event
 from teky.domain.enums import ContactKind, EmailStatus, EntityType
 from teky.llm.fake import FakeLLM
+from teky.network.brave import BRAVE_URL
 from teky.network.email import HUNTER_API, Pattern
 from teky.network.github import API as GITHUB
-from teky.network.search import BRAVE_URL
 from teky.services.contacts import _Addresses, company_domain, discover_contacts
 from teky.services.events import record_event
 from teky.services.jobs import upsert_company
 from tests.factories import make_application, make_job
+from tests.fakes import a_budget
 from tests.network.conftest import FakeMx, html, page
 
 pytestmark = pytest.mark.db
@@ -139,6 +140,7 @@ async def test_discovers_ranks_and_stores_contacts(
         company.id,
         app.id,
         http=http,
+        budget=a_budget(),
         llm=llm,
         settings=keyed,
         school="Northfield State University",
@@ -222,6 +224,7 @@ async def test_verifier_verdicts_are_stored(
         sessions,
         company.id,
         http=http,
+        budget=a_budget(),
         llm=llm,
         settings=settings,
         mx_check=FakeMx({"acme.example": True}),
@@ -264,6 +267,7 @@ async def test_rediscovery_keeps_what_the_user_corrected(
         sessions,
         company.id,
         http=http,
+        budget=a_budget(),
         llm=llm,
         settings=settings,
         mx_check=FakeMx({"acme.example": True}),
@@ -288,6 +292,7 @@ async def test_rediscovery_keeps_what_the_user_corrected(
         sessions,
         company.id,
         http=http,
+        budget=a_budget(),
         llm=again,
         settings=settings,
         mx_check=FakeMx({"acme.example": True}),
@@ -313,6 +318,7 @@ async def test_a_domain_without_mail_gets_no_guesses(
         sessions,
         company.id,
         http=http,
+        budget=a_budget(),
         llm=llm,
         settings=settings,
         mx_check=FakeMx({"acme.example": False}),
@@ -336,7 +342,13 @@ async def test_the_github_org_site_supplies_a_missing_domain(
     about_page_people(llm)
 
     await discover_contacts(
-        sessions, company.id, http=http, llm=llm, settings=settings, mx_check=FakeMx()
+        sessions,
+        company.id,
+        http=http,
+        budget=a_budget(),
+        llm=llm,
+        settings=settings,
+        mx_check=FakeMx(),
     )
 
     await db.refresh(company)
@@ -361,7 +373,13 @@ async def test_a_broken_source_does_not_stop_the_others(
     about_page_people(llm)
 
     ranked = await discover_contacts(
-        sessions, company.id, http=http, llm=llm, settings=settings, mx_check=FakeMx()
+        sessions,
+        company.id,
+        http=http,
+        budget=a_budget(),
+        llm=llm,
+        settings=settings,
+        mx_check=FakeMx(),
     )
 
     assert len(ranked) == 5
@@ -404,6 +422,7 @@ async def test_a_bounced_address_is_not_brought_back_by_rediscovery(
             sessions,
             company.id,
             http=http,
+            budget=a_budget(),
             llm=llm,
             settings=settings,
             mx_check=FakeMx({"acme.example": True}),
@@ -444,6 +463,7 @@ async def test_hunter_is_not_paid_twice_for_the_same_address(
             sessions,
             company.id,
             http=http,
+            budget=a_budget(),
             llm=llm,
             settings=settings,
             mx_check=FakeMx({"acme.example": True}),

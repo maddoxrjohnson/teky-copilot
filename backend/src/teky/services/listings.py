@@ -61,6 +61,8 @@ APPLY_PAGE_LINKED = "apply_page_linked"
 APPLY_PAGE_CHECKED = "apply_page_checked"
 ATS_RATE_LIMITED = "ats_lookup_rate_limited"
 ATS_RETRIED = "ats_lookup_retried"
+# Discovery waited on a web search the day's budget refused or that failed.
+ATS_SEARCH_DEFERRED = "ats_search_deferred"
 # An apply page sent without a hint is matched against jobs sent this recently.
 LINK_WINDOW = timedelta(days=7)
 # Moved to the ATS only while nothing has been tailored for the copilot yet.
