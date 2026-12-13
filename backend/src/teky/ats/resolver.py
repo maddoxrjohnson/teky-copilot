@@ -183,6 +183,7 @@ _FOREIGN = {
         )
     },
 }  # fmt: skip
+FOREIGN_COUNTRY_NAMES = frozenset(_FOREIGN)
 # Towns that are only ever abroad. Names a US town shares (Cambridge, Vancouver, Birmingham,
 # Manchester, Athens, Rome, Dublin, Melbourne, Vienna, Paris, Warsaw, Amsterdam, Hamburg, Cairo,
 # Lisbon, Milan, Delhi, Brisbane, Cologne, Stockholm, Brussels, Prague, Manila) are left out; a

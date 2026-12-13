@@ -652,6 +652,60 @@ def test_an_unclear_without_sponsorship_question_waits_for_him(
 @pytest.mark.parametrize(
     "label",
     [
+        "Are you eligible to work full-time in Hungary without a work permit?",
+        "Are you legally authorized to work in Germany?",
+        "Do you have the right to work in the UK?",
+        "Are you authorized to work in Canada?",
+        "Are you legally eligible to work in the European Union?",
+        "Are you authorized to work in the US or Canada?",
+        "Will you now or in the future require visa sponsorship to work in Germany?",
+        "Do you currently have Canadian work authorization?",
+        "Are you eligible to work in the European Economic Area?",
+        "Do you have the right to work in Britain?",
+        "Are you authorized to work in Malta?",
+        "Are you authorized to work in Cyprus?",
+        "Are you authorized to work in Russia?",
+        "Are you authorized to work in Peru?",
+        "Are you authorized to work in Holland?",
+        "Are you authorized to work in Ghana?",
+        "Are you authorized to work in the Dominican Republic?",
+        "Are you authorized to work in any EMEA country?",
+        "Are you authorized to work in LATAM?",
+        "Are you authorized to work in Asia?",
+        "Are you authorized to work in Latin America?",
+        "Are you authorized to work in the Nordics?",
+        "Do you hold the right to work in a European country?",
+        "Will you require a German work visa sponsorship?",
+        "Do you require Canadian visa sponsorship?",
+    ],
+)
+def test_work_authorization_for_another_country_waits_for_him(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    result = deterministic_answer(field(label, "radio", YES_NO), profile, master=master)
+    assert isinstance(result, Unanswered), result
+
+
+def test_work_authorization_select_for_another_country_waits_for_him(
+    profile: Profile, master: MasterResume
+) -> None:
+    options = [
+        "Yes, I'm a Hungarian citizen",
+        "Yes, I'm an EU citizen",
+        "Yes, I have a Residence Card for Third-country National Family Member of EEA National "
+        "or a Permanent Resident Card that allows me to work full-time",
+        "I have a Residence Permit with remark: Tanulmányi",
+        "None of the above; other",
+    ]
+    label = "Are you eligible to work full-time in Hungary without a work permit?"
+    result = deterministic_answer(field(label, "select", options), profile, master=master)
+    assert isinstance(result, Unanswered), result
+    assert "US work authorization only" in result.reason
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
         "Are you currently authorized to work in the US without sponsorship? Candidates on OPT "
         "should answer No.",
         "Are you able to continue working without sponsorship after your OPT ends?",
@@ -917,9 +971,9 @@ def test_an_agreement_restricting_the_right_to_work_is_not_work_authorization(
     [
         "Are you legally authorized or have the legal right to work in the country you have "
         "selected?",
-        "Do you have the right to work in the UK?",
         "Are you legally authorized to work in the United States without restriction?",
         "Are you authorized to work in the US without any restrictions?",
+        "Are you authorized to work in New Mexico?",
     ],
 )
 def test_right_to_work_questions_still_answer_from_work_authorization(

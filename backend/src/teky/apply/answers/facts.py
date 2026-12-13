@@ -22,6 +22,7 @@ from teky.apply.sheet import (
     norm,
 )
 from teky.apply.sheet import has as _has
+from teky.ats.resolver import FOREIGN_COUNTRY_NAMES
 from teky.resume.models import MasterResume
 
 
@@ -101,6 +102,8 @@ def _state(ctx: _Context, _: FormField) -> _Fact:
 
 
 def _sponsorship(ctx: _Context, field: FormField) -> _Fact:
+    if _names_other_country(field.label):
+        return _Fact(None, missing=_ONLY_US_AUTH)
     auth = ctx.profile.work_authorization
     if field.is_choice and not {"yes", "no"} & {norm(o) for o in field.options}:
         return _sponsorship_statement(auth, field)
@@ -123,7 +126,6 @@ def _sponsorship(ctx: _Context, field: FormField) -> _Fact:
             not clause
             or _ASKS_NEED & set(rest.split())
             or _has(_without(rest, _UNRESTRICTED), _NOT_FREE_WORDS)
-            or _has(rest, _OTHER_COUNTRIES)
             # "Candidates on OPT should answer No" or "after OPT ends" is about a status the
             # profile doesn't state.
             or _names_status(rest)
@@ -343,25 +345,42 @@ _STATUS_WORDS = (
 )
 # F-1, H-1B, H1-B, L-2, J1, O-1, E-3... as norm() leaves them.
 _VISA_CODE = re.compile(r"\b[efhjlo] ?\d{1,2} ?[a-z]?\b")
-_OTHER_COUNTRIES = (
-    "uk",
-    "united kingdom",
-    "britain",
-    "canada",
-    "eu",
-    "european union",
-    "india",
-    "australia",
-    "mexico",
-    "ireland",
-    "germany",
+_ONLY_US_AUTH = (
+    "the profile records US work authorization only; whether he can work in another country "
+    "is his to answer"
 )
+# Places the posting-location map leaves out, regions and the words for a country's people
+# ("Canadian work authorization"). Georgia stays out: it is a US state too.
+_OTHER_PLACES = (
+    "britain", "holland", "malta", "cyprus", "russia", "belarus", "moldova", "armenia",
+    "kazakhstan", "peru", "ecuador", "venezuela", "bolivia", "paraguay", "panama", "guatemala",
+    "honduras", "el salvador", "nicaragua", "dominican republic", "jamaica", "ghana", "ethiopia",
+    "tanzania", "uganda", "rwanda", "tunisia", "algeria", "senegal", "jordan", "lebanon",
+    "kuwait", "bahrain", "oman", "nepal", "cambodia",
+    "eu", "european union", "europe", "european", "european economic area", "eea", "schengen",
+    "emea", "apac", "latam", "middle east", "nordic", "nordics", "scandinavia", "asia", "africa",
+    "south america", "latin america",
+    "canadian", "british", "german", "irish", "indian", "australian", "dutch", "french",
+    "spanish", "polish", "mexican", "israeli", "swiss", "hungarian", "brazilian", "italian",
+    "portuguese", "swedish",
+)  # fmt: skip
+_US_STATE_NAME = re.compile(r"\b(?:" + "|".join(norm(name) for name in US_STATES.values()) + r")\b")
+
+
+def _names_other_country(text: str) -> bool:
+    # "New Mexico" is a state, not Mexico.
+    text = _US_STATE_NAME.sub(" ", norm(text))
+    return _has(text, (*FOREIGN_COUNTRY_NAMES, *_OTHER_PLACES))
 
 
 def _names_status(option: str) -> bool:
     # "I will require visa sponsorship" asks about sponsorship, not a status held.
     text = _NO_SPONSORSHIP.sub(" ", norm(option)).replace("visa sponsorship", "sponsorship")
-    return _has(text, _STATUS_WORDS + _OTHER_COUNTRIES) or _VISA_CODE.search(text) is not None
+    return (
+        _has(text, _STATUS_WORDS)
+        or _names_other_country(text)
+        or _VISA_CODE.search(text) is not None
+    )
 
 
 def _only_after(text: str, word: str, before: str) -> bool:
@@ -386,6 +405,8 @@ def _unrestricted(option: str) -> bool:
 
 
 def _work_authorization(ctx: _Context, field: FormField) -> _Fact:
+    if _names_other_country(field.label):
+        return _Fact(None, missing=_ONLY_US_AUTH)
     auth = ctx.profile.work_authorization
     plain = {"yes", "no"} & {norm(o) for o in field.options}
     if field.is_choice and not plain:
