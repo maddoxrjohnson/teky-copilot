@@ -296,6 +296,9 @@ class FakeWorkspace:
     async def untraced(self, *secrets: str) -> AsyncIterator[None]:
         yield
 
+    async def retrace(self) -> None:
+        pass
+
     async def screenshot(self, name: str) -> Path:
         if self.fail_screenshot is not None:
             raise self.fail_screenshot

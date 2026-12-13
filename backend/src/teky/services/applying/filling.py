@@ -319,6 +319,8 @@ async def _fill_form(
         # A doubtful answer or one the page didn't take doesn't end the reading: what gets
         # reviewed and approved has to be the whole form, not the pages up to the first doubt.
         while reached:
+            # An emailed code or a password kept the trace off until the page let go of it.
+            await workspace.retrace()
             try:
                 step = await _prepare_step(
                     adapter,
@@ -355,6 +357,7 @@ async def _fill_form(
         report = FillReport(fields=[f for step in steps for f in step.report.fields])
         if reached and not fields and not blockers:
             blockers.append(Blocker(reason="page", detail="found no form to fill in"))
+        await workspace.retrace()
         screenshot = await workspace.screenshot("prepared")
     return _Prepared(adapter.name, fields, sheet, report if steps else None, blockers, screenshot)
 

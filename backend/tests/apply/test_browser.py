@@ -13,6 +13,7 @@ from structlog.testing import capture_logs
 from teky.apply import browser as browser_module
 from teky.apply.answers import DraftAnswer, DraftAnswers, map_answers
 from teky.apply.browser import (
+    _TRACES,
     PRIVATE_REDIRECT,
     UNCHECKED_REDIRECT,
     ApplySession,
@@ -819,3 +820,74 @@ async def test_a_frame_gone_before_the_check_does_not_keep_the_trace_off(tmp_pat
 
     assert trace.recording
     assert started == [True]
+
+
+# Oracle's six code boxes, one digit each, beside fields of the form's own, one of them hidden
+# with a digit of the code; the step drawn after the code leaves the boxes in the page, hidden.
+CODE_BOXES = (
+    "<div id=pin>"
+    + "".join(f"<input id=d{n} maxlength=1>" for n in range(6))
+    + "<input id=other value=2></div>"
+    "<input type=hidden id=flag value=1><input type=checkbox id=tick value=3>"
+)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("hide", ["display:none", "visibility:hidden"])
+async def test_the_trace_picks_up_again_once_the_code_boxes_are_hidden(
+    browser: Browser, tmp_path: Path, hide: str
+) -> None:
+    async with application_session(browser, tmp_path, "code") as session:
+        page = session.page
+        await page.set_content(CODE_BOXES)
+        trace = _TRACES[id(session.context)]
+        async with session.untraced("123456"):
+            for n, digit in enumerate("123456"):
+                await page.fill(f"#d{n}", digit)
+        assert not trace.recording
+
+        await page.evaluate(f"document.querySelector('#pin').style = '{hide}'")
+        await session.retrace()
+
+        assert trace.recording
+        values = "[...document.querySelectorAll('input')].map((el) => el.value)"
+        assert await page.evaluate(values) == ["", "", "", "", "", "", "2", "1", "3"]
+
+
+@pytest.mark.browser
+async def test_the_trace_stays_off_while_hidden_boxes_hold_the_code_in_their_markup(
+    browser: Browser, tmp_path: Path
+) -> None:
+    # React writes a box's value into its value attribute too, which a trace records.
+    async with application_session(browser, tmp_path, "code") as session:
+        page = session.page
+        await page.set_content(CODE_BOXES)
+        async with session.untraced("123456"):
+            for n, digit in enumerate("123456"):
+                await page.fill(f"#d{n}", digit)
+                await page.evaluate(
+                    f"document.querySelector('#d{n}').setAttribute('value', {digit})"
+                )
+
+        await page.evaluate("document.querySelector('#pin').style = 'display:none'")
+        await session.retrace()
+
+        assert not _TRACES[id(session.context)].recording
+        assert await page.input_value("#d5") == "6"
+
+
+@pytest.mark.browser
+async def test_the_trace_stays_off_while_the_code_boxes_still_show(
+    browser: Browser, tmp_path: Path
+) -> None:
+    async with application_session(browser, tmp_path, "code") as session:
+        page = session.page
+        await page.set_content(CODE_BOXES)
+        async with session.untraced("123456"):
+            for n, digit in enumerate("123456"):
+                await page.fill(f"#d{n}", digit)
+
+        await session.retrace()
+
+        assert not _TRACES[id(session.context)].recording
+        assert await page.input_value("#d5") == "6"

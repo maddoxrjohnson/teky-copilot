@@ -344,12 +344,33 @@ def artifacts_for(artifacts_dir: Path, application_id: uuid.UUID | str) -> Path:
     return artifacts_dir / "applications" / str(application_id)
 
 
-# Whether anything typed in an untraced() block is still in one of the page's inputs: a
+# What keeps something typed in an untraced() block in one of the page's inputs, or "": a
 # password left in a sign-in box that didn't take it, or an emailed code split over boxes.
+# Boxes no one can see any more (an emailed code's, once the page has moved on) are emptied
+# instead, without an event, so the page's own state never hears of it: only boxes next to each
+# other that spell a secret exactly, never a hidden field or a tick box, and only when that
+# leaves none of it behind. A secret written into a box's markup (its value attribute, or a
+# textarea's text), which a trace records too, keeps it off.
 _SHOWS_JS = """(secrets) => {
-  const values = [...document.querySelectorAll("input, textarea")].map((el) => el.value);
-  const joined = values.join("");
-  return secrets.some((s) => joined.includes(s));
+  const inputs = [...document.querySelectorAll("input, textarea")];
+  const holds = (texts) => secrets.some((s) => texts.join("").includes(s));
+  if (holds(inputs.map((el) => el.defaultValue))) return "markup";
+  if (!holds(inputs.map((el) => el.value))) return "";
+  const typed = new Set(["", "text", "tel", "number", "password", "email", "search"]);
+  const gone = (el) => (el.tagName === "TEXTAREA" || typed.has(el.type)) && el.value
+    && !el.checkVisibility({visibilityProperty: true});
+  const spelled = new Set();
+  for (let i = 0; i < inputs.length; i++) {
+    let text = "";
+    for (let j = i; j < inputs.length && gone(inputs[j]); j++) {
+      text += inputs[j].value;
+      if (secrets.includes(text)) inputs.slice(i, j + 1).forEach((el) => spelled.add(el));
+      if (!secrets.some((s) => s.startsWith(text))) break;
+    }
+  }
+  if (holds(inputs.filter((el) => !spelled.has(el)).map((el) => el.value))) return "box";
+  for (const el of spelled) el.value = "";
+  return "";
 }"""
 
 
@@ -394,7 +415,7 @@ class _Trace:
                             continue
                         raise
                     if shows:
-                        log.info("apply.trace_left_off")
+                        log.info("apply.trace_left_off", held_in=shows)
                         return
         except (PlaywrightError, TimeoutError):
             return
@@ -428,6 +449,13 @@ async def untraced(page: Page, *secrets: str) -> AsyncIterator[None]:
         trace.depth -= 1
         if trace.depth == 0:
             await trace.resume(page)
+
+
+async def retrace(page: Page) -> None:
+    """Picks the trace back up if it was left off only for what's no longer in the page."""
+    trace = _TRACES.get(id(page.context))
+    if trace is not None and trace.depth == 0:
+        await trace.resume(page)
 
 
 async def masked_screenshot(page: Page, name: str) -> Path | None:
@@ -471,6 +499,9 @@ class ApplySession:
 
     def untraced(self, *secrets: str) -> AbstractAsyncContextManager[None]:
         return untraced(self.page, *secrets)
+
+    async def retrace(self) -> None:
+        await retrace(self.page)
 
 
 async def _context_ids(browser: Browser) -> set[str]:

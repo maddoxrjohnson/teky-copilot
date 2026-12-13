@@ -55,6 +55,10 @@ class Workspace(Protocol):
         """Keeps what's typed and sent inside out of the session's trace."""
         ...
 
+    async def retrace(self) -> None:
+        """Picks the trace back up if what kept it off is gone from the page."""
+        ...
+
 
 OpenWorkspace = Callable[[uuid.UUID], AbstractAsyncContextManager[Workspace]]
 

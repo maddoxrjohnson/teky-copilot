@@ -307,10 +307,13 @@ async def _refill_and_submit(  # noqa: PLR0912, PLR0915
                 if unverified and problems:
                     problems.insert(0, unverified)
                 if not problems:
+                    # An emailed code kept the trace off until the page let go of it.
+                    await workspace.retrace()
                     problems = await _refill(adapter, page, fields, sheet, target.documents)
                 # A demo never submits, whatever was approved.
                 dry_run = run.settings.demo or (run.settings.apply_dry_run and not target.live)
                 if problems or dry_run:
+                    await workspace.retrace()
                     shot = await workspace.screenshot("dry-run" if not problems else "refill")
                     kept = True
                 else:
